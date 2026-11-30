@@ -55,7 +55,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
     "@sentry/vite-plugin": "^11.13.0",
-    "@storybook/react": "^10.6.7",
+    "@storybook/react": "^10.6.8",
     "@storybook/react-vite": "^10.6.7",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",
