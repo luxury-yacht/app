@@ -39,7 +39,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
-    "@sentry/react": "^11.13.0",
+    "@sentry/react": "^11.16.0",
     "@uiw/react-codemirror": "^4.25.12",
     "@wailsio/runtime": "3.1.0",
     "@xterm/addon-clipboard": "^0.2.0",
