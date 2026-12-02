@@ -863,16 +863,33 @@ describe('FileCopyModal', () => {
       table.focus();
     });
 
-    // Rows: app.yaml (a link to a file), then releases (a link to a folder).
-    // Focus starts on the first row; Enter on a link to a file selects it and
+    // Rows: releases (a link to a folder), then app.yaml (a link to a file).
+    // Focus starts on the first row. Enter on a link to a file selects it and
     // nothing opens.
+    await press('ArrowDown');
     await press('Enter');
     expect(selected('Container')).toEqual(['app.yaml']);
     expect(lastListing()).toMatchObject({ path: '' });
 
-    await press('ArrowDown');
+    await press('ArrowUp');
     await press('Enter');
     expect(lastListing()).toMatchObject({ path: '/releases' });
+  });
+
+  it('lists a link to a folder among the folders, and any other link among the files', async () => {
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [
+        entry('notes.md', 'file', 4),
+        linkTo('bin', 'directory'),
+        entry('var', 'directory'),
+        linkTo('app.yaml', 'file', 6),
+        entry('current', 'symlink'),
+        entry('etc', 'directory'),
+      ])
+    );
+    await open();
+
+    expect(rows('Container')).toEqual(['bin', 'etc', 'var', 'app.yaml', 'current', 'notes.md']);
   });
 
   it('does not offer to copy a link that points at nothing', async () => {

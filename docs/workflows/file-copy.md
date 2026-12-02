@@ -128,6 +128,9 @@ Pod. It is a cluster-scoped runtime operation
   ([gridtable-interaction.md](../frontend/gridtable-interaction.md)). A link
   to a file is a file: it is selected and copied, not opened. While a copy
   runs nothing opens: no name is a link and the keys below do nothing.
+- Sorted by name, whatever opens as a folder lists ahead of everything else:
+  folders and links to folders together, then files, links to files and
+  links that point at nothing (`nameSortValue`).
 - Below a root, the first row of a pane is the parent folder, `..`
   (`PARENT_ENTRY` in `fileCopyModel.ts`). It is the pane's way up; the path
   bar has no button for it. It is put ahead of the sorted entries, so no

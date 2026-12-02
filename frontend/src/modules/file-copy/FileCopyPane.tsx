@@ -94,12 +94,12 @@ const sizeLabel = (entry: BrowserEntry): string | undefined => {
 const modifiedLabel = (entry: BrowserEntry): string | undefined =>
   entry.hasDetails ? formatModified(entry.modifiedUnix) : undefined;
 
-// Folders sort ahead of everything else, then by name.
-const nameSortValue = (entry: BrowserEntry): string =>
-  `${entry.kind === KindDirectory ? 0 : 1}${entry.name.toLowerCase()}`;
-
 // A folder opens, and so does a link that points to one.
 const opensAsFolder = (entry: BrowserEntry): boolean => copiedKind(entry) === KindDirectory;
+
+// What opens as a folder sorts ahead of everything else, then by name.
+const nameSortValue = (entry: BrowserEntry): string =>
+  `${opensAsFolder(entry) ? 0 : 1}${entry.name.toLowerCase()}`;
 
 // Long names are cut at this width so size and date stay in view; the full
 // name is the cell's tooltip, and the column can still be dragged wider.
