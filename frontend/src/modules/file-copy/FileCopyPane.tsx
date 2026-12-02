@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTableSort } from '@/hooks/useTableSort';
 import {
   type BrowserEntry,
+  copiedKind,
   formatFileSize,
   formatModified,
   listedEntries,
@@ -73,8 +74,12 @@ const KIND_LABELS: Partial<Record<BrowserEntry['kind'], string>> = {
   [KindOther]: 'Special',
 };
 
-// A file shows its size; anything else says what it is instead.
+// A file shows its size; anything else says what it is instead. A link that
+// points at nothing says so, since that is why it cannot be copied.
 const sizeLabel = (entry: BrowserEntry): string | undefined => {
+  if (entry.kind === KindSymlink && copiedKind(entry) === null) {
+    return 'Broken link';
+  }
   if (entry.kind !== KindFile) {
     return KIND_LABELS[entry.kind];
   }
@@ -88,9 +93,8 @@ const modifiedLabel = (entry: BrowserEntry): string | undefined =>
 const nameSortValue = (entry: BrowserEntry): string =>
   `${entry.kind === KindDirectory ? 0 : 1}${entry.name.toLowerCase()}`;
 
-// A link may point at a folder, so its name opens it like one.
-const opensAsFolder = (entry: BrowserEntry): boolean =>
-  entry.kind === KindDirectory || entry.kind === KindSymlink;
+// A folder opens, and so does a link that points to one.
+const opensAsFolder = (entry: BrowserEntry): boolean => copiedKind(entry) === KindDirectory;
 
 // Long names are cut at this width so size and date stay in view; the full
 // name is the cell's tooltip, and the column can still be dragged wider.
@@ -234,7 +238,7 @@ const usePaneSelection = ({
   );
   // Enter opens a folder and selects anything else; a pointer click only selects.
   const activateRow = useCallback(
-    (entry: BrowserEntry) => (entry.kind === KindDirectory ? openEntry(entry) : selectOne(entry)),
+    (entry: BrowserEntry) => (opensAsFolder(entry) ? openEntry(entry) : selectOne(entry)),
     [openEntry, selectOne]
   );
   const isSelected = useCallback(

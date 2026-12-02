@@ -1,6 +1,7 @@
 package filetransfer
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -174,6 +175,73 @@ func TestParseWorkingDirectoryTakesOnlyAnAbsoluteFolderPath(t *testing.T) {
 		got, ok := ParseWorkingDirectory(tc.output)
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("%s: ParseWorkingDirectory(%q) = %q, %v; want %q, %v", name, tc.output, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// A selected link is copied as what it points to. tar follows links for the
+// whole command (-h), so only links to files go in such a command; a link to a
+// folder is named through itself ("name/."), which archives the folder while
+// the links inside it stay links.
+func TestLinkedCommandsFollowOnlyTheNamedLinks(t *testing.T) {
+	files, err := LinkedFileCommands("/etc/config/", []string{"app.yaml", "-db.yaml", "third"}, 2)
+	if err != nil {
+		t.Fatalf("LinkedFileCommands: %v", err)
+	}
+	wantFiles := [][]string{
+		{"tar", "chf", "-", "-C", "/etc/config", "./app.yaml", "./-db.yaml"},
+		{"tar", "chf", "-", "-C", "/etc/config", "./third"},
+	}
+	if !reflect.DeepEqual(files, wantFiles) {
+		t.Errorf("LinkedFileCommands = %q, want %q", files, wantFiles)
+	}
+
+	folders, err := LinkedFolderCommands("/srv", []string{"current", "previous"}, 500)
+	if err != nil {
+		t.Fatalf("LinkedFolderCommands: %v", err)
+	}
+	wantFolders := [][]string{{"tar", "cf", "-", "-C", "/srv", "./current/.", "./previous/."}}
+	if !reflect.DeepEqual(folders, wantFolders) {
+		t.Errorf("LinkedFolderCommands = %q, want %q", folders, wantFolders)
+	}
+
+	if _, err := LinkedFileCommands("/srv", []string{"../etc/shadow"}, 500); !errors.Is(err, ErrInvalidEntryName) {
+		t.Errorf("a name outside the folder: error = %v, want ErrInvalidEntryName", err)
+	}
+	if commands, err := LinkedFolderCommands("/srv", nil, 500); err != nil || len(commands) != 0 {
+		t.Errorf("no names = %q, %v; want no commands", commands, err)
+	}
+}
+
+func TestFollowedStatCommandReadsWhatLinksPointTo(t *testing.T) {
+	got := FollowedStatCommand("/etc/config", []string{"app.yaml", "-odd"})
+	want := []string{"stat", "-L", "-c", StatFormat, "/etc/config/app.yaml", "/etc/config/-odd"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("FollowedStatCommand = %q, want %q", got, want)
+	}
+}
+
+// A command that ran and reported failure is an answer; an exec that was cut
+// off is not.
+func TestIsCommandExitTellsACommandsOwnFailureFromACutOffExec(t *testing.T) {
+	answers := []error{
+		errors.New("command terminated with exit code 1"),
+		errors.New(`exec: "stat": executable file not found in $PATH`),
+	}
+	for _, err := range answers {
+		if !IsCommandExit(err, "") {
+			t.Errorf("IsCommandExit(%q) = false, want the command's own failure", err)
+		}
+	}
+	cutOff := []error{
+		nil,
+		context.Canceled,
+		context.DeadlineExceeded,
+		errors.New("error reading from error stream: connection reset by peer"),
+	}
+	for _, err := range cutOff {
+		if IsCommandExit(err, "") {
+			t.Errorf("IsCommandExit(%v) = true, want not an answer from the command", err)
 		}
 	}
 }

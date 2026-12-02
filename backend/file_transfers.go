@@ -122,10 +122,42 @@ func (o *OperationsCoordinator) runContainerCommand(
 	if err != nil {
 		return containerCommandResult{}, err
 	}
+	return captureContainerCommand(ctx, executor)
+}
+
+// captureContainerCommand runs a prepared command and captures its output.
+func captureContainerCommand(ctx context.Context, executor remotecommand.Executor) (containerCommandResult, error) {
 	stdout := &cappedBuffer{limit: config.ContainerCommandOutputLimit}
 	stderr := &cappedBuffer{limit: containerCommandErrorLimit}
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	err := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
 	return containerCommandResult{stdout: stdout.String(), stderr: stderr.String(), truncated: stdout.wasTruncated()}, err
+}
+
+// followContainerLinks asks the container what the links among entries of dir
+// point to and records it on them (`stat -L`, a batch at a time). stat exits
+// non-zero when it cannot follow one link, and what it did print still
+// applies; a container without stat leaves every link unfollowed. An exec
+// that was cut off is an error: it says nothing about the links. A folder
+// without links runs nothing.
+func followContainerLinks(
+	dir string,
+	entries []filetransfer.Entry,
+	run func(command []string) (containerCommandResult, error),
+) ([]filetransfer.Entry, error) {
+	var links []string
+	for _, entry := range entries {
+		if entry.Kind == filetransfer.KindSymlink {
+			links = append(links, entry.Name)
+		}
+	}
+	for batch := range slices.Chunk(links, config.ContainerDirectoryStatBatch) {
+		result, err := run(filetransfer.FollowedStatCommand(dir, batch))
+		if err != nil && !filetransfer.IsCommandExit(err, result.stderr) {
+			return nil, containerCommandError(err, result.stderr)
+		}
+		entries = filetransfer.ApplyLinkTargets(entries, dir, result.stdout)
+	}
+	return entries, nil
 }
 
 // ListContainerDirectory lists one directory of a container, as `ls` and
@@ -229,7 +261,13 @@ func (o *OperationsCoordinator) readContainerDirectory(
 	if len(entries) > config.ContainerDirectoryMaxEntries {
 		entries = entries[:config.ContainerDirectoryMaxEntries]
 	}
-	listing.Entries = o.describeContainerEntries(ctx, deps, req, dir, entries)
+	described := o.describeContainerEntries(ctx, deps, req, dir, entries)
+	listing.Entries, err = followContainerLinks(dir, described, func(command []string) (containerCommandResult, error) {
+		return o.runContainerCommand(ctx, deps, req.Target, req.Container, command)
+	})
+	if err != nil {
+		return nil, err
+	}
 	listing.DetailsAvailable = len(entries) == 0 || anyEntryHasDetails(listing.Entries)
 	return listing, nil
 }
@@ -306,6 +344,9 @@ type fileTransferPlan struct {
 	deps    common.Dependencies
 	// executors run paths.commands, in order.
 	executors []remotecommand.Executor
+	// newExecutor prepares a command a download only learns it needs while it
+	// runs: following the links among the entries it was asked for.
+	newExecutor func(command []string) (remotecommand.Executor, error)
 }
 
 func absoluteLocalPath(raw string) (string, error) {
@@ -352,12 +393,13 @@ func planDownloadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 }
 
 // uploadSize is the file content an upload of the named entries sends. Every
-// entry must be a file or a folder that exists.
+// entry must be a file or a folder that exists, or a link to one.
 func uploadSize(local string, names []string) (int64, error) {
 	var total int64
 	for _, name := range names {
 		source := filepath.Join(local, name)
-		info, err := os.Lstat(source)
+		// A named link is uploaded as what it points to.
+		info, err := os.Stat(source)
 		if err != nil {
 			return 0, localFileError(err)
 		}
@@ -424,29 +466,31 @@ func (o *OperationsCoordinator) prepareFileTransfer(req FileTransferRequest) (fi
 	if err := o.requireShellExecPermission(ctx, deps, ShellSessionRequest{Target: req.Target}); err != nil {
 		return fileTransferPlan{}, err
 	}
-	executors, err := o.buildFileTransferExecutors(deps, req, paths.commands)
-	if err != nil {
-		return fileTransferPlan{}, err
-	}
-	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors}, nil
-}
-
-// buildFileTransferExecutors prepares one exec per command. Nothing runs in
-// the container until an executor streams.
-func (o *OperationsCoordinator) buildFileTransferExecutors(
-	deps common.Dependencies,
-	req FileTransferRequest,
-	commands [][]string,
-) ([]remotecommand.Executor, error) {
-	executors := make([]remotecommand.Executor, 0, len(commands))
-	for _, command := range commands {
-		executor, err := o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
+	newExecutor := func(command []string) (remotecommand.Executor, error) {
+		return o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
 			Container: req.Container,
 			Command:   command,
 			Stdin:     req.Direction == FileTransferUpload,
 			Stdout:    true,
 			Stderr:    true,
 		})
+	}
+	executors, err := buildFileTransferExecutors(newExecutor, paths.commands)
+	if err != nil {
+		return fileTransferPlan{}, err
+	}
+	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors, newExecutor: newExecutor}, nil
+}
+
+// buildFileTransferExecutors prepares one exec per command. Nothing runs in
+// the container until an executor streams.
+func buildFileTransferExecutors(
+	newExecutor func(command []string) (remotecommand.Executor, error),
+	commands [][]string,
+) ([]remotecommand.Executor, error) {
+	executors := make([]remotecommand.Executor, 0, len(commands))
+	for _, command := range commands {
+		executor, err := newExecutor(command)
 		if err != nil {
 			return nil, err
 		}
@@ -680,7 +724,8 @@ func extractionError(err error) error {
 // downloadFiles extracts the container's archives into a staging directory
 // inside the destination and renames the result into place only on success,
 // so a failed or cancelled download leaves nothing behind. A long selection
-// arrives as several archives, one command after another.
+// arrives as several archives, one command after another, and a selected link
+// is fetched again as what it points to.
 func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
 	staging, err := filetransfer.NewStaging(plan.paths.local)
 	if err != nil {
@@ -688,18 +733,119 @@ func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransfe
 	}
 	defer os.RemoveAll(staging)
 
+	extracted, failure := downloadArchives(ctx, transfer, plan.executors, staging)
+	if failure != nil {
+		return *failure
+	}
+	followed, failure := downloadLinkTargets(ctx, transfer, plan, staging, extracted.Links)
+	if failure != nil {
+		return *failure
+	}
+	return commitDownload(staging, plan, mergeFollowedLinks(extracted, followed))
+}
+
+// mergeFollowedLinks adds what following the links fetched to the first
+// archives' result. Each link was counted as left out when it first arrived
+// as a link. One that then landed is not left out, and one that arrived as a
+// link again was counted a second time; either way it is counted once too often.
+func mergeFollowedLinks(first, followed filetransfer.ExtractResult) filetransfer.ExtractResult {
+	merged := first.Merge(followed)
+	for _, name := range first.Links {
+		if slices.Contains(followed.TopLevel, name) || slices.Contains(followed.Links, name) {
+			merged.Skipped--
+		}
+	}
+	return merged
+}
+
+// downloadArchives runs tar commands one after another and extracts each
+// archive into the staging directory. It returns how the copy failed, or nil.
+func downloadArchives(
+	ctx context.Context,
+	transfer *fileTransfer,
+	executors []remotecommand.Executor,
+	staging string,
+) (filetransfer.ExtractResult, *fileCopyResult) {
 	var extracted filetransfer.ExtractResult
-	for _, executor := range plan.executors {
+	for _, executor := range executors {
 		if err := ctx.Err(); err != nil {
-			return fileCopyResult{err: err}
+			return extracted, &fileCopyResult{err: err}
 		}
 		archive, failure := downloadArchive(ctx, transfer, executor, staging)
 		if failure != nil {
-			return *failure
+			return extracted, failure
 		}
 		extracted = extracted.Merge(archive)
 	}
-	return commitDownload(staging, plan, extracted)
+	return extracted, nil
+}
+
+// downloadLinkTargets fetches what the selected links point to, each under its
+// link's name. links are the entries the first archives held as links; only
+// those that were asked for and that the container can follow to a file or a
+// folder are fetched. The rest stay left out: a link that points at nothing,
+// or one in a container without `stat` to say what it points to.
+func downloadLinkTargets(
+	ctx context.Context,
+	transfer *fileTransfer,
+	plan fileTransferPlan,
+	staging string,
+	links []string,
+) (filetransfer.ExtractResult, *fileCopyResult) {
+	commands, err := linkTargetCommands(ctx, plan, links)
+	if err != nil {
+		return filetransfer.ExtractResult{}, &fileCopyResult{err: err}
+	}
+	executors, err := buildFileTransferExecutors(plan.newExecutor, commands)
+	if err != nil {
+		return filetransfer.ExtractResult{}, &fileCopyResult{err: err}
+	}
+	return downloadArchives(ctx, transfer, executors, staging)
+}
+
+// linkTargetCommands are the tar commands that fetch what links point to: one
+// form for links to files, another for links to folders, since tar can only
+// follow every link a command meets or none.
+func linkTargetCommands(ctx context.Context, plan fileTransferPlan, links []string) ([][]string, error) {
+	entries := make([]filetransfer.Entry, 0, len(links))
+	for _, name := range links {
+		// The archive came from the container; follow only what was asked for.
+		if slices.Contains(plan.paths.names, name) {
+			entries = append(entries, filetransfer.Entry{Name: name, Kind: filetransfer.KindSymlink})
+		}
+	}
+	entries, err := followContainerLinks(plan.paths.remote, entries, func(command []string) (containerCommandResult, error) {
+		executor, err := plan.newExecutor(command)
+		if err != nil {
+			return containerCommandResult{}, err
+		}
+		return captureContainerCommand(ctx, executor)
+	})
+	if err != nil {
+		return nil, err
+	}
+	// A cancel while the links were asked about ends the copy here.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var files, folders []string
+	for _, entry := range entries {
+		switch entry.LinkTo {
+		case filetransfer.KindFile:
+			files = append(files, entry.Name)
+		case filetransfer.KindDirectory:
+			folders = append(folders, entry.Name)
+		}
+	}
+	commands, err := filetransfer.LinkedFileCommands(plan.paths.remote, files, config.FileTransferDownloadBatch)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	folderCommands, err := filetransfer.LinkedFolderCommands(plan.paths.remote, folders, config.FileTransferDownloadBatch)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	return append(commands, folderCommands...), nil
 }
 
 // downloadArchive runs one tar command and extracts its archive into the
@@ -758,7 +904,7 @@ func unrequestedEntry(extracted, requested []string) (string, bool) {
 func commitDownload(staging string, plan fileTransferPlan, extracted filetransfer.ExtractResult) fileCopyResult {
 	if len(extracted.TopLevel) == 0 {
 		return fileCopyResult{skipped: extracted.Skipped, err: errorstatus.ClusterOutcome(
-			fmt.Errorf("%s holds nothing that can be copied; symbolic links and special files are skipped", describeRequested(plan.paths.names)))}
+			fmt.Errorf("%s holds nothing that can be copied; links that point at nothing and special files are skipped", describeRequested(plan.paths.names)))}
 	}
 	if name, found := unrequestedEntry(extracted.TopLevel, plan.paths.names); found {
 		return fileCopyResult{err: errorstatus.ClusterOutcome(

@@ -38,8 +38,9 @@ func (c *countingReader) Read(p []byte) (int, error) {
 }
 
 // WriteTar archives the named entries of a local directory into one stream,
-// each file or directory under its own name. onBytes receives file-content
-// byte counts as they are written.
+// each file or directory under its own name. A named entry that is a link is
+// archived as what it points to; links below a named folder stay links.
+// onBytes receives file-content byte counts as they are written.
 func WriteTar(w io.Writer, dir string, names []string, onBytes func(int64)) error {
 	writer := tar.NewWriter(w)
 	for _, name := range names {
@@ -52,13 +53,16 @@ func WriteTar(w io.Writer, dir string, names []string, onBytes func(int64)) erro
 
 // writeTarTree archives one file or directory tree under its base name.
 func writeTarTree(writer *tar.Writer, source string, onBytes func(int64)) error {
-	source = filepath.Clean(source)
-	base := filepath.Base(source)
-	return filepath.WalkDir(source, func(current string, entry fs.DirEntry, err error) error {
+	base := filepath.Base(filepath.Clean(source))
+	root, err := resolveNamed(source)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(root, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		relative, err := filepath.Rel(source, current)
+		relative, err := filepath.Rel(root, current)
 		if err != nil {
 			return err
 		}
@@ -130,11 +134,18 @@ type ExtractResult struct {
 	Skipped int
 	// TopLevel lists the first path segment of everything written, in order.
 	TopLevel []string
+	// Links lists the skipped symbolic links that are entries of the archive's
+	// own root: the ones a caller named, which it may fetch again as what
+	// they point to.
+	Links []string
 }
 
 // Merge adds what a later extraction into the same directory wrote.
 func (r ExtractResult) Merge(later ExtractResult) ExtractResult {
-	merged := ExtractResult{Bytes: r.Bytes + later.Bytes, Skipped: r.Skipped + later.Skipped, TopLevel: slices.Clone(r.TopLevel)}
+	merged := ExtractResult{
+		Bytes: r.Bytes + later.Bytes, Skipped: r.Skipped + later.Skipped,
+		TopLevel: slices.Clone(r.TopLevel), Links: append(slices.Clone(r.Links), later.Links...),
+	}
 	for _, top := range later.TopLevel {
 		if !slices.Contains(merged.TopLevel, top) {
 			merged.TopLevel = append(merged.TopLevel, top)
@@ -160,8 +171,9 @@ func safeEntryPath(name string) (string, error) {
 }
 
 // Extract writes the regular files and directories of a tar stream under dir,
-// which the caller created empty. Links and special files are skipped, so no
-// later entry can be redirected through one. onBytes receives file-content
+// which the caller created empty. Links and special files are never created,
+// so no later entry can be redirected through one: symbolic links and special
+// files are skipped, and a hard link lands as a copy of the file it names. onBytes receives file-content
 // byte counts as they are written.
 func Extract(r io.Reader, dir string, onBytes func(int64)) (ExtractResult, error) {
 	var result ExtractResult
@@ -186,41 +198,76 @@ func extractHeader(reader io.Reader, header *tar.Header, dir string, onBytes fun
 	if err != nil || relative == "" {
 		return err
 	}
-	written, err := extractEntry(reader, header, filepath.Join(dir, filepath.FromSlash(relative)), onBytes)
+	written, err := extractEntry(reader, header, dir, relative, onBytes)
 	if err != nil {
 		return err
 	}
+	top, _, nested := strings.Cut(relative, "/")
 	if written < 0 {
 		result.Skipped++
+		if header.Typeflag == tar.TypeSymlink && !nested {
+			result.Links = append(result.Links, top)
+		}
 		return nil
 	}
 	result.Bytes += written
-	if top, _, _ := strings.Cut(relative, "/"); !slices.Contains(result.TopLevel, top) {
+	if !slices.Contains(result.TopLevel, top) {
 		result.TopLevel = append(result.TopLevel, top)
 	}
 	return nil
 }
 
-// extractEntry writes one entry and returns its content size, or -1 when the
-// entry is a kind that is skipped.
-func extractEntry(reader io.Reader, header *tar.Header, target string, onBytes func(int64)) (int64, error) {
+// extractEntry writes one entry at its relative path under dir and returns
+// its content size, or -1 when the entry is a kind that is skipped.
+func extractEntry(reader io.Reader, header *tar.Header, dir, relative string, onBytes func(int64)) (int64, error) {
+	target := filepath.Join(dir, filepath.FromSlash(relative))
 	switch header.Typeflag {
 	case tar.TypeDir:
 		return 0, os.MkdirAll(target, 0o755)
 	case tar.TypeReg:
-		return extractFile(reader, header, target, onBytes)
+		return writeExtracted(reader, target, header.FileInfo().Mode().Perm(), header.ModTime, onBytes)
+	case tar.TypeLink:
+		return copyEarlierEntry(header, dir, target, onBytes)
 	default:
 		return -1, nil
 	}
 }
 
-func extractFile(reader io.Reader, header *tar.Header, target string, onBytes func(int64)) (int64, error) {
+// copyEarlierEntry writes a hard-link entry as a copy of the file it refers
+// to. tar archives a second name for a file it already archived this way, so
+// the name is a file that was asked for; no link is created. The reference
+// comes from the container: it must stay inside dir like any entry name, and
+// only a regular file this extraction wrote is copied.
+func copyEarlierEntry(header *tar.Header, dir, target string, onBytes func(int64)) (int64, error) {
+	linked, err := safeEntryPath(header.Linkname)
+	if err != nil {
+		return 0, err
+	}
+	source := filepath.Join(dir, filepath.FromSlash(linked))
+	info, err := os.Lstat(source)
+	if err != nil || !info.Mode().IsRegular() {
+		return -1, nil
+	}
+	// The second name can be the file itself: the same path, or on a disk that
+	// ignores case one that differs only by case. Writing it would empty it.
+	if existing, err := os.Lstat(target); err == nil && os.SameFile(info, existing) {
+		return -1, nil
+	}
+	file, err := os.Open(source)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	return writeExtracted(file, target, info.Mode().Perm(), info.ModTime(), onBytes)
+}
+
+// writeExtracted writes one file's content at target and returns its size.
+func writeExtracted(reader io.Reader, target string, perm fs.FileMode, modified time.Time, onBytes func(int64)) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return 0, err
 	}
 	// Keep the permission bits but always let the owner read and replace it.
-	mode := header.FileInfo().Mode().Perm() | 0o600
-	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0o600)
 	if err != nil {
 		return 0, err
 	}
@@ -232,8 +279,8 @@ func extractFile(reader io.Reader, header *tar.Header, target string, onBytes fu
 	if closeErr != nil {
 		return written, closeErr
 	}
-	if !header.ModTime.IsZero() {
-		_ = os.Chtimes(target, header.ModTime, header.ModTime)
+	if !modified.IsZero() {
+		_ = os.Chtimes(target, modified, modified)
 	}
 	return written, nil
 }

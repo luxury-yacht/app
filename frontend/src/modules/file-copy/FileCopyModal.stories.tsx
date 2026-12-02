@@ -42,7 +42,8 @@ const LOCAL: backend.LocalDirectoryListing = {
 const REMOTE: Record<string, filetransfer.Entry[]> = {
   '/': [
     entry('.dockerenv', 'file', 0),
-    entry('bin', 'symlink', 7),
+    // A link the backend followed to a folder, as `/bin -> usr/bin` is.
+    { ...entry('bin', 'symlink'), linkTo: 'directory' } as filetransfer.Entry,
     entry('etc', 'directory'),
     entry('var', 'directory'),
     entry('heap-2026-12-01.hprof', 'file', 222_717_542),

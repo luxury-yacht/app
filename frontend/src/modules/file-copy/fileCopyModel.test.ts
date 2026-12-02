@@ -24,6 +24,12 @@ const entry = (
   hidden: false,
 });
 
+// A link, with what the backend followed it to; none when it could not.
+const link = (name: string, linkTo?: 'directory' | 'file' | 'other', size = 0): BrowserEntry => ({
+  ...entry(name, 'symlink', size),
+  ...(linkTo ? { linkTo: linkTo as BrowserEntry['kind'] } : {}),
+});
+
 const panes = {
   local: { path: '/Users/me/Downloads', entries: [entry('notes.md', 'file', 5)] },
   remote: { path: '/var/log/app', entries: [entry('heap.hprof', 'file', 2048)] },
@@ -92,6 +98,26 @@ describe('planCopy', () => {
     expect(bare).toMatchObject({ status: 'ready', knownBytes: null });
   });
 
+  it('copies a link as the file or folder it points to', () => {
+    // The files of a mounted ConfigMap are links; each is copied as its file.
+    expect(
+      planCopy({ side: 'remote', entries: [link('app.yaml', 'file', 2048)] }, panes)
+    ).toMatchObject({ status: 'ready', names: ['app.yaml'], leftOut: 0, knownBytes: 2048 });
+    // A folder's size is not listed, whether it is reached through a link or not.
+    expect(
+      planCopy(
+        { side: 'local', entries: [link('app.yaml', 'file', 2048), link('current', 'directory')] },
+        panes
+      )
+    ).toMatchObject({
+      status: 'ready',
+      direction: 'upload',
+      names: ['app.yaml', 'current'],
+      leftOut: 0,
+      knownBytes: null,
+    });
+  });
+
   it('leaves links and special files out of a copy of several entries', () => {
     const plan = planCopy(
       {
@@ -108,10 +134,16 @@ describe('planCopy', () => {
   });
 
   it('refuses a selection that holds nothing a copy can take', () => {
-    expect(planCopy({ side: 'remote', entries: [entry('current', 'symlink')] }, panes)).toEqual({
+    // A link that could not be followed points at nothing a copy could take.
+    expect(planCopy({ side: 'remote', entries: [link('current')] }, panes)).toEqual({
       status: 'blocked',
-      reason: 'symlink',
+      reason: 'brokenLink',
       name: 'current',
+    });
+    expect(planCopy({ side: 'remote', entries: [link('tty', 'other')] }, panes)).toEqual({
+      status: 'blocked',
+      reason: 'special',
+      name: 'tty',
     });
     expect(planCopy({ side: 'local', entries: [entry('sock', 'other')] }, panes)).toEqual({
       status: 'blocked',

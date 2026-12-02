@@ -116,7 +116,7 @@ const absoluteRemotePath = (typed: string): string => {
 const trimTypedPath = (typed: string): string => typed.trim();
 
 const BLOCKED_SENTENCES = {
-  symlink: 'is a symbolic link, which can’t be copied. Open the folder it points to instead.',
+  brokenLink: 'is a link that points at nothing, so there is nothing to copy.',
   special: 'is a special file, which can’t be copied.',
 } as const;
 
@@ -131,8 +131,8 @@ const leftOutNote = (leftOut: number): string => {
     return '';
   }
   return leftOut === 1
-    ? ' · 1 link or special file is left out'
-    : ` · ${leftOut} links or special files are left out`;
+    ? ' · 1 broken link or special file is left out'
+    : ` · ${leftOut} broken links or special files are left out`;
 };
 
 /** The question a copy asks before it replaces entries of the same name. */
@@ -165,7 +165,8 @@ const CopySentence = ({ plan, destination, confirmingReplace, waitingFor }: Copy
   if (plan.status === 'blocked') {
     return plan.reason === 'nothingCopyable' ? (
       <>
-        None of the {plan.count} selected items can be copied: links and special files are left out.
+        None of the {plan.count} selected items can be copied: broken links and special files are
+        left out.
       </>
     ) : (
       <>

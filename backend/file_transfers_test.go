@@ -399,6 +399,70 @@ func TestListContainerDirectoryFallsBackOnlyForTheWorkingDirectory(t *testing.T)
 	}
 }
 
+// Mounted ConfigMaps and Secrets are folders of links. Each link is reported
+// with what it points to, so the browser knows it can be copied; a broken one
+// stays unresolved.
+func TestListContainerDirectoryResolvesWhatLinksPointTo(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		switch {
+		case exec.command[0] == "ls":
+			_, _ = io.WriteString(streams.Stdout, "app.yaml\nbroken\nnotes.txt\n")
+		case exec.command[0] == "stat" && exec.command[1] == "-L":
+			_, _ = io.WriteString(streams.Stdout, "regular file|2048|200|/etc/config/app.yaml\n")
+			_, _ = io.WriteString(streams.Stderr, "stat: cannot statx '/etc/config/broken': No such file or directory\n")
+			return errors.New("command terminated with exit code 1")
+		case exec.command[0] == "stat":
+			_, _ = io.WriteString(streams.Stdout, "symbolic link|15|100|/etc/config/app.yaml\n"+
+				"symbolic link|4|100|/etc/config/broken\nregular file|7|100|/etc/config/notes.txt\n")
+		}
+		return nil
+	})
+
+	listing, err := fixture.operations.ListContainerDirectory(podDirectoryRequest("/etc/config"))
+	if err != nil {
+		t.Fatalf("ListContainerDirectory: %v", err)
+	}
+	want := []filetransfer.Entry{
+		{Name: "app.yaml", Kind: filetransfer.KindSymlink, LinkTo: filetransfer.KindFile, Size: 2048, ModifiedUnix: 200, HasDetails: true},
+		{Name: "broken", Kind: filetransfer.KindSymlink, Size: 4, ModifiedUnix: 100, HasDetails: true},
+		{Name: "notes.txt", Kind: filetransfer.KindFile, Size: 7, ModifiedUnix: 100, HasDetails: true},
+	}
+	if !reflect.DeepEqual(listing.Entries, want) {
+		t.Fatalf("entries =\n %+v\nwant\n %+v", listing.Entries, want)
+	}
+	// Only the links are followed, in one more command.
+	wantExecs := []containerExec{
+		{container: "main", command: []string{"ls", "-1Ap", "/etc/config"}},
+		{container: "main", command: []string{"stat", "-c", filetransfer.StatFormat, "/etc/config/app.yaml", "/etc/config/broken", "/etc/config/notes.txt"}},
+		{container: "main", command: []string{"stat", "-L", "-c", filetransfer.StatFormat, "/etc/config/app.yaml", "/etc/config/broken"}},
+	}
+	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExecs) {
+		t.Fatalf("commands = %+v, want %+v", got, wantExecs)
+	}
+}
+
+// When the links cannot be asked about at all (the exec was cut off, not a
+// link that would not follow), the listing fails rather than calling every
+// link broken.
+func TestListContainerDirectoryFailsWhenTheLinksCannotBeAskedAbout(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		switch {
+		case exec.command[0] == "ls":
+			_, _ = io.WriteString(streams.Stdout, "app.yaml\n")
+		case exec.command[0] == "stat" && exec.command[1] == "-L":
+			return errors.New("error reading from error stream: connection reset by peer")
+		case exec.command[0] == "stat":
+			_, _ = io.WriteString(streams.Stdout, "symbolic link|15|100|/etc/config/app.yaml\n")
+		}
+		return nil
+	})
+
+	_, err := fixture.operations.ListContainerDirectory(podDirectoryRequest("/etc/config"))
+	if err == nil || !strings.Contains(err.Error(), "connection reset") {
+		t.Fatalf("error = %v, want the exec failure", err)
+	}
+}
+
 func TestListContainerDirectoryWithoutStatStillListsNames(t *testing.T) {
 	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
 		if exec.command[0] == "ls" {
@@ -808,14 +872,127 @@ func TestDownloadOfSeveralEntriesIsRefusedWhenAnyOfThemExists(t *testing.T) {
 	}
 }
 
-// A selected link is skipped like any link; the rest of the selection still lands.
-func TestDownloadOfSeveralEntriesLandsWhatCanBeCopied(t *testing.T) {
-	archive := tarOf(t, map[string]string{"./app.log": "log"},
-		tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "app.log"})
-	fixture := newFileTransferFixture(t, func(_ context.Context, _ containerExec, streams remotecommand.StreamOptions) error {
-		_, err := streams.Stdout.Write(archive)
+// linkContainer stands in for a container folder holding links. Its first
+// archive of a link is the link itself, as tar reports one; `stat -L` answers
+// with followed, and a command that follows a link gets the content of what it
+// points to.
+type linkContainer struct {
+	// first is what `tar cf` of the selection returns.
+	first []byte
+	// followed is the `stat -L` output; empty means stat could follow nothing.
+	followed string
+	// targets maps the last argument of a following tar command to its archive.
+	targets map[string][]byte
+	// stat, when set, answers `stat -L` instead of followed.
+	stat func(ctx context.Context) error
+}
+
+func (c linkContainer) handler() containerExecHandler {
+	return func(ctx context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		last := exec.command[len(exec.command)-1]
+		switch {
+		case exec.command[0] == "stat" && c.stat != nil:
+			return c.stat(ctx)
+		case exec.command[0] == "stat":
+			if c.followed == "" {
+				_, _ = io.WriteString(streams.Stderr, "stat: cannot statx '"+last+"': No such file or directory\n")
+				return errors.New("command terminated with exit code 1")
+			}
+			_, _ = io.WriteString(streams.Stdout, c.followed)
+			return nil
+		case exec.command[1] == "chf" || strings.HasSuffix(last, "/."):
+			_, err := streams.Stdout.Write(c.targets[last])
+			return err
+		}
+		_, err := streams.Stdout.Write(c.first)
 		return err
-	})
+	}
+}
+
+// A selected link is copied as the file it points to, under the link's name:
+// this is how the files of a mounted ConfigMap or Secret are reached.
+func TestDownloadOfASelectedLinkCopiesTheFileItPointsTo(t *testing.T) {
+	container := linkContainer{
+		first: tarOf(t, map[string]string{"./notes.txt": "notes"},
+			tar.Header{Name: "./app.yaml", Typeflag: tar.TypeSymlink, Linkname: "..data/app.yaml"}),
+		followed: "regular file|6|200|/etc/config/app.yaml\n",
+		targets:  map[string][]byte{"./app.yaml": tarOf(t, map[string]string{"./app.yaml": "key: 1"})},
+	}
+	fixture := newFileTransferFixture(t, container.handler())
+	localDir := t.TempDir()
+
+	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/etc/config", localDir, "app.yaml", "notes.txt")); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	final := fixture.waitForFinal(t)
+	if final.Status != FileTransferStatusCompleted || final.Skipped != 0 || final.BytesCopied != 11 {
+		t.Fatalf("final event = %+v, want completed, 11 bytes, nothing skipped", final)
+	}
+	for name, want := range map[string]string{"app.yaml": "key: 1", "notes.txt": "notes"} {
+		info, err := os.Lstat(filepath.Join(localDir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("%s = %v, %v; want a regular file", name, info, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(localDir, name)); string(got) != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if names := listDir(t, localDir); !reflect.DeepEqual(names, []string{"app.yaml", "notes.txt"}) {
+		t.Fatalf("local directory = %v, want only the two files", names)
+	}
+	// The link is asked about and followed by name; nothing else is.
+	wantExecs := []containerExec{
+		{container: "main", command: []string{"tar", "cf", "-", "-C", "/etc/config", "./app.yaml", "./notes.txt"}},
+		{container: "main", command: []string{"stat", "-L", "-c", filetransfer.StatFormat, "/etc/config/app.yaml"}},
+		{container: "main", command: []string{"tar", "chf", "-", "-C", "/etc/config", "./app.yaml"}},
+	}
+	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExecs) {
+		t.Fatalf("commands = %+v, want %+v", got, wantExecs)
+	}
+}
+
+// A selected link to a folder copies that folder. The links inside it are
+// left out like those inside any copied folder.
+func TestDownloadOfASelectedLinkCopiesTheFolderItPointsTo(t *testing.T) {
+	container := linkContainer{
+		first:    tarOf(t, nil, tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "releases/42"}),
+		followed: "directory|4096|200|/srv/current\n",
+		targets: map[string][]byte{"./current/.": tarOf(t, map[string]string{"./current/./server.jar": "jar-bytes"},
+			tar.Header{Name: "./current/./", Typeflag: tar.TypeDir, Mode: 0o755},
+			tar.Header{Name: "./current/./latest.log", Typeflag: tar.TypeSymlink, Linkname: "/var/log/app.log"})},
+	}
+	fixture := newFileTransferFixture(t, container.handler())
+	localDir := t.TempDir()
+
+	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/srv", localDir, "current")); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	final := fixture.waitForFinal(t)
+	if final.Status != FileTransferStatusCompleted || final.Skipped != 1 {
+		t.Fatalf("final event = %+v, want completed with only the inner link skipped", final)
+	}
+	if got, err := os.ReadFile(filepath.Join(localDir, "current", "server.jar")); err != nil || string(got) != "jar-bytes" {
+		t.Fatalf("current/server.jar = %q, %v", got, err)
+	}
+	if names := listDir(t, filepath.Join(localDir, "current")); !reflect.DeepEqual(names, []string{"server.jar"}) {
+		t.Fatalf("current = %v, want only server.jar", names)
+	}
+	wantExecs := []containerExec{
+		{container: "main", command: []string{"tar", "cf", "-", "-C", "/srv", "./current"}},
+		{container: "main", command: []string{"stat", "-L", "-c", filetransfer.StatFormat, "/srv/current"}},
+		{container: "main", command: []string{"tar", "cf", "-", "-C", "/srv", "./current/."}},
+	}
+	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExecs) {
+		t.Fatalf("commands = %+v, want %+v", got, wantExecs)
+	}
+}
+
+// A link that points at nothing has nothing to copy. It is left out and
+// counted, and the rest of the selection lands.
+func TestDownloadLeavesOutALinkThatCannotBeFollowed(t *testing.T) {
+	container := linkContainer{first: tarOf(t, map[string]string{"./app.log": "log"},
+		tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "gone.log"})}
+	fixture := newFileTransferFixture(t, container.handler())
 	localDir := t.TempDir()
 
 	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/var/log", localDir, "app.log", "current")); err != nil {
@@ -827,18 +1004,19 @@ func TestDownloadOfSeveralEntriesLandsWhatCanBeCopied(t *testing.T) {
 	if names := listDir(t, localDir); !reflect.DeepEqual(names, []string{"app.log"}) {
 		t.Fatalf("local directory = %v, want only app.log", names)
 	}
+	// Nothing is followed blindly: no further tar command runs.
+	if ran := fixture.ranCommands(); len(ran) != 2 || ran[1].command[0] != "stat" {
+		t.Fatalf("commands = %+v, want the archive and one stat", ran)
+	}
 }
 
-// Without stat the browser cannot tell a link from a file, so a selection of
-// only links can reach the backend: nothing lands and the copy says so.
-func TestDownloadOfOnlyLinksFailsAndLeavesNothing(t *testing.T) {
-	archive := tarOf(t, map[string]string{},
-		tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "app.log"},
-		tar.Header{Name: "./latest", Typeflag: tar.TypeSymlink, Linkname: "app.log"})
-	fixture := newFileTransferFixture(t, func(_ context.Context, _ containerExec, streams remotecommand.StreamOptions) error {
-		_, err := streams.Stdout.Write(archive)
-		return err
-	})
+// A selection of nothing but links that cannot be followed: nothing lands and
+// the copy says so.
+func TestDownloadOfOnlyBrokenLinksFailsAndLeavesNothing(t *testing.T) {
+	container := linkContainer{first: tarOf(t, map[string]string{},
+		tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "gone.log"},
+		tar.Header{Name: "./latest", Typeflag: tar.TypeSymlink, Linkname: "gone.log"})}
+	fixture := newFileTransferFixture(t, container.handler())
 	localDir := t.TempDir()
 
 	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/var/log", localDir, "current", "latest")); err != nil {
@@ -850,6 +1028,121 @@ func TestDownloadOfOnlyLinksFailsAndLeavesNothing(t *testing.T) {
 	}
 	if names := listDir(t, localDir); len(names) != 0 {
 		t.Fatalf("local directory = %v, want it left empty", names)
+	}
+}
+
+// Asking what the links point to is part of the copy. If that exec is cut off
+// (a dropped connection here), the copy has failed: reporting it complete with
+// the links quietly missing would be wrong, and nothing may be left behind.
+func TestDownloadFailsWhenTheLinksCannotBeAskedAbout(t *testing.T) {
+	container := linkContainer{
+		first: tarOf(t, map[string]string{"./notes.txt": "notes"},
+			tar.Header{Name: "./app.yaml", Typeflag: tar.TypeSymlink, Linkname: "..data/app.yaml"}),
+		stat: func(context.Context) error {
+			return errors.New("error reading from error stream: connection reset by peer")
+		},
+	}
+	fixture := newFileTransferFixture(t, container.handler())
+	localDir := t.TempDir()
+
+	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/etc/config", localDir, "app.yaml", "notes.txt")); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusFailed {
+		t.Fatalf("final event = %+v, want failed", final)
+	}
+	if names := listDir(t, localDir); len(names) != 0 {
+		t.Fatalf("local directory = %v, want nothing left behind", names)
+	}
+}
+
+// A cancel that arrives while the links are being asked about cancels the
+// copy like one at any other moment.
+func TestCancelWhileFollowingLinksLeavesNothing(t *testing.T) {
+	asking := make(chan struct{})
+	container := linkContainer{
+		first: tarOf(t, map[string]string{"./notes.txt": "notes"},
+			tar.Header{Name: "./app.yaml", Typeflag: tar.TypeSymlink, Linkname: "..data/app.yaml"}),
+		stat: func(ctx context.Context) error {
+			close(asking)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	fixture := newFileTransferFixture(t, container.handler())
+	localDir := t.TempDir()
+
+	transfer, err := fixture.operations.StartFileTransfer(downloadRequest("/etc/config", localDir, "app.yaml", "notes.txt"))
+	if err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	<-asking
+	if err := fixture.operations.CancelFileTransfer(transfer.ID); err != nil {
+		t.Fatalf("CancelFileTransfer: %v", err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCanceled {
+		t.Fatalf("final event = %+v, want canceled", final)
+	}
+	if names := listDir(t, localDir); len(names) != 0 {
+		t.Fatalf("local directory = %v after cancel, want it empty", names)
+	}
+}
+
+// The archives come from the container. A link it adds that was not asked for
+// is never followed, and a following command that returns some other name
+// fails the copy like any archive that does.
+func TestDownloadFollowsOnlyTheLinksThatWereAskedFor(t *testing.T) {
+	uninvited := linkContainer{first: tarOf(t, map[string]string{"./app.log": "log"},
+		tar.Header{Name: "./planted", Typeflag: tar.TypeSymlink, Linkname: "/etc/shadow"})}
+	fixture := newFileTransferFixture(t, uninvited.handler())
+	localDir := t.TempDir()
+	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/var/log", localDir, "app.log")); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCompleted {
+		t.Fatalf("final event = %+v, want completed", final)
+	}
+	if ran := fixture.ranCommands(); len(ran) != 1 {
+		t.Fatalf("commands = %+v, want only the archive that was asked for", ran)
+	}
+
+	swapped := linkContainer{
+		first:    tarOf(t, nil, tar.Header{Name: "./app.yaml", Typeflag: tar.TypeSymlink, Linkname: "..data/app.yaml"}),
+		followed: "regular file|6|200|/etc/config/app.yaml\n",
+		targets:  map[string][]byte{"./app.yaml": tarOf(t, map[string]string{"./app.yaml": "key: 1", "./.zshrc": "planted"})},
+	}
+	fixture = newFileTransferFixture(t, swapped.handler())
+	localDir = t.TempDir()
+	request := downloadRequest("/etc/config", localDir, "app.yaml")
+	request.Overwrite = true
+	if _, err := fixture.operations.StartFileTransfer(request); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusFailed {
+		t.Fatalf("final event = %+v, want failed", final)
+	}
+	if names := listDir(t, localDir); len(names) != 0 {
+		t.Fatalf("local directory = %v, want nothing written", names)
+	}
+}
+
+// A link that is still a link when it is fetched again (it changed, or the
+// container misreports it) is one entry left out, not two.
+func TestDownloadCountsALinkThatWouldNotFollowOnce(t *testing.T) {
+	link := tar.Header{Name: "./current", Typeflag: tar.TypeSymlink, Linkname: "app.log"}
+	container := linkContainer{
+		first:    tarOf(t, map[string]string{"./app.log": "log"}, link),
+		followed: "regular file|3|200|/var/log/current\n",
+		targets:  map[string][]byte{"./current": tarOf(t, nil, link)},
+	}
+	fixture := newFileTransferFixture(t, container.handler())
+	localDir := t.TempDir()
+
+	if _, err := fixture.operations.StartFileTransfer(downloadRequest("/var/log", localDir, "app.log", "current")); err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCompleted || final.Skipped != 1 {
+		t.Fatalf("final event = %+v, want completed with one entry skipped", final)
 	}
 }
 
@@ -959,6 +1252,56 @@ func TestUploadStreamsTheLocalFileIntoTheContainer(t *testing.T) {
 	}
 	if got, want := archivedFiles(t, <-received), map[string]string{"feature-flags.json": `{"a":true}`}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("uploaded files = %q, want %q", got, want)
+	}
+}
+
+// A selected local link uploads the file it points to, under the link's name;
+// a link to this computer's path would mean nothing inside the container.
+func TestUploadOfASelectedLinkSendsTheFileItPointsTo(t *testing.T) {
+	received := make(chan []byte, 1)
+	fixture := newFileTransferFixture(t, func(_ context.Context, _ containerExec, streams remotecommand.StreamOptions) error {
+		data, err := io.ReadAll(streams.Stdin)
+		received <- data
+		return err
+	})
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "flags-v2.json"), []byte(`{"a":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("flags-v2.json", filepath.Join(localDir, "flags.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	transfer, err := fixture.operations.StartFileTransfer(uploadRequest(localDir, "/etc/checkout", "flags.json"))
+	if err != nil {
+		t.Fatalf("StartFileTransfer: %v", err)
+	}
+	if transfer.TotalBytes != 10 {
+		t.Fatalf("TotalBytes = %d, want the 10 bytes of the file the link points to", transfer.TotalBytes)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCompleted || final.BytesCopied != 10 {
+		t.Fatalf("final event = %+v, want completed with 10 bytes", final)
+	}
+	if got, want := archivedFiles(t, <-received), map[string]string{"flags.json": `{"a":true}`}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("uploaded files = %q, want %q", got, want)
+	}
+}
+
+func TestUploadOfALinkThatPointsNowhereIsRefusedBeforeAnythingRuns(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(context.Context, containerExec, remotecommand.StreamOptions) error {
+		return nil
+	})
+	localDir := t.TempDir()
+	if err := os.Symlink("gone.json", filepath.Join(localDir, "flags.json")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	_, err := fixture.operations.StartFileTransfer(uploadRequest(localDir, "/etc/checkout", "flags.json"))
+	if status := errorstatus.Classify(err); err == nil || !status.Expected {
+		t.Fatalf("error = %v (%+v), want a routine refusal", err, status)
+	}
+	if ran := fixture.ranCommands(); len(ran) != 0 {
+		t.Fatalf("commands ran for a refused upload: %+v", ran)
 	}
 }
 

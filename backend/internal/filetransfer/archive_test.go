@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -113,7 +114,9 @@ func TestWriteTarDoesNotCarryLocalOwnership(t *testing.T) {
 
 // Like `kubectl cp`, an upload carries a link as a link rather than a copy of
 // what it points at.
-func TestWriteTarKeepsSymlinksAsLinks(t *testing.T) {
+// A link inside a copied folder stays a link: only the entries that were named
+// are followed.
+func TestWriteTarKeepsLinksInsideAFolderAsLinks(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "release")
 	writeFile(t, filepath.Join(source, "v2.txt"), "two")
 	if err := os.Symlink("v2.txt", filepath.Join(source, "current")); err != nil {
@@ -132,6 +135,54 @@ func TestWriteTarKeepsSymlinksAsLinks(t *testing.T) {
 		}
 	}
 	t.Fatal("the symlink is missing from the archive")
+}
+
+// A named entry that is a link is archived as what it points to, under the
+// link's own name: a file's content, or a folder's whole tree.
+func TestWriteTarFollowsANamedLink(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "release", "v2.txt"), "two")
+	if err := os.Symlink(filepath.Join("release", "v2.txt"), filepath.Join(dir, "current.txt")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink("release", filepath.Join(dir, "latest")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("v2.txt", filepath.Join(dir, "release", "inner")); err != nil {
+		t.Fatal(err)
+	}
+
+	var archive bytes.Buffer
+	var written int64
+	if err := WriteTar(&archive, dir, []string{"current.txt", "latest"}, func(n int64) { written += n }); err != nil {
+		t.Fatalf("WriteTar: %v", err)
+	}
+	got := map[string]byte{}
+	for _, header := range readTarHeaders(t, archive.Bytes()) {
+		got[header.Name] = header.Typeflag
+	}
+	want := map[string]byte{
+		"current.txt":   tar.TypeReg,
+		"latest/":       tar.TypeDir,
+		"latest/v2.txt": tar.TypeReg,
+		"latest/inner":  tar.TypeSymlink,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("archive entries = %v, want %v", got, want)
+	}
+	if written != 6 {
+		t.Errorf("content bytes = %d, want both copies of the 3-byte file", written)
+	}
+}
+
+func TestWriteTarFailsForANamedLinkThatPointsNowhere(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("gone", filepath.Join(dir, "broken")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := WriteTar(io.Discard, dir, []string{"broken"}, nil); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("WriteTar error = %v, want a not-exist error", err)
+	}
 }
 
 func buildTar(t *testing.T, entries []tar.Header, bodies map[string]string) *bytes.Buffer {
@@ -183,8 +234,8 @@ func TestExtractSkipsLinksAndSpecialFiles(t *testing.T) {
 		{Name: "./app/", Typeflag: tar.TypeDir, Mode: 0o755},
 		{Name: "./app/real.log", Typeflag: tar.TypeReg},
 		{Name: "./app/current", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
-		{Name: "./app/hard", Typeflag: tar.TypeLink, Linkname: "./app/real.log"},
 		{Name: "./app/fifo", Typeflag: tar.TypeFifo},
+		{Name: "./latest", Typeflag: tar.TypeSymlink, Linkname: "app"},
 	}, map[string]string{"./app/real.log": "line"})
 
 	result, err := Extract(archive, dest, nil)
@@ -192,15 +243,102 @@ func TestExtractSkipsLinksAndSpecialFiles(t *testing.T) {
 		t.Fatalf("Extract: %v", err)
 	}
 	if result.Skipped != 3 {
-		t.Errorf("Skipped = %d, want 3 (symlink, hard link, fifo)", result.Skipped)
+		t.Errorf("Skipped = %d, want 3 (two symlinks, fifo)", result.Skipped)
 	}
-	for _, name := range []string{"current", "hard", "fifo"} {
-		if _, err := os.Lstat(filepath.Join(dest, "app", name)); err == nil {
+	// Only a link that was itself named to the archive can be followed later.
+	if !reflect.DeepEqual(result.Links, []string{"latest"}) {
+		t.Errorf("Links = %v, want the one top-level link", result.Links)
+	}
+	for _, name := range []string{"app/current", "app/fifo", "latest"} {
+		if _, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(name))); err == nil {
 			t.Errorf("%s was created; links and special files must be skipped", name)
 		}
 	}
 	if got, err := os.ReadFile(filepath.Join(dest, "app", "real.log")); err != nil || string(got) != "line" {
 		t.Errorf("real.log = %q, %v", got, err)
+	}
+}
+
+// tar archives a second name for a file it already archived (a hard link, or
+// with -h a second link to the same file) as a reference to the first. That
+// name is a file the user asked for, so it lands as a copy; no link is made.
+func TestExtractCopiesAFileArchivedUnderASecondName(t *testing.T) {
+	dest := t.TempDir()
+	archive := buildTar(t, []tar.Header{
+		{Name: "./app.yaml", Typeflag: tar.TypeReg},
+		{Name: "./same.yaml", Typeflag: tar.TypeLink, Linkname: "./app.yaml"},
+	}, map[string]string{"./app.yaml": "key: 1"})
+
+	var counted int64
+	result, err := Extract(archive, dest, func(n int64) { counted += n })
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if result.Skipped != 0 || result.Bytes != 12 || counted != 12 {
+		t.Errorf("result = %+v (counted %d), want both files counted and none skipped", result, counted)
+	}
+	if !reflect.DeepEqual(result.TopLevel, []string{"app.yaml", "same.yaml"}) {
+		t.Errorf("TopLevel = %v, want both names", result.TopLevel)
+	}
+	info, err := os.Lstat(filepath.Join(dest, "same.yaml"))
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("same.yaml = %v, %v; want a regular file", info, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "same.yaml")); string(got) != "key: 1" {
+		t.Errorf("same.yaml = %q, want the first file's content", got)
+	}
+}
+
+// On a disk that ignores case, a second name that differs only by case is the
+// file that is already there. Copying it onto itself would empty it; the
+// content must survive on every filesystem.
+func TestExtractKeepsAFileWhoseSecondNameIsTheSameFileHere(t *testing.T) {
+	dest := t.TempDir()
+	archive := buildTar(t, []tar.Header{
+		{Name: "./d/readme", Typeflag: tar.TypeReg},
+		{Name: "./d/README", Typeflag: tar.TypeLink, Linkname: "./d/readme"},
+	}, map[string]string{"./d/readme": "content"})
+
+	if _, err := Extract(archive, dest, nil); err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dest, "d", "readme")); err != nil || string(got) != "content" {
+		t.Errorf("readme = %q, %v; want its content kept", got, err)
+	}
+}
+
+// The reference comes from the container too. One that leaves the destination
+// is refused like any other entry; one to something that was not extracted
+// has nothing to copy.
+func TestExtractDoesNotFollowASecondNameOutOfTheArchive(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "secret.txt"), "secret")
+	for _, linkname := range []string{"../secret.txt", filepath.Join(root, "secret.txt")} {
+		dest := filepath.Join(root, "dest")
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		archive := buildTar(t, []tar.Header{{Name: "./copy.txt", Typeflag: tar.TypeLink, Linkname: linkname}}, nil)
+		if _, err := Extract(archive, dest, nil); !errors.Is(err, ErrUnsafeArchive) {
+			t.Errorf("Extract(link to %q) error = %v, want ErrUnsafeArchive", linkname, err)
+		}
+		if _, err := os.Lstat(filepath.Join(dest, "copy.txt")); err == nil {
+			t.Errorf("link to %q was written", linkname)
+		}
+	}
+
+	dest := t.TempDir()
+	archive := buildTar(t, []tar.Header{
+		{Name: "./dir/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "./missing.txt", Typeflag: tar.TypeLink, Linkname: "./never-archived.txt"},
+		{Name: "./folder.txt", Typeflag: tar.TypeLink, Linkname: "./dir"},
+	}, nil)
+	result, err := Extract(archive, dest, nil)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if result.Skipped != 2 || !reflect.DeepEqual(result.TopLevel, []string{"dir"}) {
+		t.Errorf("result = %+v, want both references skipped", result)
 	}
 }
 

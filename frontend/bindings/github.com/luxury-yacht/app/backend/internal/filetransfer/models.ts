@@ -9,12 +9,22 @@ export interface Entry {
     "kind": EntryKind;
 
     /**
-     * Size is in bytes, for files and symlinks. Meaningful only with HasDetails.
+     * LinkTo is what a symbolic link points to once followed to its end: a
+     * directory, a file or something else. Empty for an entry that is not a
+     * link, and for a link that cannot be followed (its target is gone or out
+     * of reach), which has nothing to copy.
+     */
+    "linkTo"?: EntryKind;
+
+    /**
+     * Size is in bytes, for files and symlinks; a link that could be followed
+     * carries the size of what it points to. Meaningful only with HasDetails.
      */
     "size": number;
 
     /**
-     * ModifiedUnix is seconds since the epoch. Meaningful only with HasDetails.
+     * ModifiedUnix is seconds since the epoch, of what a followed link points
+     * to. Meaningful only with HasDetails.
      */
     "modifiedUnix": number;
 

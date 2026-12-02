@@ -92,8 +92,19 @@ func ListCommand(dir string) ([]string, error) {
 // StatCommand reads type, size and modification time for names inside an
 // already cleaned directory.
 func StatCommand(dir string, names []string) []string {
-	command := make([]string, 0, len(names)+3)
-	command = append(command, "stat", "-c", StatFormat)
+	return statCommand(dir, names)
+}
+
+// FollowedStatCommand is StatCommand for what the named links point to.
+func FollowedStatCommand(dir string, names []string) []string {
+	return statCommand(dir, names, "-L")
+}
+
+func statCommand(dir string, names []string, flags ...string) []string {
+	command := make([]string, 0, len(names)+len(flags)+3)
+	command = append(command, "stat")
+	command = append(command, flags...)
+	command = append(command, "-c", StatFormat)
 	for _, name := range names {
 		command = append(command, joinRemote(dir, name))
 	}
@@ -128,10 +139,29 @@ func isSingleEntryName(name string) bool {
 	return !strings.ContainsAny(name, "/\x00"+string(filepath.Separator))
 }
 
-// DownloadCommand archives entries of one directory to stdout. The archive is
-// rooted at the directory and names each entry "./<name>", so extraction sees
+// archiveForm is one way tar archives named entries of a directory.
+type archiveForm struct {
+	// mode is tar's operation and options.
+	mode string
+	// suffix follows each "./<name>" argument.
+	suffix string
+}
+
+var (
+	// archiveAsListed archives each entry as it is; a link stays a link.
+	archiveAsListed = archiveForm{mode: "cf"}
+	// archiveLinkedFiles follows links (-h). tar follows every link a command
+	// meets, so this form is only for names known to be links to files.
+	archiveLinkedFiles = archiveForm{mode: "chf"}
+	// archiveLinkedFolders names each link through itself ("name/."), which
+	// archives the folder it points to and leaves the links inside as links.
+	archiveLinkedFolders = archiveForm{mode: "cf", suffix: "/."}
+)
+
+// command archives entries of one directory to stdout. The archive is rooted
+// at the directory and names each entry "./<name>", so extraction sees
 // relative names and a name starting with "-" is not an option.
-func DownloadCommand(dir string, names []string) ([]string, error) {
+func (f archiveForm) command(dir string, names []string) ([]string, error) {
 	cleaned, err := CleanRemotePath(dir)
 	if err != nil {
 		return nil, err
@@ -141,30 +171,60 @@ func DownloadCommand(dir string, names []string) ([]string, error) {
 		return nil, err
 	}
 	command := make([]string, 0, len(entries)+5)
-	command = append(command, "tar", "cf", "-", "-C", cleaned)
+	command = append(command, "tar", f.mode, "-", "-C", cleaned)
 	for _, name := range entries {
-		command = append(command, "./"+name)
+		command = append(command, "./"+name+f.suffix)
 	}
 	return command, nil
 }
 
-// DownloadCommands archives entries of one directory with as many commands as
-// it takes to give each at most batch names, in order. Exec passes a command's
-// arguments in the request, so a long selection cannot go in one.
-func DownloadCommands(dir string, names []string, batch int) ([][]string, error) {
+// commands is command for as many commands as it takes to give each at most
+// batch names, in order. Exec passes a command's arguments in the request, so
+// a long selection cannot go in one.
+func (f archiveForm) commands(dir string, names []string, batch int) ([][]string, error) {
 	entries, err := CleanEntryNames(names)
 	if err != nil {
 		return nil, err
 	}
 	commands := make([][]string, 0, (len(entries)+batch-1)/batch)
 	for chunk := range slices.Chunk(entries, batch) {
-		command, err := DownloadCommand(dir, chunk)
+		command, err := f.command(dir, chunk)
 		if err != nil {
 			return nil, err
 		}
 		commands = append(commands, command)
 	}
 	return commands, nil
+}
+
+// DownloadCommand archives entries of one directory to stdout, each as it is
+// listed: a symbolic link is archived as a link, not as what it points to.
+func DownloadCommand(dir string, names []string) ([]string, error) {
+	return archiveAsListed.command(dir, names)
+}
+
+// DownloadCommands is DownloadCommand for a selection of any length, in
+// commands of at most batch names.
+func DownloadCommands(dir string, names []string, batch int) ([][]string, error) {
+	return archiveAsListed.commands(dir, names, batch)
+}
+
+// LinkedFileCommands archives the files that the named links point to, each
+// under its link's name. Without names there is nothing to run.
+func LinkedFileCommands(dir string, names []string, batch int) ([][]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	return archiveLinkedFiles.commands(dir, names, batch)
+}
+
+// LinkedFolderCommands archives the folders that the named links point to,
+// each under its link's name. Without names there is nothing to run.
+func LinkedFolderCommands(dir string, names []string, batch int) ([][]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	return archiveLinkedFolders.commands(dir, names, batch)
 }
 
 // UploadCommand extracts a tar stream from stdin into a directory. It is the
@@ -194,4 +254,20 @@ func IsMissingExecutable(err error, stderr string) bool {
 		return exit.ExitStatus() == 126 || exit.ExitStatus() == 127
 	}
 	return strings.Contains(message, "exit code 127") || strings.Contains(message, "exit code 126")
+}
+
+// IsCommandExit reports whether an exec failed because of the command itself:
+// it ran and exited with an error status, or the container has no such
+// program. That is an answer from the container. Any other failure means the
+// exec was cut off (cancelled, timed out, connection lost) and says nothing
+// about what the command would have reported.
+func IsCommandExit(err error, stderr string) bool {
+	if err == nil {
+		return false
+	}
+	if IsMissingExecutable(err, stderr) {
+		return true
+	}
+	var exit interface{ ExitStatus() int }
+	return errors.As(err, &exit) || strings.Contains(err.Error(), "exit code")
 }

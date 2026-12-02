@@ -44,14 +44,44 @@ Pod. It is a cluster-scoped runtime operation
 - The archive a download receives comes from the container and is not trusted:
   - Entries that are absolute or leave the destination are refused
     (`filetransfer.ErrUnsafeArchive`).
-  - Symbolic links, hard links and special files are never created, so no later
-    entry can be redirected through one. The final event counts them in
-    `Skipped`. A link is therefore not copyable; the browser says so instead of
-    offering the copy.
+  - Links and special files are never created, so no later entry can be
+    redirected through one. Symbolic links and special files are skipped and
+    the final event counts them in `Skipped`. A hard-link entry, which is how
+    tar archives a second name for a file it already archived, lands as a copy
+    of that file: its reference must stay inside the staging folder like any
+    entry name, and only a regular file the same extraction wrote is copied.
+    It is a copy, not a local hard link, so editing one downloaded file never
+    changes another.
   - Only the entries that were asked for may land in the destination. An
     archive holding any other top-level name fails the copy, even with
-    overwrite on. A requested entry that held nothing copyable (a link) is
-    left out; the copy fails only when nothing at all landed.
+    overwrite on. A requested entry that held nothing copyable (a link that
+    points at nothing) is left out; the copy fails only when nothing at all
+    landed.
+- A link the user selects is copied as the file or folder it points to, under
+  the link's name. Links inside a copied folder are not followed. tar can only
+  follow every link a command meets (`-h`) or none, and following all of them
+  is not safe: a link cycle crashes GNU tar, and one broken link inside a
+  folder fails the whole archive. So:
+  - A listing runs one more `stat -L -c` for the entries that are links and
+    records what each points to in `Entry.LinkTo` (with that target's size and
+    time). A link `stat` cannot follow has no `LinkTo`.
+  - A download first archives the selection as listed. Requested entries that
+    arrive as links are then asked about with `stat -L`, and fetched with
+    `tar chf … ./name` when they point to a file or `tar cf … ./name/.` when
+    they point to a folder (`filetransfer.LinkedFileCommands`,
+    `LinkedFolderCommands`), into the same staging folder before the one
+    commit. The backend decides this from the container's own answers, not
+    from the listing the frontend holds. A link that cannot be followed, or
+    any link in a container without `stat`, stays skipped.
+  - Only `stat` itself exiting non-zero, or being absent, means "cannot be
+    followed" (`filetransfer.IsCommandExit`). An exec that was cut off
+    (cancelled, timed out, connection lost) fails the listing or the copy like
+    a failure at any other step, and a cancelled copy still leaves nothing
+    behind.
+  - An upload archives a named local link as what it points to
+    (`filetransfer.WriteTar`); one that points at nothing refuses the upload
+    before anything runs. Links inside an uploaded folder are archived as
+    links, as before.
 - A download extracts into a hidden staging folder inside the destination and
   renames the result into place only on success, after the last command. A
   failed or cancelled download leaves nothing behind, and an existing entry of
@@ -93,9 +123,10 @@ Pod. It is a cluster-scoped runtime operation
 - Changing the container drops a row selected in the old one (two containers
   can list the same folder) and keeps a row selected on this computer.
 - Two panes, This Computer and Container, each render the shared `GridTable`.
-  A pointer click selects a row; a folder's name (or a link's, which may point
-  at a folder) opens it; Enter opens a focused folder and selects anything
-  else ([gridtable-interaction.md](../frontend/gridtable-interaction.md)).
+  A pointer click selects a row; the name of a folder, or of a link to a
+  folder, opens it; Enter opens a focused one and selects anything else
+  ([gridtable-interaction.md](../frontend/gridtable-interaction.md)). A link
+  to a file is a file: it is selected and copied, not opened.
 - Rows are selected on one side at a time, as in a file browser: a click
   selects one row, Command/Ctrl+click adds or removes a row, Shift+click takes
   the range from the last row clicked that way (with Command/Ctrl it adds the
@@ -111,9 +142,10 @@ Pod. It is a cluster-scoped runtime operation
   panes starts the copy, its arrow pointing the way the copy goes (left for a
   download, right for an upload; down and up when a narrow window stacks the
   panes). The footer states the copy in words.
-- Several selected rows go in one copy. Links and special files among them
-  are left out and the footer says how many; a selection of nothing else
-  cannot be copied.
+- Several selected rows go in one copy. A link counts as what it points to
+  (`copiedKind` in `fileCopyModel.ts`). Special files and links that point at
+  nothing are left out and the footer says how many; a selection of nothing
+  else cannot be copied.
 - Names already present in the destination folder ask once before they are
   replaced, in the footer; the direction button is disabled until that is
   answered. Replace replaces all of them; Keep Existing copies nothing.
@@ -161,6 +193,9 @@ Run the backend tests for `backend/internal/filetransfer` and the
 `file_transfers` cases in `backend`, and the `file-copy` and Shell frontend
 tests. They cover listing, both directions, name clashes, cancellation,
 cluster removal, missing tools and unsafe archives against a scripted
-container. Verify against a real cluster before release: a GNU image and a
-BusyBox image differ in `ls`, `stat` and `tar`, and only the GNU tools have
-been exercised by hand.
+container. The link commands (`stat -L`, `tar chf`, `tar cf … ./name/.`)
+and hard-link entries were checked against GNU tar (`debian:stable-slim`) and
+BusyBox tar (`busybox:stable`) in local containers, through `Extract`. Verify
+against a real cluster before release: a GNU image and a BusyBox image differ
+in `ls`, `stat` and `tar`, and only the GNU tools have been exercised by hand
+through the app.

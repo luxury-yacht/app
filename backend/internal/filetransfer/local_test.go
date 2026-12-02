@@ -3,6 +3,7 @@ package filetransfer
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -38,11 +39,50 @@ func TestListLocalReportsKindsAndSizes(t *testing.T) {
 	if got := byName["sub"]; got.Kind != KindDirectory {
 		t.Errorf("sub = %+v, want a directory", got)
 	}
-	if got := byName["link"]; got.Kind != KindSymlink {
-		t.Errorf("link = %+v, want a symlink", got)
+	// A link reports what it points to, with that file's size.
+	if got := byName["link"]; got.Kind != KindSymlink || got.LinkTo != KindFile || got.Size != 5 {
+		t.Errorf("link = %+v, want a symlink to a 5-byte file", got)
 	}
 	if len(entries) != 3 {
 		t.Errorf("got %d entries, want 3", len(entries))
+	}
+}
+
+func TestListLocalSaysWhatLinksPointTo(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "release", "v2.txt"), "two")
+	if err := os.Symlink("release", filepath.Join(dir, "current")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink("gone", filepath.Join(dir, "broken")); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := ListLocal(dir)
+	if err != nil {
+		t.Fatalf("ListLocal: %v", err)
+	}
+	linkTo := map[string]EntryKind{}
+	for _, entry := range entries {
+		if entry.Kind == KindSymlink {
+			linkTo[entry.Name] = entry.LinkTo
+		}
+	}
+	// A broken link points at nothing a copy could take.
+	if want := map[string]EntryKind{"current": KindDirectory, "broken": ""}; !reflect.DeepEqual(linkTo, want) {
+		t.Fatalf("link targets = %v, want %v", linkTo, want)
+	}
+}
+
+func TestLocalSizeFollowsTheNamedLink(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "release", "v2.txt"), "two")
+	writeFile(t, filepath.Join(dir, "release", "notes.md"), "12345")
+	if err := os.Symlink("release", filepath.Join(dir, "current")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if size, err := LocalSize(filepath.Join(dir, "current")); err != nil || size != 8 {
+		t.Fatalf("LocalSize = %d, %v; want the 8 bytes under the folder the link points to", size, err)
 	}
 }
 

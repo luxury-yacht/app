@@ -45,8 +45,8 @@ export type CopyDirection = 'download' | 'upload';
 
 export type CopyPlan =
   | { status: 'idle' }
-  /** The one selected entry is a kind a copy leaves out. */
-  | { status: 'blocked'; reason: 'symlink' | 'special'; name: string }
+  /** The one selected entry is one a copy leaves out. */
+  | { status: 'blocked'; reason: 'brokenLink' | 'special'; name: string }
   /** Several entries are selected and a copy leaves every one of them out. */
   | { status: 'blocked'; reason: 'nothingCopyable'; count: number }
   | {
@@ -62,7 +62,7 @@ export type CopyPlan =
       destination: string;
       /** The names that already exist in the destination folder. */
       replaces: string[];
-      /** Selected links and special files, which the copy leaves out. */
+      /** Selected special files and links that point at nothing, which the copy leaves out. */
       leftOut: number;
       /** File-content bytes to copy, when the listing knows them all. */
       knownBytes: number | null;
@@ -102,14 +102,24 @@ export const abbreviateHome = (path: string, home: string): string => {
 
 const { KindDirectory, KindFile, KindSymlink } = filetransfer.EntryKind;
 
-const isCopyable = (entry: BrowserEntry): boolean =>
-  entry.kind === KindFile || entry.kind === KindDirectory;
+/**
+ * What a copy of the entry produces. A selected link is copied as the file or
+ * folder it points to, so it counts as that; a link the backend could not
+ * follow points at nothing a copy could take.
+ */
+export const copiedKind = (entry: BrowserEntry): BrowserEntry['kind'] | null =>
+  entry.kind === KindSymlink ? entry.linkTo || null : entry.kind;
+
+const isCopyable = (entry: BrowserEntry): boolean => {
+  const kind = copiedKind(entry);
+  return kind === KindFile || kind === KindDirectory;
+};
 
 // A folder's size is not listed, and neither is a file's without details.
 const copiedBytes = (entries: readonly BrowserEntry[]): number | null => {
   let total = 0;
   for (const entry of entries) {
-    if (entry.kind !== KindFile || !entry.hasDetails) {
+    if (copiedKind(entry) !== KindFile || !entry.hasDetails) {
       return null;
     }
     total += entry.size;
@@ -124,7 +134,7 @@ const blockedPlan = (entries: readonly BrowserEntry[]): CopyPlan => {
   const [entry] = entries;
   return {
     status: 'blocked',
-    reason: entry.kind === KindSymlink ? 'symlink' : 'special',
+    reason: copiedKind(entry) === null ? 'brokenLink' : 'special',
     name: entry.name,
   };
 };

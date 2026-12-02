@@ -30,6 +30,10 @@ const entry = (
     hidden: false,
   }) as filetransfer.Entry;
 
+// A link the backend followed to a file or a folder.
+const linkTo = (name: string, target: 'directory' | 'file', size = 0): filetransfer.Entry =>
+  ({ ...entry(name, 'symlink', size), linkTo: target }) as filetransfer.Entry;
+
 // An entry the backend marks hidden: a dot-name, or one the OS flags.
 const hiddenEntry = (name: string, kind: 'directory' | 'file' = 'file'): filetransfer.Entry => ({
   ...entry(name, kind, 1),
@@ -462,7 +466,66 @@ describe('FileCopyModal', () => {
     ]);
   });
 
-  it('does not offer to copy a symbolic link', async () => {
+  // A mounted ConfigMap or Secret is a folder of links to its files.
+  const answerWithLinks = () => {
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [linkTo('app.yaml', 'file', 6), linkTo('releases', 'directory')])
+    );
+  };
+
+  it('copies a selected link as the file it points to', async () => {
+    answerWithLinks();
+    await open();
+    await select('Container', 'app.yaml');
+
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ direction: 'download', names: ['app.yaml'] })],
+    ]);
+  });
+
+  it('opens a link to a folder from its name, and offers no such thing for a link to a file', async () => {
+    answerWithLinks();
+    await open();
+
+    // A link to a file is a file: its name is not a way into a folder.
+    expect(button('app.yaml', pane('Container'))).toBeUndefined();
+    await click(requireValue(button('releases', pane('Container')), 'releases folder link'));
+
+    expect(lastListing()).toMatchObject({ path: '/releases' });
+  });
+
+  it('opens a link to a folder with Enter, as it opens a folder', async () => {
+    answerWithLinks();
+    await open();
+    const table = requireValue(
+      pane('Container').querySelector<HTMLElement>('table[tabindex="0"]'),
+      'Container table'
+    );
+    const press = async (key: string) => {
+      await act(async () => {
+        table.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      });
+      await app.settle();
+    };
+    await act(async () => {
+      table.focus();
+    });
+
+    // Rows: app.yaml (a link to a file), then releases (a link to a folder).
+    // Focus starts on the first row; Enter on a link to a file selects it and
+    // nothing opens.
+    await press('Enter');
+    expect(selected('Container')).toEqual(['app.yaml']);
+    expect(lastListing()).toMatchObject({ path: '' });
+
+    await press('ArrowDown');
+    await press('Enter');
+    expect(lastListing()).toMatchObject({ path: '/releases' });
+  });
+
+  it('does not offer to copy a link that points at nothing', async () => {
     await open();
     await select('Container', 'current');
 

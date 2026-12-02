@@ -1,6 +1,7 @@
 package filetransfer
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -20,9 +21,16 @@ const (
 type Entry struct {
 	Name string    `json:"name"`
 	Kind EntryKind `json:"kind"`
-	// Size is in bytes, for files and symlinks. Meaningful only with HasDetails.
+	// LinkTo is what a symbolic link points to once followed to its end: a
+	// directory, a file or something else. Empty for an entry that is not a
+	// link, and for a link that cannot be followed (its target is gone or out
+	// of reach), which has nothing to copy.
+	LinkTo EntryKind `json:"linkTo,omitempty"`
+	// Size is in bytes, for files and symlinks; a link that could be followed
+	// carries the size of what it points to. Meaningful only with HasDetails.
 	Size int64 `json:"size"`
-	// ModifiedUnix is seconds since the epoch. Meaningful only with HasDetails.
+	// ModifiedUnix is seconds since the epoch, of what a followed link points
+	// to. Meaningful only with HasDetails.
 	ModifiedUnix int64 `json:"modifiedUnix"`
 	// HasDetails is false when only the name and directory-ness are known,
 	// which is all a container without `stat` can report.
@@ -106,9 +114,9 @@ func parseStatLine(line, prefix string) (string, statDetails, bool) {
 	return strings.TrimPrefix(parts[3], prefix), details, true
 }
 
-// ApplyStatDetails merges `stat -c StatFormat` output for paths under dir into
-// the entries. Entries stat did not report keep what the name listing said.
-func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
+// parseStatOutput reads `stat -c StatFormat` output for paths under dir, by
+// entry name. Lines that are not such a path are ignored.
+func parseStatOutput(dir, output string) map[string]statDetails {
 	prefix := joinRemote(dir, "")
 	byName := make(map[string]statDetails)
 	for _, line := range strings.Split(output, "\n") {
@@ -116,6 +124,13 @@ func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
 			byName[name] = details
 		}
 	}
+	return byName
+}
+
+// ApplyStatDetails merges `stat -c StatFormat` output for paths under dir into
+// the entries. Entries stat did not report keep what the name listing said.
+func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
+	byName := parseStatOutput(dir, output)
 	merged := make([]Entry, len(entries))
 	for i, entry := range entries {
 		merged[i] = entry
@@ -127,6 +142,25 @@ func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
 		merged[i].Size = details.size
 		merged[i].ModifiedUnix = details.modified
 		merged[i].HasDetails = true
+	}
+	return merged
+}
+
+// ApplyLinkTargets merges `stat -L -c StatFormat` output for paths under dir
+// into the entries that are links: each takes the kind, size and time of what
+// it points to. A link stat could not follow keeps its own details and no
+// LinkTo; entries that are not links are left alone.
+func ApplyLinkTargets(entries []Entry, dir, output string) []Entry {
+	targets := parseStatOutput(dir, output)
+	merged := slices.Clone(entries)
+	for i, entry := range merged {
+		target, ok := targets[entry.Name]
+		if entry.Kind != KindSymlink || !ok || target.kind == KindSymlink {
+			continue
+		}
+		merged[i].LinkTo = target.kind
+		merged[i].Size = target.size
+		merged[i].ModifiedUnix = target.modified
 	}
 	return merged
 }

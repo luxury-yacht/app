@@ -19,8 +19,8 @@ func localKind(mode fs.FileMode) EntryKind {
 	}
 }
 
-// ListLocal lists a directory on this computer. Symlinks are reported as
-// links, not followed.
+// ListLocal lists a directory on this computer. A symlink is reported as a
+// link, with what it points to when that can be reached.
 func ListLocal(dir string) ([]Entry, error) {
 	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
@@ -43,16 +43,53 @@ func ListLocal(dir string) ([]Entry, error) {
 		if entry.Kind == KindFile || entry.Kind == KindSymlink {
 			entry.Size = info.Size()
 		}
+		if entry.Kind == KindSymlink {
+			entry = followLocalLink(entry, filepath.Join(dir, entry.Name))
+		}
 		entries = append(entries, entry)
 	}
 	return entries, nil
 }
 
+// followLocalLink gives a link entry the kind, size and time of what it
+// points to. A link that cannot be followed is returned as it was.
+func followLocalLink(entry Entry, path string) Entry {
+	target, err := os.Stat(path)
+	if err != nil {
+		return entry
+	}
+	entry.LinkTo = localKind(target.Mode())
+	entry.ModifiedUnix = target.ModTime().Unix()
+	entry.Size = 0
+	if entry.LinkTo == KindFile {
+		entry.Size = target.Size()
+	}
+	return entry
+}
+
+// resolveNamed returns path, or what it points to when it is a link. Only an
+// entry a copy names is followed this way; links below it are not.
+func resolveNamed(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&fs.ModeSymlink == 0 {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
+}
+
 // LocalSize is the number of file-content bytes an upload of path sends: the
-// file's size, or the sum of the regular files under a directory.
+// file's size, or the sum of the regular files under a directory. A path that
+// is a link counts what it points to.
 func LocalSize(path string) (int64, error) {
+	root, err := resolveNamed(path)
+	if err != nil {
+		return 0, err
+	}
 	var total int64
-	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
