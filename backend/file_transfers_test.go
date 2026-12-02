@@ -250,6 +250,155 @@ func TestListContainerDirectoryReturnsEntriesWithDetails(t *testing.T) {
 	}
 }
 
+// A request without a path opens where the container's own commands start: its
+// image's or pod spec's working directory, as `pwd` there reports it.
+func TestListContainerDirectoryWithoutAPathOpensTheWorkingDirectory(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		switch exec.command[0] {
+		case "pwd":
+			_, _ = io.WriteString(streams.Stdout, "/srv/app\n")
+		case "ls":
+			_, _ = io.WriteString(streams.Stdout, "server.jar\n")
+		case "stat":
+			_, _ = io.WriteString(streams.Stdout, "regular file|4096|1700000000|/srv/app/server.jar\n")
+		}
+		return nil
+	})
+
+	listing, err := fixture.operations.ListContainerDirectory(podDirectoryRequest(""))
+	if err != nil {
+		t.Fatalf("ListContainerDirectory: %v", err)
+	}
+	want := ContainerDirectoryListing{
+		Path:   "/srv/app",
+		Parent: "/srv",
+		Entries: []filetransfer.Entry{
+			{Name: "server.jar", Kind: filetransfer.KindFile, Size: 4096, ModifiedUnix: 1700000000, HasDetails: true},
+		},
+		DetailsAvailable: true,
+	}
+	if !reflect.DeepEqual(*listing, want) {
+		t.Fatalf("listing =\n %+v\nwant\n %+v", *listing, want)
+	}
+	wantExecs := []containerExec{
+		{container: "main", command: []string{"pwd"}},
+		{container: "main", command: []string{"ls", "-1Ap", "/srv/app"}},
+		{container: "main", command: []string{"stat", "-c", filetransfer.StatFormat, "/srv/app/server.jar"}},
+	}
+	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExecs) {
+		t.Fatalf("commands = %+v, want %+v", got, wantExecs)
+	}
+}
+
+// A container that cannot say where it starts (no `pwd`, or an answer that is
+// not a folder path) is still browsable, from its root.
+func TestListContainerDirectoryWithoutAPathOpensTheRootWhenTheWorkingDirectoryIsUnknown(t *testing.T) {
+	answers := map[string]func(streams remotecommand.StreamOptions) error{
+		"no pwd": func(remotecommand.StreamOptions) error {
+			return errors.New(`exec: "pwd": executable file not found in $PATH`)
+		},
+		"pwd fails": func(streams remotecommand.StreamOptions) error {
+			_, _ = io.WriteString(streams.Stderr, "pwd: error retrieving current directory\n")
+			return errors.New("command terminated with exit code 1")
+		},
+		"not a path": func(streams remotecommand.StreamOptions) error {
+			_, _ = io.WriteString(streams.Stdout, "(unreachable)/srv/app\n")
+			return nil
+		},
+		"nothing": func(remotecommand.StreamOptions) error { return nil },
+	}
+	for name, pwd := range answers {
+		t.Run(name, func(t *testing.T) {
+			fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+				switch exec.command[0] {
+				case "pwd":
+					return pwd(streams)
+				case "ls":
+					_, _ = io.WriteString(streams.Stdout, "etc/\n")
+				}
+				return nil
+			})
+
+			listing, err := fixture.operations.ListContainerDirectory(podDirectoryRequest(""))
+			if err != nil {
+				t.Fatalf("ListContainerDirectory: %v", err)
+			}
+			if listing.Path != "/" || listing.Parent != "" || len(listing.Entries) != 1 || listing.Entries[0].Name != "etc" {
+				t.Fatalf("listing = %+v, want the root folder", *listing)
+			}
+		})
+	}
+}
+
+// A working directory that cannot be listed (not readable by the container's
+// user, or removed since the container started) must not leave the browser on
+// an error with nowhere to go: the root opens instead.
+func TestListContainerDirectoryWithoutAPathOpensTheRootWhenTheWorkingDirectoryCannotBeListed(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		switch {
+		case exec.command[0] == "pwd":
+			_, _ = io.WriteString(streams.Stdout, "/srv/app\n")
+		case reflect.DeepEqual(exec.command, []string{"ls", "-1Ap", "/srv/app"}):
+			_, _ = io.WriteString(streams.Stderr, "ls: cannot open directory '/srv/app': Permission denied\n")
+			return errors.New("command terminated with exit code 2")
+		case exec.command[0] == "ls":
+			_, _ = io.WriteString(streams.Stdout, "etc/\n")
+		case exec.command[0] == "stat":
+			_, _ = io.WriteString(streams.Stdout, "directory|4096|1700000000|/etc\n")
+		}
+		return nil
+	})
+
+	listing, err := fixture.operations.ListContainerDirectory(podDirectoryRequest(""))
+	if err != nil {
+		t.Fatalf("ListContainerDirectory: %v", err)
+	}
+	want := ContainerDirectoryListing{
+		Path:             "/",
+		Entries:          []filetransfer.Entry{{Name: "etc", Kind: filetransfer.KindDirectory, ModifiedUnix: 1700000000, HasDetails: true}},
+		DetailsAvailable: true,
+	}
+	if !reflect.DeepEqual(*listing, want) {
+		t.Fatalf("listing =\n %+v\nwant\n %+v", *listing, want)
+	}
+}
+
+// When the root cannot be listed either, the container's own explanation of
+// that is the answer. A folder that was asked for by path never falls back:
+// its failure is what the user needs to see.
+func TestListContainerDirectoryFallsBackOnlyForTheWorkingDirectory(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
+		if exec.command[0] == "pwd" {
+			_, _ = io.WriteString(streams.Stdout, "/srv/app\n")
+			return nil
+		}
+		_, _ = io.WriteString(streams.Stderr, "ls: cannot open directory '"+exec.command[len(exec.command)-1]+"': Permission denied\n")
+		return errors.New("command terminated with exit code 2")
+	})
+
+	_, err := fixture.operations.ListContainerDirectory(podDirectoryRequest(""))
+	if err == nil || !strings.Contains(err.Error(), "cannot open directory '/'") {
+		t.Fatalf("error = %v, want the root's own failure", err)
+	}
+	if status := errorstatus.Classify(err); !status.Expected {
+		t.Fatalf("status = %+v, want an expected outcome", status)
+	}
+
+	_, err = fixture.operations.ListContainerDirectory(podDirectoryRequest("/srv/app"))
+	if err == nil || !strings.Contains(err.Error(), "cannot open directory '/srv/app'") {
+		t.Fatalf("error = %v, want the requested folder's own failure", err)
+	}
+	wantExecs := []containerExec{
+		{container: "main", command: []string{"pwd"}},
+		{container: "main", command: []string{"ls", "-1Ap", "/srv/app"}},
+		{container: "main", command: []string{"ls", "-1Ap", "/"}},
+		{container: "main", command: []string{"ls", "-1Ap", "/srv/app"}},
+	}
+	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExecs) {
+		t.Fatalf("commands = %+v, want %+v", got, wantExecs)
+	}
+}
+
 func TestListContainerDirectoryWithoutStatStillListsNames(t *testing.T) {
 	fixture := newFileTransferFixture(t, func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
 		if exec.command[0] == "ls" {
@@ -330,12 +479,15 @@ func TestListContainerDirectoryRequiresExecPermission(t *testing.T) {
 	})
 	denySelfSubjectAccessReviews(fixture.client, "exec denied")
 
-	_, err := fixture.operations.ListContainerDirectory(podDirectoryRequest("/"))
-	if err == nil {
-		t.Fatal("expected an exec permission denial")
-	}
-	if status := errorstatus.Classify(err); status.Reason != errorstatus.ReasonForbidden {
-		t.Fatalf("status reason = %q, want Forbidden", status.Reason)
+	// With no path the working directory is asked for first; that needs exec too.
+	for _, path := range []string{"/", ""} {
+		_, err := fixture.operations.ListContainerDirectory(podDirectoryRequest(path))
+		if err == nil {
+			t.Fatalf("path %q: expected an exec permission denial", path)
+		}
+		if status := errorstatus.Classify(err); status.Reason != errorstatus.ReasonForbidden {
+			t.Fatalf("path %q: status reason = %q, want Forbidden", path, status.Reason)
+		}
 	}
 	if ran := fixture.ranCommands(); len(ran) != 0 {
 		t.Fatalf("commands ran despite the denial: %+v", ran)
@@ -347,8 +499,9 @@ func TestListContainerDirectoryRejectsRequestsItCannotScope(t *testing.T) {
 		return nil
 	})
 	cases := map[string]ContainerDirectoryRequest{
-		"relative path": podDirectoryRequest("var/log"),
-		"no container":  {Target: shellPodTarget("default", "pod-1"), Path: "/"},
+		"relative path":         podDirectoryRequest("var/log"),
+		"no container":          {Target: shellPodTarget("default", "pod-1"), Path: "/"},
+		"no container, no path": {Target: shellPodTarget("default", "pod-1")},
 		"not a pod": {Target: resourcemodel.ResourceRef{
 			ClusterID: shellClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "default", Name: "web",
 		}, Container: "main", Path: "/"},

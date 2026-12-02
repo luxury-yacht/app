@@ -34,7 +34,8 @@ type ContainerDirectoryRequest struct {
 	// Target is the complete identity of the Pod, including its cluster.
 	Target    types.ObjectRef `json:"target"`
 	Container string          `json:"container"`
-	// Path is absolute; empty means the filesystem root.
+	// Path is absolute. Empty means the container's working directory, or the
+	// filesystem root when the container cannot report one.
 	Path string `json:"path"`
 }
 

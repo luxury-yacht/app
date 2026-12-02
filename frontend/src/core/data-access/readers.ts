@@ -86,7 +86,10 @@ export const readPanelMetricSeries = (clusterId: string, panelId: string, afterT
 export const readPodContainers = (target: ObjectReadTarget) =>
   GetPodContainers(resourceRefForTarget(target));
 
-/** One folder of a container, as `ls` and `stat` inside it report it. */
+/**
+ * One folder of a container, as `ls` and `stat` inside it report it; an empty
+ * path opens the container's working directory.
+ */
 export const readContainerDirectory = (target: ObjectReadTarget, container: string, path: string) =>
   ListContainerDirectory({ target: resourceRefForTarget(target), container, path });
 

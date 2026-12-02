@@ -15,6 +15,14 @@ Pod. It is a cluster-scoped runtime operation
   (`ContainerDirectoryListing.MissingTool`, `DetailsAvailable`), never as
   errors. A copy that fails for lack of `tar` names it in
   `FileTransferProgressEvent.MissingTool`.
+- A listing request without a path opens the container's working directory:
+  exec starts commands there, so the backend runs `pwd` and lists what it
+  prints. A container that cannot say (no `pwd`, a failing one, output that is
+  not one absolute path) is listed from `/`, and so is one whose working
+  directory cannot be listed, so the browser never opens on an error while
+  `/` is listable. Only this default falls back: a folder asked for by path
+  reports its own failure. The listing's `Path` is always the folder that was
+  listed.
 - Every command receives container paths as arguments, never through a shell.
   Container paths must be absolute (`filetransfer.CleanRemotePath`), which also
   means none can be read as an option. A download archives `./<name>` from the
@@ -129,7 +137,9 @@ Pod. It is a cluster-scoped runtime operation
   (`fileCopyRemembered.ts`), like the last Settings tab, not backend
   preferences. A remembered folder that can no longer be
   listed opens the default folder instead and is forgotten. The container pane
-  always opens at `/`.
+  opens at the container's working directory, asked for with an empty path
+  each time the dialog opens or another container is chosen; nothing about a
+  container is remembered.
 
 ## Ownership
 

@@ -129,7 +129,8 @@ func (o *OperationsCoordinator) runContainerCommand(
 }
 
 // ListContainerDirectory lists one directory of a container, as `ls` and
-// `stat` inside it report it. It needs the same pods/exec permission as a shell.
+// `stat` inside it report it; a request without a path lists the container's
+// working directory. It needs the same pods/exec permission as a shell.
 func (o *OperationsCoordinator) ListContainerDirectory(req ContainerDirectoryRequest) (*ContainerDirectoryListing, error) {
 	listing, err := o.listContainerDirectory(req)
 	if err != nil {
@@ -139,15 +140,12 @@ func (o *OperationsCoordinator) ListContainerDirectory(req ContainerDirectoryReq
 }
 
 func (o *OperationsCoordinator) listContainerDirectory(req ContainerDirectoryRequest) (*ContainerDirectoryListing, error) {
-	requested := req.Path
-	if strings.TrimSpace(requested) == "" {
-		requested = "/"
+	requested := strings.TrimSpace(req.Path)
+	if requested != "" {
+		if _, err := filetransfer.CleanRemotePath(requested); err != nil {
+			return nil, errorstatus.BadRequest(err)
+		}
 	}
-	command, err := filetransfer.ListCommand(requested)
-	if err != nil {
-		return nil, errorstatus.BadRequest(err)
-	}
-	dir := command[len(command)-1]
 	if err := validateContainerTarget(req.Target, req.Container); err != nil {
 		return nil, err
 	}
@@ -160,7 +158,60 @@ func (o *OperationsCoordinator) listContainerDirectory(req ContainerDirectoryReq
 	if err := o.requireShellExecPermission(ctx, deps, ShellSessionRequest{Target: req.Target}); err != nil {
 		return nil, err
 	}
+	if requested != "" {
+		return o.readContainerDirectory(ctx, deps, req, requested)
+	}
+	return o.readContainerStartDirectory(ctx, deps, req)
+}
 
+// readContainerStartDirectory lists where a browser of the container opens:
+// its working directory, or its root when that directory cannot be listed
+// (not readable by the container's user, or gone). Only this default falls
+// back; a directory asked for by path reports its own failure.
+func (o *OperationsCoordinator) readContainerStartDirectory(
+	ctx context.Context,
+	deps common.Dependencies,
+	req ContainerDirectoryRequest,
+) (*ContainerDirectoryListing, error) {
+	start := o.containerWorkingDirectory(ctx, deps, req)
+	listing, err := o.readContainerDirectory(ctx, deps, req, start)
+	if err == nil || start == filetransfer.RemoteRoot {
+		return listing, err
+	}
+	return o.readContainerDirectory(ctx, deps, req, filetransfer.RemoteRoot)
+}
+
+// containerWorkingDirectory is the directory the container's commands start
+// in, as `pwd` there reports it. A container that cannot say (no `pwd`, or an
+// answer that is not one absolute path) is browsed from its root; if exec
+// itself is failing, the listing that follows reports why.
+func (o *OperationsCoordinator) containerWorkingDirectory(
+	ctx context.Context,
+	deps common.Dependencies,
+	req ContainerDirectoryRequest,
+) string {
+	result, err := o.runContainerCommand(ctx, deps, req.Target, req.Container, filetransfer.WorkingDirectoryCommand())
+	if err != nil {
+		return filetransfer.RemoteRoot
+	}
+	if dir, ok := filetransfer.ParseWorkingDirectory(result.stdout); ok {
+		return dir
+	}
+	return filetransfer.RemoteRoot
+}
+
+// readContainerDirectory lists one directory with `ls`, then `stat` for details.
+func (o *OperationsCoordinator) readContainerDirectory(
+	ctx context.Context,
+	deps common.Dependencies,
+	req ContainerDirectoryRequest,
+	requested string,
+) (*ContainerDirectoryListing, error) {
+	command, err := filetransfer.ListCommand(requested)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	dir := command[len(command)-1]
 	listing := &ContainerDirectoryListing{Path: dir, Parent: filetransfer.RemoteParent(dir), Entries: []filetransfer.Entry{}}
 	result, err := o.runContainerCommand(ctx, deps, req.Target, req.Container, command)
 	if filetransfer.IsMissingExecutable(err, result.stderr) {

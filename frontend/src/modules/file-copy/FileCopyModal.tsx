@@ -357,7 +357,8 @@ const useBrowserPanes = (
   const remoteListing = useDirectoryPane({
     resource: 'container-directory',
     read: readRemoteListing,
-    initialPath: '/',
+    // No path: the backend opens the container's working directory.
+    initialPath: '',
   });
   // Without its container list the Pod cannot be browsed at all.
   const remote = useMemo<DirectoryPane>(

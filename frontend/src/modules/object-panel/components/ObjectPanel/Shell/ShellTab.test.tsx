@@ -596,7 +596,7 @@ describe('ShellTab', () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('panel-cluster-name');
     // The browser opens on the shell's own pod and container, cluster included.
     expect(last(app.backend.calls('ListContainerDirectory'))).toEqual([
-      { target: podTarget(alpha), container: 'app', path: '/' },
+      { target: podTarget(alpha), container: 'app', path: '' },
     ]);
   });
 

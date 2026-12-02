@@ -156,3 +156,24 @@ func TestIsMissingExecutable(t *testing.T) {
 		t.Error("nil error is not a missing executable")
 	}
 }
+
+func TestParseWorkingDirectoryTakesOnlyAnAbsoluteFolderPath(t *testing.T) {
+	cases := map[string]struct {
+		output string
+		want   string
+		ok     bool
+	}{
+		"a folder":           {output: "/srv/app\n", want: "/srv/app", ok: true},
+		"the root":           {output: "/\n", want: "/", ok: true},
+		"a trailing slash":   {output: "/srv/app/\n", want: "/srv/app", ok: true},
+		"nothing":            {output: "", ok: false},
+		"outside the root":   {output: "(unreachable)/srv/app\n", ok: false},
+		"more than one line": {output: "/srv/app\n/other\n", ok: false},
+	}
+	for name, tc := range cases {
+		got, ok := ParseWorkingDirectory(tc.output)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%s: ParseWorkingDirectory(%q) = %q, %v; want %q, %v", name, tc.output, got, ok, tc.want, tc.ok)
+		}
+	}
+}

@@ -5,6 +5,7 @@
   - Two panes show a folder on your computer and a folder in the container. Select files or folders on either side and the button copies them to the folder shown on the other.
   - Select several at once as in a file browser: Cmd/Ctrl+click, Shift+click for a range, Cmd/Ctrl+A for everything listed.
   - A pod with more than one container asks which container to browse first.
+  - The container side opens in the container's working directory.
   - The folder on your computer is remembered the next time you open it.
   - Hidden files (names starting with a dot, and files your OS marks hidden) are left out until you turn on Show hidden files.
   - Shows progress, can be cancelled, and asks before replacing a file of the same name. A cancelled or failed download leaves no partial file.

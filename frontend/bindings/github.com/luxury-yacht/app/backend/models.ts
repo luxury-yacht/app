@@ -379,7 +379,8 @@ export interface ContainerDirectoryRequest {
     "container": string;
 
     /**
-     * Path is absolute; empty means the filesystem root.
+     * Path is absolute. Empty means the container's working directory, or the
+     * filesystem root when the container cannot report one.
      */
     "path": string;
 }

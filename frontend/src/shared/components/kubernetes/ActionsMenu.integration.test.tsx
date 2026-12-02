@@ -163,7 +163,7 @@ describe('ActionsMenu + real permission store', () => {
       }
       expect(app.backend.calls('ListContainerDirectory')).not.toHaveLength(0);
       for (const [request] of app.backend.calls('ListContainerDirectory')) {
-        expect(request).toEqual({ target, container: 'api', path: '/' });
+        expect(request).toEqual({ target, container: 'api', path: '' });
       }
     });
 

@@ -77,17 +77,21 @@ const withBackend =
           }))
         ),
       ListLocalDirectory: () => Promise.resolve(LOCAL),
-      ListContainerDirectory: (request: backend.ContainerDirectoryRequest) =>
-        scenario.listingError
-          ? Promise.reject(new Error(scenario.listingError))
-          : Promise.resolve({
-              path: request.path,
-              parent: request.path === '/' ? '' : request.path.replace(/\/[^/]+$/, '') || '/',
-              entries: scenario.missingTool ? [] : (REMOTE[request.path] ?? []),
-              truncated: false,
-              detailsAvailable: true,
-              missingTool: scenario.missingTool,
-            }),
+      ListContainerDirectory: (request: backend.ContainerDirectoryRequest) => {
+        if (scenario.listingError) {
+          return Promise.reject(new Error(scenario.listingError));
+        }
+        // No path asks for the working directory; this container's is the root.
+        const path = request.path || '/';
+        return Promise.resolve({
+          path,
+          parent: path === '/' ? '' : path.replace(/\/[^/]+$/, '') || '/',
+          entries: scenario.missingTool ? [] : (REMOTE[path] ?? []),
+          truncated: false,
+          detailsAvailable: true,
+          missingTool: scenario.missingTool,
+        });
+      },
       // A copy that never ends, so the progress strip stays on screen.
       StartFileTransfer: (request: backend.FileTransferRequest) =>
         Promise.resolve({

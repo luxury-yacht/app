@@ -58,6 +58,27 @@ func joinRemote(dir, name string) string {
 	return dir + "/" + name
 }
 
+// RemoteRoot is the top of a container's filesystem.
+const RemoteRoot = "/"
+
+// WorkingDirectoryCommand prints the directory a command starts in: the
+// container's working directory, since exec runs commands there.
+func WorkingDirectoryCommand() []string {
+	return []string{"pwd"}
+}
+
+// ParseWorkingDirectory reads `pwd` output: one absolute path. Anything else
+// (nothing, several lines, a directory outside the container's root, which
+// prints as "(unreachable)/…") is not a directory that can be listed.
+func ParseWorkingDirectory(output string) (string, bool) {
+	line := strings.TrimSuffix(strings.TrimSuffix(output, "\n"), "\r")
+	cleaned, err := CleanRemotePath(line)
+	if line == "" || err != nil {
+		return "", false
+	}
+	return cleaned, true
+}
+
 // ListCommand lists a directory one name per line, including dotfiles, with a
 // trailing slash on directories.
 func ListCommand(dir string) ([]string, error) {

@@ -55,13 +55,18 @@ const REMOTE: Record<string, filetransfer.Entry[]> = {
   '/var': [entry('app.log', 'file', 10)],
 };
 
-const remoteListing = (path: string, entries = REMOTE[path] ?? []) => ({
-  path,
-  parent: path === '/' ? '' : '/',
-  entries,
-  truncated: false,
-  detailsAvailable: true,
-});
+// A container folder as the backend lists it. An empty path asks for the
+// container's working directory, which for this pod is the root.
+const remoteListing = (requested: string, listed?: filetransfer.Entry[]) => {
+  const path = requested || '/';
+  return {
+    path,
+    parent: path === '/' ? '' : '/',
+    entries: listed ?? REMOTE[path] ?? [],
+    truncated: false,
+    detailsAvailable: true,
+  };
+};
 
 const transferEvent = (
   status: string,
@@ -235,10 +240,36 @@ describe('FileCopyModal', () => {
         name: 'checkout-api',
       },
       container: 'main',
-      path: '/',
+      // An empty path asks the backend for the container's working directory.
+      path: '',
     });
     expect(listedContainers()).toEqual(['main']);
     expect(button('Download')?.disabled).toBe(true);
+  });
+
+  it('opens the container pane in the container’s working directory', async () => {
+    app.backend.answer('ListContainerDirectory', (request) =>
+      request.path === ''
+        ? { ...remoteListing('/srv/app', [entry('server.jar', 'file', 4096)]), parent: '/srv' }
+        : remoteListing(request.path)
+    );
+    await open();
+
+    expect(
+      requireValue(
+        pane('Container').querySelector<HTMLInputElement>('input[aria-label="Container folder"]'),
+        'Container folder input'
+      ).value
+    ).toBe('/srv/app');
+    expect(rows('Container')).toEqual(['server.jar']);
+
+    // A copy reads from the folder that opened, not the root.
+    await select('Container', 'server.jar');
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')[0]?.[0]).toMatchObject({
+      remotePath: '/srv/app',
+      names: ['server.jar'],
+    });
   });
 
   it('downloads the selected container file into the local folder', async () => {
@@ -526,7 +557,7 @@ describe('FileCopyModal', () => {
 
     await chooseContainer('sidecar');
 
-    expect(lastListing()).toMatchObject({ container: 'sidecar', path: '/' });
+    expect(lastListing()).toMatchObject({ container: 'sidecar', path: '' });
     expect(listedContainers()).toEqual(['sidecar']);
     expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
     // The local file picked beforehand is still the one to copy.
@@ -550,7 +581,7 @@ describe('FileCopyModal', () => {
     answerContainers('main', 'sidecar');
     await open({ container: 'sidecar' });
 
-    expect(lastListing()).toMatchObject({ container: 'sidecar', path: '/' });
+    expect(lastListing()).toMatchObject({ container: 'sidecar', path: '' });
     expect(listedContainers()).toEqual(['sidecar']);
   });
 
