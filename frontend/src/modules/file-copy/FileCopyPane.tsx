@@ -83,7 +83,7 @@ const opensAsFolder = (entry: BrowserEntry): boolean =>
 
 // Long names are cut at this width so size and date stay in view; the full
 // name is the cell's tooltip, and the column can still be dragged wider.
-const NAME_COLUMN_MAX_WIDTH = 240;
+const NAME_COLUMN_MAX_WIDTH = 200;
 
 const entryName = (entry: BrowserEntry): string => entry.name;
 

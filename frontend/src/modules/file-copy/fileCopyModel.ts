@@ -6,6 +6,7 @@
  */
 
 import { filetransfer } from '@core/backend-api/models';
+import dayjs from 'dayjs';
 
 /** One row of either pane, as the backend lists it. */
 export type BrowserEntry = filetransfer.Entry;
@@ -139,29 +140,12 @@ export const formatFileSize = (bytes: number): string => {
   return `${value.toFixed(1)} ${SIZE_UNITS[unit]}`;
 };
 
-const RECENT_MODIFIED_FORMAT = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-});
+/** The Modified column's format: sortable by eye and the same on every platform. */
+const MODIFIED_FORMAT = 'YYYY-MM-DD HH:mm:ss';
 
-const OLDER_MODIFIED_FORMAT = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: 'short',
-  day: 'numeric',
-});
-
-/**
- * A modification time (seconds since the epoch) in the user's locale and zone.
- * Like `ls -l`, this year's times show the time of day and older ones the year.
- */
-export const formatModified = (unixSeconds: number, now: Date = new Date()): string => {
-  const modified = new Date(unixSeconds * 1000);
-  return modified.getFullYear() === now.getFullYear()
-    ? RECENT_MODIFIED_FORMAT.format(modified)
-    : OLDER_MODIFIED_FORMAT.format(modified);
-};
+/** A modification time (seconds since the epoch) in this computer's time zone. */
+export const formatModified = (unixSeconds: number): string =>
+  dayjs.unix(unixSeconds).format(MODIFIED_FORMAT);
 
 /** How far along a copy is, or null when its size is not known. */
 export const progressFraction = (bytesCopied: number, totalBytes: number): number | null =>
