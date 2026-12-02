@@ -8,8 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -236,20 +236,25 @@ type fileTransfer struct {
 
 func (t *fileTransfer) addBytes(n int64) { t.copied.Add(n) }
 
-// fileTransferPaths are a request's paths after validation, with the command
-// the container runs.
+// fileTransferPaths are a request's folders and entry names after validation,
+// with the commands the container runs.
 type fileTransferPaths struct {
-	remote  string
-	local   string
-	command []string
-	total   int64
+	// remote and local are the container folder and the folder on this computer.
+	remote string
+	local  string
+	names  []string
+	// commands holds one tar command for an upload, and one per batch of names
+	// for a download.
+	commands [][]string
+	total    int64
 }
 
 type fileTransferPlan struct {
-	request  FileTransferRequest
-	paths    fileTransferPaths
-	deps     common.Dependencies
-	executor remotecommand.Executor
+	request FileTransferRequest
+	paths   fileTransferPaths
+	deps    common.Dependencies
+	// executors run paths.commands, in order.
+	executors []remotecommand.Executor
 }
 
 func absoluteLocalPath(raw string) (string, error) {
@@ -260,33 +265,61 @@ func absoluteLocalPath(raw string) (string, error) {
 	return filepath.Clean(trimmed), nil
 }
 
+// localFolder is a request's folder on this computer, which must exist.
+func localFolder(raw string) (string, error) {
+	local, err := absoluteLocalPath(raw)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(local)
+	if err != nil {
+		return "", localFileError(err)
+	}
+	if !info.IsDir() {
+		return "", errorstatus.BadRequest(fmt.Errorf("%s is not a folder", local))
+	}
+	return local, nil
+}
+
 func planDownloadPaths(req FileTransferRequest) (fileTransferPaths, error) {
-	command, err := filetransfer.DownloadCommand(req.RemotePath)
+	commands, err := filetransfer.DownloadCommands(req.RemotePath, req.Names, config.FileTransferDownloadBatch)
 	if err != nil {
 		return fileTransferPaths{}, errorstatus.BadRequest(err)
 	}
 	remote, _ := filetransfer.CleanRemotePath(req.RemotePath)
-	local, err := absoluteLocalPath(req.LocalPath)
+	local, err := localFolder(req.LocalPath)
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	info, err := os.Stat(local)
-	if err != nil {
-		return fileTransferPaths{}, localFileError(err)
-	}
-	if !info.IsDir() {
-		return fileTransferPaths{}, errorstatus.BadRequest(fmt.Errorf("%s is not a folder", local))
-	}
 	if !req.Overwrite {
-		exists, err := filetransfer.DestinationExists(local, path.Base(remote))
-		if err != nil {
+		// One name already taken refuses the whole copy before anything runs.
+		if err := filetransfer.RequireFreeDestinations(local, req.Names); err != nil {
 			return fileTransferPaths{}, localFileError(err)
 		}
-		if exists {
-			return fileTransferPaths{}, errorstatus.Conflict(fmt.Errorf("%w: %s", filetransfer.ErrDestinationExists, path.Base(remote)))
-		}
 	}
-	return fileTransferPaths{remote: remote, local: local, command: command}, nil
+	return fileTransferPaths{remote: remote, local: local, names: req.Names, commands: commands}, nil
+}
+
+// uploadSize is the file content an upload of the named entries sends. Every
+// entry must be a file or a folder that exists.
+func uploadSize(local string, names []string) (int64, error) {
+	var total int64
+	for _, name := range names {
+		source := filepath.Join(local, name)
+		info, err := os.Lstat(source)
+		if err != nil {
+			return 0, localFileError(err)
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return 0, errorstatus.BadRequest(fmt.Errorf("%s is not a file or folder", source))
+		}
+		size, err := filetransfer.LocalSize(source)
+		if err != nil {
+			return 0, localFileError(err)
+		}
+		total += size
+	}
+	return total, nil
 }
 
 func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
@@ -294,22 +327,22 @@ func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, errorstatus.BadRequest(err)
 	}
+	names, err := filetransfer.CleanEntryNames(req.Names)
+	if err != nil {
+		return fileTransferPaths{}, errorstatus.BadRequest(err)
+	}
 	local, err := absoluteLocalPath(req.LocalPath)
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	info, err := os.Lstat(local)
+	total, err := uploadSize(local, names)
 	if err != nil {
-		return fileTransferPaths{}, localFileError(err)
+		return fileTransferPaths{}, err
 	}
-	if !info.IsDir() && !info.Mode().IsRegular() {
-		return fileTransferPaths{}, errorstatus.BadRequest(fmt.Errorf("%s is not a file or folder", local))
-	}
-	total, err := filetransfer.LocalSize(local)
-	if err != nil {
-		return fileTransferPaths{}, localFileError(err)
-	}
-	return fileTransferPaths{remote: command[len(command)-1], local: local, command: command, total: total}, nil
+	return fileTransferPaths{
+		remote: command[len(command)-1], local: local, names: names,
+		commands: [][]string{command}, total: total,
+	}, nil
 }
 
 func planFileTransferPaths(req FileTransferRequest) (fileTransferPaths, error) {
@@ -340,17 +373,35 @@ func (o *OperationsCoordinator) prepareFileTransfer(req FileTransferRequest) (fi
 	if err := o.requireShellExecPermission(ctx, deps, ShellSessionRequest{Target: req.Target}); err != nil {
 		return fileTransferPlan{}, err
 	}
-	executor, err := o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
-		Container: req.Container,
-		Command:   paths.command,
-		Stdin:     req.Direction == FileTransferUpload,
-		Stdout:    true,
-		Stderr:    true,
-	})
+	executors, err := o.buildFileTransferExecutors(deps, req, paths.commands)
 	if err != nil {
 		return fileTransferPlan{}, err
 	}
-	return fileTransferPlan{request: req, paths: paths, deps: deps, executor: executor}, nil
+	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors}, nil
+}
+
+// buildFileTransferExecutors prepares one exec per command. Nothing runs in
+// the container until an executor streams.
+func (o *OperationsCoordinator) buildFileTransferExecutors(
+	deps common.Dependencies,
+	req FileTransferRequest,
+	commands [][]string,
+) ([]remotecommand.Executor, error) {
+	executors := make([]remotecommand.Executor, 0, len(commands))
+	for _, command := range commands {
+		executor, err := o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
+			Container: req.Container,
+			Command:   command,
+			Stdin:     req.Direction == FileTransferUpload,
+			Stdout:    true,
+			Stderr:    true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		executors = append(executors, executor)
+	}
+	return executors, nil
 }
 
 var errFileTransferClusterDisconnected = errors.New("cluster disconnected before the copy started")
@@ -575,9 +626,10 @@ func extractionError(err error) error {
 	return errorstatus.ClusterOutcome(err)
 }
 
-// downloadFiles extracts the container's archive into a staging directory
+// downloadFiles extracts the container's archives into a staging directory
 // inside the destination and renames the result into place only on success,
-// so a failed or cancelled download leaves nothing behind.
+// so a failed or cancelled download leaves nothing behind. A long selection
+// arrives as several archives, one command after another.
 func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
 	staging, err := filetransfer.NewStaging(plan.paths.local)
 	if err != nil {
@@ -585,6 +637,28 @@ func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransfe
 	}
 	defer os.RemoveAll(staging)
 
+	var extracted filetransfer.ExtractResult
+	for _, executor := range plan.executors {
+		if err := ctx.Err(); err != nil {
+			return fileCopyResult{err: err}
+		}
+		archive, failure := downloadArchive(ctx, transfer, executor, staging)
+		if failure != nil {
+			return *failure
+		}
+		extracted = extracted.Merge(archive)
+	}
+	return commitDownload(staging, plan, extracted)
+}
+
+// downloadArchive runs one tar command and extracts its archive into the
+// staging directory. It returns how the copy failed, or nil.
+func downloadArchive(
+	ctx context.Context,
+	transfer *fileTransfer,
+	executor remotecommand.Executor,
+	staging string,
+) (filetransfer.ExtractResult, *fileCopyResult) {
 	streamCtx, stopStream := context.WithCancel(ctx)
 	defer stopStream()
 	reader, writer := io.Pipe()
@@ -592,7 +666,7 @@ func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransfe
 	go func() { extracted <- extractDownload(reader, staging, transfer, stopStream) }()
 
 	stderr := &cappedBuffer{limit: containerCommandErrorLimit}
-	streamErr := plan.executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{Stdout: writer, Stderr: stderr})
+	streamErr := executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{Stdout: writer, Stderr: stderr})
 	_ = writer.CloseWithError(streamErr)
 	extraction := <-extracted
 
@@ -601,24 +675,43 @@ func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransfe
 	ownFailure := extraction.err != nil && (streamErr == nil || !errors.Is(extraction.err, streamErr))
 	switch {
 	case ownFailure:
-		return fileCopyResult{err: extractionError(extraction.err)}
+		return extraction.result, &fileCopyResult{err: extractionError(extraction.err)}
 	case streamErr != nil:
-		return streamFailure(streamErr, stderr.String())
+		failure := streamFailure(streamErr, stderr.String())
+		return extraction.result, &failure
 	}
-	return commitDownload(staging, plan, extraction.result)
+	return extraction.result, nil
 }
 
-// commitDownload moves the one entry that was asked for into the destination.
-// The archive comes from the container, so anything else in it is refused.
+// describeRequested names what a copy was asked for, for its failure message.
+func describeRequested(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	return "The selection"
+}
+
+// unrequestedEntry returns the first extracted top-level name that was not asked for.
+func unrequestedEntry(extracted, requested []string) (string, bool) {
+	for _, name := range extracted {
+		if !slices.Contains(requested, name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// commitDownload moves the entries that were asked for into the destination.
+// The archive comes from the container, so anything else in it is refused. A
+// requested entry that held nothing copyable is simply not there to move.
 func commitDownload(staging string, plan fileTransferPlan, extracted filetransfer.ExtractResult) fileCopyResult {
-	name := path.Base(plan.paths.remote)
 	if len(extracted.TopLevel) == 0 {
 		return fileCopyResult{skipped: extracted.Skipped, err: errorstatus.ClusterOutcome(
-			fmt.Errorf("%s holds nothing that can be copied; symbolic links and special files are skipped", name))}
+			fmt.Errorf("%s holds nothing that can be copied; symbolic links and special files are skipped", describeRequested(plan.paths.names)))}
 	}
-	if len(extracted.TopLevel) != 1 || extracted.TopLevel[0] != name {
+	if name, found := unrequestedEntry(extracted.TopLevel, plan.paths.names); found {
 		return fileCopyResult{err: errorstatus.ClusterOutcome(
-			fmt.Errorf("%w: the archive holds entries other than %s", filetransfer.ErrUnsafeArchive, name))}
+			fmt.Errorf("%w: the archive holds %s, which was not asked for", filetransfer.ErrUnsafeArchive, name))}
 	}
 	if err := filetransfer.Commit(staging, plan.paths.local, extracted.TopLevel, plan.request.Overwrite); err != nil {
 		return fileCopyResult{err: localFileError(err)}
@@ -629,20 +722,20 @@ func commitDownload(staging string, plan fileTransferPlan, extracted filetransfe
 // errUploadStreamEnded tells the archive writer the command stopped reading.
 var errUploadStreamEnded = errors.New("upload stream ended")
 
-// uploadFiles streams a tar of the local file or directory into the
+// uploadFiles streams one tar of the selected local entries into the
 // container's tar. A cancelled or failed upload may leave partial files in
 // the container; nothing there can roll them back.
 func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
 	reader, writer := io.Pipe()
 	packed := make(chan error, 1)
 	go func() {
-		err := filetransfer.WriteTar(writer, plan.paths.local, transfer.addBytes)
+		err := filetransfer.WriteTar(writer, plan.paths.local, plan.paths.names, transfer.addBytes)
 		_ = writer.CloseWithError(err)
 		packed <- err
 	}()
 
 	stderr := &cappedBuffer{limit: containerCommandErrorLimit}
-	streamErr := plan.executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: reader, Stdout: io.Discard, Stderr: stderr})
+	streamErr := plan.executors[0].StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: reader, Stdout: io.Discard, Stderr: stderr})
 	// Unblock the archive writer if the command stopped reading early.
 	_ = reader.CloseWithError(errUploadStreamEnded)
 	packErr := <-packed

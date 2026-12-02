@@ -66,20 +66,24 @@ type LocalDirectoryListing struct {
 	Entries []filetransfer.Entry `json:"entries"`
 }
 
-// FileTransferRequest describes one copy between this computer and a container.
+// FileTransferRequest describes one copy between this computer and a
+// container: entries of one folder, copied into the folder on the other side.
 type FileTransferRequest struct {
 	// Target is the complete identity of the Pod, including its cluster.
 	Target    types.ObjectRef       `json:"target"`
 	Container string                `json:"container"`
 	Direction FileTransferDirection `json:"direction"`
-	// RemotePath is the file or directory to download, or the directory an
-	// upload lands in.
+	// RemotePath is the container folder: the one a download copies from, or
+	// the one an upload lands in.
 	RemotePath string `json:"remotePath"`
-	// LocalPath is the directory a download lands in, or the file or directory
-	// to upload.
+	// LocalPath is the folder on this computer: the one a download lands in,
+	// or the one an upload copies from.
 	LocalPath string `json:"localPath"`
-	// Overwrite lets a download replace an entry of the same name. Without it
-	// the copy is refused before it starts.
+	// Names are the entries of the source folder to copy, files or folders.
+	// Each is a single entry name, never a path.
+	Names []string `json:"names"`
+	// Overwrite lets a download replace entries of the same names. Without it
+	// the copy is refused before it starts if any of them exists.
 	Overwrite bool `json:"overwrite"`
 }
 

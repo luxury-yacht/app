@@ -19,7 +19,8 @@ type ProgressEvent = backend.FileTransferProgressEvent;
 /** What a copy is moving, for the progress and result lines. */
 export interface TransferSubject {
   direction: CopyDirection;
-  name: string;
+  /** The entries being copied. */
+  names: string[];
   /** The folder the copy lands in. */
   destination: string;
   /** File-content bytes to copy when the listing knew them, else null. */

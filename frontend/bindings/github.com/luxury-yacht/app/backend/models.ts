@@ -580,7 +580,8 @@ export interface FileTransferProgressEvent {
 }
 
 /**
- * FileTransferRequest describes one copy between this computer and a container.
+ * FileTransferRequest describes one copy between this computer and a
+ * container: entries of one folder, copied into the folder on the other side.
  */
 export interface FileTransferRequest {
     /**
@@ -591,20 +592,26 @@ export interface FileTransferRequest {
     "direction": FileTransferDirection;
 
     /**
-     * RemotePath is the file or directory to download, or the directory an
-     * upload lands in.
+     * RemotePath is the container folder: the one a download copies from, or
+     * the one an upload lands in.
      */
     "remotePath": string;
 
     /**
-     * LocalPath is the directory a download lands in, or the file or directory
-     * to upload.
+     * LocalPath is the folder on this computer: the one a download lands in,
+     * or the one an upload copies from.
      */
     "localPath": string;
 
     /**
-     * Overwrite lets a download replace an entry of the same name. Without it
-     * the copy is refused before it starts.
+     * Names are the entries of the source folder to copy, files or folders.
+     * Each is a single entry name, never a path.
+     */
+    "names": string[] | null;
+
+    /**
+     * Overwrite lets a download replace entries of the same names. Without it
+     * the copy is refused before it starts if any of them exists.
      */
     "overwrite": boolean;
 }

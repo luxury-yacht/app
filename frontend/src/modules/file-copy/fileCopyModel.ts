@@ -26,10 +26,10 @@ export interface FileCopyTarget {
   container?: string;
 }
 
-/** The single selected row; selecting on one side clears the other. */
+/** The selected rows, all on one side; selecting on one side clears the other. */
 export interface FileCopySelection {
   side: PaneSide;
-  entry: BrowserEntry;
+  entries: readonly BrowserEntry[];
 }
 
 export interface PaneContents {
@@ -41,20 +41,26 @@ export type CopyDirection = 'download' | 'upload';
 
 export type CopyPlan =
   | { status: 'idle' }
+  /** The one selected entry is a kind a copy leaves out. */
   | { status: 'blocked'; reason: 'symlink' | 'special'; name: string }
+  /** Several entries are selected and a copy leaves every one of them out. */
+  | { status: 'blocked'; reason: 'nothingCopyable'; count: number }
   | {
       status: 'ready';
       direction: CopyDirection;
-      name: string;
-      /** The entry to download, or the folder an upload lands in. */
+      /** The entries to copy, in the order their pane was given them. */
+      names: string[];
+      /** The container folder: a download's source, an upload's destination. */
       remotePath: string;
-      /** The folder a download lands in, or the entry to upload. */
+      /** The folder on this computer: a download's destination, an upload's source. */
       localPath: string;
       /** The folder the copy lands in, on whichever side that is. */
       destination: string;
-      /** An entry of the same name is already in the destination folder. */
-      replaces: boolean;
-      /** File-content bytes to copy, when the listing knows them. */
+      /** The names that already exist in the destination folder. */
+      replaces: string[];
+      /** Selected links and special files, which the copy leaves out. */
+      leftOut: number;
+      /** File-content bytes to copy, when the listing knows them all. */
       knownBytes: number | null;
     };
 
@@ -92,36 +98,112 @@ export const abbreviateHome = (path: string, home: string): string => {
 
 const { KindDirectory, KindFile, KindSymlink } = filetransfer.EntryKind;
 
-const copiedBytes = (entry: BrowserEntry): number | null =>
-  entry.kind === KindFile && entry.hasDetails ? entry.size : null;
+const isCopyable = (entry: BrowserEntry): boolean =>
+  entry.kind === KindFile || entry.kind === KindDirectory;
+
+// A folder's size is not listed, and neither is a file's without details.
+const copiedBytes = (entries: readonly BrowserEntry[]): number | null => {
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.kind !== KindFile || !entry.hasDetails) {
+      return null;
+    }
+    total += entry.size;
+  }
+  return total;
+};
+
+const blockedPlan = (entries: readonly BrowserEntry[]): CopyPlan => {
+  if (entries.length > 1) {
+    return { status: 'blocked', reason: 'nothingCopyable', count: entries.length };
+  }
+  const [entry] = entries;
+  return {
+    status: 'blocked',
+    reason: entry.kind === KindSymlink ? 'symlink' : 'special',
+    name: entry.name,
+  };
+};
 
 /** What pressing the copy button would do for the current selection. */
 export const planCopy = (
   selection: FileCopySelection | null,
   panes: Record<PaneSide, PaneContents>
 ): CopyPlan => {
-  if (!selection) {
+  if (!selection || selection.entries.length === 0) {
     return { status: 'idle' };
   }
-  const { entry, side } = selection;
-  if (entry.kind === KindSymlink) {
-    return { status: 'blocked', reason: 'symlink', name: entry.name };
+  const copyable = selection.entries.filter(isCopyable);
+  if (copyable.length === 0) {
+    return blockedPlan(selection.entries);
   }
-  if (entry.kind !== KindFile && entry.kind !== KindDirectory) {
-    return { status: 'blocked', reason: 'special', name: entry.name };
-  }
-  const download = side === 'remote';
+  const download = selection.side === 'remote';
   const destinationPane = download ? panes.local : panes.remote;
+  const existing = new Set(destinationPane.entries.map((entry) => entry.name));
+  const names = copyable.map((entry) => entry.name);
   return {
     status: 'ready',
     direction: download ? 'download' : 'upload',
-    name: entry.name,
-    remotePath: download ? joinRemotePath(panes.remote.path, entry.name) : panes.remote.path,
-    localPath: download ? panes.local.path : joinLocalPath(panes.local.path, entry.name),
+    names,
+    remotePath: panes.remote.path,
+    localPath: panes.local.path,
     destination: destinationPane.path,
-    replaces: destinationPane.entries.some((existing) => existing.name === entry.name),
-    knownBytes: copiedBytes(entry),
+    replaces: names.filter((name) => existing.has(name)),
+    leftOut: selection.entries.length - copyable.length,
+    knownBytes: copiedBytes(copyable),
   };
+};
+
+/** The rows a pane has selected, and the row a range click measures from. */
+export interface RowSelection {
+  names: readonly string[];
+  anchor: string | null;
+}
+
+/** The modifier keys of a selecting click. */
+export interface SelectionClick {
+  /** Command or Ctrl: add or remove without dropping the rest. */
+  toggle: boolean;
+  /** Shift: everything from the anchor to the clicked row. */
+  range: boolean;
+}
+
+const rowsBetween = (rows: readonly string[], from: string, to: string): string[] => {
+  const start = rows.indexOf(from);
+  const end = rows.indexOf(to);
+  return rows.slice(Math.min(start, end), Math.max(start, end) + 1);
+};
+
+/**
+ * The selection after a click on `clicked`, as file browsers do it. `rows` are
+ * the names in the order the pane shows them; the result keeps that order.
+ */
+export const nextSelection = (
+  rows: readonly string[],
+  current: RowSelection,
+  clicked: string,
+  click: SelectionClick
+): { names: string[]; anchor: string } => {
+  if (click.range) {
+    // Without a row to measure from, the clicked row starts the range.
+    const anchor =
+      current.anchor !== null && rows.includes(current.anchor) ? current.anchor : clicked;
+    const picked = new Set(rowsBetween(rows, anchor, clicked));
+    if (click.toggle) {
+      for (const name of current.names) {
+        picked.add(name);
+      }
+    }
+    return { names: rows.filter((name) => picked.has(name)), anchor };
+  }
+  if (!click.toggle) {
+    return { names: [clicked], anchor: clicked };
+  }
+  const picked = new Set(current.names);
+  if (!picked.delete(clicked)) {
+    picked.add(clicked);
+  }
+  return { names: rows.filter((name) => picked.has(name)), anchor: clicked };
 };
 
 const SIZE_UNITS = ['KB', 'MB', 'GB', 'TB'] as const;

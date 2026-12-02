@@ -18,7 +18,17 @@ Pod. It is a cluster-scoped runtime operation
 - Every command receives container paths as arguments, never through a shell.
   Container paths must be absolute (`filetransfer.CleanRemotePath`), which also
   means none can be read as an option. A download archives `./<name>` from the
-  entry's parent so names starting with `-` are safe.
+  folder so names starting with `-` are safe.
+- A request names a folder on each side and the entries of the source folder to
+  copy: `RemotePath` is always the container folder, `LocalPath` always the
+  folder on this computer, `Names` the entries. Each name must be one entry of
+  that folder (`filetransfer.CleanEntryNames`): not empty, `.` or `..`, no path
+  separator, none given twice. One transfer copies all of them: one runtime
+  operation, one id, one progress stream, one cancel.
+- Exec passes a command's arguments in the request, so a download of many
+  entries runs one `tar` command per `config.FileTransferDownloadBatch` names,
+  one after another, into the same staging folder. An upload is always one
+  stream.
 - Requests carry the Pod's complete `ResourceRef`, cluster included, plus the
   container. `ListContainerDirectory` and `StartFileTransfer` reject any target
   that is not a core/v1 Pod and check exec permission (get or create on
@@ -30,14 +40,15 @@ Pod. It is a cluster-scoped runtime operation
     entry can be redirected through one. The final event counts them in
     `Skipped`. A link is therefore not copyable; the browser says so instead of
     offering the copy.
-  - Only the one entry that was asked for may land in the destination. An
+  - Only the entries that were asked for may land in the destination. An
     archive holding any other top-level name fails the copy, even with
-    overwrite on.
+    overwrite on. A requested entry that held nothing copyable (a link) is
+    left out; the copy fails only when nothing at all landed.
 - A download extracts into a hidden staging folder inside the destination and
-  renames the result into place only on success. A failed or cancelled
-  download leaves nothing behind, and an existing entry of the same name is
-  replaced only when the request sets `Overwrite`; without it the copy is
-  refused before anything runs.
+  renames the result into place only on success, after the last command. A
+  failed or cancelled download leaves nothing behind, and an existing entry of
+  the same name is replaced only when the request sets `Overwrite`; without it
+  one name already taken refuses the whole copy before anything runs.
 - An upload zeroes ownership in the archive, so a root process in the container
   does not chown files to the local user's uid. A cancelled or failed upload
   may leave partial files in the container; nothing there can roll them back.
@@ -77,14 +88,23 @@ Pod. It is a cluster-scoped runtime operation
   A pointer click selects a row; a folder's name (or a link's, which may point
   at a folder) opens it; Enter opens a focused folder and selects anything
   else ([gridtable-interaction.md](../frontend/gridtable-interaction.md)).
-- One row is selected at a time across both panes. The side it is on decides
-  the direction: a container row downloads into the local folder shown, a
-  local row uploads into the container folder shown. One button between the
+- Rows are selected on one side at a time, as in a file browser: a click
+  selects one row, Command/Ctrl+click adds or removes a row, Shift+click takes
+  the range from the last row clicked that way (with Command/Ctrl it adds the
+  range), and Command/Ctrl+A selects every row the pane lists. Selecting on
+  one side clears the other. Keyboard row moves clear the selection, as in
+  every table. The side the selection is on decides
+  the direction: container rows download into the local folder shown,
+  local rows upload into the container folder shown. One button between the
   panes starts the copy, its arrow pointing the way the copy goes (left for a
   download, right for an upload; down and up when a narrow window stacks the
   panes). The footer states the copy in words.
-- A name already present in the destination folder asks before replacing it,
-  in the footer; the direction button is disabled until that is answered.
+- Several selected rows go in one copy. Links and special files among them
+  are left out and the footer says how many; a selection of nothing else
+  cannot be copied.
+- Names already present in the destination folder ask once before they are
+  replaced, in the footer; the direction button is disabled until that is
+  answered. Replace replaces all of them; Keep Existing copies nothing.
 - A selection ends when its pane shows another folder.
 - Hidden entries are left out of both panes until Show hidden files is turned
   on. It starts off and the choice is remembered. The backend marks them (`Entry.Hidden`): a name
@@ -98,7 +118,8 @@ Pod. It is a cluster-scoped runtime operation
   - a typed path to a hidden folder opens it;
   - a hidden entry of the same name in the destination still asks before it is
     replaced;
-  - a selected hidden row is dropped when the switch turns off.
+  - a selected hidden row is dropped when the switch turns off, and select-all
+    takes only the rows listed.
 - The local pane reopens in the folder it last listed. That and the Show
   hidden files choice are frontend-owned UI state in `localStorage`
   (`fileCopyRemembered.ts`), like the last Settings tab, not backend

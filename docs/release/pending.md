@@ -2,7 +2,8 @@
 
 - Copy Files: copy files and folders between your computer and a container, like `kubectl cp`.
   - Open it from a Pod's Actions menu, or from the Shell tab while a shell is connected.
-  - Two panes show a folder on your computer and a folder in the container. Select a file or folder on either side and the button copies it to the folder shown on the other.
+  - Two panes show a folder on your computer and a folder in the container. Select files or folders on either side and the button copies them to the folder shown on the other.
+  - Select several at once as in a file browser: Cmd/Ctrl+click, Shift+click for a range, Cmd/Ctrl+A for everything listed.
   - A pod with more than one container asks which container to browse first.
   - The folder on your computer is remembered the next time you open it.
   - Hidden files (names starting with a dot, and files your OS marks hidden) are left out until you turn on Show hidden files.

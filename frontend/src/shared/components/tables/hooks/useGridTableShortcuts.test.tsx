@@ -142,6 +142,32 @@ describe('GridTable shortcuts', () => {
     expect(onPageNext).not.toHaveBeenCalled();
   });
 
+  // Select-all is a standard edit key: the shortcut registry leaves it to the
+  // focused element, so the table body handles it itself.
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    'selects all rows with the select-all key (%o) in a table that selects rows',
+    async (modifier) => {
+      const onSelectAllRows = vi.fn();
+      await showTable({ onSelectAllRows });
+      await act(async () => tableBody().focus());
+
+      const event = await press(tableBody(), { key: 'a', ...modifier });
+
+      expect(onSelectAllRows).toHaveBeenCalledTimes(1);
+      // Claimed, so the webview does not also select the page's text.
+      expect(event.defaultPrevented).toBe(true);
+    }
+  );
+
+  it('leaves the select-all key to the webview in a table without row selection', async () => {
+    await showTable();
+    await act(async () => tableBody().focus());
+
+    const event = await press(tableBody(), { key: 'a', ctrlKey: true });
+
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('opens no row menu with Shift+F10 in a table without one', async () => {
     await showTable();
     await act(async () => tableBody().focus());

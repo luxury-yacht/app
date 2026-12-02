@@ -2,6 +2,7 @@ package filetransfer
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -38,22 +39,76 @@ func TestRemoteParent(t *testing.T) {
 	}
 }
 
-// The archive is rooted at the entry's parent and names it "./<base>", so a
+// The archive is rooted at the folder and names each entry "./<name>", so a
 // file whose name starts with "-" cannot be read by tar as an option.
-func TestDownloadCommandArchivesRelativeToTheParent(t *testing.T) {
-	got, err := DownloadCommand("/var/log/-weird name.log")
+func TestDownloadCommandArchivesTheNamedEntriesOfTheFolder(t *testing.T) {
+	got, err := DownloadCommand("/var/log/", []string{"-weird name.log", "archive"})
 	if err != nil {
 		t.Fatalf("DownloadCommand: %v", err)
 	}
-	want := []string{"tar", "cf", "-", "-C", "/var/log", "./-weird name.log"}
+	want := []string{"tar", "cf", "-", "-C", "/var/log", "./-weird name.log", "./archive"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DownloadCommand = %q, want %q", got, want)
 	}
+	// An entry of the filesystem root is copied like any other.
+	root, err := DownloadCommand("/", []string{"etc"})
+	if want := []string{"tar", "cf", "-", "-C", "/", "./etc"}; err != nil || !reflect.DeepEqual(root, want) {
+		t.Fatalf("DownloadCommand under / = %q, %v; want %q", root, err, want)
+	}
 }
 
-func TestDownloadCommandRefusesTheFilesystemRoot(t *testing.T) {
-	if _, err := DownloadCommand("/"); !errors.Is(err, ErrInvalidRemotePath) {
-		t.Fatalf("DownloadCommand(/) error = %v, want ErrInvalidRemotePath", err)
+func TestDownloadCommandRejectsAFolderOrNamesItCannotPassSafely(t *testing.T) {
+	if _, err := DownloadCommand("var/log", []string{"app.log"}); !errors.Is(err, ErrInvalidRemotePath) {
+		t.Errorf("relative folder error = %v, want ErrInvalidRemotePath", err)
+	}
+	if _, err := DownloadCommand("/var/log", []string{"../etc"}); !errors.Is(err, ErrInvalidEntryName) {
+		t.Errorf("name outside the folder error = %v, want ErrInvalidEntryName", err)
+	}
+}
+
+// A name is one entry of the folder being copied from. Anything that could
+// name a different place, or the same entry twice, is refused.
+func TestCleanEntryNamesAcceptsOnlySingleEntriesOfTheFolder(t *testing.T) {
+	rejected := map[string][]string{
+		"no names":         nil,
+		"empty name":       {"app.log", ""},
+		"the folder":       {"."},
+		"the parent":       {".."},
+		"a nested path":    {"logs/app.log"},
+		"a local path":     {"logs" + string(filepath.Separator) + "app.log"},
+		"a NUL":            {"a\x00b"},
+		"the same twice":   {"app.log", "heap.hprof", "app.log"},
+		"an absolute path": {"/etc/passwd"},
+	}
+	for label, names := range rejected {
+		if _, err := CleanEntryNames(names); !errors.Is(err, ErrInvalidEntryName) {
+			t.Errorf("%s: CleanEntryNames(%q) error = %v, want ErrInvalidEntryName", label, names, err)
+		}
+	}
+	names := []string{"-dash", " padded ", "..hidden", "a b"}
+	got, err := CleanEntryNames(names)
+	if err != nil || !reflect.DeepEqual(got, names) {
+		t.Fatalf("CleanEntryNames(%q) = %q, %v; want the names unchanged", names, got, err)
+	}
+}
+
+// Exec passes the command in the request, so a long selection is archived by
+// several commands, each taking the next names in order.
+func TestDownloadCommandsSplitALongSelection(t *testing.T) {
+	got, err := DownloadCommands("/data", []string{"a", "b", "c", "d", "e"}, 2)
+	if err != nil {
+		t.Fatalf("DownloadCommands: %v", err)
+	}
+	want := [][]string{
+		{"tar", "cf", "-", "-C", "/data", "./a", "./b"},
+		{"tar", "cf", "-", "-C", "/data", "./c", "./d"},
+		{"tar", "cf", "-", "-C", "/data", "./e"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DownloadCommands = %q, want %q", got, want)
+	}
+	if _, err := DownloadCommands("/data", []string{"a", "a"}, 1); !errors.Is(err, ErrInvalidEntryName) {
+		t.Fatalf("a name repeated across commands error = %v, want ErrInvalidEntryName", err)
 	}
 }
 

@@ -5,6 +5,7 @@ import {
   formatFileSize,
   joinLocalPath,
   joinRemotePath,
+  nextSelection,
   planCopy,
   progressFraction,
   remoteParent,
@@ -30,65 +31,159 @@ const panes = {
 
 describe('planCopy', () => {
   it('downloads a container selection into the local folder', () => {
-    const plan = planCopy({ side: 'remote', entry: entry('heap.hprof', 'file', 2048) }, panes);
+    const plan = planCopy({ side: 'remote', entries: [entry('heap.hprof', 'file', 2048)] }, panes);
     expect(plan).toEqual({
       status: 'ready',
       direction: 'download',
-      name: 'heap.hprof',
-      remotePath: '/var/log/app/heap.hprof',
+      names: ['heap.hprof'],
+      remotePath: '/var/log/app',
       localPath: '/Users/me/Downloads',
       destination: '/Users/me/Downloads',
-      replaces: false,
+      replaces: [],
+      leftOut: 0,
       knownBytes: 2048,
     });
   });
 
   it('uploads a local selection into the container folder', () => {
-    const plan = planCopy({ side: 'local', entry: entry('notes.md', 'file', 5) }, panes);
+    const plan = planCopy({ side: 'local', entries: [entry('notes.md', 'file', 5)] }, panes);
     expect(plan).toMatchObject({
       status: 'ready',
       direction: 'upload',
+      names: ['notes.md'],
       remotePath: '/var/log/app',
-      localPath: '/Users/me/Downloads/notes.md',
+      localPath: '/Users/me/Downloads',
       destination: '/var/log/app',
-      replaces: false,
+      replaces: [],
     });
   });
 
-  it('flags a name that already exists on the destination side', () => {
+  it('names only the selected entries that already exist on the destination side', () => {
     const clash = {
       ...panes,
       local: { path: '/Users/me/Downloads', entries: [entry('heap.hprof', 'file', 1)] },
     };
-    const plan = planCopy({ side: 'remote', entry: entry('heap.hprof', 'file', 2048) }, clash);
-    expect(plan).toMatchObject({ status: 'ready', replaces: true });
+    const plan = planCopy(
+      { side: 'remote', entries: [entry('app.log', 'file', 3), entry('heap.hprof', 'file', 2048)] },
+      clash
+    );
+    expect(plan).toMatchObject({
+      status: 'ready',
+      names: ['app.log', 'heap.hprof'],
+      replaces: ['heap.hprof'],
+    });
   });
 
-  it('does not know the size of a folder or of an entry without details', () => {
-    const folder = planCopy({ side: 'remote', entry: entry('archive', 'directory') }, panes);
-    expect(folder).toMatchObject({ status: 'ready', knownBytes: null });
+  it('adds up file sizes, and knows no total once a folder or a bare name is included', () => {
+    const files = planCopy(
+      { side: 'remote', entries: [entry('a.log', 'file', 10), entry('b.log', 'file', 32)] },
+      panes
+    );
+    expect(files).toMatchObject({ status: 'ready', knownBytes: 42 });
+    const withFolder = planCopy(
+      { side: 'remote', entries: [entry('a.log', 'file', 10), entry('archive', 'directory')] },
+      panes
+    );
+    expect(withFolder).toMatchObject({ status: 'ready', knownBytes: null });
     const bare = planCopy(
-      { side: 'remote', entry: { ...entry('app.log', 'file', 0), hasDetails: false } },
+      { side: 'remote', entries: [{ ...entry('app.log', 'file', 0), hasDetails: false }] },
       panes
     );
     expect(bare).toMatchObject({ status: 'ready', knownBytes: null });
   });
 
-  it('refuses links and special files, which a copy skips', () => {
-    expect(planCopy({ side: 'remote', entry: entry('current', 'symlink') }, panes)).toEqual({
+  it('leaves links and special files out of a copy of several entries', () => {
+    const plan = planCopy(
+      {
+        side: 'remote',
+        entries: [
+          entry('current', 'symlink'),
+          entry('heap.hprof', 'file', 2048),
+          entry('sock', 'other'),
+        ],
+      },
+      panes
+    );
+    expect(plan).toMatchObject({ status: 'ready', names: ['heap.hprof'], leftOut: 2 });
+  });
+
+  it('refuses a selection that holds nothing a copy can take', () => {
+    expect(planCopy({ side: 'remote', entries: [entry('current', 'symlink')] }, panes)).toEqual({
       status: 'blocked',
       reason: 'symlink',
       name: 'current',
     });
-    expect(planCopy({ side: 'local', entry: entry('sock', 'other') }, panes)).toEqual({
+    expect(planCopy({ side: 'local', entries: [entry('sock', 'other')] }, panes)).toEqual({
       status: 'blocked',
       reason: 'special',
       name: 'sock',
     });
+    expect(
+      planCopy(
+        { side: 'local', entries: [entry('sock', 'other'), entry('current', 'symlink')] },
+        panes
+      )
+    ).toEqual({ status: 'blocked', reason: 'nothingCopyable', count: 2 });
   });
 
   it('has nothing to copy without a selection', () => {
     expect(planCopy(null, panes)).toEqual({ status: 'idle' });
+    expect(planCopy({ side: 'remote', entries: [] }, panes)).toEqual({ status: 'idle' });
+  });
+});
+
+describe('nextSelection', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e'];
+  const plain = { toggle: false, range: false };
+  const toggle = { toggle: true, range: false };
+  const range = { toggle: false, range: true };
+
+  it('a plain click selects only that row and anchors there', () => {
+    expect(nextSelection(rows, { names: ['a', 'c'], anchor: 'a' }, 'd', plain)).toEqual({
+      names: ['d'],
+      anchor: 'd',
+    });
+  });
+
+  it('a toggle click adds or removes one row and keeps the rest, in listed order', () => {
+    expect(nextSelection(rows, { names: ['d'], anchor: 'd' }, 'b', toggle)).toEqual({
+      names: ['b', 'd'],
+      anchor: 'b',
+    });
+    expect(nextSelection(rows, { names: ['b', 'd'], anchor: 'b' }, 'd', toggle)).toEqual({
+      names: ['b'],
+      anchor: 'd',
+    });
+  });
+
+  it('a range click selects from the anchor to the row, in either direction', () => {
+    expect(nextSelection(rows, { names: ['b'], anchor: 'b' }, 'd', range)).toEqual({
+      names: ['b', 'c', 'd'],
+      anchor: 'b',
+    });
+    // A second range from the same anchor replaces the first.
+    expect(nextSelection(rows, { names: ['b', 'c', 'd'], anchor: 'b' }, 'a', range)).toEqual({
+      names: ['a', 'b'],
+      anchor: 'b',
+    });
+  });
+
+  it('a range click with the toggle key adds the range to what is selected', () => {
+    expect(
+      nextSelection(rows, { names: ['a', 'c'], anchor: 'c' }, 'e', { toggle: true, range: true })
+    ).toEqual({ names: ['a', 'c', 'd', 'e'], anchor: 'c' });
+  });
+
+  it('a range click without a usable anchor selects just that row', () => {
+    expect(nextSelection(rows, { names: [], anchor: null }, 'c', range)).toEqual({
+      names: ['c'],
+      anchor: 'c',
+    });
+    // The anchor row is no longer listed (the folder was refreshed).
+    expect(nextSelection(rows, { names: [], anchor: 'gone' }, 'c', range)).toEqual({
+      names: ['c'],
+      anchor: 'c',
+    });
   });
 });
 

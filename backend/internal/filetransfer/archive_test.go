@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -36,7 +37,7 @@ func TestWriteTarThenExtractRoundTripsADirectory(t *testing.T) {
 
 	var archive bytes.Buffer
 	var written int64
-	if err := WriteTar(&archive, source, func(n int64) { written += n }); err != nil {
+	if err := WriteTar(&archive, filepath.Dir(source), []string{"export"}, func(n int64) { written += n }); err != nil {
 		t.Fatalf("WriteTar: %v", err)
 	}
 	if written != int64(len("alpha")+len("bravo!")) {
@@ -66,13 +67,38 @@ func TestWriteTarThenExtractRoundTripsADirectory(t *testing.T) {
 	}
 }
 
+// An upload of several entries is one archive: each named entry under its own
+// name, and nothing else from the folder.
+func TestWriteTarArchivesOnlyTheNamedEntriesInOneStream(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.txt"), "alpha")
+	writeFile(t, filepath.Join(dir, "conf", "b.yaml"), "bravo!")
+	writeFile(t, filepath.Join(dir, "not-selected.txt"), "private")
+
+	var archive bytes.Buffer
+	var written int64
+	if err := WriteTar(&archive, dir, []string{"a.txt", "conf"}, func(n int64) { written += n }); err != nil {
+		t.Fatalf("WriteTar: %v", err)
+	}
+	if written != 11 {
+		t.Errorf("WriteTar reported %d content bytes, want 11", written)
+	}
+	var names []string
+	for _, header := range readTarHeaders(t, archive.Bytes()) {
+		names = append(names, header.Name)
+	}
+	if want := []string{"a.txt", "conf/", "conf/b.yaml"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("archived entries = %q, want %q", names, want)
+	}
+}
+
 // A root process in the container would otherwise chown uploads to the local
 // user's uid.
 func TestWriteTarDoesNotCarryLocalOwnership(t *testing.T) {
-	source := filepath.Join(t.TempDir(), "one.txt")
-	writeFile(t, source, "x")
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "one.txt"), "x")
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, source, nil); err != nil {
+	if err := WriteTar(&archive, dir, []string{"one.txt"}, nil); err != nil {
 		t.Fatalf("WriteTar: %v", err)
 	}
 	headers := readTarHeaders(t, archive.Bytes())
@@ -94,7 +120,7 @@ func TestWriteTarKeepsSymlinksAsLinks(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	var archive bytes.Buffer
-	if err := WriteTar(&archive, source, nil); err != nil {
+	if err := WriteTar(&archive, filepath.Dir(source), []string{"release"}, nil); err != nil {
 		t.Fatalf("WriteTar: %v", err)
 	}
 	for _, header := range readTarHeaders(t, archive.Bytes()) {

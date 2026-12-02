@@ -10,12 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// ErrInvalidRemotePath rejects a container path that is not an absolute path
-// the commands can take as a single argument.
-var ErrInvalidRemotePath = errors.New("invalid container path")
+var (
+	// ErrInvalidRemotePath rejects a container path that is not an absolute path
+	// the commands can take as a single argument.
+	ErrInvalidRemotePath = errors.New("invalid container path")
+	// ErrInvalidEntryName rejects a name that is not one entry of the folder a
+	// copy reads from.
+	ErrInvalidEntryName = errors.New("invalid entry name")
+)
 
 // StatFormat prints type, size, modification time and path. The path is last
 // so a "|" inside a file name cannot shift the other fields.
@@ -72,18 +79,71 @@ func StatCommand(dir string, names []string) []string {
 	return command
 }
 
-// DownloadCommand archives one file or directory to stdout. The archive is
-// rooted at the entry's parent and names the entry "./<base>", so extraction
-// sees relative names and a base name starting with "-" is not an option.
-func DownloadCommand(remotePath string) ([]string, error) {
-	cleaned, err := CleanRemotePath(remotePath)
+// CleanEntryNames validates the entries of one folder that a copy names. Each
+// must be a single entry of that folder, so no name can reach another place:
+// not empty, not "." or "..", and holding no path separator of the container
+// or of this computer. A name given twice is refused too.
+func CleanEntryNames(names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, fmt.Errorf("%w: nothing was named to copy", ErrInvalidEntryName)
+	}
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if !isSingleEntryName(name) {
+			return nil, fmt.Errorf("%w: %q is not an entry of the folder", ErrInvalidEntryName, name)
+		}
+		if _, repeated := seen[name]; repeated {
+			return nil, fmt.Errorf("%w: %q is named twice", ErrInvalidEntryName, name)
+		}
+		seen[name] = struct{}{}
+	}
+	return slices.Clone(names), nil
+}
+
+func isSingleEntryName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	return !strings.ContainsAny(name, "/\x00"+string(filepath.Separator))
+}
+
+// DownloadCommand archives entries of one directory to stdout. The archive is
+// rooted at the directory and names each entry "./<name>", so extraction sees
+// relative names and a name starting with "-" is not an option.
+func DownloadCommand(dir string, names []string) ([]string, error) {
+	cleaned, err := CleanRemotePath(dir)
 	if err != nil {
 		return nil, err
 	}
-	if cleaned == "/" {
-		return nil, fmt.Errorf("%w: the filesystem root cannot be copied", ErrInvalidRemotePath)
+	entries, err := CleanEntryNames(names)
+	if err != nil {
+		return nil, err
 	}
-	return []string{"tar", "cf", "-", "-C", path.Dir(cleaned), "./" + path.Base(cleaned)}, nil
+	command := make([]string, 0, len(entries)+5)
+	command = append(command, "tar", "cf", "-", "-C", cleaned)
+	for _, name := range entries {
+		command = append(command, "./"+name)
+	}
+	return command, nil
+}
+
+// DownloadCommands archives entries of one directory with as many commands as
+// it takes to give each at most batch names, in order. Exec passes a command's
+// arguments in the request, so a long selection cannot go in one.
+func DownloadCommands(dir string, names []string, batch int) ([][]string, error) {
+	entries, err := CleanEntryNames(names)
+	if err != nil {
+		return nil, err
+	}
+	commands := make([][]string, 0, (len(entries)+batch-1)/batch)
+	for chunk := range slices.Chunk(entries, batch) {
+		command, err := DownloadCommand(dir, chunk)
+		if err != nil {
+			return nil, err
+		}
+		commands = append(commands, command)
+	}
+	return commands, nil
 }
 
 // UploadCommand extracts a tar stream from stdin into a directory. It is the

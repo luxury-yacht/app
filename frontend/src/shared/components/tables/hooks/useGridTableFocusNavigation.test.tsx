@@ -148,7 +148,12 @@ interface ExtendedHandle extends HarnessHandle {
   getRowClassNameWithFocus: (item: Row, index: number) => string;
   handleWrapperFocus: (event: React.FocusEvent<HTMLDivElement>) => void;
   handleWrapperBlur: (event: React.FocusEvent<HTMLDivElement>) => void;
-  handleRowActivation: (item: Row, index: number, source: 'pointer' | 'keyboard') => void;
+  handleRowActivation: (
+    item: Row,
+    index: number,
+    source: 'pointer' | 'keyboard',
+    event?: React.MouseEvent
+  ) => void;
   handleRowClick: (item: Row, index: number, event: React.MouseEvent) => void;
   lastNavigationMethodRef: React.RefObject<'pointer' | 'keyboard'>;
 }
@@ -236,6 +241,7 @@ describe('useGridTableFocusNavigation – pointer vs keyboard activation', () =>
     const onRowPointerClick = vi.fn();
     const data: Row[] = [{ id: 'a' }, { id: 'b' }];
     const ref = React.createRef<ExtendedHandle>();
+    const pointerEvent = { shiftKey: true } as React.MouseEvent;
 
     await act(async () => {
       root.render(
@@ -254,10 +260,11 @@ describe('useGridTableFocusNavigation – pointer vs keyboard activation', () =>
       requireValue(
         ref.current,
         'expected test value in useGridTableFocusNavigation.test.tsx'
-      ).handleRowActivation(data[0], 0, 'pointer');
+      ).handleRowActivation(data[0], 0, 'pointer', pointerEvent);
     });
     expect(onRowClick).not.toHaveBeenCalled();
-    expect(onRowPointerClick).toHaveBeenCalledWith(data[0]);
+    // The click comes along, so a view can read its modifier keys.
+    expect(onRowPointerClick).toHaveBeenCalledWith(data[0], pointerEvent);
     expect(
       requireValue(ref.current, 'expected test value in useGridTableFocusNavigation.test.tsx')
         .focusedRowIndex

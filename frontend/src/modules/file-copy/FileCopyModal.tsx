@@ -118,6 +118,34 @@ const BLOCKED_SENTENCES = {
   special: 'is a special file, which can’t be copied.',
 } as const;
 
+type ReadyPlan = Extract<CopyPlan, { status: 'ready' }>;
+
+/** What a copy moves: the one entry by name, or how many there are. */
+const CopiedEntries = ({ names }: { names: readonly string[] }) =>
+  names.length === 1 ? <code>{names[0]}</code> : <>{names.length} items</>;
+
+const leftOutNote = (leftOut: number): string => {
+  if (leftOut === 0) {
+    return '';
+  }
+  return leftOut === 1
+    ? ' · 1 link or special file is left out'
+    : ` · ${leftOut} links or special files are left out`;
+};
+
+/** The question a copy asks before it replaces entries of the same name. */
+const ReplaceQuestion = ({ plan, destination }: { plan: ReadyPlan; destination: string }) =>
+  plan.replaces.length === 1 ? (
+    <>
+      <code>{plan.replaces[0]}</code> already exists in <code>{destination}</code>. Replace it?
+    </>
+  ) : (
+    <>
+      {plan.replaces.length} of {plan.names.length} items already exist in{' '}
+      <code>{destination}</code>. Replace them?
+    </>
+  );
+
 interface CopySentenceProps {
   plan: CopyPlan;
   /** The destination folder as shown to the user. */
@@ -133,7 +161,11 @@ const CopySentence = ({ plan, destination, confirmingReplace, waitingFor }: Copy
     return <>Select a file or folder on either side.</>;
   }
   if (plan.status === 'blocked') {
-    return (
+    return plan.reason === 'nothingCopyable' ? (
+      <>
+        None of the {plan.count} selected items can be copied: links and special files are left out.
+      </>
+    ) : (
       <>
         <code>{plan.name}</code> {BLOCKED_SENTENCES[plan.reason]}
       </>
@@ -143,17 +175,14 @@ const CopySentence = ({ plan, destination, confirmingReplace, waitingFor }: Copy
     return <>{waitingFor}</>;
   }
   if (confirmingReplace) {
-    return (
-      <>
-        <code>{plan.name}</code> already exists in <code>{destination}</code>. Replace it?
-      </>
-    );
+    return <ReplaceQuestion plan={plan} destination={destination} />;
   }
   return (
     <>
-      {plan.direction === 'download' ? 'Download' : 'Upload'} <code>{plan.name}</code>
+      {plan.direction === 'download' ? 'Download' : 'Upload'} <CopiedEntries names={plan.names} />
       {plan.knownBytes === null ? '' : ` (${formatFileSize(plan.knownBytes)})`} to{' '}
       <code>{destination}</code>
+      {leftOutNote(plan.leftOut)}
     </>
   );
 };
@@ -186,7 +215,7 @@ const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
       <div className="file-copy-transfer file-copy-transfer--done" role="status">
         <CheckIcon width={16} height={16} />
         <span className="file-copy-transfer-text">
-          Copied <code>{subject.name}</code> ({formatFileSize(state.bytesCopied)}) to{' '}
+          Copied <CopiedEntries names={subject.names} /> ({formatFileSize(state.bytesCopied)}) to{' '}
           <code>{subject.destination}</code>
           {state.skipped > 0 ? ` · ${state.skipped} links or special files skipped` : ''}
         </span>
@@ -199,7 +228,7 @@ const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
       <div className="file-copy-transfer-line">
         <span className="file-copy-transfer-text">
           {subject.direction === 'download' ? 'Downloading' : 'Uploading'}{' '}
-          <code>{subject.name}</code> to <code>{subject.destination}</code>
+          <CopiedEntries names={subject.names} /> to <code>{subject.destination}</code>
         </span>
         <span className="file-copy-transfer-stats">
           {transferStats(state.bytesCopied, state.totalBytes)}
@@ -219,20 +248,28 @@ const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
   );
 };
 
-const selectedNameOn = (selection: PaneSelection | null, side: PaneSide): string | null =>
-  selection?.side === side ? selection.entry.name : null;
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+const namesOn = (
+  side: PaneSide,
+  onSide: PaneSide | undefined,
+  names: readonly string[] | undefined
+): ReadonlySet<string> => (names && onSide === side ? new Set(names) : NO_NAMES);
 
 // A selection lasts only while its pane still shows the folder it was made in.
 const liveSelection = (
   selection: PaneSelection | null,
-  panes: Record<PaneSide, DirectoryPane>,
+  shownPath: string | undefined,
   showHidden: boolean
 ): PaneSelection | null => {
-  if (!selection || panes[selection.side].listing?.path !== selection.path) {
+  if (!selection || shownPath !== selection.path) {
     return null;
   }
   // A hidden row that is no longer listed is no longer selected.
-  return selection.entry.hidden && !showHidden ? null : selection;
+  const entries = showHidden
+    ? selection.entries
+    : selection.entries.filter((entry) => !entry.hidden);
+  return entries.length === 0 ? null : { ...selection, entries };
 };
 
 const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | undefined) => {
@@ -331,33 +368,37 @@ const useBrowserPanes = (
   return { podContainers, local, remote };
 };
 
-interface ArrivedEntry {
+interface ArrivedEntries {
   side: PaneSide;
-  name: string;
+  names: string[];
 }
 
-/** The one selected row, and what the browser shows about the last copy. */
+/** The selected rows, and what the browser shows about the last copy. */
 const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: boolean) => {
   const [stored, setStored] = useState<PaneSelection | null>(null);
   const [confirmingReplace, setConfirmingReplace] = useState(false);
-  const [arrived, setArrived] = useState<ArrivedEntry | null>(null);
+  const [arrived, setArrived] = useState<ArrivedEntries | null>(null);
 
-  const select = useCallback((side: PaneSide, path: string | undefined, entry: BrowserEntry) => {
-    if (path === undefined) {
-      return;
-    }
-    setStored({ side, path, entry });
-    setConfirmingReplace(false);
-    setArrived(null);
-  }, []);
+  const select = useCallback(
+    (side: PaneSide, path: string | undefined, entries: readonly BrowserEntry[]) => {
+      if (path === undefined) {
+        return;
+      }
+      // Taking the last row out of a selection leaves none.
+      setStored(entries.length === 0 ? null : { side, path, entries });
+      setConfirmingReplace(false);
+      setArrived(null);
+    },
+    []
+  );
   const localPath = panes.local.listing?.path;
   const remotePath = panes.remote.listing?.path;
   const selectLocal = useCallback(
-    (entry: BrowserEntry) => select('local', localPath, entry),
+    (entries: readonly BrowserEntry[]) => select('local', localPath, entries),
     [select, localPath]
   );
   const selectRemote = useCallback(
-    (entry: BrowserEntry) => select('remote', remotePath, entry),
+    (entries: readonly BrowserEntry[]) => select('remote', remotePath, entries),
     [select, remotePath]
   );
   const clear = useCallback(() => {
@@ -371,11 +412,34 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
     setConfirmingReplace(false);
   }, []);
 
+  const shownPath = stored ? panes[stored.side].listing?.path : undefined;
+  const selection = useMemo(
+    () => liveSelection(stored, shownPath, showHidden),
+    [stored, shownPath, showHidden]
+  );
+  const selectedNames = useMemo(() => selection?.entries.map((entry) => entry.name), [selection]);
+  const selectedSide = selection?.side;
+  const selected = useMemo<Record<PaneSide, ReadonlySet<string>>>(
+    () => ({
+      local: namesOn('local', selectedSide, selectedNames),
+      remote: namesOn('remote', selectedSide, selectedNames),
+    }),
+    [selectedSide, selectedNames]
+  );
+  const arrivedNames = useMemo<Record<PaneSide, ReadonlySet<string>>>(
+    () => ({
+      local: namesOn('local', arrived?.side, arrived?.names),
+      remote: namesOn('remote', arrived?.side, arrived?.names),
+    }),
+    [arrived]
+  );
+
   return {
-    selection: liveSelection(stored, panes, showHidden),
+    selection,
+    selected,
     confirmingReplace,
     setConfirmingReplace,
-    arrived,
+    arrivedNames,
     setArrived,
     selectLocal,
     selectRemote,
@@ -383,9 +447,6 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
     clearRemote,
   };
 };
-
-const arrivedNameOn = (arrived: ArrivedEntry | null, side: PaneSide): string | null =>
-  arrived?.side === side ? arrived.name : null;
 
 /** The destination folder as the user reads it. */
 const displayDestination = (plan: CopyPlan, home: string): string => {
@@ -551,7 +612,7 @@ const FileCopyModalContent = ({
     (subject: TransferSubject) => {
       // The copy landed on the other side; show it there.
       const side: PaneSide = subject.direction === 'download' ? 'local' : 'remote';
-      setArrived({ side, name: subject.name });
+      setArrived({ side, names: subject.names });
       (side === 'local' ? refreshLocal : refreshRemote)();
     },
     [refreshLocal, refreshRemote, setArrived]
@@ -580,7 +641,7 @@ const FileCopyModalContent = ({
     if (plan.status !== 'ready' || !canCopy || container === null) {
       return;
     }
-    if (plan.replaces && !confirmingReplace) {
+    if (plan.replaces.length > 0 && !confirmingReplace) {
       setConfirmingReplace(true);
       return;
     }
@@ -593,11 +654,12 @@ const FileCopyModalContent = ({
         direction: plan.direction as backend.FileTransferDirection,
         remotePath: plan.remotePath,
         localPath: plan.localPath,
-        overwrite: plan.replaces,
+        names: plan.names,
+        overwrite: plan.replaces.length > 0,
       },
       subject: {
         direction: plan.direction,
-        name: plan.name,
+        names: plan.names,
         destination,
         knownBytes: plan.knownBytes,
       },
@@ -663,8 +725,8 @@ const FileCopyModalContent = ({
           displayPath={abbreviateHome(local.path, home)}
           resolveTypedPath={trimTypedPath}
           childPath={localChildPath}
-          selectedName={selectedNameOn(selection, 'local')}
-          arrivedName={arrivedNameOn(picked.arrived, 'local')}
+          selectedNames={picked.selected.local}
+          arrivedNames={picked.arrivedNames.local}
           showHidden={showHidden}
           active={activeSide === 'local'}
           disabled={running}
@@ -684,8 +746,8 @@ const FileCopyModalContent = ({
           displayPath={remote.path}
           resolveTypedPath={absoluteRemotePath}
           childPath={remoteChildPath}
-          selectedName={selectedNameOn(selection, 'remote')}
-          arrivedName={arrivedNameOn(picked.arrived, 'remote')}
+          selectedNames={picked.selected.remote}
+          arrivedNames={picked.arrivedNames.remote}
           showHidden={showHidden}
           active={activeSide === 'remote'}
           disabled={running}

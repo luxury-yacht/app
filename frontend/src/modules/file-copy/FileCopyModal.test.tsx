@@ -105,15 +105,36 @@ describe('FileCopyModal', () => {
       (candidate) =>
         candidate.textContent?.trim() === label || candidate.getAttribute('aria-label') === label
     );
-  const click = async (element: Element) => {
+  const click = async (element: Element, keys: MouseEventInit = {}) => {
     await act(async () => {
-      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
     });
     await app.settle();
   };
-  // Selecting is a pointer click on a cell that holds no control of its own.
-  const select = (name: 'This Computer' | 'Container', wanted: string) =>
-    click(requireValue(row(name, wanted).querySelector('[data-column="size"]'), `${wanted} size`));
+  // Selecting is a pointer click on a cell that holds no control of its own;
+  // `keys` holds the modifier keys held down for it.
+  const select = (name: 'This Computer' | 'Container', wanted: string, keys: MouseEventInit = {}) =>
+    click(
+      requireValue(row(name, wanted).querySelector('[data-column="size"]'), `${wanted} size`),
+      keys
+    );
+  // The names of the selected rows, in the order the pane shows them.
+  const selected = (name: 'This Computer' | 'Container') =>
+    tableRows(name)
+      .filter((candidate) => candidate.dataset.rowSelected === 'true')
+      .map(entryName);
+  // The select-all key, with the keyboard in the pane's table.
+  const pressSelectAll = async (name: 'This Computer' | 'Container') => {
+    await act(async () => {
+      requireValue(
+        pane(name).querySelector<HTMLElement>('table[tabindex="0"]'),
+        `${name} table`
+      ).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    await app.settle();
+  };
   const emit = async (event: backend.FileTransferProgressEvent) => {
     await act(async () => {
       app.events.emit('file-transfer:progress', { ...event, clusterId: target.clusterId });
@@ -217,8 +238,9 @@ describe('FileCopyModal', () => {
           target: expect.objectContaining({ clusterId: target.clusterId, name: 'checkout-api' }),
           container: 'main',
           direction: 'download',
-          remotePath: '/heap.hprof',
+          remotePath: '/',
           localPath: '/Users/me/Downloads',
+          names: ['heap.hprof'],
           overwrite: false,
         },
       ],
@@ -240,7 +262,8 @@ describe('FileCopyModal', () => {
           container: 'main',
           direction: 'upload',
           remotePath: '/',
-          localPath: '/Users/me/Downloads/notes.md',
+          localPath: '/Users/me/Downloads',
+          names: ['notes.md'],
         }),
       ],
     ]);
@@ -270,6 +293,94 @@ describe('FileCopyModal', () => {
 
     expect(app.backend.calls('StartFileTransfer')).toEqual([
       [expect.objectContaining({ direction: 'download', overwrite: true })],
+    ]);
+  });
+
+  it('adds rows with the toggle key and copies them in one transfer', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await select('Container', 'var', { metaKey: true });
+
+    expect(selected('Container')).toEqual(['var', 'heap.hprof']);
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [
+        expect.objectContaining({
+          direction: 'download',
+          remotePath: '/',
+          localPath: '/Users/me/Downloads',
+          names: ['var', 'heap.hprof'],
+          overwrite: false,
+        }),
+      ],
+    ]);
+  });
+
+  it('takes a row back out with the toggle key, and a plain click starts over', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await select('Container', 'var', { ctrlKey: true });
+    await select('Container', 'heap.hprof', { ctrlKey: true });
+    expect(selected('Container')).toEqual(['var']);
+
+    await select('Container', 'current', { ctrlKey: true });
+    await select('Container', 'heap.hprof');
+    expect(selected('Container')).toEqual(['heap.hprof']);
+  });
+
+  it('selects the rows between two clicks with Shift and copies all but a link', async () => {
+    await open();
+    await select('Container', 'var');
+    await select('Container', 'heap.hprof', { shiftKey: true });
+
+    expect(selected('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ direction: 'download', names: ['var', 'heap.hprof'] })],
+    ]);
+  });
+
+  it('selects every listed row of the pane that has the keyboard with the select-all key', async () => {
+    answerWithHiddenEntries();
+    await open();
+    await select('Container', 'heap.hprof');
+    await select('This Computer', 'notes.md');
+
+    await pressSelectAll('This Computer');
+
+    expect(selected('This Computer')).toEqual(['incident', 'notes.md']);
+    expect(selected('Container')).toEqual([]);
+    await click(requireValue(button('Upload'), 'Upload button'));
+    // A hidden entry that is not listed is not selected, so it is not copied.
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [
+        expect.objectContaining({
+          direction: 'upload',
+          remotePath: '/',
+          localPath: '/Users/me/Downloads',
+          names: ['incident', 'notes.md'],
+        }),
+      ],
+    ]);
+  });
+
+  it('asks once before replacing when some of several entries already exist', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [entry('heap.hprof', 'file', 1)],
+    }));
+    await open();
+    await select('Container', 'var');
+    await select('Container', 'heap.hprof', { metaKey: true });
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([]);
+    await click(requireValue(button('Replace'), 'Replace button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ names: ['var', 'heap.hprof'], overwrite: true })],
     ]);
   });
 

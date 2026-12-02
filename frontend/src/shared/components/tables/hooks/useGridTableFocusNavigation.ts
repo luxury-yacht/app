@@ -20,7 +20,7 @@ type FocusNavigationOptions<T> = {
   tableData: T[];
   keyExtractor: (item: T, index: number) => string;
   onRowClick?: (item: T) => void;
-  onRowPointerClick?: (item: T) => void;
+  onRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   /** Takes over pointer clicks while batch-select mode is on. */
   onBatchRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   isShortcutOptOutTarget: (target: EventTarget | null) => boolean;
@@ -162,10 +162,9 @@ export function useGridTableFocusNavigation<T>({
 
       if (source === 'keyboard') {
         onRowClick?.(item);
-      } else if (onBatchRowPointerClick && event) {
-        onBatchRowPointerClick(item, event);
-      } else {
-        onRowPointerClick?.(item);
+      } else if (event) {
+        // Batch-select mode takes the click; otherwise it is the view's.
+        (onBatchRowPointerClick ?? onRowPointerClick)?.(item, event);
       }
     },
     [focusRef, keyExtractor, onBatchRowPointerClick, onRowClick, onRowPointerClick]

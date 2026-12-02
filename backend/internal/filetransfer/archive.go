@@ -37,13 +37,24 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteTar archives a local file or directory under its base name. onBytes
-// receives file-content byte counts as they are written.
-func WriteTar(w io.Writer, source string, onBytes func(int64)) error {
+// WriteTar archives the named entries of a local directory into one stream,
+// each file or directory under its own name. onBytes receives file-content
+// byte counts as they are written.
+func WriteTar(w io.Writer, dir string, names []string, onBytes func(int64)) error {
+	writer := tar.NewWriter(w)
+	for _, name := range names {
+		if err := writeTarTree(writer, filepath.Join(dir, name), onBytes); err != nil {
+			return err
+		}
+	}
+	return writer.Close()
+}
+
+// writeTarTree archives one file or directory tree under its base name.
+func writeTarTree(writer *tar.Writer, source string, onBytes func(int64)) error {
 	source = filepath.Clean(source)
 	base := filepath.Base(source)
-	writer := tar.NewWriter(w)
-	err := filepath.WalkDir(source, func(current string, entry fs.DirEntry, err error) error {
+	return filepath.WalkDir(source, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -57,10 +68,6 @@ func WriteTar(w io.Writer, source string, onBytes func(int64)) error {
 		}
 		return writeTarEntry(writer, current, name, entry, onBytes)
 	})
-	if err != nil {
-		return err
-	}
-	return writer.Close()
 }
 
 func writeTarEntry(writer *tar.Writer, current, name string, entry fs.DirEntry, onBytes func(int64)) error {
@@ -123,6 +130,17 @@ type ExtractResult struct {
 	Skipped int
 	// TopLevel lists the first path segment of everything written, in order.
 	TopLevel []string
+}
+
+// Merge adds what a later extraction into the same directory wrote.
+func (r ExtractResult) Merge(later ExtractResult) ExtractResult {
+	merged := ExtractResult{Bytes: r.Bytes + later.Bytes, Skipped: r.Skipped + later.Skipped, TopLevel: slices.Clone(r.TopLevel)}
+	for _, top := range later.TopLevel {
+		if !slices.Contains(merged.TopLevel, top) {
+			merged.TopLevel = append(merged.TopLevel, top)
+		}
+	}
+	return merged
 }
 
 // safeEntryPath returns the cleaned relative path of an archive entry, or ""
@@ -238,8 +256,9 @@ func DestinationExists(destinationDir, name string) (bool, error) {
 	return false, err
 }
 
-// requireFreeDestinations fails when destinationDir already has one of names.
-func requireFreeDestinations(destinationDir string, names []string) error {
+// RequireFreeDestinations fails with ErrDestinationExists, naming the entry,
+// when destinationDir already has one of names.
+func RequireFreeDestinations(destinationDir string, names []string) error {
 	for _, name := range names {
 		exists, err := DestinationExists(destinationDir, name)
 		if err != nil {
@@ -257,7 +276,7 @@ func requireFreeDestinations(destinationDir string, names []string) error {
 // On an error the staging directory is left for the caller to remove.
 func Commit(stagingDir, destinationDir string, names []string, overwrite bool) error {
 	if !overwrite {
-		if err := requireFreeDestinations(destinationDir, names); err != nil {
+		if err := RequireFreeDestinations(destinationDir, names); err != nil {
 			return err
 		}
 	}

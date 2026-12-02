@@ -269,8 +269,18 @@ export interface GridTableProps<T> {
   isRowSelected?: (item: T, index: number) => boolean;
   getRowStyle?: (item: T, index: number) => React.CSSProperties | undefined;
   onRowClick?: (item: T) => void;
-  /** Called for pointer row activation after interactive descendants are excluded. */
-  onRowPointerClick?: (item: T) => void;
+  /**
+   * Called for pointer row activation after interactive descendants are
+   * excluded. The click comes along so a view that selects several rows can
+   * read its modifier keys.
+   */
+  onRowPointerClick?: (item: T, event: React.MouseEvent) => void;
+  /**
+   * Selects every row the view shows. Command+A on macOS and Ctrl+A elsewhere
+   * run it while the table has the keyboard; a table without it leaves the key
+   * alone.
+   */
+  onSelectAllRows?: () => void;
   /**
    * Expands or collapses a row (its row detail, or the row in place). Space
    * runs it for the focused row; in a table without it, Space does nothing.

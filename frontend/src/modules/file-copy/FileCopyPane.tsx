@@ -2,7 +2,8 @@
  * frontend/src/modules/file-copy/FileCopyPane.tsx
  *
  * One side of the Copy Files browser: a path bar over a table of the folder's
- * entries. A pointer click selects a row; a folder's name opens it.
+ * entries. A pointer click selects a row, with Command/Ctrl and Shift adding
+ * to the selection as in a file browser; a folder's name opens it.
  */
 
 import { filetransfer } from '@core/backend-api/models';
@@ -17,9 +18,9 @@ import {
 import * as cf from '@shared/components/tables/columnFactories';
 import GridTable, { type GridColumnDefinition } from '@shared/components/tables/GridTable';
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTableSort } from '@/hooks/useTableSort';
-import { type BrowserEntry, formatFileSize, formatModified } from './fileCopyModel';
+import { type BrowserEntry, formatFileSize, formatModified, nextSelection } from './fileCopyModel';
 import type { DirectoryPane } from './useDirectoryPane';
 
 interface FileCopyPaneProps {
@@ -36,16 +37,18 @@ interface FileCopyPaneProps {
   resolveTypedPath: (typed: string) => string;
   /** The folder holding `name`, for opening a folder from its row. */
   childPath: (name: string) => string;
-  selectedName: string | null;
-  /** The entry a copy just put here, marked until the next selection. */
-  arrivedName: string | null;
+  /** The names of the selected rows; empty when the selection is on the other side. */
+  selectedNames: ReadonlySet<string>;
+  /** The entries a copy just put here, marked until the next selection. */
+  arrivedNames: ReadonlySet<string>;
   /** Lists hidden entries too; otherwise they are left out and only counted. */
   showHidden: boolean;
   /** Outlines the pane whose selection the copy button acts on. */
   active: boolean;
   /** Set while a copy runs, when nothing here may change. */
   disabled: boolean;
-  onSelect: (entry: BrowserEntry) => void;
+  /** Replaces this pane's selection; none of the entries clears it. */
+  onSelect: (entries: readonly BrowserEntry[]) => void;
   onClearSelection: () => void;
   /** A control beside the title, such as the container picker. */
   headerControl?: React.ReactNode;
@@ -154,10 +157,10 @@ interface StatusLineInput {
   shown: number;
   /** How many entries it leaves out because they are hidden. */
   hidden: number;
-  selectedName: string | null;
+  selected: number;
 }
 
-const statusLine = ({ pane, shown, hidden, selectedName }: StatusLineInput): string => {
+const statusLine = ({ pane, shown, hidden, selected }: StatusLineInput): string => {
   const listing = pane.listing;
   if (!listing) {
     return pane.status === 'loading' ? 'Loading…' : '';
@@ -167,13 +170,71 @@ const statusLine = ({ pane, shown, hidden, selectedName }: StatusLineInput): str
   if (hidden > 0) {
     parts.push(`${hidden} hidden`);
   }
-  if (selectedName) {
-    parts.push('1 selected');
+  if (selected > 0) {
+    parts.push(`${selected} selected`);
   }
   if (!listing.detailsAvailable) {
     parts.push('sizes and dates unavailable');
   }
   return parts.join(' · ');
+};
+
+interface PaneSelectionInput {
+  /** The rows in the order the pane shows them. */
+  rows: BrowserEntry[];
+  selectedNames: ReadonlySet<string>;
+  onSelect: (entries: readonly BrowserEntry[]) => void;
+  openEntry: (entry: BrowserEntry) => void;
+  /** Set while a copy runs, when the selection may not change. */
+  locked: boolean;
+}
+
+/** How clicks and keys change a pane's selection; nothing does while it is locked. */
+const usePaneSelection = ({
+  rows,
+  selectedNames,
+  onSelect,
+  openEntry,
+  locked,
+}: PaneSelectionInput) => {
+  // The row a Shift-click measures its range from: the last one clicked alone
+  // or with Command/Ctrl.
+  const anchorRef = useRef<string | null>(null);
+  const selectOne = useCallback(
+    (entry: BrowserEntry) => {
+      anchorRef.current = entry.name;
+      onSelect([entry]);
+    },
+    [onSelect]
+  );
+  // A pointer click selects as a file browser does: alone it picks one row,
+  // Command/Ctrl adds or removes a row, Shift takes the range from the anchor.
+  const selectByClick = useCallback(
+    (entry: BrowserEntry, event: React.MouseEvent) => {
+      const next = nextSelection(
+        rows.map(entryName),
+        // A selection made on the other side leaves no anchor here.
+        { names: [...selectedNames], anchor: selectedNames.size === 0 ? null : anchorRef.current },
+        entry.name,
+        { toggle: event.metaKey || event.ctrlKey, range: event.shiftKey }
+      );
+      anchorRef.current = next.anchor;
+      const picked = new Set(next.names);
+      onSelect(rows.filter((candidate) => picked.has(candidate.name)));
+    },
+    [onSelect, selectedNames, rows]
+  );
+  const selectAll = useCallback(() => onSelect(rows), [onSelect, rows]);
+  // Enter opens a folder and selects anything else; a pointer click only selects.
+  const activateRow = useCallback(
+    (entry: BrowserEntry) => (entry.kind === KindDirectory ? openEntry(entry) : selectOne(entry)),
+    [openEntry, selectOne]
+  );
+  const isSelected = useCallback(
+    (entry: BrowserEntry) => selectedNames.has(entry.name),
+    [selectedNames]
+  );
+  return locked ? { isSelected } : { selectByClick, selectAll, activateRow, isSelected };
 };
 
 const NO_ENTRIES: BrowserEntry[] = [];
@@ -186,8 +247,8 @@ export function FileCopyPane({
   displayPath,
   resolveTypedPath,
   childPath,
-  selectedName,
-  arrivedName,
+  selectedNames,
+  arrivedNames,
   showHidden,
   active,
   disabled,
@@ -217,18 +278,16 @@ export function FileCopyPane({
     (entry: BrowserEntry) => `${rowScope}:${pane.listing?.path ?? ''}/${entry.name}`,
     [rowScope, pane.listing?.path]
   );
-  // Enter opens a folder and selects anything else; a pointer click only selects.
-  const activateRow = useCallback(
-    (entry: BrowserEntry) => (entry.kind === KindDirectory ? openEntry(entry) : onSelect(entry)),
-    [openEntry, onSelect]
-  );
-  const isSelected = useCallback(
-    (entry: BrowserEntry) => entry.name === selectedName,
-    [selectedName]
-  );
+  const { selectByClick, selectAll, activateRow, isSelected } = usePaneSelection({
+    rows: sortedData,
+    selectedNames,
+    onSelect,
+    openEntry,
+    locked: disabled,
+  });
   const rowClassName = useCallback(
-    (entry: BrowserEntry) => (entry.name === arrivedName ? 'file-copy-row--arrived' : undefined),
-    [arrivedName]
+    (entry: BrowserEntry) => (arrivedNames.has(entry.name) ? 'file-copy-row--arrived' : undefined),
+    [arrivedNames]
   );
 
   const submitPath = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -319,8 +378,9 @@ export function FileCopyPane({
             onSort={handleSort}
             isRowSelected={isSelected}
             getRowClassName={rowClassName}
-            onRowPointerClick={disabled ? undefined : onSelect}
-            onRowClick={disabled ? undefined : activateRow}
+            onRowPointerClick={selectByClick}
+            onRowClick={activateRow}
+            onSelectAllRows={selectAll}
             onRowSelectionClear={onClearSelection}
             emptyMessage="This folder is empty."
           />
@@ -331,7 +391,7 @@ export function FileCopyPane({
           pane,
           shown: entries.length,
           hidden: allEntries.length - entries.length,
-          selectedName,
+          selected: selectedNames.size,
         })}
       </div>
     </section>

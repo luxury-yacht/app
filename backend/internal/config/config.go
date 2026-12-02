@@ -576,6 +576,11 @@ const (
 	// describes, which keeps its argument list well under exec limits.
 	ContainerDirectoryStatBatch = 500
 
+	// FileTransferDownloadBatch is how many entries one download tar command
+	// archives. Exec passes a command's arguments in the request, so a long
+	// selection is split over several commands of one copy.
+	FileTransferDownloadBatch = 500
+
 	// ContainerCommandOutputLimit caps the captured output of a listing command.
 	ContainerCommandOutputLimit = 4 << 20
 )
