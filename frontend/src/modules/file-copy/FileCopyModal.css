@@ -106,6 +106,17 @@
   overflow: hidden;
 }
 
+/* Nothing in a pane is text to copy, so a drag or Shift-click there must not
+   select any. The path field stays editable. The table selectors outrank the
+   shared table's rule that makes cell text selectable. */
+.file-copy-pane,
+.file-copy-pane :not(input),
+.file-copy-pane .gridtable--body .grid-cell,
+.file-copy-pane .gridtable--body .grid-cell * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 /* The pane whose selection the copy button acts on. */
 .file-copy-pane--active {
   border-color: var(--color-accent);
