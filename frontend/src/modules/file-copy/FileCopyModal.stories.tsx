@@ -61,7 +61,17 @@ interface BackendScenario {
   missingTool?: string;
   /** Fails every container listing with this message. */
   listingError?: string;
+  /** How long the container takes to list a folder. */
+  listingDelayMs?: number;
 }
+
+// The answer at once, or after a delay for a container that is slow to list.
+const after = <T,>(delayMs: number, value: T): Promise<T> =>
+  delayMs > 0
+    ? new Promise((resolve) => {
+        setTimeout(() => resolve(value), delayMs);
+      })
+    : Promise.resolve(value);
 
 // Answers the dialog's backend calls for one story.
 const withBackend =
@@ -84,7 +94,7 @@ const withBackend =
         }
         // No path asks for the working directory; this container's is the root.
         const path = request.path || '/';
-        return Promise.resolve({
+        return after(scenario.listingDelayMs ?? 0, {
           path,
           parent: path === '/' ? '' : path.replace(/\/[^/]+$/, '') || '/',
           entries: scenario.missingTool ? [] : (REMOTE[path] ?? []),
@@ -131,6 +141,9 @@ type Story = StoryObj<typeof FileCopyModal>;
 
 /** Both folders listed; select a row on either side to offer the copy. */
 export const Browsing: Story = { decorators: [withBackend()] };
+
+/** A container that takes a moment to list: open a folder to see the pane say it is loading. */
+export const SlowContainer: Story = { decorators: [withBackend({ listingDelayMs: 1500 })] };
 
 /** A pod with several containers: nothing is listed until one is picked. */
 export const SeveralContainers: Story = {

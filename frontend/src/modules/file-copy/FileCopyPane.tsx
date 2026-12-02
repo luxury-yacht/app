@@ -175,6 +175,8 @@ const buildColumns = (
 
 interface StatusLineInput {
   pane: DirectoryPane;
+  /** The folder the pane says it is loading, empty when not known yet; null when it says nothing. */
+  loadingFolder: string | null;
   /** How many entries the pane lists. */
   shown: number;
   /** How many entries it leaves out because they are hidden. */
@@ -182,10 +184,13 @@ interface StatusLineInput {
   selected: number;
 }
 
-const statusLine = ({ pane, shown, hidden, selected }: StatusLineInput): string => {
+const statusLine = ({ pane, loadingFolder, shown, hidden, selected }: StatusLineInput): string => {
+  if (loadingFolder !== null) {
+    return loadingFolder === '' ? 'Loading…' : `Loading ${loadingFolder}…`;
+  }
   const listing = pane.listing;
   if (!listing) {
-    return pane.status === 'loading' ? 'Loading…' : '';
+    return '';
   }
   const count = `${shown} ${shown === 1 ? 'item' : 'items'}`;
   const parts = [listing.truncated ? `First ${count}` : count];
@@ -209,6 +214,8 @@ interface PaneSelectionInput {
   openEntry: (entry: BrowserEntry) => void;
   /** Set while a copy runs, when the selection may not change. */
   locked: boolean;
+  /** Set while the rows are the last folder's, when a click or key on one does nothing. */
+  stale: boolean;
 }
 
 /** How clicks and keys change a pane's selection; nothing does while it is locked. */
@@ -218,6 +225,7 @@ const usePaneSelection = ({
   onSelect,
   openEntry,
   locked,
+  stale,
 }: PaneSelectionInput) => {
   // The row a Shift-click measures its range from: the last one clicked alone
   // or with Command/Ctrl.
@@ -234,7 +242,7 @@ const usePaneSelection = ({
   const selectByClick = useCallback(
     (entry: BrowserEntry, event: React.MouseEvent) => {
       // The parent row is a way out of the folder, not something in it.
-      if (isParentEntry(entry)) {
+      if (stale || isParentEntry(entry)) {
         return;
       }
       const next = nextSelection(
@@ -248,12 +256,21 @@ const usePaneSelection = ({
       const picked = new Set(next.names);
       onSelect(rows.filter((candidate) => picked.has(candidate.name)));
     },
-    [onSelect, selectedNames, rows]
+    [onSelect, selectedNames, rows, stale]
   );
   // Enter opens a folder and selects anything else; a pointer click only selects.
   const activateRow = useCallback(
-    (entry: BrowserEntry) => (opensAsFolder(entry) ? openEntry(entry) : selectOne(entry)),
-    [openEntry, selectOne]
+    (entry: BrowserEntry) => {
+      if (stale) {
+        return;
+      }
+      if (opensAsFolder(entry)) {
+        openEntry(entry);
+      } else {
+        selectOne(entry);
+      }
+    },
+    [openEntry, selectOne, stale]
   );
   const isSelected = useCallback(
     (entry: BrowserEntry) => selectedNames.has(entry.name),
@@ -358,6 +375,39 @@ const useOpenFolderGestures = ({
   }, [paneRef]);
 };
 
+// How long a folder may take to open before the pane says it is loading. One
+// that lists sooner, as this computer's do, shows nothing.
+const LOADING_INDICATOR_DELAY_MS = 200;
+
+/** True once `active` has stayed true for `delayMs`. */
+const useLasting = (active: boolean, delayMs: number): boolean => {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setLasted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLasted(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [active, delayMs]);
+  return active && lasted;
+};
+
+/**
+ * What a pane does while it loads a folder. The rows on screen, if any, are
+ * the last folder's (`stale`), so a click or key on one does nothing until the
+ * next folder arrives; they are left as they are rather than disabled, so the
+ * table keeps its focus. The pane says it is loading at once when it has
+ * nothing to show, and otherwise only once the load has taken a moment.
+ */
+const usePaneLoading = (pane: DirectoryPane, displayPath: string) => {
+  const loading = pane.status === 'loading';
+  const stale = loading && pane.listing !== null;
+  const slow = useLasting(loading, LOADING_INDICATOR_DELAY_MS);
+  const indicating = loading && (slow || !stale);
+  return { stale, loadingFolder: indicating ? displayPath : null };
+};
+
 const NO_ENTRIES: BrowserEntry[] = [];
 
 export function FileCopyPane({
@@ -385,14 +435,15 @@ export function FileCopyPane({
 
   const { navigate } = pane;
   const parent = pane.listing?.parent ?? null;
+  const { stale, loadingFolder } = usePaneLoading(pane, displayPath);
   const openEntry = useCallback(
     (entry: BrowserEntry) => {
       const target = isParentEntry(entry) ? parent : childPath(entry.name);
-      if (target !== null) {
+      if (target !== null && !stale) {
         navigate(target);
       }
     },
-    [navigate, childPath, parent]
+    [navigate, childPath, parent, stale]
   );
   // Nothing may change while a copy runs, so no name is a way into a folder then.
   const canOpen = useCallback(
@@ -419,6 +470,7 @@ export function FileCopyPane({
     onSelect,
     openEntry,
     locked: disabled,
+    stale,
   });
   const rowClassName = useCallback(
     (entry: BrowserEntry) => (arrivedNames.has(entry.name) ? 'file-copy-row--arrived' : undefined),
@@ -467,10 +519,15 @@ export function FileCopyPane({
           className="file-copy-icon-button"
           aria-label="Refresh"
           title="Refresh"
+          aria-busy={loadingFolder !== null || undefined}
           disabled={locked}
           onClick={pane.refresh}
         >
-          <RefreshIcon width={14} height={14} />
+          {loadingFolder === null ? (
+            <RefreshIcon width={14} height={14} />
+          ) : (
+            <span className="file-copy-spinner" aria-hidden="true" />
+          )}
         </button>
       </div>
       <div className="file-copy-pane-body">
@@ -514,6 +571,7 @@ export function FileCopyPane({
       <div className="file-copy-pane-status">
         {statusLine({
           pane,
+          loadingFolder,
           shown: entries.length,
           hidden: allEntries.length - entries.length,
           selected: selectedNames.size,

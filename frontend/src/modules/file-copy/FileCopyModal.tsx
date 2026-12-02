@@ -530,17 +530,23 @@ const usePaneKeys = ({
   const activateRemote = useCallback(() => {
     sideRef.current = 'remote';
   }, []);
-  const selectAllListed = () => {
+  // The pane a key acts on, when its rows can take it: not during a copy, and
+  // not while it loads a folder, when the rows on screen are the last folder's.
+  const settledSide = (): PaneSide | null => {
     const side = sideRef.current;
-    if (side !== null && !locked) {
+    return side === null || locked || panes[side].status === 'loading' ? null : side;
+  };
+  const selectAllListed = () => {
+    const side = settledSide();
+    if (side !== null) {
       select[side](listedEntries(panes[side].listing?.entries ?? [], showHidden));
     }
   };
   // The same move as the pane's parent-folder row: nowhere from a root.
   const openParentFolder = () => {
-    const side = sideRef.current;
+    const side = settledSide();
     const parent = side === null ? null : (panes[side].listing?.parent ?? null);
-    if (side !== null && parent !== null && !locked) {
+    if (side !== null && parent !== null) {
       panes[side].navigate(parent);
     }
   };

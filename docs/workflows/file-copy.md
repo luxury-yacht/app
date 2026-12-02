@@ -154,6 +154,14 @@ Pod. It is a cluster-scoped runtime operation
   offers neither: the table puts each row's key on the row (`data-row-key`)
   and marks the one that has the keyboard (`data-row-focused`), and the pane
   matches that key to its own rows.
+- Opening a folder keeps the last folder's rows on screen until the new one
+  arrives. Until then those rows are stale: a click, Enter, double-click or
+  dialog key on them does nothing (the handlers ignore it; the rows are not
+  disabled, so the table keeps its focus), while the path field and Refresh
+  stay usable. Once a load has lasted 200 ms the pane says so
+  (`usePaneLoading`): the Refresh button shows a spinner and the status line
+  reads "Loading <folder>…". A folder that lists sooner, as this computer's
+  do, shows nothing. A pane with no rows yet says "Loading…" at once.
 - Rows are selected on one side at a time, as in a file browser: a click
   selects one row, Command/Ctrl+click adds or removes a row, and Shift+click
   takes the range from the last row clicked that way (with Command/Ctrl it

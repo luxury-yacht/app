@@ -674,6 +674,84 @@ describe('FileCopyModal', () => {
     expect(localRequests()).toHaveLength(before);
   });
 
+  const statusLine = (name: 'This Computer' | 'Container') =>
+    pane(name).querySelector('.file-copy-pane-status')?.textContent ?? '';
+  const refreshIsBusy = (name: 'This Computer' | 'Container') =>
+    requireValue(button('Refresh', pane(name)), `${name} Refresh button`).getAttribute(
+      'aria-busy'
+    ) === 'true';
+  // Longer than the pane waits before it says a folder is loading.
+  const waitPastLoadingDelay = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+  };
+
+  it('says a folder is loading once it has taken a moment, until it arrives', async () => {
+    await open();
+    const release = app.backend.hold('ListContainerDirectory');
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+
+    // A folder that lists at once never shows the indicator.
+    expect(statusLine('Container')).not.toContain('Loading');
+    expect(refreshIsBusy('Container')).toBe(false);
+
+    await waitPastLoadingDelay();
+
+    expect(statusLine('Container')).toBe('Loading /var…');
+    expect(refreshIsBusy('Container')).toBe(true);
+    expect(refreshIsBusy('This Computer')).toBe(false);
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+
+    expect(rows('Container')).toEqual(['app.log']);
+    expect(statusLine('Container')).toBe('1 item');
+    expect(refreshIsBusy('Container')).toBe(false);
+  });
+
+  it('takes no input on the rows of the folder being left while the next one loads', async () => {
+    await open();
+    const release = app.backend.hold('ListContainerDirectory');
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    const listings = app.backend.calls('ListContainerDirectory').length;
+
+    // The rows on screen are still the root's.
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    await select('Container', 'heap.hprof');
+    expect(selected('Container')).toEqual([]);
+    await pressSelectAll('Container');
+    expect(selected('Container')).toEqual([]);
+    await doubleClick(sizeCell(row('Container', 'var')));
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    await pressKeyOn(dialog(), { key: 'Backspace' });
+    // Enter on the second row, a link that points at nothing, would select it.
+    const table = requireValue(
+      pane('Container').querySelector<HTMLElement>('table[tabindex="0"]'),
+      'Container table'
+    );
+    await act(async () => {
+      table.focus();
+    });
+    await pressKeyOn(table, { key: 'Home' });
+    await pressKeyOn(table, { key: 'ArrowDown' });
+    await pressKeyOn(table, { key: 'Enter' });
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(listings);
+    expect(selected('Container')).toEqual([]);
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+
+    // The new folder takes input again.
+    expect(lastListing()).toMatchObject({ path: '/var' });
+    await select('Container', 'app.log');
+    expect(selected('Container')).toEqual(['app.log']);
+  });
+
   it('refreshes the pane last clicked into with Command+R, and nothing behind the dialog', async () => {
     await open();
     await pointInto('This Computer');
