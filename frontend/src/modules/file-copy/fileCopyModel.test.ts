@@ -5,6 +5,7 @@ import {
   formatFileSize,
   joinLocalPath,
   joinRemotePath,
+  localParent,
   nextSelection,
   planCopy,
   progressFraction,
@@ -229,6 +230,15 @@ describe('paths', () => {
     expect(remoteParent('/var/log')).toBe('/var');
     expect(remoteParent('/var')).toBe('/');
     expect(remoteParent('/')).toBeNull();
+  });
+
+  it('finds the folder above a folder on this computer', () => {
+    expect(localParent('/Users/me/Downloads')).toBe('/Users/me');
+    expect(localParent('/Users')).toBe('/');
+    expect(localParent('/')).toBeNull();
+    expect(localParent('C:\\Users\\me')).toBe('C:\\Users');
+    expect(localParent('C:\\Users')).toBe('C:\\');
+    expect(localParent('C:\\')).toBeNull();
   });
 
   it('joins local paths with the separator the folder already uses', () => {

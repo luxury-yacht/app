@@ -63,6 +63,8 @@ interface BackendScenario {
   listingError?: string;
   /** How long the container takes to list a folder. */
   listingDelayMs?: number;
+  /** Container folders that refuse to be listed. */
+  deniedFolders?: string[];
 }
 
 // The answer at once, or after a delay for a container that is slow to list.
@@ -94,6 +96,11 @@ const withBackend =
         }
         // No path asks for the working directory; this container's is the root.
         const path = request.path || '/';
+        if (scenario.deniedFolders?.includes(path)) {
+          return Promise.reject(
+            new Error(`ls: cannot open directory '${path}': Permission denied`)
+          );
+        }
         return after(scenario.listingDelayMs ?? 0, {
           path,
           parent: path === '/' ? '' : path.replace(/\/[^/]+$/, '') || '/',
@@ -159,6 +166,9 @@ export const ListingFailed: Story = {
     withBackend({ listingError: "ls: cannot open directory '/root': Permission denied" }),
   ],
 };
+
+/** A folder that refuses to open: open `var` and the pane stays where it is and says why. */
+export const FolderDenied: Story = { decorators: [withBackend({ deniedFolders: ['/var'] })] };
 
 /** A long pod name, namespace and cluster name stay on one line. */
 export const LongNames: Story = {

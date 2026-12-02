@@ -1121,31 +1121,174 @@ describe('FileCopyModal', () => {
     expect(localFolderInput().value).toBe('~/Downloads');
   });
 
-  it('goes to a typed container folder and reports one that cannot be listed', async () => {
-    app.backend.answer('ListContainerDirectory', (request) => {
-      if (request.path === '/nope') {
-        throw new Error('ls: /nope: No such file or directory');
-      }
-      return remoteListing(request.path);
-    });
-    await open();
-    const input = requireValue(
+  const containerFolderInput = () =>
+    requireValue(
       pane('Container').querySelector<HTMLInputElement>('input[aria-label="Container folder"]'),
       'Container folder input'
     );
+  const typeContainerFolder = async (path: string) => {
+    const input = containerFolderInput();
     await act(async () => {
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setValue?.call(input, '/nope');
+      setValue?.call(input, path);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     await app.settle();
+  };
+  const paneAlert = (name: 'This Computer' | 'Container') =>
+    pane(name).querySelector('[role="alert"]')?.textContent ?? null;
+  // Container folders that cannot be listed, as `ls` reports them.
+  const denyContainerFolders = (...denied: string[]) => {
+    app.backend.answer('ListContainerDirectory', (request) => {
+      if (denied.includes(request.path)) {
+        throw new Error(`ls: cannot open directory '${request.path}': Permission denied`);
+      }
+      return remoteListing(request.path);
+    });
+  };
+
+  it('stays in the folder when a typed one cannot be listed, and says why', async () => {
+    denyContainerFolders('/nope');
+    await open();
+
+    await typeContainerFolder('/nope');
 
     expect(lastListing()).toMatchObject({ path: '/nope' });
-    expect(pane('Container').querySelector('[role="alert"]')?.textContent).toContain('/nope');
+    expect(paneAlert('Container')).toContain("'/nope': Permission denied");
     // A real listing failure is typed by the backend; this untyped one is reported.
     expect(app.errors.take(() => true)).toHaveLength(1);
+    // The pane is still in the folder it was showing.
+    expect(containerFolderInput().value).toBe('/');
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+  });
+
+  it('stays in the folder when one of its folders cannot be opened, and can still copy from it', async () => {
+    denyContainerFolders('/var');
+    await open();
+
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+
+    expect(paneAlert('Container')).toContain("'/var': Permission denied");
+    expect(app.errors.take(() => true)).toHaveLength(1);
+    expect(containerFolderInput().value).toBe('/');
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ direction: 'download', remotePath: '/', names: ['heap.hprof'] })],
+    ]);
+  });
+
+  it('drops the reason when it is dismissed, and when the next folder opens', async () => {
+    denyContainerFolders('/var');
+    await open();
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    app.errors.take(() => true);
+
+    await click(requireValue(button('Dismiss', pane('Container')), 'Dismiss button'));
+    expect(paneAlert('Container')).toBeNull();
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    app.errors.take(() => true);
+    expect(paneAlert('Container')).toContain('Permission denied');
+    await click(requireValue(button('Refresh', pane('Container')), 'Refresh button'));
+
+    expect(paneAlert('Container')).toBeNull();
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+  });
+
+  it('offers the parent folder when the folder on screen can no longer be listed', async () => {
+    await open();
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    expect(rows('Container')).toEqual(['app.log']);
+    denyContainerFolders('/var');
+
+    await click(requireValue(button('Refresh', pane('Container')), 'Refresh button'));
+
+    // Its rows are gone with it; only the way up is left, with the reason.
+    expect(paneAlert('Container')).toContain("'/var': Permission denied");
+    expect(app.errors.take(() => true)).toHaveLength(1);
+    expect(containerFolderInput().value).toBe('/var');
+    expect(shownRows('Container').map(entryName)).toEqual(['..']);
+    // What cannot be closed is not offered a Dismiss button.
+    expect(button('Dismiss', pane('Container'))).toBeUndefined();
+
+    await pointInto('Container');
+    await pressKeyOn(dialog(), { key: 'Backspace' });
+
+    expect(containerFolderInput().value).toBe('/');
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    expect(paneAlert('Container')).toBeNull();
+  });
+
+  it('opens the parent folder from its row when the folder on screen cannot be listed', async () => {
+    await open();
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    denyContainerFolders('/var');
+    await click(requireValue(button('Refresh', pane('Container')), 'Refresh button'));
+    app.errors.take(() => true);
+
+    await click(requireValue(button('..', pane('Container')), 'parent folder link'));
+
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+  });
+
+  it('offers the parent folder on this computer when the folder on screen can no longer be listed', async () => {
+    await open();
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+    app.backend.answer('ListLocalDirectory', (path) => {
+      if (path.endsWith('/incident')) {
+        throw new Error('open /Users/me/Downloads/incident: permission denied');
+      }
+      return localListing(path);
+    });
+
+    await click(requireValue(button('Refresh', pane('This Computer')), 'Refresh button'));
+
+    expect(paneAlert('This Computer')).toContain('permission denied');
+    app.errors.take(() => true);
+    expect(shownRows('This Computer').map(entryName)).toEqual(['..']);
+
+    await click(requireValue(button('..', pane('This Computer')), 'parent folder link'));
+
+    expect(localFolderInput().value).toBe('~/Downloads');
+    expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
+    expect(paneAlert('This Computer')).toBeNull();
+  });
+
+  it('drops the reason a folder would not open when another container is chosen', async () => {
+    answerContainers('main', 'sidecar');
+    denyContainerFolders('/var');
+    await open({ container: 'main' });
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    app.errors.take(() => true);
+    expect(paneAlert('Container')).toContain('Permission denied');
+
+    const release = app.backend.hold('ListContainerDirectory');
+    await chooseContainer('sidecar');
+
+    // The refusal was the first container's: it is gone before the second answers.
+    expect(paneAlert('Container')).toBeNull();
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+    expect(paneAlert('Container')).toBeNull();
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+  });
+
+  it('says why when the first folder of a pane cannot be listed', async () => {
+    denyContainerFolders('');
+    await open();
+
+    expect(paneAlert('Container')).toContain('Permission denied');
+    expect(app.errors.take(() => true)).toHaveLength(1);
+    expect(shownRows('Container')).toEqual([]);
   });
 });

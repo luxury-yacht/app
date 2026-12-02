@@ -11,6 +11,7 @@
 import { filetransfer } from '@core/backend-api/models';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import {
+  CloseIcon,
   FileIcon,
   FolderIcon,
   RefreshIcon,
@@ -408,6 +409,61 @@ const usePaneLoading = (pane: DirectoryPane, displayPath: string) => {
   return { stale, loadingFolder: indicating ? displayPath : null };
 };
 
+/** A folder the pane could not list. */
+interface PaneFailure {
+  path: string;
+  error: unknown;
+  /**
+   * True when the pane has nothing else to show: no folder on screen and none
+   * above the one that failed. Otherwise the report is a strip above the rows.
+   */
+  fillsPane: boolean;
+  /** Puts the report away; absent when the pane has no folder to show without it. */
+  onDismiss?: () => void;
+}
+
+// What a pane has to report: the folder it can no longer show, or the one it
+// could not open while it stayed where it was.
+const paneFailure = (pane: DirectoryPane): PaneFailure | null => {
+  if (pane.status === 'error') {
+    return { path: pane.path, error: pane.error, fillsPane: pane.parent === null };
+  }
+  return pane.failedOpen
+    ? { ...pane.failedOpen, fillsPane: false, onDismiss: pane.dismissFailedOpen }
+    : null;
+};
+
+const failureContext = (failure: PaneFailure) => ({
+  action: 'listFolder',
+  source: 'FileCopyModal',
+  path: failure.path,
+});
+
+/** Why a folder could not be opened, between the path field and the rows. */
+const PaneFailureStrip = ({ failure }: { failure: PaneFailure }) => (
+  <div className="file-copy-pane-failure" role="alert">
+    <span className="file-copy-pane-failure-text">
+      <ErrorSurface kind="operational" error={failure.error} context={failureContext(failure)} />
+    </span>
+    {!!failure.onDismiss && (
+      <button
+        type="button"
+        className="file-copy-pane-failure-dismiss"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={failure.onDismiss}
+      >
+        <CloseIcon width={12} height={12} />
+      </button>
+    )}
+  </div>
+);
+
+// The rows show for a folder that listed, and for one that did not when there
+// is a folder above it: its parent row is then the way back.
+const showsRows = (pane: DirectoryPane): boolean =>
+  pane.listing ? pane.listing.missingTool === null : pane.parent !== null;
+
 const NO_ENTRIES: BrowserEntry[] = [];
 
 export function FileCopyPane({
@@ -434,7 +490,7 @@ export function FileCopyPane({
   useEffect(() => setDraftPath(displayPath), [displayPath]);
 
   const { navigate } = pane;
-  const parent = pane.listing?.parent ?? null;
+  const { parent } = pane;
   const { stale, loadingFolder } = usePaneLoading(pane, displayPath);
   const openEntry = useCallback(
     (entry: BrowserEntry) => {
@@ -490,6 +546,7 @@ export function FileCopyPane({
   // Nothing may change while a copy runs, and an idle pane has no folder to move around in.
   const locked = disabled || idle;
   const missingTool = pane.listing?.missingTool ?? null;
+  const failure = paneFailure(pane);
 
   return (
     <section
@@ -530,27 +587,28 @@ export function FileCopyPane({
           )}
         </button>
       </div>
+      {failure?.fillsPane === false && <PaneFailureStrip failure={failure} />}
       <div className="file-copy-pane-body">
         {idle && !!idleMessage && (
           <div className="file-copy-pane-message" role="status">
             {idleMessage}
           </div>
         )}
-        {pane.status === 'error' && (
+        {failure?.fillsPane === true && (
           <div className="file-copy-pane-message" role="alert">
             <ErrorSurface
               kind="operational"
-              error={pane.error}
-              context={{ action: 'listFolder', source: 'FileCopyModal', path: pane.path }}
+              error={failure.error}
+              context={failureContext(failure)}
             />
           </div>
         )}
-        {pane.status !== 'error' && missingTool !== null && (
+        {missingTool !== null && (
           <div className="file-copy-pane-message" role="status">
             This container is missing a command required for browsing: {missingTool}
           </div>
         )}
-        {pane.status !== 'error' && missingTool === null && pane.listing !== null && (
+        {showsRows(pane) && (
           <GridTable<BrowserEntry>
             embedded
             className="file-copy-table"

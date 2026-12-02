@@ -6,6 +6,7 @@
   - Select several at once as in a file browser: Cmd/Ctrl+click, Shift+click for a range, Cmd/Ctrl+A for everything listed.
   - Double-click a folder to open it. Each pane lists the parent folder as `..` at the top, replacing the up button beside the path.
   - A folder that takes a moment to open shows a spinner and "Loading…" in its pane.
+  - A folder that cannot be opened, such as one you have no permission to list, leaves the pane in the folder it was showing and says why.
   - Keys: Backspace or Cmd/Ctrl+Up for the parent folder, Cmd/Ctrl+Down to open the focused folder, Cmd/Ctrl+R to refresh, Cmd/Ctrl+Shift+. to show or hide hidden files.
   - A pod with more than one container asks which container to browse first.
   - The container side opens in the container's working directory.

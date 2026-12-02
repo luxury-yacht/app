@@ -162,6 +162,22 @@ Pod. It is a cluster-scoped runtime operation
   (`usePaneLoading`): the Refresh button shows a spinner and the status line
   reads "Loading <folder>…". A folder that lists sooner, as this computer's
   do, shows nothing. A pane with no rows yet says "Loading…" at once.
+- A folder that cannot be listed (no permission, a typed path that does not
+  exist) never leaves a pane without a way out (`useDirectoryPane`):
+  - Opening another folder fails: the pane stays in the folder it shows, with
+    its rows, selection and path field as they were, and a strip under the
+    path field gives the reason (`failedOpen`). The strip has a Dismiss
+    button and goes when the next folder lists, including a refresh.
+  - The folder on screen stops listing (a refresh fails): its rows are no
+    longer true, so they go. The path field keeps the folder, the strip gives
+    the reason with no Dismiss button, and the table shows the parent row
+    alone. The parent is worked out from the path (`localParent`,
+    `remoteParent`), since there is no listing to report it; the parent row
+    and the parent keys open it, and Refresh tries the folder again.
+  - A pane whose first folder fails, and a root that stops listing, have no
+    folder above to offer: the reason takes the pane's body. Refresh and the
+    path field still work.
+  - Choosing another container drops the first container's report.
 - Rows are selected on one side at a time, as in a file browser: a click
   selects one row, Command/Ctrl+click adds or removes a row, and Shift+click
   takes the range from the last row clicked that way (with Command/Ctrl it

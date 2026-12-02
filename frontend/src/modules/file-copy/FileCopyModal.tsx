@@ -41,8 +41,10 @@ import {
   joinLocalPath,
   joinRemotePath,
   listedEntries,
+  localParent,
   type PaneSide,
   planCopy,
+  remoteParent,
 } from './fileCopyModel';
 import {
   clearLastLocalFolder,
@@ -348,6 +350,7 @@ const useBrowserPanes = (
     resource: 'local-directory',
     read: readLocal,
     initialPath: remembered,
+    parentOf: localParent,
   });
   const listedLocalPath = local.listing?.path;
   useEffect(() => {
@@ -360,12 +363,20 @@ const useBrowserPanes = (
     read: readRemoteListing,
     // No path: the backend opens the container's working directory.
     initialPath: '',
+    parentOf: remoteParent,
   });
   // Without its container list the Pod cannot be browsed at all.
   const remote = useMemo<DirectoryPane>(
     () =>
       podContainers.error
-        ? { ...remoteListing, status: 'error', error: podContainers.error, listing: null }
+        ? {
+            ...remoteListing,
+            status: 'error',
+            error: podContainers.error,
+            listing: null,
+            parent: null,
+            failedOpen: null,
+          }
         : remoteListing,
     [remoteListing, podContainers.error]
   );
@@ -545,7 +556,7 @@ const usePaneKeys = ({
   // The same move as the pane's parent-folder row: nowhere from a root.
   const openParentFolder = () => {
     const side = settledSide();
-    const parent = side === null ? null : (panes[side].listing?.parent ?? null);
+    const parent = side === null ? null : panes[side].parent;
     if (side !== null && parent !== null) {
       panes[side].navigate(parent);
     }

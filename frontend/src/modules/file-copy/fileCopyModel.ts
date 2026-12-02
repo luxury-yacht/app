@@ -106,6 +106,23 @@ export const joinLocalPath = (dir: string, name: string): string => {
   return dir.endsWith(separator) ? `${dir}${name}` : `${dir}${separator}${name}`;
 };
 
+/**
+ * The folder above `dir` on this computer, worked out from the path alone, or
+ * null at a root (`/`, or a drive such as `C:\`). A listing reports its own
+ * parent; this is for a folder that could not be listed.
+ */
+export const localParent = (dir: string): string | null => {
+  const separator = localSeparator(dir);
+  const trimmed = dir.endsWith(separator) ? dir.slice(0, -1) : dir;
+  const cut = trimmed.lastIndexOf(separator);
+  if (cut < 0) {
+    return null;
+  }
+  const above = trimmed.slice(0, cut);
+  // The folder above a top-level one is the root, which keeps its separator.
+  return above === '' || /^[A-Za-z]:$/.test(above) ? `${above}${separator}` : above;
+};
+
 /** Shows a path under the home folder as `~/…`. */
 export const abbreviateHome = (path: string, home: string): string => {
   if (!home || !path.startsWith(home)) {

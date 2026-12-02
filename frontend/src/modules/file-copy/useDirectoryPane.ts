@@ -25,16 +25,31 @@ export interface PaneListing {
   home: string;
 }
 
-/** `idle` is a pane with nothing to read from yet, such as no container chosen. */
+/**
+ * `idle` is a pane with nothing to read from yet, such as no container chosen.
+ * `error` is a pane with no folder to show: its first folder, or the folder it
+ * was showing, could not be listed.
+ */
 export type PaneStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-export interface DirectoryPane {
-  /** The folder last asked for, shown even while it loads or after it failed. */
+/** A folder the pane tried to open and could not, while it stayed where it was. */
+export interface FailedOpen {
   path: string;
-  /** The last folder that listed; kept on screen while another loads. */
+  error: unknown;
+}
+
+export interface DirectoryPane {
+  /** The folder on screen, or the one being opened while it loads. */
+  path: string;
+  /** The last folder that listed; kept on screen while another loads or fails to open. */
   listing: PaneListing | null;
   status: PaneStatus;
   error: unknown;
+  /** The folder above the one on screen; in `error`, above the folder that failed. Null at a root. */
+  parent: string | null;
+  /** Set when another folder could not be opened and the pane stayed in this one. */
+  failedOpen: FailedOpen | null;
+  dismissFailedOpen: () => void;
   navigate: (path: string) => void;
   refresh: () => void;
 }
@@ -46,19 +61,60 @@ interface UseDirectoryPaneOptions {
   read: ((path: string) => Promise<PaneListing>) | null;
   /** The folder to open on, and to return to when the reader changes. */
   initialPath: string;
+  /** The folder above `path`, worked out from the path alone; null at a root. */
+  parentOf: (path: string) => string | null;
 }
 
 export const useDirectoryPane = ({
   resource,
   read,
   initialPath,
+  parentOf,
 }: UseDirectoryPaneOptions): DirectoryPane => {
   const [path, setPath] = useState(initialPath);
   const [listing, setListing] = useState<PaneListing | null>(null);
   const [status, setStatus] = useState<PaneStatus>(read ? 'loading' : 'idle');
   const [error, setError] = useState<unknown>(null);
+  const [failedOpen, setFailedOpen] = useState<FailedOpen | null>(null);
   // Only the most recent request may publish its answer.
   const requestRef = useRef(0);
+  // The folder on screen, for a request to read when it ends.
+  const shownRef = useRef<PaneListing | null>(null);
+  const show = useCallback((next: PaneListing | null) => {
+    shownRef.current = next;
+    setListing(next);
+  }, []);
+
+  const publish = useCallback(
+    (shown: PaneListing) => {
+      show(shown);
+      setPath(shown.path);
+      setError(null);
+      setFailedOpen(null);
+      setStatus('ready');
+    },
+    [show]
+  );
+
+  const publishFailure = useCallback(
+    (target: string, failure: unknown) => {
+      const shown = shownRef.current;
+      if (shown !== null && shown.path !== target) {
+        // Another folder would not open: the pane stays in the one it shows.
+        setPath(shown.path);
+        setFailedOpen({ path: target, error: failure });
+        setStatus('ready');
+        return;
+      }
+      // Nothing truthful is left to show: no folder yet, or the one on screen
+      // no longer lists.
+      show(null);
+      setError(failure);
+      setFailedOpen(null);
+      setStatus('error');
+    },
+    [show]
+  );
 
   const load = useCallback(
     async (target: string) => {
@@ -66,6 +122,7 @@ export const useDirectoryPane = ({
         return;
       }
       const request = ++requestRef.current;
+      const isLatest = () => request === requestRef.current;
       setPath(target);
       setStatus('loading');
       try {
@@ -74,28 +131,22 @@ export const useDirectoryPane = ({
           reason: 'user',
           read: () => read(target),
         });
-        if (request !== requestRef.current || result.status !== 'executed' || !result.data) {
-          return;
+        if (isLatest() && result.status === 'executed' && result.data) {
+          publish(result.data);
         }
-        setListing(result.data);
-        setPath(result.data.path);
-        setError(null);
-        setStatus('ready');
       } catch (failure) {
-        if (request !== requestRef.current) {
-          return;
+        if (isLatest()) {
+          publishFailure(target, failure);
         }
-        setListing(null);
-        setError(failure);
-        setStatus('error');
       }
     },
-    [read, resource]
+    [read, resource, publish, publishFailure]
   );
 
   // A new reader is a new place to browse (another container): start over.
   useEffect(() => {
-    setListing(null);
+    show(null);
+    setFailedOpen(null);
     if (read) {
       void load(initialPath);
     } else {
@@ -105,10 +156,22 @@ export const useDirectoryPane = ({
     return () => {
       requestRef.current += 1;
     };
-  }, [read, load, initialPath]);
+  }, [read, load, initialPath, show]);
 
   const navigate = useCallback((target: string) => void load(target), [load]);
   const refresh = useCallback(() => void load(path), [load, path]);
+  const dismissFailedOpen = useCallback(() => setFailedOpen(null), []);
+  const parent = listing?.parent ?? (status === 'error' ? parentOf(path) : null);
 
-  return { path, listing, status, error, navigate, refresh };
+  return {
+    path,
+    listing,
+    status,
+    error,
+    parent,
+    failedOpen,
+    dismissFailedOpen,
+    navigate,
+    refresh,
+  };
 };
