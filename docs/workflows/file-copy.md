@@ -67,6 +67,12 @@ Pod. It is a cluster-scoped runtime operation
 
 ## Browser Rules
 
+- A pod's only container opens by itself. A pod with more than one waits for
+  the user to pick a container, and runs nothing in any of them until then;
+  init containers never count. An opener may name the container: the Shell tab
+  passes the one its shell is connected to, which the user already chose.
+- Changing the container drops a row selected in the old one (two containers
+  can list the same folder) and keeps a row selected on this computer.
 - Two panes, This Computer and Container, each render the shared `GridTable`.
   A pointer click selects a row; a folder's name (or a link's, which may point
   at a folder) opens it; Enter opens a focused folder and selects anything
@@ -77,6 +83,25 @@ Pod. It is a cluster-scoped runtime operation
   copy in words beside the one primary button.
 - A name already present in the destination folder asks before replacing it.
 - A selection ends when its pane shows another folder.
+- Hidden entries are left out of both panes until Show hidden files is turned
+  on. It starts off and the choice is remembered. The backend marks them (`Entry.Hidden`): a name
+  starting with a dot on either side, plus, on this computer, the macOS hidden
+  flag (`UF_HIDDEN`, as on `~/Library`) and the Windows Hidden attribute (as on
+  `AppData`). Dot-names count on Windows too, so both panes follow one rule on
+  every OS. The switch changes what is listed, nothing else:
+  - listings always return hidden entries, and a pane says how many it leaves
+    out;
+  - a copy of a folder includes the hidden entries inside it;
+  - a typed path to a hidden folder opens it;
+  - a hidden entry of the same name in the destination still asks before it is
+    replaced;
+  - a selected hidden row is dropped when the switch turns off.
+- The local pane reopens in the folder it last listed. That and the Show
+  hidden files choice are frontend-owned UI state in `localStorage`
+  (`fileCopyRemembered.ts`), like the last Settings tab, not backend
+  preferences. A remembered folder that can no longer be
+  listed opens the default folder instead and is forgotten. The container pane
+  always opens at `/`.
 
 ## Ownership
 
@@ -90,6 +115,9 @@ Pod. It is a cluster-scoped runtime operation
   container.
 
 ## Validation
+
+The Windows Hidden attribute path (`hidden_windows.go`) is compile-checked
+only; verify it on Windows before relying on it.
 
 Run the backend tests for `backend/internal/filetransfer` and the
 `file_transfers` cases in `backend`, and the `file-copy` and Shell frontend

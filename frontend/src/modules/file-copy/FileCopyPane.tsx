@@ -7,7 +7,13 @@
 
 import { filetransfer } from '@core/backend-api/models';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
-import { ChevronUpIcon, RefreshIcon } from '@shared/components/icons/SharedIcons';
+import {
+  ChevronUpIcon,
+  FileIcon,
+  FolderIcon,
+  RefreshIcon,
+  SymlinkIcon,
+} from '@shared/components/icons/SharedIcons';
 import * as cf from '@shared/components/tables/columnFactories';
 import GridTable, { type GridColumnDefinition } from '@shared/components/tables/GridTable';
 import type React from 'react';
@@ -33,6 +39,8 @@ interface FileCopyPaneProps {
   selectedName: string | null;
   /** The entry a copy just put here, marked until the next selection. */
   arrivedName: string | null;
+  /** Lists hidden entries too; otherwise they are left out and only counted. */
+  showHidden: boolean;
   /** Outlines the pane whose selection the copy button acts on. */
   active: boolean;
   /** Set while a copy runs, when nothing here may change. */
@@ -41,6 +49,8 @@ interface FileCopyPaneProps {
   onClearSelection: () => void;
   /** A control beside the title, such as the container picker. */
   headerControl?: React.ReactNode;
+  /** What to say while the pane has nothing to list from, such as no container chosen. */
+  idleMessage?: string;
 }
 
 const { KindDirectory, KindFile, KindSymlink, KindOther } = filetransfer.EntryKind;
@@ -77,22 +87,51 @@ const NAME_COLUMN_MAX_WIDTH = 240;
 
 const entryName = (entry: BrowserEntry): string => entry.name;
 
+const ENTRY_ICON_SIZE = 14;
+
+// What each row's leading icon shows; anything else reads as a file.
+const ENTRY_ICONS: Partial<Record<BrowserEntry['kind'], typeof FileIcon>> = {
+  [KindDirectory]: FolderIcon,
+  [KindSymlink]: SymlinkIcon,
+};
+
+// The name column: the shared text column (sort, tooltip, folder link) behind
+// an icon for the entry's kind.
+const buildNameColumn = (
+  onOpen: (entry: BrowserEntry) => void
+): GridColumnDefinition<BrowserEntry> => {
+  const base = cf.createTextColumn<BrowserEntry>('name', 'Name', entryName, {
+    onClick: onOpen,
+    isInteractive: opensAsFolder,
+    // Opening a folder is not selecting it.
+    allowRowClick: false,
+    sortValue: nameSortValue,
+    getTitle: entryName,
+  });
+  return {
+    ...base,
+    autoSizeMaxWidth: NAME_COLUMN_MAX_WIDTH,
+    render: (entry) => {
+      const Icon = ENTRY_ICONS[entry.kind] ?? FileIcon;
+      return (
+        <span className="file-copy-entry">
+          {/* A host element of fixed width, so column sizing counts the icon. */}
+          <span className="file-copy-entry-icon" aria-hidden="true">
+            <Icon width={ENTRY_ICON_SIZE} height={ENTRY_ICON_SIZE} />
+          </span>
+          {base.render(entry)}
+        </span>
+      );
+    },
+  };
+};
+
 const buildColumns = (
   onOpen: (entry: BrowserEntry) => void
 ): GridColumnDefinition<BrowserEntry>[] =>
   cf.withColumnSizing(
     [
-      {
-        ...cf.createTextColumn<BrowserEntry>('name', 'Name', entryName, {
-          onClick: onOpen,
-          isInteractive: opensAsFolder,
-          // Opening a folder is not selecting it.
-          allowRowClick: false,
-          sortValue: nameSortValue,
-          getTitle: entryName,
-        }),
-        autoSizeMaxWidth: NAME_COLUMN_MAX_WIDTH,
-      },
+      buildNameColumn(onOpen),
       cf.createTextColumn<BrowserEntry>('size', 'Size', sizeLabel, {
         alignHeader: 'right',
         alignData: 'right',
@@ -109,14 +148,24 @@ const buildColumns = (
     }
   );
 
-const statusLine = (pane: DirectoryPane, selectedName: string | null): string => {
+interface StatusLineInput {
+  pane: DirectoryPane;
+  /** How many entries the pane lists. */
+  shown: number;
+  /** How many entries it leaves out because they are hidden. */
+  hidden: number;
+  selectedName: string | null;
+}
+
+const statusLine = ({ pane, shown, hidden, selectedName }: StatusLineInput): string => {
   const listing = pane.listing;
   if (!listing) {
     return pane.status === 'loading' ? 'Loading…' : '';
   }
-  const parts = [`${listing.entries.length} ${listing.entries.length === 1 ? 'item' : 'items'}`];
-  if (listing.truncated) {
-    parts[0] = `First ${listing.entries.length} items`;
+  const count = `${shown} ${shown === 1 ? 'item' : 'items'}`;
+  const parts = [listing.truncated ? `First ${count}` : count];
+  if (hidden > 0) {
+    parts.push(`${hidden} hidden`);
   }
   if (selectedName) {
     parts.push('1 selected');
@@ -126,6 +175,8 @@ const statusLine = (pane: DirectoryPane, selectedName: string | null): string =>
   }
   return parts.join(' · ');
 };
+
+const NO_ENTRIES: BrowserEntry[] = [];
 
 export function FileCopyPane({
   title,
@@ -137,11 +188,13 @@ export function FileCopyPane({
   childPath,
   selectedName,
   arrivedName,
+  showHidden,
   active,
   disabled,
   onSelect,
   onClearSelection,
   headerControl,
+  idleMessage,
 }: Readonly<FileCopyPaneProps>) {
   const [draftPath, setDraftPath] = useState(displayPath);
   // The field follows the pane until the user types in it.
@@ -153,7 +206,11 @@ export function FileCopyPane({
     [navigate, childPath]
   );
   const columns = useMemo(() => buildColumns(openEntry), [openEntry]);
-  const entries = pane.listing?.entries ?? [];
+  const allEntries = pane.listing?.entries ?? NO_ENTRIES;
+  const entries = useMemo(
+    () => (showHidden ? allEntries : allEntries.filter((entry) => !entry.hidden)),
+    [allEntries, showHidden]
+  );
   const { sortedData, sortConfig, handleSort } = useTableSort(entries, 'name', 'asc', { columns });
 
   const rowKey = useCallback(
@@ -181,6 +238,9 @@ export function FileCopyPane({
     }
   };
 
+  const idle = pane.status === 'idle';
+  // Nothing may change while a copy runs, and an idle pane has no folder to move around in.
+  const locked = disabled || idle;
   const parent = pane.listing?.parent ?? null;
   const missingTool = pane.listing?.missingTool ?? null;
 
@@ -201,7 +261,7 @@ export function FileCopyPane({
           className="file-copy-icon-button"
           aria-label="Parent folder"
           title="Parent folder"
-          disabled={disabled || parent === null}
+          disabled={locked || parent === null}
           onClick={() => parent !== null && navigate(parent)}
         >
           <ChevronUpIcon width={14} height={14} />
@@ -210,7 +270,7 @@ export function FileCopyPane({
           className="modal-input file-copy-path-input"
           aria-label={pathLabel}
           value={draftPath}
-          disabled={disabled}
+          disabled={locked}
           spellCheck={false}
           onChange={(event) => setDraftPath(event.target.value)}
           onKeyDown={submitPath}
@@ -221,13 +281,18 @@ export function FileCopyPane({
           className="file-copy-icon-button"
           aria-label="Refresh"
           title="Refresh"
-          disabled={disabled}
+          disabled={locked}
           onClick={pane.refresh}
         >
           <RefreshIcon width={14} height={14} />
         </button>
       </div>
       <div className="file-copy-pane-body">
+        {idle && !!idleMessage && (
+          <div className="file-copy-pane-message" role="status">
+            {idleMessage}
+          </div>
+        )}
         {pane.status === 'error' && (
           <div className="file-copy-pane-message" role="alert">
             <ErrorSurface
@@ -261,7 +326,14 @@ export function FileCopyPane({
           />
         )}
       </div>
-      <div className="file-copy-pane-status">{statusLine(pane, selectedName)}</div>
+      <div className="file-copy-pane-status">
+        {statusLine({
+          pane,
+          shown: entries.length,
+          hidden: allEntries.length - entries.length,
+          selectedName,
+        })}
+      </div>
     </section>
   );
 }

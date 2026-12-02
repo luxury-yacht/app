@@ -23,6 +23,13 @@ export interface Entry {
      * which is all a container without `stat` can report.
      */
     "hasDetails": boolean;
+
+    /**
+     * Hidden marks an entry a file browser leaves out unless asked: a name
+     * starting with a dot, or one this computer's OS flags as hidden. It only
+     * affects what is listed, never what a copy includes.
+     */
+    "hidden": boolean;
 }
 
 /**

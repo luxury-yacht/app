@@ -3,6 +3,9 @@
 - Copy Files: copy files and folders between your computer and a container, like `kubectl cp`.
   - Open it from a Pod's Actions menu, or from the Shell tab while a shell is connected.
   - Two panes show a folder on your computer and a folder in the container. Select a file or folder on either side and the button copies it to the folder shown on the other.
+  - A pod with more than one container asks which container to browse first.
+  - The folder on your computer is remembered the next time you open it.
+  - Hidden files (names starting with a dot, and files your OS marks hidden) are left out until you turn on Show hidden files.
   - Shows progress, can be cancelled, and asks before replacing a file of the same name. A cancelled or failed download leaves no partial file.
   - The container needs `tar` for copying and `ls` for browsing, so minimal images may not support it. Symbolic links are not copied.
 - A new cluster view, API Resources, lists every object kind the cluster serves, built-in and custom. Similar to using `kubectl api-resources`.

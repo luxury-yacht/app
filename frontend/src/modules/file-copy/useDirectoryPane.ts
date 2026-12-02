@@ -25,7 +25,8 @@ export interface PaneListing {
   home: string;
 }
 
-export type PaneStatus = 'loading' | 'ready' | 'error';
+/** `idle` is a pane with nothing to read from yet, such as no container chosen. */
+export type PaneStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface DirectoryPane {
   /** The folder last asked for, shown even while it loads or after it failed. */
@@ -54,7 +55,7 @@ export const useDirectoryPane = ({
 }: UseDirectoryPaneOptions): DirectoryPane => {
   const [path, setPath] = useState(initialPath);
   const [listing, setListing] = useState<PaneListing | null>(null);
-  const [status, setStatus] = useState<PaneStatus>('loading');
+  const [status, setStatus] = useState<PaneStatus>(read ? 'loading' : 'idle');
   const [error, setError] = useState<unknown>(null);
   // Only the most recent request may publish its answer.
   const requestRef = useRef(0);
@@ -95,11 +96,16 @@ export const useDirectoryPane = ({
   // A new reader is a new place to browse (another container): start over.
   useEffect(() => {
     setListing(null);
-    void load(initialPath);
+    if (read) {
+      void load(initialPath);
+    } else {
+      setPath(initialPath);
+      setStatus('idle');
+    }
     return () => {
       requestRef.current += 1;
     };
-  }, [load, initialPath]);
+  }, [read, load, initialPath]);
 
   const navigate = useCallback((target: string) => void load(target), [load]);
   const refresh = useCallback(() => void load(path), [load, path]);

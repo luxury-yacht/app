@@ -45,6 +45,23 @@
   text-overflow: ellipsis;
 }
 
+/* The dialog's one view option, at the end of the target line. */
+.file-copy-hidden-toggle {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.file-copy-hidden-toggle input[type="checkbox"] {
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+
+[data-appearance-mode="dark"] .file-copy-hidden-toggle input[type="checkbox"] {
+  color-scheme: dark;
+}
+
 /* ==========================================================================
    Panes
    ========================================================================== */
@@ -186,6 +203,26 @@
   .gridtable-row.gridtable-row--focused:not(.gridtable-row--selected) {
   background-color: var(--grid-bg-primary);
   border-left-color: transparent;
+}
+
+/* The name column starts closer to the pane's edge than the shared cell
+   padding puts it. The header cell matches so the two stay aligned. */
+.file-copy-pane [data-column="name"] {
+  padding-left: var(--spacing-sm);
+}
+
+/* Each row leads with an icon for its kind. */
+.file-copy-entry-icon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: var(--spacing-sm);
+  vertical-align: -2px;
+  color: var(--color-text-secondary);
+}
+
+.file-copy-entry-icon svg {
+  display: block;
 }
 
 /* An entry a copy just put in this folder. */

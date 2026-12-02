@@ -36,6 +36,13 @@ import {
   type PaneSide,
   planCopy,
 } from './fileCopyModel';
+import {
+  clearLastLocalFolder,
+  getLastLocalFolder,
+  getShowHiddenFiles,
+  setLastLocalFolder,
+  setShowHiddenFiles,
+} from './fileCopyRemembered';
 import { type DirectoryPane, type PaneListing, useDirectoryPane } from './useDirectoryPane';
 import { type TransferState, type TransferSubject, useFileTransfer } from './useFileTransfer';
 import './FileCopyModal.css';
@@ -78,6 +85,20 @@ const toRemoteListing = (listing: backend.ContainerDirectoryListing | null): Pan
 
 const readLocalListing = (path: string) => readLocalDirectory(path).then(toLocalListing);
 
+/**
+ * Lists local folders for a dialog that opened on `remembered`. That folder
+ * may be gone since it was last shown (deleted, unmounted, access withdrawn);
+ * then the default folder opens instead and the stale one is forgotten.
+ */
+const localReaderFrom = (remembered: string) => (path: string) =>
+  readLocalListing(path).catch((failure: unknown) => {
+    if (remembered === '' || path !== remembered) {
+      throw failure;
+    }
+    clearLastLocalFolder();
+    return readLocalListing('');
+  });
+
 // A typed container path is always absolute.
 const absoluteRemotePath = (typed: string): string => {
   const trimmed = typed.trim();
@@ -96,10 +117,12 @@ interface CopySentenceProps {
   /** The destination folder as shown to the user. */
   destination: string;
   confirmingReplace: boolean;
+  /** Why a ready selection cannot be copied yet, when it cannot. */
+  waitingFor: string | null;
 }
 
 /** The footer line that says, in words, what the copy button will do. */
-const CopySentence = ({ plan, destination, confirmingReplace }: CopySentenceProps) => {
+const CopySentence = ({ plan, destination, confirmingReplace, waitingFor }: CopySentenceProps) => {
   if (plan.status === 'idle') {
     return <>Select a file or folder on either side.</>;
   }
@@ -109,6 +132,9 @@ const CopySentence = ({ plan, destination, confirmingReplace }: CopySentenceProp
         <code>{plan.name}</code> {BLOCKED_SENTENCES[plan.reason]}
       </>
     );
+  }
+  if (waitingFor !== null) {
+    return <>{waitingFor}</>;
   }
   if (confirmingReplace) {
     return (
@@ -193,14 +219,22 @@ const selectedNameOn = (selection: PaneSelection | null, side: PaneSide): string
 // A selection lasts only while its pane still shows the folder it was made in.
 const liveSelection = (
   selection: PaneSelection | null,
-  panes: Record<PaneSide, DirectoryPane>
-): PaneSelection | null =>
-  selection && panes[selection.side].listing?.path === selection.path ? selection : null;
+  panes: Record<PaneSide, DirectoryPane>,
+  showHidden: boolean
+): PaneSelection | null => {
+  if (!selection || panes[selection.side].listing?.path !== selection.path) {
+    return null;
+  }
+  // A hidden row that is no longer listed is no longer selected.
+  return selection.entry.hidden && !showHidden ? null : selection;
+};
 
 const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | undefined) => {
   const [containers, setContainers] = useState<string[]>(preferred ? [preferred] : []);
   const [container, setContainer] = useState<string | null>(preferred ?? null);
   const [error, setError] = useState<unknown>(null);
+  // False until the pod's containers are known.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -218,7 +252,10 @@ const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | un
           .filter((podContainer) => !podContainer.isInit)
           .map((podContainer) => podContainer.name);
         setContainers((known) => Array.from(new Set([...known, ...names])));
-        setContainer((current) => current ?? names[0] ?? null);
+        // A pod's only container opens by itself. With several, running
+        // anything in one waits for the user to pick it.
+        setContainer((current) => current ?? (names.length === 1 ? names[0] : null));
+        setLoaded(true);
       })
       .catch((failure: unknown) => {
         if (!cancelled) {
@@ -230,7 +267,17 @@ const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | un
     };
   }, [objectTarget]);
 
-  return { containers, container, setContainer, error };
+  return { containers, container, setContainer, error, loaded };
+};
+
+/** What the container pane says while no container is chosen. */
+const containerPrompt = (loaded: boolean, count: number): string | undefined => {
+  if (!loaded) {
+    return undefined;
+  }
+  return count === 0
+    ? 'This pod has no containers to browse.'
+    : 'Select a container to browse its files.';
 };
 
 /** Both folders, and the container the remote one belongs to. */
@@ -248,11 +295,20 @@ const useBrowserPanes = (
         : null,
     [objectTarget, container]
   );
+  // The folder this computer's pane showed last time; read once per open.
+  const [remembered] = useState(getLastLocalFolder);
+  const readLocal = useMemo(() => localReaderFrom(remembered), [remembered]);
   const local = useDirectoryPane({
     resource: 'local-directory',
-    read: readLocalListing,
-    initialPath: '',
+    read: readLocal,
+    initialPath: remembered,
   });
+  const listedLocalPath = local.listing?.path;
+  useEffect(() => {
+    if (listedLocalPath) {
+      setLastLocalFolder(listedLocalPath);
+    }
+  }, [listedLocalPath]);
   const remoteListing = useDirectoryPane({
     resource: 'container-directory',
     read: readRemoteListing,
@@ -275,7 +331,7 @@ interface ArrivedEntry {
 }
 
 /** The one selected row, and what the browser shows about the last copy. */
-const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
+const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: boolean) => {
   const [stored, setStored] = useState<PaneSelection | null>(null);
   const [confirmingReplace, setConfirmingReplace] = useState(false);
   const [arrived, setArrived] = useState<ArrivedEntry | null>(null);
@@ -302,9 +358,15 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
     setStored(null);
     setConfirmingReplace(false);
   }, []);
+  // Another container may list the same folder, so a row picked in the old one
+  // must not carry over. A local pick still stands.
+  const clearRemote = useCallback(() => {
+    setStored((current) => (current?.side === 'remote' ? null : current));
+    setConfirmingReplace(false);
+  }, []);
 
   return {
-    selection: liveSelection(stored, panes),
+    selection: liveSelection(stored, panes, showHidden),
     confirmingReplace,
     setConfirmingReplace,
     arrived,
@@ -312,6 +374,7 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
     selectLocal,
     selectRemote,
     clear,
+    clearRemote,
   };
 };
 
@@ -337,12 +400,25 @@ const copyButtonLabel = (plan: CopyPlan, confirmingReplace: boolean): string => 
 const bothFoldersListed = (local: DirectoryPane, remote: DirectoryPane): boolean =>
   local.status === 'ready' && remote.status === 'ready' && remote.listing?.missingTool === null;
 
+/** What a selection is still waiting for before it can be copied; null when nothing. */
+const copyWaitingFor = (
+  container: string | null,
+  local: DirectoryPane,
+  remote: DirectoryPane
+): string | null => {
+  if (container === null) {
+    return 'Select a container to copy to or from.';
+  }
+  return bothFoldersListed(local, remote) ? null : 'Both folders must be listed before copying.';
+};
+
 interface CopyFooterProps {
   plan: CopyPlan;
   destination: string;
   confirmingReplace: boolean;
   running: boolean;
   canCopy: boolean;
+  waitingFor: string | null;
   onClose: () => void;
   onCopy: () => void;
   onKeepExisting: () => void;
@@ -354,19 +430,25 @@ const CopyFooter = ({
   confirmingReplace,
   running,
   canCopy,
+  waitingFor,
   onClose,
   onCopy,
   onKeepExisting,
 }: CopyFooterProps) => (
   <div className="file-copy-footer">
     <span
-      className={['file-copy-sentence', plan.status === 'ready' ? '' : 'file-copy-sentence--idle']
+      className={['file-copy-sentence', canCopy ? '' : 'file-copy-sentence--idle']
         .filter(Boolean)
         .join(' ')}
       role="status"
     >
       {running ? null : (
-        <CopySentence plan={plan} destination={destination} confirmingReplace={confirmingReplace} />
+        <CopySentence
+          plan={plan}
+          destination={destination}
+          confirmingReplace={confirmingReplace}
+          waitingFor={waitingFor}
+        />
       )}
     </span>
     <button type="button" className="button cancel" onClick={onClose}>
@@ -414,7 +496,13 @@ const FileCopyModalContent = ({
   const { podContainers, local, remote } = useBrowserPanes(objectTarget, pod.container);
   const { container } = podContainers;
   const panes = useMemo(() => ({ local, remote }), [local, remote]);
-  const picked = useCopySelection(panes);
+  // Hidden entries are left out until asked for; the choice is remembered.
+  const [showHidden, setShowHidden] = useState(getShowHiddenFiles);
+  const changeShowHidden = (show: boolean) => {
+    setShowHidden(show);
+    setShowHiddenFiles(show);
+  };
+  const picked = useCopySelection(panes, showHidden);
   const { selection, confirmingReplace, setConfirmingReplace, setArrived } = picked;
 
   const home = local.listing?.home ?? '';
@@ -456,7 +544,8 @@ const FileCopyModalContent = ({
     },
   });
 
-  const canCopy = plan.status === 'ready' && container !== null && bothFoldersListed(local, remote);
+  const waitingFor = copyWaitingFor(container, local, remote);
+  const canCopy = plan.status === 'ready' && waitingFor === null;
 
   const handleCopy = () => {
     if (plan.status !== 'ready' || !canCopy || container === null) {
@@ -492,7 +581,7 @@ const FileCopyModalContent = ({
     const next = Array.isArray(value) ? value[0] : value;
     if (next) {
       setContainer(next);
-      clearSelection();
+      picked.clearRemote();
     }
   };
 
@@ -527,6 +616,14 @@ const FileCopyModalContent = ({
         <span className="file-copy-target-meta">
           Namespace {pod.namespace} · Cluster {clusterName}
         </span>
+        <label className="modal-checkbox-label file-copy-hidden-toggle">
+          <input
+            type="checkbox"
+            checked={showHidden}
+            onChange={(event) => changeShowHidden(event.target.checked)}
+          />
+          Show hidden files
+        </label>
       </div>
       <div className="file-copy-panes">
         <FileCopyPane
@@ -539,6 +636,7 @@ const FileCopyModalContent = ({
           childPath={localChildPath}
           selectedName={selectedNameOn(selection, 'local')}
           arrivedName={arrivedNameOn(picked.arrived, 'local')}
+          showHidden={showHidden}
           active={activeSide === 'local'}
           disabled={running}
           onSelect={picked.selectLocal}
@@ -554,17 +652,19 @@ const FileCopyModalContent = ({
           childPath={remoteChildPath}
           selectedName={selectedNameOn(selection, 'remote')}
           arrivedName={arrivedNameOn(picked.arrived, 'remote')}
+          showHidden={showHidden}
           active={activeSide === 'remote'}
           disabled={running}
           onSelect={picked.selectRemote}
           onClearSelection={clearSelection}
+          idleMessage={containerPrompt(podContainers.loaded, podContainers.containers.length)}
           headerControl={
             <Dropdown
               options={podContainers.containers.map((name) => ({ value: name, label: name }))}
               value={container ?? ''}
               onChange={handleContainerChange}
               disabled={running}
-              placeholder="No containers"
+              placeholder="Select container"
               ariaLabel="Container"
             />
           }
@@ -577,6 +677,7 @@ const FileCopyModalContent = ({
         confirmingReplace={confirmingReplace}
         running={running}
         canCopy={canCopy}
+        waitingFor={waitingFor}
         onClose={requestClose}
         onCopy={handleCopy}
         onKeepExisting={() => setConfirmingReplace(false)}

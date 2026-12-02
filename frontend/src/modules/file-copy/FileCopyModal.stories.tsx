@@ -14,13 +14,22 @@ import FileCopyModal from './FileCopyModal';
 type Kind = 'directory' | 'file' | 'symlink';
 
 const entry = (name: string, kind: Kind, size = 0, modifiedUnix = 1_796_150_000) =>
-  ({ name, kind, size, modifiedUnix, hasDetails: true }) as filetransfer.Entry;
+  ({
+    name,
+    kind,
+    size,
+    modifiedUnix,
+    hasDetails: true,
+    hidden: name.startsWith('.'),
+  }) as filetransfer.Entry;
 
 const LOCAL: backend.LocalDirectoryListing = {
   path: '/Users/me/Downloads',
   parent: '/Users/me',
   home: '/Users/me',
   entries: [
+    entry('.config', 'directory'),
+    entry('.zsh_history', 'file', 48_211),
     entry('incident-2026-12-01', 'directory'),
     entry('Screenshots', 'directory'),
     entry('checkout-values.yaml', 'file', 8_602),
@@ -32,6 +41,7 @@ const LOCAL: backend.LocalDirectoryListing = {
 
 const REMOTE: Record<string, filetransfer.Entry[]> = {
   '/': [
+    entry('.dockerenv', 'file', 0),
     entry('bin', 'symlink', 7),
     entry('etc', 'directory'),
     entry('var', 'directory'),
@@ -44,6 +54,8 @@ const REMOTE: Record<string, filetransfer.Entry[]> = {
 };
 
 interface BackendScenario {
+  /** The pod's containers; one by default, which opens by itself. */
+  containers?: string[];
   /** The program the container lacks, when it cannot be browsed. */
   missingTool?: string;
   /** Fails every container listing with this message. */
@@ -57,10 +69,13 @@ const withBackend =
     window.__storybookBackendOverrides ||= {};
     Object.assign(window.__storybookBackendOverrides, {
       GetPodContainers: () =>
-        Promise.resolve([
-          { name: 'checkout-api', isInit: false, isEphemeral: false },
-          { name: 'istio-proxy', isInit: false, isEphemeral: false },
-        ]),
+        Promise.resolve(
+          (scenario.containers ?? ['checkout-api']).map((name) => ({
+            name,
+            isInit: false,
+            isEphemeral: false,
+          }))
+        ),
       ListLocalDirectory: () => Promise.resolve(LOCAL),
       ListContainerDirectory: (request: backend.ContainerDirectoryRequest) =>
         scenario.listingError
@@ -111,6 +126,11 @@ type Story = StoryObj<typeof FileCopyModal>;
 
 /** Both folders listed; select a row on either side to offer the copy. */
 export const Browsing: Story = { decorators: [withBackend()] };
+
+/** A pod with several containers: nothing is listed until one is picked. */
+export const SeveralContainers: Story = {
+  decorators: [withBackend({ containers: ['checkout-api', 'istio-proxy', 'log-shipper'] })],
+};
 
 /** A minimal image without `ls`: the container side says so, the local side still works. */
 export const ContainerWithoutLs: Story = { decorators: [withBackend({ missingTool: 'ls' })] };

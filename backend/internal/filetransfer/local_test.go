@@ -46,6 +46,31 @@ func TestListLocalReportsKindsAndSizes(t *testing.T) {
 	}
 }
 
+func TestListLocalMarksDotNamesHidden(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, ".env"), "x")
+	writeFile(t, filepath.Join(dir, ".config", "inner.txt"), "x")
+	writeFile(t, filepath.Join(dir, "visible.txt"), "x")
+
+	entries, err := ListLocal(dir)
+	if err != nil {
+		t.Fatalf("ListLocal: %v", err)
+	}
+	hidden := map[string]bool{}
+	for _, entry := range entries {
+		hidden[entry.Name] = entry.Hidden
+	}
+	want := map[string]bool{".env": true, ".config": true, "visible.txt": false}
+	if len(hidden) != len(want) {
+		t.Fatalf("hidden = %v, want %v", hidden, want)
+	}
+	for name, expected := range want {
+		if hidden[name] != expected {
+			t.Errorf("%s hidden = %v, want %v", name, hidden[name], expected)
+		}
+	}
+}
+
 func TestListLocalFailsForAFile(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "f")

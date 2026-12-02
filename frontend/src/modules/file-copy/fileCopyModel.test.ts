@@ -20,6 +20,7 @@ const entry = (
   size,
   modifiedUnix: 1_700_000_000,
   hasDetails: true,
+  hidden: false,
 });
 
 const panes = {

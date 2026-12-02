@@ -27,6 +27,15 @@ type Entry struct {
 	// HasDetails is false when only the name and directory-ness are known,
 	// which is all a container without `stat` can report.
 	HasDetails bool `json:"hasDetails"`
+	// Hidden marks an entry a file browser leaves out unless asked: a name
+	// starting with a dot, or one this computer's OS flags as hidden. It only
+	// affects what is listed, never what a copy includes.
+	Hidden bool `json:"hidden"`
+}
+
+// hiddenName reports a dot-name, which Unix tools hide by convention.
+func hiddenName(name string) bool {
+	return strings.HasPrefix(name, ".")
 }
 
 // ParseNameListing reads `ls -1Ap` output: one name per line, directories
@@ -44,7 +53,7 @@ func ParseNameListing(output string) []Entry {
 		if name == "" || name == "." || name == ".." {
 			continue
 		}
-		entries = append(entries, Entry{Name: name, Kind: kind})
+		entries = append(entries, Entry{Name: name, Kind: kind, Hidden: hiddenName(name)})
 	}
 	return entries
 }

@@ -10,7 +10,7 @@ func TestParseNameListingMarksDirectoriesAndKeepsOddNames(t *testing.T) {
 	output := ".hidden\ndir with space/\nfile.txt\nlink-to-dir\nname with space.log\nsub/\n"
 	got := ParseNameListing(output)
 	want := []Entry{
-		{Name: ".hidden", Kind: KindFile},
+		{Name: ".hidden", Kind: KindFile, Hidden: true},
 		{Name: "dir with space", Kind: KindDirectory},
 		{Name: "file.txt", Kind: KindFile},
 		{Name: "link-to-dir", Kind: KindFile},
@@ -19,6 +19,23 @@ func TestParseNameListingMarksDirectoriesAndKeepsOddNames(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ParseNameListing = %+v, want %+v", got, want)
+	}
+}
+
+// A dot-name is hidden in a container listing, and stays so once stat adds details.
+func TestHiddenNamesStayHiddenThroughStatDetails(t *testing.T) {
+	entries := ParseNameListing(".config/\n.env\nvisible.txt\n")
+	entries = ApplyStatDetails(entries, "/app", "directory|0|1700000000|/app/.config\nregular file|9|1700000000|/app/.env\nregular file|3|1700000000|/app/visible.txt\n")
+	hidden := map[string]bool{}
+	for _, entry := range entries {
+		if !entry.HasDetails {
+			t.Fatalf("%s lost its stat details", entry.Name)
+		}
+		hidden[entry.Name] = entry.Hidden
+	}
+	want := map[string]bool{".config": true, ".env": true, "visible.txt": false}
+	if !reflect.DeepEqual(hidden, want) {
+		t.Fatalf("hidden = %v, want %v", hidden, want)
 	}
 }
 

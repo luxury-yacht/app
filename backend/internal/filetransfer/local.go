@@ -38,6 +38,7 @@ func ListLocal(dir string) ([]Entry, error) {
 			Kind:         localKind(info.Mode()),
 			ModifiedUnix: info.ModTime().Unix(),
 			HasDetails:   true,
+			Hidden:       hiddenName(dirEntry.Name()) || hiddenByOS(info),
 		}
 		if entry.Kind == KindFile || entry.Kind == KindSymlink {
 			entry.Size = info.Size()

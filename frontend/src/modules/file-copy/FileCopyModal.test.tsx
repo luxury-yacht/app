@@ -21,7 +21,20 @@ const entry = (
   kind: 'directory' | 'file' | 'symlink',
   size = 0
 ): filetransfer.Entry =>
-  ({ name, kind, size, modifiedUnix: 1_700_000_000, hasDetails: true }) as filetransfer.Entry;
+  ({
+    name,
+    kind,
+    size,
+    modifiedUnix: 1_700_000_000,
+    hasDetails: true,
+    hidden: false,
+  }) as filetransfer.Entry;
+
+// An entry the backend marks hidden: a dot-name, or one the OS flags.
+const hiddenEntry = (name: string, kind: 'directory' | 'file' = 'file'): filetransfer.Entry => ({
+  ...entry(name, kind, 1),
+  hidden: true,
+});
 
 const LOCAL_DOWNLOADS = {
   path: '/Users/me/Downloads',
@@ -29,6 +42,13 @@ const LOCAL_DOWNLOADS = {
   home: '/Users/me',
   entries: [entry('incident', 'directory'), entry('notes.md', 'file', 5)],
 };
+
+// The default folder for an empty path or its own path; any other path is an
+// empty folder inside it.
+const localListing = (path: string) =>
+  path === '' || path === LOCAL_DOWNLOADS.path
+    ? LOCAL_DOWNLOADS
+    : { ...LOCAL_DOWNLOADS, path, parent: LOCAL_DOWNLOADS.path, entries: [] };
 
 const REMOTE: Record<string, filetransfer.Entry[]> = {
   '/': [entry('var', 'directory'), entry('heap.hprof', 'file', 2048), entry('current', 'symlink')],
@@ -109,6 +129,26 @@ describe('FileCopyModal', () => {
     const calls = app.backend.calls('ListContainerDirectory');
     return calls[calls.length - 1]?.[0];
   };
+  // The pod's containers: an init container, which never counts, plus these.
+  const answerContainers = (...names: string[]) => {
+    app.backend.answer('GetPodContainers', () => [
+      { name: 'init-db', isInit: true, isEphemeral: false },
+      ...names.map((name) => ({ name, isInit: false, isEphemeral: false })),
+    ]);
+  };
+  const chooseContainer = async (name: string) => {
+    await click(
+      requireValue(pane('Container').querySelector('.dropdown-trigger'), 'container picker')
+    );
+    await click(
+      requireValue(
+        [...document.querySelectorAll('.dropdown-option')].find(
+          (option) => option.textContent?.trim() === name
+        ),
+        `${name} option`
+      )
+    );
+  };
   const open = async (overrides: Partial<FileCopyTarget> = {}) => {
     await view.show(<FileCopyModal target={{ ...target, ...overrides }} onClose={onClose} />);
     await app.settle();
@@ -127,12 +167,8 @@ describe('FileCopyModal', () => {
       namespace: 'default',
       name: 'checkout-api',
     };
-    app.backend.answer('GetPodContainers', () => [
-      { name: 'init-db', isInit: true, isEphemeral: false },
-      { name: 'main', isInit: false, isEphemeral: false },
-      { name: 'sidecar', isInit: false, isEphemeral: false },
-    ]);
-    app.backend.answer('ListLocalDirectory', () => LOCAL_DOWNLOADS);
+    answerContainers('main');
+    app.backend.answer('ListLocalDirectory', localListing);
     app.backend.answer('ListContainerDirectory', (request) => remoteListing(request.path));
     app.backend.answer('StartFileTransfer', (request) => ({
       id: 'transfer-1',
@@ -144,14 +180,14 @@ describe('FileCopyModal', () => {
     view = await app.render(null);
   });
 
-  it('lists the default local folder and the first runnable container, scoped to the pod', async () => {
+  it('lists the default local folder and the pod’s only container, scoped to the pod', async () => {
     await open();
 
     expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
     expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
     // An empty path asks the backend for its default folder.
     expect(new Set(app.backend.calls('ListLocalDirectory').flat())).toEqual(new Set(['']));
-    // Init containers cannot be exec'd into, so the first regular container opens.
+    // An init container cannot be exec'd into, so this pod has one container to open.
     expect(lastListing()).toEqual({
       target: {
         clusterId: target.clusterId,
@@ -312,11 +348,175 @@ describe('FileCopyModal', () => {
     expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
   });
 
-  it('opens on the container it was asked for', async () => {
+  it('waits for a container to be chosen when the pod has more than one', async () => {
+    answerContainers('main', 'sidecar');
+    await open();
+
+    // Nothing runs in any container until the user picks one.
+    expect(app.backend.calls('ListContainerDirectory')).toEqual([]);
+    expect(rows('Container')).toEqual([]);
+    expect(pane('Container').querySelector('[role="status"]')?.textContent).toContain(
+      'Select a container'
+    );
+    // The local side is ready meanwhile, but there is nowhere to copy to yet.
+    expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
+    await select('This Computer', 'notes.md');
+    expect(button('Upload')?.disabled).toBe(true);
+    expect(dialog().querySelector('.file-copy-sentence')?.textContent).toContain(
+      'Select a container'
+    );
+
+    await chooseContainer('sidecar');
+
+    expect(lastListing()).toMatchObject({ container: 'sidecar', path: '/' });
+    expect(listedContainers()).toEqual(['sidecar']);
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    // The local file picked beforehand is still the one to copy.
+    expect(button('Upload')?.disabled).toBe(false);
+  });
+
+  it('drops a container selection when another container is chosen', async () => {
+    answerContainers('main', 'sidecar');
+    await open({ container: 'main' });
+    await select('Container', 'heap.hprof');
+    expect(button('Download')?.disabled).toBe(false);
+
+    await chooseContainer('sidecar');
+
+    // Both containers list the same folder, but the file belongs to the first.
+    expect(row('Container', 'heap.hprof').dataset.rowSelected).not.toBe('true');
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  it('opens on the container it was asked for, even among several', async () => {
+    answerContainers('main', 'sidecar');
     await open({ container: 'sidecar' });
 
     expect(lastListing()).toMatchObject({ container: 'sidecar', path: '/' });
     expect(listedContainers()).toEqual(['sidecar']);
+  });
+
+  const hiddenSwitch = () =>
+    requireValue(
+      [...dialog().querySelectorAll<HTMLLabelElement>('label')]
+        .find((label) => label.textContent?.includes('Show hidden files'))
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]'),
+      'Show hidden files switch'
+    );
+  const answerWithHiddenEntries = () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [...LOCAL_DOWNLOADS.entries, hiddenEntry('.env')],
+    }));
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [...REMOTE['/'], hiddenEntry('.bashrc')])
+    );
+  };
+
+  it('leaves hidden entries out of both panes until asked to show them', async () => {
+    answerWithHiddenEntries();
+    await open();
+
+    expect(hiddenSwitch().checked).toBe(false);
+    expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    // The pane says something is being left out.
+    expect(pane('This Computer').querySelector('.file-copy-pane-status')?.textContent).toContain(
+      '1 hidden'
+    );
+
+    await click(hiddenSwitch());
+
+    expect(rows('This Computer')).toContain('.env');
+    expect(rows('Container')).toContain('.bashrc');
+  });
+
+  it('remembers Show hidden files the next time it opens', async () => {
+    answerWithHiddenEntries();
+    await open();
+    await click(hiddenSwitch());
+    view.clear();
+
+    await open();
+
+    expect(hiddenSwitch().checked).toBe(true);
+    expect(rows('This Computer')).toContain('.env');
+    // Turning it off is remembered too.
+    await click(hiddenSwitch());
+    view.clear();
+    await open();
+    expect(hiddenSwitch().checked).toBe(false);
+    expect(rows('This Computer')).not.toContain('.env');
+  });
+
+  it('still asks before replacing a same-named entry that is hidden', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [...LOCAL_DOWNLOADS.entries, hiddenEntry('heap.hprof')],
+    }));
+    await open();
+    expect(rows('This Computer')).not.toContain('heap.hprof');
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([]);
+    expect(button('Replace')).toBeDefined();
+  });
+
+  it('drops a selected hidden row when hidden entries are turned off again', async () => {
+    answerWithHiddenEntries();
+    await open();
+    await click(hiddenSwitch());
+    await select('Container', '.bashrc');
+    expect(button('Download')?.disabled).toBe(false);
+
+    await click(hiddenSwitch());
+
+    expect(rows('Container')).not.toContain('.bashrc');
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  const localFolderInput = () =>
+    requireValue(
+      pane('This Computer').querySelector<HTMLInputElement>('input[aria-label="Local folder"]'),
+      'Local folder input'
+    );
+  const localRequests = () => app.backend.calls('ListLocalDirectory').map(([path]) => path);
+
+  it('reopens in the local folder it last showed', async () => {
+    await open();
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+    expect(localFolderInput().value).toBe('~/Downloads/incident');
+    view.clear();
+
+    await open();
+
+    expect(localFolderInput().value).toBe('~/Downloads/incident');
+    const requests = localRequests();
+    expect(requests[requests.length - 1]).toBe('/Users/me/Downloads/incident');
+  });
+
+  it('opens the default folder when the remembered one can no longer be listed', async () => {
+    await open();
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+    view.clear();
+    app.backend.answer('ListLocalDirectory', (path) => {
+      if (path.endsWith('/incident')) {
+        throw new Error('open /Users/me/Downloads/incident: no such file or directory');
+      }
+      return localListing(path);
+    });
+
+    await open();
+
+    expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
+    expect(pane('This Computer').querySelector('[role="alert"]')).toBeNull();
+    // The missing folder is forgotten: the next open starts from the default.
+    view.clear();
+    const before = localRequests().length;
+    await open();
+    expect(localRequests().slice(before)).not.toContain('/Users/me/Downloads/incident');
+    expect(localFolderInput().value).toBe('~/Downloads');
   });
 
   it('goes to a typed container folder and reports one that cannot be listed', async () => {
