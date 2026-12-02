@@ -97,11 +97,20 @@ describe('FileCopyModal', () => {
       dialog().querySelector<HTMLElement>(`section[aria-label="${name}"]`),
       `${name} pane`
     );
-  const tableRows = (name: 'This Computer' | 'Container') => [
-    ...pane(name).querySelectorAll<HTMLElement>('.gridtable-row[data-row-key]'),
-  ];
   const entryName = (tableRow: HTMLElement) =>
     tableRow.querySelector('[data-column="name"]')?.textContent?.trim() ?? '';
+  // Every row the pane shows, the parent-folder row ("..") included.
+  const shownRows = (name: 'This Computer' | 'Container') => [
+    ...pane(name).querySelectorAll<HTMLElement>('.gridtable-row[data-row-key]'),
+  ];
+  // The rows of the folder's own entries.
+  const tableRows = (name: 'This Computer' | 'Container') =>
+    shownRows(name).filter((candidate) => entryName(candidate) !== '..');
+  const parentRow = (name: 'This Computer' | 'Container') =>
+    requireValue(
+      shownRows(name).find((candidate) => entryName(candidate) === '..'),
+      `${name} parent-folder row`
+    );
   // Entry names in the order the pane shows them.
   const rows = (name: 'This Computer' | 'Container') => tableRows(name).map(entryName);
   const row = (name: 'This Computer' | 'Container', wanted: string) =>
@@ -127,25 +136,35 @@ describe('FileCopyModal', () => {
       requireValue(row(name, wanted).querySelector('[data-column="size"]'), `${wanted} size`),
       keys
     );
+  // A double-click as the browser delivers it: two clicks, then the double-click.
+  const doubleClick = async (element: Element, keys: MouseEventInit = {}) => {
+    await click(element, keys);
+    await click(element, keys);
+    await act(async () => {
+      element.dispatchEvent(
+        new MouseEvent('dblclick', { bubbles: true, cancelable: true, ...keys })
+      );
+    });
+    await app.settle();
+  };
+  const sizeCell = (tableRow: HTMLElement) =>
+    requireValue(tableRow.querySelector('[data-column="size"]'), 'size cell');
   // The names of the selected rows, in the order the pane shows them.
   const selected = (name: 'This Computer' | 'Container') =>
-    tableRows(name)
+    shownRows(name)
       .filter((candidate) => candidate.dataset.rowSelected === 'true')
       .map(entryName);
-  // The select-all key, pressed with the keyboard on `element`.
-  const pressSelectAllOn = async (element: HTMLElement) => {
-    const event = new KeyboardEvent('keydown', {
-      key: 'a',
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
+  // A key pressed with the keyboard on `element`.
+  const pressKeyOn = async (element: HTMLElement, key: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...key });
     await act(async () => {
       element.dispatchEvent(event);
     });
     await app.settle();
     return event;
   };
+  const pressSelectAllOn = (element: HTMLElement) =>
+    pressKeyOn(element, { key: 'a', ctrlKey: true });
   const pressSelectAll = (name: 'This Computer' | 'Container') =>
     pressSelectAllOn(
       requireValue(pane(name).querySelector<HTMLElement>('table[tabindex="0"]'), `${name} table`)
@@ -446,6 +465,259 @@ describe('FileCopyModal', () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(selected('This Computer')).toEqual([]);
+  });
+
+  it.each([
+    ['Backspace', { key: 'Backspace' }],
+    ['Command+Up', { key: 'ArrowUp', metaKey: true }],
+  ])('opens the parent folder of the pane last clicked into with %s', async (_name, key) => {
+    await open();
+    await pointInto('This Computer');
+    const containerListings = app.backend.calls('ListContainerDirectory').length;
+
+    const event = await pressKeyOn(dialog(), key);
+
+    expect(localFolderInput().value).toBe('~');
+    const requests = localRequests();
+    expect(requests[requests.length - 1]).toBe('/Users/me');
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(containerListings);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('goes up from a container folder with the keyboard in its table', async () => {
+    await open();
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    expect(lastListing()).toMatchObject({ path: '/var' });
+
+    await pressKeyOn(
+      requireValue(
+        pane('Container').querySelector<HTMLElement>('table[tabindex="0"]'),
+        'Container table'
+      ),
+      { key: 'Backspace' }
+    );
+
+    expect(lastListing()).toMatchObject({ path: '/' });
+    expect(rows('Container')).toEqual(['var', 'current', 'heap.hprof']);
+  });
+
+  it('leaves Backspace to a path field', async () => {
+    await open();
+    await pointInto('This Computer');
+    const before = localRequests().length;
+
+    const event = await pressKeyOn(localFolderInput(), { key: 'Backspace' });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(localRequests()).toHaveLength(before);
+  });
+
+  it('changes nothing in a pane from the keyboard while a copy runs', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    expect(button('Cancel Copy')).toBeDefined();
+    const before = localRequests().length;
+
+    await pressKeyOn(dialog(), { key: 'Backspace' });
+    await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+    // The focused row is the parent folder, which this key would open.
+    const table = requireValue(
+      pane('This Computer').querySelector<HTMLElement>('table[tabindex="0"]'),
+      'This Computer table'
+    );
+    await act(async () => {
+      table.focus();
+    });
+    await pressKeyOn(table, { key: 'Home' });
+    expect(parentRow('This Computer').dataset.rowFocused).toBe('true');
+    await pressKeyOn(table, { key: 'ArrowDown', metaKey: true });
+
+    expect(localRequests()).toHaveLength(before);
+    expect(localFolderInput().value).toBe('~/Downloads');
+  });
+
+  it('lists the parent folder first under any sort, and not at a root', async () => {
+    await open();
+
+    expect(shownRows('This Computer').map(entryName)).toEqual(['..', 'incident', 'notes.md']);
+    // The container pane shows its root, which has no folder above it.
+    expect(shownRows('Container').map(entryName)).toEqual(['var', 'current', 'heap.hprof']);
+
+    // Name is sorted ascending; another click turns it around.
+    await click(
+      requireValue(
+        pane('This Computer').querySelector('button[aria-label="Sort by Name"]'),
+        'Name sort button'
+      )
+    );
+
+    expect(shownRows('This Computer').map(entryName)).toEqual(['..', 'notes.md', 'incident']);
+  });
+
+  it('opens the parent folder from its row, by name or with Enter', async () => {
+    await open();
+    await click(requireValue(button('..', pane('This Computer')), 'parent folder link'));
+    expect(localFolderInput().value).toBe('~');
+
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    const table = requireValue(
+      pane('Container').querySelector<HTMLElement>('table[tabindex="0"]'),
+      'Container table'
+    );
+    await act(async () => {
+      table.focus();
+    });
+    // Focus starts on the first row, which in /var is the parent folder.
+    await pressKeyOn(table, { key: 'Enter' });
+
+    expect(lastListing()).toMatchObject({ path: '/' });
+  });
+
+  it('never selects or copies the parent-folder row', async () => {
+    await open();
+    const parentCell = () =>
+      requireValue(
+        parentRow('This Computer').querySelector('[data-column="size"]'),
+        'parent row size'
+      );
+
+    await click(parentCell());
+    expect(selected('This Computer')).toEqual([]);
+
+    // A click on it is not a click on an entry: what is selected stays selected.
+    await select('This Computer', 'notes.md');
+    await click(parentCell());
+    expect(selected('This Computer')).toEqual(['notes.md']);
+    await click(parentCell(), { shiftKey: true });
+    expect(selected('This Computer')).toEqual(['notes.md']);
+
+    await pressSelectAll('This Computer');
+    expect(selected('This Computer')).toEqual(['incident', 'notes.md']);
+  });
+
+  it('opens no folder from its name while a copy runs', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    expect(button('Cancel Copy')).toBeDefined();
+
+    // The names are still listed, but none of them is a way into a folder.
+    expect(shownRows('This Computer').map(entryName)).toEqual(['..', 'incident', 'notes.md']);
+    expect(button('..', pane('This Computer'))).toBeUndefined();
+    expect(button('incident', pane('This Computer'))).toBeUndefined();
+    expect(button('var', pane('Container'))).toBeUndefined();
+  });
+
+  it('opens the focused folder with Command+Down, and nothing for a file', async () => {
+    await open();
+    const table = requireValue(
+      pane('Container').querySelector<HTMLElement>('table[tabindex="0"]'),
+      'Container table'
+    );
+    await act(async () => {
+      table.focus();
+    });
+    const listings = () => app.backend.calls('ListContainerDirectory').length;
+    const before = listings();
+
+    // Rows: var (a folder), then current (a link that points at nothing).
+    await pressKeyOn(table, { key: 'ArrowDown' });
+    await pressKeyOn(table, { key: 'ArrowDown', metaKey: true });
+    expect(listings()).toBe(before);
+
+    await pressKeyOn(table, { key: 'ArrowUp' });
+    const event = await pressKeyOn(table, { key: 'ArrowDown', metaKey: true });
+
+    expect(lastListing()).toMatchObject({ path: '/var' });
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('opens a folder, or the parent folder, with a double-click on its row', async () => {
+    await open();
+
+    await doubleClick(sizeCell(row('Container', 'var')));
+
+    expect(lastListing()).toMatchObject({ path: '/var' });
+    expect(rows('Container')).toEqual(['app.log']);
+    // The folder that was selected by the clicks is no longer on screen.
+    expect(selected('Container')).toEqual([]);
+
+    await doubleClick(sizeCell(parentRow('Container')));
+
+    expect(lastListing()).toMatchObject({ path: '/' });
+  });
+
+  it('only selects a file that is double-clicked', async () => {
+    await open();
+    const before = app.backend.calls('ListContainerDirectory').length;
+
+    await doubleClick(sizeCell(row('Container', 'heap.hprof')));
+
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(before);
+    expect(selected('Container')).toEqual(['heap.hprof']);
+  });
+
+  it('opens nothing on a double-click with a selection key held, or while a copy runs', async () => {
+    await open();
+    const before = localRequests().length;
+
+    // Command/Ctrl+click twice adds the row and takes it out again.
+    await doubleClick(sizeCell(row('This Computer', 'incident')), { metaKey: true });
+    expect(localRequests()).toHaveLength(before);
+
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    expect(button('Cancel Copy')).toBeDefined();
+    await doubleClick(sizeCell(row('This Computer', 'incident')));
+
+    expect(localRequests()).toHaveLength(before);
+  });
+
+  it('refreshes the pane last clicked into with Command+R, and nothing behind the dialog', async () => {
+    await open();
+    await pointInto('This Computer');
+    const local = localRequests().length;
+    const container = app.backend.calls('ListContainerDirectory').length;
+    // The app's own shortcuts, which refresh the view behind the dialog on this key.
+    const reachedApp = vi.fn();
+    document.addEventListener('keydown', reachedApp);
+
+    const event = await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+    document.removeEventListener('keydown', reachedApp);
+
+    expect(localRequests().slice(local)).toEqual(['/Users/me/Downloads']);
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(container);
+    expect(event.defaultPrevented).toBe(true);
+    expect(reachedApp).not.toHaveBeenCalled();
+  });
+
+  it('refreshes both panes with Command+R before either is used', async () => {
+    await open();
+    const local = localRequests().length;
+    const container = app.backend.calls('ListContainerDirectory').length;
+
+    await pressKeyOn(dialog(), { key: 'r', ctrlKey: true });
+
+    expect(localRequests()).toHaveLength(local + 1);
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(container + 1);
+  });
+
+  it('shows and hides hidden files with Command+Shift+period', async () => {
+    answerWithHiddenEntries();
+    await open();
+    const hiddenFilesKey = { key: '>', code: 'Period', metaKey: true, shiftKey: true };
+
+    await pressKeyOn(dialog(), hiddenFilesKey);
+
+    expect(hiddenSwitch().checked).toBe(true);
+    expect(rows('This Computer')).toContain('.env');
+    expect(rows('Container')).toContain('.bashrc');
+
+    await pressKeyOn(dialog(), hiddenFilesKey);
+
+    expect(hiddenSwitch().checked).toBe(false);
+    expect(rows('This Computer')).not.toContain('.env');
   });
 
   it('asks once before replacing when some of several entries already exist', async () => {

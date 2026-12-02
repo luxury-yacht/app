@@ -452,30 +452,77 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
   };
 };
 
-const isSelectAllKey = (event: KeyboardEvent): boolean =>
-  (event.metaKey || event.ctrlKey) &&
-  !event.shiftKey &&
-  !event.altKey &&
-  event.key.toLowerCase() === 'a';
+// Command on macOS, Ctrl elsewhere, with Shift only when the key asks for it.
+const hasCommandModifier = (event: KeyboardEvent, shift = false): boolean =>
+  (event.metaKey || event.ctrlKey) && !event.altKey && event.shiftKey === shift;
 
-interface SelectAllInput {
+const isSelectAllKey = (event: KeyboardEvent): boolean =>
+  hasCommandModifier(event) && event.key.toLowerCase() === 'a';
+
+// Backspace, as in a two-pane file manager, or Command/Ctrl+Up, as in Finder.
+const isParentFolderKey = (event: KeyboardEvent): boolean => {
+  if (hasCommandModifier(event)) {
+    return event.key === 'ArrowUp';
+  }
+  const modified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+  return !modified && event.key === 'Backspace';
+};
+
+const isRefreshKey = (event: KeyboardEvent): boolean =>
+  hasCommandModifier(event) && event.key.toLowerCase() === 'r';
+
+// Command/Ctrl+Shift+period, Finder's key for hidden files. Shift changes the
+// character the key reports, so the key's position decides.
+const isHiddenFilesKey = (event: KeyboardEvent): boolean =>
+  hasCommandModifier(event, true) && event.code === 'Period';
+
+interface PaneKeyActions {
+  selectAllListed: () => void;
+  openParentFolder: () => void;
+  refresh: () => void;
+  toggleHidden: () => void;
+}
+
+// Each key the dialog handles for its panes, and what it runs.
+const PANE_KEYS: ReadonlyArray<[(event: KeyboardEvent) => boolean, keyof PaneKeyActions]> = [
+  [isSelectAllKey, 'selectAllListed'],
+  [isParentFolderKey, 'openParentFolder'],
+  [isRefreshKey, 'refresh'],
+  [isHiddenFilesKey, 'toggleHidden'],
+];
+
+const PANE_SIDES: readonly PaneSide[] = ['local', 'remote'];
+
+interface PaneKeysInput {
   dialogRef: React.RefObject<HTMLElement | null>;
   panes: Record<PaneSide, DirectoryPane>;
   showHidden: boolean;
-  /** Set while a copy runs, when the selection may not change. */
+  /** Set while a copy runs, when neither the selection nor a folder may change. */
   locked: boolean;
   select: Record<PaneSide, (entries: readonly BrowserEntry[]) => void>;
+  /** Turns Show hidden files on or off, as its checkbox does. */
+  onToggleHidden: () => void;
 }
 
 /**
- * The dialog's select-all key (Command/Ctrl+A). It is a standard edit key,
- * which the shortcut system leaves to local handling, and the dialog handles
- * it rather than a table so it works wherever the keyboard is inside it: a
- * press on a pane's empty space leaves focus on the dialog itself. It selects
- * every row listed in the pane last pressed or focused, and is always claimed
- * outside a text field, so the webview never selects the dialog's text.
+ * The dialog's keys for its panes: select all (Command/Ctrl+A), parent folder
+ * (Backspace or Command/Ctrl+Up), refresh (Command/Ctrl+R) and Show hidden
+ * files (Command/Ctrl+Shift+period). The dialog handles them rather than a
+ * table so they work wherever the keyboard is inside it: a press on a pane's
+ * empty space leaves focus on the dialog itself. The first three act on the
+ * pane last pressed or focused. A text field keeps them; anywhere else the
+ * dialog claims them and they go no further, so the webview never selects or
+ * scrolls the dialog's text and the app's own shortcut for the key (refresh
+ * the view behind the dialog) does not run as well.
  */
-const useSelectAllKey = ({ dialogRef, panes, showHidden, locked, select }: SelectAllInput) => {
+const usePaneKeys = ({
+  dialogRef,
+  panes,
+  showHidden,
+  locked,
+  select,
+  onToggleHidden,
+}: PaneKeysInput) => {
   const sideRef = useRef<PaneSide | null>(null);
   const activateLocal = useCallback(() => {
     sideRef.current = 'local';
@@ -489,10 +536,34 @@ const useSelectAllKey = ({ dialogRef, panes, showHidden, locked, select }: Selec
       select[side](listedEntries(panes[side].listing?.entries ?? [], showHidden));
     }
   };
+  // The same move as the pane's parent-folder row: nowhere from a root.
+  const openParentFolder = () => {
+    const side = sideRef.current;
+    const parent = side === null ? null : (panes[side].listing?.parent ?? null);
+    if (side !== null && parent !== null && !locked) {
+      panes[side].navigate(parent);
+    }
+  };
+  // As the Refresh button does; both panes before either has been used.
+  const refresh = () => {
+    if (locked) {
+      return;
+    }
+    const side = sideRef.current;
+    for (const each of side === null ? PANE_SIDES : [side]) {
+      panes[each].refresh();
+    }
+  };
   // The listener stays put; it reads the latest folders and selection through this.
-  const selectAllRef = useRef(selectAllListed);
+  const actions: PaneKeyActions = {
+    selectAllListed,
+    openParentFolder,
+    refresh,
+    toggleHidden: onToggleHidden,
+  };
+  const actionsRef = useRef(actions);
   useEffect(() => {
-    selectAllRef.current = selectAllListed;
+    actionsRef.current = actions;
   });
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -500,9 +571,14 @@ const useSelectAllKey = ({ dialogRef, panes, showHidden, locked, select }: Selec
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isSelectAllKey(event) && !isInputElement(event.target)) {
+      if (isInputElement(event.target)) {
+        return;
+      }
+      const action = PANE_KEYS.find(([matches]) => matches(event))?.[1];
+      if (action) {
         event.preventDefault();
-        selectAllRef.current();
+        event.stopPropagation();
+        actionsRef.current[action]();
       }
     };
     dialog.addEventListener('keydown', onKeyDown);
@@ -689,12 +765,13 @@ const FileCopyModalContent = ({
     onClose();
   }, [cancelTransfer, onClose]);
 
-  const selectAll = useSelectAllKey({
+  const paneKeys = usePaneKeys({
     dialogRef: modalRef,
     panes,
     showHidden,
     locked: running,
     select: { local: picked.selectLocal, remote: picked.selectRemote },
+    onToggleHidden: () => changeShowHidden(!showHidden),
   });
   useModalFocusTrap({
     ref: modalRef,
@@ -802,7 +879,7 @@ const FileCopyModalContent = ({
           disabled={running}
           onSelect={picked.selectLocal}
           onClearSelection={clearSelection}
-          onActivate={selectAll.activateLocal}
+          onActivate={paneKeys.activateLocal}
         />
         <CopyDirectionButton
           plan={plan}
@@ -824,7 +901,7 @@ const FileCopyModalContent = ({
           disabled={running}
           onSelect={picked.selectRemote}
           onClearSelection={clearSelection}
-          onActivate={selectAll.activateRemote}
+          onActivate={paneKeys.activateRemote}
           idleMessage={containerPrompt(podContainers.loaded, podContainers.containers.length)}
           headerControl={
             <Dropdown

@@ -3,13 +3,14 @@
  *
  * One side of the Copy Files browser: a path bar over a table of the folder's
  * entries. A pointer click selects a row, with Command/Ctrl and Shift adding
- * to the selection as in a file browser; a folder's name opens it.
+ * to the selection as in a file browser; a folder's name opens it, and so
+ * does a double-click on its row. Below a root the first row is the parent
+ * folder, which opens like any folder but is never selected.
  */
 
 import { filetransfer } from '@core/backend-api/models';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import {
-  ChevronUpIcon,
   FileIcon,
   FolderIcon,
   RefreshIcon,
@@ -17,6 +18,7 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import * as cf from '@shared/components/tables/columnFactories';
 import GridTable, { type GridColumnDefinition } from '@shared/components/tables/GridTable';
+import { isInputElement } from '@ui/shortcuts/utils';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTableSort } from '@/hooks/useTableSort';
@@ -25,8 +27,10 @@ import {
   copiedKind,
   formatFileSize,
   formatModified,
+  isParentEntry,
   listedEntries,
   nextSelection,
+  PARENT_ENTRY,
 } from './fileCopyModel';
 import type { DirectoryPane } from './useDirectoryPane';
 
@@ -102,6 +106,10 @@ const NAME_COLUMN_MAX_WIDTH = 200;
 
 const entryName = (entry: BrowserEntry): string => entry.name;
 
+// The name cell's tooltip: the full name, or what the ".." row is.
+const entryTitle = (entry: BrowserEntry): string =>
+  isParentEntry(entry) ? 'Parent folder' : entry.name;
+
 const ENTRY_ICON_SIZE = 14;
 
 // What each row's leading icon shows; anything else reads as a file.
@@ -113,15 +121,16 @@ const ENTRY_ICONS: Partial<Record<BrowserEntry['kind'], typeof FileIcon>> = {
 // The name column: the shared text column (sort, tooltip, folder link) behind
 // an icon for the entry's kind.
 const buildNameColumn = (
-  onOpen: (entry: BrowserEntry) => void
+  onOpen: (entry: BrowserEntry) => void,
+  canOpen: (entry: BrowserEntry) => boolean
 ): GridColumnDefinition<BrowserEntry> => {
   const base = cf.createTextColumn<BrowserEntry>('name', 'Name', entryName, {
     onClick: onOpen,
-    isInteractive: opensAsFolder,
+    isInteractive: canOpen,
     // Opening a folder is not selecting it.
     allowRowClick: false,
     sortValue: nameSortValue,
-    getTitle: entryName,
+    getTitle: entryTitle,
   });
   return {
     ...base,
@@ -142,11 +151,12 @@ const buildNameColumn = (
 };
 
 const buildColumns = (
-  onOpen: (entry: BrowserEntry) => void
+  onOpen: (entry: BrowserEntry) => void,
+  canOpen: (entry: BrowserEntry) => boolean
 ): GridColumnDefinition<BrowserEntry>[] =>
   cf.withColumnSizing(
     [
-      buildNameColumn(onOpen),
+      buildNameColumn(onOpen, canOpen),
       cf.createTextColumn<BrowserEntry>('size', 'Size', sizeLabel, {
         alignHeader: 'right',
         alignData: 'right',
@@ -192,7 +202,7 @@ const statusLine = ({ pane, shown, hidden, selected }: StatusLineInput): string 
 };
 
 interface PaneSelectionInput {
-  /** The rows in the order the pane shows them. */
+  /** The folder's entries in the order the pane shows them, without the parent row. */
   rows: BrowserEntry[];
   selectedNames: ReadonlySet<string>;
   onSelect: (entries: readonly BrowserEntry[]) => void;
@@ -223,6 +233,10 @@ const usePaneSelection = ({
   // Command/Ctrl adds or removes a row, Shift takes the range from the anchor.
   const selectByClick = useCallback(
     (entry: BrowserEntry, event: React.MouseEvent) => {
+      // The parent row is a way out of the folder, not something in it.
+      if (isParentEntry(entry)) {
+        return;
+      }
       const next = nextSelection(
         rows.map(entryName),
         // A selection made on the other side leaves no anchor here.
@@ -267,6 +281,83 @@ const usePaneActivation = (onActivate: () => void) => {
   return paneRef;
 };
 
+// Command/Ctrl+Down, the key Finder opens a folder with.
+const isOpenFolderKey = (event: KeyboardEvent): boolean =>
+  (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === 'ArrowDown';
+
+// A double-click that is not part of building a selection, on a part of the
+// row with no action of its own (a folder's name already opens it at one click).
+const isOpenFolderDoubleClick = (event: MouseEvent): boolean => {
+  const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  const onControl = event.target instanceof Element && event.target.closest('button') !== null;
+  return !modified && !onControl;
+};
+
+const rowElementAt = (target: EventTarget | null): HTMLElement | null =>
+  target instanceof Element ? target.closest<HTMLElement>('[data-row-key]') : null;
+
+interface OpenFolderGesturesInput {
+  paneRef: React.RefObject<HTMLElement | null>;
+  /** Every row the table shows. */
+  rows: BrowserEntry[];
+  rowKey: (entry: BrowserEntry) => string;
+  openEntry: (entry: BrowserEntry) => void;
+  /** Set while a copy runs, when no folder may open. */
+  locked: boolean;
+}
+
+/**
+ * Two more ways to open a folder besides its name and Enter: a double-click
+ * on its row, and Command/Ctrl+Down with the keyboard on it. Neither does
+ * anything for a file. The pane handles both because the shared table offers
+ * neither; the table puts each row's key on the row and marks the one that has
+ * the keyboard, and the pane matches that key to its own rows.
+ */
+const useOpenFolderGestures = ({
+  paneRef,
+  rows,
+  rowKey,
+  openEntry,
+  locked,
+}: OpenFolderGesturesInput) => {
+  const openFolderAt = (rowElement: HTMLElement | null | undefined) => {
+    const key = rowElement?.dataset.rowKey;
+    const entry = rows.find((row) => rowKey(row) === key);
+    if (entry && !locked && opensAsFolder(entry)) {
+      openEntry(entry);
+    }
+  };
+  // The listeners stay put; they read the latest rows through this.
+  const openRef = useRef(openFolderAt);
+  useEffect(() => {
+    openRef.current = openFolderAt;
+  });
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isOpenFolderKey(event) && !isInputElement(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        openRef.current(pane.querySelector<HTMLElement>('[data-row-focused="true"]'));
+      }
+    };
+    const onDoubleClick = (event: MouseEvent) => {
+      if (isOpenFolderDoubleClick(event)) {
+        openRef.current(rowElementAt(event.target));
+      }
+    };
+    pane.addEventListener('keydown', onKeyDown);
+    pane.addEventListener('dblclick', onDoubleClick);
+    return () => {
+      pane.removeEventListener('keydown', onKeyDown);
+      pane.removeEventListener('dblclick', onDoubleClick);
+    };
+  }, [paneRef]);
+};
+
 const NO_ENTRIES: BrowserEntry[] = [];
 
 export function FileCopyPane({
@@ -293,14 +384,30 @@ export function FileCopyPane({
   useEffect(() => setDraftPath(displayPath), [displayPath]);
 
   const { navigate } = pane;
+  const parent = pane.listing?.parent ?? null;
   const openEntry = useCallback(
-    (entry: BrowserEntry) => navigate(childPath(entry.name)),
-    [navigate, childPath]
+    (entry: BrowserEntry) => {
+      const target = isParentEntry(entry) ? parent : childPath(entry.name);
+      if (target !== null) {
+        navigate(target);
+      }
+    },
+    [navigate, childPath, parent]
   );
-  const columns = useMemo(() => buildColumns(openEntry), [openEntry]);
+  // Nothing may change while a copy runs, so no name is a way into a folder then.
+  const canOpen = useCallback(
+    (entry: BrowserEntry) => !disabled && opensAsFolder(entry),
+    [disabled]
+  );
+  const columns = useMemo(() => buildColumns(openEntry, canOpen), [openEntry, canOpen]);
   const allEntries = pane.listing?.entries ?? NO_ENTRIES;
   const entries = useMemo(() => listedEntries(allEntries, showHidden), [allEntries, showHidden]);
   const { sortedData, sortConfig, handleSort } = useTableSort(entries, 'name', 'asc', { columns });
+  // The parent row goes ahead of the sorted entries, so no sort moves it.
+  const rows = useMemo(
+    () => (parent === null ? sortedData : [PARENT_ENTRY, ...sortedData]),
+    [parent, sortedData]
+  );
 
   const rowKey = useCallback(
     (entry: BrowserEntry) => `${rowScope}:${pane.listing?.path ?? ''}/${entry.name}`,
@@ -326,10 +433,10 @@ export function FileCopyPane({
   };
 
   const paneRef = usePaneActivation(onActivate);
+  useOpenFolderGestures({ paneRef, rows, rowKey, openEntry, locked: disabled });
   const idle = pane.status === 'idle';
   // Nothing may change while a copy runs, and an idle pane has no folder to move around in.
   const locked = disabled || idle;
-  const parent = pane.listing?.parent ?? null;
   const missingTool = pane.listing?.missingTool ?? null;
 
   return (
@@ -345,16 +452,6 @@ export function FileCopyPane({
         {headerControl}
       </div>
       <div className="file-copy-pathbar">
-        <button
-          type="button"
-          className="file-copy-icon-button"
-          aria-label="Parent folder"
-          title="Parent folder"
-          disabled={locked || parent === null}
-          onClick={() => parent !== null && navigate(parent)}
-        >
-          <ChevronUpIcon width={14} height={14} />
-        </button>
         <input
           className="modal-input file-copy-path-input"
           aria-label={pathLabel}
@@ -400,7 +497,7 @@ export function FileCopyPane({
           <GridTable<BrowserEntry>
             embedded
             className="file-copy-table"
-            data={sortedData}
+            data={rows}
             columns={columns}
             keyExtractor={rowKey}
             sortConfig={sortConfig}

@@ -126,15 +126,38 @@ Pod. It is a cluster-scoped runtime operation
   A pointer click selects a row; the name of a folder, or of a link to a
   folder, opens it; Enter opens a focused one and selects anything else
   ([gridtable-interaction.md](../frontend/gridtable-interaction.md)). A link
-  to a file is a file: it is selected and copied, not opened.
+  to a file is a file: it is selected and copied, not opened. While a copy
+  runs nothing opens: no name is a link and the keys below do nothing.
+- Below a root, the first row of a pane is the parent folder, `..`
+  (`PARENT_ENTRY` in `fileCopyModel.ts`). It is the pane's way up; the path
+  bar has no button for it. It is put ahead of the sorted entries, so no
+  sort moves it, and it opens like a folder (its name, Enter). It is not an
+  entry of the folder: a click on it changes no selection, and ranges,
+  select-all, the item count and every copy leave it out. An empty folder
+  below a root shows this row in place of the empty message.
+- The dialog has its own keys for the panes (`usePaneKeys`):
+  Command/Ctrl+A selects every row listed, Backspace or Command/Ctrl+Up opens
+  the parent folder, Command/Ctrl+R refreshes, and Command/Ctrl+Shift+period
+  turns Show hidden files on or off. The first three act on the pane last
+  pressed or focused; refresh takes both panes before either has been used.
+  The dialog handles them itself, wherever the keyboard is inside it, because
+  a press on a pane's empty space leaves focus on the dialog. A path field
+  keeps them. Anywhere else the dialog claims them and stops them there, so
+  the webview never selects or scrolls the dialog's text and the app-wide
+  shortcut on Command/Ctrl+R does not also refresh the view behind the
+  dialog.
+- A double-click on a folder's row opens it, and so does Command/Ctrl+Down
+  with the keyboard on it, as Enter does; neither does anything for a file
+  (the two clicks of a double-click still select it). A double-click with
+  Command/Ctrl, Shift or Alt held is two selection clicks and opens nothing.
+  The pane handles both (`useOpenFolderGestures`), since the shared table
+  offers neither: the table puts each row's key on the row (`data-row-key`)
+  and marks the one that has the keyboard (`data-row-focused`), and the pane
+  matches that key to its own rows.
 - Rows are selected on one side at a time, as in a file browser: a click
-  selects one row, Command/Ctrl+click adds or removes a row, Shift+click takes
-  the range from the last row clicked that way (with Command/Ctrl it adds the
-  range), and Command/Ctrl+A selects every row listed in the pane last
-  pressed or focused. The dialog handles that key itself, wherever the
-  keyboard is inside it, because a press on a pane's empty space leaves focus
-  on the dialog; outside a path field it is always claimed, so the webview
-  never selects the dialog's text. Selecting on
+  selects one row, Command/Ctrl+click adds or removes a row, and Shift+click
+  takes the range from the last row clicked that way (with Command/Ctrl it
+  adds the range). Selecting on
   one side clears the other. Keyboard row moves clear the selection, as in
   every table. The side the selection is on decides
   the direction: container rows download into the local folder shown,

@@ -32,6 +32,24 @@ export interface FileCopySelection {
   entries: readonly BrowserEntry[];
 }
 
+const PARENT_ENTRY_NAME = '..';
+
+/**
+ * The row a pane puts ahead of a folder's entries to go up one folder. It is
+ * not an entry of the folder: it is never selected, counted or copied. No
+ * listed entry can carry its name, since neither listing reports ".".
+ */
+export const PARENT_ENTRY: BrowserEntry = {
+  name: PARENT_ENTRY_NAME,
+  kind: filetransfer.EntryKind.KindDirectory,
+  size: 0,
+  modifiedUnix: 0,
+  hasDetails: false,
+  hidden: false,
+};
+
+export const isParentEntry = (entry: BrowserEntry): boolean => entry.name === PARENT_ENTRY_NAME;
+
 /** The entries a pane lists: all of them, or all but the hidden ones. */
 export const listedEntries = (entries: BrowserEntry[], showHidden: boolean): BrowserEntry[] =>
   showHidden ? entries : entries.filter((entry) => !entry.hidden);

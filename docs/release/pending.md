@@ -4,6 +4,8 @@
   - Open it from a Pod's Actions menu, or from the Shell tab while a shell is connected.
   - Two panes show a folder on your computer and a folder in the container. Select files or folders on either side and the button copies them to the folder shown on the other.
   - Select several at once as in a file browser: Cmd/Ctrl+click, Shift+click for a range, Cmd/Ctrl+A for everything listed.
+  - Double-click a folder to open it. Each pane lists the parent folder as `..` at the top, replacing the up button beside the path.
+  - Keys: Backspace or Cmd/Ctrl+Up for the parent folder, Cmd/Ctrl+Down to open the focused folder, Cmd/Ctrl+R to refresh, Cmd/Ctrl+Shift+. to show or hide hidden files.
   - A pod with more than one container asks which container to browse first.
   - The container side opens in the container's working directory.
   - The folder on your computer is remembered the next time you open it.
