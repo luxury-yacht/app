@@ -393,8 +393,7 @@ export function FileCopyPane({
         )}
         {pane.status !== 'error' && missingTool !== null && (
           <div className="file-copy-pane-message" role="status">
-            This container can’t be browsed: it has no <code>{missingTool}</code>. Choose another
-            container.
+            This container is missing a command required for browsing: {missingTool}
           </div>
         )}
         {pane.status !== 'error' && missingTool === null && pane.listing !== null && (
