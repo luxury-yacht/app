@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -374,7 +375,7 @@ func TestCommitMovesStagedEntriesIntoPlace(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(staging, "heap.hprof"), "new")
 
-	if err := Commit(staging, dest, []string{"heap.hprof"}, false); err != nil {
+	if err := Commit(staging, dest, []string{"heap.hprof"}, nil); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dest, "heap.hprof")); string(got) != "new" {
@@ -385,7 +386,7 @@ func TestCommitMovesStagedEntriesIntoPlace(t *testing.T) {
 	}
 }
 
-func TestCommitKeepsAnExistingFileUnlessOverwriteIsSet(t *testing.T) {
+func TestCommitKeepsAnExistingFileUnlessItsNameWasAgreed(t *testing.T) {
 	dest := t.TempDir()
 	writeFile(t, filepath.Join(dest, "heap.hprof"), "old")
 	staging, err := NewStaging(dest)
@@ -394,18 +395,18 @@ func TestCommitKeepsAnExistingFileUnlessOverwriteIsSet(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(staging, "heap.hprof"), "new")
 
-	if err := Commit(staging, dest, []string{"heap.hprof"}, false); !errors.Is(err, ErrDestinationExists) {
-		t.Fatalf("Commit without overwrite error = %v, want ErrDestinationExists", err)
+	if err := Commit(staging, dest, []string{"heap.hprof"}, nil); !errors.Is(err, ErrDestinationExists) {
+		t.Fatalf("Commit with nothing agreed: error = %v, want ErrDestinationExists", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dest, "heap.hprof")); string(got) != "old" {
 		t.Fatalf("existing file was changed to %q", got)
 	}
 
-	if err := Commit(staging, dest, []string{"heap.hprof"}, true); err != nil {
-		t.Fatalf("Commit with overwrite: %v", err)
+	if err := Commit(staging, dest, []string{"heap.hprof"}, []string{"heap.hprof"}); err != nil {
+		t.Fatalf("Commit with the name agreed: %v", err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dest, "heap.hprof")); string(got) != "new" {
-		t.Fatalf("heap.hprof = %q after overwrite, want new", got)
+		t.Fatalf("heap.hprof = %q after the agreed replace, want new", got)
 	}
 }
 
@@ -417,5 +418,490 @@ func TestDestinationExists(t *testing.T) {
 	}
 	if exists, err := DestinationExists(dest, "missing"); err != nil || exists {
 		t.Errorf("DestinationExists(missing) = %v, %v; want false", exists, err)
+	}
+}
+
+// ignoresCase reports whether dir is on a disk where names that differ only
+// by case are one entry, as macOS and Windows disks are by default.
+func ignoresCase(t *testing.T, dir string) bool {
+	t.Helper()
+	probe := filepath.Join(dir, "case-probe")
+	writeFile(t, probe, "")
+	defer os.Remove(probe)
+	_, err := os.Lstat(filepath.Join(dir, "CASE-PROBE"))
+	return err == nil
+}
+
+// stagedFor creates a staging folder in dest holding the given files.
+func stagedFor(t *testing.T, dest string, files map[string]string) string {
+	t.Helper()
+	staging, err := NewStaging(dest)
+	if err != nil {
+		t.Fatalf("NewStaging: %v", err)
+	}
+	for name, content := range files {
+		writeFile(t, filepath.Join(staging, name), content)
+	}
+	return staging
+}
+
+// filesIn reads every regular file directly in dir, by name.
+func filesIn(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[entry.Name()] = string(content)
+		}
+	}
+	return files
+}
+
+// A commit that cannot finish must leave the destination as it found it: an
+// entry it was about to replace is data the user still has.
+func TestCommitChangesNothingWhenAStagedEntryIsMissing(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	writeFile(t, filepath.Join(dest, "b.txt"), "old-b")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a"})
+
+	if err := Commit(staging, dest, []string{"a.txt", "b.txt"}, []string{"a.txt", "b.txt"}); err == nil {
+		t.Fatal("Commit succeeded with a staged entry missing")
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "old-a", "b.txt": "old-b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want it untouched: %q", got, want)
+	}
+}
+
+func TestCommitPutsBackWhatItReplacedWhenALaterEntryCannotBePlaced(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	writeFile(t, filepath.Join(dest, "b.txt"), "old-b")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b", "c.txt": "new-c"})
+	// The disk fails as the last staged entry is moved into place.
+	failure := errors.New("disk failed")
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		if from == filepath.Join(staging, "c.txt") {
+			return failure
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt", "b.txt", "c.txt"}, []string{"a.txt", "b.txt"})
+
+	if !errors.Is(err, failure) {
+		t.Fatalf("commit error = %v, want the disk failure", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "old-a", "b.txt": "old-b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want the originals back and nothing new: %q", got, want)
+	}
+	// Only the staging folder, which the caller removes, is left beside them.
+	if entries, _ := os.ReadDir(dest); len(entries) != 3 {
+		t.Fatalf("destination holds %d entries, want the two files and the staging folder", len(entries))
+	}
+}
+
+func TestCommitReplacesSeveralEntriesAndLeavesNothingElseBehind(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	writeFile(t, filepath.Join(dest, "logs", "old.log"), "old")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "logs/new.log": "new", "c.txt": "new-c"})
+
+	if err := Commit(staging, dest, []string{"a.txt", "logs", "c.txt"}, []string{"a.txt", "logs", "c.txt"}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "new-a", "c.txt": "new-c"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination files = %q, want %q", got, want)
+	}
+	// A replaced folder is replaced whole, and neither the staging folder nor
+	// what was set aside stays behind.
+	if got, want := filesIn(t, filepath.Join(dest, "logs")), map[string]string{"new.log": "new"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("logs = %q, want %q", got, want)
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 3 {
+		t.Fatalf("destination holds %d entries, want only the three copied", len(entries))
+	}
+}
+
+// Two names that are one entry cannot both land. Hard links stand in for a
+// disk that ignores case here, so the refusal is checked on every platform.
+func TestCommitRefusesTwoNamesThatAreOneEntry(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "report.txt"), "old")
+	staging := stagedFor(t, dest, map[string]string{"report.txt": "new"})
+	if err := os.Link(filepath.Join(staging, "report.txt"), filepath.Join(staging, "report-again.txt")); err != nil {
+		t.Skipf("hard links are not available here: %v", err)
+	}
+
+	err := Commit(staging, dest, []string{"report.txt", "report-again.txt"}, []string{"report.txt", "report-again.txt"})
+
+	if !errors.Is(err, ErrNameClash) {
+		t.Fatalf("Commit error = %v, want ErrNameClash", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"report.txt": "old"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want it untouched: %q", got, want)
+	}
+}
+
+// The reviewer's case: on a disk that ignores case, folders named Logs and
+// logs are staged as one folder. Replacing an existing one must not lose it.
+func TestCommitRefusesNamesThatDifferOnlyByCaseOnADiskThatIgnoresCase(t *testing.T) {
+	dest := t.TempDir()
+	if !ignoresCase(t, dest) {
+		t.Skip("this disk tells names apart by case")
+	}
+	writeFile(t, filepath.Join(dest, "logs", "kept.log"), "old")
+	staging := stagedFor(t, dest, map[string]string{"Logs/a.log": "new", "logs/b.log": "new"})
+
+	err := Commit(staging, dest, []string{"Logs", "logs"}, []string{"Logs", "logs"})
+
+	if !errors.Is(err, ErrNameClash) {
+		t.Fatalf("Commit error = %v, want ErrNameClash", err)
+	}
+	if got, want := filesIn(t, filepath.Join(dest, "logs")), map[string]string{"kept.log": "old"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("existing folder = %q, want it untouched: %q", got, want)
+	}
+}
+
+// Staging starts empty, so a file that is already there when its entry
+// arrives means two entries are one name on this disk. Writing the second
+// would silently drop the first.
+func TestExtractRefusesASecondEntryUnderANameAlreadyWritten(t *testing.T) {
+	archive := buildTar(t, []tar.Header{
+		{Name: "./d/report.txt", Typeflag: tar.TypeReg},
+		{Name: "./d/./report.txt", Typeflag: tar.TypeReg},
+	}, map[string]string{"./d/report.txt": "first", "./d/./report.txt": "second"})
+	dest := t.TempDir()
+
+	_, err := Extract(archive, dest, nil)
+
+	if !errors.Is(err, ErrNameClash) {
+		t.Fatalf("Extract error = %v, want ErrNameClash", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dest, "d", "report.txt")); string(got) != "first" {
+		t.Fatalf("report.txt = %q, want the first entry kept", got)
+	}
+}
+
+func TestExtractRefusesFilesThatDifferOnlyByCaseOnADiskThatIgnoresCase(t *testing.T) {
+	dest := t.TempDir()
+	if !ignoresCase(t, dest) {
+		t.Skip("this disk tells names apart by case")
+	}
+	archive := buildTar(t, []tar.Header{
+		{Name: "./report.txt", Typeflag: tar.TypeReg},
+		{Name: "./REPORT.txt", Typeflag: tar.TypeReg},
+	}, map[string]string{"./report.txt": "lower", "./REPORT.txt": "upper"})
+
+	if _, err := Extract(archive, dest, nil); !errors.Is(err, ErrNameClash) {
+		t.Fatalf("Extract error = %v, want ErrNameClash", err)
+	}
+}
+
+// When the destination cannot be put back either, what was being replaced
+// must still exist somewhere the user can find it: it stays in the set-aside
+// folder, and the error says where.
+func TestCommitKeepsWhatItReplacedWhenItCannotBePutBack(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b"})
+	failure := errors.New("disk failed")
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		placingLast := from == filepath.Join(staging, "b.txt")
+		returningOriginal := to == filepath.Join(dest, "a.txt") && from != filepath.Join(staging, "a.txt")
+		if placingLast || returningOriginal {
+			return failure
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt", "b.txt"}, []string{"a.txt"})
+
+	if !errors.Is(err, failure) {
+		t.Fatalf("commit error = %v, want the disk failure", err)
+	}
+	var kept []string
+	walkErr := filepath.WalkDir(dest, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if content, _ := os.ReadFile(path); string(content) == "old-a" {
+			kept = append(kept, path)
+		}
+		return nil
+	})
+	if walkErr != nil || len(kept) != 1 {
+		t.Fatalf("the replaced file is kept at %v (%v), want exactly one copy", kept, walkErr)
+	}
+	// The error names the folder that holds it, and the folder is not the
+	// staging folder, which the caller removes.
+	holder := filepath.Dir(filepath.Dir(kept[0]))
+	if !strings.Contains(err.Error(), holder) || strings.HasPrefix(kept[0], staging) {
+		t.Fatalf("error %q does not name %s, or the file is in the staging folder", err, holder)
+	}
+}
+
+// A name that was not agreed and turns up at the destination after the check
+// that the names were free is still not replaced, and nothing else lands.
+func TestCommitLeavesAnUnagreedEntryThatAppearsWhileItRuns(t *testing.T) {
+	dest := t.TempDir()
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b"})
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		if from == filepath.Join(staging, "a.txt") {
+			writeFile(t, filepath.Join(dest, "b.txt"), "theirs")
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt", "b.txt"}, nil)
+
+	if !errors.Is(err, ErrDestinationExists) {
+		t.Fatalf("commit error = %v, want ErrDestinationExists", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"b.txt": "theirs"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want only the entry that appeared: %q", got, want)
+	}
+}
+
+// Agreeing to replace one name is not agreeing to replace another: a name that
+// was not agreed refuses the whole commit.
+func TestCommitReplacesOnlyTheNamesItWasToldTo(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	writeFile(t, filepath.Join(dest, "b.txt"), "old-b")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b"})
+
+	err := Commit(staging, dest, []string{"a.txt", "b.txt"}, []string{"a.txt"})
+
+	if !errors.Is(err, ErrDestinationExists) || !strings.Contains(err.Error(), "b.txt") {
+		t.Fatalf("Commit error = %v, want ErrDestinationExists naming b.txt", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "old-a", "b.txt": "old-b"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want it untouched: %q", got, want)
+	}
+}
+
+// A name that was not agreed and turns up while the commit runs is kept, and
+// the agreed replacement made before it is undone.
+func TestCommitKeepsAnUnagreedEntryThatAppearsAfterAnAgreedOneWasReplaced(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b"})
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		if from == filepath.Join(staging, "a.txt") {
+			writeFile(t, filepath.Join(dest, "b.txt"), "theirs")
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt", "b.txt"}, []string{"a.txt"})
+
+	if !errors.Is(err, ErrDestinationExists) {
+		t.Fatalf("commit error = %v, want ErrDestinationExists", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "old-a", "b.txt": "theirs"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want the original and the entry that appeared: %q", got, want)
+	}
+}
+
+// A replaced folder can hold a folder that cannot be written to, which stops a
+// plain delete. The copy landed, so that must not turn it into a failure or
+// leave the old folder behind.
+func TestCommitThatLandedClearsAwayAReplacedFolderThatIsReadOnlyInside(t *testing.T) {
+	dest := t.TempDir()
+	locked := filepath.Join(dest, "logs", "2024")
+	writeFile(t, filepath.Join(locked, "old.log"), "old")
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	// Let the temporary folder be removed if the commit leaves the folder locked.
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(dest, func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() {
+				_ = os.Chmod(path, 0o755)
+			}
+			return nil
+		})
+	})
+	staging := stagedFor(t, dest, map[string]string{"logs/new.log": "new"})
+
+	if err := Commit(staging, dest, []string{"logs"}, []string{"logs"}); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+
+	if got, want := filesIn(t, filepath.Join(dest, "logs")), map[string]string{"new.log": "new"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("logs = %q, want only the new folder's file: %q", got, want)
+	}
+	if entries, _ := os.ReadDir(dest); len(entries) != 1 {
+		t.Fatalf("destination holds %d entries, want only logs", len(entries))
+	}
+}
+
+// When what was replaced cannot be removed at all, the new entries stay where
+// they landed and the error says where the old ones are kept.
+func TestCommitThatLandedNamesTheFolderItCouldNotClearAway(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "old-a")
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a"})
+	denied := errors.New("operation not permitted")
+	moves := committer{rename: os.Rename, removeAll: func(path string) error {
+		if path == staging {
+			return os.RemoveAll(path)
+		}
+		return denied
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt"}, []string{"a.txt"})
+
+	if !errors.Is(err, ErrReplacedKept) || !errors.Is(err, denied) {
+		t.Fatalf("commit error = %v, want ErrReplacedKept wrapping the cause", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"a.txt": "new-a"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want the new file to stay: %q", got, want)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dest, ".luxury-yacht-replaced-*"))
+	if len(kept) != 1 || !strings.Contains(err.Error(), kept[0]) {
+		t.Fatalf("error %q does not name the kept folder %v", err, kept)
+	}
+}
+
+// Nothing was replaced, so there is no set-aside folder; an entry that cannot
+// be taken back out of the destination is still reported.
+func TestCommitReportsAnEntryItCouldNotTakeBackOut(t *testing.T) {
+	dest := t.TempDir()
+	staging := stagedFor(t, dest, map[string]string{"a.txt": "new-a", "b.txt": "new-b"})
+	placeFailure := errors.New("disk failed")
+	undoFailure := errors.New("cannot move back")
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		switch {
+		case from == filepath.Join(staging, "b.txt"):
+			return placeFailure
+		case from == filepath.Join(dest, "a.txt"):
+			return undoFailure
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"a.txt", "b.txt"}, nil)
+
+	if !errors.Is(err, placeFailure) || !errors.Is(err, undoFailure) {
+		t.Fatalf("commit error = %v, want both the failure and the entry left behind", err)
+	}
+}
+
+func TestExistingDestinationsNamesEveryEntryThatIsTaken(t *testing.T) {
+	dest := t.TempDir()
+	writeFile(t, filepath.Join(dest, "a.txt"), "x")
+	writeFile(t, filepath.Join(dest, "logs", "app.log"), "x")
+	if err := os.Symlink("nowhere", filepath.Join(dest, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ExistingDestinations(dest, []string{"a.txt", "new.txt", "logs", "dangling"})
+
+	if want := []string{"a.txt", "logs", "dangling"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExistingDestinations = %q, %v; want %q", got, err, want)
+	}
+}
+
+// On a disk that ignores case a name is taken by an entry spelled differently.
+func TestExistingDestinationsSeesANameTakenInAnotherCase(t *testing.T) {
+	dest := t.TempDir()
+	if !ignoresCase(t, dest) {
+		t.Skip("this disk tells names apart by case")
+	}
+	writeFile(t, filepath.Join(dest, "report.txt"), "x")
+
+	got, err := ExistingDestinations(dest, []string{"REPORT.txt"})
+
+	if want := []string{"REPORT.txt"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExistingDestinations = %q, %v; want %q", got, err, want)
+	}
+}
+
+// On a disk that ignores case an agreed name can replace an entry spelled
+// another way. A commit that then cannot finish puts that entry back under
+// the spelling it had.
+func TestCommitPutsBackAnEntryUnderTheSpellingItHad(t *testing.T) {
+	dest := t.TempDir()
+	if !ignoresCase(t, dest) {
+		t.Skip("this disk tells names apart by case")
+	}
+	writeFile(t, filepath.Join(dest, "report.txt"), "old")
+	staging := stagedFor(t, dest, map[string]string{"REPORT.txt": "new", "b.txt": "new-b"})
+	failure := errors.New("disk failed")
+	moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+		if from == filepath.Join(staging, "b.txt") {
+			return failure
+		}
+		return os.Rename(from, to)
+	}}
+
+	err := moves.commit(staging, dest, []string{"REPORT.txt", "b.txt"}, []string{"REPORT.txt"})
+
+	if !errors.Is(err, failure) {
+		t.Fatalf("commit error = %v, want the disk failure", err)
+	}
+	if got, want := filesIn(t, dest), map[string]string{"report.txt": "old"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("destination = %q, want the original under its own spelling: %q", got, want)
+	}
+}
+
+// An entry can have several names for one file (hard links). Only a spelling
+// that differs by case is the entry a name reaches on a disk that ignores it.
+func TestOwnSpellingPrefersTheNameThatDiffersOnlyByCase(t *testing.T) {
+	cases := map[string]struct {
+		sameFile []string
+		want     string
+	}{
+		"no other spelling":           {want: "report.txt"},
+		"spelled in another case":     {sameFile: []string{"Report.txt"}, want: "Report.txt"},
+		"a hard link beside it":       {sameFile: []string{"backup.txt", "Report.txt"}, want: "Report.txt"},
+		"only one other name":         {sameFile: []string{"re\u0301port.txt"}, want: "re\u0301port.txt"},
+		"several names, none by case": {sameFile: []string{"backup.txt", "copy.txt"}, want: "report.txt"},
+	}
+	for name, tc := range cases {
+		if got := ownSpelling("report.txt", tc.sameFile); got != tc.want {
+			t.Errorf("%s: ownSpelling = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestCommitPutsBackAnEntryThatHasAHardLinkBesideIt(t *testing.T) {
+	dest := t.TempDir()
+	if !ignoresCase(t, dest) {
+		t.Skip("this disk tells names apart by case")
+	}
+	writeFile(t, filepath.Join(dest, "Report.txt"), "old")
+	if err := os.Link(filepath.Join(dest, "Report.txt"), filepath.Join(dest, "backup.txt")); err != nil {
+		t.Skipf("hard links are not available here: %v", err)
+	}
+	failure := errors.New("disk failed")
+	// Which of the two names is met first is not fixed, so try it many times.
+	for range 30 {
+		staging := stagedFor(t, dest, map[string]string{"report.txt": "new", "b.txt": "new-b"})
+		moves := committer{removeAll: os.RemoveAll, rename: func(from, to string) error {
+			if from == filepath.Join(staging, "b.txt") {
+				return failure
+			}
+			return os.Rename(from, to)
+		}}
+		if err := moves.commit(staging, dest, []string{"report.txt", "b.txt"}, []string{"report.txt"}); !errors.Is(err, failure) {
+			t.Fatalf("commit error = %v, want the disk failure", err)
+		}
+		if err := os.RemoveAll(staging); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := filesIn(t, dest), map[string]string{"Report.txt": "old", "backup.txt": "old"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("destination = %q, want both names back: %q", got, want)
+		}
 	}
 }

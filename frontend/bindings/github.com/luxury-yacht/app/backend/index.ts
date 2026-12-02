@@ -50,6 +50,7 @@ export type {
     FileTransfer,
     FileTransferProgressEvent,
     FileTransferRequest,
+    FileTransferStart,
     HelmReleaseDetails,
     KubeconfigDiscoveryResult,
     KubeconfigInfo,

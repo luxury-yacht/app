@@ -172,7 +172,9 @@ func (o *OperationsCoordinator) ListContainerDirectory(req ContainerDirectoryReq
 }
 
 func (o *OperationsCoordinator) listContainerDirectory(req ContainerDirectoryRequest) (*ContainerDirectoryListing, error) {
-	requested := strings.TrimSpace(req.Path)
+	// No path asks for the working directory. Any other is taken as it is: a
+	// space is part of a name.
+	requested := req.Path
 	if requested != "" {
 		if _, err := filetransfer.CleanRemotePath(requested); err != nil {
 			return nil, errorstatus.BadRequest(err)
@@ -332,16 +334,21 @@ type fileTransferPaths struct {
 	remote string
 	local  string
 	names  []string
-	// commands holds one tar command for an upload, and one per batch of names
-	// for a download.
+	// commands are the tar commands the container runs, in order: one per
+	// batch of names for a download, one per step for an upload.
 	commands [][]string
-	total    int64
+	// uploads are the entries each of an upload's commands receives.
+	uploads []filetransfer.UploadStep
+	total   int64
 }
 
 type fileTransferPlan struct {
 	request FileTransferRequest
 	paths   fileTransferPaths
 	deps    common.Dependencies
+	// existing are the requested names the destination already has and the
+	// user did not agree to replace. A plan that has any must not run.
+	existing []string
 	// executors run paths.commands, in order.
 	executors []remotecommand.Executor
 	// newExecutor prepares a command a download only learns it needs while it
@@ -349,12 +356,13 @@ type fileTransferPlan struct {
 	newExecutor func(command []string) (remotecommand.Executor, error)
 }
 
+// absoluteLocalPath takes a request's folder on this computer as it is: a
+// space is part of a name.
 func absoluteLocalPath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if !filepath.IsAbs(trimmed) {
+	if !filepath.IsAbs(raw) {
 		return "", errorstatus.BadRequest(fmt.Errorf("local path %q is not absolute", raw))
 	}
-	return filepath.Clean(trimmed), nil
+	return filepath.Clean(raw), nil
 }
 
 // localFolder is a request's folder on this computer, which must exist.
@@ -383,12 +391,6 @@ func planDownloadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	if !req.Overwrite {
-		// One name already taken refuses the whole copy before anything runs.
-		if err := filetransfer.RequireFreeDestinations(local, req.Names); err != nil {
-			return fileTransferPaths{}, localFileError(err)
-		}
-	}
 	return fileTransferPaths{remote: remote, local: local, names: req.Names, commands: commands}, nil
 }
 
@@ -416,7 +418,7 @@ func uploadSize(local string, names []string) (int64, error) {
 }
 
 func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
-	command, err := filetransfer.UploadCommand(req.RemotePath)
+	remote, err := filetransfer.CleanRemotePath(req.RemotePath)
 	if err != nil {
 		return fileTransferPaths{}, errorstatus.BadRequest(err)
 	}
@@ -432,10 +434,15 @@ func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	return fileTransferPaths{
-		remote: command[len(command)-1], local: local, names: names,
-		commands: [][]string{command}, total: total,
-	}, nil
+	steps, err := filetransfer.UploadSteps(remote, names, req.Replace)
+	if err != nil {
+		return fileTransferPaths{}, errorstatus.BadRequest(err)
+	}
+	paths := fileTransferPaths{remote: remote, local: local, names: names, uploads: steps, total: total}
+	for _, step := range steps {
+		paths.commands = append(paths.commands, step.Command)
+	}
+	return paths, nil
 }
 
 func planFileTransferPaths(req FileTransferRequest) (fileTransferPaths, error) {
@@ -466,6 +473,13 @@ func (o *OperationsCoordinator) prepareFileTransfer(req FileTransferRequest) (fi
 	if err := o.requireShellExecPermission(ctx, deps, ShellSessionRequest{Target: req.Target}); err != nil {
 		return fileTransferPlan{}, err
 	}
+	existing, err := o.existingDestinations(ctx, deps, req, paths)
+	if err != nil {
+		return fileTransferPlan{}, err
+	}
+	if len(existing) > 0 {
+		return fileTransferPlan{request: req, paths: paths, deps: deps, existing: existing}, nil
+	}
 	newExecutor := func(command []string) (remotecommand.Executor, error) {
 		return o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
 			Container: req.Container,
@@ -480,6 +494,108 @@ func (o *OperationsCoordinator) prepareFileTransfer(req FileTransferRequest) (fi
 		return fileTransferPlan{}, err
 	}
 	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors, newExecutor: newExecutor}, nil
+}
+
+// existingDestinations asks the destination itself which of the request's
+// names it already has, leaving out the names the user agreed to replace. The
+// listing the user looked at cannot answer this: it may be out of date or cut
+// short, and a disk that ignores case takes a name spelled another way.
+func (o *OperationsCoordinator) existingDestinations(
+	ctx context.Context,
+	deps common.Dependencies,
+	req FileTransferRequest,
+	paths fileTransferPaths,
+) ([]string, error) {
+	unagreed := filetransfer.Unagreed(paths.names, req.Replace)
+	if len(unagreed) == 0 {
+		return nil, nil
+	}
+	if req.Direction == FileTransferUpload {
+		return o.existingContainerEntries(ctx, deps, req, paths.remote, unagreed)
+	}
+	existing, err := filetransfer.ExistingDestinations(paths.local, unagreed)
+	if err != nil {
+		return nil, localFileError(err)
+	}
+	return existing, nil
+}
+
+// existingContainerEntries asks the container which of names its folder has
+// (`ls -d`), before an upload writes anything. A container without `ls` cannot
+// answer; the upload's tar still keeps what is there (-k). A check that was
+// cut off says nothing about the folder and fails the upload.
+func (o *OperationsCoordinator) existingContainerEntries(
+	ctx context.Context,
+	deps common.Dependencies,
+	req FileTransferRequest,
+	remote string,
+	names []string,
+) ([]string, error) {
+	checks, err := filetransfer.ExistingChecks(remote, names, config.ContainerDirectoryStatBatch)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	ask := func(command []string) (existingAnswer, error) {
+		result, err := o.runContainerCommand(ctx, deps, req.Target, req.Container, command)
+		if err != nil && !filetransfer.IsCommandExit(err, result.stderr) {
+			return existingAnswer{}, containerCommandError(err, result.stderr)
+		}
+		return existingAnswer{printed: result.stdout, succeeded: err == nil}, nil
+	}
+	var existing []string
+	for _, check := range checks {
+		found, err := existingAmong(remote, check, ask)
+		if err != nil {
+			return nil, err
+		}
+		existing = append(existing, found...)
+	}
+	return existing, nil
+}
+
+// existingAnswer is what one `ls -d` said: the paths it printed, and whether
+// it exited with success, which it does only when every path exists.
+type existingAnswer struct {
+	printed   string
+	succeeded bool
+}
+
+// existingAmong runs one check and returns the names it found. When `ls`
+// printed something that is not one of the names, a name was printed in a form
+// that cannot be read back (see filetransfer.ReadExisting), so each name not
+// found is asked about alone: `ls -d` of one path succeeds only if it exists.
+func existingAmong(
+	remote string,
+	check filetransfer.ExistingCheck,
+	ask func(command []string) (existingAnswer, error),
+) ([]string, error) {
+	answer, err := ask(check.Command)
+	if err != nil {
+		return nil, err
+	}
+	found, unread := filetransfer.ReadExisting(remote, check.Names, answer.printed)
+	if !unread {
+		return found, nil
+	}
+	alone, err := filetransfer.ExistingChecks(remote, check.Names, 1)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	var existing []string
+	for _, one := range alone {
+		if slices.Contains(found, one.Names[0]) {
+			existing = append(existing, one.Names[0])
+			continue
+		}
+		answer, err := ask(one.Command)
+		if err != nil {
+			return nil, err
+		}
+		if answer.succeeded {
+			existing = append(existing, one.Names[0])
+		}
+	}
+	return existing, nil
 }
 
 // buildFileTransferExecutors prepares one exec per command. Nothing runs in
@@ -503,13 +619,18 @@ var errFileTransferClusterDisconnected = errors.New("cluster disconnected before
 
 // StartFileTransfer starts a copy between this computer and a container and
 // returns once it is running. Progress and the outcome arrive as
-// file-transfer:progress events carrying the returned ID.
-func (o *OperationsCoordinator) StartFileTransfer(req FileTransferRequest) (*FileTransfer, error) {
+// file-transfer:progress events carrying the returned ID. When the destination
+// already has names the request did not agree to replace, nothing is copied
+// and the answer lists them instead.
+func (o *OperationsCoordinator) StartFileTransfer(req FileTransferRequest) (*FileTransferStart, error) {
 	clusterID := req.Target.ClusterID
 	epoch := o.clusterOperationEpoch(clusterID)
 	plan, err := o.prepareFileTransfer(req)
 	if err != nil {
 		return nil, userActionError(req.Target, err)
+	}
+	if len(plan.existing) > 0 {
+		return &FileTransferStart{Existing: plan.existing}, nil
 	}
 	ctx, cancel := context.WithCancel(o.operationContext())
 	transfer := &fileTransfer{
@@ -532,7 +653,7 @@ func (o *OperationsCoordinator) StartFileTransfer(req FileTransferRequest) (*Fil
 		return nil, userActionError(req.Target, errFileTransferClusterDisconnected)
 	}
 	go o.runFileTransfer(ctx, transfer, plan)
-	return &FileTransfer{ID: transfer.id, ClusterID: clusterID, Direction: req.Direction, TotalBytes: transfer.total}, nil
+	return &FileTransferStart{Transfer: &FileTransfer{ID: transfer.id, ClusterID: clusterID, Direction: req.Direction, TotalBytes: transfer.total}}, nil
 }
 
 // CancelFileTransfer stops a running copy. A copy that already ended is not an error.
@@ -620,6 +741,9 @@ type fileCopyResult struct {
 
 func (o *OperationsCoordinator) runFileTransfer(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) {
 	defer close(transfer.done)
+	// However the copy ends, its context is released. This runs after the final
+	// event, which reads the context to tell a cancelled copy from a failed one.
+	defer transfer.cancel()
 	stopProgress := o.reportFileTransferProgress(transfer)
 	var result fileCopyResult
 	if plan.request.Direction == FileTransferUpload {
@@ -694,16 +818,34 @@ func streamFailure(streamErr error, stderr string) fileCopyResult {
 type downloadExtraction struct {
 	result filetransfer.ExtractResult
 	err    error
+	// own is set when the extraction failed by itself, not because the
+	// command's stream did.
+	own bool
+}
+
+// streamReader remembers whether the stream it reads from failed.
+type streamReader struct {
+	reader io.Reader
+	failed bool
+}
+
+func (r *streamReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.failed = true
+	}
+	return n, err
 }
 
 // extractDownload unpacks the command's archive into the staging directory.
 func extractDownload(reader *io.PipeReader, staging string, transfer *fileTransfer, stopStream func()) downloadExtraction {
-	result, err := filetransfer.Extract(reader, staging, transfer.addBytes)
+	stream := &streamReader{reader: reader}
+	result, err := filetransfer.Extract(stream, staging, transfer.addBytes)
 	if err != nil {
 		// Nothing more will be read: stop the command and unblock its writer.
 		stopStream()
 		_ = reader.CloseWithError(err)
-		return downloadExtraction{result: result, err: err}
+		return downloadExtraction{result: result, err: err, own: !stream.failed}
 	}
 	// tar pads its output past the end-of-archive marker; read that through so
 	// the command can finish writing and exit.
@@ -711,11 +853,12 @@ func extractDownload(reader *io.PipeReader, staging string, transfer *fileTransf
 	return downloadExtraction{result: result}
 }
 
-// extractionError classifies a failed extraction: this computer's filesystem,
-// or an archive the container sent that cannot be used.
+// extractionError classifies a failed extraction: this computer's filesystem
+// (including two entries its disk gives one name), or an archive the container
+// sent that cannot be used.
 func extractionError(err error) error {
 	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
+	if errors.As(err, &pathErr) || errors.Is(err, filetransfer.ErrNameClash) {
 		return localFileError(err)
 	}
 	return errorstatus.ClusterOutcome(err)
@@ -869,9 +1012,8 @@ func downloadArchive(
 
 	// An extraction that failed by itself stopped the stream, so its error is
 	// the cause; otherwise a stream error is.
-	ownFailure := extraction.err != nil && (streamErr == nil || !errors.Is(extraction.err, streamErr))
 	switch {
-	case ownFailure:
+	case extraction.own:
 		return extraction.result, &fileCopyResult{err: extractionError(extraction.err)}
 	case streamErr != nil:
 		failure := streamFailure(streamErr, stderr.String())
@@ -910,7 +1052,7 @@ func commitDownload(staging string, plan fileTransferPlan, extracted filetransfe
 		return fileCopyResult{err: errorstatus.ClusterOutcome(
 			fmt.Errorf("%w: the archive holds %s, which was not asked for", filetransfer.ErrUnsafeArchive, name))}
 	}
-	if err := filetransfer.Commit(staging, plan.paths.local, extracted.TopLevel, plan.request.Overwrite); err != nil {
+	if err := filetransfer.Commit(staging, plan.paths.local, extracted.TopLevel, plan.request.Replace); err != nil {
 		return fileCopyResult{err: localFileError(err)}
 	}
 	return fileCopyResult{skipped: extracted.Skipped}
@@ -919,20 +1061,41 @@ func commitDownload(staging string, plan fileTransferPlan, extracted filetransfe
 // errUploadStreamEnded tells the archive writer the command stopped reading.
 var errUploadStreamEnded = errors.New("upload stream ended")
 
-// uploadFiles streams one tar of the selected local entries into the
-// container's tar. A cancelled or failed upload may leave partial files in
-// the container; nothing there can roll them back.
+// uploadFiles streams the selected local entries into the container, one tar
+// per step. A step that fails ends the copy, so nothing agreed is replaced
+// after a name that was not agreed turned out to be there. A cancelled or
+// failed upload may leave partial files in the container; nothing there can
+// roll them back.
 func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
+	for index, step := range plan.paths.uploads {
+		if err := ctx.Err(); err != nil {
+			return fileCopyResult{err: err}
+		}
+		if result := uploadArchive(ctx, transfer, plan.paths.local, step.Names, plan.executors[index]); result.err != nil {
+			return result
+		}
+	}
+	return fileCopyResult{}
+}
+
+// uploadArchive streams one tar of the named local entries into a tar command.
+func uploadArchive(
+	ctx context.Context,
+	transfer *fileTransfer,
+	local string,
+	names []string,
+	executor remotecommand.Executor,
+) fileCopyResult {
 	reader, writer := io.Pipe()
 	packed := make(chan error, 1)
 	go func() {
-		err := filetransfer.WriteTar(writer, plan.paths.local, plan.paths.names, transfer.addBytes)
+		err := filetransfer.WriteTar(writer, local, names, transfer.addBytes)
 		_ = writer.CloseWithError(err)
 		packed <- err
 	}()
 
 	stderr := &cappedBuffer{limit: containerCommandErrorLimit}
-	streamErr := plan.executors[0].StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: reader, Stdout: io.Discard, Stderr: stderr})
+	streamErr := executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: reader, Stdout: io.Discard, Stderr: stderr})
 	// Unblock the archive writer if the command stopped reading early.
 	_ = reader.CloseWithError(errUploadStreamEnded)
 	packErr := <-packed

@@ -214,6 +214,28 @@ describe('FileCopyModal', () => {
       )
     );
   };
+  // The backend's answer for a copy that started.
+  const started = (request: backend.FileTransferRequest): backend.FileTransferStart => ({
+    transfer: {
+      id: 'transfer-1',
+      clusterId: request.target.clusterId,
+      direction: request.direction,
+      totalBytes: 0,
+    },
+    existing: [],
+  });
+  // The destination holds names the listing does not show. The backend's first
+  // answer says so and copies nothing; after that it starts the copy.
+  const answerExistingOnce = (...existing: string[]) => {
+    let answered = false;
+    app.backend.answer('StartFileTransfer', (request) => {
+      if (answered) {
+        return started(request);
+      }
+      answered = true;
+      return { transfer: null, existing };
+    });
+  };
   const open = async (overrides: Partial<FileCopyTarget> = {}) => {
     await view.show(<FileCopyModal target={{ ...target, ...overrides }} onClose={onClose} />);
     await app.settle();
@@ -235,12 +257,7 @@ describe('FileCopyModal', () => {
     answerContainers('main');
     app.backend.answer('ListLocalDirectory', localListing);
     app.backend.answer('ListContainerDirectory', (request) => remoteListing(request.path));
-    app.backend.answer('StartFileTransfer', (request) => ({
-      id: 'transfer-1',
-      clusterId: request.target.clusterId,
-      direction: request.direction,
-      totalBytes: 0,
-    }));
+    app.backend.answer('StartFileTransfer', started);
     app.backend.answer('CancelFileTransfer', () => undefined);
     view = await app.render(null);
   });
@@ -311,7 +328,7 @@ describe('FileCopyModal', () => {
           remotePath: '/',
           localPath: '/Users/me/Downloads',
           names: ['heap.hprof'],
-          overwrite: false,
+          replace: [],
         },
       ],
     ]);
@@ -362,7 +379,7 @@ describe('FileCopyModal', () => {
     await click(requireValue(button('Replace'), 'Replace button'));
 
     expect(app.backend.calls('StartFileTransfer')).toEqual([
-      [expect.objectContaining({ direction: 'download', overwrite: true })],
+      [expect.objectContaining({ direction: 'download', replace: ['heap.hprof'] })],
     ]);
   });
 
@@ -381,7 +398,7 @@ describe('FileCopyModal', () => {
           remotePath: '/',
           localPath: '/Users/me/Downloads',
           names: ['var', 'heap.hprof'],
-          overwrite: false,
+          replace: [],
         }),
       ],
     ]);
@@ -812,8 +829,167 @@ describe('FileCopyModal', () => {
     await click(requireValue(button('Replace'), 'Replace button'));
 
     expect(app.backend.calls('StartFileTransfer')).toEqual([
-      [expect.objectContaining({ names: ['var', 'heap.hprof'], overwrite: true })],
+      // Agreeing to replace one entry is not agreeing to replace the other.
+      [expect.objectContaining({ names: ['var', 'heap.hprof'], replace: ['heap.hprof'] })],
     ]);
+  });
+
+  // The backend asks the destination itself, so it can know of a name the
+  // listing does not show: one that appeared since, one past the end of a long
+  // listing, or one this computer's disk treats as the same name. Without the
+  // question that name could never be copied over.
+  it('asks before replacing a name that only the backend knows is there', async () => {
+    answerExistingOnce('heap.hprof');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ names: ['heap.hprof'], replace: [] })],
+    ]);
+    // Nothing is running, and nothing failed: the dialog is asking.
+    expect(button('Cancel Copy')).toBeUndefined();
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
+    await click(requireValue(button('Replace'), 'Replace button'));
+
+    expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
+      names: ['heap.hprof'],
+      replace: ['heap.hprof'],
+    });
+    expect(button('Cancel Copy')).toBeDefined();
+  });
+
+  it('asks again about a name the backend adds to those already agreed', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [entry('heap.hprof', 'file', 1)],
+    }));
+    answerExistingOnce('var');
+    await open();
+    await select('Container', 'var');
+    await select('Container', 'heap.hprof', { metaKey: true });
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Replace'), 'Replace button'));
+
+    // The first agreement covered only the name the listing showed.
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ replace: ['heap.hprof'] })],
+    ]);
+    await click(requireValue(button('Replace'), 'Replace button'));
+
+    expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
+      names: ['var', 'heap.hprof'],
+      replace: ['var', 'heap.hprof'],
+    });
+  });
+
+  it('copies nothing when the existing entry is kept, and asks again without another check', async () => {
+    answerExistingOnce('heap.hprof');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Keep Existing'), 'Keep Existing button'));
+
+    expect(button('Replace')).toBeUndefined();
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(button('Replace')).toBeDefined();
+    expect(app.backend.calls('StartFileTransfer')).toHaveLength(1);
+  });
+
+  it('does not carry what one destination folder holds over to another', async () => {
+    answerExistingOnce('heap.hprof');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Keep Existing'), 'Keep Existing button'));
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(button('Replace')).toBeUndefined();
+    expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
+      localPath: '/Users/me/Downloads/incident',
+      replace: [],
+    });
+  });
+
+  it('does not carry what one container holds over to another', async () => {
+    answerContainers('main', 'sidecar');
+    answerExistingOnce('notes.md');
+    await open({ container: 'main' });
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    await click(requireValue(button('Keep Existing'), 'Keep Existing button'));
+    await chooseContainer('sidecar');
+
+    await click(requireValue(button('Upload'), 'Upload button'));
+
+    // The other container was never asked, so nothing is taken as agreed.
+    expect(button('Replace')).toBeUndefined();
+    expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
+      container: 'sidecar',
+      replace: [],
+    });
+  });
+
+  // The question is about one copy. Once the selection or either folder is
+  // another, answering it would agree to something that was never asked.
+  it('withdraws the question when the copy it asked about changes', async () => {
+    app.backend.answer('ListLocalDirectory', (path) =>
+      path === '' || path === LOCAL_DOWNLOADS.path
+        ? {
+            ...LOCAL_DOWNLOADS,
+            entries: [...LOCAL_DOWNLOADS.entries, entry('heap.hprof', 'file', 1)],
+          }
+        : localListing(path)
+    );
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(button('Replace')).toBeDefined();
+
+    // The destination becomes a folder that has no such file.
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+
+    expect(button('Replace')).toBeUndefined();
+    expect(button('Keep Existing')).toBeUndefined();
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ localPath: '/Users/me/Downloads/incident', replace: [] })],
+    ]);
+  });
+
+  it('withdraws the question when the folder it copies from is left', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [entry('heap.hprof', 'file', 1)],
+    }));
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+
+    expect(button('Replace')).toBeUndefined();
+    expect(button('Keep Existing')).toBeUndefined();
+  });
+
+  it('asks nothing when the copy was cancelled before the backend answered', async () => {
+    answerExistingOnce('heap.hprof');
+    const release = app.backend.hold('StartFileTransfer');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+
+    expect(button('Replace')).toBeUndefined();
+    expect(button('Download')?.disabled).toBe(false);
   });
 
   // A mounted ConfigMap or Secret is a folder of links to its files.
@@ -952,6 +1128,67 @@ describe('FileCopyModal', () => {
     expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('tar');
     expect(button('Cancel Copy')).toBeUndefined();
     expect(button('Download')?.disabled).toBe(false);
+  });
+
+  // The listing a copy was planned from can be out of date. When the backend
+  // refuses a copy because the destination now holds the name, the dialog
+  // must show that name, or every further click would be refused the same way.
+  it('lists the destination again after a copy fails, so the next copy asks before replacing', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [...REMOTE['/'], entry('notes.md', 'file', 1)])
+    );
+    app.backend.answer('StartFileTransfer', () => {
+      throw new Error('destination already exists: notes.md');
+    });
+
+    await click(requireValue(button('Upload'), 'Upload button'));
+    app.errors.take(() => true);
+
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('already exists');
+    expect(rows('Container')).toContain('notes.md');
+    // No copy has arrived, so no row is marked as new.
+    expect(row('Container', 'notes.md').className).not.toContain('file-copy-row--arrived');
+
+    await click(requireValue(button('Upload'), 'Upload button'));
+    expect(button('Replace')).toBeDefined();
+    expect(app.backend.calls('StartFileTransfer')).toHaveLength(1);
+  });
+
+  it('lists nothing for a copy that is refused after the dialog has closed', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    app.backend.answer('StartFileTransfer', () => {
+      throw new Error('destination already exists: notes.md');
+    });
+    const release = app.backend.hold('StartFileTransfer');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    await view.show(null);
+    const before = app.backend.calls('ListContainerDirectory').length;
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+    app.errors.take(() => true);
+
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(before);
+  });
+
+  it('lists the destination again after a copy fails part-way', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    const before = app.backend.calls('ListContainerDirectory').length;
+
+    await emit(transferEvent('failed'));
+    // This failure carries no typed reason, so it is reported.
+    app.errors.take(() => true);
+
+    // A failed upload can leave files behind; the pane shows what is there now.
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(before + 1);
+    expect(lastListing()).toMatchObject({ path: '/' });
   });
 
   it('says a container without ls cannot be browsed instead of failing', async () => {
@@ -1093,6 +1330,66 @@ describe('FileCopyModal', () => {
 
     expect(rows('Container')).not.toContain('.bashrc');
     expect(button('Download')?.disabled).toBe(true);
+
+    // Showing hidden entries again lists the row; it does not select it again.
+    await click(hiddenSwitch());
+
+    expect(rows('Container')).toContain('.bashrc');
+    expect(selected('Container')).toEqual([]);
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  it('drops a selected hidden row when hidden entries are turned off with the key', async () => {
+    answerWithHiddenEntries();
+    await open();
+    const hiddenFilesKey = { key: '>', code: 'Period', metaKey: true, shiftKey: true };
+    await pressKeyOn(dialog(), hiddenFilesKey);
+    await select('Container', '.bashrc');
+
+    await pressKeyOn(dialog(), hiddenFilesKey);
+    await pressKeyOn(dialog(), hiddenFilesKey);
+
+    expect(rows('Container')).toContain('.bashrc');
+    expect(selected('Container')).toEqual([]);
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  it('asks nothing about a hidden row that left the selection while the backend was answering', async () => {
+    answerWithHiddenEntries();
+    answerExistingOnce('.bashrc');
+    const release = app.backend.hold('StartFileTransfer');
+    await open();
+    await click(hiddenSwitch());
+    await select('Container', '.bashrc');
+    await select('Container', 'heap.hprof', { metaKey: true });
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(hiddenSwitch());
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+
+    // What is selected now is another copy, which has not been asked about.
+    expect(selected('Container')).toEqual(['heap.hprof']);
+    expect(button('Replace')).toBeUndefined();
+    expect(button('Download')?.disabled).toBe(false);
+  });
+
+  it('keeps the listed rows of a selection when its hidden ones are turned off', async () => {
+    answerWithHiddenEntries();
+    await open();
+    await click(hiddenSwitch());
+    await pointInto('Container');
+    await pressSelectAllOn(dialog());
+    const everything = selected('Container');
+    expect(everything).toContain('.bashrc');
+
+    await click(hiddenSwitch());
+    await click(hiddenSwitch());
+
+    // What stayed on screen stayed selected; what was hidden did not come back.
+    expect(selected('Container')).toEqual(everything.filter((name) => !name.startsWith('.')));
   });
 
   const localFolderInput = () =>
@@ -1143,8 +1440,8 @@ describe('FileCopyModal', () => {
       pane('Container').querySelector<HTMLInputElement>('input[aria-label="Container folder"]'),
       'Container folder input'
     );
-  const typeContainerFolder = async (path: string) => {
-    const input = containerFolderInput();
+  const typeContainerFolder = (path: string) => typeFolder(containerFolderInput(), path);
+  const typeFolder = async (input: HTMLInputElement, path: string) => {
     await act(async () => {
       const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
       setValue?.call(input, path);
@@ -1166,6 +1463,22 @@ describe('FileCopyModal', () => {
       return remoteListing(request.path);
     });
   };
+
+  // A space is part of a name: "/logs " is not "/logs". Only what comes before
+  // a path, which no folder's path starts with, is dropped from typed text.
+  it('opens a typed folder whose name ends in a space as that folder', async () => {
+    await open();
+
+    await typeContainerFolder('  /logs ');
+    expect(lastListing()).toMatchObject({ path: '/logs ' });
+    // The field shows the folder's own path, and Enter on it opens it again.
+    expect(containerFolderInput().value).toBe('/logs ');
+    await typeContainerFolder('/logs ');
+    expect(lastListing()).toMatchObject({ path: '/logs ' });
+
+    await typeFolder(localFolderInput(), ' /Users/me/out ');
+    expect(localRequests().slice(-1)).toEqual(['/Users/me/out ']);
+  });
 
   it('stays in the folder when a typed one cannot be listed, and says why', async () => {
     denyContainerFolders('/nope');

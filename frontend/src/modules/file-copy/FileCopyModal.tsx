@@ -40,11 +40,14 @@ import {
   formatFileSize,
   joinLocalPath,
   joinRemotePath,
+  type KnownExisting,
   listedEntries,
   localParent,
   type PaneSide,
   planCopy,
   remoteParent,
+  replaceQuestion,
+  withKnownExisting,
 } from './fileCopyModel';
 import {
   clearLastLocalFolder,
@@ -109,13 +112,16 @@ const localReaderFrom = (remembered: string) => (path: string) =>
     return readLocalListing('');
   });
 
+// Typed text loses only what comes before the path, which no path starts
+// with. The rest is kept as typed: a space is part of a name, so "/logs " is
+// not "/logs", and the field must open the folder it shows.
+const typedLocalPath = (typed: string): string => typed.trimStart();
+
 // A typed container path is always absolute.
 const absoluteRemotePath = (typed: string): string => {
-  const trimmed = typed.trim();
-  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const path = typed.trimStart();
+  return path.startsWith('/') ? path : `/${path}`;
 };
-
-const trimTypedPath = (typed: string): string => typed.trim();
 
 const BLOCKED_SENTENCES = {
   brokenLink: 'is a link that points at nothing, so there is nothing to copy.',
@@ -264,16 +270,18 @@ const namesOn = (
 // A selection lasts only while its pane still shows the folder it was made in.
 const liveSelection = (
   selection: PaneSelection | null,
-  shownPath: string | undefined,
-  showHidden: boolean
-): PaneSelection | null => {
-  if (!selection || shownPath !== selection.path) {
+  shownPath: string | undefined
+): PaneSelection | null => (selection && shownPath === selection.path ? selection : null);
+
+// A selection without its hidden entries, or none when nothing else was selected.
+const withoutHidden = (selection: PaneSelection | null): PaneSelection | null => {
+  if (!selection) {
     return null;
   }
-  // A hidden row that is no longer listed is no longer selected.
-  const entries = showHidden
-    ? selection.entries
-    : selection.entries.filter((entry) => !entry.hidden);
+  const entries = selection.entries.filter((entry) => !entry.hidden);
+  if (entries.length === selection.entries.length) {
+    return selection;
+  }
   return entries.length === 0 ? null : { ...selection, entries };
 };
 
@@ -389,9 +397,8 @@ interface ArrivedEntries {
 }
 
 /** The selected rows, and what the browser shows about the last copy. */
-const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: boolean) => {
+const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
   const [stored, setStored] = useState<PaneSelection | null>(null);
-  const [confirmingReplace, setConfirmingReplace] = useState(false);
   const [arrived, setArrived] = useState<ArrivedEntries | null>(null);
 
   const select = useCallback(
@@ -401,7 +408,6 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
       }
       // Taking the last row out of a selection leaves none.
       setStored(entries.length === 0 ? null : { side, path, entries });
-      setConfirmingReplace(false);
       setArrived(null);
     },
     []
@@ -416,22 +422,20 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
     (entries: readonly BrowserEntry[]) => select('remote', remotePath, entries),
     [select, remotePath]
   );
-  const clear = useCallback(() => {
-    setStored(null);
-    setConfirmingReplace(false);
-  }, []);
+  const clear = useCallback(() => setStored(null), []);
   // Another container may list the same folder, so a row picked in the old one
   // must not carry over. A local pick still stands.
-  const clearRemote = useCallback(() => {
-    setStored((current) => (current?.side === 'remote' ? null : current));
-    setConfirmingReplace(false);
-  }, []);
+  const clearRemote = useCallback(
+    () => setStored((current) => (current?.side === 'remote' ? null : current)),
+    []
+  );
+
+  // Hidden rows that stop being listed stop being selected, for good: listing
+  // them again later selects nothing.
+  const dropHidden = useCallback(() => setStored(withoutHidden), []);
 
   const shownPath = stored ? panes[stored.side].listing?.path : undefined;
-  const selection = useMemo(
-    () => liveSelection(stored, shownPath, showHidden),
-    [stored, shownPath, showHidden]
-  );
+  const selection = useMemo(() => liveSelection(stored, shownPath), [stored, shownPath]);
   const selectedNames = useMemo(() => selection?.entries.map((entry) => entry.name), [selection]);
   const selectedSide = selection?.side;
   const selected = useMemo<Record<PaneSide, ReadonlySet<string>>>(
@@ -452,14 +456,13 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
   return {
     selection,
     selected,
-    confirmingReplace,
-    setConfirmingReplace,
     arrivedNames,
     setArrived,
     selectLocal,
     selectRemote,
     clear,
     clearRemote,
+    dropHidden,
   };
 };
 
@@ -744,36 +747,65 @@ const FileCopyModalContent = ({
   const panes = useMemo(() => ({ local, remote }), [local, remote]);
   // Hidden entries are left out until asked for; the choice is remembered.
   const [showHidden, setShowHidden] = useState(getShowHiddenFiles);
+  const picked = useCopySelection(panes);
+  const { selection, setArrived, dropHidden } = picked;
   const changeShowHidden = (show: boolean) => {
     setShowHidden(show);
     setShowHiddenFiles(show);
+    if (!show) {
+      dropHidden();
+    }
   };
-  const picked = useCopySelection(panes, showHidden);
-  const { selection, confirmingReplace, setConfirmingReplace, setArrived } = picked;
 
   const home = local.listing?.home ?? '';
+  // Names the backend said the destination folder has, which its listing may not show.
+  const [knownExisting, setKnownExisting] = useState<KnownExisting | null>(null);
   const plan = useMemo(
     () =>
-      planCopy(selection, {
-        local: { path: local.listing?.path ?? '', entries: local.listing?.entries ?? [] },
-        remote: { path: remote.listing?.path ?? '', entries: remote.listing?.entries ?? [] },
-      }),
-    [selection, local.listing, remote.listing]
+      withKnownExisting(
+        planCopy(selection, {
+          local: { path: local.listing?.path ?? '', entries: local.listing?.entries ?? [] },
+          remote: { path: remote.listing?.path ?? '', entries: remote.listing?.entries ?? [] },
+        }),
+        knownExisting
+      ),
+    [selection, local.listing, remote.listing, knownExisting]
   );
   const destination = displayDestination(plan, home);
+  // The Replace question on screen is the one that was asked for this exact
+  // copy. A change of selection, folder or container makes it another copy,
+  // which has not been asked about.
+  const [askedAbout, setAskedAbout] = useState<string | null>(null);
+  const question = replaceQuestion(plan, container);
+  const confirmingReplace = question !== null && askedAbout === question;
 
   const { refresh: refreshLocal } = local;
   const { refresh: refreshRemote } = remote;
+  const refreshDestination = useCallback(
+    (subject: TransferSubject) =>
+      (subject.direction === 'download' ? refreshLocal : refreshRemote)(),
+    [refreshLocal, refreshRemote]
+  );
   const handleCompleted = useCallback(
     (subject: TransferSubject) => {
       // The copy landed on the other side; show it there.
-      const side: PaneSide = subject.direction === 'download' ? 'local' : 'remote';
-      setArrived({ side, names: subject.names });
-      (side === 'local' ? refreshLocal : refreshRemote)();
+      setArrived({
+        side: subject.direction === 'download' ? 'local' : 'remote',
+        names: subject.names,
+      });
+      refreshDestination(subject);
     },
-    [refreshLocal, refreshRemote, setArrived]
+    [refreshDestination, setArrived]
   );
-  const transfer = useFileTransfer({ clusterId: pod.clusterId, onCompleted: handleCompleted });
+  const transfer = useFileTransfer({
+    clusterId: pod.clusterId,
+    onCompleted: handleCompleted,
+    // A copy that failed may have been refused because the destination holds
+    // a name it did not when it was listed, or may have left files there.
+    // Either way the listing is out of date: show what is there now, so the
+    // next copy asks before replacing.
+    onFailed: refreshDestination,
+  });
   const running = transfer.state.phase === 'running';
 
   const { cancel: cancelTransfer, start: startTransfer } = transfer;
@@ -801,33 +833,51 @@ const FileCopyModalContent = ({
   const waitingFor = copyWaitingFor(container, local, remote);
   const canCopy = plan.status === 'ready' && waitingFor === null;
 
+  // Sends the copy with exactly the names that were agreed. The backend asks
+  // the destination itself; if it has other names of the selection, nothing is
+  // copied and the dialog asks about those too.
+  const startCopy = async (ready: ReadyPlan, into: string) => {
+    const existing = await startTransfer({
+      request: {
+        target: { ...objectTarget, namespace: pod.namespace },
+        container: into,
+        direction: ready.direction as backend.FileTransferDirection,
+        remotePath: ready.remotePath,
+        localPath: ready.localPath,
+        names: ready.names,
+        replace: ready.replaces,
+      },
+      subject: {
+        direction: ready.direction,
+        names: ready.names,
+        destination,
+        knownBytes: ready.knownBytes,
+      },
+    });
+    if (existing.length === 0) {
+      setKnownExisting(null);
+      return;
+    }
+    const known: KnownExisting = {
+      direction: ready.direction,
+      destination: ready.destination,
+      names: [...ready.replaces, ...existing],
+    };
+    setKnownExisting(known);
+    setAskedAbout(replaceQuestion(withKnownExisting(ready, known), into));
+  };
+
   const handleCopy = () => {
     if (plan.status !== 'ready' || !canCopy || container === null) {
       return;
     }
-    if (plan.replaces.length > 0 && !confirmingReplace) {
-      setConfirmingReplace(true);
+    if (question !== null && !confirmingReplace) {
+      setAskedAbout(question);
       return;
     }
-    setConfirmingReplace(false);
+    setAskedAbout(null);
     setArrived(null);
-    void startTransfer({
-      request: {
-        target: { ...objectTarget, namespace: pod.namespace },
-        container,
-        direction: plan.direction as backend.FileTransferDirection,
-        remotePath: plan.remotePath,
-        localPath: plan.localPath,
-        names: plan.names,
-        overwrite: plan.replaces.length > 0,
-      },
-      subject: {
-        direction: plan.direction,
-        names: plan.names,
-        destination,
-        knownBytes: plan.knownBytes,
-      },
-    });
+    void startCopy(plan, container);
   };
 
   const { setContainer } = podContainers;
@@ -837,6 +887,8 @@ const FileCopyModalContent = ({
     if (next) {
       setContainer(next);
       picked.clearRemote();
+      // What one container's folder holds says nothing about another's.
+      setKnownExisting(null);
     }
   };
 
@@ -887,7 +939,7 @@ const FileCopyModalContent = ({
           rowScope="local"
           pane={local}
           displayPath={abbreviateHome(local.path, home)}
-          resolveTypedPath={trimTypedPath}
+          resolveTypedPath={typedLocalPath}
           childPath={localChildPath}
           selectedNames={picked.selected.local}
           arrivedNames={picked.arrivedNames.local}
@@ -942,7 +994,7 @@ const FileCopyModalContent = ({
         waitingFor={waitingFor}
         onClose={requestClose}
         onCopy={handleCopy}
-        onKeepExisting={() => setConfirmingReplace(false)}
+        onKeepExisting={() => setAskedAbout(null)}
       />
     </ModalSurface>
   );

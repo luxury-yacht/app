@@ -10,6 +10,7 @@ import {
   planCopy,
   progressFraction,
   remoteParent,
+  withKnownExisting,
 } from './fileCopyModel';
 
 const entry = (
@@ -78,6 +79,27 @@ describe('planCopy', () => {
       status: 'ready',
       names: ['app.log', 'heap.hprof'],
       replaces: ['heap.hprof'],
+    });
+  });
+
+  it('counts a name the backend reported only for the folder and side it was reported for', () => {
+    const selection = {
+      side: 'local' as const,
+      entries: [entry('notes.md', 'file', 5), entry('todo.md', 'file', 1)],
+    };
+    // Both sides show a folder with the same path.
+    const sameName = {
+      local: { path: '/tmp', entries: [] },
+      remote: { path: '/tmp', entries: [] },
+    };
+    const upload = planCopy(selection, sameName);
+    const reported = { destination: '/tmp', names: ['todo.md', 'not-selected'] };
+
+    expect(withKnownExisting(upload, { ...reported, direction: 'upload' })).toMatchObject({
+      replaces: ['todo.md'],
+    });
+    expect(withKnownExisting(upload, { ...reported, direction: 'download' })).toMatchObject({
+      replaces: [],
     });
   });
 

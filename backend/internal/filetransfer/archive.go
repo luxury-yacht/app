@@ -173,8 +173,10 @@ func safeEntryPath(name string) (string, error) {
 // Extract writes the regular files and directories of a tar stream under dir,
 // which the caller created empty. Links and special files are never created,
 // so no later entry can be redirected through one: symbolic links and special
-// files are skipped, and a hard link lands as a copy of the file it names. onBytes receives file-content
-// byte counts as they are written.
+// files are skipped, and a hard link lands as a copy of the file it names. A
+// file whose name is already taken under dir fails with ErrNameClash; nothing
+// is written over. onBytes receives file-content byte counts as they are
+// written.
 func Extract(r io.Reader, dir string, onBytes func(int64)) (ExtractResult, error) {
 	var result ExtractResult
 	reader := tar.NewReader(r)
@@ -199,6 +201,10 @@ func extractHeader(reader io.Reader, header *tar.Header, dir string, onBytes fun
 		return err
 	}
 	written, err := extractEntry(reader, header, dir, relative, onBytes)
+	if errors.Is(err, fs.ErrExist) {
+		// dir started empty, so an earlier entry has this name on this disk.
+		return fmt.Errorf("%w: %s", ErrNameClash, relative)
+	}
 	if err != nil {
 		return err
 	}
@@ -267,7 +273,8 @@ func writeExtracted(reader io.Reader, target string, perm fs.FileMode, modified 
 		return 0, err
 	}
 	// Keep the permission bits but always let the owner read and replace it.
-	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0o600)
+	// The file must be new: writing over an earlier entry would drop it.
+	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm|0o600)
 	if err != nil {
 		return 0, err
 	}
@@ -303,40 +310,274 @@ func DestinationExists(destinationDir, name string) (bool, error) {
 	return false, err
 }
 
-// RequireFreeDestinations fails with ErrDestinationExists, naming the entry,
-// when destinationDir already has one of names.
-func RequireFreeDestinations(destinationDir string, names []string) error {
+// ExistingDestinations returns the names destinationDir already has an entry
+// for, in the order given. The disk decides what "already has" means: where it
+// ignores case, a name is taken by an entry spelled in another case.
+func ExistingDestinations(destinationDir string, names []string) ([]string, error) {
+	var existing []string
 	for _, name := range names {
 		exists, err := DestinationExists(destinationDir, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if exists {
-			return fmt.Errorf("%w: %s", ErrDestinationExists, name)
+			existing = append(existing, name)
 		}
+	}
+	return existing, nil
+}
+
+// Unagreed returns the names that are not among those the user agreed to
+// replace: the ones a copy must leave alone if they already exist.
+func Unagreed(names, replace []string) []string {
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return slices.Contains(replace, name)
+	})
+}
+
+// ErrReplacedKept reports a copy that landed while what it replaced could not
+// be removed. The new entries are in place; the error names the folder that
+// still holds the old ones.
+var ErrReplacedKept = errors.New("the copy finished, but what it replaced could not be removed")
+
+// ErrNameClash reports two entries that have one name on this computer's disk
+// (names that differ only by case on a disk that ignores case, for instance),
+// so both cannot be kept.
+var ErrNameClash = errors.New("two entries have the same name on this computer's disk")
+
+// requireDistinctStaged checks that every name is an entry of the staging
+// directory and that no two names are the same entry there. The staging
+// directory is inside the destination, so names it cannot tell apart are
+// names the destination cannot tell apart either.
+func requireDistinctStaged(stagingDir string, names []string) error {
+	staged := make([]fs.FileInfo, 0, len(names))
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(stagingDir, name))
+		if err != nil {
+			return err
+		}
+		for earlier, other := range staged {
+			if os.SameFile(other, info) {
+				return fmt.Errorf("%w: %s and %s", ErrNameClash, names[earlier], name)
+			}
+		}
+		staged = append(staged, info)
 	}
 	return nil
 }
 
+// committedEntry is one name a commit has started on.
+type committedEntry struct {
+	name string
+	// replaced is where the entry that was at the destination waits, or "".
+	replaced string
+	// landed is set once the staged entry is at the destination.
+	landed bool
+}
+
+// committer moves staged entries into a destination. It keeps every entry it
+// replaces until all the new ones are in place, so a commit that cannot
+// finish can put the destination back as it found it.
+type committer struct {
+	// rename and removeAll are os.Rename and os.RemoveAll outside tests.
+	rename    func(from, to string) error
+	removeAll func(path string) error
+
+	stagingDir     string
+	destinationDir string
+	// replace are the names that may take the place of an entry already there.
+	replace []string
+	// setAside holds the replaced entries, each in a folder of its own so they
+	// keep their names; "" until the first entry is replaced.
+	setAside string
+	entries  []committedEntry
+	// spellings are the destination's entries by the name its disk has for
+	// them, read the first time an entry is replaced.
+	spellings map[string]fs.DirEntry
+}
+
 // Commit moves the named staged entries into destinationDir and removes the
-// staging directory. Without overwrite it changes nothing if any name exists.
-// On an error the staging directory is left for the caller to remove.
-func Commit(stagingDir, destinationDir string, names []string, overwrite bool) error {
-	if !overwrite {
-		if err := RequireFreeDestinations(destinationDir, names); err != nil {
-			return err
-		}
+// staging directory. An entry already at the destination is replaced whole
+// when its name is in replace; a name that is not refuses the commit with
+// ErrDestinationExists and changes nothing. Either every entry lands or the
+// destination is put back as it was: nothing is replaced for good until all
+// the new entries are in place. Names that are one entry on this disk are
+// refused with ErrNameClash before anything moves. On an error the staging
+// directory is left for the caller to remove.
+func Commit(stagingDir, destinationDir string, names, replace []string) error {
+	return committer{rename: os.Rename, removeAll: os.RemoveAll}.commit(stagingDir, destinationDir, names, replace)
+}
+
+func (c committer) commit(stagingDir, destinationDir string, names, replace []string) error {
+	c.stagingDir, c.destinationDir, c.replace = stagingDir, destinationDir, replace
+	if err := requireDistinctStaged(stagingDir, names); err != nil {
+		return err
+	}
+	existing, err := ExistingDestinations(destinationDir, Unagreed(names, replace))
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		return fmt.Errorf("%w: %s", ErrDestinationExists, strings.Join(existing, ", "))
 	}
 	for _, name := range names {
-		target := filepath.Join(destinationDir, name)
-		if overwrite {
-			if err := os.RemoveAll(target); err != nil {
-				return err
-			}
+		if err := c.place(name); err != nil {
+			return errors.Join(err, c.putBack())
 		}
-		if err := os.Rename(filepath.Join(stagingDir, name), target); err != nil {
+	}
+	// Every entry has landed. The staging folder is empty now; if it cannot be
+	// removed here the caller still removes it.
+	_ = c.removeAll(stagingDir)
+	return c.clearAway()
+}
+
+// clearAway removes what the commit replaced. The new entries are in place by
+// now, so a failure here undoes nothing: the error says the copy finished and
+// names the folder that still holds the old entries.
+func (c *committer) clearAway() error {
+	if c.setAside == "" {
+		return nil
+	}
+	if c.removeAll(c.setAside) == nil {
+		return nil
+	}
+	// A folder that cannot be written to keeps its contents from being removed.
+	makeFoldersWritable(c.setAside)
+	if err := c.removeAll(c.setAside); err != nil {
+		return fmt.Errorf("%w and is kept in %s: %w", ErrReplacedKept, c.setAside, err)
+	}
+	return nil
+}
+
+// makeFoldersWritable lets the owner list and change every folder under root,
+// so that what they hold can be removed. Folders it cannot change are left.
+func makeFoldersWritable(root string) {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+}
+
+// place moves one staged entry to the destination, first setting aside an
+// entry already there. What it did is recorded even when it fails part-way.
+func (c *committer) place(name string) error {
+	target := filepath.Join(c.destinationDir, name)
+	exists, err := DestinationExists(c.destinationDir, name)
+	if err != nil {
+		return err
+	}
+	if exists && !slices.Contains(c.replace, name) {
+		// It appeared after the check that the names were free.
+		return fmt.Errorf("%w: %s", ErrDestinationExists, name)
+	}
+	c.entries = append(c.entries, committedEntry{name: name})
+	entry := &c.entries[len(c.entries)-1]
+	if exists {
+		if entry.replaced, err = c.moveAside(target, name); err != nil {
+			entry.replaced = ""
 			return err
 		}
 	}
-	return os.RemoveAll(stagingDir)
+	if err := c.rename(filepath.Join(c.stagingDir, name), target); err != nil {
+		return err
+	}
+	entry.landed = true
+	return nil
+}
+
+// moveAside moves the entry at target out of the way and returns where it is.
+func (c *committer) moveAside(target, name string) (string, error) {
+	if c.setAside == "" {
+		dir, err := os.MkdirTemp(c.destinationDir, ".luxury-yacht-replaced-*")
+		if err != nil {
+			return "", err
+		}
+		c.setAside = dir
+	}
+	holder, err := os.MkdirTemp(c.setAside, "*")
+	if err != nil {
+		return "", err
+	}
+	// Kept under its own spelling, so that it can be put back under it.
+	kept := filepath.Join(holder, c.spelledAs(name))
+	return kept, c.rename(target, kept)
+}
+
+// spelledAs returns the name the destination's disk has for the entry that
+// name reaches. The two differ where the disk ignores case and the entry is
+// spelled another way.
+func (c *committer) spelledAs(name string) string {
+	if c.spellings == nil {
+		c.spellings = map[string]fs.DirEntry{}
+		entries, _ := os.ReadDir(c.destinationDir)
+		for _, entry := range entries {
+			c.spellings[entry.Name()] = entry
+		}
+	}
+	if _, exact := c.spellings[name]; exact {
+		return name
+	}
+	reached, err := os.Lstat(filepath.Join(c.destinationDir, name))
+	if err != nil {
+		return name
+	}
+	var sameFile []string
+	for spelling, entry := range c.spellings {
+		if info, err := entry.Info(); err == nil && os.SameFile(info, reached) {
+			sameFile = append(sameFile, spelling)
+		}
+	}
+	return ownSpelling(name, sameFile)
+}
+
+// ownSpelling picks, among the destination's names for one file, the one that
+// name reaches. A file can have unrelated names too (hard links), so only a
+// name that differs by case is taken for it, or the single name there is.
+// Failing both, the entry keeps the name it was asked for by.
+func ownSpelling(name string, sameFile []string) string {
+	for _, spelling := range sameFile {
+		if strings.EqualFold(spelling, name) {
+			return spelling
+		}
+	}
+	if len(sameFile) == 1 {
+		return sameFile[0]
+	}
+	return name
+}
+
+// putBack undoes a commit that could not finish, newest entry first, and
+// reports every entry it could not undo. An entry that was replaced and cannot
+// be put back stays in the set-aside folder, which is then kept and named.
+func (c *committer) putBack() error {
+	var failures []error
+	for _, entry := range slices.Backward(c.entries) {
+		if err := c.restore(entry); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	switch {
+	case c.setAside == "":
+		return errors.Join(failures...)
+	case len(failures) > 0:
+		return fmt.Errorf("what was being replaced is kept in %s: %w", c.setAside, errors.Join(failures...))
+	}
+	return c.removeAll(c.setAside)
+}
+
+// restore undoes one entry: the new entry goes back to the staging directory,
+// then the one it replaced returns to the destination under its own spelling.
+func (c *committer) restore(entry committedEntry) error {
+	target := filepath.Join(c.destinationDir, entry.name)
+	if entry.landed {
+		if err := c.rename(target, filepath.Join(c.stagingDir, entry.name)); err != nil {
+			return err
+		}
+	}
+	if entry.replaced == "" {
+		return nil
+	}
+	return c.rename(entry.replaced, filepath.Join(c.destinationDir, filepath.Base(entry.replaced)))
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func TestCleanRemotePathRejectsPathsThatCouldBecomeOptionsOrEscapeArgv(t *testing.T) {
-	for _, raw := range []string{"", "   ", "relative/path", "-rf", "./x", "/a\x00b", "/a\nb"} {
+	for _, raw := range []string{"", "   ", " /etc", "relative/path", "-rf", "./x", "/a\x00b", "/a\nb"} {
 		if _, err := CleanRemotePath(raw); !errors.Is(err, ErrInvalidRemotePath) {
 			t.Errorf("CleanRemotePath(%q) error = %v, want ErrInvalidRemotePath", raw, err)
 		}
@@ -21,7 +21,9 @@ func TestCleanRemotePathNormalizes(t *testing.T) {
 		"/":                "/",
 		"/var/log/":        "/var/log",
 		"/var//log/../app": "/var/app",
-		"  /etc/checkout ": "/etc/checkout",
+		// A space is part of a name: "/logs " and "/logs" are two folders.
+		"/logs ":        "/logs ",
+		"/srv/ app /x/": "/srv/ app /x",
 	}
 	for raw, want := range cases {
 		got, err := CleanRemotePath(raw)
@@ -114,13 +116,91 @@ func TestDownloadCommandsSplitALongSelection(t *testing.T) {
 }
 
 func TestUploadCommandExtractsIntoTheDestination(t *testing.T) {
-	got, err := UploadCommand("/etc/checkout/")
+	got, err := UploadCommand("/etc/checkout/", true)
 	if err != nil {
 		t.Fatalf("UploadCommand: %v", err)
 	}
 	want := []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("UploadCommand = %q, want %q", got, want)
+	}
+}
+
+// Without overwrite tar must keep every file that is already there (-k).
+func TestUploadCommandKeepsExistingFilesUnlessOverwriteIsSet(t *testing.T) {
+	got, err := UploadCommand("/etc/checkout", false)
+	if err != nil {
+		t.Fatalf("UploadCommand: %v", err)
+	}
+	if want := []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("UploadCommand = %q, want %q", got, want)
+	}
+}
+
+func TestExistingChecksAskAboutEachNamedEntryByPath(t *testing.T) {
+	got, err := ExistingChecks("/srv/app", []string{"a.txt", "-rf", "b c"}, 2)
+	if err != nil {
+		t.Fatalf("ExistingChecks: %v", err)
+	}
+	// An absolute path is never read as an option.
+	want := []ExistingCheck{
+		{Names: []string{"a.txt", "-rf"}, Command: []string{"ls", "-d", "/srv/app/a.txt", "/srv/app/-rf"}},
+		{Names: []string{"b c"}, Command: []string{"ls", "-d", "/srv/app/b c"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExistingChecks = %q, want %q", got, want)
+	}
+	if _, err := ExistingChecks("/srv/app", []string{"../etc"}, 2); !errors.Is(err, ErrInvalidEntryName) {
+		t.Fatalf("ExistingChecks with a path for a name: error = %v, want ErrInvalidEntryName", err)
+	}
+}
+
+// `ls` does not always print a name as it is. A line that is not exactly a
+// name that was asked about must be noticed, never taken for "not there".
+func TestReadExistingNamesWhatIsThereAndNoticesLinesItCannotRead(t *testing.T) {
+	names := []string{"a.txt", "b c", "logs ", "new", "what?.txt"}
+	cases := map[string]struct {
+		dir, output string
+		want        []string
+		unread      bool
+	}{
+		"nothing printed":             {dir: "/srv/app", output: ""},
+		"one of the names":            {dir: "/srv/app", output: "/srv/app/b c\n", want: []string{"b c"}},
+		"every name that is there":    {dir: "/srv/app", output: "/srv/app/a.txt\n/srv/app/b c\n", want: []string{"a.txt", "b c"}},
+		"carriage returns":            {dir: "/srv/app", output: "/srv/app/a.txt\r\n", want: []string{"a.txt"}},
+		"a name ending in a space":    {dir: "/srv/app", output: "/srv/app/logs \n", want: []string{"logs "}},
+		"under the root":              {dir: "/", output: "/a.txt\n", want: []string{"a.txt"}},
+		"characters ls will not show": {dir: "/srv/app", output: "/srv/app/???.txt\n/srv/app/a.txt\n", want: []string{"a.txt"}, unread: true},
+		// The line could be the name itself, or another name ls has changed.
+		"a name with a question mark": {dir: "/srv/app", output: "/srv/app/what?.txt\n", unread: true},
+		"a newline inside a name":     {dir: "/srv/app", output: "/srv/app/new\nline.txt\n", want: []string{"new"}, unread: true},
+		"the same line twice":         {dir: "/srv/app", output: "/srv/app/a.txt\n/srv/app/a.txt\n", want: []string{"a.txt"}, unread: true},
+	}
+	for name, tc := range cases {
+		got, unread := ReadExisting(tc.dir, names, tc.output)
+		if !reflect.DeepEqual(got, tc.want) || unread != tc.unread {
+			t.Errorf("%s: ReadExisting = %q, unread %v; want %q, unread %v", name, got, unread, tc.want, tc.unread)
+		}
+	}
+}
+
+// A folder whose name ends in a space is listed and copied as itself, never as
+// the folder of the same name without the space.
+func TestCommandsKeepAFolderNameThatEndsInASpace(t *testing.T) {
+	list, err := ListCommand("/logs ")
+	if err != nil || !reflect.DeepEqual(list, []string{"ls", "-1Ap", "/logs "}) {
+		t.Fatalf("ListCommand = %q, %v", list, err)
+	}
+	download, err := DownloadCommand("/logs ", []string{"app.log "})
+	if err != nil || !reflect.DeepEqual(download, []string{"tar", "cf", "-", "-C", "/logs ", "./app.log "}) {
+		t.Fatalf("DownloadCommand = %q, %v", download, err)
+	}
+	upload, err := UploadCommand("/logs ", true)
+	if err != nil || !reflect.DeepEqual(upload, []string{"tar", "-xmf", "-", "-C", "/logs "}) {
+		t.Fatalf("UploadCommand = %q, %v", upload, err)
+	}
+	if dir, ok := ParseWorkingDirectory("/logs \n"); !ok || dir != "/logs " {
+		t.Fatalf("ParseWorkingDirectory = %q, %v", dir, ok)
 	}
 }
 
@@ -243,5 +323,34 @@ func TestIsCommandExitTellsACommandsOwnFailureFromACutOffExec(t *testing.T) {
 		if IsCommandExit(err, "") {
 			t.Errorf("IsCommandExit(%v) = true, want not an answer from the command", err)
 		}
+	}
+}
+
+// Names that were not agreed go first, to a tar that keeps whatever is there;
+// the agreed names follow, to a tar that replaces.
+func TestUploadStepsKeepWhatWasNotAgreedAndReplaceWhatWas(t *testing.T) {
+	keep := []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}
+	replace := []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}
+	names := []string{"a.yaml", "b.yaml", "c.yaml"}
+	cases := map[string]struct {
+		agreed []string
+		want   []UploadStep
+	}{
+		"nothing agreed":    {want: []UploadStep{{Names: names, Command: keep}}},
+		"everything agreed": {agreed: names, want: []UploadStep{{Names: names, Command: replace}}},
+		"one name agreed": {agreed: []string{"b.yaml"}, want: []UploadStep{
+			{Names: []string{"a.yaml", "c.yaml"}, Command: keep},
+			{Names: []string{"b.yaml"}, Command: replace},
+		}},
+		"an agreed name that is not copied": {agreed: []string{"other"}, want: []UploadStep{{Names: names, Command: keep}}},
+	}
+	for name, tc := range cases {
+		got, err := UploadSteps("/etc/checkout/", names, tc.agreed)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: UploadSteps = %+v, %v; want %+v", name, got, err, tc.want)
+		}
+	}
+	if _, err := UploadSteps("etc", names, nil); err == nil {
+		t.Error("UploadSteps accepted a folder that is not absolute")
 	}
 }

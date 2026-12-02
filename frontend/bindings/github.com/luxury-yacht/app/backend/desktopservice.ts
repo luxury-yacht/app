@@ -555,7 +555,7 @@ export function SkipApplicationUpdate(version: string): $CancellablePromise<$mod
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SkipApplicationUpdate", version);
 }
 
-export function StartFileTransfer(request: $models.FileTransferRequest): $CancellablePromise<$models.FileTransfer | null> {
+export function StartFileTransfer(request: $models.FileTransferRequest): $CancellablePromise<$models.FileTransferStart | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.StartFileTransfer", request);
 }
 

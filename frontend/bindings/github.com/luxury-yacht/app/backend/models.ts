@@ -611,10 +611,29 @@ export interface FileTransferRequest {
     "names": string[] | null;
 
     /**
-     * Overwrite lets a download replace entries of the same names. Without it
-     * the copy is refused before it starts if any of them exists.
+     * Replace are the names, among Names, that the user agreed may take the
+     * place of an entry already at the destination. A name that is not listed
+     * is never replaced: if the destination has it, the copy does not start.
      */
-    "overwrite": boolean;
+    "replace": string[] | null;
+}
+
+/**
+ * FileTransferStart answers a request to copy: the copy that started, or the
+ * names that have to be agreed before it can.
+ */
+export interface FileTransferStart {
+    /**
+     * Transfer is the copy that started; nil when Existing holds names.
+     */
+    "transfer": FileTransfer | null;
+
+    /**
+     * Existing are the requested names the destination already has and the
+     * request did not list in Replace. Nothing was copied. Asking the user and
+     * sending the request again with these names in Replace starts the copy.
+     */
+    "existing": string[] | null;
 }
 
 /**

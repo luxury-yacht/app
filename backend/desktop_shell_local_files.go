@@ -22,21 +22,22 @@ func defaultLocalDirectory(home string) string {
 
 // resolveLocalDirectory turns what the path bar holds into an absolute
 // directory. The text is typed by the user, so one that cannot name a
-// directory is a routine outcome, not a rejected request.
+// directory is a routine outcome, not a rejected request. Nothing is trimmed:
+// a space is part of a name, so "logs " and "logs" are two folders.
 func resolveLocalDirectory(requested, home string) (string, error) {
-	trimmed := strings.TrimSpace(requested)
+	dir := requested
 	switch {
-	case trimmed == "":
-		trimmed = defaultLocalDirectory(home)
-	case trimmed == "~":
-		trimmed = home
-	case strings.HasPrefix(trimmed, "~/"), strings.HasPrefix(trimmed, `~\`):
-		trimmed = filepath.Join(home, trimmed[2:])
+	case dir == "":
+		dir = defaultLocalDirectory(home)
+	case dir == "~":
+		dir = home
+	case strings.HasPrefix(dir, "~/"), strings.HasPrefix(dir, `~\`):
+		dir = filepath.Join(home, dir[2:])
 	}
-	if !filepath.IsAbs(trimmed) {
+	if !filepath.IsAbs(dir) {
 		return "", errorstatus.NotFound(fmt.Errorf("%q is not an absolute path", requested))
 	}
-	return filepath.Clean(trimmed), nil
+	return filepath.Clean(dir), nil
 }
 
 // ListLocalDirectory lists a directory on this computer for the file-copy

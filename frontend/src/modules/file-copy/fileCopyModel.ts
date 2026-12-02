@@ -203,6 +203,49 @@ export const planCopy = (
   };
 };
 
+/**
+ * Names the backend reported a destination folder already has. The listing on
+ * screen cannot show every such name: it may be out of date or cut short, and
+ * a disk that ignores case takes a name spelled another way.
+ */
+export interface KnownExisting {
+  direction: CopyDirection;
+  /** The folder the names are in, on the side `direction` copies to. */
+  destination: string;
+  names: readonly string[];
+}
+
+/** A plan that also replaces the names reported for the folder it lands in. */
+export const withKnownExisting = (plan: CopyPlan, known: KnownExisting | null): CopyPlan => {
+  if (
+    plan.status !== 'ready' ||
+    known === null ||
+    known.direction !== plan.direction ||
+    known.destination !== plan.destination
+  ) {
+    return plan;
+  }
+  const replaced = new Set([...plan.replaces, ...known.names]);
+  return { ...plan, replaces: plan.names.filter((name) => replaced.has(name)) };
+};
+
+/**
+ * Identifies the question a plan asks before it replaces anything: the copy it
+ * is about, in full. Null when the plan replaces nothing. An answer counts only
+ * for the question that was asked, so any change to the copy asks again.
+ */
+export const replaceQuestion = (plan: CopyPlan, container: string | null): string | null =>
+  plan.status === 'ready' && plan.replaces.length > 0
+    ? JSON.stringify([
+        container,
+        plan.direction,
+        plan.remotePath,
+        plan.localPath,
+        plan.names,
+        plan.replaces,
+      ])
+    : null;
+
 /** The rows a pane has selected, and the row a range click measures from. */
 export interface RowSelection {
   names: readonly string[];

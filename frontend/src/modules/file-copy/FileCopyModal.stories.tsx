@@ -113,10 +113,13 @@ const withBackend =
       // A copy that never ends, so the progress strip stays on screen.
       StartFileTransfer: (request: backend.FileTransferRequest) =>
         Promise.resolve({
-          id: 'story-transfer',
-          clusterId: request.target.clusterId,
-          direction: request.direction,
-          totalBytes: 0,
+          transfer: {
+            id: 'story-transfer',
+            clusterId: request.target.clusterId,
+            direction: request.direction,
+            totalBytes: 0,
+          },
+          existing: [],
         }),
       CancelFileTransfer: () => Promise.resolve(),
       GetClusterWorkspaceStateForWindow: () =>

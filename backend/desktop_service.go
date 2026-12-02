@@ -137,7 +137,7 @@ type OperationsCommands interface {
 	ListShellSessions() []ShellSessionInfo
 	ResizeShellSession(string, int, int) error
 	SendShellInput(string, string) error
-	StartFileTransfer(FileTransferRequest) (*FileTransfer, error)
+	StartFileTransfer(FileTransferRequest) (*FileTransferStart, error)
 	StartNodeShellSession(NodeShellSessionRequest) (*ShellSession, error)
 	StartShellSession(ShellSessionRequest) (*ShellSession, error)
 	StopPortForward(string) error
@@ -587,7 +587,7 @@ func (s *DesktopService) SendShellInput(sessionID, data string) error {
 	return s.operations.SendShellInput(sessionID, data)
 }
 
-func (s *DesktopService) StartFileTransfer(request FileTransferRequest) (*FileTransfer, error) {
+func (s *DesktopService) StartFileTransfer(request FileTransferRequest) (*FileTransferStart, error) {
 	return s.operations.StartFileTransfer(request)
 }
 

@@ -67,6 +67,33 @@ func TestListLocalDirectoryExpandsTheHomeShorthand(t *testing.T) {
 	}
 }
 
+// A space is part of a name: the folder asked for is the one listed.
+func TestListLocalDirectoryKeepsAFolderNameThatEndsInASpace(t *testing.T) {
+	home := setTestHome(t)
+	plain := filepath.Join(home, "logs")
+	spaced := plain + " "
+	if err := os.Mkdir(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(spaced, 0o755); err != nil {
+		t.Skipf("this disk has no folder names that end in a space: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(spaced, "inner.txt"), []byte("x"), 0o644); err != nil {
+		t.Skipf("this disk drops a trailing space from a folder name: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(plain, "inner.txt")); err == nil {
+		t.Skip("this disk drops a trailing space from a folder name")
+	}
+
+	listing, err := (&DesktopShell{}).ListLocalDirectory(spaced)
+	if err != nil {
+		t.Fatalf("ListLocalDirectory: %v", err)
+	}
+	if listing.Path != spaced || len(listing.Entries) != 1 || listing.Entries[0].Name != "inner.txt" {
+		t.Fatalf("listing = %+v, want the folder with the space and its file", listing)
+	}
+}
+
 // The path bar is free text, so a path that cannot be listed is a routine
 // outcome the pane shows, never an application failure.
 func TestListLocalDirectoryTreatsUnlistablePathsAsRoutine(t *testing.T) {

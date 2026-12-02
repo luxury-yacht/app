@@ -27,6 +27,11 @@ Pod. It is a cluster-scoped runtime operation
   Container paths must be absolute (`filetransfer.CleanRemotePath`), which also
   means none can be read as an option. A download archives `./<name>` from the
   folder so names starting with `-` are safe.
+- A path is used exactly as it was given, on both sides: the backend trims
+  nothing, because a space is part of a name and `/logs ` is not `/logs`. The
+  dialog's path field drops only blanks typed before a path, which no path
+  starts with; what follows is sent as typed, so Enter on the path a pane
+  shows opens that same folder.
 - A request names a folder on each side and the entries of the source folder to
   copy: `RemotePath` is always the container folder, `LocalPath` always the
   folder on this computer, `Names` the entries. Each name must be one entry of
@@ -35,8 +40,8 @@ Pod. It is a cluster-scoped runtime operation
   operation, one id, one progress stream, one cancel.
 - Exec passes a command's arguments in the request, so a download of many
   entries runs one `tar` command per `config.FileTransferDownloadBatch` names,
-  one after another, into the same staging folder. An upload is always one
-  stream.
+  one after another, into the same staging folder. An upload runs one or two
+  `tar` commands (see the upload steps below), whatever the number of names.
 - Requests carry the Pod's complete `ResourceRef`, cluster included, plus the
   container. `ListContainerDirectory` and `StartFileTransfer` reject any target
   that is not a core/v1 Pod and check exec permission (get or create on
@@ -53,10 +58,16 @@ Pod. It is a cluster-scoped runtime operation
     It is a copy, not a local hard link, so editing one downloaded file never
     changes another.
   - Only the entries that were asked for may land in the destination. An
-    archive holding any other top-level name fails the copy, even with
-    overwrite on. A requested entry that held nothing copyable (a link that
+    archive holding any other top-level name fails the copy, whatever was
+    agreed to be replaced. A requested entry that held nothing copyable (a link that
     points at nothing) is left out; the copy fails only when nothing at all
     landed.
+  - Two entries that are one name on this computer's disk cannot both land
+    (`report.txt` and `REPORT.txt` on a disk that ignores case). The staging
+    folder starts empty and files are created with `O_EXCL`, so the second
+    file fails the copy with `filetransfer.ErrNameClash` instead of silently
+    replacing the first. Folders that differ this way merge while staging;
+    when they are top-level names the commit refuses them (below).
 - A link the user selects is copied as the file or folder it points to, under
   the link's name. Links inside a copied folder are not followed. tar can only
   follow every link a command meets (`-h`) or none, and following all of them
@@ -83,15 +94,76 @@ Pod. It is a cluster-scoped runtime operation
     before anything runs. Links inside an uploaded folder are archived as
     links, as before.
 - A download extracts into a hidden staging folder inside the destination and
-  renames the result into place only on success, after the last command. A
-  failed or cancelled download leaves nothing behind, and an existing entry of
-  the same name is replaced only when the request sets `Overwrite`; without it
-  one name already taken refuses the whole copy before anything runs.
+  moves the result into place only on success, after the last command
+  (`filetransfer.Commit`). A failed or cancelled download leaves nothing
+  behind.
+- An existing entry is replaced only when the request lists its name in
+  `Replace`: the names the user agreed to replace, never one flag for the
+  whole copy. Agreeing to one name is not agreeing to another.
+  - `StartFileTransfer` asks the destination itself which of the other names
+    it already has (`existingDestinations`: `Lstat` on this computer, `ls -d`
+    in the container), after the permission check. The listing on screen
+    cannot answer that: it may be out of date or cut short (2000 entries), and
+    a disk that ignores case takes `REPORT.txt` for `report.txt`.
+  - `ls` does not always print a name as it is. BusyBox prints `?` for a
+    character it will not show (a Japanese name comes back as `???.txt`, in
+    the listing too), and a newline in a name splits its line. A line that is
+    not exactly a name that was asked about, or that has a `?` in it, is never
+    read as "not there" (`filetransfer.ReadExisting`): the names not found are
+    then asked about one at a time, where `ls -d` succeeds only if the path
+    exists. Without this such a name could never be copied over.
+  - If it has any, nothing is copied, no copy is registered, and the answer
+    (`FileTransferStart.Existing`) lists them all. That is a question for the
+    user, not an error. Sending the request again with those names in
+    `Replace` starts the copy.
+  - A name that appears after that check is still kept: the download's commit
+    refuses it and the upload's tar keeps it (both below).
+- `filetransfer.Commit` replaces only the agreed names and puts the
+  destination back as it was if it cannot finish:
+  - Before anything moves, every staged name must be there and no two may be
+    the same entry (`os.SameFile`), else `ErrNameClash`. The staging folder is
+    inside the destination, so names it cannot tell apart are names the
+    destination cannot tell apart. A name that was not agreed and is there
+    refuses the commit with `ErrDestinationExists`.
+  - An entry being replaced is moved into a hidden `.luxury-yacht-replaced-*`
+    folder beside it, under the spelling the disk has for it (a name that
+    differs only by case; never an unrelated hard link), and is deleted
+    only once every new entry is in place. If any step fails, the new entries
+    go back to staging and the replaced ones return. One that cannot be
+    returned stays in that folder, which is then kept and named in the error;
+    an entry that cannot be taken back out is reported too.
+  - Once every entry has landed the copy has happened. Deleting what was
+    replaced retries after making its folders writable (a read-only folder
+    inside it blocks a plain delete). If it still cannot be deleted the copy
+    ends with `ErrReplacedKept`, whose message says the copy finished and
+    names the folder that holds what is left.
+  - Not closed: an entry created in the instant between the commit's check of
+    a name and its rename is replaced, because a plain rename replaces.
+    Nothing sweeps a staging or set-aside folder left by a crash; the
+    set-aside one holds the user's files, so it is never deleted unasked. A
+    folder that is itself read-only cannot be moved aside, so replacing it
+    fails with the permission error and changes nothing. A copy that ends
+    with `ErrReplacedKept` reports `failed` although its files landed.
 - An upload zeroes ownership in the archive, so a root process in the container
   does not chown files to the local user's uid. A cancelled or failed upload
   may leave partial files in the container; nothing there can roll them back.
-- `StartFileTransfer` returns once the copy is registered and running.
-  Progress and the single final status (`completed`, `failed`, `canceled`)
+- An upload runs one tar per kind of name (`filetransfer.UploadSteps`),
+  because tar keeps or replaces for a whole archive:
+  - The names that were not agreed go first, to `tar -xmkf`. `-k` keeps every
+    file already there and reports it as an error, so a file that appears
+    after the start check is still not replaced. GNU tar carries on with the
+    other entries and exits non-zero; BusyBox tar stops at the first. A
+    failed step ends the copy, so nothing agreed is replaced after it.
+  - The agreed names follow, to `tar -xmf`, as `kubectl cp` runs it: files are
+    replaced and an existing folder gains the uploaded entries.
+  - A container without `ls` cannot answer the start check and the upload goes
+    on, protected by `-k` alone; a check that was cut off fails it.
+  - Both commands and the `ls -d` check were run against GNU tar
+    (`debian:stable-slim`) and BusyBox tar (`busybox:stable`) in local
+    containers, not only against the test fixture.
+- `StartFileTransfer` returns once the copy is registered and running
+  (`FileTransferStart.Transfer`), or with the names to agree first and no
+  copy (`Existing`). Progress and the single final status (`completed`, `failed`, `canceled`)
   arrive as `file-transfer:progress` events keyed by the returned id. A short
   copy can end before the start call returns, so a consumer subscribes first
   and keeps early events until it knows its id. Byte counts are file content,
@@ -101,7 +173,9 @@ Pod. It is a cluster-scoped runtime operation
   operation epoch before its stream starts. Cluster removal and shutdown cancel
   it and wait, bounded by `config.FileTransferStopTimeout`, until it has removed
   its staging folder. `CancelFileTransfer` is idempotent. A cancelled copy
-  reports `canceled`, never a failure.
+  reports `canceled`, never a failure. The copy's worker cancels its own
+  context when it ends, however it ends, after the final event (which reads
+  the context to tell cancelled from failed).
 - The Copy Files dialog owns its copy: closing the dialog (or unmounting it)
   cancels a running copy, and nothing else shows its progress. A file copy has
   no Sessions row.
@@ -198,7 +272,24 @@ Pod. It is a cluster-scoped runtime operation
   else cannot be copied.
 - Names already present in the destination folder ask once before they are
   replaced, in the footer; the direction button is disabled until that is
-  answered. Replace replaces all of them; Keep Existing copies nothing.
+  answered. Replace sends exactly those names in `Replace`; Keep Existing
+  copies nothing.
+- The question is asked first from the listing, which costs nothing. When the
+  backend answers that the destination has other names of the selection
+  (`useFileTransfer`'s `start` resolves with them), the dialog asks again
+  about those too (`withKnownExisting` in `fileCopyModel.ts`) and the next
+  request agrees to both sets. What the backend reported is kept for that
+  container, destination folder and direction only, and dropped when the next
+  start call starts a copy or fails.
+- The question belongs to the copy it was asked about (`replaceQuestion`:
+  container, both folders, names, replaced names). Any change to one of them
+  withdraws it, so an answer never agrees to a copy that was not asked about;
+  that includes an answer from the backend that arrives after the selection
+  changed, or after the copy was cancelled.
+- A copy that fails lists the destination folder again (`onFailed` in
+  `useFileTransfer`): a failed upload can leave files behind, and a failed
+  download may have been refused for a name that appeared while it ran. A
+  start call that fails after the dialog has closed lists nothing.
 - A selection ends when its pane shows another folder.
 - Hidden entries are left out of both panes until Show hidden files is turned
   on. It starts off and the choice is remembered. The backend marks them (`Entry.Hidden`): a name
@@ -212,8 +303,9 @@ Pod. It is a cluster-scoped runtime operation
   - a typed path to a hidden folder opens it;
   - a hidden entry of the same name in the destination still asks before it is
     replaced;
-  - a selected hidden row is dropped when the switch turns off, and select-all
-    takes only the rows listed.
+  - a selected hidden row is taken out of the selection when the switch turns
+    off, and stays out: turning the switch on again lists the row without
+    selecting it. Select-all takes only the rows listed.
 - The local pane reopens in the folder it last listed. That and the Show
   hidden files choice are frontend-owned UI state in `localStorage`
   (`fileCopyRemembered.ts`), like the last Settings tab, not backend

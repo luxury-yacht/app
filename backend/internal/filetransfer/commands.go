@@ -30,16 +30,16 @@ const StatFormat = "%F|%s|%Y|%n"
 
 // CleanRemotePath validates and normalizes a container path. Every command
 // here receives paths as arguments, never through a shell, and an absolute
-// path can never be read as an option.
+// path can never be read as an option. The path is taken as it is: a space is
+// part of a name, so "/logs " and "/logs" are two folders.
 func CleanRemotePath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(trimmed, "/") {
+	if !strings.HasPrefix(raw, "/") {
 		return "", fmt.Errorf("%w: %q is not an absolute path", ErrInvalidRemotePath, raw)
 	}
-	if strings.ContainsAny(trimmed, "\x00\n\r") {
+	if strings.ContainsAny(raw, "\x00\n\r") {
 		return "", fmt.Errorf("%w: path contains a control character", ErrInvalidRemotePath)
 	}
-	return path.Clean(trimmed), nil
+	return path.Clean(raw), nil
 }
 
 // RemoteParent returns the directory above dir, or "" for the root.
@@ -227,14 +227,112 @@ func LinkedFolderCommands(dir string, names []string, batch int) ([][]string, er
 	return archiveLinkedFolders.commands(dir, names, batch)
 }
 
-// UploadCommand extracts a tar stream from stdin into a directory. It is the
-// command `kubectl cp` runs.
-func UploadCommand(destinationDir string) ([]string, error) {
+// UploadCommand extracts a tar stream from stdin into a directory. With
+// overwrite it is the command `kubectl cp` runs. Without, tar keeps every file
+// that is already there and reports it as an error (-k), so nothing in the
+// container is replaced that the user did not agree to replace, whatever
+// appeared there since the folder was listed.
+func UploadCommand(destinationDir string, overwrite bool) ([]string, error) {
 	cleaned, err := CleanRemotePath(destinationDir)
 	if err != nil {
 		return nil, err
 	}
-	return []string{"tar", "-xmf", "-", "-C", cleaned}, nil
+	mode := "-xmkf"
+	if overwrite {
+		mode = "-xmf"
+	}
+	return []string{"tar", mode, "-", "-C", cleaned}, nil
+}
+
+// UploadStep is one tar command of an upload and the entries it receives.
+type UploadStep struct {
+	Names   []string
+	Command []string
+}
+
+// UploadSteps are the commands an upload of names runs, in order. replace are
+// the names the user agreed may replace what the directory has. tar keeps or
+// replaces for a whole archive, so the names that were not agreed go first, to
+// a tar that keeps whatever is there, and the agreed ones follow, to a tar
+// that replaces. A step that would receive nothing is left out.
+func UploadSteps(destinationDir string, names, replace []string) ([]UploadStep, error) {
+	keep := Unagreed(names, replace)
+	agreed := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		return !slices.Contains(replace, name)
+	})
+	var steps []UploadStep
+	for _, step := range []struct {
+		names     []string
+		overwrite bool
+	}{{keep, false}, {agreed, true}} {
+		command, err := UploadCommand(destinationDir, step.overwrite)
+		if err != nil {
+			return nil, err
+		}
+		if len(step.names) > 0 {
+			steps = append(steps, UploadStep{Names: step.names, Command: command})
+		}
+	}
+	return steps, nil
+}
+
+// ExistingCheck is one command that asks which of some names a directory has,
+// and the names it asks about.
+type ExistingCheck struct {
+	Names   []string
+	Command []string
+}
+
+// ExistingChecks ask which of the named entries a directory already has:
+// `ls -d` prints the path of each one that exists, complains about the rest,
+// and exits with success only when all of them exist. BusyBox counts a link
+// that points at nothing as missing; tar's -k still keeps it. The names go in
+// checks of at most batch each.
+func ExistingChecks(dir string, names []string, batch int) ([]ExistingCheck, error) {
+	cleaned, err := CleanRemotePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := CleanEntryNames(names)
+	if err != nil {
+		return nil, err
+	}
+	checks := make([]ExistingCheck, 0, (len(entries)+batch-1)/batch)
+	for chunk := range slices.Chunk(entries, batch) {
+		command := make([]string, 0, len(chunk)+2)
+		command = append(command, "ls", "-d")
+		for _, name := range chunk {
+			command = append(command, joinRemote(cleaned, name))
+		}
+		checks = append(checks, ExistingCheck{Names: chunk, Command: command})
+	}
+	return checks, nil
+}
+
+// ReadExisting reads an ExistingCheck's output for an already cleaned
+// directory. It returns the names the output reports as there, and whether the
+// output holds a line that could not be read as one of the names. `ls` does
+// not always print a name as it is: BusyBox prints `?` for a character it will
+// not show, and a newline inside a name splits its line in two. A line with a
+// `?` is never trusted either, since it may be another name changed that way.
+// When a line could not be read, the names not found may still be there and
+// have to be asked about one at a time, where the exit status answers.
+func ReadExisting(dir string, names []string, output string) (existing []string, unread bool) {
+	prefix := joinRemote(dir, "")
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" {
+			continue
+		}
+		name, under := strings.CutPrefix(line, prefix)
+		readable := under && !strings.Contains(name, "?") && slices.Contains(names, name)
+		if !readable || slices.Contains(existing, name) {
+			unread = true
+			continue
+		}
+		existing = append(existing, name)
+	}
+	return existing, unread
 }
 
 // IsMissingExecutable reports whether an exec failed because the container has

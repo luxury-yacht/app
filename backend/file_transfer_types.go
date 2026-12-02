@@ -83,9 +83,21 @@ type FileTransferRequest struct {
 	// Names are the entries of the source folder to copy, files or folders.
 	// Each is a single entry name, never a path.
 	Names []string `json:"names"`
-	// Overwrite lets a download replace entries of the same names. Without it
-	// the copy is refused before it starts if any of them exists.
-	Overwrite bool `json:"overwrite"`
+	// Replace are the names, among Names, that the user agreed may take the
+	// place of an entry already at the destination. A name that is not listed
+	// is never replaced: if the destination has it, the copy does not start.
+	Replace []string `json:"replace"`
+}
+
+// FileTransferStart answers a request to copy: the copy that started, or the
+// names that have to be agreed before it can.
+type FileTransferStart struct {
+	// Transfer is the copy that started; nil when Existing holds names.
+	Transfer *FileTransfer `json:"transfer"`
+	// Existing are the requested names the destination already has and the
+	// request did not list in Replace. Nothing was copied. Asking the user and
+	// sending the request again with these names in Replace starts the copy.
+	Existing []string `json:"existing"`
 }
 
 // FileTransfer is a copy that has started.
