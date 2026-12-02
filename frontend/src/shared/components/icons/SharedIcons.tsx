@@ -142,6 +142,46 @@ export const ChevronUpIcon: React.FC<IconProps> = ({
 );
 
 /** Chevron pointing down. */
+export const ChevronLeftIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill={fill}
+    width={width}
+    height={height}
+  >
+    <path d="M15.41 7.41L10.83 12l4.58 4.59L14 18l-6-6 6-6z" />
+  </svg>
+);
+
+export const ChevronRightIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill={fill}
+    width={width}
+    height={height}
+  >
+    <path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z" />
+  </svg>
+);
+
 export const ChevronDownIcon: React.FC<IconProps> = ({
   width = 24,
   height = 24,

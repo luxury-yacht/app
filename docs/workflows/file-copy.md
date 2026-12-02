@@ -79,9 +79,12 @@ Pod. It is a cluster-scoped runtime operation
   else ([gridtable-interaction.md](../frontend/gridtable-interaction.md)).
 - One row is selected at a time across both panes. The side it is on decides
   the direction: a container row downloads into the local folder shown, a
-  local row uploads into the container folder shown. The footer states the
-  copy in words beside the one primary button.
-- A name already present in the destination folder asks before replacing it.
+  local row uploads into the container folder shown. One button between the
+  panes starts the copy, its arrow pointing the way the copy goes (left for a
+  download, right for an upload; down and up when a narrow window stacks the
+  panes). The footer states the copy in words.
+- A name already present in the destination folder asks before replacing it,
+  in the footer; the direction button is disabled until that is answered.
 - A selection ends when its pane shows another folder.
 - Hidden entries are left out of both panes until Show hidden files is turned
   on. It starts off and the choice is remembered. The backend marks them (`Entry.Hidden`): a name

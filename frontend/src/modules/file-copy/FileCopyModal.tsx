@@ -10,7 +10,12 @@ import type { backend } from '@core/backend-api/models';
 import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
-import { CheckIcon, CopyFilesIcon } from '@shared/components/icons/SharedIcons';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CopyFilesIcon,
+} from '@shared/components/icons/SharedIcons';
 import ModalHeader from '@shared/components/modals/ModalHeader';
 import ModalSurface from '@shared/components/modals/ModalSurface';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
@@ -27,6 +32,7 @@ import { FileCopyPane } from './FileCopyPane';
 import {
   abbreviateHome,
   type BrowserEntry,
+  type CopyDirection,
   type CopyPlan,
   type FileCopySelection,
   type FileCopyTarget,
@@ -389,11 +395,39 @@ const displayDestination = (plan: CopyPlan, home: string): string => {
   return plan.direction === 'download' ? abbreviateHome(plan.destination, home) : plan.destination;
 };
 
-const copyButtonLabel = (plan: CopyPlan, confirmingReplace: boolean): string => {
-  if (confirmingReplace) {
-    return 'Replace';
-  }
-  return plan.status === 'ready' && plan.direction === 'upload' ? 'Upload' : 'Download';
+/** Which way the selection would be copied; a download until a local row is selected. */
+const copyDirection = (plan: CopyPlan): CopyDirection =>
+  plan.status === 'ready' && plan.direction === 'upload' ? 'upload' : 'download';
+
+interface CopyDirectionButtonProps {
+  plan: CopyPlan;
+  disabled: boolean;
+  onCopy: () => void;
+}
+
+/**
+ * The button between the panes that starts the copy. Its arrow points the way
+ * the copy goes: right for an upload into the container, left for a download
+ * onto this computer.
+ */
+const CopyDirectionButton = ({ plan, disabled, onCopy }: CopyDirectionButtonProps) => {
+  const upload = copyDirection(plan) === 'upload';
+  const Arrow = upload ? ChevronRightIcon : ChevronLeftIcon;
+  const label = upload ? 'Upload' : 'Download';
+  return (
+    <div className="file-copy-direction">
+      <button
+        type="button"
+        className="button save file-copy-direction-button"
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onClick={onCopy}
+      >
+        <Arrow width={20} height={20} />
+      </button>
+    </div>
+  );
 };
 
 // Both folders must be listed: one holds the source, the other is where it lands.
@@ -455,19 +489,14 @@ const CopyFooter = ({
       Close
     </button>
     {confirmingReplace && !running && (
-      <button type="button" className="button generic" onClick={onKeepExisting}>
-        Keep Existing
-      </button>
-    )}
-    {!running && (
-      <button
-        type="button"
-        className={`button ${confirmingReplace ? 'warning' : 'save'}`}
-        disabled={!canCopy}
-        onClick={onCopy}
-      >
-        {copyButtonLabel(plan, confirmingReplace)}
-      </button>
+      <>
+        <button type="button" className="button generic" onClick={onKeepExisting}>
+          Keep Existing
+        </button>
+        <button type="button" className="button warning" disabled={!canCopy} onClick={onCopy}>
+          Replace
+        </button>
+      </>
     )}
   </div>
 );
@@ -641,6 +670,11 @@ const FileCopyModalContent = ({
           disabled={running}
           onSelect={picked.selectLocal}
           onClearSelection={clearSelection}
+        />
+        <CopyDirectionButton
+          plan={plan}
+          disabled={!canCopy || running || confirmingReplace}
+          onCopy={handleCopy}
         />
         <FileCopyPane
           title="Container"

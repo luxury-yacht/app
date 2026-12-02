@@ -78,6 +78,24 @@
   min-height: 0;
 }
 
+/* Between the panes: the button that starts the copy, its arrow pointing the
+   way the copy goes. */
+.file-copy-direction {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-copy-direction-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+}
+
 .file-copy-pane {
   flex: 1 1 0;
   min-width: 0;
@@ -373,5 +391,17 @@
 @media (max-width: 720px) {
   .file-copy-panes {
     flex-direction: column;
+  }
+
+  /* Stacked panes keep their full height (path bar, rows, status line); the
+     dialog scrolls when the window is too short for both. */
+  .file-copy-pane {
+    flex: 1 0 auto;
+  }
+
+  /* The panes are stacked, this computer on top: the arrow turns to point
+     down for an upload and up for a download. */
+  .file-copy-direction-button svg {
+    transform: rotate(90deg);
   }
 }
