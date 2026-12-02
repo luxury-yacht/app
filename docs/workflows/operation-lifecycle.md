@@ -1,8 +1,9 @@
 # Runtime Operation Lifecycle Contract
 
-Runtime operations — shell exec sessions, port-forward sessions, and active node
-drain jobs — are live cluster-scoped workflows that appear in the app shell and
-are cleaned up when their cluster goes away.
+Runtime operations — shell exec sessions, port-forward sessions, active node
+drain jobs, and container file copies — are live cluster-scoped workflows that
+are cleaned up when their cluster goes away. All but file copies appear in the
+app shell.
 
 ## Ownership
 
@@ -13,6 +14,9 @@ are cleaned up when their cluster goes away.
   - `backend/runtime_operations.go`: active-operation envelope and the
     `runtime-operations:list` event.
   - `backend/shell_sessions*.go`: shell lifecycle and backlog.
+  - `backend/file_transfers.go`: container file copies
+    ([file-copy.md](file-copy.md)). Their cleanup cancels the copy and waits,
+    bounded, until its partial download is removed.
   - `backend/portforward*.go`: forwarding lifecycle and status. Port-forward
     sessions carry the forwarded object's complete `target` `ResourceRef`;
     `podName` names only the pod currently serving the forward and changes
@@ -63,6 +67,8 @@ are cleaned up when their cluster goes away.
 - Sessions status (`frontend/src/ui/status/SessionsStatus.tsx`) renders shell
   sessions and port forwards only; active drains may appear in cluster-close
   warnings but not as Sessions detail rows.
+- A file copy has no Sessions row: the Copy Files dialog that started it shows
+  its progress, and closing that dialog cancels it.
 - Drain progress and history render in
   `frontend/src/shared/components/modals/DrainNodeModal.tsx`; the active or most
   recent drain attempt stays visible after a drain starts or completes.

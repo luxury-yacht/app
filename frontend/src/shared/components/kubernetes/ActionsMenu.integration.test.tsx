@@ -70,6 +70,118 @@ describe('ActionsMenu + real permission store', () => {
     expect(item(OBJECT_ACTION_IDS.delete).disabled).toBe(false);
   });
 
+  // Copy Files runs commands in the pod's containers, so the menu offers it on
+  // the exec grant the backend checks: either verb on pods/exec is enough.
+  describe('Copy Files', () => {
+    const podIdentity = {
+      group: '',
+      version: 'v1',
+      kind: 'Pod',
+      namespace: 'team-a',
+      name: 'api-123',
+    };
+
+    /** Opens a pod's panel and its Actions menu; returns the menu's action ids in order. */
+    const openPodActions = async (denials: Parameters<typeof app.denyPermissions>[0] = []) => {
+      const dev = app.cluster({ name: 'dev', context: 'alpha' });
+      app.namespaces(dev, ['team-a']);
+      app.startScreen(dev);
+      app.denyPermissions(denials);
+      const pod = app.servePanel(
+        dev,
+        podIdentity,
+        objectDetailOf('pod', {
+          name: 'api-123',
+          namespace: 'team-a',
+          status: 'Running',
+          ready: '1/1',
+          containers: [{ name: 'api', image: 'api:1', ports: ['8080/TCP'] }],
+        })
+      );
+      const view = await app.mountApp();
+      await act(async () => {
+        view.owners().objectPanel.openWithObject(pod.ref);
+      });
+      await app.settle();
+      await act(async () => {
+        requireValue(
+          view.container.querySelector<HTMLButtonElement>(
+            '.object-panel-body .actions-menu-button'
+          ),
+          'expected the panel’s Actions menu'
+        ).click();
+      });
+      const actionIds = Array.from(
+        document.body.querySelectorAll<HTMLElement>('[role="menu"] [data-context-action-id]')
+      ).map((item) => item.dataset.contextActionId);
+      return { dev, actionIds };
+    };
+    const execDenial = (verb: 'get' | 'create') => ({
+      verb,
+      resourceKind: 'Pod',
+      namespace: 'team-a',
+      subresource: 'exec',
+    });
+
+    it('opens the Copy Files dialog for exactly the pod, in its cluster', async () => {
+      app.backend.answer('GetPodContainers', () => [
+        { name: 'api', isInit: false, isEphemeral: false },
+      ]);
+      app.backend.answer('ListLocalDirectory', () => ({
+        path: '/Users/me/Downloads',
+        parent: '/Users/me',
+        home: '/Users/me',
+        entries: [],
+      }));
+      app.backend.answer('ListContainerDirectory', (request) => ({
+        path: request.path,
+        parent: '',
+        entries: [],
+        truncated: false,
+        detailsAvailable: true,
+      }));
+      const { dev, actionIds } = await openPodActions();
+
+      // Directly after Port Forward.
+      expect(actionIds[actionIds.indexOf(OBJECT_ACTION_IDS.portForward) + 1]).toBe(
+        OBJECT_ACTION_IDS.copyFiles
+      );
+      await act(async () => {
+        requireValue(
+          document.body.querySelector<HTMLButtonElement>(
+            `[role="menu"] .context-menu-item[data-context-action-id="${OBJECT_ACTION_IDS.copyFiles}"]`
+          ),
+          'expected the Copy Files menu item'
+        ).click();
+      });
+      await app.settle();
+
+      const target = { clusterId: dev.clusterId, ...podIdentity };
+      expect(app.backend.calls('GetPodContainers')).not.toHaveLength(0);
+      for (const [pod] of app.backend.calls('GetPodContainers')) {
+        expect(pod).toEqual(target);
+      }
+      expect(app.backend.calls('ListContainerDirectory')).not.toHaveLength(0);
+      for (const [request] of app.backend.calls('ListContainerDirectory')) {
+        expect(request).toEqual({ target, container: 'api', path: '/' });
+      }
+    });
+
+    it('is offered when only one of the exec verbs is granted', async () => {
+      // Websocket-only clusters grant `get`; SPDY-era roles grant `create`.
+      const { actionIds } = await openPodActions([execDenial('create')]);
+
+      expect(actionIds).toContain(OBJECT_ACTION_IDS.copyFiles);
+    });
+
+    it('is withheld when exec is denied, while the pod’s other actions stay', async () => {
+      const { actionIds } = await openPodActions([execDenial('get'), execDenial('create')]);
+
+      expect(actionIds).toContain(OBJECT_ACTION_IDS.portForward);
+      expect(actionIds).not.toContain(OBJECT_ACTION_IDS.copyFiles);
+    });
+  });
+
   // Helm releases roll back as workloads do: the release panel's Actions menu
   // offers Rollback, the dialog diffs the chosen revision's manifest, and
   // confirming sends the rollback for the release's helm.sh/v3 identity.

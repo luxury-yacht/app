@@ -1,0 +1,139 @@
+/**
+ * frontend/src/modules/file-copy/FileCopyModal.stories.tsx
+ *
+ * Storybook stories for the Copy Files browser. The real dialog renders; only
+ * the backend's folder listings and copy commands are answered here.
+ */
+
+import type { backend, filetransfer } from '@core/backend-api/models';
+import type { Decorator, Meta, StoryObj } from '@storybook/react';
+import { KeyboardProviderDecorator } from '../../../.storybook/decorators/KeyboardProviderDecorator';
+import { ZoomProviderDecorator } from '../../../.storybook/decorators/ZoomProviderDecorator';
+import FileCopyModal from './FileCopyModal';
+
+type Kind = 'directory' | 'file' | 'symlink';
+
+const entry = (name: string, kind: Kind, size = 0, modifiedUnix = 1_796_150_000) =>
+  ({ name, kind, size, modifiedUnix, hasDetails: true }) as filetransfer.Entry;
+
+const LOCAL: backend.LocalDirectoryListing = {
+  path: '/Users/me/Downloads',
+  parent: '/Users/me',
+  home: '/Users/me',
+  entries: [
+    entry('incident-2026-12-01', 'directory'),
+    entry('Screenshots', 'directory'),
+    entry('checkout-values.yaml', 'file', 8_602),
+    entry('feature-flags.json', 'file', 2_150),
+    entry('kubeconfig-staging.yaml', 'file', 5_734),
+    entry('notes.md', 'file', 1_228),
+  ],
+};
+
+const REMOTE: Record<string, filetransfer.Entry[]> = {
+  '/': [
+    entry('bin', 'symlink', 7),
+    entry('etc', 'directory'),
+    entry('var', 'directory'),
+    entry('heap-2026-12-01.hprof', 'file', 222_717_542),
+    entry('customer-ledger-reconciliation-full-export-2026-12-01.tar.gz', 'file', 2_254_857_830),
+  ],
+  '/var': [entry('log', 'directory')],
+  '/var/log': [entry('app.log', 'file', 50_646_220), entry('startup.log', 'file', 12_288)],
+  '/etc': [entry('feature-flags.json', 'file', 1_900), entry('logback.xml', 'file', 1_843)],
+};
+
+interface BackendScenario {
+  /** The program the container lacks, when it cannot be browsed. */
+  missingTool?: string;
+  /** Fails every container listing with this message. */
+  listingError?: string;
+}
+
+// Answers the dialog's backend calls for one story.
+const withBackend =
+  (scenario: BackendScenario = {}): Decorator =>
+  (Story) => {
+    window.__storybookBackendOverrides ||= {};
+    Object.assign(window.__storybookBackendOverrides, {
+      GetPodContainers: () =>
+        Promise.resolve([
+          { name: 'checkout-api', isInit: false, isEphemeral: false },
+          { name: 'istio-proxy', isInit: false, isEphemeral: false },
+        ]),
+      ListLocalDirectory: () => Promise.resolve(LOCAL),
+      ListContainerDirectory: (request: backend.ContainerDirectoryRequest) =>
+        scenario.listingError
+          ? Promise.reject(new Error(scenario.listingError))
+          : Promise.resolve({
+              path: request.path,
+              parent: request.path === '/' ? '' : request.path.replace(/\/[^/]+$/, '') || '/',
+              entries: scenario.missingTool ? [] : (REMOTE[request.path] ?? []),
+              truncated: false,
+              detailsAvailable: true,
+              missingTool: scenario.missingTool,
+            }),
+      // A copy that never ends, so the progress strip stays on screen.
+      StartFileTransfer: (request: backend.FileTransferRequest) =>
+        Promise.resolve({
+          id: 'story-transfer',
+          clusterId: request.target.clusterId,
+          direction: request.direction,
+          totalBytes: 0,
+        }),
+      CancelFileTransfer: () => Promise.resolve(),
+      GetClusterWorkspaceStateForWindow: () =>
+        Promise.resolve({ selectedKubeconfigs: [], visibleClusterId: '', clusters: {} }),
+    });
+    return <Story />;
+  };
+
+const meta: Meta<typeof FileCopyModal> = {
+  title: 'Modals/FileCopyModal',
+  component: FileCopyModal,
+  decorators: [KeyboardProviderDecorator, ZoomProviderDecorator],
+  args: {
+    target: {
+      clusterId: 'config:prod-us-east-1',
+      clusterName: 'prod-us-east-1',
+      group: '',
+      version: 'v1',
+      kind: 'Pod',
+      namespace: 'payments',
+      name: 'checkout-api-7d9f8b6c4-x2kqp',
+    },
+    onClose: () => undefined,
+  },
+};
+
+export default meta;
+type Story = StoryObj<typeof FileCopyModal>;
+
+/** Both folders listed; select a row on either side to offer the copy. */
+export const Browsing: Story = { decorators: [withBackend()] };
+
+/** A minimal image without `ls`: the container side says so, the local side still works. */
+export const ContainerWithoutLs: Story = { decorators: [withBackend({ missingTool: 'ls' })] };
+
+/** The container folder could not be listed. */
+export const ListingFailed: Story = {
+  decorators: [
+    withBackend({ listingError: "ls: cannot open directory '/root': Permission denied" }),
+  ],
+};
+
+/** A long pod name, namespace and cluster name stay on one line. */
+export const LongNames: Story = {
+  decorators: [withBackend()],
+  args: {
+    target: {
+      clusterId: 'config:long',
+      clusterName: 'arn:aws:eks:us-east-1:123456789012:cluster/prod-payments-blue',
+      group: '',
+      version: 'v1',
+      kind: 'Pod',
+      namespace: 'payments-reconciliation-batch',
+      name: 'checkout-api-canary-with-a-very-long-deployment-name-7d9f8b6c4-x2kqp',
+    },
+  },
+};

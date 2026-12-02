@@ -38,7 +38,7 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 | Permissions | `docs/architecture/permissions.md` | permission gates, capabilities, action hooks |
 | Large tables | `docs/architecture/large-data.md`, `docs/frontend/gridtable.md` | typed queries, resource tables, `GridTable` |
 | Object panel/map | `docs/frontend/component-structure.md`, `docs/workflows/object-map.md` | object panel and map modules |
-| Operations | `docs/workflows/logs/overview.md`, `docs/workflows/operation-lifecycle.md`, `docs/workflows/shell-debug.md` | log/session/maintenance services and UI |
+| Operations | `docs/workflows/logs/overview.md`, `docs/workflows/operation-lifecycle.md`, `docs/workflows/shell-debug.md`, `docs/workflows/file-copy.md` | log/session/maintenance services and UI |
 
 Shared data/UI boundaries (snapshot vs `backend/resources`, `dataAccess`,
 `statusPresentation`, `ResourceLink.ref`, resource metrics, live age) are

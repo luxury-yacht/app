@@ -103,6 +103,9 @@ type OperationsCoordinator struct {
 	portForwardSessions   map[string]*portForwardSessionInternal
 	portForwardSessionsMu sync.Mutex
 
+	fileTransfers   map[string]*fileTransfer
+	fileTransfersMu sync.Mutex
+
 	runtimeOperations   *runtimeOperationRegistry
 	runtimeOperationsMu sync.Mutex
 	operationEpochs     map[string]uint64
@@ -145,6 +148,7 @@ func NewOperationsCoordinator(dependencies OperationsCoordinatorDependencies) *O
 		websocketExec:       websocketExecutor,
 		shellSessions:       make(map[string]*shellSession),
 		portForwardSessions: make(map[string]*portForwardSessionInternal),
+		fileTransfers:       make(map[string]*fileTransfer),
 		runtimeOperations:   newRuntimeOperationRegistry(),
 		operationEpochs:     make(map[string]uint64),
 		shellStarts:         make(map[*shellStart]struct{}),

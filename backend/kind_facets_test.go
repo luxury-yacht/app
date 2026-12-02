@@ -59,6 +59,9 @@ func TestKindFacetVersionsPassTheBackendTargetChecks(t *testing.T) {
 			if row.Actions.PortForward {
 				require.NoError(t, validatePortForwardTargetGVK(portForwardTargetRef{Group: row.Group, Version: version, Kind: row.Kind, Namespace: "team-a", Name: "example"}), label)
 			}
+			if row.Actions.CopyFiles {
+				require.NoError(t, validateContainerTarget(target, "main"), label)
+			}
 			if row.Actions.Trigger || row.Actions.Suspend {
 				// The CronJob handlers accept only the CronJob identity (workload_actions.go).
 				require.Equal(t, cronjob.Identity.GVK(), schema.GroupVersionKind{Group: row.Group, Version: version, Kind: row.Kind}, label)

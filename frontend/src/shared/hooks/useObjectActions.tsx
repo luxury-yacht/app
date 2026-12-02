@@ -20,6 +20,7 @@ import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import { buildObjectDiffSelection } from '@shared/components/diff/objectDiffSelection';
 import { ObjectMapIcon } from '@shared/components/icons/ObjectMapIcons';
 import {
+  CopyFilesIcon,
   CordonIcon,
   DeleteIcon,
   DiffIcon,
@@ -44,6 +45,8 @@ export interface ObjectActionHandlers {
   onResumeFromZero?: () => void;
   onDelete?: () => void;
   onPortForward?: () => void;
+  // Pod-only: open the Copy Files dialog for the pod's containers.
+  onCopyFiles?: () => void;
   // Node-only: cordon/uncordon share a single handler — the menu picks the
   // label based on object.unschedulable.
   onCordon?: () => void;
@@ -78,6 +81,7 @@ export interface BuildObjectActionsOptions {
     suspend?: PermissionStatus | null;
     delete?: PermissionStatus | null;
     portForward?: PermissionStatus | null;
+    copyFiles?: PermissionStatus | null;
     cordon?: PermissionStatus | null;
     drain?: PermissionStatus | null;
   };
@@ -348,6 +352,23 @@ const buildPortForwardItem = (
   };
 };
 
+const buildCopyFilesItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers,
+  actionLoading: boolean
+): ContextMenuItem | null => {
+  if (!policy.copyFilesEnabled || !handlers.onCopyFiles) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.copyFiles,
+    label: objectActionLabel(OBJECT_ACTION_IDS.copyFiles),
+    icon: <CopyFilesIcon />,
+    onClick: handlers.onCopyFiles,
+    disabled: actionLoading,
+  };
+};
+
 const buildMutationItems = (
   policy: ObjectActionPolicy,
   handlers: ObjectActionHandlers,
@@ -360,6 +381,7 @@ const buildMutationItems = (
     buildScaleItem(policy, handlers),
     ...buildNodeItems(policy, handlers, actionLoading),
     buildPortForwardItem(policy, handlers, actionLoading),
+    buildCopyFilesItem(policy, handlers, actionLoading),
   ]);
 
 const appendDeleteItem = (
@@ -408,6 +430,7 @@ export function buildObjectActionItems({
       resumeFromZero: Boolean(handlers.onResumeFromZero),
       delete: Boolean(handlers.onDelete),
       portForward: Boolean(handlers.onPortForward),
+      copyFiles: Boolean(handlers.onCopyFiles),
       cordon: Boolean(handlers.onCordon),
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),

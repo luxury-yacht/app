@@ -57,6 +57,7 @@ export interface ObjectActionPermissionStatuses {
   suspend?: PermissionStatus | null;
   delete?: PermissionStatus | null;
   portForward?: PermissionStatus | null;
+  copyFiles?: PermissionStatus | null;
   cordon?: PermissionStatus | null;
   drain?: PermissionStatus | null;
 }
@@ -69,6 +70,7 @@ export interface ObjectActionHandlerAvailability {
   resumeFromZero?: boolean;
   delete?: boolean;
   portForward?: boolean;
+  copyFiles?: boolean;
   cordon?: boolean;
   drain?: boolean;
   trigger?: boolean;
@@ -100,6 +102,7 @@ export interface ObjectActionPolicy {
   cordonActionId: typeof OBJECT_ACTION_IDS.cordon | typeof OBJECT_ACTION_IDS.uncordon | null;
   drainEnabled: boolean;
   portForwardEnabled: boolean;
+  copyFilesEnabled: boolean;
   deleteEnabled: boolean;
 }
 
@@ -136,6 +139,17 @@ const resolvePortForwardAvailability = (
   return { show: true, enabled: true, actionId };
 };
 
+// Copy Files addresses one pod's containers, so it needs the kind's facet and
+// the pod's cluster and namespace.
+const copyFilesOffered = (
+  object: ObjectActionData,
+  handlers: ObjectActionHandlerAvailability,
+  capability: ReturnType<typeof lookupObjectCapability>
+): boolean =>
+  Boolean(
+    capability?.copyFiles && handlers.copyFiles && object.clusterId.trim() && object.namespace
+  );
+
 const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   if (typeof object.desiredReplicas === 'number' && Number.isFinite(object.desiredReplicas)) {
     return Math.max(0, object.desiredReplicas);
@@ -158,6 +172,7 @@ const hasPendingPermission = (permissions: ObjectActionPermissionStatuses): bool
       permissions.suspend?.pending ||
       permissions.delete?.pending ||
       permissions.portForward?.pending ||
+      permissions.copyFiles?.pending ||
       permissions.cordon?.pending ||
       permissions.drain?.pending
   );
@@ -221,6 +236,7 @@ const hasActionSection = ({
   object,
   handlers,
   portForward,
+  copyFiles,
   anyPending,
   isCronJob,
 }: {
@@ -229,6 +245,7 @@ const hasActionSection = ({
   object: ObjectActionData;
   handlers: ObjectActionHandlerAvailability;
   portForward: PortForwardAvailability;
+  copyFiles: boolean;
   anyPending: boolean;
   isCronJob: boolean;
 }): boolean =>
@@ -242,6 +259,7 @@ const hasActionSection = ({
       (capability?.cordon && handlers.cordon) ||
       (capability?.drain && handlers.drain) ||
       portForward.show ||
+      copyFiles ||
       (context !== 'gridtable' && handlers.delete)
   );
 
@@ -283,6 +301,8 @@ export const resolveObjectActionPolicy = ({
     Boolean(capability?.drain) && Boolean(handlers.drain) && permissionAllows(permissions.drain);
   const portForwardEnabled =
     portForward.show && portForward.enabled && permissionAllows(permissions.portForward);
+  const copyFiles = copyFilesOffered(object, handlers, capability);
+  const copyFilesEnabled = copyFiles && permissionAllows(permissions.copyFiles);
   const deleteEnabled = Boolean(handlers.delete) && permissionAllows(permissions.delete);
 
   return {
@@ -295,6 +315,7 @@ export const resolveObjectActionPolicy = ({
       object,
       handlers,
       portForward,
+      copyFiles,
       anyPending,
       isCronJob,
     }),
@@ -308,6 +329,7 @@ export const resolveObjectActionPolicy = ({
     cordonActionId,
     drainEnabled,
     portForwardEnabled,
+    copyFilesEnabled,
     deleteEnabled,
   };
 };
@@ -322,6 +344,7 @@ export const objectActionPolicyIds = (policy: ObjectActionPolicy): ObjectActionI
     policy.cordonActionId,
     policy.drainEnabled ? OBJECT_ACTION_IDS.drain : null,
     policy.portForward.show ? policy.portForward.actionId : null,
+    policy.copyFilesEnabled ? OBJECT_ACTION_IDS.copyFiles : null,
     policy.deleteEnabled ? OBJECT_ACTION_IDS.delete : null,
   ];
   return ids.filter((id): id is ObjectActionId => Boolean(id));

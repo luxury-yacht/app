@@ -9,6 +9,9 @@ import * as appupdates$0 from "./internal/appupdates/models.js";
 import * as errorstatus$0 from "./internal/errorstatus/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as filetransfer$0 from "./internal/filetransfer/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as resourcemodel$0 from "./resourcemodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -333,6 +336,55 @@ export interface ClusterWorkspaceState {
 }
 
 /**
+ * ContainerDirectoryListing is the contents of a container directory.
+ */
+export interface ContainerDirectoryListing {
+    /**
+     * Path is the normalized directory that was listed.
+     */
+    "path": string;
+
+    /**
+     * Parent is the directory above Path, empty at the root.
+     */
+    "parent": string;
+    "entries": filetransfer$0.Entry[] | null;
+
+    /**
+     * Truncated is set when the directory holds more entries than a listing returns.
+     */
+    "truncated": boolean;
+
+    /**
+     * DetailsAvailable is false when the container could only report names,
+     * because it has no usable `stat`.
+     */
+    "detailsAvailable": boolean;
+
+    /**
+     * MissingTool names the program the container lacks ("ls") when it cannot
+     * be browsed at all. That is a normal property of minimal images, not an error.
+     */
+    "missingTool"?: string;
+}
+
+/**
+ * ContainerDirectoryRequest names one directory in one container of a Pod.
+ */
+export interface ContainerDirectoryRequest {
+    /**
+     * Target is the complete identity of the Pod, including its cluster.
+     */
+    "target": types$0.ObjectRef;
+    "container": string;
+
+    /**
+     * Path is absolute; empty means the filesystem root.
+     */
+    "path": string;
+}
+
+/**
  * Per-kind detail DTOs are no longer re-exported here. The generated
  * ResourceGateway.Get<Kind> methods (resource_details_generated.go) reference
  * each kind's DTO by its own package (e.g. deployment.DeploymentDetails), and Wails reaches every
@@ -461,6 +513,119 @@ export interface FavoriteTableState {
 }
 
 /**
+ * FileTransfer is a copy that has started.
+ */
+export interface FileTransfer {
+    "id": string;
+    "clusterId": string;
+    "direction": FileTransferDirection;
+
+    /**
+     * TotalBytes is the file content to copy, or 0 when it is not known ahead
+     * of time, as for a download.
+     */
+    "totalBytes": number;
+}
+
+/**
+ * FileTransferDirection says which way a copy goes.
+ */
+export enum FileTransferDirection {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * FileTransferDownload copies from the container to this computer.
+     */
+    FileTransferDownload = "download",
+
+    /**
+     * FileTransferUpload copies from this computer to the container.
+     */
+    FileTransferUpload = "upload",
+};
+
+/**
+ * FileTransferProgressEvent reports a copy's progress and, once, its end.
+ */
+export interface FileTransferProgressEvent {
+    "id": string;
+    "clusterId": string;
+    "status": FileTransferStatus;
+
+    /**
+     * BytesCopied counts file content, not archive framing, so it compares
+     * directly with file sizes.
+     */
+    "bytesCopied": number;
+    "totalBytes": number;
+
+    /**
+     * Skipped counts the symbolic links and special files a download left out.
+     */
+    "skipped"?: number;
+
+    /**
+     * MissingTool names the program the container lacks ("tar") when that is
+     * why the copy failed.
+     */
+    "missingTool"?: string;
+
+    /**
+     * ErrorDetails is the failure's status, set only with the failed status.
+     */
+    "errorDetails"?: errorstatus$0.Status | null;
+}
+
+/**
+ * FileTransferRequest describes one copy between this computer and a container.
+ */
+export interface FileTransferRequest {
+    /**
+     * Target is the complete identity of the Pod, including its cluster.
+     */
+    "target": types$0.ObjectRef;
+    "container": string;
+    "direction": FileTransferDirection;
+
+    /**
+     * RemotePath is the file or directory to download, or the directory an
+     * upload lands in.
+     */
+    "remotePath": string;
+
+    /**
+     * LocalPath is the directory a download lands in, or the file or directory
+     * to upload.
+     */
+    "localPath": string;
+
+    /**
+     * Overwrite lets a download replace an entry of the same name. Without it
+     * the copy is refused before it starts.
+     */
+    "overwrite": boolean;
+}
+
+/**
+ * FileTransferStatus is the lifecycle status of a copy. Every status but
+ * running is final.
+ */
+export enum FileTransferStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    FileTransferStatusRunning = "running",
+    FileTransferStatusCompleted = "completed",
+    FileTransferStatusFailed = "failed",
+    FileTransferStatusCanceled = "canceled",
+};
+
+/**
  * Per-kind detail DTOs are no longer re-exported here. The generated
  * ResourceGateway.Get<Kind> methods (resource_details_generated.go) reference
  * each kind's DTO by its own package (e.g. deployment.DeploymentDetails), and Wails reaches every
@@ -523,6 +688,27 @@ export interface KubernetesAPIClientDiagnostics {
     "status429": number;
     "errors": number;
     "lastRequestMs"?: number;
+}
+
+/**
+ * LocalDirectoryListing is the contents of a directory on this computer.
+ */
+export interface LocalDirectoryListing {
+    /**
+     * Path is the absolute directory that was listed.
+     */
+    "path": string;
+
+    /**
+     * Parent is the directory above Path, empty at a filesystem root.
+     */
+    "parent": string;
+
+    /**
+     * Home is the user's home directory, for showing paths relative to it.
+     */
+    "home": string;
+    "entries": filetransfer$0.Entry[] | null;
 }
 
 /**
@@ -858,6 +1044,13 @@ export enum RuntimeOperationType {
     RuntimeOperationShell = "shell",
     RuntimeOperationPortForward = "port-forward",
     RuntimeOperationDrain = "drain",
+
+    /**
+     * RuntimeOperationFileTransfer is a copy to or from a container. It is
+     * registered so cluster removal and shutdown cancel it; the modal that
+     * started it shows its progress, so it has no Sessions row.
+     */
+    RuntimeOperationFileTransfer = "file-transfer",
 };
 
 /**

@@ -556,6 +556,30 @@ const (
 	ShellSessionCleanupInterval = time.Minute
 )
 
+// Container file copy settings.
+const (
+	// FileTransferRequestTimeout bounds one container directory listing and the
+	// checks that run before a copy starts.
+	FileTransferRequestTimeout = 30 * time.Second
+
+	// FileTransferStopTimeout bounds how long cluster removal and app shutdown
+	// wait for a cancelled copy to remove its partial download.
+	FileTransferStopTimeout = 5 * time.Second
+
+	// FileTransferProgressInterval is how often a running copy reports progress.
+	FileTransferProgressInterval = 250 * time.Millisecond
+
+	// ContainerDirectoryMaxEntries caps the entries one listing returns.
+	ContainerDirectoryMaxEntries = 2000
+
+	// ContainerDirectoryStatBatch is how many entries one stat command
+	// describes, which keeps its argument list well under exec limits.
+	ContainerDirectoryStatBatch = 500
+
+	// ContainerCommandOutputLimit caps the captured output of a listing command.
+	ContainerCommandOutputLimit = 4 << 20
+)
+
 // Shutdown settings.
 const (
 	// RefreshShutdownTimeout bounds refresh manager and refresh HTTP server shutdown.

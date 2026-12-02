@@ -18,6 +18,7 @@ import {
   type ObjectActionName,
   type ObjectActionPayloadField,
   type ObjectActionPermissionSlot,
+  POD_EXEC_PERMISSIONS,
 } from './objectActions.generated';
 
 export { MUTATING_OBJECT_ACTION_IDS, OBJECT_ACTIONS } from './objectActions.generated';
@@ -41,7 +42,8 @@ export interface ObjectActionIdentitySource {
 
 export interface ObjectActionPermissionDescriptor {
   id: string;
-  actionId: MutatingObjectActionId;
+  // Copy Files is gated here without being a RunObjectAction action.
+  actionId: ObjectActionId;
   slot: ObjectActionPermissionSlot;
   clusterId?: string;
   group?: string;
@@ -87,7 +89,7 @@ const requiredRunContract = (actionId: MutatingObjectActionId): ObjectActionRunC
 };
 
 const buildPermissionDescriptor = (
-  actionId: MutatingObjectActionId,
+  actionId: ObjectActionId,
   permission: GeneratedObjectActionPermission,
   source: ObjectActionIdentitySource
 ): ObjectActionPermissionDescriptor | null => {
@@ -171,6 +173,17 @@ export const buildNodeActionPermissionDescriptorMap = (
   }
   return { nodeGet, nodePatch, podEvictionCreate, podDelete };
 };
+
+/**
+ * The alternative pods/exec grants behind Copy Files, in the pod's namespace.
+ * Any one of them is enough, as the backend's own exec check accepts either.
+ */
+export const buildPodExecPermissionDescriptors = (
+  source: ObjectActionIdentitySource
+): ObjectActionPermissionDescriptor[] =>
+  POD_EXEC_PERMISSIONS.map(({ permission }) =>
+    buildPermissionDescriptor(OBJECT_ACTION_IDS.copyFiles, permission, source)
+  ).filter((descriptor) => descriptor !== null);
 
 /** The permission map's answer for an action permission descriptor; null when not yet answered. */
 export const objectActionPermissionStatus = (

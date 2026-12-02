@@ -6,6 +6,8 @@ interface ShellSessionBarProps {
   fallbackShell: string;
   ending: boolean;
   onEnd: () => Promise<void>;
+  /** Opens the Copy Files browser on this session's container; absent for a node shell. */
+  onCopyFiles?: () => void;
 }
 
 // Shown while a session is connected. End stays disabled until the session exists.
@@ -15,6 +17,7 @@ export default function ShellSessionBar({
   fallbackShell,
   ending,
   onEnd,
+  onCopyFiles,
 }: Readonly<ShellSessionBarProps>) {
   const shell = session?.command?.[0] ?? fallbackShell;
   // A node shell runs in the debug pod the backend created for it.
@@ -24,14 +27,26 @@ export default function ShellSessionBar({
       <span className="shell-tab__session-summary">
         {[subject, shell].filter(Boolean).join(' · ')}
       </span>
-      <button
-        type="button"
-        className="button generic shell-tab__end-session"
-        onClick={() => void onEnd()}
-        disabled={!session || ending}
-      >
-        End Session
-      </button>
+      <div className="shell-tab__session-actions">
+        {!!onCopyFiles && (
+          <button
+            type="button"
+            className="button generic shell-tab__end-session"
+            onClick={onCopyFiles}
+            disabled={!session}
+          >
+            Copy Files
+          </button>
+        )}
+        <button
+          type="button"
+          className="button generic shell-tab__end-session"
+          onClick={() => void onEnd()}
+          disabled={!session || ending}
+        >
+          End Session
+        </button>
+      </div>
     </div>
   );
 }

@@ -46,7 +46,8 @@ const combineRequiredPermissions = (
   };
 };
 
-const combineAlternativePermissions = (
+/** One answer for grants where any one suffices; null while none is answered. */
+export const combineAlternativePermissions = (
   permissions: Array<PermissionStatus | null>
 ): PermissionStatus | null => {
   if (permissions.some(isAllowed)) {

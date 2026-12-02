@@ -22,6 +22,7 @@ const (
 	ScaleToZero              ID            = "scale-to-zero"
 	ResumeFromZero           ID            = "resume-from-zero"
 	PortForward              ID            = "port-forward"
+	CopyFiles                ID            = "copy-files"
 	Cordon                   ID            = "cordon"
 	Uncordon                 ID            = "uncordon"
 	Drain                    ID            = "drain"
@@ -116,6 +117,9 @@ var Definitions = []Definition{
 	{Key: "scaleToZero", ID: ScaleToZero, Label: "Scale to 0", BackendAction: BackendScale, PayloadFields: []PayloadField{"replicas"}, Permission: &PermissionTemplate{ID: "scale", Slot: "scale", Verb: "update", Subresource: "scale", Namespace: true, Name: true}, FrontendPermission: scaleFrontendPermission, BackendPermission: scaleBackendPermission, DeniedReason: scaleDeniedReason},
 	{Key: "resumeFromZero", ID: ResumeFromZero, Label: "Resume from 0", BackendAction: BackendScale, PayloadFields: []PayloadField{"replicas"}, Permission: &PermissionTemplate{ID: "scale", Slot: "scale", Verb: "update", Subresource: "scale", Namespace: true, Name: true}, FrontendPermission: scaleFrontendPermission, BackendPermission: scaleBackendPermission, DeniedReason: scaleDeniedReason},
 	{Key: "portForward", ID: PortForward, Label: "Port Forward", BackendAction: BackendPortForward, PayloadFields: []PayloadField{"portForward"}, Permission: fixedPermission("port-forward", "portForward", "create", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "portforward", namespace: true, name: false}), FrontendPermission: "core/v1 Pod portforward create", BackendPermission: "resourcePermissionCheck(pod-portforward, create)", DeniedReason: "port-forward permission state"},
+	// Copy Files opens a frontend dialog whose own commands check the exec grant,
+	// so it has no backend action; PodExecPermissions gates the menu item.
+	{Key: "copyFiles", ID: CopyFiles, Label: "Copy Files"},
 	{Key: "cordon", ID: Cordon, Label: "Cordon", BackendAction: BackendCordon, Permission: fixedPermission(nodePatchPermissionID, "cordon", "patch", fixedPermissionTarget{group: "", version: "v1", kind: "Node", subresource: "", namespace: false, name: false}), FrontendPermission: "core/v1 Node get and patch", BackendPermission: "resourcePermissionCheck(node, get) and resourcePermissionCheck(node, patch)", DeniedReason: "cordon permission state"},
 	{Key: "uncordon", ID: Uncordon, Label: "Uncordon", BackendAction: BackendUncordon, Permission: fixedPermission(nodePatchPermissionID, "cordon", "patch", fixedPermissionTarget{group: "", version: "v1", kind: "Node", subresource: "", namespace: false, name: false}), FrontendPermission: "core/v1 Node get and patch", BackendPermission: "resourcePermissionCheck(node, get) and resourcePermissionCheck(node, patch)", DeniedReason: "cordon permission state"},
 	{Key: "drain", ID: Drain, Label: "Drain", BackendAction: BackendStartDrain, PayloadFields: []PayloadField{"drainOptions"}, Permission: fixedPermission(nodePatchPermissionID, "drain", "patch", fixedPermissionTarget{group: "", version: "v1", kind: "Node", subresource: "", namespace: false, name: false}), FrontendPermission: "core/v1 Node get+patch and Pod eviction create or Pod delete", BackendPermission: "resourcePermissionCheck(node, get) and resourcePermissionCheck(node, patch) and resourcePermissionCheck(pod-eviction, create optional) and resourcePermissionCheck(pod-delete, delete optional)", DeniedReason: "drain permission state"},
@@ -149,4 +153,12 @@ var NodePermissions = []PermissionTemplate{
 	*fixedPermission(nodePatchPermissionID, "cordon", "patch", fixedPermissionTarget{group: "", version: "v1", kind: "Node", subresource: "", namespace: false, name: false}),
 	*fixedPermission("pod-eviction-create", "drain", "create", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "eviction", namespace: false, name: false}),
 	*fixedPermission("pod-delete", "drain", "delete", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "", namespace: false, name: false}),
+}
+
+// PodExecPermissions are the alternative grants for running a command in a
+// pod's container. Websocket exec upgrades a GET and SPDY a POST, so either
+// verb suffices; an action gated by them is offered when any one is allowed.
+var PodExecPermissions = []PermissionTemplate{
+	*fixedPermission("pod-exec-get", "copyFiles", "get", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "exec", namespace: true, name: false}),
+	*fixedPermission("pod-exec-create", "copyFiles", "create", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "exec", namespace: true, name: false}),
 }

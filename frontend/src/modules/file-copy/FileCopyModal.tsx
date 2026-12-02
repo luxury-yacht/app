@@ -1,0 +1,604 @@
+/**
+ * frontend/src/modules/file-copy/FileCopyModal.tsx
+ *
+ * Copies files between this computer and a container of a Pod. Two panes show
+ * a folder on each side; selecting an entry on one side offers to copy it to
+ * the folder open on the other. Closing the dialog cancels a running copy.
+ */
+
+import type { backend } from '@core/backend-api/models';
+import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
+import { Dropdown } from '@shared/components/dropdowns/Dropdown';
+import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
+import { CheckIcon, CopyFilesIcon } from '@shared/components/icons/SharedIcons';
+import ModalHeader from '@shared/components/modals/ModalHeader';
+import ModalSurface from '@shared/components/modals/ModalSurface';
+import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
+import { getKindBadgeClassName } from '@shared/utils/kindBadgeColors';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ObjectReadTarget,
+  readContainerDirectory,
+  readLocalDirectory,
+  readPodContainers,
+  requestData,
+} from '@/core/data-access';
+import { FileCopyPane } from './FileCopyPane';
+import {
+  abbreviateHome,
+  type BrowserEntry,
+  type CopyPlan,
+  type FileCopySelection,
+  type FileCopyTarget,
+  formatFileSize,
+  joinLocalPath,
+  joinRemotePath,
+  type PaneSide,
+  planCopy,
+} from './fileCopyModel';
+import { type DirectoryPane, type PaneListing, useDirectoryPane } from './useDirectoryPane';
+import { type TransferState, type TransferSubject, useFileTransfer } from './useFileTransfer';
+import './FileCopyModal.css';
+
+interface FileCopyModalProps {
+  /** The Pod to copy to and from, or null to hide the dialog. */
+  target: FileCopyTarget | null;
+  onClose: () => void;
+}
+
+/** A selection, with the folder it was made in so it ends when the pane moves on. */
+interface PaneSelection extends FileCopySelection {
+  path: string;
+}
+
+const toLocalListing = (listing: backend.LocalDirectoryListing): PaneListing => ({
+  path: listing.path,
+  parent: listing.parent === '' ? null : listing.parent,
+  entries: listing.entries ?? [],
+  truncated: false,
+  detailsAvailable: true,
+  missingTool: null,
+  home: listing.home,
+});
+
+const toRemoteListing = (listing: backend.ContainerDirectoryListing | null): PaneListing => {
+  if (!listing) {
+    throw new Error('The container returned no listing.');
+  }
+  return {
+    path: listing.path,
+    parent: listing.parent === '' ? null : listing.parent,
+    entries: listing.entries ?? [],
+    truncated: listing.truncated,
+    detailsAvailable: listing.detailsAvailable,
+    missingTool: listing.missingTool || null,
+    home: '',
+  };
+};
+
+const readLocalListing = (path: string) => readLocalDirectory(path).then(toLocalListing);
+
+// A typed container path is always absolute.
+const absoluteRemotePath = (typed: string): string => {
+  const trimmed = typed.trim();
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+};
+
+const trimTypedPath = (typed: string): string => typed.trim();
+
+const BLOCKED_SENTENCES = {
+  symlink: 'is a symbolic link, which can’t be copied. Open the folder it points to instead.',
+  special: 'is a special file, which can’t be copied.',
+} as const;
+
+interface CopySentenceProps {
+  plan: CopyPlan;
+  /** The destination folder as shown to the user. */
+  destination: string;
+  confirmingReplace: boolean;
+}
+
+/** The footer line that says, in words, what the copy button will do. */
+const CopySentence = ({ plan, destination, confirmingReplace }: CopySentenceProps) => {
+  if (plan.status === 'idle') {
+    return <>Select a file or folder on either side.</>;
+  }
+  if (plan.status === 'blocked') {
+    return (
+      <>
+        <code>{plan.name}</code> {BLOCKED_SENTENCES[plan.reason]}
+      </>
+    );
+  }
+  if (confirmingReplace) {
+    return (
+      <>
+        <code>{plan.name}</code> already exists in <code>{destination}</code>. Replace it?
+      </>
+    );
+  }
+  return (
+    <>
+      {plan.direction === 'download' ? 'Download' : 'Upload'} <code>{plan.name}</code>
+      {plan.knownBytes === null ? '' : ` (${formatFileSize(plan.knownBytes)})`} to{' '}
+      <code>{destination}</code>
+    </>
+  );
+};
+
+const transferStats = (bytesCopied: number, totalBytes: number): string =>
+  totalBytes > 0
+    ? `${formatFileSize(bytesCopied)} of ${formatFileSize(totalBytes)}`
+    : `${formatFileSize(bytesCopied)} copied`;
+
+interface TransferStripProps {
+  state: TransferState;
+  onCancel: () => void;
+}
+
+/** Progress of the running copy, or how the last one ended. */
+const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
+  if (state.phase === 'idle') {
+    return null;
+  }
+  const { subject } = state;
+  if (state.phase === 'failed') {
+    return (
+      <div className="file-copy-transfer" role="alert">
+        <ErrorSurface kind="reported" message={state.message} />
+      </div>
+    );
+  }
+  if (state.phase === 'completed') {
+    return (
+      <div className="file-copy-transfer file-copy-transfer--done" role="status">
+        <CheckIcon width={16} height={16} />
+        <span className="file-copy-transfer-text">
+          Copied <code>{subject.name}</code> ({formatFileSize(state.bytesCopied)}) to{' '}
+          <code>{subject.destination}</code>
+          {state.skipped > 0 ? ` · ${state.skipped} links or special files skipped` : ''}
+        </span>
+      </div>
+    );
+  }
+  const known = state.totalBytes > 0;
+  return (
+    <div className="file-copy-transfer">
+      <div className="file-copy-transfer-line">
+        <span className="file-copy-transfer-text">
+          {subject.direction === 'download' ? 'Downloading' : 'Uploading'}{' '}
+          <code>{subject.name}</code> to <code>{subject.destination}</code>
+        </span>
+        <span className="file-copy-transfer-stats">
+          {transferStats(state.bytesCopied, state.totalBytes)}
+        </span>
+        <button type="button" className="button cancel" onClick={onCancel}>
+          Cancel Copy
+        </button>
+      </div>
+      {/* Without a value the bar is indeterminate: a download's size may be unknown. */}
+      <progress
+        className="file-copy-progress"
+        aria-label="Copy progress"
+        max={known ? state.totalBytes : undefined}
+        value={known ? Math.min(state.bytesCopied, state.totalBytes) : undefined}
+      />
+    </div>
+  );
+};
+
+const selectedNameOn = (selection: PaneSelection | null, side: PaneSide): string | null =>
+  selection?.side === side ? selection.entry.name : null;
+
+// A selection lasts only while its pane still shows the folder it was made in.
+const liveSelection = (
+  selection: PaneSelection | null,
+  panes: Record<PaneSide, DirectoryPane>
+): PaneSelection | null =>
+  selection && panes[selection.side].listing?.path === selection.path ? selection : null;
+
+const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | undefined) => {
+  const [containers, setContainers] = useState<string[]>(preferred ? [preferred] : []);
+  const [container, setContainer] = useState<string | null>(preferred ?? null);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    requestData({
+      resource: 'pod-containers',
+      reason: 'user',
+      read: () => readPodContainers(objectTarget),
+    })
+      .then((result) => {
+        if (cancelled || result.status !== 'executed') {
+          return;
+        }
+        // Init containers have exited; nothing can be copied to or from them.
+        const names = (result.data ?? [])
+          .filter((podContainer) => !podContainer.isInit)
+          .map((podContainer) => podContainer.name);
+        setContainers((known) => Array.from(new Set([...known, ...names])));
+        setContainer((current) => current ?? names[0] ?? null);
+      })
+      .catch((failure: unknown) => {
+        if (!cancelled) {
+          setError(failure);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [objectTarget]);
+
+  return { containers, container, setContainer, error };
+};
+
+/** Both folders, and the container the remote one belongs to. */
+const useBrowserPanes = (
+  objectTarget: ObjectReadTarget,
+  preferredContainer: string | undefined
+) => {
+  const podContainers = usePodContainers(objectTarget, preferredContainer);
+  const { container } = podContainers;
+  const readRemoteListing = useMemo(
+    () =>
+      container
+        ? (path: string) =>
+            readContainerDirectory(objectTarget, container, path).then(toRemoteListing)
+        : null,
+    [objectTarget, container]
+  );
+  const local = useDirectoryPane({
+    resource: 'local-directory',
+    read: readLocalListing,
+    initialPath: '',
+  });
+  const remoteListing = useDirectoryPane({
+    resource: 'container-directory',
+    read: readRemoteListing,
+    initialPath: '/',
+  });
+  // Without its container list the Pod cannot be browsed at all.
+  const remote = useMemo<DirectoryPane>(
+    () =>
+      podContainers.error
+        ? { ...remoteListing, status: 'error', error: podContainers.error, listing: null }
+        : remoteListing,
+    [remoteListing, podContainers.error]
+  );
+  return { podContainers, local, remote };
+};
+
+interface ArrivedEntry {
+  side: PaneSide;
+  name: string;
+}
+
+/** The one selected row, and what the browser shows about the last copy. */
+const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
+  const [stored, setStored] = useState<PaneSelection | null>(null);
+  const [confirmingReplace, setConfirmingReplace] = useState(false);
+  const [arrived, setArrived] = useState<ArrivedEntry | null>(null);
+
+  const select = useCallback((side: PaneSide, path: string | undefined, entry: BrowserEntry) => {
+    if (path === undefined) {
+      return;
+    }
+    setStored({ side, path, entry });
+    setConfirmingReplace(false);
+    setArrived(null);
+  }, []);
+  const localPath = panes.local.listing?.path;
+  const remotePath = panes.remote.listing?.path;
+  const selectLocal = useCallback(
+    (entry: BrowserEntry) => select('local', localPath, entry),
+    [select, localPath]
+  );
+  const selectRemote = useCallback(
+    (entry: BrowserEntry) => select('remote', remotePath, entry),
+    [select, remotePath]
+  );
+  const clear = useCallback(() => {
+    setStored(null);
+    setConfirmingReplace(false);
+  }, []);
+
+  return {
+    selection: liveSelection(stored, panes),
+    confirmingReplace,
+    setConfirmingReplace,
+    arrived,
+    setArrived,
+    selectLocal,
+    selectRemote,
+    clear,
+  };
+};
+
+const arrivedNameOn = (arrived: ArrivedEntry | null, side: PaneSide): string | null =>
+  arrived?.side === side ? arrived.name : null;
+
+/** The destination folder as the user reads it. */
+const displayDestination = (plan: CopyPlan, home: string): string => {
+  if (plan.status !== 'ready') {
+    return '';
+  }
+  return plan.direction === 'download' ? abbreviateHome(plan.destination, home) : plan.destination;
+};
+
+const copyButtonLabel = (plan: CopyPlan, confirmingReplace: boolean): string => {
+  if (confirmingReplace) {
+    return 'Replace';
+  }
+  return plan.status === 'ready' && plan.direction === 'upload' ? 'Upload' : 'Download';
+};
+
+// Both folders must be listed: one holds the source, the other is where it lands.
+const bothFoldersListed = (local: DirectoryPane, remote: DirectoryPane): boolean =>
+  local.status === 'ready' && remote.status === 'ready' && remote.listing?.missingTool === null;
+
+interface CopyFooterProps {
+  plan: CopyPlan;
+  destination: string;
+  confirmingReplace: boolean;
+  running: boolean;
+  canCopy: boolean;
+  onClose: () => void;
+  onCopy: () => void;
+  onKeepExisting: () => void;
+}
+
+const CopyFooter = ({
+  plan,
+  destination,
+  confirmingReplace,
+  running,
+  canCopy,
+  onClose,
+  onCopy,
+  onKeepExisting,
+}: CopyFooterProps) => (
+  <div className="file-copy-footer">
+    <span
+      className={['file-copy-sentence', plan.status === 'ready' ? '' : 'file-copy-sentence--idle']
+        .filter(Boolean)
+        .join(' ')}
+      role="status"
+    >
+      {running ? null : (
+        <CopySentence plan={plan} destination={destination} confirmingReplace={confirmingReplace} />
+      )}
+    </span>
+    <button type="button" className="button cancel" onClick={onClose}>
+      Close
+    </button>
+    {confirmingReplace && !running && (
+      <button type="button" className="button generic" onClick={onKeepExisting}>
+        Keep Existing
+      </button>
+    )}
+    {!running && (
+      <button
+        type="button"
+        className={`button ${confirmingReplace ? 'warning' : 'save'}`}
+        disabled={!canCopy}
+        onClick={onCopy}
+      >
+        {copyButtonLabel(plan, confirmingReplace)}
+      </button>
+    )}
+  </div>
+);
+
+const FileCopyModalContent = ({
+  target,
+  onClose,
+}: Omit<FileCopyModalProps, 'target'> & { target: FileCopyTarget }) => {
+  const titleId = useId();
+  const modalRef = useRef<HTMLDivElement>(null);
+  const resolveClusterName = useClusterNameResolver();
+  // The dialog belongs to the Pod it opened for, not to later prop updates.
+  const [pod] = useState(target);
+  const objectTarget = useMemo<ObjectReadTarget>(
+    () => ({
+      clusterId: pod.clusterId,
+      group: pod.group,
+      version: pod.version,
+      kind: pod.kind,
+      namespace: pod.namespace,
+      name: pod.name,
+    }),
+    [pod]
+  );
+
+  const { podContainers, local, remote } = useBrowserPanes(objectTarget, pod.container);
+  const { container } = podContainers;
+  const panes = useMemo(() => ({ local, remote }), [local, remote]);
+  const picked = useCopySelection(panes);
+  const { selection, confirmingReplace, setConfirmingReplace, setArrived } = picked;
+
+  const home = local.listing?.home ?? '';
+  const plan = useMemo(
+    () =>
+      planCopy(selection, {
+        local: { path: local.listing?.path ?? '', entries: local.listing?.entries ?? [] },
+        remote: { path: remote.listing?.path ?? '', entries: remote.listing?.entries ?? [] },
+      }),
+    [selection, local.listing, remote.listing]
+  );
+  const destination = displayDestination(plan, home);
+
+  const { refresh: refreshLocal } = local;
+  const { refresh: refreshRemote } = remote;
+  const handleCompleted = useCallback(
+    (subject: TransferSubject) => {
+      // The copy landed on the other side; show it there.
+      const side: PaneSide = subject.direction === 'download' ? 'local' : 'remote';
+      setArrived({ side, name: subject.name });
+      (side === 'local' ? refreshLocal : refreshRemote)();
+    },
+    [refreshLocal, refreshRemote, setArrived]
+  );
+  const transfer = useFileTransfer({ clusterId: pod.clusterId, onCompleted: handleCompleted });
+  const running = transfer.state.phase === 'running';
+
+  const { cancel: cancelTransfer, start: startTransfer } = transfer;
+  const requestClose = useCallback(() => {
+    cancelTransfer();
+    onClose();
+  }, [cancelTransfer, onClose]);
+
+  useModalFocusTrap({
+    ref: modalRef,
+    onEscape: () => {
+      requestClose();
+      return true;
+    },
+  });
+
+  const canCopy = plan.status === 'ready' && container !== null && bothFoldersListed(local, remote);
+
+  const handleCopy = () => {
+    if (plan.status !== 'ready' || !canCopy || container === null) {
+      return;
+    }
+    if (plan.replaces && !confirmingReplace) {
+      setConfirmingReplace(true);
+      return;
+    }
+    setConfirmingReplace(false);
+    setArrived(null);
+    void startTransfer({
+      request: {
+        target: { ...objectTarget, namespace: pod.namespace },
+        container,
+        direction: plan.direction as backend.FileTransferDirection,
+        remotePath: plan.remotePath,
+        localPath: plan.localPath,
+        overwrite: plan.replaces,
+      },
+      subject: {
+        direction: plan.direction,
+        name: plan.name,
+        destination,
+        knownBytes: plan.knownBytes,
+      },
+    });
+  };
+
+  const { setContainer } = podContainers;
+  const { clear: clearSelection } = picked;
+  const handleContainerChange = (value: string | string[]) => {
+    const next = Array.isArray(value) ? value[0] : value;
+    if (next) {
+      setContainer(next);
+      clearSelection();
+    }
+  };
+
+  const localChildPath = useCallback(
+    (name: string) => joinLocalPath(local.listing?.path ?? '', name),
+    [local.listing?.path]
+  );
+  const remoteChildPath = useCallback(
+    (name: string) => joinRemotePath(remote.listing?.path ?? '/', name),
+    [remote.listing?.path]
+  );
+  const clusterName = pod.clusterName ?? resolveClusterName(pod.clusterId) ?? pod.clusterId;
+  const activeSide = running ? null : (selection?.side ?? null);
+
+  return (
+    <ModalSurface
+      modalRef={modalRef}
+      labelledBy={titleId}
+      onClose={requestClose}
+      containerClassName="file-copy-modal"
+    >
+      <ModalHeader
+        title="Copy Files"
+        titleId={titleId}
+        icon={CopyFilesIcon}
+        onClose={requestClose}
+        closeLabel="Close dialog"
+      />
+      <div className="file-copy-target">
+        <span className={getKindBadgeClassName(pod.kind)}>{pod.kind}</span>
+        <span className="file-copy-target-name">{pod.name}</span>
+        <span className="file-copy-target-meta">
+          Namespace {pod.namespace} · Cluster {clusterName}
+        </span>
+      </div>
+      <div className="file-copy-panes">
+        <FileCopyPane
+          title="This Computer"
+          pathLabel="Local folder"
+          rowScope="local"
+          pane={local}
+          displayPath={abbreviateHome(local.path, home)}
+          resolveTypedPath={trimTypedPath}
+          childPath={localChildPath}
+          selectedName={selectedNameOn(selection, 'local')}
+          arrivedName={arrivedNameOn(picked.arrived, 'local')}
+          active={activeSide === 'local'}
+          disabled={running}
+          onSelect={picked.selectLocal}
+          onClearSelection={clearSelection}
+        />
+        <FileCopyPane
+          title="Container"
+          pathLabel="Container folder"
+          rowScope={`${pod.clusterId}|${pod.namespace}/${pod.name}/${container ?? ''}`}
+          pane={remote}
+          displayPath={remote.path}
+          resolveTypedPath={absoluteRemotePath}
+          childPath={remoteChildPath}
+          selectedName={selectedNameOn(selection, 'remote')}
+          arrivedName={arrivedNameOn(picked.arrived, 'remote')}
+          active={activeSide === 'remote'}
+          disabled={running}
+          onSelect={picked.selectRemote}
+          onClearSelection={clearSelection}
+          headerControl={
+            <Dropdown
+              options={podContainers.containers.map((name) => ({ value: name, label: name }))}
+              value={container ?? ''}
+              onChange={handleContainerChange}
+              disabled={running}
+              placeholder="No containers"
+              ariaLabel="Container"
+            />
+          }
+        />
+      </div>
+      <TransferStrip state={transfer.state} onCancel={cancelTransfer} />
+      <CopyFooter
+        plan={plan}
+        destination={destination}
+        confirmingReplace={confirmingReplace}
+        running={running}
+        canCopy={canCopy}
+        onClose={requestClose}
+        onCopy={handleCopy}
+        onKeepExisting={() => setConfirmingReplace(false)}
+      />
+    </ModalSurface>
+  );
+};
+
+function FileCopyModal({ target, onClose }: Readonly<FileCopyModalProps>) {
+  if (!target) {
+    return null;
+  }
+  // A different Pod is a different dialog, with its own folders and selection.
+  const key = [
+    target.clusterId,
+    target.group,
+    target.version,
+    target.kind,
+    target.namespace,
+    target.name,
+  ].join('|');
+  return <FileCopyModalContent key={key} target={target} onClose={onClose} />;
+}
+
+export default FileCopyModal;

@@ -1,0 +1,92 @@
+package backend
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+)
+
+func setTestHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
+func TestListLocalDirectoryOpensDownloadsByDefault(t *testing.T) {
+	home := setTestHome(t)
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.MkdirAll(filepath.Join(downloads, "incident"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(downloads, "notes.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	listing, err := (&DesktopShell{}).ListLocalDirectory("")
+	if err != nil {
+		t.Fatalf("ListLocalDirectory: %v", err)
+	}
+	if listing.Path != downloads || listing.Parent != home || listing.Home != home {
+		t.Fatalf("listing = %+v, want Downloads under %s", listing, home)
+	}
+	sizes := map[string]int64{}
+	for _, entry := range listing.Entries {
+		sizes[entry.Name] = entry.Size
+	}
+	if len(sizes) != 2 || sizes["notes.md"] != 5 {
+		t.Fatalf("entries = %+v, want incident and a 5-byte notes.md", listing.Entries)
+	}
+}
+
+func TestListLocalDirectoryFallsBackToHomeWithoutDownloads(t *testing.T) {
+	home := setTestHome(t)
+	listing, err := (&DesktopShell{}).ListLocalDirectory("")
+	if err != nil {
+		t.Fatalf("ListLocalDirectory: %v", err)
+	}
+	if listing.Path != home {
+		t.Fatalf("Path = %q, want the home directory %q", listing.Path, home)
+	}
+}
+
+func TestListLocalDirectoryExpandsTheHomeShorthand(t *testing.T) {
+	home := setTestHome(t)
+	if err := os.MkdirAll(filepath.Join(home, "Desktop"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listing, err := (&DesktopShell{}).ListLocalDirectory("~/Desktop")
+	if err != nil {
+		t.Fatalf("ListLocalDirectory: %v", err)
+	}
+	if listing.Path != filepath.Join(home, "Desktop") {
+		t.Fatalf("Path = %q", listing.Path)
+	}
+}
+
+// The path bar is free text, so a path that cannot be listed is a routine
+// outcome the pane shows, never an application failure.
+func TestListLocalDirectoryTreatsUnlistablePathsAsRoutine(t *testing.T) {
+	home := setTestHome(t)
+	file := filepath.Join(home, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"missing":  filepath.Join(home, "nope"),
+		"relative": "Downloads",
+		"a file":   file,
+	} {
+		_, err := (&DesktopShell{}).ListLocalDirectory(path)
+		if err == nil {
+			t.Errorf("%s: expected an error", name)
+			continue
+		}
+		if status := errorstatus.Classify(err); !status.Expected {
+			t.Errorf("%s: status = %+v, want an expected outcome", name, status)
+		}
+	}
+}

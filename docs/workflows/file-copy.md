@@ -1,0 +1,100 @@
+# Container File Copy Contract
+
+Copy Files moves files and folders between this computer and a container of a
+Pod. It is a cluster-scoped runtime operation
+([operation-lifecycle.md](operation-lifecycle.md)) that uses the same
+`pods/exec` access as a shell ([shell-debug.md](shell-debug.md)).
+
+## Agent Contract
+
+- A copy is a tar stream over `pods/exec`, the mechanism `kubectl cp` uses, so
+  the container needs `tar`. Browsing a container folder runs `ls -1Ap`, then
+  `stat -c` in batches for size, time and real kind. A container without `ls`
+  cannot be browsed and one without `stat` lists names only; both are normal
+  outcomes of minimal images and are reported as data
+  (`ContainerDirectoryListing.MissingTool`, `DetailsAvailable`), never as
+  errors. A copy that fails for lack of `tar` names it in
+  `FileTransferProgressEvent.MissingTool`.
+- Every command receives container paths as arguments, never through a shell.
+  Container paths must be absolute (`filetransfer.CleanRemotePath`), which also
+  means none can be read as an option. A download archives `./<name>` from the
+  entry's parent so names starting with `-` are safe.
+- Requests carry the Pod's complete `ResourceRef`, cluster included, plus the
+  container. `ListContainerDirectory` and `StartFileTransfer` reject any target
+  that is not a core/v1 Pod and check exec permission (get or create on
+  `pods/exec`) before running anything.
+- The archive a download receives comes from the container and is not trusted:
+  - Entries that are absolute or leave the destination are refused
+    (`filetransfer.ErrUnsafeArchive`).
+  - Symbolic links, hard links and special files are never created, so no later
+    entry can be redirected through one. The final event counts them in
+    `Skipped`. A link is therefore not copyable; the browser says so instead of
+    offering the copy.
+  - Only the one entry that was asked for may land in the destination. An
+    archive holding any other top-level name fails the copy, even with
+    overwrite on.
+- A download extracts into a hidden staging folder inside the destination and
+  renames the result into place only on success. A failed or cancelled
+  download leaves nothing behind, and an existing entry of the same name is
+  replaced only when the request sets `Overwrite`; without it the copy is
+  refused before anything runs.
+- An upload zeroes ownership in the archive, so a root process in the container
+  does not chown files to the local user's uid. A cancelled or failed upload
+  may leave partial files in the container; nothing there can roll them back.
+- `StartFileTransfer` returns once the copy is registered and running.
+  Progress and the single final status (`completed`, `failed`, `canceled`)
+  arrive as `file-transfer:progress` events keyed by the returned id. A short
+  copy can end before the start call returns, so a consumer subscribes first
+  and keeps early events until it knows its id. Byte counts are file content,
+  not archive framing, so they compare directly with listed sizes. An upload
+  knows its total; a download's total is whatever the listing knew.
+- A copy registers with the runtime-operation registry at its cluster's
+  operation epoch before its stream starts. Cluster removal and shutdown cancel
+  it and wait, bounded by `config.FileTransferStopTimeout`, until it has removed
+  its staging folder. `CancelFileTransfer` is idempotent. A cancelled copy
+  reports `canceled`, never a failure.
+- The Copy Files dialog owns its copy: closing the dialog (or unmounting it)
+  cancels a running copy, and nothing else shows its progress. A file copy has
+  no Sessions row.
+- Failures of the container's commands are the container's outcome
+  (`errorstatus.ClusterOutcome`) and carry its own stderr as the message.
+  Failures of this computer's filesystem (a missing or unwritable folder, a
+  name already taken) are routine too. Neither is an application failure.
+- The local pane lists folders through `DesktopShell.ListLocalDirectory`. Its
+  path is free text typed by the user, so a path that cannot be listed is a
+  routine outcome. An empty path opens `~/Downloads`, or the home folder when
+  there is none; a leading `~` is the home folder.
+
+## Browser Rules
+
+- Two panes, This Computer and Container, each render the shared `GridTable`.
+  A pointer click selects a row; a folder's name (or a link's, which may point
+  at a folder) opens it; Enter opens a focused folder and selects anything
+  else ([gridtable-interaction.md](../frontend/gridtable-interaction.md)).
+- One row is selected at a time across both panes. The side it is on decides
+  the direction: a container row downloads into the local folder shown, a
+  local row uploads into the container folder shown. The footer states the
+  copy in words beside the one primary button.
+- A name already present in the destination folder asks before replacing it.
+- A selection ends when its pane shows another folder.
+
+## Ownership
+
+- Commands, tar streams, listing parsers and local staging:
+  `backend/internal/filetransfer`
+- Listing and copy commands, lifecycle and cleanup:
+  `backend.OperationsCoordinator`, implemented by `backend/file_transfers.go`
+- Local folder listing: `backend/desktop_shell_local_files.go`
+- Browser UI: `frontend/src/modules/file-copy`. It opens from the Pod Actions
+  menu and from the Shell tab's session bar, which passes the connected
+  container.
+
+## Validation
+
+Run the backend tests for `backend/internal/filetransfer` and the
+`file_transfers` cases in `backend`, and the `file-copy` and Shell frontend
+tests. They cover listing, both directions, name clashes, cancellation,
+cluster removal, missing tools and unsafe archives against a scripted
+container. Verify against a real cluster before release: a GNU image and a
+BusyBox image differ in `ls`, `stat` and `tar`, and only the GNU tools have
+been exercised by hand.

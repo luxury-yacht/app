@@ -564,6 +564,42 @@ describe('ShellTab', () => {
     expect(app.errors.records()).toEqual([]);
   });
 
+  const findCopyFilesButton = () =>
+    Array.from(container().querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent === 'Copy Files'
+    );
+
+  it('opens Copy Files for the connected pod and container from the session bar', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      path: '/Users/me/Downloads',
+      parent: '/Users/me',
+      home: '/Users/me',
+      entries: [],
+    }));
+    app.backend.answer('ListContainerDirectory', (request) => ({
+      path: request.path,
+      parent: '',
+      entries: [],
+      truncated: false,
+      detailsAvailable: true,
+    }));
+    await renderShellTab({ clusterName: 'panel-cluster-name' });
+    // Without a session there is no container to copy from yet.
+    expect(findCopyFilesButton()).toBeUndefined();
+    await clickConnectButton();
+    await emitEvent('object-shell:status', { sessionId: 'sess-1', status: 'open' });
+
+    await act(async () => requireValue(findCopyFilesButton(), 'expected Copy Files').click());
+    await flush();
+
+    // The dialog names the cluster as the panel that opened it does.
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('panel-cluster-name');
+    // The browser opens on the shell's own pod and container, cluster included.
+    expect(last(app.backend.calls('ListContainerDirectory'))).toEqual([
+      { target: podTarget(alpha), container: 'app', path: '/' },
+    ]);
+  });
+
   it('treats a session ended from the Sessions list as a normal close right after connecting', async () => {
     await renderShellTab();
     await clickConnectButton();
@@ -1273,6 +1309,20 @@ describe('ShellTab', () => {
       getLatestTerminal()?.triggerData('ls /host\n');
       await flush();
       expect(app.backend.calls('SendShellInput')).toContainEqual(['node-sess', 'ls /host\n']);
+    });
+
+    // Copy Files browses a Pod's containers; a node shell's target is the Node.
+    it('offers no Copy Files for a node shell', async () => {
+      app.backend.answer('StartNodeShellSession', nodeSession);
+      await renderShellTab({ target: nodeTarget(alpha) });
+      await clickStart();
+      await emitEvent('object-shell:status', { sessionId: 'node-sess', status: 'open' });
+
+      const labels = Array.from(container().querySelectorAll('button')).map(
+        (button) => button.textContent
+      );
+      expect(labels).toContain('End Session');
+      expect(labels).not.toContain('Copy Files');
     });
 
     it('starts a node shell from a custom image and shell path', async () => {

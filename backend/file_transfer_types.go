@@ -1,0 +1,112 @@
+package backend
+
+import (
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/internal/filetransfer"
+	"github.com/luxury-yacht/app/backend/resources/types"
+)
+
+const fileTransferProgressEventName = "file-transfer:progress"
+
+// FileTransferDirection says which way a copy goes.
+type FileTransferDirection string
+
+const (
+	// FileTransferDownload copies from the container to this computer.
+	FileTransferDownload FileTransferDirection = "download"
+	// FileTransferUpload copies from this computer to the container.
+	FileTransferUpload FileTransferDirection = "upload"
+)
+
+// FileTransferStatus is the lifecycle status of a copy. Every status but
+// running is final.
+type FileTransferStatus string
+
+const (
+	FileTransferStatusRunning   FileTransferStatus = "running"
+	FileTransferStatusCompleted FileTransferStatus = "completed"
+	FileTransferStatusFailed    FileTransferStatus = "failed"
+	FileTransferStatusCanceled  FileTransferStatus = "canceled"
+)
+
+// ContainerDirectoryRequest names one directory in one container of a Pod.
+type ContainerDirectoryRequest struct {
+	// Target is the complete identity of the Pod, including its cluster.
+	Target    types.ObjectRef `json:"target"`
+	Container string          `json:"container"`
+	// Path is absolute; empty means the filesystem root.
+	Path string `json:"path"`
+}
+
+// ContainerDirectoryListing is the contents of a container directory.
+type ContainerDirectoryListing struct {
+	// Path is the normalized directory that was listed.
+	Path string `json:"path"`
+	// Parent is the directory above Path, empty at the root.
+	Parent  string               `json:"parent"`
+	Entries []filetransfer.Entry `json:"entries"`
+	// Truncated is set when the directory holds more entries than a listing returns.
+	Truncated bool `json:"truncated"`
+	// DetailsAvailable is false when the container could only report names,
+	// because it has no usable `stat`.
+	DetailsAvailable bool `json:"detailsAvailable"`
+	// MissingTool names the program the container lacks ("ls") when it cannot
+	// be browsed at all. That is a normal property of minimal images, not an error.
+	MissingTool string `json:"missingTool,omitempty"`
+}
+
+// LocalDirectoryListing is the contents of a directory on this computer.
+type LocalDirectoryListing struct {
+	// Path is the absolute directory that was listed.
+	Path string `json:"path"`
+	// Parent is the directory above Path, empty at a filesystem root.
+	Parent string `json:"parent"`
+	// Home is the user's home directory, for showing paths relative to it.
+	Home    string               `json:"home"`
+	Entries []filetransfer.Entry `json:"entries"`
+}
+
+// FileTransferRequest describes one copy between this computer and a container.
+type FileTransferRequest struct {
+	// Target is the complete identity of the Pod, including its cluster.
+	Target    types.ObjectRef       `json:"target"`
+	Container string                `json:"container"`
+	Direction FileTransferDirection `json:"direction"`
+	// RemotePath is the file or directory to download, or the directory an
+	// upload lands in.
+	RemotePath string `json:"remotePath"`
+	// LocalPath is the directory a download lands in, or the file or directory
+	// to upload.
+	LocalPath string `json:"localPath"`
+	// Overwrite lets a download replace an entry of the same name. Without it
+	// the copy is refused before it starts.
+	Overwrite bool `json:"overwrite"`
+}
+
+// FileTransfer is a copy that has started.
+type FileTransfer struct {
+	ID        string                `json:"id"`
+	ClusterID string                `json:"clusterId"`
+	Direction FileTransferDirection `json:"direction"`
+	// TotalBytes is the file content to copy, or 0 when it is not known ahead
+	// of time, as for a download.
+	TotalBytes int64 `json:"totalBytes"`
+}
+
+// FileTransferProgressEvent reports a copy's progress and, once, its end.
+type FileTransferProgressEvent struct {
+	ID        string             `json:"id"`
+	ClusterID string             `json:"clusterId"`
+	Status    FileTransferStatus `json:"status"`
+	// BytesCopied counts file content, not archive framing, so it compares
+	// directly with file sizes.
+	BytesCopied int64 `json:"bytesCopied"`
+	TotalBytes  int64 `json:"totalBytes"`
+	// Skipped counts the symbolic links and special files a download left out.
+	Skipped int `json:"skipped,omitempty"`
+	// MissingTool names the program the container lacks ("tar") when that is
+	// why the copy failed.
+	MissingTool string `json:"missingTool,omitempty"`
+	// ErrorDetails is the failure's status, set only with the failed status.
+	ErrorDetails *errorstatus.Status `json:"errorDetails,omitempty"`
+}

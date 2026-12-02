@@ -119,7 +119,7 @@ export const ActionsMenu = React.memo<ActionsMenuProps>(
           <ContextMenu items={menuItems} position={menuPosition} onClose={() => setIsOpen(false)} />
         )}
 
-        {/* All action modals (confirm/scale/scale-to-zero/port-forward/rollback)
+        {/* All action modals (confirm/scale/scale-to-zero/port-forward/copy-files/rollback)
             are owned by the shared controller. */}
         {objectActions.modals}
       </>

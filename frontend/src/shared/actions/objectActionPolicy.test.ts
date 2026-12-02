@@ -142,6 +142,55 @@ describe('resolveObjectActionPolicy', () => {
     expect(replicaSet.portForwardEnabled).toBe(false);
   });
 
+  it('offers Copy Files only for a core/v1 Pod, directly after Port Forward', () => {
+    const copyFilesFor = (object: ObjectActionData) =>
+      resolveObjectActionPolicy({
+        object,
+        context: 'gridtable',
+        handlers: { portForward: true, copyFiles: true },
+        permissions: { portForward: allowed, copyFiles: allowed },
+      });
+    const pod = deployment({ kind: 'Pod', group: '', version: 'v1' });
+
+    const podPolicy = copyFilesFor(pod);
+    expect(podPolicy.copyFilesEnabled).toBe(true);
+    expect(objectActionPolicyIds(podPolicy)).toEqual([
+      OBJECT_ACTION_IDS.portForward,
+      OBJECT_ACTION_IDS.copyFiles,
+    ]);
+
+    // A Deployment forwards ports but has no container of its own to copy from.
+    expect(objectActionPolicyIds(copyFilesFor(deployment()))).toEqual([
+      OBJECT_ACTION_IDS.portForward,
+    ]);
+    // A custom resource that shares the kind name is not a Pod.
+    expect(
+      copyFilesFor(deployment({ kind: 'Pod', group: 'example.com', version: 'v1' }))
+        .copyFilesEnabled
+    ).toBe(false);
+    // The dialog cannot address a pod without its cluster and namespace.
+    expect(copyFilesFor({ ...pod, namespace: undefined }).copyFilesEnabled).toBe(false);
+    expect(copyFilesFor({ ...pod, clusterId: ' ' }).copyFilesEnabled).toBe(false);
+  });
+
+  it('withholds Copy Files until the exec permission is settled and allowed', () => {
+    const copyFilesWith = (copyFiles: { allowed: boolean; pending: boolean } | null) =>
+      resolveObjectActionPolicy({
+        object: deployment({ kind: 'Pod', group: '', version: 'v1' }),
+        context: 'object-panel',
+        handlers: { copyFiles: true },
+        permissions: { copyFiles },
+      });
+
+    expect(copyFilesWith(denied).copyFilesEnabled).toBe(false);
+    expect(copyFilesWith(null).copyFilesEnabled).toBe(false);
+    const pending = copyFilesWith({ allowed: false, pending: true });
+    expect(pending.copyFilesEnabled).toBe(false);
+    // The menu shows its awaiting-permissions header for a pod whose only open check is exec.
+    expect(pending.anyPending).toBe(true);
+    expect(pending.hasActionSection).toBe(true);
+  });
+
   it('does not grant built-in workload actions to a different GVK with the same kind', () => {
     const policy = resolveObjectActionPolicy({
       object: deployment({ group: 'example.com', version: 'v1' }),

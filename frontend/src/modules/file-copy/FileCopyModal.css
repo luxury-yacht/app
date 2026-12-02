@@ -1,0 +1,335 @@
+/**
+ * frontend/src/modules/file-copy/FileCopyModal.css
+ *
+ * Styles for the Copy Files browser: two folder panes over a footer that
+ * states the copy.
+ */
+
+.file-copy-modal {
+  width: calc(var(--modal-viewport-width) * 0.94);
+  max-width: 1000px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+  display: flex;
+  flex-direction: column;
+}
+
+/* The Pod the dialog copies to and from. */
+.file-copy-target {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md) 1.25rem 0;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+.file-copy-target .kind-badge {
+  flex-shrink: 0;
+}
+
+.file-copy-target-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text);
+  font-size: var(--font-size-normal);
+  font-weight: 600;
+}
+
+.file-copy-target-meta {
+  min-width: 0;
+  flex-shrink: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
+   Panes
+   ========================================================================== */
+
+.file-copy-panes {
+  display: flex;
+  align-items: stretch;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md) 1.25rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.file-copy-pane {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius-sm);
+  overflow: hidden;
+}
+
+/* The pane whose selection the copy button acts on. */
+.file-copy-pane--active {
+  border-color: var(--color-accent);
+}
+
+.file-copy-pane-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.file-copy-pane-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+.file-copy-pathbar {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.file-copy-path-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-mono);
+}
+
+.file-copy-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.file-copy-icon-button:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
+}
+
+.file-copy-icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The table fills a fixed-height body and scrolls inside it. */
+.file-copy-pane-body {
+  position: relative;
+  height: 16rem;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-copy-pane-body .file-copy-table {
+  flex: 1;
+  min-height: 0;
+}
+
+.file-copy-pane-message {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--spacing-lg);
+  text-align: center;
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.file-copy-pane-message code,
+.file-copy-sentence code,
+.file-copy-transfer-text code {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-mono);
+  color: var(--color-text);
+}
+
+.file-copy-pane-status {
+  min-height: 1.25rem;
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-text-tertiary);
+}
+
+/* Two tables share the dialog. The shared table keeps its focused-row
+   highlight after focus leaves it, which here would mark a row in each pane;
+   only the pane holding focus shows one. A selected row keeps its own mark. */
+.file-copy-pane:not(:focus-within)
+  .gridtable-row.gridtable-row--focused:not(.gridtable-row--selected) {
+  background-color: var(--grid-bg-primary);
+  border-left-color: transparent;
+}
+
+/* An entry a copy just put in this folder. */
+.file-copy-pane .gridtable-row.file-copy-row--arrived {
+  background-color: var(--color-success-bg);
+  border-left-color: var(--color-success);
+}
+
+/* ==========================================================================
+   Transfer strip
+   ========================================================================== */
+
+.file-copy-transfer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: 0 1.25rem var(--spacing-md);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}
+
+.file-copy-transfer--done {
+  flex-direction: row;
+  align-items: center;
+}
+
+.file-copy-transfer--done svg {
+  flex-shrink: 0;
+  color: var(--color-success);
+}
+
+.file-copy-transfer[role="alert"] {
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+
+.file-copy-transfer-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-md);
+  min-width: 0;
+}
+
+.file-copy-transfer-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-copy-transfer-stats {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.file-copy-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: var(--border-radius-sm);
+  overflow: hidden;
+  appearance: none;
+  background-color: var(--color-border);
+  accent-color: var(--color-accent);
+}
+
+.file-copy-progress::-webkit-progress-bar {
+  background-color: var(--color-border);
+}
+
+.file-copy-progress::-webkit-progress-value {
+  background-color: var(--color-accent);
+  transition: width 0.2s linear;
+}
+
+/* A copy whose size is not known: a band slides along the track. */
+.file-copy-progress:indeterminate,
+.file-copy-progress:indeterminate::-webkit-progress-bar {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-accent) 50%,
+    transparent 100%
+  );
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: file-copy-progress-slide 1.4s linear infinite;
+}
+
+@keyframes file-copy-progress-slide {
+  from {
+    background-position: -70% 0;
+  }
+  to {
+    background-position: 170% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-copy-progress:indeterminate,
+  .file-copy-progress:indeterminate::-webkit-progress-bar {
+    animation: none;
+    background-position: 50% 0;
+  }
+}
+
+/* ==========================================================================
+   Footer
+   ========================================================================== */
+
+.file-copy-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-md);
+  padding: var(--spacing-lg) 1.25rem;
+  border-top: 1px solid var(--color-border);
+}
+
+/* States, in words, what the copy button will do. */
+.file-copy-sentence {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-normal);
+  color: var(--color-text);
+}
+
+.file-copy-sentence--idle {
+  color: var(--color-text-secondary);
+}
+
+.file-copy-footer .button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .file-copy-panes {
+    flex-direction: column;
+  }
+}

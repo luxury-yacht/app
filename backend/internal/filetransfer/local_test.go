@@ -1,0 +1,69 @@
+package filetransfer
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeFile(t *testing.T, path string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListLocalReportsKindsAndSizes(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "notes.md"), "12345")
+	writeFile(t, filepath.Join(dir, "sub", "inner.txt"), "x")
+	if err := os.Symlink(filepath.Join(dir, "notes.md"), filepath.Join(dir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	entries, err := ListLocal(dir)
+	if err != nil {
+		t.Fatalf("ListLocal: %v", err)
+	}
+	byName := map[string]Entry{}
+	for _, entry := range entries {
+		byName[entry.Name] = entry
+	}
+	if got := byName["notes.md"]; got.Kind != KindFile || got.Size != 5 || !got.HasDetails || got.ModifiedUnix == 0 {
+		t.Errorf("notes.md = %+v, want a 5-byte file with details", got)
+	}
+	if got := byName["sub"]; got.Kind != KindDirectory {
+		t.Errorf("sub = %+v, want a directory", got)
+	}
+	if got := byName["link"]; got.Kind != KindSymlink {
+		t.Errorf("link = %+v, want a symlink", got)
+	}
+	if len(entries) != 3 {
+		t.Errorf("got %d entries, want 3", len(entries))
+	}
+}
+
+func TestListLocalFailsForAFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	writeFile(t, file, "x")
+	if _, err := ListLocal(file); err == nil {
+		t.Fatal("ListLocal on a file must fail")
+	}
+}
+
+func TestLocalSizeSumsRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a"), "123")
+	writeFile(t, filepath.Join(dir, "nested", "b"), "4567")
+
+	if got, err := LocalSize(dir); err != nil || got != 7 {
+		t.Fatalf("LocalSize(dir) = %d, %v; want 7", got, err)
+	}
+	if got, err := LocalSize(filepath.Join(dir, "a")); err != nil || got != 3 {
+		t.Fatalf("LocalSize(file) = %d, %v; want 3", got, err)
+	}
+}

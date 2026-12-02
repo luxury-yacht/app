@@ -142,6 +142,16 @@ failure behavior, and diagnostics.
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
   coordinates presentation and request shape; it replaces no evaluator.
+- Copy Files is the one permission-gated action with no backend action: it
+  opens a dialog whose own commands check access
+  ([file-copy.md](../workflows/file-copy.md)), so it never goes through
+  `RunObjectAction` and is not a batch action. Its menu gate is the catalog's
+  `PodExecPermissions` (generated as `POD_EXEC_PERMISSIONS`): get and create on
+  core/v1 Pod `exec` in the pod's namespace, where either one is enough, the
+  same rule as the backend's exec check and the Shell tab. The item is absent,
+  not disabled, while that is denied or unanswered. The gate is
+  namespace-level like Port Forward's, so a role granting exec only through
+  `resourceNames` shows the Shell tab without the menu item.
 - A target may carry the object's `uid`. The action is then held to that object.
   For a delete, patch, or scale the API server does the refusing: the delete
   sends the UID as a precondition (`common.UserDeleteOptions`), the patch sets

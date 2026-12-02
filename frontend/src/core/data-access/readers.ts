@@ -24,6 +24,8 @@ import {
   GetTargetPorts,
   HydrateCatalogCustomRows,
   IsWorkloadHPAManaged,
+  ListContainerDirectory,
+  ListLocalDirectory,
   QueryPermissions,
   SaveCsvFile,
   SaveLogFile,
@@ -83,6 +85,13 @@ export const readPanelMetricSeries = (clusterId: string, panelId: string, afterT
 
 export const readPodContainers = (target: ObjectReadTarget) =>
   GetPodContainers(resourceRefForTarget(target));
+
+/** One folder of a container, as `ls` and `stat` inside it report it. */
+export const readContainerDirectory = (target: ObjectReadTarget, container: string, path: string) =>
+  ListContainerDirectory({ target: resourceRefForTarget(target), container, path });
+
+/** One folder on this computer; an empty path opens the default folder. */
+export const readLocalDirectory = (path: string) => ListLocalDirectory(path);
 
 export const readContainerLogsScopeContainers = (clusterId: string, scope: string) =>
   GetContainerLogsScopeContainers(clusterId, scope);

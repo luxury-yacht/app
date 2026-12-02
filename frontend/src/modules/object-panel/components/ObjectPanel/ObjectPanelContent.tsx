@@ -261,6 +261,7 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
               namespace: objectData.namespace ?? undefined,
               name: objectData.name ?? '',
             }}
+            clusterName={objectData.clusterName}
             isActive={isPanelOpen}
             disabledReason={capabilityReasons.shell}
             debugDisabledReason={capabilityReasons.debug}

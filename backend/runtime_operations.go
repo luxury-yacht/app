@@ -19,6 +19,10 @@ const (
 	RuntimeOperationShell       RuntimeOperationType = "shell"
 	RuntimeOperationPortForward RuntimeOperationType = "port-forward"
 	RuntimeOperationDrain       RuntimeOperationType = "drain"
+	// RuntimeOperationFileTransfer is a copy to or from a container. It is
+	// registered so cluster removal and shutdown cancel it; the modal that
+	// started it shows its progress, so it has no Sessions row.
+	RuntimeOperationFileTransfer RuntimeOperationType = "file-transfer"
 )
 
 type RuntimeOperationTargetRef = resourcemodel.ResourceRef

@@ -61,6 +61,7 @@ export interface KindFacetsSchema {
     readonly portForward: boolean;
     readonly reconnect: boolean;
     readonly usesServicePortSpec: boolean;
+    readonly copyFiles: boolean;
     readonly trigger: boolean;
     readonly suspend: boolean;
     readonly cordon: boolean;
@@ -120,6 +121,7 @@ type Actions struct {
 	PortForward              bool `json:"portForward"`
 	Reconnect                bool `json:"reconnect"`
 	UsesServicePortSpec      bool `json:"usesServicePortSpec"`
+	CopyFiles                bool `json:"copyFiles"`
 	Trigger                  bool `json:"trigger"`
 	Suspend                  bool `json:"suspend"`
 	Cordon                   bool `json:"cordon"`
@@ -187,6 +189,7 @@ func actionsOf(descriptor kindspec.Descriptor) Actions {
 		Rollback:                 workload != nil && workload.RevisionHistory != nil && workload.ApplyPodTemplate != nil,
 		Scale:                    workload != nil && workload.Scale != nil,
 		PortForward:              descriptor.PortForward != nil,
+		CopyFiles:                descriptor.Actions.CopyFiles,
 		Trigger:                  descriptor.Actions.Trigger,
 		Suspend:                  descriptor.Actions.Suspend,
 		Cordon:                   descriptor.Actions.Cordon,
