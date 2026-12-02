@@ -6,9 +6,11 @@
  */
 
 .file-copy-modal {
-  width: calc(var(--modal-viewport-width) * 0.94);
-  max-width: 1000px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+  width: calc(var(--modal-viewport-width) * 0.9);
+  max-width: 1500px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.7);
+  /* As tall as its cap, so the panes show as many rows as the window allows. */
+  height: var(--modal-max-height);
   display: flex;
   flex-direction: column;
 }
@@ -67,6 +69,7 @@
    ========================================================================== */
 
 .file-copy-panes {
+  flex: 1;
   display: flex;
   align-items: stretch;
   gap: var(--spacing-md);
@@ -150,11 +153,13 @@
   cursor: default;
 }
 
-/* The table fills a fixed-height body and scrolls inside it. */
+/* The body takes the height the dialog leaves it, and the table scrolls
+   inside. It keeps a few rows on a very short window, where the dialog
+   scrolls instead. */
 .file-copy-pane-body {
   position: relative;
-  height: 16rem;
-  min-height: 0;
+  flex: 1;
+  min-height: 8rem;
   display: flex;
   flex-direction: column;
 }
