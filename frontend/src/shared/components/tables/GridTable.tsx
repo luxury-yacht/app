@@ -59,7 +59,6 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     tableData,
     filtersNode,
     handleWrapperFocus,
-    handleBodyKeyDown,
     handleWrapperBlur,
     handleWrapperBackgroundClick,
     hoverState,
@@ -131,7 +130,6 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
       renderRowDetail={renderRowDetail}
       onWrapperFocus={handleWrapperFocus}
       onWrapperBlur={handleWrapperBlur}
-      onBodyKeyDown={handleBodyKeyDown}
       onWrapperBackgroundClick={handleWrapperBackgroundClick}
       contentWidth={tableContentWidth}
       viewportWidth={tableViewportWidth}

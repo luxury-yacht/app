@@ -91,7 +91,11 @@ Pod. It is a cluster-scoped runtime operation
 - Rows are selected on one side at a time, as in a file browser: a click
   selects one row, Command/Ctrl+click adds or removes a row, Shift+click takes
   the range from the last row clicked that way (with Command/Ctrl it adds the
-  range), and Command/Ctrl+A selects every row the pane lists. Selecting on
+  range), and Command/Ctrl+A selects every row listed in the pane last
+  pressed or focused. The dialog handles that key itself, wherever the
+  keyboard is inside it, because a press on a pane's empty space leaves focus
+  on the dialog; outside a path field it is always claimed, so the webview
+  never selects the dialog's text. Selecting on
   one side clears the other. Keyboard row moves clear the selection, as in
   every table. The side the selection is on decides
   the direction: container rows download into the local folder shown,

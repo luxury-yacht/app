@@ -50,7 +50,6 @@ import { useGridTableRowDetailNavigation } from '@shared/components/tables/hooks
 import type { RenderRowContentFn } from '@shared/components/tables/hooks/useGridTableRowRenderer';
 import { useGridTableRowRenderer } from '@shared/components/tables/hooks/useGridTableRowRenderer';
 import { useGridTableScreenOrderNavigation } from '@shared/components/tables/hooks/useGridTableScreenOrderNavigation';
-import { useGridTableSelectAllKey } from '@shared/components/tables/hooks/useGridTableSelectAllKey';
 import { useGridTableShortcuts } from '@shared/components/tables/hooks/useGridTableShortcuts';
 import { useGridTableVirtualization } from '@shared/components/tables/hooks/useGridTableVirtualization';
 import {
@@ -150,8 +149,6 @@ export interface GridTableControllerResult<T> {
   focusedRowKey: string | null;
   handleWrapperFocus: (e: React.FocusEvent<HTMLElement>) => void;
   handleWrapperBlur: (e: React.FocusEvent<HTMLElement>) => void;
-  /** The table body's own key handling; absent when it has none. */
-  handleBodyKeyDown?: (e: React.KeyboardEvent<HTMLElement>) => void;
   handleWrapperBackgroundClick: () => void;
 
   // Hover
@@ -211,7 +208,6 @@ export function useGridTableController<T>({
   getRowStyle,
   onRowClick,
   onRowPointerClick,
-  onSelectAllRows,
   onRowExpandToggle,
   onRowSelectionClear,
   onSort,
@@ -659,8 +655,6 @@ export function useGridTableController<T>({
     return true;
   }, [focusedRowIndex, onRowExpandToggle, tableData]);
 
-  const handleBodyKeyDown = useGridTableSelectAllKey(onSelectAllRows);
-
   useGridTableShortcuts({
     shortcutsActive,
     enableContextMenu,
@@ -739,7 +733,6 @@ export function useGridTableController<T>({
     focusedRowKey,
     handleWrapperFocus,
     handleWrapperBlur,
-    handleBodyKeyDown,
     handleWrapperBackgroundClick,
     hoverState,
     contextMenuNode,

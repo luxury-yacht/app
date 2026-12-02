@@ -276,12 +276,6 @@ export interface GridTableProps<T> {
    */
   onRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   /**
-   * Selects every row the view shows. Command+A on macOS and Ctrl+A elsewhere
-   * run it while the table has the keyboard; a table without it leaves the key
-   * alone.
-   */
-  onSelectAllRows?: () => void;
-  /**
    * Expands or collapses a row (its row detail, or the row in place). Space
    * runs it for the focused row; in a table without it, Space does nothing.
    */

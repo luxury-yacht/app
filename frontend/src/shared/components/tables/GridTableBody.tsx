@@ -50,8 +50,6 @@ interface GridTableBodyProps<T> {
   bodyInTabOrder?: boolean;
   onWrapperFocus: (event: React.FocusEvent<HTMLElement>) => void;
   onWrapperBlur: (event: React.FocusEvent<HTMLElement>) => void;
-  /** Keys the table body handles itself, such as select-all. */
-  onBodyKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
   onWrapperBackgroundClick: () => void;
   contentWidth: number;
   viewportWidth: number;
@@ -191,7 +189,6 @@ function GridTableBody<T>({
   bodyInTabOrder = true,
   onWrapperFocus,
   onWrapperBlur,
-  onBodyKeyDown,
   onWrapperBackgroundClick,
   contentWidth,
   viewportWidth,
@@ -301,7 +298,6 @@ function GridTableBody<T>({
         className={`gridtable gridtable--body ${tableClassName} ${useShortNames ? 'short-names' : ''}`}
         onFocus={onWrapperFocus}
         onBlur={onWrapperBlur}
-        onKeyDown={onBodyKeyDown}
         tabIndex={bodyInTabOrder ? 0 : -1}
         aria-busy={loading || undefined}
         aria-label="Data table"

@@ -123,17 +123,33 @@ describe('FileCopyModal', () => {
     tableRows(name)
       .filter((candidate) => candidate.dataset.rowSelected === 'true')
       .map(entryName);
-  // The select-all key, with the keyboard in the pane's table.
-  const pressSelectAll = async (name: 'This Computer' | 'Container') => {
+  // The select-all key, pressed with the keyboard on `element`.
+  const pressSelectAllOn = async (element: HTMLElement) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'a',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
     await act(async () => {
-      requireValue(
-        pane(name).querySelector<HTMLElement>('table[tabindex="0"]'),
-        `${name} table`
-      ).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })
-      );
+      element.dispatchEvent(event);
     });
     await app.settle();
+    return event;
+  };
+  const pressSelectAll = (name: 'This Computer' | 'Container') =>
+    pressSelectAllOn(
+      requireValue(pane(name).querySelector<HTMLElement>('table[tabindex="0"]'), `${name} table`)
+    );
+  // A press on a part of the pane that takes no focus, which leaves the
+  // keyboard on the dialog itself.
+  const pointInto = async (name: 'This Computer' | 'Container') => {
+    await act(async () => {
+      requireValue(
+        pane(name).querySelector('.file-copy-pane-status'),
+        `${name} status line`
+      ).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
   };
   const emit = async (event: backend.FileTransferProgressEvent) => {
     await act(async () => {
@@ -364,6 +380,37 @@ describe('FileCopyModal', () => {
         }),
       ],
     ]);
+  });
+
+  it('selects every row of the pane last clicked into, with no row selected first', async () => {
+    await open();
+    await pointInto('Container');
+
+    const event = await pressSelectAllOn(dialog());
+
+    expect(selected('Container')).toEqual(['var', 'current', 'heap.hprof']);
+    expect(selected('This Computer')).toEqual([]);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it('keeps the select-all key from selecting the dialog’s text before a pane is used', async () => {
+    await open();
+
+    const event = await pressSelectAllOn(dialog());
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(selected('This Computer')).toEqual([]);
+    expect(selected('Container')).toEqual([]);
+  });
+
+  it('leaves the select-all key to a path field', async () => {
+    await open();
+    await pointInto('This Computer');
+
+    const event = await pressSelectAllOn(localFolderInput());
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(selected('This Computer')).toEqual([]);
   });
 
   it('asks once before replacing when some of several entries already exist', async () => {

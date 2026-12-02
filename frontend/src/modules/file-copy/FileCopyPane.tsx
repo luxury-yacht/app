@@ -20,7 +20,13 @@ import GridTable, { type GridColumnDefinition } from '@shared/components/tables/
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTableSort } from '@/hooks/useTableSort';
-import { type BrowserEntry, formatFileSize, formatModified, nextSelection } from './fileCopyModel';
+import {
+  type BrowserEntry,
+  formatFileSize,
+  formatModified,
+  listedEntries,
+  nextSelection,
+} from './fileCopyModel';
 import type { DirectoryPane } from './useDirectoryPane';
 
 interface FileCopyPaneProps {
@@ -50,6 +56,8 @@ interface FileCopyPaneProps {
   /** Replaces this pane's selection; none of the entries clears it. */
   onSelect: (entries: readonly BrowserEntry[]) => void;
   onClearSelection: () => void;
+  /** Called when the pane is pressed or takes focus anywhere inside it. */
+  onActivate: () => void;
   /** A control beside the title, such as the container picker. */
   headerControl?: React.ReactNode;
   /** What to say while the pane has nothing to list from, such as no container chosen. */
@@ -224,7 +232,6 @@ const usePaneSelection = ({
     },
     [onSelect, selectedNames, rows]
   );
-  const selectAll = useCallback(() => onSelect(rows), [onSelect, rows]);
   // Enter opens a folder and selects anything else; a pointer click only selects.
   const activateRow = useCallback(
     (entry: BrowserEntry) => (entry.kind === KindDirectory ? openEntry(entry) : selectOne(entry)),
@@ -234,7 +241,26 @@ const usePaneSelection = ({
     (entry: BrowserEntry) => selectedNames.has(entry.name),
     [selectedNames]
   );
-  return locked ? { isSelected } : { selectByClick, selectAll, activateRow, isSelected };
+  return locked ? { isSelected } : { selectByClick, activateRow, isSelected };
+};
+
+// A press or focus anywhere in the pane, including the parts that take no
+// focus themselves (empty table space, the title, the status line).
+const usePaneActivation = (onActivate: () => void) => {
+  const paneRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) {
+      return;
+    }
+    pane.addEventListener('pointerdown', onActivate, true);
+    pane.addEventListener('focusin', onActivate);
+    return () => {
+      pane.removeEventListener('pointerdown', onActivate, true);
+      pane.removeEventListener('focusin', onActivate);
+    };
+  }, [onActivate]);
+  return paneRef;
 };
 
 const NO_ENTRIES: BrowserEntry[] = [];
@@ -254,6 +280,7 @@ export function FileCopyPane({
   disabled,
   onSelect,
   onClearSelection,
+  onActivate,
   headerControl,
   idleMessage,
 }: Readonly<FileCopyPaneProps>) {
@@ -268,17 +295,14 @@ export function FileCopyPane({
   );
   const columns = useMemo(() => buildColumns(openEntry), [openEntry]);
   const allEntries = pane.listing?.entries ?? NO_ENTRIES;
-  const entries = useMemo(
-    () => (showHidden ? allEntries : allEntries.filter((entry) => !entry.hidden)),
-    [allEntries, showHidden]
-  );
+  const entries = useMemo(() => listedEntries(allEntries, showHidden), [allEntries, showHidden]);
   const { sortedData, sortConfig, handleSort } = useTableSort(entries, 'name', 'asc', { columns });
 
   const rowKey = useCallback(
     (entry: BrowserEntry) => `${rowScope}:${pane.listing?.path ?? ''}/${entry.name}`,
     [rowScope, pane.listing?.path]
   );
-  const { selectByClick, selectAll, activateRow, isSelected } = usePaneSelection({
+  const { selectByClick, activateRow, isSelected } = usePaneSelection({
     rows: sortedData,
     selectedNames,
     onSelect,
@@ -297,6 +321,7 @@ export function FileCopyPane({
     }
   };
 
+  const paneRef = usePaneActivation(onActivate);
   const idle = pane.status === 'idle';
   // Nothing may change while a copy runs, and an idle pane has no folder to move around in.
   const locked = disabled || idle;
@@ -305,6 +330,7 @@ export function FileCopyPane({
 
   return (
     <section
+      ref={paneRef}
       className={['file-copy-pane', active ? 'file-copy-pane--active' : '']
         .filter(Boolean)
         .join(' ')}
@@ -380,7 +406,6 @@ export function FileCopyPane({
             getRowClassName={rowClassName}
             onRowPointerClick={selectByClick}
             onRowClick={activateRow}
-            onSelectAllRows={selectAll}
             onRowSelectionClear={onClearSelection}
             emptyMessage="This folder is empty."
           />

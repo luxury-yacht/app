@@ -32,6 +32,10 @@ export interface FileCopySelection {
   entries: readonly BrowserEntry[];
 }
 
+/** The entries a pane lists: all of them, or all but the hidden ones. */
+export const listedEntries = (entries: BrowserEntry[], showHidden: boolean): BrowserEntry[] =>
+  showHidden ? entries : entries.filter((entry) => !entry.hidden);
+
 export interface PaneContents {
   path: string;
   entries: readonly BrowserEntry[];

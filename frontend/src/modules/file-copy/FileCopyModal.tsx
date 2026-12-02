@@ -20,6 +20,7 @@ import ModalHeader from '@shared/components/modals/ModalHeader';
 import ModalSurface from '@shared/components/modals/ModalSurface';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
 import { getKindBadgeClassName } from '@shared/utils/kindBadgeColors';
+import { isInputElement } from '@ui/shortcuts/utils';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   type ObjectReadTarget,
@@ -39,6 +40,7 @@ import {
   formatFileSize,
   joinLocalPath,
   joinRemotePath,
+  listedEntries,
   type PaneSide,
   planCopy,
 } from './fileCopyModel';
@@ -448,6 +450,65 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>, showHidden: bo
   };
 };
 
+const isSelectAllKey = (event: KeyboardEvent): boolean =>
+  (event.metaKey || event.ctrlKey) &&
+  !event.shiftKey &&
+  !event.altKey &&
+  event.key.toLowerCase() === 'a';
+
+interface SelectAllInput {
+  dialogRef: React.RefObject<HTMLElement | null>;
+  panes: Record<PaneSide, DirectoryPane>;
+  showHidden: boolean;
+  /** Set while a copy runs, when the selection may not change. */
+  locked: boolean;
+  select: Record<PaneSide, (entries: readonly BrowserEntry[]) => void>;
+}
+
+/**
+ * The dialog's select-all key (Command/Ctrl+A). It is a standard edit key,
+ * which the shortcut system leaves to local handling, and the dialog handles
+ * it rather than a table so it works wherever the keyboard is inside it: a
+ * press on a pane's empty space leaves focus on the dialog itself. It selects
+ * every row listed in the pane last pressed or focused, and is always claimed
+ * outside a text field, so the webview never selects the dialog's text.
+ */
+const useSelectAllKey = ({ dialogRef, panes, showHidden, locked, select }: SelectAllInput) => {
+  const sideRef = useRef<PaneSide | null>(null);
+  const activateLocal = useCallback(() => {
+    sideRef.current = 'local';
+  }, []);
+  const activateRemote = useCallback(() => {
+    sideRef.current = 'remote';
+  }, []);
+  const selectAllListed = () => {
+    const side = sideRef.current;
+    if (side !== null && !locked) {
+      select[side](listedEntries(panes[side].listing?.entries ?? [], showHidden));
+    }
+  };
+  // The listener stays put; it reads the latest folders and selection through this.
+  const selectAllRef = useRef(selectAllListed);
+  useEffect(() => {
+    selectAllRef.current = selectAllListed;
+  });
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isSelectAllKey(event) && !isInputElement(event.target)) {
+        event.preventDefault();
+        selectAllRef.current();
+      }
+    };
+    dialog.addEventListener('keydown', onKeyDown);
+    return () => dialog.removeEventListener('keydown', onKeyDown);
+  }, [dialogRef]);
+  return { activateLocal, activateRemote };
+};
+
 /** The destination folder as the user reads it. */
 const displayDestination = (plan: CopyPlan, home: string): string => {
   if (plan.status !== 'ready') {
@@ -626,6 +687,13 @@ const FileCopyModalContent = ({
     onClose();
   }, [cancelTransfer, onClose]);
 
+  const selectAll = useSelectAllKey({
+    dialogRef: modalRef,
+    panes,
+    showHidden,
+    locked: running,
+    select: { local: picked.selectLocal, remote: picked.selectRemote },
+  });
   useModalFocusTrap({
     ref: modalRef,
     onEscape: () => {
@@ -732,6 +800,7 @@ const FileCopyModalContent = ({
           disabled={running}
           onSelect={picked.selectLocal}
           onClearSelection={clearSelection}
+          onActivate={selectAll.activateLocal}
         />
         <CopyDirectionButton
           plan={plan}
@@ -753,6 +822,7 @@ const FileCopyModalContent = ({
           disabled={running}
           onSelect={picked.selectRemote}
           onClearSelection={clearSelection}
+          onActivate={selectAll.activateRemote}
           idleMessage={containerPrompt(podContainers.loaded, podContainers.containers.length)}
           headerControl={
             <Dropdown
