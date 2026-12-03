@@ -19,6 +19,10 @@ const (
 	RuntimeOperationShell       RuntimeOperationType = "shell"
 	RuntimeOperationPortForward RuntimeOperationType = "port-forward"
 	RuntimeOperationDrain       RuntimeOperationType = "drain"
+	// RuntimeOperationFileTransfer is a copy to or from a container. It is
+	// registered so cluster removal and shutdown cancel it; the modal that
+	// started it shows its progress, so it has no Sessions row.
+	RuntimeOperationFileTransfer RuntimeOperationType = "file-transfer"
 )
 
 type RuntimeOperationTargetRef = resourcemodel.ResourceRef
@@ -62,6 +66,17 @@ func (r *runtimeOperationRegistry) upsert(operation RuntimeOperation, cleanup ru
 		operation: operation,
 		cleanup:   cleanup,
 	}
+}
+
+// has reports whether an operation is registered under the id.
+func (r *runtimeOperationRegistry) has(id string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.operations[id]
+	return ok
 }
 
 func (r *runtimeOperationRegistry) remove(id string) bool {
@@ -236,6 +251,9 @@ func (o *OperationsCoordinator) stopCluster(clusterID, reason string) {
 	// Starts still creating or waiting for a debug pod are not registered yet;
 	// cancel them and wait until they have deleted it.
 	o.stopShellStarts(trimmedClusterID)
+	// Neither are copies still being checked, which run commands in the
+	// cluster's Pods.
+	o.stopPendingFileTransfers(trimmedClusterID)
 	if shellRemoved {
 		o.shellSessionLifecycle().emitList()
 	}
@@ -276,6 +294,7 @@ func (o *OperationsCoordinator) Shutdown() {
 		o.stopCluster(clusterID, "app shutdown")
 	}
 	o.stopShellStarts("")
+	o.stopPendingFileTransfers("")
 }
 
 func runtimeOperationTarget(clusterID, group, version, kind, namespace, name string) *RuntimeOperationTargetRef {

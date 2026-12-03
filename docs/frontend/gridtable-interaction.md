@@ -25,7 +25,8 @@ virtualization, and native table accessibility. Apply the
   any other table Space does nothing; the table claims it so the body does not
   scroll, while a focused row control keeps its native Space.
   Pointer-only selection uses `onRowPointerClick`, which excludes
-  interactive descendants. A view that enables selection supplies
+  interactive descendants and passes the click, so a view that selects
+  several rows can read its modifier keys (the Copy Files panes). A view that enables selection supplies
   `isRowSelected` so the shared row renderer owns the selected class,
   `data-row-selected`, and `aria-selected`. A primary click on unused space in
   the scrollable body clears the focused-row highlight; controlled-selection

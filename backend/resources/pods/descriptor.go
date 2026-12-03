@@ -20,6 +20,7 @@ var Descriptor = kindspec.Descriptor{
 	Collector:   &ObjectMapNode,
 	Edges:       ObjectMapEdges,
 	PortForward: &kindspec.PortForwardTarget{ResolvePod: ForwardPodName},
+	Actions:     kindspec.ObjectActions{CopyFiles: true},
 	Panel:       kindspec.ObjectPanel{Shell: kindspec.PanelShellExec, DebugContainer: true},
 	Logs:        &LogsTarget,
 	Metrics:     kindspec.MetricsPods,

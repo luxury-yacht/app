@@ -116,6 +116,8 @@ func TestRowsKeepTodaysKindDecisions(t *testing.T) {
 		// Only a CustomResourceDefinition defines a kind whose schema its panel explains.
 		require.Equal(t, row.Kind == "CustomResourceDefinition", row.Panel.ExplainTab, row.Kind)
 		require.Equal(t, row.Kind == "Namespace", row.Actions.RemoveNamespaceFinalizer, row.Kind)
+		// Files are copied through a container exec, which only a Pod has.
+		require.Equal(t, row.Kind == "Pod", row.Actions.CopyFiles, row.Kind)
 	}
 
 	require.Equal(t, Actions{Restart: true, Rollback: true, Scale: true, PortForward: true, Reconnect: true}, rowFor(t, rows, "Deployment").Actions)
@@ -124,7 +126,7 @@ func TestRowsKeepTodaysKindDecisions(t *testing.T) {
 	require.Equal(t, Actions{Trigger: true, Suspend: true}, rowFor(t, rows, "CronJob").Actions)
 	require.Equal(t, Actions{Cordon: true, Drain: true}, rowFor(t, rows, "Node").Actions)
 	require.Equal(t, Actions{PortForward: true, Reconnect: true, UsesServicePortSpec: true}, rowFor(t, rows, "Service").Actions)
-	require.Equal(t, Actions{PortForward: true}, rowFor(t, rows, "Pod").Actions)
+	require.Equal(t, Actions{PortForward: true, CopyFiles: true}, rowFor(t, rows, "Pod").Actions)
 
 	hpa := rowFor(t, rows, "HorizontalPodAutoscaler")
 	require.Equal(t, []string{"v1", "v2"}, hpa.Versions, "both served HPA versions are listed")

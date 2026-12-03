@@ -76,6 +76,8 @@ type ObjectActions struct {
 	Drain   bool
 	// NamespaceFinalizer offers removing a Namespace's spec finalizers.
 	NamespaceFinalizer bool
+	// CopyFiles offers copying files to and from the object's containers.
+	CopyFiles bool
 }
 
 // PanelPods selects how the object panel's Pods tab lists the object's pods.

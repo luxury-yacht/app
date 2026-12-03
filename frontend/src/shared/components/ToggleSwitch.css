@@ -61,15 +61,6 @@
   );
 }
 
-.toggle-switch:hover:not(:disabled) {
-  border-color: var(--color-text-secondary);
-}
-
-.toggle-switch--on:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--color-accent) 85%, var(--color-text));
-  border-color: color-mix(in srgb, var(--color-accent) 85%, var(--color-text));
-}
-
 .toggle-switch:focus,
 .toggle-switch:focus-visible {
   outline: none;
@@ -81,4 +72,13 @@
 .toggle-switch:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.toggle-switch:hover:not(:disabled) {
+  border-color: var(--color-text-secondary);
+}
+
+.toggle-switch--on:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--color-accent) 85%, var(--color-text));
+  border-color: color-mix(in srgb, var(--color-accent) 85%, var(--color-text));
 }

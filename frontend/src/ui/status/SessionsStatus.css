@@ -55,14 +55,14 @@
   transition: text-decoration-color 0.15s;
 }
 
-.pf-local-port-link:hover:not(:disabled) {
-  text-decoration-color: var(--color-accent);
-}
-
 .pf-local-port-link:disabled {
   cursor: not-allowed;
   opacity: 0.6;
   text-decoration: none;
+}
+
+.pf-local-port-link:hover:not(:disabled) {
+  text-decoration-color: var(--color-accent);
 }
 
 /* Status reason message (for errors/reconnecting) */
@@ -369,6 +369,12 @@
   display: block;
 }
 
+.sessions-status-message .as-compact-icon-action:disabled {
+  opacity: 0.45;
+  filter: none;
+  cursor: wait;
+}
+
 .sessions-status-message .as-compact-icon-action:hover:not(:disabled),
 .sessions-status-message .as-compact-icon-action.keyboard-programmatic-focus:focus {
   background: none;
@@ -386,12 +392,6 @@
 .sessions-status-message .as-compact-icon-action.as-danger:hover:not(:disabled),
 .sessions-status-message .as-compact-icon-action.as-danger.keyboard-programmatic-focus:focus {
   color: var(--color-error);
-}
-
-.sessions-status-message .as-compact-icon-action:disabled {
-  opacity: 0.45;
-  filter: none;
-  cursor: wait;
 }
 
 .sessions-status-message .as-pf-reason {

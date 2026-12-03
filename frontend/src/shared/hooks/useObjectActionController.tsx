@@ -3,9 +3,10 @@
  *
  * Coordinates shared Kubernetes object actions for table rows and object-panel
  * headers, including permission-aware menus, modals, object-map navigation,
- * port-forward setup, and destructive action confirmation.
+ * port-forward setup, container file copy, and destructive action confirmation.
  */
 
+import { FileCopyModal, type FileCopyTarget } from '@modules/file-copy';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import { isObjectMapSupportedRef } from '@modules/object-panel/objectPanelRef';
 import { PortForwardModal, type PortForwardTarget } from '@modules/port-forward';
@@ -26,6 +27,7 @@ import {
 import {
   buildNodeActionPermissionDescriptorMap,
   buildObjectActionPermissionDescriptor,
+  buildPodExecPermissionDescriptors,
   OBJECT_ACTION_IDS,
   type ObjectActionIdentitySource,
   objectActionPermissionStatus,
@@ -43,6 +45,7 @@ import RollbackModal from '@shared/components/modals/RollbackModal';
 import ScaleModal from '@shared/components/modals/ScaleModal';
 import { clampReplicas } from '@shared/components/modals/scaleModalModel';
 import {
+  combineAlternativePermissions,
   nodeActionPermissionInputs,
   resolveNodeActionPermissionStatuses,
 } from '@shared/hooks/nodeActionPermissions';
@@ -258,6 +261,16 @@ const portForwardTargetFor = (object: ObjectActionData): PortForwardTarget => ({
   ports: [],
 });
 
+const fileCopyTargetFor = (object: ObjectActionData): FileCopyTarget => ({
+  clusterId: object.clusterId,
+  clusterName: object.clusterName,
+  group: object.group,
+  version: object.version,
+  kind: object.kind,
+  namespace: object.namespace ?? '',
+  name: object.name,
+});
+
 export const actionTargetFor = (object: ObjectActionData, action: string) => {
   if (object.requiresExplicitVersion && !object.explicitVersionProvided) {
     throw new Error(
@@ -276,6 +289,22 @@ const resolveNodePermissions = (
     return { cordon: null, drain: null };
   }
   return resolveNodeActionPermissionStatuses(nodeActionPermissionInputs(permissionMap, source));
+};
+
+// Copy Files needs exec into the pod; either of the generated grants allows it.
+const resolveCopyFilesPermission = (
+  permissionMap: PermissionMap,
+  source: ObjectActionIdentitySource,
+  capability: ObjectActionKindCapability | null
+): PermissionStatus | null => {
+  if (!capability?.copyFiles) {
+    return null;
+  }
+  return combineAlternativePermissions(
+    buildPodExecPermissionDescriptors(source).map((descriptor) =>
+      objectActionPermissionStatus(permissionMap, descriptor)
+    )
+  );
 };
 
 const actionPermissionStatus = (
@@ -323,6 +352,7 @@ export const resolveObjectActionPermissions = (
       ? actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.suspend, source)
       : null,
     portForward: actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.portForward, source),
+    copyFiles: resolveCopyFilesPermission(permissionMap, source, capability),
     ...nodePermissions,
   };
 };
@@ -343,10 +373,12 @@ const actionPermissionDescriptors = (object: ObjectActionData) => {
     capability?.cordon || capability?.drain
       ? Object.values(buildNodeActionPermissionDescriptorMap(source))
       : [];
+  const execChecks = capability?.copyFiles ? buildPodExecPermissionDescriptors(source) : [];
   return [
     ...supported.map((actionId) => buildObjectActionPermissionDescriptor(actionId, source)),
     buildObjectActionPermissionDescriptor(OBJECT_ACTION_IDS.delete, targetSource),
     ...nodeChecks,
+    ...execChecks,
   ].filter((descriptor) => descriptor !== null);
 };
 
@@ -446,6 +478,7 @@ interface DefaultHandlerSetters {
   setScaleConfirmation: (state: ScaleConfirmationState) => void;
   setDeleteTarget: (object: ObjectActionData) => void;
   setPortForwardTarget: (target: PortForwardTarget) => void;
+  setFileCopyTarget: (target: FileCopyTarget) => void;
   setTriggerTarget: (object: ObjectActionData) => void;
   executeMutation: (execute: () => Promise<unknown>) => Promise<unknown>;
 }
@@ -491,6 +524,7 @@ const buildDefaultActionHandlers = (
         });
       }
     },
+    onCopyFiles: () => setters.setFileCopyTarget(fileCopyTargetFor(object)),
     onTrigger: () => setters.setTriggerTarget(object),
     onSuspendToggle: () => {
       const isSuspended = object.status === 'Suspended';
@@ -545,6 +579,7 @@ const buildControllerHandlers = (options: ControllerHandlerOptions): ObjectActio
     onCordon: overrides?.onCordon ?? perObject.onCordon,
     onDrain: overrides?.onDrain ?? perObject.onDrain,
     onPortForward: overrides?.onPortForward ?? defaults.onPortForward,
+    onCopyFiles: overrides?.onCopyFiles ?? defaults.onCopyFiles,
     onTrigger: overrides?.onTrigger ?? defaults.onTrigger,
     onSuspendToggle: overrides?.onSuspendToggle ?? defaults.onSuspendToggle,
   };
@@ -574,6 +609,7 @@ export const useObjectActionController = ({
   const [triggerTarget, setTriggerTarget] = useState<ObjectActionData | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<ObjectActionData | null>(null);
   const [portForwardTarget, setPortForwardTarget] = useState<PortForwardTarget | null>(null);
+  const [fileCopyTarget, setFileCopyTarget] = useState<FileCopyTarget | null>(null);
   const [finalizerRemovalTarget, setFinalizerRemovalTarget] =
     useState<FinalizerRemovalTarget | null>(null);
   const [scaleConfirmation, setScaleConfirmation] = useState<ScaleConfirmationState | null>(null);
@@ -630,6 +666,7 @@ export const useObjectActionController = ({
             setScaleConfirmation,
             setDeleteTarget,
             setPortForwardTarget,
+            setFileCopyTarget,
             setTriggerTarget,
             executeMutation,
           },
@@ -850,6 +887,7 @@ export const useObjectActionController = ({
           onClose={() => setPortForwardTarget(null)}
           onMutationChange={setNestedMutationInFlight}
         />
+        <FileCopyModal target={fileCopyTarget} onClose={() => setFileCopyTarget(null)} />
         {!!(rollbackTarget?.clusterId && rollbackTarget.namespace && rollbackTarget.version) && (
           <RollbackModal
             isOpen={true}
@@ -869,6 +907,7 @@ export const useObjectActionController = ({
       closeScale,
       confirmation,
       confirmScale,
+      fileCopyTarget,
       portForwardTarget,
       rollbackTarget,
       scaleState.error,

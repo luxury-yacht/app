@@ -28,18 +28,18 @@ func (o *OperationsCoordinator) StartNodeShellSession(req NodeShellSessionReques
 	operationEpoch := o.clusterOperationEpoch(clusterID)
 	image, err := validateNodeShellRequest(req)
 	if err != nil {
-		return nil, shellStartError(req.Target, err)
+		return nil, userActionError(req.Target, err)
 	}
 	// Cluster removal and shutdown cancel a registered start and wait until
 	// it has deleted whatever it created.
 	startCtx, start, ok := o.beginShellStart(clusterID, operationEpoch)
 	if !ok {
-		return nil, shellStartError(req.Target, errShellClusterDisconnected)
+		return nil, userActionError(req.Target, errShellClusterDisconnected)
 	}
 	defer o.finishShellStart(start)
 	launch, err := o.prepareNodeShellLaunch(startCtx, req, image, operationEpoch)
 	if err != nil {
-		return nil, shellStartError(req.Target, err)
+		return nil, userActionError(req.Target, err)
 	}
 	return o.openShellSession(launch, operationEpoch)
 }

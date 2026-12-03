@@ -128,6 +128,10 @@ export function CancelDrainNodeJob(clusterID: string, jobID: string): $Cancellab
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CancelDrainNodeJob", clusterID, jobID);
 }
 
+export function CancelFileTransfer(transferID: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CancelFileTransfer", transferID);
+}
+
 export function CheckForUpdates(): $CancellablePromise<$models.UpdateInfo | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CheckForUpdates");
 }
@@ -368,6 +372,14 @@ export function IsWorkloadHPAManaged(target: resourcemodel$0.ResourceRef): $Canc
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.IsWorkloadHPAManaged", target);
 }
 
+export function ListContainerDirectory(request: $models.ContainerDirectoryRequest): $CancellablePromise<$models.ContainerDirectoryListing | null> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListContainerDirectory", request);
+}
+
+export function ListLocalDirectory(path: string): $CancellablePromise<$models.LocalDirectoryListing> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListLocalDirectory", path);
+}
+
 export function ListNamedWorkspaces(): $CancellablePromise<panelwindow$0.NamedWorkspaceEntry[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListNamedWorkspaces");
 }
@@ -541,6 +553,10 @@ export function SetZoomLevel(level: number): $CancellablePromise<void> {
 
 export function SkipApplicationUpdate(version: string): $CancellablePromise<$models.UpdateInfo | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SkipApplicationUpdate", version);
+}
+
+export function StartFileTransfer(request: $models.FileTransferRequest): $CancellablePromise<$models.FileTransferStart | null> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.StartFileTransfer", request);
 }
 
 export function StartNodeShellSession(request: $models.NodeShellSessionRequest): $CancellablePromise<$models.ShellSession | null> {

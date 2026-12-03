@@ -140,10 +140,6 @@
   outline: none;
 }
 
-.sidebar-view-group > .sidebar-views > .sidebar-item:first-child {
-  margin-top: 0;
-}
-
 .sidebar-item-row {
   display: flex;
   align-items: center;
@@ -196,6 +192,12 @@
   flex-shrink: 0;
 }
 
+.sidebar-item:not(.active):hover {
+  background-color: var(--color-bg-tertiary);
+  color: var(--color-text);
+  border-left-color: var(--color-accent);
+}
+
 /* Staggered animation for sidebar items on load */
 .cluster-items.animate-items > .sidebar-item {
   animation: staggerFadeInLeft 0.25s var(--ease-out, ease-out) backwards;
@@ -229,10 +231,8 @@
   animation-delay: 200ms;
 }
 
-.sidebar-item:not(.active):hover {
-  background-color: var(--color-bg-tertiary);
-  color: var(--color-text);
-  border-left-color: var(--color-accent);
+.sidebar-view-group > .sidebar-views > .sidebar-item:first-child {
+  margin-top: 0;
 }
 
 .sidebar.keyboard-mode .sidebar-item:not(.active, .keyboard-preview, :focus):hover {
@@ -399,14 +399,14 @@ body.sidebar-resizing::after {
   cursor: pointer;
 }
 
+.namespace-scope-remove:hover {
+  color: var(--color-error);
+}
+
 .sidebar-item-row:hover .namespace-scope-remove,
 .sidebar-item-row:focus-within .namespace-scope-remove,
 .sidebar-item.scope-inaccessible + .namespace-scope-remove {
   display: inline-flex;
-}
-
-.namespace-scope-remove:hover {
-  color: var(--color-error);
 }
 
 .namespace-scope-add {

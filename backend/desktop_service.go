@@ -128,13 +128,16 @@ type ResourceCommands interface {
 // OperationsCommands is the frontend command surface owned by OperationsCoordinator.
 type OperationsCommands interface {
 	CancelDrainNodeJob(string, string) error
+	CancelFileTransfer(string) error
 	CloseShellSession(string) error
 	GetShellSessionBacklog(string) (string, error)
+	ListContainerDirectory(ContainerDirectoryRequest) (*ContainerDirectoryListing, error)
 	ListPortForwards() []PortForwardSession
 	ListRuntimeOperations() []RuntimeOperation
 	ListShellSessions() []ShellSessionInfo
 	ResizeShellSession(string, int, int) error
 	SendShellInput(string, string) error
+	StartFileTransfer(FileTransferRequest) (*FileTransferStart, error)
 	StartNodeShellSession(NodeShellSessionRequest) (*ShellSession, error)
 	StartShellSession(ShellSessionRequest) (*ShellSession, error)
 	StopPortForward(string) error
@@ -162,6 +165,7 @@ type AppLogCommands interface {
 // DesktopShellCommands is the frontend command surface owned by DesktopShell.
 type DesktopShellCommands interface {
 	ExecuteApplicationMenuCommand(string, ApplicationMenuCommand) error
+	ListLocalDirectory(string) (LocalDirectoryListing, error)
 	OpenKubeconfigSearchPathDialog() (string, error)
 	SaveCsvFile(string, string) (CatalogQueryCSVExport, error)
 	SaveLogFile(string, string) (CatalogQueryCSVExport, error)
@@ -547,12 +551,20 @@ func (s *DesktopService) CancelDrainNodeJob(clusterID, jobID string) error {
 	return s.operations.CancelDrainNodeJob(clusterID, jobID)
 }
 
+func (s *DesktopService) CancelFileTransfer(transferID string) error {
+	return s.operations.CancelFileTransfer(transferID)
+}
+
 func (s *DesktopService) CloseShellSession(sessionID string) error {
 	return s.operations.CloseShellSession(sessionID)
 }
 
 func (s *DesktopService) GetShellSessionBacklog(sessionID string) (string, error) {
 	return s.operations.GetShellSessionBacklog(sessionID)
+}
+
+func (s *DesktopService) ListContainerDirectory(request ContainerDirectoryRequest) (*ContainerDirectoryListing, error) {
+	return s.operations.ListContainerDirectory(request)
 }
 
 func (s *DesktopService) ListPortForwards() []PortForwardSession {
@@ -573,6 +585,10 @@ func (s *DesktopService) ResizeShellSession(sessionID string, columns, rows int)
 
 func (s *DesktopService) SendShellInput(sessionID, data string) error {
 	return s.operations.SendShellInput(sessionID, data)
+}
+
+func (s *DesktopService) StartFileTransfer(request FileTransferRequest) (*FileTransferStart, error) {
+	return s.operations.StartFileTransfer(request)
 }
 
 func (s *DesktopService) StartShellSession(request ShellSessionRequest) (*ShellSession, error) {
@@ -649,6 +665,10 @@ func (s *DesktopService) ExecuteApplicationMenuCommand(
 		return fmt.Errorf("application menu command requires a Wails sender")
 	}
 	return s.desktopShell.ExecuteApplicationMenuCommand(windowName, command)
+}
+
+func (s *DesktopService) ListLocalDirectory(path string) (LocalDirectoryListing, error) {
+	return s.desktopShell.ListLocalDirectory(path)
 }
 
 func (s *DesktopService) SaveCsvFile(defaultFilename, content string) (CatalogQueryCSVExport, error) {

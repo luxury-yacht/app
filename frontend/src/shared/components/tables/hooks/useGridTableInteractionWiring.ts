@@ -27,7 +27,7 @@ interface UseGridTableInteractionWiringOptions<T> {
   keyExtractor: (item: T, index: number) => string;
   getRowClassName?: (item: T, index: number) => string | undefined | null;
   onRowClick?: (item: T) => void;
-  onRowPointerClick?: (item: T) => void;
+  onRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   onBatchRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   onRowSelectionClear?: () => void;
   enableContextMenu: boolean;

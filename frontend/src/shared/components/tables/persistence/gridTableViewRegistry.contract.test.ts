@@ -49,6 +49,12 @@ const DIRECT_GRIDTABLE_USAGE_EXCEPTIONS = {
     reason:
       'Permission rows flattened from one Role/ClusterRole detail DTO (resource + verbs) — NOT Kubernetes objects: no object identity, kind/namespace facets, or per-view persistence. The rows are the role’s complete rule set; header sort only.',
   },
+  'modules/file-copy/FileCopyPane.tsx': {
+    kind: 'classified-table',
+    mode: 'Local Partial',
+    reason:
+      'Entries of one folder on this computer or in a container, for the Copy Files dialog — files, NOT Kubernetes objects: no object identity, kind/namespace facets, filter bar, or per-view persistence. A container listing is capped by the backend, and the pane’s status line says when it is; header sort only.',
+  },
 } as const;
 
 const DIRECT_USE_TABLE_SORT_EXCEPTIONS = {
@@ -68,6 +74,12 @@ const DIRECT_USE_TABLE_SORT_EXCEPTIONS = {
     mode: 'Local Complete',
     reason:
       'Header sort for the non-resource Role/ClusterRole permissions table (complete rule set from the detail DTO; no filter bar or sort persistence).',
+  },
+  'modules/file-copy/FileCopyPane.tsx': {
+    kind: 'classified-table',
+    mode: 'Local Partial',
+    reason:
+      'Header sort for one folder’s entries in the Copy Files dialog (folders first, then name; no filter bar or sort persistence). Sorts only the entries the backend returned.',
   },
 } as const;
 

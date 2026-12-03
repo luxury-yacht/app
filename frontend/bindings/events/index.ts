@@ -129,6 +129,11 @@ export const DebugTogglePanelOverlay = "debug:toggle-panel-overlay";
 export const FavoritesLibraryChanged = "favorites:library-changed";
 
 /**
+ * Name of the custom event "file-transfer:progress".
+ */
+export const FileTransferProgress = "file-transfer:progress";
+
+/**
  * Name of the custom event "kubeconfig:available-changed".
  */
 export const KubeconfigAvailableChanged = "kubeconfig:available-changed";

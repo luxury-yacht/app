@@ -47,6 +47,7 @@ const SYNTHETIC_KIND_FACETS = [
       portForward: false,
       reconnect: false,
       usesServicePortSpec: false,
+      copyFiles: false,
       trigger: false,
       suspend: false,
       cordon: false,

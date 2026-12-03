@@ -29,6 +29,7 @@ import {
   writeClipboardText,
 } from '@core/desktop-runtime';
 import type { ResourceRef } from '@core/refresh/types';
+import { FileCopyModal, type FileCopyTarget } from '@modules/file-copy';
 import {
   buildObjectActionTarget,
   runCreateDebugContainer,
@@ -62,6 +63,8 @@ type ShellTargetRef = ResourceRef & { name: string };
 
 interface ShellTabProps {
   target: ShellTargetRef;
+  /** The cluster's display name, as the panel knows it. */
+  clusterName?: string | null;
   disabledReason?: string;
   debugDisabledReason?: string;
   isActive: boolean;
@@ -293,6 +296,7 @@ function handleShellClipboardKey(
 
 const ShellTab: React.FC<ShellTabProps> = ({
   target: targetRef,
+  clusterName,
   isActive,
   disabledReason,
   debugDisabledReason,
@@ -1190,6 +1194,31 @@ const ShellTab: React.FC<ShellTabProps> = ({
     reportDebugFailure,
   ]);
   const hasActiveSession = status === 'open' || status === 'connecting';
+  // The Copy Files browser, opened on the connected pod's container. A node
+  // shell has none: its target is the Node, not a Pod to copy to or from.
+  const [fileCopyTarget, setFileCopyTarget] = useState<FileCopyTarget | null>(null);
+  const sessionPod = session && !session.debugPod ? session.target : null;
+  const openFileCopy = useCallback(() => {
+    // The backend sends a session's target as a complete reference.
+    const { clusterId, group, version, kind, namespace, name } = sessionPod ?? {};
+    if (!clusterId || !version || !kind || !namespace || !name) {
+      return;
+    }
+    setFileCopyTarget({
+      clusterId,
+      clusterName: clusterName ?? undefined,
+      group: group ?? '',
+      version,
+      kind,
+      namespace,
+      name,
+      container: activeContainer || undefined,
+    });
+  }, [sessionPod, activeContainer, clusterName]);
+  const closeFileCopy = useCallback(() => setFileCopyTarget(null), []);
+  // The browser belongs to the object the tab showed when it was opened.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: targetKey is the trigger.
+  useEffect(() => setFileCopyTarget(null), [targetKey]);
   const connectionErrorMessage =
     status === 'error' ? statusReason || 'Shell session failed.' : null;
   const handleCloseContextMenu = useCallback(() => {
@@ -1302,6 +1331,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
           fallbackShell={resolvedShell}
           ending={endingSession}
           onEnd={handleEndSession}
+          onCopyFiles={sessionPod ? openFileCopy : undefined}
         />
       ) : (
         connectionControls
@@ -1349,6 +1379,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
           onClose={handleCloseContextMenu}
         />
       )}
+      <FileCopyModal target={fileCopyTarget} onClose={closeFileCopy} />
     </div>
   );
 };

@@ -39,6 +39,7 @@ declare module "@wailsio/runtime" {
             "debug:toggle-map-overlay": void;
             "debug:toggle-panel-overlay": void;
             "favorites:library-changed": void;
+            "file-transfer:progress": backend$0.FileTransferProgressEvent;
             "kubeconfig:available-changed": void;
             "manage-workspaces": void;
             "menu:close": void;

@@ -18,15 +18,15 @@
   height: 28px;
 }
 
+.actions-menu-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .actions-menu-button:hover:not(:disabled) {
   background: var(--actions-menu-button-hover-bg);
   border-color: var(--actions-menu-button-hover-border);
   color: var(--color-text);
-}
-
-.actions-menu-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .actions-menu-icon {

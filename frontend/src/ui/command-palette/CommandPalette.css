@@ -235,6 +235,10 @@
   text-align: left;
 }
 
+.command-palette.hide-cursor .command-palette-item {
+  pointer-events: none;
+}
+
 .command-palette.mouse-selection-armed .command-palette-item:hover:not(.selected) {
   background-color: var(--color-bg-secondary);
   border-left-color: var(--color-border);
@@ -244,10 +248,6 @@
   background-color: var(--color-bg-tertiary);
   border-left-color: var(--color-accent);
   position: relative;
-}
-
-.command-palette.hide-cursor .command-palette-item {
-  pointer-events: none;
 }
 
 .command-palette.hide-cursor .command-palette-item:hover:not(.selected),

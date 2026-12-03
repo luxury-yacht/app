@@ -141,5 +141,6 @@ func init() {
 	application.RegisterEvent[ShellStatusEvent](shellStatusEventName)
 	application.RegisterEvent[[]PortForwardSession](portForwardListEventName)
 	application.RegisterEvent[PortForwardStatusEvent](portForwardStatusEventName)
+	application.RegisterEvent[FileTransferProgressEvent](fileTransferProgressEventName)
 	application.RegisterEvent[[]RuntimeOperation](runtimeOperationsListEventName)
 }

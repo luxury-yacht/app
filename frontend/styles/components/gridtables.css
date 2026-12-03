@@ -107,10 +107,6 @@
   min-width: 100%;
 }
 
-.gridtable--body:focus {
-  outline: none;
-}
-
 .gridtable {
   position: relative;
   width: fit-content;
@@ -198,6 +194,10 @@ body.dock-right-open.dock-bottom-open .content-body .gridtable-wrapper {
 .gridtable--body {
   width: fit-content;
   min-width: 100%;
+}
+
+.gridtable--body:focus {
+  outline: none;
 }
 
 .gridtable-header {
@@ -533,15 +533,15 @@ body.dock-right-open.dock-bottom-open .content-body .gridtable-wrapper {
   cursor: pointer;
 }
 
-.gridtable-batch-action:hover:not(:disabled) {
-  background-color: var(--color-bg);
-}
-
 /* The delay keeps an ordinary filter refetch from flashing the bar. */
 .gridtable-batch-action:disabled {
   opacity: 0.5;
   cursor: default;
   transition: opacity 120ms ease 400ms;
+}
+
+.gridtable-batch-action:hover:not(:disabled) {
+  background-color: var(--color-bg);
 }
 
 .gridtable-batch-action-icon {
@@ -854,6 +854,10 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   box-sizing: border-box;
 }
 
+.gridtable-pagination:empty {
+  display: none;
+}
+
 .content-body .gridtable-pagination {
   margin-right: var(--dock-right-offset, 0px);
   margin-bottom: var(--dock-bottom-offset, 0px);
@@ -875,10 +879,6 @@ body.dock-right-open.dock-bottom-open .content-body .gridtable-pagination {
   transition:
     margin-right 0.3s ease-out,
     margin-bottom 0.3s ease-out;
-}
-
-.gridtable-pagination:empty {
-  display: none;
 }
 
 /* ============================================

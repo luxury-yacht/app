@@ -117,14 +117,14 @@
   color: var(--color-text);
 }
 
-.icon-bar-split .icon-bar-button.active:not(:disabled) + .icon-bar-split-caret:not(:disabled) {
-  background: var(--color-bg-tertiary);
-}
-
 /* Matches the divider rule above and comes after it, so a caret beside an "on"
    toggle still shows the focus ring. */
 .icon-bar-split .icon-bar-button + .icon-bar-split-caret:focus-visible:not(:disabled) {
   box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.icon-bar-split .icon-bar-button.active:not(:disabled) + .icon-bar-split-caret:not(:disabled) {
+  background: var(--color-bg-tertiary);
 }
 
 /* A menu button, split caret, or dropdown icon trigger keeps its hover look while its popup shows. */

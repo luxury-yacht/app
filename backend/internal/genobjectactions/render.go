@@ -23,7 +23,7 @@ export type ObjectActionName = (typeof OBJECT_ACTIONS)[keyof typeof OBJECT_ACTIO
 export const MUTATING_OBJECT_ACTION_IDS = catalog.mutatingIds;
 export type MutatingObjectActionId = (typeof MUTATING_OBJECT_ACTION_IDS)[number];
 export type ObjectActionPayloadField = 'replicas' | 'suspend' | 'drainOptions' | 'portForward' | 'debugContainer' | 'revision' | 'finalizer' | 'finalizerPath';
-export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
+export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
 
 export interface GeneratedObjectActionPermission {
   id: string;
@@ -49,6 +49,7 @@ export interface GeneratedObjectActionDefinition {
 
 export const OBJECT_ACTION_DEFINITIONS = catalog.definitions;
 export const NODE_ACTION_PERMISSIONS = catalog.nodePermissions;
+export const POD_EXEC_PERMISSIONS = catalog.podExecPermissions;
 `
 
 type generatedPermission struct {
@@ -74,11 +75,12 @@ type generatedDefinition struct {
 }
 
 type generatedCatalog struct {
-	IDs             map[string]string                `json:"ids"`
-	Actions         map[string]string                `json:"actions"`
-	MutatingIDs     []string                         `json:"mutatingIds"`
-	Definitions     map[string]generatedDefinition   `json:"definitions"`
-	NodePermissions []map[string]generatedPermission `json:"nodePermissions"`
+	IDs                map[string]string                `json:"ids"`
+	Actions            map[string]string                `json:"actions"`
+	MutatingIDs        []string                         `json:"mutatingIds"`
+	Definitions        map[string]generatedDefinition   `json:"definitions"`
+	NodePermissions    []map[string]generatedPermission `json:"nodePermissions"`
+	PodExecPermissions []map[string]generatedPermission `json:"podExecPermissions"`
 }
 
 func permissionValue(permission *objectaction.PermissionTemplate) *generatedPermission {
@@ -90,6 +92,15 @@ func permissionValue(permission *objectaction.PermissionTemplate) *generatedPerm
 		Group: permission.Group, Version: permission.Version, ResourceKind: permission.ResourceKind,
 		Subresource: permission.Subresource, Namespace: permission.Namespace, Name: permission.Name,
 	}
+}
+
+// permissionEntries renders a permission side list in catalog order.
+func permissionEntries(templates []objectaction.PermissionTemplate) []map[string]generatedPermission {
+	entries := make([]map[string]generatedPermission, 0, len(templates))
+	for index := range templates {
+		entries = append(entries, map[string]generatedPermission{"permission": *permissionValue(&templates[index])})
+	}
+	return entries
 }
 
 // Render generates a compact TypeScript catalog from backend-owned definitions.
@@ -117,11 +128,8 @@ func Render() ([]byte, error) {
 	for _, definition := range objectaction.FrontendBackendActions {
 		catalog.Actions[definition.Key] = definition.Action
 	}
-	for index := range objectaction.NodePermissions {
-		catalog.NodePermissions = append(catalog.NodePermissions, map[string]generatedPermission{
-			"permission": *permissionValue(&objectaction.NodePermissions[index]),
-		})
-	}
+	catalog.NodePermissions = permissionEntries(objectaction.NodePermissions)
+	catalog.PodExecPermissions = permissionEntries(objectaction.PodExecPermissions)
 	encoded, err := json.Marshal(catalog)
 	if err != nil {
 		return nil, err

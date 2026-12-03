@@ -240,13 +240,14 @@ func (o *OperationsCoordinator) StartShellSession(req ShellSessionRequest) (*She
 	operationEpoch := o.clusterOperationEpoch(clusterID)
 	launch, err := o.prepareShellLaunch(req)
 	if err != nil {
-		return nil, shellStartError(req.Target, err)
+		return nil, userActionError(req.Target, err)
 	}
 	return o.openShellSession(launch, operationEpoch)
 }
 
-// shellStartError reports a failed start as a user action on the target object.
-func shellStartError(target ObjectRef, err error) error {
+// userActionError reports a failed shell start or file copy as a user action
+// on the target object.
+func userActionError(target ObjectRef, err error) error {
 	return errorstatus.UserAction(errorstatus.ObjectRef{
 		ClusterID: target.ClusterID, Group: target.Group, Version: target.Version, Kind: target.Kind,
 		Namespace: target.Namespace, Name: target.Name,
