@@ -58,6 +58,8 @@ Here are some of the features of Luxury Yacht that you might not find in other a
 
 - **Shell support with debug containers.** Of course you expect to be able to get a shell in a container, but what if the container doesn't support shell access? Luxury Yacht gives you a simple way to start an ephemeral debug container in that pod, attached to the container.
 
+- **Copy files to and from containers.** Similar to `kubectl cp`, but with the benefit of a graphical interface to see and choose files and folders to copy.
+
 - **Debug shell for nodes.** Run a privileged debug pod on a node for easy access to the node's filesystem.
 
 - **First-class support for common CRDs.** Get rich data for commonly-used custom resources. These are currently supported, with more to come.
