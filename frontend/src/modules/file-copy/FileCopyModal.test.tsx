@@ -1420,6 +1420,21 @@ describe('FileCopyModal', () => {
     expect(lastListing()).toMatchObject({ path: '/' });
   });
 
+  it("lists this computer's folder again after a download fails part-way", async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    const before = app.backend.calls('ListLocalDirectory').length;
+
+    await emit(transferEvent('failed'));
+    // This failure carries no typed reason, so it is reported.
+    app.errors.take(() => true);
+
+    // A download writes in place, so a failed one can leave files behind; the
+    // pane shows what is there now.
+    expect(app.backend.calls('ListLocalDirectory')).toHaveLength(before + 1);
+  });
+
   it('says a container without ls cannot be browsed instead of failing', async () => {
     app.backend.answer('ListContainerDirectory', (request) => ({
       ...remoteListing(request.path, []),

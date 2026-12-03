@@ -76,8 +76,8 @@ func containerCommandError(err error, stderr string) error {
 }
 
 // localFileError marks a failure of this computer's filesystem (a missing or
-// unwritable folder, a full disk, a name already taken) as routine rather than
-// an application failure.
+// unwritable folder, a full disk, a name taken by another kind of entry) as
+// routine rather than an application failure.
 func localFileError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) {
 		return errorstatus.NotFound(err)
@@ -403,7 +403,7 @@ type fileTransfer struct {
 	startedAt   time.Time
 	epoch       uint64
 	cancel      context.CancelFunc
-	// done closes once the copy has ended and removed anything partial.
+	// done closes once the copy has ended and writes nothing more.
 	done   chan struct{}
 	copied atomic.Int64
 }
@@ -418,14 +418,9 @@ type fileTransferPaths struct {
 	local  string
 	names  []string
 	// commands are the tar commands the container runs, in order: one per
-	// batch of names for a download, one per step for an upload.
+	// batch of names for a download, one for an upload.
 	commands [][]string
-	// uploads are the entries each of an upload's commands receives.
-	uploads []filetransfer.UploadStep
-	// claims take the names of the folders an upload creates, before its
-	// first command.
-	claims []filetransfer.FolderClaim
-	total  int64
+	total    int64
 }
 
 type fileTransferPlan struct {
@@ -506,29 +501,6 @@ func uploadSize(ctx context.Context, local string, names []string) (int64, error
 	return total, nil
 }
 
-// newFolderClaims are the claims for the folders among names, which are the
-// entries an upload was not told it may replace: the destination said it has
-// none of them, so each folder is one the upload creates.
-func newFolderClaims(remote, local string, names []string) ([]filetransfer.FolderClaim, error) {
-	var claims []filetransfer.FolderClaim
-	for _, name := range names {
-		// A named link is uploaded as what it points to.
-		info, err := os.Stat(filepath.Join(local, name))
-		if err != nil {
-			return nil, localFileError(err)
-		}
-		if !info.IsDir() {
-			continue
-		}
-		claim, err := filetransfer.ClaimFolder(remote, name, info.Mode().Perm())
-		if err != nil {
-			return nil, errorstatus.BadRequest(err)
-		}
-		claims = append(claims, claim)
-	}
-	return claims, nil
-}
-
 func planUploadPaths(ctx context.Context, req FileTransferRequest) (fileTransferPaths, error) {
 	remote, err := filetransfer.CleanRemotePath(req.RemotePath)
 	if err != nil {
@@ -546,19 +518,11 @@ func planUploadPaths(ctx context.Context, req FileTransferRequest) (fileTransfer
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	steps, err := filetransfer.UploadSteps(remote, names, req.Replace)
+	command, err := filetransfer.UploadCommand(remote)
 	if err != nil {
 		return fileTransferPaths{}, errorstatus.BadRequest(err)
 	}
-	claims, err := newFolderClaims(remote, local, filetransfer.Unagreed(names, req.Replace))
-	if err != nil {
-		return fileTransferPaths{}, err
-	}
-	paths := fileTransferPaths{remote: remote, local: local, names: names, uploads: steps, claims: claims, total: total}
-	for _, step := range steps {
-		paths.commands = append(paths.commands, step.Command)
-	}
-	return paths, nil
+	return fileTransferPaths{remote: remote, local: local, names: names, commands: [][]string{command}, total: total}, nil
 }
 
 func planFileTransferPaths(ctx context.Context, req FileTransferRequest) (fileTransferPaths, error) {
@@ -643,8 +607,9 @@ func (o *OperationsCoordinator) existingDestinations(
 
 // existingContainerEntries asks the container which of names its folder has
 // (`ls -d`), before an upload writes anything. A container without `ls` cannot
-// answer; the upload's tar still keeps what is there (-k). A check that was
-// cut off says nothing about the folder and fails the upload.
+// answer, so nothing is asked and the upload writes over what is there, as
+// `kubectl cp` would. A check that was cut off says nothing about the folder
+// and fails the upload.
 func (o *OperationsCoordinator) existingContainerEntries(
 	ctx context.Context,
 	deps common.Dependencies,
@@ -984,7 +949,7 @@ func (o *OperationsCoordinator) registerFileTransfer(ctx context.Context, transf
 }
 
 // stopFileTransfer cancels a copy for cluster removal or shutdown and waits,
-// bounded, until it has removed its partial download.
+// bounded, until it has ended and writes nothing more.
 func (o *OperationsCoordinator) stopFileTransfer(id string) {
 	transfer := o.fileTransfer(id)
 	if transfer == nil {
@@ -1125,10 +1090,10 @@ func (r *streamReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// extractDownload unpacks the command's archive into the staging directory.
-func extractDownload(reader *io.PipeReader, staging string, transfer *fileTransfer, stopStream func()) downloadExtraction {
+// extractDownload unpacks the command's archive into the destination folder.
+func extractDownload(reader *io.PipeReader, paths fileTransferPaths, transfer *fileTransfer, stopStream func()) downloadExtraction {
 	stream := &streamReader{reader: reader}
-	result, err := filetransfer.Extract(stream, staging, transfer.addBytes)
+	result, err := filetransfer.Extract(stream, paths.local, paths.names, transfer.addBytes)
 	if err != nil {
 		// Nothing more will be read: stop the command and unblock its writer.
 		stopStream()
@@ -1141,38 +1106,33 @@ func extractDownload(reader *io.PipeReader, staging string, transfer *fileTransf
 	return downloadExtraction{result: result}
 }
 
-// extractionError classifies a failed extraction: this computer's filesystem
-// (including two entries its disk gives one name), or an archive the container
-// sent that cannot be used.
+// extractionError classifies a failed extraction: this computer's filesystem,
+// or an archive the container sent that cannot be used.
 func extractionError(err error) error {
 	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) || errors.Is(err, filetransfer.ErrNameClash) {
+	if errors.As(err, &pathErr) {
 		return localFileError(err)
 	}
 	return errorstatus.ClusterOutcome(err)
 }
 
-// downloadFiles extracts the container's archives into a staging directory
-// inside the destination and renames the result into place only on success,
-// so a failed or cancelled download leaves nothing behind. A long selection
-// arrives as several archives, one command after another, and a selected link
-// is fetched again as what it points to.
+// downloadFiles extracts the container's archives straight into the
+// destination folder, the way `kubectl cp` does. A folder that is there is
+// added to and a file that is there is written over, so the names the user
+// did not agree to replace were checked before the copy started. A failed or
+// cancelled download leaves what it had written, a file cut short included.
+// A long selection arrives as several archives, one command after another,
+// and a selected link is fetched again as what it points to.
 func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
-	staging, err := filetransfer.NewStaging(plan.paths.local)
-	if err != nil {
-		return fileCopyResult{err: localFileError(err)}
-	}
-	defer os.RemoveAll(staging)
-
-	extracted, failure := downloadArchives(ctx, transfer, plan.executors, staging)
+	extracted, failure := downloadArchives(ctx, transfer, plan.executors, plan.paths)
 	if failure != nil {
 		return *failure
 	}
-	extracted, failure = downloadLinkTargets(ctx, transfer, plan, staging, extracted)
+	extracted, failure = downloadLinkTargets(ctx, transfer, plan, extracted)
 	if failure != nil {
 		return *failure
 	}
-	return commitDownload(staging, plan, skipLeftOutSockets(ctx, plan, extracted))
+	return downloadOutcome(plan, skipLeftOutSockets(ctx, plan, extracted))
 }
 
 // skipLeftOutSockets counts the sockets among the names that did not arrive
@@ -1217,19 +1177,19 @@ func mergeFollowedLinks(first, followed filetransfer.ExtractResult, asked []stri
 }
 
 // downloadArchives runs tar commands one after another and extracts each
-// archive into the staging directory. It returns how the copy failed, or nil.
+// archive into the destination folder. It returns how the copy failed, or nil.
 func downloadArchives(
 	ctx context.Context,
 	transfer *fileTransfer,
 	executors []remotecommand.Executor,
-	staging string,
+	paths fileTransferPaths,
 ) (filetransfer.ExtractResult, *fileCopyResult) {
 	var extracted filetransfer.ExtractResult
 	for _, executor := range executors {
 		if err := ctx.Err(); err != nil {
 			return extracted, &fileCopyResult{err: err}
 		}
-		archive, failure := downloadArchive(ctx, transfer, executor, staging)
+		archive, failure := downloadArchive(ctx, transfer, executor, paths)
 		if failure != nil {
 			return extracted, failure
 		}
@@ -1248,7 +1208,6 @@ func downloadLinkTargets(
 	ctx context.Context,
 	transfer *fileTransfer,
 	plan fileTransferPlan,
-	staging string,
 	first filetransfer.ExtractResult,
 ) (filetransfer.ExtractResult, *fileCopyResult) {
 	targets, err := linkTargetCommands(ctx, plan, first.Links)
@@ -1259,7 +1218,7 @@ func downloadLinkTargets(
 	if err != nil {
 		return first, &fileCopyResult{err: err}
 	}
-	followed, failure := downloadArchives(ctx, transfer, executors, staging)
+	followed, failure := downloadArchives(ctx, transfer, executors, plan.paths)
 	if failure != nil {
 		return first, failure
 	}
@@ -1319,18 +1278,18 @@ func linkTargetCommands(ctx context.Context, plan fileTransferPlan, links []stri
 }
 
 // downloadArchive runs one tar command and extracts its archive into the
-// staging directory. It returns how the copy failed, or nil.
+// destination folder. It returns how the copy failed, or nil.
 func downloadArchive(
 	ctx context.Context,
 	transfer *fileTransfer,
 	executor remotecommand.Executor,
-	staging string,
+	paths fileTransferPaths,
 ) (filetransfer.ExtractResult, *fileCopyResult) {
 	streamCtx, stopStream := context.WithCancel(ctx)
 	defer stopStream()
 	reader, writer := io.Pipe()
 	extracted := make(chan downloadExtraction, 1)
-	go func() { extracted <- extractDownload(reader, staging, transfer, stopStream) }()
+	go func() { extracted <- extractDownload(reader, paths, transfer, stopStream) }()
 
 	stderr := &cappedBuffer{limit: containerCommandErrorLimit}
 	streamErr := executor.StreamWithContext(streamCtx, remotecommand.StreamOptions{Stdout: writer, Stderr: stderr})
@@ -1357,16 +1316,6 @@ func describeRequested(names []string) string {
 	return "The selection"
 }
 
-// unrequestedEntry returns the first extracted top-level name that was not asked for.
-func unrequestedEntry(extracted, requested []string) (string, bool) {
-	for _, name := range extracted {
-		if !slices.Contains(requested, name) {
-			return name, true
-		}
-	}
-	return "", false
-}
-
 // missingEntries returns the requested names the archives did not hold at
 // all: neither written, nor there and skipped as a kind that is not copied.
 func missingEntries(extracted filetransfer.ExtractResult, requested []string) []string {
@@ -1379,26 +1328,18 @@ func missingEntries(extracted filetransfer.ExtractResult, requested []string) []
 	return missing
 }
 
-// commitDownload moves the entries that were asked for into the destination.
-// The archive comes from the container, so anything else in it is refused,
-// and so is one that lacks an entry that was asked for: a tar that ended well
-// without sending everything has not made the copy. A requested entry that
-// arrived and held nothing copyable is simply not there to move.
-func commitDownload(staging string, plan fileTransferPlan, extracted filetransfer.ExtractResult) fileCopyResult {
-	if name, found := unrequestedEntry(extracted.TopLevel, plan.paths.names); found {
-		return fileCopyResult{err: errorstatus.ClusterOutcome(
-			fmt.Errorf("%w: the archive holds %s, which was not asked for", filetransfer.ErrUnsafeArchive, name))}
-	}
+// downloadOutcome says how a download whose archives all arrived ended. One
+// that lacks an entry that was asked for has not made the copy, though its tar
+// ended well; what did arrive is in the destination already and stays. A
+// requested entry that arrived and held nothing copyable is counted as skipped.
+func downloadOutcome(plan fileTransferPlan, extracted filetransfer.ExtractResult) fileCopyResult {
 	if missing := missingEntries(extracted, plan.paths.names); len(missing) > 0 {
 		return fileCopyResult{skipped: extracted.Skipped, err: errorstatus.ClusterOutcome(
-			fmt.Errorf("the container did not send %s, so nothing was copied", missing[0]))}
+			fmt.Errorf("the container did not send %s", missing[0]))}
 	}
 	if len(extracted.TopLevel) == 0 {
 		return fileCopyResult{skipped: extracted.Skipped, err: errorstatus.ClusterOutcome(
 			fmt.Errorf("%s holds nothing that can be copied; links that point at nothing and special files are skipped", describeRequested(plan.paths.names)))}
-	}
-	if err := filetransfer.Commit(staging, plan.paths.local, extracted.TopLevel, plan.request.Replace); err != nil {
-		return fileCopyResult{err: localFileError(err)}
 	}
 	return fileCopyResult{skipped: extracted.Skipped}
 }
@@ -1406,71 +1347,24 @@ func commitDownload(staging string, plan fileTransferPlan, extracted filetransfe
 // errUploadStreamEnded tells the archive writer the command stopped reading.
 var errUploadStreamEnded = errors.New("upload stream ended")
 
-// uploadFiles streams the selected local entries into the container, one tar
-// per step, after making the folders it creates. A step that fails ends the
-// copy, so nothing agreed is replaced after a name that was not agreed turned
-// out to be there. A cancelled or failed upload may leave partial files and
-// the folders it made in the container. Nothing there can roll them back, and
-// nothing is removed: a command names what it removes, and between making a
-// folder and removing it another writer can put its own under that name.
+// uploadFiles streams the selected local entries into the container as one
+// archive, to the one tar command `kubectl cp` runs. That tar adds to a folder
+// that is there and writes over a file that is there, so the names the user
+// did not agree to replace were asked about before the copy started. A
+// cancelled or failed upload may leave partial files in the container; nothing
+// there is rolled back or removed.
 func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
-	if result := claimNewFolders(ctx, plan); result.err != nil {
-		return result
+	// A copy cancelled in the instant it starts runs nothing in the container.
+	if err := ctx.Err(); err != nil {
+		return fileCopyResult{err: err}
 	}
-	for index, step := range plan.paths.uploads {
-		if err := ctx.Err(); err != nil {
-			return fileCopyResult{err: err}
-		}
-		if result := uploadArchive(ctx, transfer, uploadSource(plan.paths, step, transfer), plan.executors[index]); result.err != nil {
-			return result
-		}
-	}
-	return fileCopyResult{}
-}
-
-// uploadSource is what one step of an upload archives. The step whose tar
-// keeps what is there still adds to a folder that is there, so the only
-// folders it is sent are the ones the upload made first. A name that was a
-// file when the upload was checked and is a folder now has none made, and
-// stops the step before anything of it is sent.
-func uploadSource(paths fileTransferPaths, step filetransfer.UploadStep, transfer *fileTransfer) filetransfer.TarSource {
-	source := filetransfer.TarSource{Dir: paths.local, Names: step.Names, OnBytes: transfer.addBytes}
-	if step.Keeps {
-		source.MayBeFolder = func(name string) bool {
-			return slices.ContainsFunc(paths.claims, func(claim filetransfer.FolderClaim) bool { return claim.Name == name })
-		}
-	}
-	return source
-}
-
-// claimNewFolders makes each folder the upload creates, before any tar runs.
-// The destination said these names were free, but tar would add to a folder
-// that appeared since, and making the folder is the one step that fails when
-// its name is taken. Every folder must be made: one that cannot be ends the
-// upload with the container's explanation, and so does a container without
-// mkdir, which has no other way to take a name.
-func claimNewFolders(ctx context.Context, plan fileTransferPlan) fileCopyResult {
-	for _, claim := range plan.paths.claims {
-		if err := ctx.Err(); err != nil {
-			return fileCopyResult{err: err}
-		}
-		result, err := plan.run(ctx, claim.Create)
-		switch {
-		case err == nil:
-			continue
-		case filetransfer.IsMissingExecutable(err, result.stderr):
-			return fileCopyResult{missingTool: "mkdir", err: errorstatus.ClusterOutcome(
-				fmt.Errorf("this container has no mkdir, which copying a new folder into it needs: %s was not copied", claim.Name))}
-		}
-		return fileCopyResult{err: containerCommandError(err, result.stderr)}
-	}
-	return fileCopyResult{}
+	source := filetransfer.TarSource{Dir: plan.paths.local, Names: plan.paths.names, OnBytes: transfer.addBytes}
+	return uploadArchive(ctx, source, plan.executors[0])
 }
 
 // uploadArchive streams one tar of local entries into a tar command.
 func uploadArchive(
 	ctx context.Context,
-	transfer *fileTransfer,
 	source filetransfer.TarSource,
 	executor remotecommand.Executor,
 ) fileCopyResult {

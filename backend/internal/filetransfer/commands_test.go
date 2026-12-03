@@ -3,7 +3,6 @@ package filetransfer
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -119,23 +118,12 @@ func TestDownloadCommandsSplitALongSelection(t *testing.T) {
 }
 
 func TestUploadCommandExtractsIntoTheDestination(t *testing.T) {
-	got, err := UploadCommand("/etc/checkout/", true)
+	got, err := UploadCommand("/etc/checkout/")
 	if err != nil {
 		t.Fatalf("UploadCommand: %v", err)
 	}
 	want := []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("UploadCommand = %q, want %q", got, want)
-	}
-}
-
-// Without overwrite tar must keep every file that is already there (-k).
-func TestUploadCommandKeepsExistingFilesUnlessOverwriteIsSet(t *testing.T) {
-	got, err := UploadCommand("/etc/checkout", false)
-	if err != nil {
-		t.Fatalf("UploadCommand: %v", err)
-	}
-	if want := []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("UploadCommand = %q, want %q", got, want)
 	}
 }
@@ -198,7 +186,7 @@ func TestCommandsKeepAFolderNameThatEndsInASpace(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(download, []string{"tar", "cf", "-", "-C", "/logs ", "./app.log "}) {
 		t.Fatalf("DownloadCommand = %q, %v", download, err)
 	}
-	upload, err := UploadCommand("/logs ", true)
+	upload, err := UploadCommand("/logs ")
 	if err != nil || !reflect.DeepEqual(upload, []string{"tar", "-xmf", "-", "-C", "/logs "}) {
 		t.Fatalf("UploadCommand = %q, %v", upload, err)
 	}
@@ -326,71 +314,6 @@ func TestIsCommandExitTellsACommandsOwnFailureFromACutOffExec(t *testing.T) {
 		if IsCommandExit(err, "") {
 			t.Errorf("IsCommandExit(%v) = true, want not an answer from the command", err)
 		}
-	}
-}
-
-// Names that were not agreed go first, to a tar that keeps whatever is there;
-// the agreed names follow, to a tar that replaces.
-func TestUploadStepsKeepWhatWasNotAgreedAndReplaceWhatWas(t *testing.T) {
-	keep := []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}
-	replace := []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}
-	names := []string{"a.yaml", "b.yaml", "c.yaml"}
-	cases := map[string]struct {
-		agreed []string
-		want   []UploadStep
-	}{
-		"nothing agreed":    {want: []UploadStep{{Names: names, Command: keep, Keeps: true}}},
-		"everything agreed": {agreed: names, want: []UploadStep{{Names: names, Command: replace}}},
-		"one name agreed": {agreed: []string{"b.yaml"}, want: []UploadStep{
-			{Names: []string{"a.yaml", "c.yaml"}, Command: keep, Keeps: true},
-			{Names: []string{"b.yaml"}, Command: replace},
-		}},
-		"an agreed name that is not copied": {agreed: []string{"other"}, want: []UploadStep{{Names: names, Command: keep, Keeps: true}}},
-	}
-	for name, tc := range cases {
-		got, err := UploadSteps("/etc/checkout/", names, tc.agreed)
-		if err != nil || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: UploadSteps = %+v, %v; want %+v", name, got, err, tc.want)
-		}
-	}
-	if _, err := UploadSteps("etc", names, nil); err == nil {
-		t.Error("UploadSteps accepted a folder that is not absolute")
-	}
-}
-
-// A new folder's name is taken with a command that fails when it is in use.
-func TestClaimFolderCreatesTheFolderOnlyIfItsNameIsFree(t *testing.T) {
-	cases := map[string]struct {
-		dir, name string
-		perm      fs.FileMode
-		want      FolderClaim
-	}{
-		"the local folder's mode": {dir: "/srv/", name: "conf", perm: 0o750, want: FolderClaim{
-			Name: "conf", Create: []string{"mkdir", "-m", "750", "/srv/conf"}, Folder: "/srv/conf",
-		}},
-		// tar must be able to write into the folder it is about to fill.
-		"a folder its owner cannot write to": {dir: "/srv", name: "conf", perm: 0o555, want: FolderClaim{
-			Name: "conf", Create: []string{"mkdir", "-m", "755", "/srv/conf"}, Folder: "/srv/conf",
-		}},
-		// As tar makes it under the usual umask: others never get to write.
-		"a folder anyone can write to": {dir: "/srv", name: "conf", perm: 0o777, want: FolderClaim{
-			Name: "conf", Create: []string{"mkdir", "-m", "755", "/srv/conf"}, Folder: "/srv/conf",
-		}},
-		"in the root folder": {dir: "/", name: "a b", perm: 0o700, want: FolderClaim{
-			Name: "a b", Create: []string{"mkdir", "-m", "700", "/a b"}, Folder: "/a b",
-		}},
-	}
-	for name, tc := range cases {
-		got, err := ClaimFolder(tc.dir, tc.name, tc.perm)
-		if err != nil || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: ClaimFolder = %+v, %v; want %+v", name, got, err, tc.want)
-		}
-	}
-	if _, err := ClaimFolder("srv", "conf", 0o755); err == nil {
-		t.Error("ClaimFolder accepted a folder that is not absolute")
-	}
-	if _, err := ClaimFolder("/srv", "../etc", 0o755); err == nil {
-		t.Error("ClaimFolder accepted a name outside the folder")
 	}
 }
 

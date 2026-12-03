@@ -16,7 +16,7 @@ app shell.
   - `backend/shell_sessions*.go`: shell lifecycle and backlog.
   - `backend/file_transfers.go`: container file copies
     ([file-copy.md](file-copy.md)). Their cleanup cancels the copy and waits,
-    bounded, until its partial download is removed.
+    bounded, until it has ended and writes nothing more.
   - `backend/portforward*.go`: forwarding lifecycle and status. Port-forward
     sessions carry the forwarded object's complete `target` `ResourceRef`;
     `podName` names only the pod currently serving the forward and changes

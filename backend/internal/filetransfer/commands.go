@@ -9,11 +9,9 @@ package filetransfer
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -269,88 +267,16 @@ func LinkedFolderCommands(dir string, names []string, batch int) ([][]string, er
 	return archiveLinkedFolders.commands(dir, names, batch)
 }
 
-// UploadCommand extracts a tar stream from stdin into a directory. With
-// overwrite it is the command `kubectl cp` runs. Without, tar keeps every file
-// that is already there and reports it as an error (-k), so nothing in the
-// container is replaced that the user did not agree to replace, whatever
-// appeared there since the folder was listed.
-func UploadCommand(destinationDir string, overwrite bool) ([]string, error) {
+// UploadCommand extracts a tar stream from stdin into a directory. It is the
+// command `kubectl cp` runs: a folder that is there is added to and a file
+// that is there is written over, so the names the user did not agree to
+// replace are asked about before it runs (ExistingChecks).
+func UploadCommand(destinationDir string) ([]string, error) {
 	cleaned, err := CleanRemotePath(destinationDir)
 	if err != nil {
 		return nil, err
 	}
-	mode := "-xmkf"
-	if overwrite {
-		mode = "-xmf"
-	}
-	return []string{"tar", mode, "-", "-C", cleaned}, nil
-}
-
-// UploadStep is one tar command of an upload and the entries it receives.
-type UploadStep struct {
-	Names   []string
-	Command []string
-	// Keeps is set for the step whose tar keeps what the directory has. That
-	// tar still adds to a folder that is there, so each folder among its
-	// names must be one the upload made first (ClaimFolder).
-	Keeps bool
-}
-
-// UploadSteps are the commands an upload of names runs, in order. replace are
-// the names the user agreed may replace what the directory has. tar keeps or
-// replaces for a whole archive, so the names that were not agreed go first, to
-// a tar that keeps whatever is there, and the agreed ones follow, to a tar
-// that replaces. A step that would receive nothing is left out.
-func UploadSteps(destinationDir string, names, replace []string) ([]UploadStep, error) {
-	keep := Unagreed(names, replace)
-	agreed := slices.DeleteFunc(slices.Clone(names), func(name string) bool {
-		return !slices.Contains(replace, name)
-	})
-	var steps []UploadStep
-	for _, step := range []struct {
-		names     []string
-		overwrite bool
-	}{{keep, false}, {agreed, true}} {
-		command, err := UploadCommand(destinationDir, step.overwrite)
-		if err != nil {
-			return nil, err
-		}
-		if len(step.names) > 0 {
-			steps = append(steps, UploadStep{Names: step.names, Command: command, Keeps: !step.overwrite})
-		}
-	}
-	return steps, nil
-}
-
-// FolderClaim is how an upload takes a new folder's name before tar writes
-// into it.
-type FolderClaim struct {
-	Name string
-	// Folder is the folder's path in the container.
-	Folder string
-	// Create makes the folder and fails when its name is taken, by anything.
-	Create []string
-}
-
-// ClaimFolder builds the claim for a folder an upload is about to create in a
-// directory. tar told to keep what is there (-k) still adds to a folder that
-// is already there, so nothing but making the folder first tells a new folder
-// from one that appeared since the directory was asked what it has. tar then
-// leaves the folder's mode alone (GNU), so it is made with the local folder's:
-// its owner can always write, and group and others never can, as under the
-// usual umask.
-func ClaimFolder(destinationDir, name string, perm fs.FileMode) (FolderClaim, error) {
-	cleaned, err := CleanRemotePath(destinationDir)
-	if err != nil {
-		return FolderClaim{}, err
-	}
-	names, err := CleanEntryNames([]string{name})
-	if err != nil {
-		return FolderClaim{}, err
-	}
-	folder := joinRemote(cleaned, names[0])
-	mode := strconv.FormatUint(uint64(perm.Perm()&^0o022|0o700), 8)
-	return FolderClaim{Name: names[0], Folder: folder, Create: []string{"mkdir", "-m", mode, folder}}, nil
+	return []string{"tar", "-xmf", "-", "-C", cleaned}, nil
 }
 
 // ExistingCheck is one command that asks which of some names a directory has,
@@ -363,8 +289,8 @@ type ExistingCheck struct {
 // ExistingChecks ask which of the named entries a directory already has:
 // `ls -d` prints the path of each one that exists, complains about the rest,
 // and exits with success only when all of them exist. BusyBox counts a link
-// that points at nothing as missing; tar's -k still keeps it. The names go in
-// checks of at most batch each.
+// that points at nothing as missing. The names go in checks of at most batch
+// each.
 func ExistingChecks(dir string, names []string, batch int) ([]ExistingCheck, error) {
 	cleaned, err := CleanRemotePath(dir)
 	if err != nil {

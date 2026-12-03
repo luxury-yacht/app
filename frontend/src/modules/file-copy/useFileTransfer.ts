@@ -135,8 +135,8 @@ export const useFileTransfer = ({
           return;
         }
         default:
-          // Cancelled: there is nothing to report, but an upload that was
-          // stopped part-way can have left files where it was writing.
+          // Cancelled: there is nothing to report, but a copy that was stopped
+          // part-way can have left files where it was writing.
           ended({ phase: 'idle' });
           onInterruptedRef.current(subject);
       }

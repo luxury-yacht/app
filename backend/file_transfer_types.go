@@ -92,8 +92,9 @@ type FileTransferRequest struct {
 	// Each is a single entry name, never a path.
 	Names []string `json:"names"`
 	// Replace are the names, among Names, that the user agreed may take the
-	// place of an entry already at the destination. A name that is not listed
-	// is never replaced: if the destination has it, the copy does not start.
+	// place of an entry already at the destination. The destination is checked
+	// before the copy starts: if it has a name that is not listed, the copy
+	// does not start.
 	Replace []string `json:"replace"`
 }
 
