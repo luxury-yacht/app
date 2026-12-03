@@ -8,11 +8,11 @@ import (
 	"syscall"
 )
 
-func destinationIdentity(name string, file *os.File) (destinationID, error) {
+func destinationIdentity(root *os.Root, name string, file *os.File) (destinationID, error) {
 	var info fs.FileInfo
 	var err error
 	if file == nil {
-		info, err = os.Stat(name)
+		info, err = root.Stat(name)
 	} else {
 		info, err = file.Stat()
 	}

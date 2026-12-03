@@ -201,9 +201,9 @@ func safeEntryPath(name string) (string, error) {
 // Extract writes the regular files and directories of a tar stream directly
 // to the destination. Approved files are overwritten and approved folders
 // are merged. If it fails, whatever was written stays. names are the entries
-// the archive may write. The archive comes from the container, so a file or folder under any
-// other name is refused before it is written (ErrUnsafeArchive). Links and
-// special files are never created, so no later entry can be redirected through
+// the archive may write. The archive comes from the container, so a file or
+// folder under any other name is refused before it is written (ErrUnsafeArchive).
+// Links and special files are never created, so no later entry can be redirected through
 // one the archive brought: symbolic links and special files are skipped, and a
 // hard link lands as a copy of the file it names. onBytes receives
 // file-content byte counts as they are written.
@@ -299,8 +299,7 @@ func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int6
 	if _, ours := e.written[linked]; !ours {
 		return -1, nil
 	}
-	source := e.path(linked)
-	info, err := os.Lstat(source)
+	info, err := e.root.Lstat(linked)
 	if err != nil || !info.Mode().IsRegular() {
 		return -1, nil
 	}
@@ -308,7 +307,7 @@ func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int6
 	if relative == linked {
 		return 0, nil
 	}
-	file, err := os.Open(source)
+	file, err := e.root.Open(linked)
 	if err != nil {
 		return 0, err
 	}
@@ -323,21 +322,20 @@ var errNotAFile = errors.New("is there already and is not a file")
 // write writes one file's content at its relative path, over a file that is
 // already there, and returns its size.
 func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, modified time.Time) (int64, error) {
-	target := e.path(relative)
 	if err := e.mkdir(path.Dir(relative)); err != nil {
 		return 0, err
 	}
 	// Only a file is opened for writing. Opening a named pipe waits for a
 	// reader, where a cancel cannot reach the copy.
-	if info, err := os.Stat(target); err == nil && !info.Mode().IsRegular() {
-		return 0, &fs.PathError{Op: "write", Path: target, Err: errNotAFile}
+	if err := e.checkFileDestination(relative); err != nil {
+		return 0, err
 	}
 	// Keep the permission bits but always let the owner read and replace it.
 	flags := os.O_CREATE | os.O_WRONLY | os.O_EXCL
 	if e.canReplace(relative) {
 		flags = os.O_CREATE | os.O_WRONLY
 	}
-	file, err := os.OpenFile(target, flags, perm|0o600)
+	file, err := e.root.OpenFile(relative, flags, perm|0o600)
 	if err != nil {
 		return 0, e.writeError(relative, err)
 	}
@@ -361,9 +359,23 @@ func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, 
 		return written, closeErr
 	}
 	if !modified.IsZero() {
-		_ = os.Chtimes(target, modified, modified)
+		_ = e.root.Chtimes(relative, modified, modified)
 	}
 	return written, nil
+}
+
+func (e *extraction) checkFileDestination(relative string) error {
+	info, err := e.root.Stat(relative)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return &fs.PathError{Op: "write", Path: e.displayPath(relative), Err: errNotAFile}
+	}
+	return nil
 }
 
 // DestinationExists reports whether destinationDir already has an entry called name.

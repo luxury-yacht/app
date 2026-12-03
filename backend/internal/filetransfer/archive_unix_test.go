@@ -22,7 +22,7 @@ func TestExtractRefusesToWriteIntoSomethingThatIsNotAFile(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := NewDestination(dest, []string{"a.txt"}).Extract(archive, []string{"a.txt"}, nil)
+		_, err := openTestDestination(t, dest, []string{"a.txt"}).Extract(archive, []string{"a.txt"}, nil)
 		done <- err
 	}()
 

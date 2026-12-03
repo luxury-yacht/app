@@ -13,6 +13,16 @@ import (
 	"testing"
 )
 
+func openTestDestination(t *testing.T, dir string, replace []string) *Destination {
+	t.Helper()
+	destination, err := OpenDestination(dir, replace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = destination.Close() })
+	return destination
+}
+
 func readTarHeaders(t *testing.T, data []byte) []*tar.Header {
 	t.Helper()
 	var headers []*tar.Header
@@ -48,7 +58,7 @@ func TestWriteTarThenExtractRoundTripsADirectory(t *testing.T) {
 
 	dest := t.TempDir()
 	var extracted int64
-	result, err := NewDestination(dest, nil).Extract(&archive, []string{"export"}, func(n int64) { extracted += n })
+	result, err := openTestDestination(t, dest, nil).Extract(&archive, []string{"export"}, func(n int64) { extracted += n })
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -225,7 +235,7 @@ func TestExtractRejectsEntriesThatEscapeTheDestination(t *testing.T) {
 		}
 		archive := buildTar(t, []tar.Header{{Name: name, Typeflag: tar.TypeReg}}, map[string]string{name: "pwned"})
 		// Every first segment is allowed, so only the escape can refuse these.
-		if _, err := NewDestination(dest, nil).Extract(archive, []string{"..", "ok", "etc"}, nil); !errors.Is(err, ErrUnsafeArchive) {
+		if _, err := openTestDestination(t, dest, nil).Extract(archive, []string{"..", "ok", "etc"}, nil); !errors.Is(err, ErrUnsafeArchive) {
 			t.Errorf("Extract(%q) error = %v, want ErrUnsafeArchive", name, err)
 		}
 		if _, err := os.Stat(filepath.Join(root, "evil.txt")); err == nil {
@@ -244,7 +254,7 @@ func TestExtractSkipsLinksAndSpecialFiles(t *testing.T) {
 		{Name: "./latest", Typeflag: tar.TypeSymlink, Linkname: "app"},
 	}, map[string]string{"./app/real.log": "line"})
 
-	result, err := NewDestination(dest, nil).Extract(archive, []string{"app", "latest"}, nil)
+	result, err := openTestDestination(t, dest, nil).Extract(archive, []string{"app", "latest"}, nil)
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -276,7 +286,7 @@ func TestExtractCopiesAFileArchivedUnderASecondName(t *testing.T) {
 	}, map[string]string{"./app.yaml": "key: 1"})
 
 	var counted int64
-	result, err := NewDestination(dest, nil).Extract(archive, []string{"app.yaml", "same.yaml"}, func(n int64) { counted += n })
+	result, err := openTestDestination(t, dest, nil).Extract(archive, []string{"app.yaml", "same.yaml"}, func(n int64) { counted += n })
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -304,7 +314,7 @@ func TestDownloadRefusesTwoSourcePathsThatLandOnOneFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	names := []string{"first.txt", "second.txt"}
-	destination := NewDestination(dir, names)
+	destination := openTestDestination(t, dir, names)
 	archive := func(name, body string) io.Reader {
 		return buildTar(t, []tar.Header{{Name: name, Typeflag: tar.TypeReg}}, map[string]string{name: body})
 	}
@@ -330,7 +340,7 @@ func TestExtractKeepsAFileWhoseSecondNameIsTheSameFileHere(t *testing.T) {
 			{Name: linked, Typeflag: tar.TypeLink, Linkname: "./d/readme"},
 		}, map[string]string{"./d/readme": "content"})
 
-		_, err := NewDestination(dest, nil).Extract(archive, []string{"d"}, nil)
+		_, err := openTestDestination(t, dest, nil).Extract(archive, []string{"d"}, nil)
 		if collides := linked == "./d/README" && ignoresCase(t, dest); (err != nil) != collides {
 			t.Errorf("%s: Extract: %v, collision expected: %t", linked, err, collides)
 		}
@@ -352,7 +362,7 @@ func TestExtractDoesNotFollowASecondNameOutOfTheArchive(t *testing.T) {
 			t.Fatal(err)
 		}
 		archive := buildTar(t, []tar.Header{{Name: "./copy.txt", Typeflag: tar.TypeLink, Linkname: linkname}}, nil)
-		if _, err := NewDestination(dest, nil).Extract(archive, []string{"copy.txt"}, nil); !errors.Is(err, ErrUnsafeArchive) {
+		if _, err := openTestDestination(t, dest, nil).Extract(archive, []string{"copy.txt"}, nil); !errors.Is(err, ErrUnsafeArchive) {
 			t.Errorf("Extract(link to %q) error = %v, want ErrUnsafeArchive", linkname, err)
 		}
 		if _, err := os.Lstat(filepath.Join(dest, "copy.txt")); err == nil {
@@ -366,7 +376,7 @@ func TestExtractDoesNotFollowASecondNameOutOfTheArchive(t *testing.T) {
 		{Name: "./missing.txt", Typeflag: tar.TypeLink, Linkname: "./never-archived.txt"},
 		{Name: "./folder.txt", Typeflag: tar.TypeLink, Linkname: "./dir"},
 	}, nil)
-	result, err := NewDestination(dest, nil).Extract(archive, []string{"dir", "missing.txt", "folder.txt"}, nil)
+	result, err := openTestDestination(t, dest, nil).Extract(archive, []string{"dir", "missing.txt", "folder.txt"}, nil)
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -391,11 +401,48 @@ func TestExtractDoesNotWriteThroughAnArchivedLink(t *testing.T) {
 		{Name: "jump/planted.txt", Typeflag: tar.TypeReg},
 	}, map[string]string{"jump/planted.txt": "x"})
 
-	if _, err := NewDestination(dest, nil).Extract(archive, []string{"jump"}, nil); err != nil {
+	if _, err := openTestDestination(t, dest, nil).Extract(archive, []string{"jump"}, nil); err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "planted.txt")); err == nil {
 		t.Fatal("Extract wrote through an archived symlink")
+	}
+}
+
+func TestDownloadKeepsWritesInTheSelectedFolder(t *testing.T) {
+	root := t.TempDir()
+	dest := filepath.Join(root, "downloads")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	protected := filepath.Join(root, "notes.txt")
+	writeFile(t, protected, "keep")
+	if err := os.Symlink(filepath.Join("..", "notes.txt"), filepath.Join(dest, "notes.txt")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	archive := buildTar(t, []tar.Header{{Name: "notes.txt", Typeflag: tar.TypeReg}}, map[string]string{"notes.txt": "copy"})
+
+	if _, err := openTestDestination(t, dest, []string{"notes.txt"}).Extract(archive, []string{"notes.txt"}, nil); err == nil {
+		t.Error("the copy should refuse a destination outside the selected folder")
+	}
+	if got, err := os.ReadFile(protected); err != nil || string(got) != "keep" {
+		t.Errorf("file outside the destination = %q, %v; want original content", got, err)
+	}
+}
+
+func TestDownloadFollowsARelativeLinkWithinTheSelectedFolder(t *testing.T) {
+	dest := t.TempDir()
+	target := filepath.Join(dest, "local-notes.txt")
+	writeFile(t, target, "old")
+	if err := os.Symlink("local-notes.txt", filepath.Join(dest, "notes.txt")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	archive := buildTar(t, []tar.Header{{Name: "notes.txt", Typeflag: tar.TypeReg}}, map[string]string{"notes.txt": "copy"})
+	if _, err := openTestDestination(t, dest, []string{"notes.txt"}).Extract(archive, []string{"notes.txt"}, nil); err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "copy" {
+		t.Errorf("file in the selected folder = %q, %v; want downloaded content", got, err)
 	}
 }
 
@@ -462,7 +509,7 @@ func TestExtractAcceptsAFolderNamedAgainUnderTheSameSpelling(t *testing.T) {
 		{Name: "./project/logs/two.txt", Typeflag: tar.TypeReg},
 	}, map[string]string{"./project/logs/one.txt": "1", "./project/logs/two.txt": "2"})
 
-	if _, err := NewDestination(dir, nil).Extract(archive, []string{"project"}, func(int64) {}); err != nil {
+	if _, err := openTestDestination(t, dir, nil).Extract(archive, []string{"project"}, func(int64) {}); err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
 	for name, want := range map[string]string{"one.txt": "1", "two.txt": "2"} {
@@ -488,7 +535,7 @@ func TestExtractAddsToWhatIsAlreadyThere(t *testing.T) {
 		{Name: "./notes.txt", Typeflag: tar.TypeReg},
 	}, map[string]string{"./conf/app.yaml": "new", "./conf/sub/new.yaml": "added", "./notes.txt": "new notes"})
 
-	result, err := NewDestination(dest, []string{"conf", "notes.txt"}).Extract(archive, []string{"conf", "notes.txt"}, nil)
+	result, err := openTestDestination(t, dest, []string{"conf", "notes.txt"}).Extract(archive, []string{"conf", "notes.txt"}, nil)
 
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
@@ -520,7 +567,7 @@ func TestExtractRefusesAnEntryThatWasNotAskedFor(t *testing.T) {
 		archive := buildTar(t, []tar.Header{{Name: "./app.log", Typeflag: tar.TypeReg}, planted},
 			map[string]string{"./app.log": "log", planted.Name: "planted"})
 
-		_, err := NewDestination(dest, nil).Extract(archive, []string{"app.log"}, nil)
+		_, err := openTestDestination(t, dest, nil).Extract(archive, []string{"app.log"}, nil)
 
 		if !errors.Is(err, ErrUnsafeArchive) {
 			t.Errorf("%s: Extract error = %v, want ErrUnsafeArchive", planted.Name, err)
@@ -546,7 +593,7 @@ func TestExtractFailsWhenWhatIsThereIsOfAnotherKind(t *testing.T) {
 		writeFile(t, filepath.Join(dest, "conf", "app.yaml"), "in a folder")
 		archive := buildTar(t, []tar.Header{entry}, map[string]string{entry.Name: "new"})
 
-		_, err := NewDestination(dest, []string{"notes", "conf"}).Extract(archive, []string{"notes", "conf"}, nil)
+		_, err := openTestDestination(t, dest, []string{"notes", "conf"}).Extract(archive, []string{"notes", "conf"}, nil)
 
 		var pathErr *fs.PathError
 		if !errors.As(err, &pathErr) {
@@ -570,7 +617,7 @@ func TestExtractDoesNotCopyAFileThatWasAlreadyThere(t *testing.T) {
 		{Name: "./copy.txt", Typeflag: tar.TypeLink, Linkname: "./mine.txt"},
 	}, nil)
 
-	result, err := NewDestination(dest, nil).Extract(archive, []string{"copy.txt"}, nil)
+	result, err := openTestDestination(t, dest, nil).Extract(archive, []string{"copy.txt"}, nil)
 
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
@@ -631,7 +678,7 @@ func TestExtractListsTheRootEntriesItSkipped(t *testing.T) {
 		{Name: "./d/inner", Typeflag: tar.TypeSymlink, Linkname: "x"},
 	}, map[string]string{"./kept.txt": "k"})
 
-	result, err := NewDestination(dest, nil).Extract(archive, []string{"kept.txt", "current", "pipe", "d"}, nil)
+	result, err := openTestDestination(t, dest, nil).Extract(archive, []string{"kept.txt", "current", "pipe", "d"}, nil)
 
 	if err != nil {
 		t.Fatalf("Extract: %v", err)

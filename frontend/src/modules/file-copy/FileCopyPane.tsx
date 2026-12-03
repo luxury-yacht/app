@@ -589,11 +589,7 @@ export function FileCopyPane({
       </div>
       {failure?.fillsPane === false && <PaneFailureStrip failure={failure} />}
       <div className="file-copy-pane-body">
-        {idle && !!idleMessage && (
-          <div className="file-copy-pane-message" role="status">
-            {idleMessage}
-          </div>
-        )}
+        {idle && !!idleMessage && <output className="file-copy-pane-message">{idleMessage}</output>}
         {failure?.fillsPane === true && (
           <div className="file-copy-pane-message" role="alert">
             <ErrorSurface
@@ -604,9 +600,9 @@ export function FileCopyPane({
           </div>
         )}
         {missingTool !== null && (
-          <div className="file-copy-pane-message" role="status">
+          <output className="file-copy-pane-message">
             This container is missing a command required for browsing: {missingTool}
-          </div>
+          </output>
         )}
         {showsRows(pane) && (
           <GridTable<BrowserEntry>

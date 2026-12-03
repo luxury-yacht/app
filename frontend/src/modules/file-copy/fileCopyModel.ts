@@ -248,8 +248,7 @@ export interface KnownExisting {
 export const withKnownExisting = (plan: CopyPlan, known: KnownExisting | null): CopyPlan => {
   if (
     plan.status !== 'ready' ||
-    known === null ||
-    known.direction !== plan.direction ||
+    known?.direction !== plan.direction ||
     known.destination !== plan.destination
   ) {
     return plan;

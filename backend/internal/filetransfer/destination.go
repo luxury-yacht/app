@@ -13,17 +13,26 @@ import (
 
 // Destination owns write decisions for one download, across all its archives.
 type Destination struct {
-	dir         string
+	root        *os.Root
 	replace     []string
 	directories map[string]struct{}
 	claimed     map[destinationID]string
 }
 
-func NewDestination(dir string, replace []string) *Destination {
-	return &Destination{
-		dir: dir, replace: slices.Clone(replace),
-		directories: make(map[string]struct{}), claimed: make(map[destinationID]string),
+// OpenDestination anchors a download to the selected directory until Close.
+func OpenDestination(dir string, replace []string) (*Destination, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
 	}
+	return &Destination{
+		root: root, replace: slices.Clone(replace),
+		directories: make(map[string]struct{}), claimed: make(map[destinationID]string),
+	}, nil
+}
+
+func (d *Destination) Close() error {
+	return d.root.Close()
 }
 
 type destinationID struct {
@@ -31,8 +40,8 @@ type destinationID struct {
 	node   uint64
 }
 
-func (d *Destination) path(relative string) string {
-	return filepath.Join(d.dir, filepath.FromSlash(relative))
+func (d *Destination) displayPath(relative string) string {
+	return filepath.Join(d.root.Name(), filepath.FromSlash(relative))
 }
 
 func (d *Destination) canReplace(relative string) bool {
@@ -52,10 +61,13 @@ func (d *Destination) mkdir(relative string) error {
 	if err := d.mkdir(path.Dir(relative)); err != nil {
 		return err
 	}
-	target := d.path(relative)
-	err := os.Mkdir(target, 0o755)
+	err := d.root.Mkdir(relative, 0o755)
 	if errors.Is(err, fs.ErrExist) && d.canReplace(relative) {
-		if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
+		info, statErr := d.root.Stat(relative)
+		if statErr != nil {
+			return statErr
+		}
+		if info.IsDir() {
 			err = nil
 		}
 	}
@@ -77,13 +89,12 @@ func (d *Destination) collision(id destinationID, relative string) error {
 }
 
 func (d *Destination) claim(relative string, file *os.File) error {
-	target := d.path(relative)
-	id, err := destinationIdentity(target, file)
+	id, err := destinationIdentity(d.root, relative, file)
 	if err == nil {
 		err = d.collision(id, relative)
 	}
 	if err != nil {
-		return &fs.PathError{Op: "copy", Path: target, Err: err}
+		return &fs.PathError{Op: "copy", Path: d.displayPath(relative), Err: err}
 	}
 	d.claimed[id] = relative
 	return nil
@@ -93,10 +104,9 @@ func (d *Destination) writeError(relative string, writeErr error) error {
 	if !errors.Is(writeErr, fs.ErrExist) {
 		return writeErr
 	}
-	target := d.path(relative)
-	if id, err := destinationIdentity(target, nil); err == nil {
+	if id, err := destinationIdentity(d.root, relative, nil); err == nil {
 		if err := d.collision(id, relative); err != nil {
-			return &fs.PathError{Op: "copy", Path: target, Err: err}
+			return &fs.PathError{Op: "copy", Path: d.displayPath(relative), Err: err}
 		}
 	}
 	return writeErr

@@ -483,8 +483,7 @@ func planDownloadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	destination := filetransfer.NewDestination(local, req.Replace)
-	return fileTransferPaths{remote: remote, local: local, names: req.Names, destination: destination, commands: commands}, nil
+	return fileTransferPaths{remote: remote, local: local, names: req.Names, commands: commands}, nil
 }
 
 // uploadBatches measures the selected entries and groups them by the write
@@ -1197,6 +1196,13 @@ func extractionError(err error) error {
 // A long selection arrives as several archives, one command after another,
 // and a selected link is fetched again as what it points to.
 func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
+	destination, err := filetransfer.OpenDestination(plan.paths.local, plan.request.Replace)
+	if err != nil {
+		return fileCopyResult{err: localFileError(err)}
+	}
+	defer destination.Close()
+	plan.paths.destination = destination
+
 	extracted, failure := downloadArchives(ctx, transfer, plan.executors, plan.paths)
 	if failure != nil {
 		return *failure

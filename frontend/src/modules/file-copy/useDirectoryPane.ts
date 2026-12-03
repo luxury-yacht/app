@@ -144,9 +144,9 @@ export const useDirectoryPane = ({
         if (isLatest() && result.status === 'executed' && result.data) {
           publish(result.data);
         }
-      } catch (failure) {
+      } catch (error_) {
         if (isLatest()) {
-          publishFailure(target, failure);
+          publishFailure(target, error_);
         }
       }
     },

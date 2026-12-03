@@ -169,9 +169,11 @@ Pod. It is a cluster-scoped runtime operation
     was there. A file is written only over a file: a name taken by a named
     pipe, a device or a socket is refused, since opening a pipe would wait
     for a reader where a cancel cannot reach the copy.
-  - The archive path check (`safeEntryPath`) validates archive names. An
-    approved overwrite can follow an existing destination link. Links from
-    the archive are skipped or copied as contents.
+  - The archive path check (`safeEntryPath`) validates archive names. An open
+    filesystem root confines extraction to the selected folder, including
+    lookups through existing relative links. Absolute link targets and links
+    that leave the folder are refused. Links from the archive are skipped or
+    copied as contents.
 - An existing entry is replaced only when the request lists its name in
   `Replace`: the names the user agreed to replace, never one flag for the
   whole copy. Agreeing to one name is not agreeing to another.

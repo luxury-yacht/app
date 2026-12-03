@@ -104,9 +104,9 @@ const readLocalListing = (path: string) => readLocalDirectory(path).then(toLocal
  * then the default folder opens instead and the stale one is forgotten.
  */
 const localReaderFrom = (remembered: string) => (path: string) =>
-  readLocalListing(path).catch((failure: unknown) => {
+  readLocalListing(path).catch((error_: unknown) => {
     if (remembered === '' || path !== remembered) {
-      throw failure;
+      throw error_;
     }
     clearLastLocalFolder();
     return readLocalListing('');
@@ -248,22 +248,18 @@ const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
     );
   }
   if (state.phase === 'canceled') {
-    return (
-      <div className="file-copy-transfer" role="status">
-        Copy canceled. {PARTIAL_COPY_MESSAGE}
-      </div>
-    );
+    return <output className="file-copy-transfer">Copy canceled. {PARTIAL_COPY_MESSAGE}</output>;
   }
   if (state.phase === 'completed') {
     return (
-      <div className="file-copy-transfer file-copy-transfer--done" role="status">
+      <output className="file-copy-transfer file-copy-transfer--done">
         <CheckIcon width={16} height={16} />
         <span className="file-copy-transfer-text">
           Copied <CopiedEntries names={subject.names} /> ({formatFileSize(state.bytesCopied)}) to{' '}
           <code>{subject.destination}</code>
           {state.skipped > 0 ? ` · ${state.skipped} links or special files skipped` : ''}
         </span>
-      </div>
+      </output>
     );
   }
   const known = state.totalBytes > 0;
@@ -363,9 +359,9 @@ const usePodContainers = (objectTarget: ObjectReadTarget, preferred: string | un
         setContainer((current) => current ?? (names.length === 1 ? names[0] : null));
         setLoaded(true);
       })
-      .catch((failure: unknown) => {
+      .catch((error_: unknown) => {
         if (!cancelled) {
-          setError(failure);
+          setError(error_);
         }
       });
     return () => {
@@ -511,10 +507,8 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
     }),
     [selectedSide, selectedNames]
   );
-  const arrivedShown =
-    arrived && arrived.visit === (arrived.side === 'local' ? localVisit : remoteVisit)
-      ? arrived
-      : null;
+  const arrivedVisit = arrived?.side === 'local' ? localVisit : remoteVisit;
+  const arrivedShown = arrived?.visit === arrivedVisit ? arrived : null;
   const arrivedNames = useMemo<Record<PaneSide, ReadonlySet<string>>>(
     () => ({
       local: namesOn('local', arrivedShown?.side, arrivedShown?.names),
@@ -765,11 +759,10 @@ const CopyFooter = ({
   onKeepExisting,
 }: CopyFooterProps) => (
   <div className="file-copy-footer">
-    <span
+    <output
       className={['file-copy-sentence', canCopy ? '' : 'file-copy-sentence--idle']
         .filter(Boolean)
         .join(' ')}
-      role="status"
     >
       {running ? null : (
         <CopySentence
@@ -779,7 +772,7 @@ const CopyFooter = ({
           waitingFor={waitingFor}
         />
       )}
-    </span>
+    </output>
     <button type="button" className="button cancel" onClick={onClose}>
       Close
     </button>
@@ -1011,7 +1004,7 @@ const FileCopyModalContent = ({
             type="checkbox"
             checked={showHidden}
             onChange={(event) => changeShowHidden(event.target.checked)}
-          />
+          />{' '}
           Show hidden files
         </label>
       </div>

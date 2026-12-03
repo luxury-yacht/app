@@ -1497,7 +1497,7 @@ describe('FileCopyModal', () => {
     await open();
 
     expect(rows('Container')).toEqual([]);
-    expect(pane('Container').querySelector('[role="status"]')?.textContent).toContain('ls');
+    expect(pane('Container').querySelector('output')?.textContent).toContain('ls');
     // The local side still works.
     expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
   });
@@ -1509,9 +1509,7 @@ describe('FileCopyModal', () => {
     // Nothing runs in any container until the user picks one.
     expect(app.backend.calls('ListContainerDirectory')).toEqual([]);
     expect(rows('Container')).toEqual([]);
-    expect(pane('Container').querySelector('[role="status"]')?.textContent).toContain(
-      'Select a container'
-    );
+    expect(pane('Container').querySelector('output')?.textContent).toContain('Select a container');
     // The local side is ready meanwhile, but there is nowhere to copy to yet.
     expect(rows('This Computer')).toEqual(['incident', 'notes.md']);
     await select('This Computer', 'notes.md');
