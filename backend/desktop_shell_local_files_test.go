@@ -117,3 +117,23 @@ func TestListLocalDirectoryTreatsUnlistablePathsAsRoutine(t *testing.T) {
 		}
 	}
 }
+
+// A browser builds the path of an entry from the listed folder's own path, and
+// tells which separator this computer uses from how that path starts. That
+// holds because the listed path is absolute and cleaned, whatever was asked
+// for, even where a name holds the other system's separator.
+func TestListLocalDirectoryReportsACleanAbsolutePath(t *testing.T) {
+	odd := filepath.Join(t.TempDir(), `back\slash`)
+	if err := os.Mkdir(odd, 0o755); err != nil {
+		t.Skipf("this disk has no backslash in names: %v", err)
+	}
+
+	listing, err := (&DesktopShell{}).ListLocalDirectory(odd + string(filepath.Separator))
+
+	if err != nil {
+		t.Fatalf("ListLocalDirectory: %v", err)
+	}
+	if listing.Path != odd || !filepath.IsAbs(listing.Path) || listing.Parent != filepath.Dir(odd) {
+		t.Fatalf("listing = %q under %q, want %q under %q", listing.Path, listing.Parent, odd, filepath.Dir(odd))
+	}
+}

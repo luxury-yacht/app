@@ -562,14 +562,14 @@ const (
 	// checks that run before a copy starts.
 	FileTransferRequestTimeout = 30 * time.Second
 
+	// FileTransferCancelMemory is how long a cancel is remembered for a copy
+	// that has not been asked for yet: the two requests travel separately, so
+	// the cancel can be handled first. The copy's request follows at once.
+	FileTransferCancelMemory = time.Minute
+
 	// FileTransferStopTimeout bounds how long cluster removal and app shutdown
 	// wait for a cancelled copy to remove its partial download.
 	FileTransferStopTimeout = 5 * time.Second
-
-	// FileTransferReleaseTimeout bounds how long an upload that did not
-	// complete spends removing the empty folders it made in the container. It
-	// runs after a cancel too, so it is shorter than FileTransferStopTimeout.
-	FileTransferReleaseTimeout = 2 * time.Second
 
 	// FileTransferProgressInterval is how often a running copy reports progress.
 	FileTransferProgressInterval = 250 * time.Millisecond

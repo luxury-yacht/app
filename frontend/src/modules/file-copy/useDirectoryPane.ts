@@ -43,6 +43,12 @@ export interface DirectoryPane {
   path: string;
   /** The last folder that listed; kept on screen while another loads or fails to open. */
   listing: PaneListing | null;
+  /**
+   * Counts the folders the pane has shown. It goes up each time a listing
+   * arrives for a folder other than the one on screen, so coming back to a
+   * folder is a new visit. Listing the folder on screen again leaves it.
+   */
+  visit: number;
   status: PaneStatus;
   error: unknown;
   /** The folder above the one on screen; in `error`, above the folder that failed. Null at a root. */
@@ -73,6 +79,7 @@ export const useDirectoryPane = ({
 }: UseDirectoryPaneOptions): DirectoryPane => {
   const [path, setPath] = useState(initialPath);
   const [listing, setListing] = useState<PaneListing | null>(null);
+  const [visit, setVisit] = useState(0);
   const [status, setStatus] = useState<PaneStatus>(read ? 'loading' : 'idle');
   const [error, setError] = useState<unknown>(null);
   const [failedOpen, setFailedOpen] = useState<FailedOpen | null>(null);
@@ -87,6 +94,9 @@ export const useDirectoryPane = ({
 
   const publish = useCallback(
     (shown: PaneListing) => {
+      if (shownRef.current?.path !== shown.path) {
+        setVisit((count) => count + 1);
+      }
       show(shown);
       setPath(shown.path);
       setError(null);
@@ -166,6 +176,7 @@ export const useDirectoryPane = ({
   return {
     path,
     listing,
+    visit,
     status,
     error,
     parent,

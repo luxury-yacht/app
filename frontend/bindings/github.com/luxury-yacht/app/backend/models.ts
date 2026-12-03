@@ -586,6 +586,13 @@ export interface FileTransferProgressEvent {
  */
 export interface FileTransferRequest {
     /**
+     * ID names the copy and is chosen by whoever asks for it, a new UUID each
+     * time, so that the copy can be cancelled before this request is answered.
+     * Progress events and CancelFileTransfer carry it.
+     */
+    "id": string;
+
+    /**
      * Target is the complete identity of the Pod, including its cluster.
      */
     "target": types$0.ObjectRef;
@@ -619,14 +626,20 @@ export interface FileTransferRequest {
 }
 
 /**
- * FileTransferStart answers a request to copy: the copy that started, or the
- * names that have to be agreed before it can.
+ * FileTransferStart answers a request to copy: the copy that started, the
+ * names that have to be agreed before it can, or that it was cancelled first.
  */
 export interface FileTransferStart {
     /**
-     * Transfer is the copy that started; nil when Existing holds names.
+     * Transfer is the copy that started; nil when nothing did.
      */
     "transfer": FileTransfer | null;
+
+    /**
+     * Canceled is set when the copy was cancelled before it started. Nothing
+     * was copied and no event follows.
+     */
+    "canceled": boolean;
 
     /**
      * Existing are the requested names the destination already has and the
@@ -722,7 +735,11 @@ export interface KubernetesAPIClientDiagnostics {
  */
 export interface LocalDirectoryListing {
     /**
-     * Path is the absolute directory that was listed.
+     * Path is the absolute directory that was listed, cleaned: it starts with
+     * a slash where a slash separates the parts of a path, and with a drive
+     * or share (`C:\`, `\\server`) where a backslash does. A browser tells
+     * the two apart by that, never by a backslash inside the path, which is
+     * an ordinary character of a name wherever a slash separates.
      */
     "path": string;
 

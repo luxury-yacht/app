@@ -1,6 +1,8 @@
 package filetransfer
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -81,7 +83,7 @@ func TestLocalSizeFollowsTheNamedLink(t *testing.T) {
 	if err := os.Symlink("release", filepath.Join(dir, "current")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	if size, err := LocalSize(filepath.Join(dir, "current")); err != nil || size != 8 {
+	if size, err := LocalSize(context.Background(), filepath.Join(dir, "current")); err != nil || size != 8 {
 		t.Fatalf("LocalSize = %d, %v; want the 8 bytes under the folder the link points to", size, err)
 	}
 }
@@ -125,10 +127,25 @@ func TestLocalSizeSumsRegularFiles(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "a"), "123")
 	writeFile(t, filepath.Join(dir, "nested", "b"), "4567")
 
-	if got, err := LocalSize(dir); err != nil || got != 7 {
-		t.Fatalf("LocalSize(dir) = %d, %v; want 7", got, err)
+	if got, err := LocalSize(context.Background(), dir); err != nil || got != 7 {
+		t.Fatalf("LocalSize(context.Background(), dir) = %d, %v; want 7", got, err)
 	}
-	if got, err := LocalSize(filepath.Join(dir, "a")); err != nil || got != 3 {
+	if got, err := LocalSize(context.Background(), filepath.Join(dir, "a")); err != nil || got != 3 {
 		t.Fatalf("LocalSize(file) = %d, %v; want 3", got, err)
+	}
+}
+
+// Measuring a large folder takes time, and the copy it is for can be cancelled
+// meanwhile. The walk stops then instead of running to the end.
+func TestLocalSizeStopsWhenItsCopyIsCancelled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if _, err := LocalSize(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Fatalf("LocalSize of a cancelled copy = %v, want context.Canceled", err)
 	}
 }

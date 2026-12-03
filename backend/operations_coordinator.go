@@ -103,8 +103,14 @@ type OperationsCoordinator struct {
 	portForwardSessions   map[string]*portForwardSessionInternal
 	portForwardSessionsMu sync.Mutex
 
-	fileTransfers   map[string]*fileTransfer
-	fileTransfersMu sync.Mutex
+	// fileTransfers are the copies that are running. pendingFileTransfers are
+	// the ones being checked before they start, each with what cancels it, and
+	// canceledFileTransfers are the cancels that arrived ahead of their copy's
+	// request, with when. One mutex guards all three.
+	fileTransfers         map[string]*fileTransfer
+	pendingFileTransfers  map[string]*pendingFileTransfer
+	canceledFileTransfers map[string]time.Time
+	fileTransfersMu       sync.Mutex
 
 	runtimeOperations   *runtimeOperationRegistry
 	runtimeOperationsMu sync.Mutex

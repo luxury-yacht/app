@@ -77,7 +77,8 @@ const transferEvent = (
   overrides: Partial<backend.FileTransferProgressEvent> = {}
 ): backend.FileTransferProgressEvent =>
   ({
-    id: 'transfer-1',
+    // Filled in with the id of the copy the dialog last asked for.
+    id: '',
     clusterId: 'unset',
     status,
     bytesCopied: 0,
@@ -179,9 +180,18 @@ describe('FileCopyModal', () => {
       ).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     });
   };
+  // The id the dialog gave the copy it last asked for.
+  const copyId = () => {
+    const calls = app.backend.calls('StartFileTransfer');
+    return requireValue(calls[calls.length - 1]?.[0].id, 'the id of the last copy');
+  };
   const emit = async (event: backend.FileTransferProgressEvent) => {
     await act(async () => {
-      app.events.emit('file-transfer:progress', { ...event, clusterId: target.clusterId });
+      app.events.emit('file-transfer:progress', {
+        ...event,
+        id: event.id || copyId(),
+        clusterId: target.clusterId,
+      });
     });
     await app.settle();
   };
@@ -217,12 +227,13 @@ describe('FileCopyModal', () => {
   // The backend's answer for a copy that started.
   const started = (request: backend.FileTransferRequest): backend.FileTransferStart => ({
     transfer: {
-      id: 'transfer-1',
+      id: request.id,
       clusterId: request.target.clusterId,
       direction: request.direction,
       totalBytes: 0,
     },
     existing: [],
+    canceled: false,
   });
   // The destination holds names the listing does not show. The backend's first
   // answer says so and copies nothing; after that it starts the copy.
@@ -233,7 +244,7 @@ describe('FileCopyModal', () => {
         return started(request);
       }
       answered = true;
-      return { transfer: null, existing };
+      return { transfer: null, existing, canceled: false };
     });
   };
   const open = async (overrides: Partial<FileCopyTarget> = {}) => {
@@ -322,6 +333,7 @@ describe('FileCopyModal', () => {
     expect(app.backend.calls('StartFileTransfer')).toEqual([
       [
         {
+          id: expect.any(String),
           target: expect.objectContaining({ clusterId: target.clusterId, name: 'checkout-api' }),
           container: 'main',
           direction: 'download',
@@ -975,6 +987,55 @@ describe('FileCopyModal', () => {
     expect(button('Keep Existing')).toBeUndefined();
   });
 
+  // Cancelling one copy says nothing about the next: its names are asked about.
+  it('asks about a copy that follows a cancelled one', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+    await emit(transferEvent('canceled'));
+    answerExistingOnce('heap.hprof');
+
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(button('Replace')).toBeDefined();
+    expect(button('Cancel Copy')).toBeUndefined();
+  });
+
+  // An earlier copy ended through its events; its start call is answered only
+  // now. That answer must not take away the question the next copy raised.
+  it('keeps the question a new copy raised when an earlier copy’s answer arrives late', async () => {
+    let releaseFirst: () => void = () => undefined;
+    let asked = 0;
+    app.backend.answer('StartFileTransfer', (request) => {
+      asked += 1;
+      if (asked === 1) {
+        return new Promise<backend.FileTransferStart>((resolve) => {
+          releaseFirst = () => resolve(started(request));
+        });
+      }
+      return asked === 2
+        ? { transfer: null, existing: ['heap.hprof'], canceled: false }
+        : started(request);
+    });
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await emit(transferEvent('completed', { bytesCopied: 2048 }));
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(button('Replace')).toBeDefined();
+
+    await act(async () => {
+      releaseFirst();
+    });
+    await app.settle();
+
+    expect(button('Replace')).toBeDefined();
+    await click(requireValue(button('Replace'), 'Replace button'));
+    const calls = app.backend.calls('StartFileTransfer');
+    expect(calls[calls.length - 1]?.[0]).toMatchObject({ replace: ['heap.hprof'] });
+  });
+
   it('asks nothing when the copy was cancelled before the backend answered', async () => {
     answerExistingOnce('heap.hprof');
     const release = app.backend.hold('StartFileTransfer');
@@ -1093,6 +1154,118 @@ describe('FileCopyModal', () => {
     expect(button('Download')?.disabled).toBe(false);
   });
 
+  // The mark says "this copy brought it". Another folder's file of the same
+  // name was not brought by anything.
+  it('marks what a copy brought only in the folder it landed in', async () => {
+    app.backend.answer('ListLocalDirectory', (path) =>
+      path === '' || path === LOCAL_DOWNLOADS.path
+        ? {
+            ...LOCAL_DOWNLOADS,
+            entries: [...LOCAL_DOWNLOADS.entries, entry('heap.hprof', 'file', 2048)],
+          }
+        : { ...localListing(path), entries: [entry('heap.hprof', 'file', 7)] }
+    );
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Replace'), 'Replace button'));
+    await emit(transferEvent('completed', { bytesCopied: 2048 }));
+    expect(row('This Computer', 'heap.hprof').className).toContain('file-copy-row--arrived');
+
+    await click(requireValue(button('incident', pane('This Computer')), 'incident folder link'));
+
+    expect(row('This Computer', 'heap.hprof').className).not.toContain('file-copy-row--arrived');
+  });
+
+  // Every window hears every copy's events. Only the id tells this dialog's
+  // copy from another's, so another copy's failure must not end this one.
+  it('ignores the events of a copy it did not ask for', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    const listed = app.backend.calls('ListLocalDirectory').length;
+
+    await emit(transferEvent('failed', { id: '11111111-1111-4111-8111-111111111111' }));
+    await emit(transferEvent('completed', { id: '11111111-1111-4111-8111-111111111111' }));
+
+    expect(button('Cancel Copy')).toBeDefined();
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
+    expect(app.backend.calls('ListLocalDirectory')).toHaveLength(listed);
+  });
+
+  // The backend measures an upload or a followed link; the listing may not
+  // have known the size. Its total is what progress is shown against.
+  it('shows progress against the total the backend measured', async () => {
+    app.backend.answer('StartFileTransfer', (request) => ({
+      ...started(request),
+      transfer: { ...requireValue(started(request).transfer, 'transfer'), totalBytes: 4096 },
+    }));
+    await open();
+    await select('Container', 'var');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(dialog().querySelector('progress')?.max).toBe(4096);
+  });
+
+  // A short copy ends through its events before its start call is answered.
+  // That late answer belongs to the copy that is over, not to the next one.
+  it('keeps a new copy as it is when an earlier copy’s answer arrives late', async () => {
+    let first: string | null = null;
+    app.backend.answer('StartFileTransfer', (request) => {
+      first ??= request.id;
+      const answer = started(request);
+      const transfer = requireValue(answer.transfer, 'transfer');
+      return {
+        ...answer,
+        transfer: { ...transfer, totalBytes: request.id === first ? 999_999 : 0 },
+      };
+    });
+    await open();
+    await select('Container', 'var');
+    const release = app.backend.hold('StartFileTransfer');
+    await click(requireValue(button('Download'), 'Download button'));
+    await emit(transferEvent('completed', { bytesCopied: 10 }));
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')).toHaveLength(2);
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+
+    // The first copy's measured total is not the second copy's, whose size
+    // is not known.
+    expect(dialog().querySelector('progress')?.hasAttribute('max')).toBe(false);
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+    expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()]]);
+  });
+
+  it('keeps a new copy running when an earlier copy’s start is refused late', async () => {
+    let first: string | null = null;
+    app.backend.answer('StartFileTransfer', (request) => {
+      first ??= request.id;
+      if (request.id === first) {
+        throw new Error('late refusal');
+      }
+      return started(request);
+    });
+    await open();
+    await select('Container', 'var');
+    const release = app.backend.hold('StartFileTransfer');
+    await click(requireValue(button('Download'), 'Download button'));
+    await emit(transferEvent('completed', { bytesCopied: 10 }));
+    await click(requireValue(button('Download'), 'Download button'));
+
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+    app.errors.take(() => true);
+
+    expect(button('Cancel Copy')).toBeDefined();
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
+  });
+
   // The backend can report a short copy's end before the start call returns.
   it('applies a final event that arrives before the copy start resolves', async () => {
     await open();
@@ -1115,8 +1288,64 @@ describe('FileCopyModal', () => {
     await click(requireValue(button('Download'), 'Download button'));
     await click(requireValue(button('Close'), 'Close button'));
 
-    expect(app.backend.calls('CancelFileTransfer')).toEqual([['transfer-1']]);
+    expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()]]);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // Cancel is offered from the moment a copy is asked for, while the backend
+  // is still checking the destination. The cancel must reach the backend then,
+  // not after the backend has answered and the copy is already running.
+  it('cancels a copy the backend has not answered yet, and copies nothing', async () => {
+    app.backend.answer('StartFileTransfer', () => ({
+      transfer: null,
+      existing: [],
+      canceled: true,
+    }));
+    const release = app.backend.hold('StartFileTransfer');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+
+    expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()]]);
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+    expect(button('Cancel Copy')).toBeUndefined();
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
+    expect(button('Download')?.disabled).toBe(false);
+  });
+
+  it('cancels a copy the backend has not answered yet when the dialog is closed', async () => {
+    const release = app.backend.hold('StartFileTransfer');
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    await click(requireValue(button('Close'), 'Close button'));
+
+    expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()]]);
+    await act(async () => {
+      release();
+    });
+    await app.settle();
+  });
+
+  // A cancelled upload can leave files and folders behind in the container.
+  it('lists the destination again after a copy is cancelled part-way', async () => {
+    await open();
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+    const before = app.backend.calls('ListContainerDirectory').length;
+
+    await emit(transferEvent('canceled'));
+
+    expect(app.backend.calls('ListContainerDirectory')).toHaveLength(before + 1);
+    expect(lastListing()).toMatchObject({ path: '/' });
+    expect(button('Cancel Copy')).toBeUndefined();
   });
 
   it('keeps the browser usable after a failed copy', async () => {
@@ -1242,6 +1471,130 @@ describe('FileCopyModal', () => {
     // Both containers list the same folder, but the file belongs to the first.
     expect(row('Container', 'heap.hprof').dataset.rowSelected).not.toBe('true');
     expect(button('Download')?.disabled).toBe(true);
+  });
+
+  // A selection belongs to one visit of a folder. Coming back to the folder
+  // later shows its rows afresh: nothing is selected until the user picks.
+  it('selects nothing when a folder is opened again after leaving it', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('var', pane('Container')), 'var folder link'));
+    expect(lastListing()).toMatchObject({ path: '/var' });
+
+    await click(requireValue(button('..', pane('Container')), 'parent folder link'));
+
+    expect(lastListing()).toMatchObject({ path: '/' });
+    expect(selected('Container')).toEqual([]);
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  // A refresh can find a selected file gone. What is no longer listed cannot
+  // be copied, so it is no longer selected; rows still listed stay selected.
+  it('drops a selected row that a refresh no longer lists, and keeps the rest', async () => {
+    await open();
+    await select('Container', 'var');
+    await select('Container', 'heap.hprof', { metaKey: true });
+    expect(selected('Container')).toEqual(['var', 'heap.hprof']);
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [entry('var', 'directory')])
+    );
+
+    await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+
+    expect(rows('Container')).not.toContain('heap.hprof');
+    expect(selected('Container')).toEqual(['var']);
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ names: ['var'] })],
+    ]);
+  });
+
+  it('offers no copy once a refresh no longer lists the only selected row', async () => {
+    await open();
+    await select('Container', 'heap.hprof');
+    expect(button('Download')?.disabled).toBe(false);
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [entry('var', 'directory')])
+    );
+
+    await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+
+    expect(selected('Container')).toEqual([]);
+    expect(button('Download')?.disabled).toBe(true);
+  });
+
+  // Dropped is dropped: a file that goes and comes back is a row the user has
+  // not picked, so it must not be copied on the strength of an old click.
+  it('leaves a row unselected when a later refresh lists it again', async () => {
+    await open();
+    await select('Container', 'var');
+    await select('Container', 'heap.hprof', { metaKey: true });
+    app.backend.answer('ListContainerDirectory', (request) =>
+      remoteListing(request.path, [entry('var', 'directory')])
+    );
+    await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+    expect(selected('Container')).toEqual(['var']);
+
+    app.backend.answer('ListContainerDirectory', (request) => remoteListing(request.path));
+    await pressKeyOn(dialog(), { key: 'r', metaKey: true });
+
+    expect(rows('Container')).toContain('heap.hprof');
+    expect(selected('Container')).toEqual(['var']);
+  });
+
+  // Select-all with nothing to select is not a selection: it must not take
+  // away what is picked on the other side.
+  it('keeps the other pane’s selection when select-all finds nothing to select', async () => {
+    answerContainers('main', 'sidecar');
+    await open();
+    await select('This Computer', 'notes.md');
+
+    // No container is chosen, so the container pane lists nothing.
+    await pointInto('Container');
+    await pressSelectAllOn(dialog());
+
+    expect(selected('This Computer')).toEqual(['notes.md']);
+    expect(button('Upload')).toBeDefined();
+  });
+
+  it('keeps the other pane’s selection when select-all is pressed in an empty folder', async () => {
+    app.backend.answer('ListContainerDirectory', (request) => remoteListing(request.path, []));
+    await open();
+    await select('This Computer', 'notes.md');
+
+    await pointInto('Container');
+    await pressSelectAllOn(dialog());
+
+    expect(selected('This Computer')).toEqual(['notes.md']);
+  });
+
+  // Opened from a Shell tab the dialog already knows its container. The pod's
+  // container list only fills the picker; without it the folder that did list
+  // is still there to browse and copy from.
+  it('still browses the container it was asked for when the pod’s containers cannot be read', async () => {
+    app.backend.answer('GetPodContainers', () => {
+      throw new Error('pods "checkout-api" is forbidden');
+    });
+    await open({ container: 'main' });
+
+    expect(rows('Container')).toContain('heap.hprof');
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ container: 'main', names: ['heap.hprof'] })],
+    ]);
+  });
+
+  // With no container known there is nothing to browse, and the pane says why.
+  it('says why when the pod’s containers cannot be read and none was asked for', async () => {
+    app.backend.answer('GetPodContainers', () => {
+      throw new Error('pods "checkout-api" is forbidden');
+    });
+    await open();
+    app.errors.take(() => true);
+
+    expect(pane('Container').textContent).toContain('forbidden');
+    expect(app.backend.calls('ListContainerDirectory')).toEqual([]);
   });
 
   it('opens on the container it was asked for, even among several', async () => {

@@ -8,13 +8,49 @@ Pod. It is a cluster-scoped runtime operation
 ## Agent Contract
 
 - A copy is a tar stream over `pods/exec`, the mechanism `kubectl cp` uses, so
-  the container needs `tar`. Browsing a container folder runs `ls -1Ap`, then
-  `stat -c` in batches for size, time and real kind. A container without `ls`
-  cannot be browsed and one without `stat` lists names only; both are normal
-  outcomes of minimal images and are reported as data
-  (`ContainerDirectoryListing.MissingTool`, `DetailsAvailable`), never as
-  errors. A copy that fails for lack of `tar` names it in
-  `FileTransferProgressEvent.MissingTool`.
+  the container needs `tar`. Browsing a container folder asks for its names
+  (below), then runs `stat -c` in batches for size, time and real kind. A
+  container with neither `find` nor `ls` cannot be browsed and one without
+  `stat` lists names only; both are normal outcomes of minimal images and are
+  reported as data (`ContainerDirectoryListing.MissingTool`,
+  `DetailsAvailable`), never as errors. A copy that fails for lack of a tool
+  names it in `FileTransferProgressEvent.MissingTool`: `tar`, or `mkdir` for
+  an upload that has to make a folder.
+- A listing keeps every name exactly as the container has it, so a row always
+  opens and copies the entry it shows:
+  - The names come from
+    `find <dir>/ -mindepth 1 -maxdepth 1 -print0`
+    (`filetransfer.NamesCommand`, `ParseNames`). Each name ends in a NUL, the
+    one byte a name cannot hold, so a line break, a tab or a backslash in a
+    name arrives as it is. The trailing slash makes a link to a folder list
+    what it points to and makes anything that is not a folder an error.
+  - `find` exits non-zero when it could not look at one entry (one that
+    vanished meanwhile). The names it printed still apply and the listing is
+    marked `Truncated`. A folder it could not read at all prints nothing and
+    is an error, and so is an exec that was cut off.
+  - `stat` separates its records with line breaks, which a name may hold. Its
+    output is therefore read in the order the names were asked about, each
+    record matched whole against the path it must be for, and accepted only
+    when what follows is the end of the output or another record
+    (`parseStatOutput`, `statRecord`). Output that stops part-way through a
+    record can read as another entry's, so a `stat` whose exec was cut off
+    fails the listing, and output longer than is kept is not applied.
+  - A container without `stat` is asked which entries are folders with a
+    second `find … -type d -print0` (`FoldersCommand`, `MarkFolders`), so
+    folders still open.
+  - A container without `find` falls back to `ls -1Ap`
+    (`listContainerNamesWithLs`). `ls` does not print every name as it is: a
+    line break splits a name in two and BusyBox prints `?` for a character it
+    will not show, so in such a container an entry with one of those names
+    may not open or copy.
+  - Not closed: a `find` that is there but does not know `-mindepth`,
+    `-maxdepth` or `-print0` reports its own error; only a missing `find`
+    falls back to `ls`. GNU find and BusyBox 1.36 (`busybox:stable`) know all
+    three.
+  - Not closed: a name that is not valid UTF-8 cannot cross to the frontend
+    unchanged, because the listing travels as JSON. The dialog's path field
+    is a single line, so a folder whose path holds a line break is opened
+    from its row, not by typing.
 - A listing request without a path opens the container's working directory:
   exec starts commands there, so the backend runs `pwd` and lists what it
   prints. A container that cannot say (no `pwd`, a failing one, output that is
@@ -25,7 +61,8 @@ Pod. It is a cluster-scoped runtime operation
   listed.
 - Every command receives container paths as arguments, never through a shell.
   Container paths must be absolute (`filetransfer.CleanRemotePath`), which also
-  means none can be read as an option. A download archives `./<name>` from the
+  means none can be read as an option; the only character refused is a NUL,
+  which no argument can carry. A download archives `./<name>` from the
   folder so names starting with `-` are safe.
 - A path is used exactly as it was given, on both sides: the backend trims
   nothing, because a space is part of a name and `/logs ` is not `/logs`. The
@@ -60,9 +97,28 @@ Pod. It is a cluster-scoped runtime operation
     changes another.
   - Only the entries that were asked for may land in the destination. An
     archive holding any other top-level name fails the copy, whatever was
-    agreed to be replaced. A requested entry that held nothing copyable (a link that
-    points at nothing) is left out; the copy fails only when nothing at all
-    landed.
+    agreed to be replaced.
+  - Every entry that was asked for must arrive. A `tar` that exits with
+    success without sending one of them has not made the copy: the download
+    fails and nothing lands (`missingEntry`, `commitDownload`). An entry that
+    arrived and held nothing copyable (a link that points at nothing, a
+    special file) did arrive (`ExtractResult.SkippedTop`); it is left out and
+    counted in `Skipped`, and the copy fails only when nothing at all landed.
+  - `tar` leaves a socket out of an archive without failing (GNU and BusyBox
+    print "socket ignored" and exit 0), so a socket that was asked for is
+    missing from an archive that is complete. Names that did not arrive are
+    asked about with `find … -type s -print0` (`SocketsCommand`,
+    `skipLeftOutSockets`); the sockets among them are skipped and counted.
+    A name the container does not report as a socket, or any when it cannot
+    answer, stays an entry it did not send.
+  - A selected link the container can follow is fetched by name (below), so
+    what it points to must arrive too: that the link itself was in the first
+    archive does not count (`mergeFollowedLinks`).
+  - A hard-link entry whose second name is the same file on this computer's
+    disk under another spelling (`a.txt` linked as `A.txt` on a disk that
+    ignores case) cannot land as two files. It fails the copy with
+    `ErrNameClash` instead of dropping one name silently. An entry that names
+    itself is the same path and is accepted.
   - Two entries that are one name on this computer's disk cannot both land
     (`report.txt` and `REPORT.txt` on a disk that ignores case). The staging
     folder starts empty and files are created with `O_EXCL`, so the second
@@ -159,6 +215,32 @@ Pod. It is a cluster-scoped runtime operation
     go back to staging and the replaced ones return. One that cannot be
     returned stays in that folder, which is then kept and named in the error;
     an entry that cannot be taken back out is reported too.
+  - Undoing touches only what the commit itself put there, as it put it
+    there. A move reports the entry it took and the entry that now holds the
+    new name (`movedEntry`; they differ only where the disk forced a copy),
+    and the commit keeps the second as what landed, with a sum of everything
+    the entry held below itself when it was staged (`contentsOf`: each path
+    with its mode, size and modification time). Before taking a landed name
+    back, `takeBack` looks at what is under it:
+    - an entry that is not the same file to the system is another program's
+      and is left where it is, silently: it is not the copy's;
+    - the landed entry that another program has written to, or a landed
+      folder it has added to, removed from or written in at any depth
+      (`sameEntry`, `holdsWhatLanded`), holds that program's work. It stays
+      where it landed and the failure says so (`ErrChangedKept`), so a failed
+      copy that leaves something behind names it.
+    What the move back then took is checked the same way, since a name can be
+    swapped between the look and the move; an entry that turns out not to be
+    the commit's is moved back to its name, or, when that name has been taken
+    again, kept in the set-aside folder and named in the error. It is never
+    left in the staging folder, which is deleted. The sum costs one more
+    walk of what was just extracted per commit, and one on undo.
+  - Not closed: a write that leaves a file's size and modification time as
+    they were is not seen.
+  - The moves that take two steps (a second name, a copy, a remade link or
+    folder) follow the same rule: the old name is removed only while it is
+    still the entry the move read (`leaveOldName`), and a folder made to hold
+    a name is removed only if it is still that folder (`removeFolderIfSame`).
   - Once every entry has landed the copy has happened. Deleting what was
     replaced retries after making its folders writable (a read-only folder
     inside it blocks a plain delete). If it still cannot be deleted the copy
@@ -193,15 +275,33 @@ Pod. It is a cluster-scoped runtime operation
     written. One exec per folder is what tells the upload which folders are
     its own, at the cost of one round trip per new top-level folder before
     the first byte is sent.
-  - An upload that does not complete, for any reason (a name was taken, no
-    `tar`, a failed tar, a cancel), gives back the folders it made
-    (`releaseFolders`): `rmdir`, which removes only an empty folder, a batch
-    of folders per exec, so what tar already wrote stays. It runs on its own
-    context, bounded by `config.FileTransferReleaseTimeout`, because the
-    copy's context is over after a cancel. Without it an empty folder would
-    stay and the next try would be asked to replace a folder the app made. A
-    `mkdir` that was cut off may or may not have made its folder; that one is
-    not removed, because it may not be the upload's.
+  - Every new top-level folder that was not agreed must be claimed that way.
+    A container without `mkdir` cannot take a name, so an upload that has to
+    make a folder there is refused before anything is written
+    (`MissingTool: "mkdir"`); an upload of files only, or into agreed
+    folders, needs no `mkdir` and goes on.
+  - The `-xmkf` step is sent a folder only under a name the upload claimed
+    (`UploadStep.Keeps`, `TarSource.MayBeFolder`, `uploadSource`). A name
+    that was a file when the upload was checked and is a folder when it is
+    archived has no claim, and stops the step with
+    `filetransfer.ErrBecameFolder` before anything of it is sent.
+  - An upload that does not complete removes nothing in the container, the
+    folders it made included: they stay, empty or part-filled, and the next
+    try asks before replacing them. A command removes by name, and between
+    `mkdir` and a later `rmdir` another writer can put its own folder under
+    that name.
+  - Not closed: `tar` also writes by name. A writer that replaces a claimed
+    folder after its `mkdir` gets the upload's entries in its replacement.
+    Closing that needs the upload to write into a folder of its own in the
+    container and move the result into place, which is a different design.
+  - An upload completes only if its `tar` read what was sent. `WriteTar`
+    writes every entry before the marker that ends an archive, and reports a
+    marker that could not be written as `ErrEndMarkerUnwritten`. A command
+    that exits with success after it stopped reading earlier than that fails
+    the copy as incomplete (`uploadArchive`). Not closed: an archive small
+    enough to sit whole in the connection's buffers is written in full
+    whether or not the command reads it, so a command that exits 0 without
+    reading is not noticed there; a real `tar` given no input exits non-zero.
   - GNU tar leaves the mode of a folder that is already there, so `mkdir`
     sets it: the local folder's, always writable by its owner and never by
     group or others. That is what tar gives an ordinary user under the usual
@@ -210,31 +310,59 @@ Pod. It is a cluster-scoped runtime operation
     it still get them. BusyBox tar sets the archive's mode on the folder
     itself, whatever `mkdir` gave it.
   - A container without `ls` cannot answer the start check and the upload goes
-    on, protected by `-k` and `mkdir`; a check that was cut off fails it. A
-    container without `mkdir` cannot make the claim and the upload goes on
-    protected by `-k` alone, which keeps files but adds to a folder that
-    appeared since the check.
-  - The tar commands, the `ls -d` check and the `mkdir`/`rmdir` claim were run
+    on, protected by `-k` and `mkdir`; a check that was cut off fails it.
+  - The tar commands, the `ls -d` check and the `mkdir` claim were run
     against GNU tools (`debian:stable-slim`) and BusyBox (`busybox:stable`)
     in local containers, not only against the test fixture.
-- `StartFileTransfer` returns once the copy is registered and running
-  (`FileTransferStart.Transfer`), or with the names to agree first and no
-  copy (`Existing`). Progress and the single final status (`completed`, `failed`, `canceled`)
-  arrive as `file-transfer:progress` events keyed by the returned id. A short
-  copy can end before the start call returns, so a consumer subscribes first
-  and keeps early events until it knows its id. Byte counts are file content,
+- The caller names the copy: `FileTransferRequest.ID` is a UUID it makes up,
+  and a request without one is refused. Progress and the single final status
+  (`completed`, `failed`, `canceled`) arrive as `file-transfer:progress`
+  events carrying that id, so a consumer knows which events are its own
+  before the start call answers, and a short copy that ends first is not
+  missed. `StartFileTransfer` returns once the copy is registered and running
+  (`FileTransferStart.Transfer`), with the names to agree first and no copy
+  (`Existing`), or with `Canceled` and no copy. Byte counts are file content,
   not archive framing, so they compare directly with listed sizes. An upload
   knows its total; a download's total is whatever the listing knew.
+- A copy can be cancelled by its id from the moment it is asked for, not only
+  once it runs (`admitFileTransfer`, `fileTransferCancel`,
+  `registerFileTransfer`; one mutex guards all three):
+  - `StartFileTransfer` first lets the id in as pending, with the context the
+    checks and later the copy run on. A cancel that finds a pending id
+    cancels that context: the checks end, no worker starts and the answer is
+    `Canceled`.
+  - Turning a pending copy into a running one and cancelling take the same
+    lock, so a cancel either finds the copy pending, and registration then
+    refuses it, or finds it running and stops it.
+  - The start call and the cancel are separate requests and the cancel can be
+    handled first. A cancel for an id that is neither pending nor running is
+    remembered for `config.FileTransferCancelMemory`, and the start call that
+    then arrives is answered `Canceled` without running anything.
+  - An id that is pending or running cannot be asked for again, and neither
+    can the id of any other runtime operation: the registry holds every kind
+    of operation by id alone. A request gives up only its own claim to an id
+    (`forgetPendingFileTransfer`), so a late cleanup cannot make a newer
+    request under the same id unreachable to a cancel.
+  - A remembered cancel that is older than the memory no longer refuses its
+    id, and old ones are dropped whenever the memory is read or written.
+  - Measuring an upload (`uploadSize`) stops when the copy is cancelled, so a
+    cancel is not held up by a large local folder.
 - A copy registers with the runtime-operation registry at its cluster's
   operation epoch before its stream starts. Cluster removal and shutdown cancel
   it and wait, bounded by `config.FileTransferStopTimeout`, until it has removed
-  its staging folder. `CancelFileTransfer` is idempotent. A cancelled copy
-  reports `canceled`, never a failure. The copy's worker cancels its own
+  its staging folder. A copy that is still being checked is not registered
+  yet; cluster removal and shutdown end it too (`stopPendingFileTransfers`),
+  without waiting, since it has written nothing. Its start call is then
+  refused as disconnected, not answered as cancelled: the epoch is read
+  before the copy is let in, and a newer one says the cluster stopped. `CancelFileTransfer` is idempotent. A cancelled copy
+  that had started reports `canceled`, never a failure. The copy's worker cancels its own
   context when it ends, however it ends, after the final event (which reads
   the context to tell cancelled from failed).
 - The Copy Files dialog owns its copy: closing the dialog (or unmounting it)
-  cancels a running copy, and nothing else shows its progress. A file copy has
-  no Sessions row.
+  cancels its copy, and nothing else shows its progress. `useFileTransfer`
+  makes the id before the start call, so Cancel and Close send
+  `CancelFileTransfer` at once, also while the backend is still checking the
+  request. A file copy has no Sessions row.
 - Failures of the container's commands are the container's outcome
   (`errorstatus.ClusterOutcome`) and carry its own stderr as the message.
   Failures of this computer's filesystem (a missing or unwritable folder, a
@@ -243,6 +371,15 @@ Pod. It is a cluster-scoped runtime operation
   path is free text typed by the user, so a path that cannot be listed is a
   routine outcome. An empty path opens `~/Downloads`, or the home folder when
   there is none; a leading `~` is the home folder.
+- `LocalDirectoryListing.Path` is always absolute and clean, and the dialog
+  builds every local path from it (`joinLocalPath`, `localParent` in
+  `fileCopyModel.ts`). A path that starts with `/` is from a system where a
+  slash separates; any other starts with a drive or a share, where a
+  backslash does. A backslash further in decides nothing: where a slash
+  separates, it is an ordinary character of a name. `localParent` is also
+  given the path the user typed, for a folder that could not be listed: there
+  `~/…` counts as a slash path, a Windows path may use either separator, and
+  a network share is a root.
 
 ## Browser Rules
 
@@ -250,6 +387,11 @@ Pod. It is a cluster-scoped runtime operation
   the user to pick a container, and runs nothing in any of them until then;
   init containers never count. An opener may name the container: the Shell tab
   passes the one its shell is connected to, which the user already chose.
+- The list of a Pod's containers only fills the picker. When it cannot be
+  read and no container is known, the Pod cannot be browsed and the container
+  pane gives the reason. When a container is known (the opener named it), its
+  folder is listed and copied as usual, and only the Pod's other containers
+  are missing from the picker.
 - Changing the container drops a row selected in the old one (two containers
   can list the same folder) and keeps a row selected on this computer.
 - Two panes, This Computer and Container, each render the shared `GridTable`.
@@ -336,17 +478,34 @@ Pod. It is a cluster-scoped runtime operation
   about those too (`withKnownExisting` in `fileCopyModel.ts`) and the next
   request agrees to both sets. What the backend reported is kept for that
   container, destination folder and direction only, and dropped when the next
-  start call starts a copy or fails.
+  start call starts a copy, is cancelled or fails. Only the answer for the
+  latest copy asked for is acted on: a short copy can end through its events
+  before its start call answers, and that late answer must not withdraw what
+  the next copy asked.
 - The question belongs to the copy it was asked about (`replaceQuestion`:
   container, both folders, names, replaced names). Any change to one of them
   withdraws it, so an answer never agrees to a copy that was not asked about;
   that includes an answer from the backend that arrives after the selection
   changed, or after the copy was cancelled.
-- A copy that fails lists the destination folder again (`onFailed` in
-  `useFileTransfer`): a failed upload can leave files behind, and a failed
-  download may have been refused for a name that appeared while it ran. A
-  start call that fails after the dialog has closed lists nothing.
-- A selection ends when its pane shows another folder.
+- A copy that does not complete lists the destination folder again
+  (`onInterrupted` in `useFileTransfer`), whether it failed or was cancelled
+  after it started: an upload stopped part-way can leave files and folders
+  behind, and a failed download may have been refused for a name that
+  appeared while it ran. A copy cancelled before it started wrote nothing and
+  lists nothing. A start call that fails after the dialog has closed lists
+  nothing.
+- A selection belongs to one visit to a folder (`PaneSelection.visit`,
+  `liveSelection` in `FileCopyModal.tsx`). A pane counts a visit each time a
+  listing arrives for a folder other than the one on screen
+  (`DirectoryPane.visit`), so leaving a folder ends its selection and coming
+  back shows nothing selected. Within a visit the selection is read against
+  the listing on screen: a row a refresh no longer lists is no longer
+  selected, and when none is left there is nothing to copy. That is for
+  good: a later refresh that lists the row again selects nothing. The mark on
+  the rows a copy brought (`ArrivedEntries`) belongs to a visit in the same
+  way, so it does not follow a name into another folder.
+- Select-all with nothing to select (no folder listed, or an empty one) is
+  not a selection and leaves the other pane's selection alone.
 - Hidden entries are left out of both panes until Show hidden files is turned
   on. It starts off and the choice is remembered. The backend marks them (`Entry.Hidden`): a name
   starting with a dot on either side, plus, on this computer, the macOS hidden
@@ -386,9 +545,11 @@ Pod. It is a cluster-scoped runtime operation
 
 The Windows Hidden attribute path (`hidden_windows.go`) and the Windows move
 that takes a free name only (`move_windows.go`) are compile-checked only;
-verify them on Windows before relying on them. The move was run on macOS
-(APFS, and an exFAT disk image for the path without a single step) and on
-Linux by running the package's tests, built for Linux, in a container.
+verify them on Windows before relying on them. The move, and the undo that
+takes back only the commit's own entries, were run on macOS (APFS, and an
+exFAT disk image for the path without a single step, where a move is a copy
+and the entry in staging is not the file that landed) and on Linux by
+running the package's tests, built for Linux, in a container.
 
 Run the backend tests for `backend/internal/filetransfer` and the
 `file_transfers` cases in `backend`, and the `file-copy` and Shell frontend
@@ -396,7 +557,10 @@ tests. They cover listing, both directions, name clashes, cancellation,
 cluster removal, missing tools and unsafe archives against a scripted
 container. The link commands (`stat -L`, `tar chf`, `tar cf … ./name/.`)
 and hard-link entries were checked against GNU tar (`debian:stable-slim`) and
-BusyBox tar (`busybox:stable`) in local containers, through `Extract`. Verify
-against a real cluster before release: a GNU image and a BusyBox image differ
-in `ls`, `stat` and `tar`, and only the GNU tools have been exercised by hand
-through the app.
+BusyBox tar (`busybox:stable`) in local containers, through `Extract`. The
+`find … -print0` listing was run in both images too: each prints a name with
+a line break, a tab or a backslash as it is, follows a link to a folder,
+exits 0 for an empty folder and fails for a path that is not a folder.
+Verify against a real cluster before release: a GNU image and a BusyBox image
+differ in `find`, `ls`, `stat` and `tar`, and only the GNU tools have been
+exercised by hand through the app.

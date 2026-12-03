@@ -98,29 +98,48 @@ export const remoteParent = (dir: string): string | null => {
   return cut <= 0 ? '/' : dir.slice(0, cut);
 };
 
-// A local folder keeps whichever separator the backend reported it with.
-const localSeparator = (dir: string): string => (dir.includes('\\') ? '\\' : '/');
+// What separates the parts of a path on this computer. The backend reports
+// folders as absolute, cleaned paths: one that starts with a slash is from a
+// system where a slash separates, and any other starts with a drive or share,
+// where a backslash does. A backslash further in says nothing: where a slash
+// separates, it is an ordinary character of a name.
+const localSeparator = (dir: string): string => (dir.startsWith('/') ? '/' : '\\');
 
 export const joinLocalPath = (dir: string, name: string): string => {
   const separator = localSeparator(dir);
   return dir.endsWith(separator) ? `${dir}${name}` : `${dir}${separator}${name}`;
 };
 
+// A path that starts with a slash, or with `~/` as it may be typed, is from a
+// system where only a slash separates. Any other is a Windows path, and a
+// typed one may use either separator.
+const lastLocalSeparator = (dir: string): number =>
+  dir.startsWith('/') || dir.startsWith('~/')
+    ? dir.lastIndexOf('/')
+    : Math.max(dir.lastIndexOf('\\'), dir.lastIndexOf('/'));
+
+// `\\server` and `\\server\share`. A share is a root, and a server alone is
+// not a folder.
+const SHARE_ROOT = /^\\\\[^\\/]+([\\/][^\\/]+)?[\\/]?$/;
+
 /**
  * The folder above `dir` on this computer, worked out from the path alone, or
- * null at a root (`/`, or a drive such as `C:\`). A listing reports its own
- * parent; this is for a folder that could not be listed.
+ * null at a root (`/`, a drive such as `C:\`, a network share). A listing
+ * reports its own parent; this is for a folder that could not be listed, whose
+ * path may be the one the user typed.
  */
 export const localParent = (dir: string): string | null => {
-  const separator = localSeparator(dir);
-  const trimmed = dir.endsWith(separator) ? dir.slice(0, -1) : dir;
-  const cut = trimmed.lastIndexOf(separator);
+  if (SHARE_ROOT.test(dir)) {
+    return null;
+  }
+  const trimmed = lastLocalSeparator(dir) === dir.length - 1 ? dir.slice(0, -1) : dir;
+  const cut = lastLocalSeparator(trimmed);
   if (cut < 0) {
     return null;
   }
   const above = trimmed.slice(0, cut);
   // The folder above a top-level one is the root, which keeps its separator.
-  return above === '' || /^[A-Za-z]:$/.test(above) ? `${above}${separator}` : above;
+  return above === '' || /^[A-Za-z]:$/.test(above) ? `${above}${trimmed[cut]}` : above;
 };
 
 /** Shows a path under the home folder as `~/…`. */
@@ -132,7 +151,7 @@ export const abbreviateHome = (path: string, home: string): string => {
   if (rest === '') {
     return '~';
   }
-  return rest.startsWith('/') || rest.startsWith('\\') ? `~${rest}` : path;
+  return rest.startsWith(localSeparator(home)) ? `~${rest}` : path;
 };
 
 const { KindDirectory, KindFile, KindSymlink } = filetransfer.EntryKind;

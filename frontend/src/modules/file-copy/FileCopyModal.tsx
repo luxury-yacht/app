@@ -66,9 +66,9 @@ interface FileCopyModalProps {
   onClose: () => void;
 }
 
-/** A selection, with the folder it was made in so it ends when the pane moves on. */
+/** A selection, with the visit of its pane it was made in so it ends when the pane moves on. */
 interface PaneSelection extends FileCopySelection {
-  path: string;
+  visit: number;
 }
 
 const toLocalListing = (listing: backend.LocalDirectoryListing): PaneListing => ({
@@ -267,11 +267,28 @@ const namesOn = (
   names: readonly string[] | undefined
 ): ReadonlySet<string> => (names && onSide === side ? new Set(names) : NO_NAMES);
 
-// A selection lasts only while its pane still shows the folder it was made in.
+// A selection lasts only for the visit of the folder it was made in: leaving
+// the folder ends it, and so coming back shows no row selected. Within the
+// visit it holds the rows the folder still lists, as it lists them now, so a
+// row that a refresh no longer finds is no longer selected.
 const liveSelection = (
   selection: PaneSelection | null,
-  shownPath: string | undefined
-): PaneSelection | null => (selection && shownPath === selection.path ? selection : null);
+  listing: PaneListing | null | undefined,
+  visit: number | undefined
+): PaneSelection | null => {
+  if (!selection || !listing || visit !== selection.visit) {
+    return null;
+  }
+  const listed = new Map(listing.entries.map((entry) => [entry.name, entry]));
+  const entries = selection.entries.flatMap((entry) => listed.get(entry.name) ?? []);
+  if (entries.length === 0) {
+    return null;
+  }
+  const unchanged =
+    entries.length === selection.entries.length &&
+    entries.every((entry, index) => entry === selection.entries[index]);
+  return unchanged ? selection : { ...selection, entries };
+};
 
 // A selection without its hidden entries, or none when nothing else was selected.
 const withoutHidden = (selection: PaneSelection | null): PaneSelection | null => {
@@ -373,26 +390,32 @@ const useBrowserPanes = (
     initialPath: '',
     parentOf: remoteParent,
   });
-  // Without its container list the Pod cannot be browsed at all.
+  // With no container known the Pod cannot be browsed at all. One the dialog
+  // was opened on is browsed whatever became of the list, which then only
+  // lacks the Pod's other containers.
+  const discoveryFailure = container ? null : podContainers.error;
   const remote = useMemo<DirectoryPane>(
     () =>
-      podContainers.error
+      discoveryFailure
         ? {
             ...remoteListing,
             status: 'error',
-            error: podContainers.error,
+            error: discoveryFailure,
             listing: null,
             parent: null,
             failedOpen: null,
           }
         : remoteListing,
-    [remoteListing, podContainers.error]
+    [remoteListing, discoveryFailure]
   );
   return { podContainers, local, remote };
 };
 
+// What the last copy brought. Like a selection it belongs to one visit of the
+// folder it landed in: another folder's entry of the same name was not brought.
 interface ArrivedEntries {
   side: PaneSide;
+  visit: number;
   names: string[];
 }
 
@@ -401,26 +424,26 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
   const [stored, setStored] = useState<PaneSelection | null>(null);
   const [arrived, setArrived] = useState<ArrivedEntries | null>(null);
 
-  const select = useCallback(
-    (side: PaneSide, path: string | undefined, entries: readonly BrowserEntry[]) => {
-      if (path === undefined) {
-        return;
-      }
-      // Taking the last row out of a selection leaves none.
-      setStored(entries.length === 0 ? null : { side, path, entries });
-      setArrived(null);
-    },
-    []
-  );
-  const localPath = panes.local.listing?.path;
-  const remotePath = panes.remote.listing?.path;
+  const select = useCallback((side: PaneSide, visit: number, entries: readonly BrowserEntry[]) => {
+    // Taking the last row out of a selection leaves none.
+    setStored(entries.length === 0 ? null : { side, visit, entries });
+    setArrived(null);
+  }, []);
+  const localVisit = panes.local.visit;
+  const remoteVisit = panes.remote.visit;
   const selectLocal = useCallback(
-    (entries: readonly BrowserEntry[]) => select('local', localPath, entries),
-    [select, localPath]
+    (entries: readonly BrowserEntry[]) => select('local', localVisit, entries),
+    [select, localVisit]
   );
   const selectRemote = useCallback(
-    (entries: readonly BrowserEntry[]) => select('remote', remotePath, entries),
-    [select, remotePath]
+    (entries: readonly BrowserEntry[]) => select('remote', remoteVisit, entries),
+    [select, remoteVisit]
+  );
+  const clearArrived = useCallback(() => setArrived(null), []);
+  const markArrived = useCallback(
+    (side: PaneSide, names: string[]) =>
+      setArrived({ side, names, visit: side === 'local' ? localVisit : remoteVisit }),
+    [localVisit, remoteVisit]
   );
   const clear = useCallback(() => setStored(null), []);
   // Another container may list the same folder, so a row picked in the old one
@@ -434,8 +457,18 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
   // them again later selects nothing.
   const dropHidden = useCallback(() => setStored(withoutHidden), []);
 
-  const shownPath = stored ? panes[stored.side].listing?.path : undefined;
-  const selection = useMemo(() => liveSelection(stored, shownPath), [stored, shownPath]);
+  const selectedPane = stored ? panes[stored.side] : null;
+  const shown = selectedPane?.listing;
+  const shownVisit = selectedPane?.visit;
+  const selection = useMemo(
+    () => liveSelection(stored, shown, shownVisit),
+    [stored, shown, shownVisit]
+  );
+  // What the folder no longer lists, or a folder that was left, is out of the
+  // selection for good: listing the row again later selects nothing.
+  useEffect(() => {
+    setStored((current) => (current === stored ? selection : current));
+  }, [stored, selection]);
   const selectedNames = useMemo(() => selection?.entries.map((entry) => entry.name), [selection]);
   const selectedSide = selection?.side;
   const selected = useMemo<Record<PaneSide, ReadonlySet<string>>>(
@@ -445,19 +478,24 @@ const useCopySelection = (panes: Record<PaneSide, DirectoryPane>) => {
     }),
     [selectedSide, selectedNames]
   );
+  const arrivedShown =
+    arrived && arrived.visit === (arrived.side === 'local' ? localVisit : remoteVisit)
+      ? arrived
+      : null;
   const arrivedNames = useMemo<Record<PaneSide, ReadonlySet<string>>>(
     () => ({
-      local: namesOn('local', arrived?.side, arrived?.names),
-      remote: namesOn('remote', arrived?.side, arrived?.names),
+      local: namesOn('local', arrivedShown?.side, arrivedShown?.names),
+      remote: namesOn('remote', arrivedShown?.side, arrivedShown?.names),
     }),
-    [arrived]
+    [arrivedShown]
   );
 
   return {
     selection,
     selected,
     arrivedNames,
-    setArrived,
+    markArrived,
+    clearArrived,
     selectLocal,
     selectRemote,
     clear,
@@ -552,8 +590,12 @@ const usePaneKeys = ({
   };
   const selectAllListed = () => {
     const side = settledSide();
-    if (side !== null) {
-      select[side](listedEntries(panes[side].listing?.entries ?? [], showHidden));
+    const entries =
+      side === null ? [] : listedEntries(panes[side].listing?.entries ?? [], showHidden);
+    // With nothing to select there is no selection to make, and none to take
+    // from the other pane.
+    if (side !== null && entries.length > 0) {
+      select[side](entries);
     }
   };
   // The same move as the pane's parent-folder row: nowhere from a root.
@@ -748,7 +790,7 @@ const FileCopyModalContent = ({
   // Hidden entries are left out until asked for; the choice is remembered.
   const [showHidden, setShowHidden] = useState(getShowHiddenFiles);
   const picked = useCopySelection(panes);
-  const { selection, setArrived, dropHidden } = picked;
+  const { selection, markArrived, clearArrived, dropHidden } = picked;
   const changeShowHidden = (show: boolean) => {
     setShowHidden(show);
     setShowHiddenFiles(show);
@@ -789,22 +831,20 @@ const FileCopyModalContent = ({
   const handleCompleted = useCallback(
     (subject: TransferSubject) => {
       // The copy landed on the other side; show it there.
-      setArrived({
-        side: subject.direction === 'download' ? 'local' : 'remote',
-        names: subject.names,
-      });
+      markArrived(subject.direction === 'download' ? 'local' : 'remote', subject.names);
       refreshDestination(subject);
     },
-    [refreshDestination, setArrived]
+    [refreshDestination, markArrived]
   );
   const transfer = useFileTransfer({
     clusterId: pod.clusterId,
     onCompleted: handleCompleted,
     // A copy that failed may have been refused because the destination holds
-    // a name it did not when it was listed, or may have left files there.
-    // Either way the listing is out of date: show what is there now, so the
-    // next copy asks before replacing.
-    onFailed: refreshDestination,
+    // a name it did not when it was listed, and one that failed or was
+    // cancelled part-way may have left files there. Either way the listing is
+    // out of date: show what is there now, so the next copy asks before
+    // replacing.
+    onInterrupted: refreshDestination,
   });
   const running = transfer.state.phase === 'running';
 
@@ -833,10 +873,14 @@ const FileCopyModalContent = ({
   const waitingFor = copyWaitingFor(container, local, remote);
   const canCopy = plan.status === 'ready' && waitingFor === null;
 
+  // Counts the copies asked for, so an answer can tell whether it is still
+  // about the latest one.
+  const lastCopyRef = useRef(0);
   // Sends the copy with exactly the names that were agreed. The backend asks
   // the destination itself; if it has other names of the selection, nothing is
   // copied and the dialog asks about those too.
   const startCopy = async (ready: ReadyPlan, into: string) => {
+    const asked = ++lastCopyRef.current;
     const existing = await startTransfer({
       request: {
         target: { ...objectTarget, namespace: pod.namespace },
@@ -854,6 +898,11 @@ const FileCopyModalContent = ({
         knownBytes: ready.knownBytes,
       },
     });
+    if (asked !== lastCopyRef.current) {
+      // Another copy has been asked for since. What the dialog knows and asks
+      // now is about that one.
+      return;
+    }
     if (existing.length === 0) {
       setKnownExisting(null);
       return;
@@ -876,7 +925,7 @@ const FileCopyModalContent = ({
       return;
     }
     setAskedAbout(null);
-    setArrived(null);
+    clearArrived();
     void startCopy(plan, container);
   };
 

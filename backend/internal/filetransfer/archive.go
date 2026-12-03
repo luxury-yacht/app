@@ -2,6 +2,7 @@ package filetransfer
 
 import (
 	"archive/tar"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -37,24 +38,50 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// WriteTar archives the named entries of a local directory into one stream,
-// each file or directory under its own name. A named entry that is a link is
-// archived as what it points to; links below a named folder stay links.
-// onBytes receives file-content byte counts as they are written.
-func WriteTar(w io.Writer, dir string, names []string, onBytes func(int64)) error {
+// ErrEndMarkerUnwritten is returned by WriteTar when every entry went out in
+// full and only the marker that closes the archive did not. A reader has all
+// the entries by then.
+var ErrEndMarkerUnwritten = errors.New("the archive's end marker was not written")
+
+// ErrBecameFolder is returned when a named entry is a folder although the
+// caller said that name may not be one.
+var ErrBecameFolder = errors.New("is a folder now and was not one when the copy was checked")
+
+// TarSource is what WriteTar archives: the named entries of a local directory.
+type TarSource struct {
+	Dir   string
+	Names []string
+	// MayBeFolder, when set, says which names may be folders. A caller sets
+	// it when a folder needs something done first that a file does not, and
+	// it did that for some names alone. Unset, any name may be a folder.
+	MayBeFolder func(name string) bool
+	// OnBytes receives file-content byte counts as they are written.
+	OnBytes func(int64)
+}
+
+// WriteTar archives the named entries into one stream, each file or directory
+// under its own name. A named entry that is a link is archived as what it
+// points to; links below a named folder stay links.
+func WriteTar(w io.Writer, source TarSource) error {
 	writer := tar.NewWriter(w)
-	for _, name := range names {
-		if err := writeTarTree(writer, filepath.Join(dir, name), onBytes); err != nil {
+	for _, name := range source.Names {
+		if err := writeTarTree(writer, source, name); err != nil {
 			return err
 		}
 	}
-	return writer.Close()
+	// The last entry is out in full once it is flushed.
+	if err := writer.Flush(); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("%w: %w", ErrEndMarkerUnwritten, err)
+	}
+	return nil
 }
 
-// writeTarTree archives one file or directory tree under its base name.
-func writeTarTree(writer *tar.Writer, source string, onBytes func(int64)) error {
-	base := filepath.Base(filepath.Clean(source))
-	root, err := resolveNamed(source)
+// writeTarTree archives one named file or directory tree under its name.
+func writeTarTree(writer *tar.Writer, source TarSource, base string) error {
+	root, err := resolveNamed(filepath.Join(source.Dir, base))
 	if err != nil {
 		return err
 	}
@@ -69,8 +96,11 @@ func writeTarTree(writer *tar.Writer, source string, onBytes func(int64)) error 
 		name := base
 		if relative != "." {
 			name = path.Join(base, filepath.ToSlash(relative))
+		} else if entry.IsDir() && source.MayBeFolder != nil && !source.MayBeFolder(base) {
+			// Decided from what is about to be archived, before any of it is.
+			return fmt.Errorf("%s %w", base, ErrBecameFolder)
 		}
-		return writeTarEntry(writer, current, name, entry, onBytes)
+		return writeTarEntry(writer, current, name, entry, source.OnBytes)
 	})
 }
 
@@ -138,6 +168,10 @@ type ExtractResult struct {
 	// own root: the ones a caller named, which it may fetch again as what
 	// they point to.
 	Links []string
+	// SkippedTop lists every skipped entry of the archive's own root, links
+	// included: the names a caller asked for that arrived and hold nothing
+	// that is copied.
+	SkippedTop []string
 }
 
 // Merge adds what a later extraction into the same directory wrote.
@@ -145,6 +179,7 @@ func (r ExtractResult) Merge(later ExtractResult) ExtractResult {
 	merged := ExtractResult{
 		Bytes: r.Bytes + later.Bytes, Skipped: r.Skipped + later.Skipped,
 		TopLevel: slices.Clone(r.TopLevel), Links: append(slices.Clone(r.Links), later.Links...),
+		SkippedTop: append(slices.Clone(r.SkippedTop), later.SkippedTop...),
 	}
 	for _, top := range later.TopLevel {
 		if !slices.Contains(merged.TopLevel, top) {
@@ -222,6 +257,9 @@ func (e *extraction) header(reader io.Reader, header *tar.Header) error {
 	top, _, nested := strings.Cut(relative, "/")
 	if written < 0 {
 		e.result.Skipped++
+		if !nested {
+			e.result.SkippedTop = append(e.result.SkippedTop, top)
+		}
 		if header.Typeflag == tar.TypeSymlink && !nested {
 			e.result.Links = append(e.result.Links, top)
 		}
@@ -295,10 +333,15 @@ func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int6
 	if err != nil || !info.Mode().IsRegular() {
 		return -1, nil
 	}
-	// The second name can be the file itself: the same path, or on a disk that
-	// ignores case one that differs only by case. Writing it would empty it.
+	// The second name can be the file itself; writing it would empty it. The
+	// same path again is nothing new. Another path that is the same file is a
+	// name this disk cannot tell from the first, such as one that differs only
+	// by case: one of the two would be dropped, so it is a clash.
 	if existing, err := os.Lstat(e.path(relative)); err == nil && os.SameFile(info, existing) {
-		return -1, nil
+		if linked == relative {
+			return -1, nil
+		}
+		return 0, fmt.Errorf("%w: %s and %s", ErrNameClash, linked, relative)
 	}
 	file, err := os.Open(source)
 	if err != nil {
@@ -382,6 +425,11 @@ func Unagreed(names, replace []string) []string {
 // still holds the old ones.
 var ErrReplacedKept = errors.New("the copy finished, but what it replaced could not be removed")
 
+// ErrChangedKept reports an entry a copy landed and could not take back when
+// the copy was undone, because another program had written to it or worked
+// inside it since. It is left where it landed, with that program's work.
+var ErrChangedKept = errors.New("another program changed what the copy had already put in place, so it was left there")
+
 // ErrNameClash reports two entries that have one name on this computer's disk
 // (names that differ only by case on a disk that ignores case, for instance),
 // so both cannot be kept.
@@ -413,8 +461,39 @@ type committedEntry struct {
 	name string
 	// replaced is where the entry that was at the destination waits, or "".
 	replaced string
-	// landed is set once the staged entry is at the destination.
-	landed bool
+	// landed is the entry the commit placed at the destination, as identify
+	// read it; nil until then.
+	landed fs.FileInfo
+	// contents is what the entry held below itself when it was staged; see
+	// contentsOf.
+	contents [sha256.Size]byte
+}
+
+// contentsOf sums up everything below path: each entry's place in the tree
+// with its kind, permissions, size and modification time. Two readings agree
+// only while nothing below has been added, removed or written to. A file has
+// nothing below it. A move within a disk leaves all of this as it was, so the
+// sum of a staged folder is still its sum once it has landed.
+func contentsOf(path string) ([sha256.Size]byte, error) {
+	sum := sha256.New()
+	err := filepath.WalkDir(path, func(entryPath string, entry fs.DirEntry, err error) error {
+		if err != nil || entryPath == path {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(path, entryPath)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(sum, "%q %d %d %d\n", relative, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		return nil
+	})
+	var total [sha256.Size]byte
+	copy(total[:], sum.Sum(nil))
+	return total, err
 }
 
 // committer moves staged entries into a destination. It keeps every entry it
@@ -422,7 +501,7 @@ type committedEntry struct {
 // finish can put the destination back as it found it.
 type committer struct {
 	// move and removeAll are moveInto and os.RemoveAll outside tests.
-	move      func(from, to string) error
+	move      func(from, to string) (movedEntry, error)
 	removeAll func(path string) error
 
 	stagingDir     string
@@ -514,7 +593,13 @@ func (c *committer) place(name string) error {
 		// It appeared after the check that the names were free.
 		return fmt.Errorf("%w: %s", ErrDestinationExists, name)
 	}
-	c.entries = append(c.entries, committedEntry{name: name})
+	staged := filepath.Join(c.stagingDir, name)
+	// Read while the entry is still where nothing else writes.
+	contents, err := contentsOf(staged)
+	if err != nil {
+		return err
+	}
+	c.entries = append(c.entries, committedEntry{name: name, contents: contents})
 	entry := &c.entries[len(c.entries)-1]
 	if exists {
 		if entry.replaced, err = c.moveAside(target, name); err != nil {
@@ -522,7 +607,7 @@ func (c *committer) place(name string) error {
 			return err
 		}
 	}
-	err = c.move(filepath.Join(c.stagingDir, name), target)
+	moved, err := c.move(staged, target)
 	if errors.Is(err, fs.ErrExist) {
 		// It appeared after the look above. The move takes a free name only,
 		// so it is still there.
@@ -531,7 +616,7 @@ func (c *committer) place(name string) error {
 	if err != nil {
 		return err
 	}
-	entry.landed = true
+	entry.landed = moved.placed
 	return nil
 }
 
@@ -550,7 +635,8 @@ func (c *committer) moveAside(target, name string) (string, error) {
 	}
 	// Kept under its own spelling, so that it can be put back under it.
 	kept := filepath.Join(holder, c.spelledAs(name))
-	return kept, c.move(target, kept)
+	_, err = c.move(target, kept)
+	return kept, err
 }
 
 // spelledAs returns the name the destination's disk has for the entry that
@@ -618,14 +704,100 @@ func (c *committer) putBack() error {
 // restore undoes one entry: the new entry goes back to the staging directory,
 // then the one it replaced returns to the destination under its own spelling.
 func (c *committer) restore(entry committedEntry) error {
-	target := filepath.Join(c.destinationDir, entry.name)
-	if entry.landed {
-		if err := c.move(target, filepath.Join(c.stagingDir, entry.name)); err != nil {
+	if entry.landed != nil {
+		if err := c.takeBack(entry); err != nil {
 			return err
 		}
 	}
 	if entry.replaced == "" {
 		return nil
 	}
-	return c.move(entry.replaced, filepath.Join(c.destinationDir, filepath.Base(entry.replaced)))
+	_, err := c.move(entry.replaced, filepath.Join(c.destinationDir, filepath.Base(entry.replaced)))
+	return err
+}
+
+// takeBack moves the entry this commit landed back into the staging
+// directory, and only that entry, as it landed. The staging directory is
+// deleted afterwards, so whatever another program has put under the name
+// since is not the commit's to move: it is left where it is. So is the landed
+// entry itself once another program has written to it or worked inside it,
+// which the error then says (ErrChangedKept). A name is all a move can be
+// given, so one that changes hands in the instant before the move is caught
+// after it, where nothing else reaches: an entry that is not the landed one
+// goes back.
+func (c *committer) takeBack(entry committedEntry) error {
+	target := filepath.Join(c.destinationDir, entry.name)
+	there, err := identify(target)
+	if err != nil || !os.SameFile(entry.landed, there) {
+		// Removed or replaced by another program since it landed.
+		return nil
+	}
+	if !sameEntry(entry.landed, there) || !entry.holdsWhatLanded(target) {
+		return fmt.Errorf("%w: %s", ErrChangedKept, entry.name)
+	}
+	back := filepath.Join(c.stagingDir, entry.name)
+	moved, err := c.move(target, back)
+	if err != nil {
+		return err
+	}
+	if sameEntry(entry.landed, moved.took) && arrived(back, moved) && entry.holdsWhatLanded(back) {
+		return nil
+	}
+	if _, err := c.move(back, target); err == nil {
+		return nil
+	}
+	// Its name was taken again meanwhile. It is kept beside what was replaced,
+	// in the folder the error names.
+	kept, err := c.moveAside(back, entry.name)
+	if err != nil {
+		return fmt.Errorf("%s belongs to another program and is left in %s: %w", entry.name, c.stagingDir, err)
+	}
+	return fmt.Errorf("%s was put there by another program while the copy was undone; it is kept at %s", entry.name, kept)
+}
+
+// holdsWhatLanded reports whether everything below path is still what the
+// entry held when it was staged.
+func (entry committedEntry) holdsWhatLanded(path string) bool {
+	contents, err := contentsOf(path)
+	return err == nil && contents == entry.contents
+}
+
+// movedEntry is what a move did: the entry it took from the old name and the
+// entry now under the new one, each as identify reads one. They are one and
+// the same unless the disk made the move a copy.
+type movedEntry struct {
+	took   fs.FileInfo
+	placed fs.FileInfo
+}
+
+// arrived reports whether the entry now at path is the one the move says it
+// placed there. A move reads what it takes just before taking it; this is the
+// look afterwards, at a path nothing else writes to.
+func arrived(path string, moved movedEntry) bool {
+	there, err := identify(path)
+	return err == nil && sameEntry(moved.placed, there)
+}
+
+// identify reads which entry a path names right now: the file or folder
+// itself, which stays what it is when it is renamed.
+func identify(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	// Windows reads what tells one file from another on first use, by path.
+	// Read it now, while the path still names this entry.
+	os.SameFile(info, info)
+	return info, nil
+}
+
+// sameEntry reports whether what a name holds now is an entry read earlier,
+// untouched since. The disk's number for a file can be given to a new file
+// once the old one is gone, so the size, mode and time must agree as well. An
+// entry another program has written to is no longer the one that was read.
+func sameEntry(read, now fs.FileInfo) bool {
+	return os.SameFile(read, now) &&
+		read.Mode() == now.Mode() &&
+		read.Size() == now.Size() &&
+		read.ModTime().Equal(now.ModTime())
 }

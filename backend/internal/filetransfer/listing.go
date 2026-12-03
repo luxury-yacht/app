@@ -46,6 +46,45 @@ func hiddenName(name string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
+// ParseNames reads NamesCommand or FoldersCommand output for an already
+// cleaned directory: the names of its entries, each exactly as the container
+// has it. Output that was cut short ends in a name without its NUL, which is
+// left out.
+func ParseNames(dir, output string) []string {
+	prefix := joinRemote(dir, "")
+	records := strings.Split(output, "\x00")
+	records = records[:len(records)-1]
+	names := make([]string, 0, len(records))
+	for _, record := range records {
+		name, under := strings.CutPrefix(record, prefix)
+		if under && name != "" && !strings.Contains(name, "/") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// NamedEntries are the entries for a directory's names. Each is a file until
+// stat, or the directory's list of folders, says more.
+func NamedEntries(names []string) []Entry {
+	entries := make([]Entry, len(names))
+	for i, name := range names {
+		entries[i] = Entry{Name: name, Kind: KindFile, Hidden: hiddenName(name)}
+	}
+	return entries
+}
+
+// MarkFolders sets the kind of the entries named in folders to directory.
+func MarkFolders(entries []Entry, folders []string) []Entry {
+	marked := slices.Clone(entries)
+	for i, entry := range marked {
+		if slices.Contains(folders, entry.Name) {
+			marked[i].Kind = KindDirectory
+		}
+	}
+	return marked
+}
+
 // ParseNameListing reads `ls -1Ap` output: one name per line, directories
 // marked by a trailing slash. Everything else is a file until stat says more.
 func ParseNameListing(output string) []Entry {
@@ -97,40 +136,69 @@ func statKind(fileType string) EntryKind {
 	}
 }
 
-func parseStatLine(line, prefix string) (string, statDetails, bool) {
-	parts := strings.SplitN(strings.TrimSuffix(line, "\r"), "|", 4)
-	if len(parts) != 4 || !strings.HasPrefix(parts[3], prefix) {
-		return "", statDetails{}, false
+// statFields reads the type, size and time that open a `stat -c StatFormat`
+// record and returns what follows them: the path and the rest of the output.
+func statFields(output string) (statDetails, string, bool) {
+	fileType, rest, typed := strings.Cut(output, "|")
+	sizeText, rest, sized := strings.Cut(rest, "|")
+	modifiedText, rest, timed := strings.Cut(rest, "|")
+	size, sizeErr := strconv.ParseInt(sizeText, 10, 64)
+	modified, modifiedErr := strconv.ParseInt(modifiedText, 10, 64)
+	if !typed || !sized || !timed || sizeErr != nil || modifiedErr != nil || strings.Contains(fileType, "\n") {
+		return statDetails{}, "", false
 	}
-	size, sizeErr := strconv.ParseInt(parts[1], 10, 64)
-	modified, modifiedErr := strconv.ParseInt(parts[2], 10, 64)
-	if sizeErr != nil || modifiedErr != nil {
-		return "", statDetails{}, false
-	}
-	details := statDetails{kind: statKind(parts[0]), modified: modified}
+	details := statDetails{kind: statKind(fileType), modified: modified}
 	if details.kind == KindFile || details.kind == KindSymlink {
 		details.size = size
 	}
-	return strings.TrimPrefix(parts[3], prefix), details, true
+	return details, rest, true
 }
 
-// parseStatOutput reads `stat -c StatFormat` output for paths under dir, by
-// entry name. Lines that are not such a path are ignored.
-func parseStatOutput(dir, output string) map[string]statDetails {
-	prefix := joinRemote(dir, "")
+// statRecord reads the record for path from the start of the output and
+// returns what follows it. A record ends at a line break, and a path may hold
+// one, so the path is matched whole and what follows must be the end of the
+// output or another record.
+func statRecord(output, path string) (statDetails, string, bool) {
+	details, rest, ok := statFields(output)
+	if !ok {
+		return statDetails{}, "", false
+	}
+	after, named := strings.CutPrefix(rest, path+"\n")
+	if !named {
+		return statDetails{}, "", false
+	}
+	if _, next, another := statFields(after); after != "" && !(another && strings.HasPrefix(next, "/")) {
+		return statDetails{}, "", false
+	}
+	return details, after, true
+}
+
+// parseStatOutput reads `stat -c StatFormat` output for the named entries of
+// dir. stat prints a record for each path it could read, in the order it was
+// given them, so the output is read in that order, each record matched
+// against the path it must be for. A name stat did not report has no record
+// and is passed over; a line that is no record ends the reading.
+func parseStatOutput(dir string, names []string, output string) map[string]statDetails {
 	byName := make(map[string]statDetails)
-	for _, line := range strings.Split(output, "\n") {
-		if name, details, ok := parseStatLine(line, prefix); ok {
+	rest := output
+	for _, name := range names {
+		if details, after, ok := statRecord(rest, joinRemote(dir, name)); ok {
 			byName[name] = details
+			rest = after
 		}
 	}
 	return byName
 }
 
-// ApplyStatDetails merges `stat -c StatFormat` output for paths under dir into
-// the entries. Entries stat did not report keep what the name listing said.
+// ApplyStatDetails merges `stat -c StatFormat` output for the entries of dir,
+// asked about in this order, into them. Entries stat did not report keep what
+// the name listing said.
 func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
-	byName := parseStatOutput(dir, output)
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name
+	}
+	byName := parseStatOutput(dir, names, output)
 	merged := make([]Entry, len(entries))
 	for i, entry := range entries {
 		merged[i] = entry
@@ -146,12 +214,18 @@ func ApplyStatDetails(entries []Entry, dir, output string) []Entry {
 	return merged
 }
 
-// ApplyLinkTargets merges `stat -L -c StatFormat` output for paths under dir
-// into the entries that are links: each takes the kind, size and time of what
-// it points to. A link stat could not follow keeps its own details and no
-// LinkTo; entries that are not links are left alone.
+// ApplyLinkTargets merges `stat -L -c StatFormat` output for the links among
+// the entries of dir, asked about in this order, into them: each takes the
+// kind, size and time of what it points to. A link stat could not follow keeps
+// its own details and no LinkTo; entries that are not links are left alone.
 func ApplyLinkTargets(entries []Entry, dir, output string) []Entry {
-	targets := parseStatOutput(dir, output)
+	var links []string
+	for _, entry := range entries {
+		if entry.Kind == KindSymlink {
+			links = append(links, entry.Name)
+		}
+	}
+	targets := parseStatOutput(dir, links, output)
 	merged := slices.Clone(entries)
 	for i, entry := range merged {
 		target, ok := targets[entry.Name]

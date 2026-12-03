@@ -60,8 +60,7 @@ func TestApplyStatDetailsAddsSizeTimeAndRealKind(t *testing.T) {
 		"regular empty file|0|1796179012|/t/file.txt\n" +
 		"symbolic link|6|1796179013|/t/link-to-dir\n" +
 		"regular file|2048|1796179014|/t/a|b.bin\n" +
-		"socket|0|1796179015|/t/socket\n" +
-		"garbage line\n"
+		"socket|0|1796179015|/t/socket\n"
 	got := ApplyStatDetails(entries, "/t", output)
 
 	want := []Entry{
@@ -110,5 +109,86 @@ func TestApplyLinkTargetsResolvesOnlyLinks(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ApplyLinkTargets =\n %+v\nwant\n %+v", got, want)
+	}
+}
+
+// Captured from `find /t/d/ -mindepth 1 -maxdepth 1 -print0` in GNU and
+// BusyBox images, which print the same bytes: every name as it is, line
+// breaks, tabs and backslashes included.
+func TestParseNamesKeepsEveryNameAsItIs(t *testing.T) {
+	output := "/t/d/sub\x00/t/d/plain.txt\x00/t/d/new\nline.txt\x00/t/d/tab\there\x00/t/d/back\\slash\x00/t/d/\u00fcn\u00ef\x00/t/d/.env\x00"
+
+	got := ParseNames("/t/d", output)
+
+	want := []string{"sub", "plain.txt", "new\nline.txt", "tab\there", "back\\slash", "\u00fcn\u00ef", ".env"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ParseNames = %q, want %q", got, want)
+	}
+	if got := ParseNames("/", "/bin\x00/etc\x00"); !reflect.DeepEqual(got, []string{"bin", "etc"}) {
+		t.Fatalf("ParseNames under the root = %q", got)
+	}
+	// Output that was cut short ends inside a name; half a name is no name.
+	if got := ParseNames("/t/d", "/t/d/whole\x00/t/d/cut-sh"); !reflect.DeepEqual(got, []string{"whole"}) {
+		t.Fatalf("ParseNames of cut-off output = %q, want only the whole name", got)
+	}
+	if got := ParseNames("/t/d", ""); len(got) != 0 {
+		t.Fatalf("ParseNames of nothing = %q", got)
+	}
+}
+
+func TestNamedEntriesAreFilesUntilMarkedAsFolders(t *testing.T) {
+	got := MarkFolders(NamedEntries([]string{".config", "app.log", "dir\nnl"}), []string{"dir\nnl", ".config"})
+
+	want := []Entry{
+		{Name: ".config", Kind: KindDirectory, Hidden: true},
+		{Name: "app.log", Kind: KindFile},
+		{Name: "dir\nnl", Kind: KindDirectory},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("entries = %+v, want %+v", got, want)
+	}
+}
+
+// A name may hold a line break, and stat prints it as it is, so a record is
+// not a line. Captured from `stat -c '%F|%s|%Y|%n'` in GNU and BusyBox images;
+// "gone" was asked about too and has no record.
+func TestApplyStatDetailsReadsARecordWhoseNameHoldsALineBreak(t *testing.T) {
+	entries := NamedEntries([]string{"plain.txt", "new\nline.txt", "gone", "dir\nnl", "new", "linkdir"})
+	output := "regular file|1|1796262251|/t/d/plain.txt\n" +
+		"regular file|7|1796262252|/t/d/new\nline.txt\n" +
+		"directory|0|1796262253|/t/d/dir\nnl\n" +
+		"symbolic link|3|1796262254|/t/d/linkdir\n"
+
+	got := ApplyStatDetails(entries, "/t/d", output)
+
+	want := []Entry{
+		{Name: "plain.txt", Kind: KindFile, Size: 1, ModifiedUnix: 1796262251, HasDetails: true},
+		{Name: "new\nline.txt", Kind: KindFile, Size: 7, ModifiedUnix: 1796262252, HasDetails: true},
+		{Name: "gone", Kind: KindFile},
+		{Name: "dir\nnl", Kind: KindDirectory, ModifiedUnix: 1796262253, HasDetails: true},
+		// Its own record is missing; the start of another name's record is not it.
+		{Name: "new", Kind: KindFile},
+		{Name: "linkdir", Kind: KindSymlink, Size: 3, ModifiedUnix: 1796262254, HasDetails: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ApplyStatDetails =\n %+v\nwant\n %+v", got, want)
+	}
+}
+
+// "new" was asked about before "new\nline.txt" and stat could not read it.
+// The record that follows starts like one for "new" and is not.
+func TestApplyStatDetailsDoesNotTakeAnotherNamesRecordForAShorterName(t *testing.T) {
+	entries := NamedEntries([]string{"new", "new\nline.txt", "z.txt"})
+	output := "regular file|7|100|/t/d/new\nline.txt\nregular file|2|200|/t/d/z.txt\n"
+
+	got := ApplyStatDetails(entries, "/t/d", output)
+
+	want := []Entry{
+		{Name: "new", Kind: KindFile},
+		{Name: "new\nline.txt", Kind: KindFile, Size: 7, ModifiedUnix: 100, HasDetails: true},
+		{Name: "z.txt", Kind: KindFile, Size: 2, ModifiedUnix: 200, HasDetails: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ApplyStatDetails =\n %+v\nwant\n %+v", got, want)
 	}
 }

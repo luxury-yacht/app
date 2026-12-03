@@ -10,7 +10,7 @@ import (
 )
 
 func TestCleanRemotePathRejectsPathsThatCouldBecomeOptionsOrEscapeArgv(t *testing.T) {
-	for _, raw := range []string{"", "   ", " /etc", "relative/path", "-rf", "./x", "/a\x00b", "/a\nb"} {
+	for _, raw := range []string{"", "   ", " /etc", "relative/path", "-rf", "./x", "/a\x00b"} {
 		if _, err := CleanRemotePath(raw); !errors.Is(err, ErrInvalidRemotePath) {
 			t.Errorf("CleanRemotePath(%q) error = %v, want ErrInvalidRemotePath", raw, err)
 		}
@@ -25,6 +25,8 @@ func TestCleanRemotePathNormalizes(t *testing.T) {
 		// A space is part of a name: "/logs " and "/logs" are two folders.
 		"/logs ":        "/logs ",
 		"/srv/ app /x/": "/srv/ app /x",
+		// So is a line break: a name may hold one.
+		"/srv/two\nlines/x": "/srv/two\nlines/x",
 	}
 	for raw, want := range cases {
 		got, err := CleanRemotePath(raw)
@@ -250,7 +252,7 @@ func TestParseWorkingDirectoryTakesOnlyAnAbsoluteFolderPath(t *testing.T) {
 		"a trailing slash":   {output: "/srv/app/\n", want: "/srv/app", ok: true},
 		"nothing":            {output: "", ok: false},
 		"outside the root":   {output: "(unreachable)/srv/app\n", ok: false},
-		"more than one line": {output: "/srv/app\n/other\n", ok: false},
+		"a line break in it": {output: "/srv/two\nlines\n", want: "/srv/two\nlines", ok: true},
 	}
 	for name, tc := range cases {
 		got, ok := ParseWorkingDirectory(tc.output)
@@ -337,13 +339,13 @@ func TestUploadStepsKeepWhatWasNotAgreedAndReplaceWhatWas(t *testing.T) {
 		agreed []string
 		want   []UploadStep
 	}{
-		"nothing agreed":    {want: []UploadStep{{Names: names, Command: keep}}},
+		"nothing agreed":    {want: []UploadStep{{Names: names, Command: keep, Keeps: true}}},
 		"everything agreed": {agreed: names, want: []UploadStep{{Names: names, Command: replace}}},
 		"one name agreed": {agreed: []string{"b.yaml"}, want: []UploadStep{
-			{Names: []string{"a.yaml", "c.yaml"}, Command: keep},
+			{Names: []string{"a.yaml", "c.yaml"}, Command: keep, Keeps: true},
 			{Names: []string{"b.yaml"}, Command: replace},
 		}},
-		"an agreed name that is not copied": {agreed: []string{"other"}, want: []UploadStep{{Names: names, Command: keep}}},
+		"an agreed name that is not copied": {agreed: []string{"other"}, want: []UploadStep{{Names: names, Command: keep, Keeps: true}}},
 	}
 	for name, tc := range cases {
 		got, err := UploadSteps("/etc/checkout/", names, tc.agreed)
@@ -392,18 +394,26 @@ func TestClaimFolderCreatesTheFolderOnlyIfItsNameIsFree(t *testing.T) {
 	}
 }
 
-// Folders are given back with a command that removes only an empty folder, a
-// batch of them at a time.
-func TestReleaseFoldersRemovesTheClaimedFoldersInBatches(t *testing.T) {
-	claims := []FolderClaim{{Folder: "/srv/a"}, {Folder: "/srv/b c"}, {Folder: "/srv/d"}}
-
-	got := ReleaseFolders(claims, 2)
-
-	want := [][]string{{"rmdir", "/srv/a", "/srv/b c"}, {"rmdir", "/srv/d"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("ReleaseFolders = %q, want %q", got, want)
+// The listing names the directory with a trailing slash and asks for each
+// path with a NUL after it, so a name arrives as it is.
+func TestNamesAndFoldersCommandsAskForExactNames(t *testing.T) {
+	names, err := NamesCommand("/var/log/")
+	if want := []string{"find", "/var/log/", "-mindepth", "1", "-maxdepth", "1", "-print0"}; err != nil || !reflect.DeepEqual(names, want) {
+		t.Fatalf("NamesCommand = %q, %v; want %q", names, err, want)
 	}
-	if got := ReleaseFolders(nil, 2); len(got) != 0 {
-		t.Fatalf("ReleaseFolders of nothing = %q, want no command", got)
+	root, err := NamesCommand("/")
+	if err != nil || root[1] != "/" {
+		t.Fatalf("NamesCommand(/) = %q, %v; want the root named once", root, err)
+	}
+	folders, err := FoldersCommand("/var/log")
+	if want := []string{"find", "/var/log/", "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-print0"}; err != nil || !reflect.DeepEqual(folders, want) {
+		t.Fatalf("FoldersCommand = %q, %v; want %q", folders, err, want)
+	}
+	sockets, err := SocketsCommand("/var/run")
+	if want := []string{"find", "/var/run/", "-mindepth", "1", "-maxdepth", "1", "-type", "s", "-print0"}; err != nil || !reflect.DeepEqual(sockets, want) {
+		t.Fatalf("SocketsCommand = %q, %v; want %q", sockets, err, want)
+	}
+	if _, err := NamesCommand("var/log"); !errors.Is(err, ErrInvalidRemotePath) {
+		t.Fatalf("NamesCommand accepted a path that is not absolute: %v", err)
 	}
 }

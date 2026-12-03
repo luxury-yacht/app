@@ -263,10 +263,41 @@ describe('paths', () => {
     expect(localParent('C:\\')).toBeNull();
   });
 
+  // A folder that could not be listed has only the path that was typed for
+  // it, which need not be the clean path a listing reports.
+  it('finds the folder above a typed path that could not be listed', () => {
+    expect(localParent('~/missing')).toBe('~');
+    expect(localParent('~/a/b')).toBe('~/a');
+    expect(localParent('~')).toBeNull();
+    expect(localParent('C:/Users/me/missing')).toBe('C:/Users/me');
+    expect(localParent('C:/Users')).toBe('C:/');
+    expect(localParent('~\\missing')).toBe('~');
+  });
+
+  // A share is a root: there is no folder above it to list.
+  it('offers nothing above a network share', () => {
+    expect(localParent('\\\\server\\share\\dir')).toBe('\\\\server\\share');
+    expect(localParent('\\\\server\\share')).toBeNull();
+    expect(localParent('\\\\server\\share\\')).toBeNull();
+    expect(localParent('\\\\server')).toBeNull();
+  });
+
   it('joins local paths with the separator the folder already uses', () => {
     expect(joinLocalPath('/Users/me/Downloads', 'a.txt')).toBe('/Users/me/Downloads/a.txt');
     expect(joinLocalPath('C:\\Users\\me', 'a.txt')).toBe('C:\\Users\\me\\a.txt');
     expect(joinLocalPath('/', 'a.txt')).toBe('/a.txt');
+    expect(joinLocalPath('\\\\server\\share', 'a.txt')).toBe('\\\\server\\share\\a.txt');
+  });
+
+  // Where a slash separates the parts of a path, a backslash is an ordinary
+  // character of a name. A folder named with one is still joined, and left,
+  // with slashes.
+  it('treats a backslash in a folder name as part of the name', () => {
+    expect(joinLocalPath('/Users/me/back\\slash', 'a.txt')).toBe('/Users/me/back\\slash/a.txt');
+    expect(localParent('/Users/me/back\\slash')).toBe('/Users/me');
+    expect(localParent('/back\\slash')).toBe('/');
+    expect(abbreviateHome('/Users/me\\x/y', '/Users/me')).toBe('/Users/me\\x/y');
+    expect(abbreviateHome('C:\\Users\\me\\Desktop', 'C:\\Users\\me')).toBe('~\\Desktop');
   });
 
   it('shortens the home folder only at a path boundary', () => {

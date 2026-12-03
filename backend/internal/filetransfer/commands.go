@@ -3,7 +3,7 @@
 // their output, and the tar streams on this computer's side.
 //
 // Like `kubectl cp`, a copy is a tar stream over pods/exec, so the container
-// needs a `tar` binary; browsing a container directory needs `ls`.
+// needs a `tar` binary; browsing a container directory needs `find` or `ls`.
 package filetransfer
 
 import (
@@ -33,13 +33,14 @@ const StatFormat = "%F|%s|%Y|%n"
 // CleanRemotePath validates and normalizes a container path. Every command
 // here receives paths as arguments, never through a shell, and an absolute
 // path can never be read as an option. The path is taken as it is: a space is
-// part of a name, so "/logs " and "/logs" are two folders.
+// part of a name, so "/logs " and "/logs" are two folders, and so is a line
+// break, which a name may hold. Only a NUL cannot be in an argument.
 func CleanRemotePath(raw string) (string, error) {
 	if !strings.HasPrefix(raw, "/") {
 		return "", fmt.Errorf("%w: %q is not an absolute path", ErrInvalidRemotePath, raw)
 	}
-	if strings.ContainsAny(raw, "\x00\n\r") {
-		return "", fmt.Errorf("%w: path contains a control character", ErrInvalidRemotePath)
+	if strings.Contains(raw, "\x00") {
+		return "", fmt.Errorf("%w: path contains a NUL", ErrInvalidRemotePath)
 	}
 	return path.Clean(raw), nil
 }
@@ -69,11 +70,12 @@ func WorkingDirectoryCommand() []string {
 	return []string{"pwd"}
 }
 
-// ParseWorkingDirectory reads `pwd` output: one absolute path. Anything else
-// (nothing, several lines, a directory outside the container's root, which
-// prints as "(unreachable)/…") is not a directory that can be listed.
+// ParseWorkingDirectory reads `pwd` output: one absolute path and the line
+// break that ends it. Anything else (nothing, a directory outside the
+// container's root, which prints as "(unreachable)/…") is not a directory
+// that can be listed.
 func ParseWorkingDirectory(output string) (string, bool) {
-	line := strings.TrimSuffix(strings.TrimSuffix(output, "\n"), "\r")
+	line := strings.TrimSuffix(output, "\n")
 	cleaned, err := CleanRemotePath(line)
 	if line == "" || err != nil {
 		return "", false
@@ -81,8 +83,46 @@ func ParseWorkingDirectory(output string) (string, bool) {
 	return cleaned, true
 }
 
+// NamesCommand lists a directory's entries, dotfiles included, each as its
+// path followed by a NUL: the one byte a name cannot hold, so every name
+// arrives exactly as it is, whatever it contains. The directory is named with
+// a trailing slash, so a link to a directory lists what it points to and
+// anything that is not a directory is an error.
+func NamesCommand(dir string) ([]string, error) {
+	cleaned, err := CleanRemotePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"find", joinRemote(cleaned, ""), "-mindepth", "1", "-maxdepth", "1", "-print0"}, nil
+}
+
+// FoldersCommand is NamesCommand for the entries that are directories, for a
+// container without `stat` to say which they are.
+func FoldersCommand(dir string) ([]string, error) {
+	return namesOfKindCommand(dir, "d")
+}
+
+// SocketsCommand is NamesCommand for the entries that are sockets. tar leaves
+// a socket out of an archive without failing, so this is how a download tells
+// a socket from an entry the container did not send.
+func SocketsCommand(dir string) ([]string, error) {
+	return namesOfKindCommand(dir, "s")
+}
+
+// namesOfKindCommand is NamesCommand for the entries of one of find's types.
+func namesOfKindCommand(dir, kind string) ([]string, error) {
+	cleaned, err := CleanRemotePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"find", joinRemote(cleaned, ""), "-mindepth", "1", "-maxdepth", "1", "-type", kind, "-print0"}, nil
+}
+
 // ListCommand lists a directory one name per line, including dotfiles, with a
-// trailing slash on directories.
+// trailing slash on directories. It is what a container without `find` is
+// asked instead of NamesCommand. `ls` does not always print a name as it is:
+// a line break inside one splits it in two, and BusyBox prints `?` for a
+// character it will not show.
 func ListCommand(dir string) ([]string, error) {
 	cleaned, err := CleanRemotePath(dir)
 	if err != nil {
@@ -250,6 +290,10 @@ func UploadCommand(destinationDir string, overwrite bool) ([]string, error) {
 type UploadStep struct {
 	Names   []string
 	Command []string
+	// Keeps is set for the step whose tar keeps what the directory has. That
+	// tar still adds to a folder that is there, so each folder among its
+	// names must be one the upload made first (ClaimFolder).
+	Keeps bool
 }
 
 // UploadSteps are the commands an upload of names runs, in order. replace are
@@ -272,7 +316,7 @@ func UploadSteps(destinationDir string, names, replace []string) ([]UploadStep, 
 			return nil, err
 		}
 		if len(step.names) > 0 {
-			steps = append(steps, UploadStep{Names: step.names, Command: command})
+			steps = append(steps, UploadStep{Names: step.names, Command: command, Keeps: !step.overwrite})
 		}
 	}
 	return steps, nil
@@ -286,22 +330,6 @@ type FolderClaim struct {
 	Folder string
 	// Create makes the folder and fails when its name is taken, by anything.
 	Create []string
-}
-
-// ReleaseFolders are the commands that give claimed folders back, at most
-// batch folders each: `rmdir` removes a folder only while it is empty, and
-// goes on to the next one when it is not.
-func ReleaseFolders(claims []FolderClaim, batch int) [][]string {
-	var commands [][]string
-	for chunk := range slices.Chunk(claims, batch) {
-		command := make([]string, 0, len(chunk)+1)
-		command = append(command, "rmdir")
-		for _, claim := range chunk {
-			command = append(command, claim.Folder)
-		}
-		commands = append(commands, command)
-	}
-	return commands
 }
 
 // ClaimFolder builds the claim for a folder an upload is about to create in a

@@ -1,6 +1,7 @@
 package filetransfer
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -82,8 +83,8 @@ func resolveNamed(path string) (string, error) {
 
 // LocalSize is the number of file-content bytes an upload of path sends: the
 // file's size, or the sum of the regular files under a directory. A path that
-// is a link counts what it points to.
-func LocalSize(path string) (int64, error) {
+// is a link counts what it points to. It stops when ctx ends.
+func LocalSize(ctx context.Context, path string) (int64, error) {
 	root, err := resolveNamed(path)
 	if err != nil {
 		return 0, err
@@ -91,6 +92,10 @@ func LocalSize(path string) (int64, error) {
 	var total int64
 	err = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		// A large folder takes a while; the copy can be cancelled meanwhile.
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if !entry.Type().IsRegular() {

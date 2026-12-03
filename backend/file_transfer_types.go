@@ -58,7 +58,11 @@ type ContainerDirectoryListing struct {
 
 // LocalDirectoryListing is the contents of a directory on this computer.
 type LocalDirectoryListing struct {
-	// Path is the absolute directory that was listed.
+	// Path is the absolute directory that was listed, cleaned: it starts with
+	// a slash where a slash separates the parts of a path, and with a drive
+	// or share (`C:\`, `\\server`) where a backslash does. A browser tells
+	// the two apart by that, never by a backslash inside the path, which is
+	// an ordinary character of a name wherever a slash separates.
 	Path string `json:"path"`
 	// Parent is the directory above Path, empty at a filesystem root.
 	Parent string `json:"parent"`
@@ -70,6 +74,10 @@ type LocalDirectoryListing struct {
 // FileTransferRequest describes one copy between this computer and a
 // container: entries of one folder, copied into the folder on the other side.
 type FileTransferRequest struct {
+	// ID names the copy and is chosen by whoever asks for it, a new UUID each
+	// time, so that the copy can be cancelled before this request is answered.
+	// Progress events and CancelFileTransfer carry it.
+	ID string `json:"id"`
 	// Target is the complete identity of the Pod, including its cluster.
 	Target    types.ObjectRef       `json:"target"`
 	Container string                `json:"container"`
@@ -89,11 +97,14 @@ type FileTransferRequest struct {
 	Replace []string `json:"replace"`
 }
 
-// FileTransferStart answers a request to copy: the copy that started, or the
-// names that have to be agreed before it can.
+// FileTransferStart answers a request to copy: the copy that started, the
+// names that have to be agreed before it can, or that it was cancelled first.
 type FileTransferStart struct {
-	// Transfer is the copy that started; nil when Existing holds names.
+	// Transfer is the copy that started; nil when nothing did.
 	Transfer *FileTransfer `json:"transfer"`
+	// Canceled is set when the copy was cancelled before it started. Nothing
+	// was copied and no event follows.
+	Canceled bool `json:"canceled"`
 	// Existing are the requested names the destination already has and the
 	// request did not list in Replace. Nothing was copied. Asking the user and
 	// sending the request again with these names in Replace starts the copy.

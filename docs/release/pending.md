@@ -15,7 +15,9 @@
   - Shows progress, can be cancelled, and asks before replacing a file of the same name. A cancelled or failed download leaves no partial file, and a file being replaced is kept until the new one is in place.
   - Only the files and folders you agreed to replace are changed, in either direction. One the folder listing did not show is asked about first, and one that appears while the copy runs is left as it is.
   - A symbolic link you select is copied as the file or folder it points to, so the files of a mounted ConfigMap or Secret can be copied. Links inside a copied folder are skipped.
-  - The container needs `tar` for copying and `ls` for browsing, so minimal images may not support it.
+  - File and folder names are kept exactly as the container has them, including ones with line breaks or other unusual characters.
+  - Cancel works from the moment you start a copy, and a copy that did not transfer everything is reported as failed. An upload that is cancelled or fails can leave partial files in the container; the container folder is listed again so you see them.
+  - The container needs `tar` for copying, `mkdir` for copying a new folder into it, and `find` or `ls` for browsing, so minimal images may not support it.
 - A new cluster view, API Resources, lists every object kind the cluster serves, built-in and custom. Similar to using `kubectl api-resources`.
   - Shows each kind's name, short names, API version, and scope, with filters for built-in or custom and for scope. Search also matches short names and API groups.
   - Opening a kind shows its details and a new Explain tab.

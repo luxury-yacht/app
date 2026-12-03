@@ -1,9 +1,9 @@
 /**
  * frontend/src/modules/file-copy/useFileTransfer.ts
  *
- * Runs one copy at a time for the Copy Files browser: starts it, follows the
- * backend's progress events, and cancels it when asked or when the browser
- * goes away.
+ * Runs one copy at a time for the Copy Files browser: names it, starts it,
+ * follows the backend's progress events, and cancels it when asked or when the
+ * browser goes away.
  */
 
 import { backend } from '@core/backend-api/models';
@@ -34,7 +34,8 @@ export type TransferState =
   | { phase: 'failed'; subject: TransferSubject; message: string };
 
 export interface FileTransferRequest {
-  request: backend.FileTransferRequest;
+  /** The copy to ask for; the hook gives it its id. */
+  request: Omit<backend.FileTransferRequest, 'id'>;
   subject: TransferSubject;
 }
 
@@ -42,8 +43,11 @@ interface UseFileTransferOptions {
   clusterId: string;
   /** Called once a copy has completed, with what it copied. */
   onCompleted: (subject: TransferSubject) => void;
-  /** Called once a copy has failed, or was refused, with what it was to copy. */
-  onFailed: (subject: TransferSubject) => void;
+  /**
+   * Called once a copy that may have written something did not complete: it
+   * failed, was refused, or was cancelled after it started.
+   */
+  onInterrupted: (subject: TransferSubject) => void;
 }
 
 const MISSING_TAR_MESSAGE =
@@ -57,25 +61,25 @@ const errorContext = (clusterId: string) => ({
   clusterId,
 });
 
-export const useFileTransfer = ({ clusterId, onCompleted, onFailed }: UseFileTransferOptions) => {
+export const useFileTransfer = ({
+  clusterId,
+  onCompleted,
+  onInterrupted,
+}: UseFileTransferOptions) => {
   const [state, setState] = useState<TransferState>({ phase: 'idle' });
   const subjectRef = useRef<TransferSubject | null>(null);
-  // The id of the running copy, once the start call has returned it.
+  // The id of the copy that was asked for and has not ended. The hook picks
+  // it, so the copy can be followed and cancelled before the backend answers.
   const activeIdRef = useRef<string | null>(null);
-  // True between asking for a copy and learning its id.
-  const startingRef = useRef(false);
-  // A short copy can end before the start call returns; keep each copy's
-  // latest event until the id says which one is ours.
-  const earlyEventsRef = useRef(new Map<string, ProgressEvent>());
   const cancelRequestedRef = useRef(false);
   // Each copy is told to stop at most once, however many paths ask.
   const stoppedIdRef = useRef<string | null>(null);
   const onCompletedRef = useRef(onCompleted);
-  const onFailedRef = useRef(onFailed);
+  const onInterruptedRef = useRef(onInterrupted);
   useEffect(() => {
     onCompletedRef.current = onCompleted;
-    onFailedRef.current = onFailed;
-  }, [onCompleted, onFailed]);
+    onInterruptedRef.current = onInterrupted;
+  }, [onCompleted, onInterrupted]);
 
   // False once the browser has gone away: a start call that answers after
   // that has no browser left to update.
@@ -87,26 +91,30 @@ export const useFileTransfer = ({ clusterId, onCompleted, onFailed }: UseFileTra
     };
   }, []);
 
+  // The copy is over, however it ended: nothing is running any more.
+  const ended = useCallback((next: TransferState) => {
+    activeIdRef.current = null;
+    subjectRef.current = null;
+    setState(next);
+  }, []);
+
   const applyEvent = useCallback(
     (event: ProgressEvent) => {
       const subject = subjectRef.current;
       if (!subject) {
         return;
       }
-      if (event.status === backend.FileTransferStatus.FileTransferStatusRunning) {
-        setState({
-          phase: 'running',
-          subject,
-          bytesCopied: event.bytesCopied,
-          totalBytes: event.totalBytes || subject.knownBytes || 0,
-        });
-        return;
-      }
-      activeIdRef.current = null;
-      subjectRef.current = null;
       switch (event.status) {
-        case backend.FileTransferStatus.FileTransferStatusCompleted:
+        case backend.FileTransferStatus.FileTransferStatusRunning:
           setState({
+            phase: 'running',
+            subject,
+            bytesCopied: event.bytesCopied,
+            totalBytes: event.totalBytes || subject.knownBytes || 0,
+          });
+          return;
+        case backend.FileTransferStatus.FileTransferStatusCompleted:
+          ended({
             phase: 'completed',
             subject,
             bytesCopied: event.bytesCopied,
@@ -122,29 +130,24 @@ export const useFileTransfer = ({ clusterId, onCompleted, onFailed }: UseFileTra
                   statusError(event.errorDetails, 'The copy failed.'),
                   errorContext(clusterId)
                 ).message;
-          setState({ phase: 'failed', subject, message });
-          onFailedRef.current(subject);
+          ended({ phase: 'failed', subject, message });
+          onInterruptedRef.current(subject);
           return;
         }
         default:
-          // Cancelled: nothing was kept, so there is nothing to report.
-          setState({ phase: 'idle' });
+          // Cancelled: there is nothing to report, but an upload that was
+          // stopped part-way can have left files where it was writing.
+          ended({ phase: 'idle' });
+          onInterruptedRef.current(subject);
       }
     },
-    [clusterId]
+    [clusterId, ended]
   );
 
   useEffect(
     () =>
       onEvent('file-transfer:progress', (event) => {
-        if (!event) {
-          return;
-        }
-        if (startingRef.current) {
-          earlyEventsRef.current.set(event.id, event);
-          return;
-        }
-        if (event.id === activeIdRef.current) {
+        if (event && event.id === activeIdRef.current) {
           applyEvent(event);
         }
       }),
@@ -161,63 +164,48 @@ export const useFileTransfer = ({ clusterId, onCompleted, onFailed }: UseFileTra
     });
   }, []);
 
-  // The copy started: follow it from here, including an end that arrived
-  // before its id did.
-  const follow = useCallback(
-    (transfer: backend.FileTransfer, subject: TransferSubject) => {
-      startingRef.current = false;
-      activeIdRef.current = transfer.id;
-      if (cancelRequestedRef.current) {
-        stop(transfer.id);
-      }
-      const early = earlyEventsRef.current.get(transfer.id);
-      earlyEventsRef.current.clear();
-      if (early) {
-        applyEvent(early);
-      } else if (transfer.totalBytes > 0) {
-        setState({ phase: 'running', subject, bytesCopied: 0, totalBytes: transfer.totalBytes });
-      }
-    },
-    [applyEvent, stop]
-  );
-
-  // The copy did not start, so nothing is running any more.
-  const notStarted = useCallback((next: TransferState) => {
-    startingRef.current = false;
-    subjectRef.current = null;
-    setState(next);
-  }, []);
-
   // Acts on the backend's answer to a start call and returns the names that
   // are still to be agreed, if it started nothing because of them.
   const accept = useCallback(
-    (answer: backend.FileTransferStart | null, subject: TransferSubject): string[] => {
+    (answer: backend.FileTransferStart | null, transferId: string): string[] => {
+      if (activeIdRef.current !== transferId) {
+        // A short copy can end, through its events, before this answer.
+        return NOTHING_TO_AGREE;
+      }
       const existing = answer?.existing ?? NOTHING_TO_AGREE;
-      if (existing.length > 0) {
-        notStarted({ phase: 'idle' });
+      if (answer?.canceled || existing.length > 0) {
+        ended({ phase: 'idle' });
         // A copy the user cancelled meanwhile has nothing left to ask.
         return cancelRequestedRef.current ? NOTHING_TO_AGREE : existing;
       }
       if (!answer?.transfer) {
         throw new Error('The backend did not start the copy.');
       }
-      follow(answer.transfer, subject);
+      const { totalBytes } = answer.transfer;
+      // The backend measured what there is to copy; show it until the first
+      // progress event does.
+      setState((current) =>
+        current.phase === 'running' && current.bytesCopied === 0 && totalBytes > 0
+          ? { ...current, totalBytes }
+          : current
+      );
       return NOTHING_TO_AGREE;
     },
-    [follow, notStarted]
+    [ended]
   );
 
   /**
    * Asks the backend to start a copy. Resolves with the names the destination
    * already has that the request did not agree to replace: nothing was copied
-   * and they are to be asked about. Empty when the copy started, or failed.
+   * and they are to be asked about. Empty when the copy started, failed, or
+   * was cancelled.
    */
   const start = useCallback(
     async ({ request, subject }: FileTransferRequest): Promise<string[]> => {
+      const transferId = crypto.randomUUID();
       subjectRef.current = subject;
-      startingRef.current = true;
+      activeIdRef.current = transferId;
       cancelRequestedRef.current = false;
-      earlyEventsRef.current.clear();
       setState({
         phase: 'running',
         subject,
@@ -225,25 +213,31 @@ export const useFileTransfer = ({ clusterId, onCompleted, onFailed }: UseFileTra
         totalBytes: subject.knownBytes ?? 0,
       });
       try {
-        return accept(await StartFileTransfer(request), subject);
+        return accept(await StartFileTransfer({ ...request, id: transferId }), transferId);
       } catch (error) {
         const details = errorHandler.handleInline(error, errorContext(clusterId));
-        notStarted({ phase: 'failed', subject, message: details.message });
-        if (mountedRef.current) {
-          onFailedRef.current(subject);
+        if (activeIdRef.current === transferId) {
+          ended({ phase: 'failed', subject, message: details.message });
+          if (mountedRef.current) {
+            onInterruptedRef.current(subject);
+          }
         }
         return NOTHING_TO_AGREE;
       }
     },
-    [accept, clusterId, notStarted]
+    [accept, clusterId, ended]
   );
 
-  /** Stops the running copy; its final event returns the browser to idle. */
+  /**
+   * Stops the copy, whether it is running or the backend has yet to answer
+   * the request for it. Its final event, or that answer, returns the browser
+   * to idle.
+   */
   const cancel = useCallback(() => {
-    if (activeIdRef.current) {
-      stop(activeIdRef.current);
-    } else if (startingRef.current) {
+    const transferId = activeIdRef.current;
+    if (transferId) {
       cancelRequestedRef.current = true;
+      stop(transferId);
     }
   }, [stop]);
 
