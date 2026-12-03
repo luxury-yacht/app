@@ -38,16 +38,6 @@
   opacity: var(--segmented-option-divider-opacity);
 }
 
-/* Hover lift effect — matches .button */
-.segmented-button__option:hover:not(.segmented-button__option--active) {
-  background-color: var(--segmented-option-hover);
-  transform: translateY(-1px);
-}
-
-.segmented-button__option:active:not(.segmented-button__option--active) {
-  transform: translateY(0);
-}
-
 .segmented-button__option--active {
   background-color: var(--segmented-option-active-bg);
   color: var(--segmented-option-active-text);
@@ -83,4 +73,14 @@
 .segmented-button--large .segmented-button__option {
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
+}
+
+/* Hover lift effect — matches .button */
+.segmented-button__option:hover:not(.segmented-button__option--active) {
+  background-color: var(--segmented-option-hover);
+  transform: translateY(-1px);
+}
+
+.segmented-button__option:active:not(.segmented-button__option--active) {
+  transform: translateY(0);
 }

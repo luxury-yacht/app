@@ -20,15 +20,6 @@
     transform var(--duration-fast, 150ms) var(--ease-out, ease);
 }
 
-/* Hover lift effect for all enabled buttons */
-.button:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.button:active:not(:disabled) {
-  transform: translateY(0);
-}
-
 /* Generic button */
 .button.generic {
   background-color: var(--button-generic-bg);
@@ -99,6 +90,11 @@
   background-color: var(--button-warning-hover);
 }
 
+.button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 /* Disabled state */
 .button:disabled,
 .button[disabled] {
@@ -108,6 +104,15 @@
   box-shadow: inset 0 0 0 1px var(--button-disabled-border);
   opacity: 1;
   transform: none;
+}
+
+/* Hover lift effect for all enabled buttons */
+.button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 .button:disabled:hover,
@@ -152,11 +157,6 @@
 /* ==========================================================================
    Focus States
    ========================================================================== */
-.button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 .settings-button:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;

@@ -372,13 +372,6 @@
    column is kept short by not repeating the cluster name the header already
    states (see scopeWithoutCluster) rather than by hiding characters. */
 
-/* The first column holds only a name and an expander, so cap it: without this
-   it absorbs the table's slack and squeezes the columns that carry values. */
-.diagnostics-table--cluster-data th:first-child,
-.diagnostics-table--cluster-data td.diagnostics-scope-name {
-  width: 1%;
-  white-space: nowrap;
-}
 /* Indentation alone carries the nesting: one step for a scope under its
    cluster, a second for a scope under a domain group row. A connector glyph
    beside the expander read as two competing affordances. */
@@ -663,6 +656,14 @@
   position: sticky;
   top: 0;
   z-index: 1;
+}
+
+/* The first column holds only a name and an expander, so cap it: without this
+   it absorbs the table's slack and squeezes the columns that carry values. */
+.diagnostics-table--cluster-data th:first-child,
+.diagnostics-table--cluster-data td.diagnostics-scope-name {
+  width: 1%;
+  white-space: nowrap;
 }
 
 .diagnostics-table-heading-metric {

@@ -49,10 +49,6 @@
   text-align: left;
 }
 
-.dropdown-trigger:hover:not(.disabled .dropdown-trigger) {
-  border-color: var(--color-accent);
-}
-
 .dropdown-trigger:focus {
   outline: none;
   border-color: var(--color-accent);
@@ -80,6 +76,14 @@
   cursor: not-allowed;
   background-color: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
+}
+
+.disabled .dropdown-trigger:hover {
+  border-color: var(--color-border);
+}
+
+.dropdown-trigger:hover:not(.disabled .dropdown-trigger) {
+  border-color: var(--color-accent);
 }
 
 .dropdown.open.search-focused .dropdown-trigger {
@@ -248,6 +252,13 @@
   padding-right: 4px;
 }
 
+/* The row's actions slot supplies the trailing space here, so the option button
+   does not also need a full right pad — that stacked with the grip's padding and
+   left a visible hole beside the "only" pill. */
+.dropdown-columns-menu .dropdown-option {
+  padding-right: 2px;
+}
+
 .dropdown-option:hover:not(.disabled) {
   background-color: var(--color-bg-tertiary);
 }
@@ -275,13 +286,6 @@
 .dropdown-option.disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-/* The row's actions slot supplies the trailing space here, so the option button
-   does not also need a full right pad — that stacked with the grip's padding and
-   left a visible hole beside the "only" pill. */
-.dropdown-columns-menu .dropdown-option {
-  padding-right: 2px;
 }
 
 /* Multi-select menus: Dropdown adds `dropdown-filter-menu` whenever `multiple` is set. */
@@ -371,12 +375,6 @@
   margin-right: 12px;
 }
 
-.dropdown-option-row:hover .dropdown-only-action,
-.dropdown-option-row.highlighted .dropdown-only-action,
-.dropdown-option-row:focus-within .dropdown-only-action {
-  visibility: visible;
-}
-
 /* The sibling action retains the spacing it had inside a filter option. */
 .dropdown-menu.dropdown-filter-menu
   .dropdown-option-row:has(> .dropdown-only-action)
@@ -392,6 +390,12 @@
 .dropdown-only-action[aria-disabled="true"] {
   opacity: 0.35;
   cursor: default;
+}
+
+.dropdown-option-row:hover .dropdown-only-action,
+.dropdown-option-row.highlighted .dropdown-only-action,
+.dropdown-option-row:focus-within .dropdown-only-action {
+  visibility: visible;
 }
 
 /* Opt-in: only correct where "off" means "removed from view". */
@@ -604,10 +608,6 @@
 .disabled {
   opacity: 0.6;
   pointer-events: none;
-}
-
-.disabled .dropdown-trigger:hover {
-  border-color: var(--color-border);
 }
 
 /* ============================================

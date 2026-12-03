@@ -172,14 +172,14 @@
   cursor: pointer;
 }
 
-.file-copy-icon-button:hover:not(:disabled) {
-  background: var(--color-bg-tertiary);
-  color: var(--color-text);
-}
-
 .file-copy-icon-button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.file-copy-icon-button:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
 }
 
 /* Why a folder could not be opened, between the path field and the rows. */

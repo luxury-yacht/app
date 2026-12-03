@@ -92,11 +92,6 @@
   fill: currentColor;
 }
 
-.table-pagination-button:hover:not(:disabled),
-.table-pagination-button.keyboard-programmatic-focus:focus:not(:disabled) {
-  border-color: var(--color-accent);
-}
-
 .table-pagination-button:focus-visible {
   outline: none;
   box-shadow: var(--dropdown-trigger-focus-shadow);
@@ -105,6 +100,11 @@
 .table-pagination-button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.table-pagination-button:hover:not(:disabled),
+.table-pagination-button.keyboard-programmatic-focus:focus:not(:disabled) {
+  border-color: var(--color-accent);
 }
 
 @keyframes table-pagination-spin {

@@ -94,10 +94,6 @@
   justify-content: center;
 }
 
-.object-map__toolbar-button:hover:not(:disabled) {
-  background: var(--button-generic-hover);
-}
-
 .object-map__toolbar-button:disabled {
   cursor: not-allowed;
   opacity: 0.4;
@@ -110,6 +106,10 @@
 .object-map__toolbar-button:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
+}
+
+.object-map__toolbar-button:hover:not(:disabled) {
+  background: var(--button-generic-hover);
 }
 
 .object-map__toolbar-separator {
@@ -498,13 +498,13 @@
   font: inherit;
 }
 
-.object-map__legend-action-button:hover:not(:disabled) {
-  background: var(--button-generic-hover);
-}
-
 .object-map__legend-action-button:disabled {
   cursor: not-allowed;
   opacity: 0.45;
+}
+
+.object-map__legend-action-button:hover:not(:disabled) {
+  background: var(--button-generic-hover);
 }
 
 .object-map__legend-counts {

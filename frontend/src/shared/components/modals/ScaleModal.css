@@ -81,11 +81,6 @@
   cursor: pointer;
 }
 
-.scale-step-button:hover:not(:disabled) {
-  background: var(--color-bg-tertiary);
-  color: var(--color-text);
-}
-
 .scale-step-button:focus-visible {
   box-shadow: inset 0 0 0 2px var(--color-text-secondary);
 }
@@ -93,6 +88,11 @@
 .scale-step-button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.scale-step-button:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+  color: var(--color-text);
 }
 
 .scale-modal-error {

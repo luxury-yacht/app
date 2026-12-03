@@ -298,13 +298,13 @@
   cursor: pointer;
 }
 
-.yaml-drift-notice-chip:hover:not(:disabled) {
-  border-color: var(--color-accent);
-}
-
 .yaml-drift-notice-chip:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
+}
+
+.yaml-drift-notice-chip:hover:not(:disabled) {
+  border-color: var(--color-accent);
 }
 
 .yaml-drift-notice-chip-chosen {
