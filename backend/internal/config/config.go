@@ -566,6 +566,11 @@ const (
 	// wait for a cancelled copy to remove its partial download.
 	FileTransferStopTimeout = 5 * time.Second
 
+	// FileTransferReleaseTimeout bounds how long an upload that did not
+	// complete spends removing the empty folders it made in the container. It
+	// runs after a cancel too, so it is shorter than FileTransferStopTimeout.
+	FileTransferReleaseTimeout = 2 * time.Second
+
 	// FileTransferProgressInterval is how often a running copy reports progress.
 	FileTransferProgressInterval = 250 * time.Millisecond
 

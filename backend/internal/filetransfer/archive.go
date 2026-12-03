@@ -173,34 +173,45 @@ func safeEntryPath(name string) (string, error) {
 // Extract writes the regular files and directories of a tar stream under dir,
 // which the caller created empty. Links and special files are never created,
 // so no later entry can be redirected through one: symbolic links and special
-// files are skipped, and a hard link lands as a copy of the file it names. A
-// file whose name is already taken under dir fails with ErrNameClash; nothing
-// is written over. onBytes receives file-content byte counts as they are
-// written.
+// files are skipped, and a hard link lands as a copy of the file it names. Two
+// names in the archive that are one name on this disk, files or folders at any
+// depth, fail with ErrNameClash; nothing is written over and no two folders
+// are merged. onBytes receives file-content byte counts as they are written.
 func Extract(r io.Reader, dir string, onBytes func(int64)) (ExtractResult, error) {
-	var result ExtractResult
+	extraction := extraction{dir: dir, onBytes: onBytes, folders: map[string]struct{}{}}
 	reader := tar.NewReader(r)
 	for {
 		header, err := reader.Next()
 		if errors.Is(err, io.EOF) {
-			return result, nil
+			return extraction.result, nil
 		}
 		if err != nil {
-			return result, err
+			return extraction.result, err
 		}
-		if err := extractHeader(reader, header, dir, onBytes, &result); err != nil {
-			return result, err
+		if err := extraction.header(reader, header); err != nil {
+			return extraction.result, err
 		}
 	}
 }
 
-// extractHeader writes one archive entry under dir and records it in result.
-func extractHeader(reader io.Reader, header *tar.Header, dir string, onBytes func(int64), result *ExtractResult) error {
+// extraction is one tar stream being written under dir.
+type extraction struct {
+	dir     string
+	onBytes func(int64)
+	// folders are the folders made so far, by the path the archive has for
+	// them. A folder found on disk that is not among them was made under
+	// another spelling.
+	folders map[string]struct{}
+	result  ExtractResult
+}
+
+// header writes one archive entry and records it in the result.
+func (e *extraction) header(reader io.Reader, header *tar.Header) error {
 	relative, err := safeEntryPath(header.Name)
 	if err != nil || relative == "" {
 		return err
 	}
-	written, err := extractEntry(reader, header, dir, relative, onBytes)
+	written, err := e.entry(reader, header, relative)
 	if errors.Is(err, fs.ErrExist) {
 		// dir started empty, so an earlier entry has this name on this disk.
 		return fmt.Errorf("%w: %s", ErrNameClash, relative)
@@ -210,33 +221,63 @@ func extractHeader(reader io.Reader, header *tar.Header, dir string, onBytes fun
 	}
 	top, _, nested := strings.Cut(relative, "/")
 	if written < 0 {
-		result.Skipped++
+		e.result.Skipped++
 		if header.Typeflag == tar.TypeSymlink && !nested {
-			result.Links = append(result.Links, top)
+			e.result.Links = append(e.result.Links, top)
 		}
 		return nil
 	}
-	result.Bytes += written
-	if !slices.Contains(result.TopLevel, top) {
-		result.TopLevel = append(result.TopLevel, top)
+	e.result.Bytes += written
+	if !slices.Contains(e.result.TopLevel, top) {
+		e.result.TopLevel = append(e.result.TopLevel, top)
 	}
 	return nil
 }
 
-// extractEntry writes one entry at its relative path under dir and returns
-// its content size, or -1 when the entry is a kind that is skipped.
-func extractEntry(reader io.Reader, header *tar.Header, dir, relative string, onBytes func(int64)) (int64, error) {
-	target := filepath.Join(dir, filepath.FromSlash(relative))
+// entry writes one entry at its relative path and returns its content size,
+// or -1 when the entry is a kind that is skipped.
+func (e *extraction) entry(reader io.Reader, header *tar.Header, relative string) (int64, error) {
 	switch header.Typeflag {
 	case tar.TypeDir:
-		return 0, os.MkdirAll(target, 0o755)
+		return 0, e.makeFolder(relative)
 	case tar.TypeReg:
-		return writeExtracted(reader, target, header.FileInfo().Mode().Perm(), header.ModTime, onBytes)
+		return e.write(reader, relative, header.FileInfo().Mode().Perm(), header.ModTime)
 	case tar.TypeLink:
-		return copyEarlierEntry(header, dir, target, onBytes)
+		return e.copyEarlierEntry(header, relative)
 	default:
 		return -1, nil
 	}
+}
+
+// makeFolder creates the folder at an archive path, and those above it, unless
+// this extraction already made it under that path. dir started empty, so a
+// name that is taken without that is another entry's on this disk: a folder
+// spelled differently, or a file. Using it would merge the two, so it is a
+// clash.
+func (e *extraction) makeFolder(relative string) error {
+	if relative == "." {
+		return nil
+	}
+	if _, made := e.folders[relative]; made {
+		return nil
+	}
+	if err := e.makeFolder(path.Dir(relative)); err != nil {
+		return err
+	}
+	err := os.Mkdir(e.path(relative), 0o755)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%w: %s", ErrNameClash, relative)
+	}
+	if err != nil {
+		return err
+	}
+	e.folders[relative] = struct{}{}
+	return nil
+}
+
+// path is where an archive path lands on disk.
+func (e *extraction) path(relative string) string {
+	return filepath.Join(e.dir, filepath.FromSlash(relative))
 }
 
 // copyEarlierEntry writes a hard-link entry as a copy of the file it refers
@@ -244,19 +285,19 @@ func extractEntry(reader io.Reader, header *tar.Header, dir, relative string, on
 // the name is a file that was asked for; no link is created. The reference
 // comes from the container: it must stay inside dir like any entry name, and
 // only a regular file this extraction wrote is copied.
-func copyEarlierEntry(header *tar.Header, dir, target string, onBytes func(int64)) (int64, error) {
+func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int64, error) {
 	linked, err := safeEntryPath(header.Linkname)
 	if err != nil {
 		return 0, err
 	}
-	source := filepath.Join(dir, filepath.FromSlash(linked))
+	source := e.path(linked)
 	info, err := os.Lstat(source)
 	if err != nil || !info.Mode().IsRegular() {
 		return -1, nil
 	}
 	// The second name can be the file itself: the same path, or on a disk that
 	// ignores case one that differs only by case. Writing it would empty it.
-	if existing, err := os.Lstat(target); err == nil && os.SameFile(info, existing) {
+	if existing, err := os.Lstat(e.path(relative)); err == nil && os.SameFile(info, existing) {
 		return -1, nil
 	}
 	file, err := os.Open(source)
@@ -264,21 +305,22 @@ func copyEarlierEntry(header *tar.Header, dir, target string, onBytes func(int64
 		return 0, err
 	}
 	defer file.Close()
-	return writeExtracted(file, target, info.Mode().Perm(), info.ModTime(), onBytes)
+	return e.write(file, relative, info.Mode().Perm(), info.ModTime())
 }
 
-// writeExtracted writes one file's content at target and returns its size.
-func writeExtracted(reader io.Reader, target string, perm fs.FileMode, modified time.Time, onBytes func(int64)) (int64, error) {
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+// write writes one file's content at its relative path and returns its size.
+func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, modified time.Time) (int64, error) {
+	if err := e.makeFolder(path.Dir(relative)); err != nil {
 		return 0, err
 	}
+	target := e.path(relative)
 	// Keep the permission bits but always let the owner read and replace it.
 	// The file must be new: writing over an earlier entry would drop it.
 	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, perm|0o600)
 	if err != nil {
 		return 0, err
 	}
-	written, copyErr := io.Copy(file, &countingReader{reader: reader, onBytes: onBytes})
+	written, copyErr := io.Copy(file, &countingReader{reader: reader, onBytes: e.onBytes})
 	closeErr := file.Close()
 	if copyErr != nil {
 		return written, copyErr
@@ -379,8 +421,8 @@ type committedEntry struct {
 // replaces until all the new ones are in place, so a commit that cannot
 // finish can put the destination back as it found it.
 type committer struct {
-	// rename and removeAll are os.Rename and os.RemoveAll outside tests.
-	rename    func(from, to string) error
+	// move and removeAll are moveInto and os.RemoveAll outside tests.
+	move      func(from, to string) error
 	removeAll func(path string) error
 
 	stagingDir     string
@@ -405,7 +447,7 @@ type committer struct {
 // refused with ErrNameClash before anything moves. On an error the staging
 // directory is left for the caller to remove.
 func Commit(stagingDir, destinationDir string, names, replace []string) error {
-	return committer{rename: os.Rename, removeAll: os.RemoveAll}.commit(stagingDir, destinationDir, names, replace)
+	return committer{move: moveInto, removeAll: os.RemoveAll}.commit(stagingDir, destinationDir, names, replace)
 }
 
 func (c committer) commit(stagingDir, destinationDir string, names, replace []string) error {
@@ -480,7 +522,13 @@ func (c *committer) place(name string) error {
 			return err
 		}
 	}
-	if err := c.rename(filepath.Join(c.stagingDir, name), target); err != nil {
+	err = c.move(filepath.Join(c.stagingDir, name), target)
+	if errors.Is(err, fs.ErrExist) {
+		// It appeared after the look above. The move takes a free name only,
+		// so it is still there.
+		return fmt.Errorf("%w: %s", ErrDestinationExists, name)
+	}
+	if err != nil {
 		return err
 	}
 	entry.landed = true
@@ -502,7 +550,7 @@ func (c *committer) moveAside(target, name string) (string, error) {
 	}
 	// Kept under its own spelling, so that it can be put back under it.
 	kept := filepath.Join(holder, c.spelledAs(name))
-	return kept, c.rename(target, kept)
+	return kept, c.move(target, kept)
 }
 
 // spelledAs returns the name the destination's disk has for the entry that
@@ -572,12 +620,12 @@ func (c *committer) putBack() error {
 func (c *committer) restore(entry committedEntry) error {
 	target := filepath.Join(c.destinationDir, entry.name)
 	if entry.landed {
-		if err := c.rename(target, filepath.Join(c.stagingDir, entry.name)); err != nil {
+		if err := c.move(target, filepath.Join(c.stagingDir, entry.name)); err != nil {
 			return err
 		}
 	}
 	if entry.replaced == "" {
 		return nil
 	}
-	return c.rename(entry.replaced, filepath.Join(c.destinationDir, filepath.Base(entry.replaced)))
+	return c.move(entry.replaced, filepath.Join(c.destinationDir, filepath.Base(entry.replaced)))
 }

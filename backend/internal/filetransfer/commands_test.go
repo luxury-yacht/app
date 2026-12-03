@@ -3,6 +3,7 @@ package filetransfer
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -352,5 +353,57 @@ func TestUploadStepsKeepWhatWasNotAgreedAndReplaceWhatWas(t *testing.T) {
 	}
 	if _, err := UploadSteps("etc", names, nil); err == nil {
 		t.Error("UploadSteps accepted a folder that is not absolute")
+	}
+}
+
+// A new folder's name is taken with a command that fails when it is in use.
+func TestClaimFolderCreatesTheFolderOnlyIfItsNameIsFree(t *testing.T) {
+	cases := map[string]struct {
+		dir, name string
+		perm      fs.FileMode
+		want      FolderClaim
+	}{
+		"the local folder's mode": {dir: "/srv/", name: "conf", perm: 0o750, want: FolderClaim{
+			Name: "conf", Create: []string{"mkdir", "-m", "750", "/srv/conf"}, Folder: "/srv/conf",
+		}},
+		// tar must be able to write into the folder it is about to fill.
+		"a folder its owner cannot write to": {dir: "/srv", name: "conf", perm: 0o555, want: FolderClaim{
+			Name: "conf", Create: []string{"mkdir", "-m", "755", "/srv/conf"}, Folder: "/srv/conf",
+		}},
+		// As tar makes it under the usual umask: others never get to write.
+		"a folder anyone can write to": {dir: "/srv", name: "conf", perm: 0o777, want: FolderClaim{
+			Name: "conf", Create: []string{"mkdir", "-m", "755", "/srv/conf"}, Folder: "/srv/conf",
+		}},
+		"in the root folder": {dir: "/", name: "a b", perm: 0o700, want: FolderClaim{
+			Name: "a b", Create: []string{"mkdir", "-m", "700", "/a b"}, Folder: "/a b",
+		}},
+	}
+	for name, tc := range cases {
+		got, err := ClaimFolder(tc.dir, tc.name, tc.perm)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: ClaimFolder = %+v, %v; want %+v", name, got, err, tc.want)
+		}
+	}
+	if _, err := ClaimFolder("srv", "conf", 0o755); err == nil {
+		t.Error("ClaimFolder accepted a folder that is not absolute")
+	}
+	if _, err := ClaimFolder("/srv", "../etc", 0o755); err == nil {
+		t.Error("ClaimFolder accepted a name outside the folder")
+	}
+}
+
+// Folders are given back with a command that removes only an empty folder, a
+// batch of them at a time.
+func TestReleaseFoldersRemovesTheClaimedFoldersInBatches(t *testing.T) {
+	claims := []FolderClaim{{Folder: "/srv/a"}, {Folder: "/srv/b c"}, {Folder: "/srv/d"}}
+
+	got := ReleaseFolders(claims, 2)
+
+	want := [][]string{{"rmdir", "/srv/a", "/srv/b c"}, {"rmdir", "/srv/d"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ReleaseFolders = %q, want %q", got, want)
+	}
+	if got := ReleaseFolders(nil, 2); len(got) != 0 {
+		t.Fatalf("ReleaseFolders of nothing = %q, want no command", got)
 	}
 }

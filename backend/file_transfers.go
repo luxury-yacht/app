@@ -339,7 +339,10 @@ type fileTransferPaths struct {
 	commands [][]string
 	// uploads are the entries each of an upload's commands receives.
 	uploads []filetransfer.UploadStep
-	total   int64
+	// claims take the names of the folders an upload creates, before its
+	// first command.
+	claims []filetransfer.FolderClaim
+	total  int64
 }
 
 type fileTransferPlan struct {
@@ -354,6 +357,9 @@ type fileTransferPlan struct {
 	// newExecutor prepares a command a download only learns it needs while it
 	// runs: following the links among the entries it was asked for.
 	newExecutor func(command []string) (remotecommand.Executor, error)
+	// run runs a command in the container that reads nothing and captures
+	// what it prints.
+	run func(ctx context.Context, command []string) (containerCommandResult, error)
 }
 
 // absoluteLocalPath takes a request's folder on this computer as it is: a
@@ -417,6 +423,29 @@ func uploadSize(local string, names []string) (int64, error) {
 	return total, nil
 }
 
+// newFolderClaims are the claims for the folders among names, which are the
+// entries an upload was not told it may replace: the destination said it has
+// none of them, so each folder is one the upload creates.
+func newFolderClaims(remote, local string, names []string) ([]filetransfer.FolderClaim, error) {
+	var claims []filetransfer.FolderClaim
+	for _, name := range names {
+		// A named link is uploaded as what it points to.
+		info, err := os.Stat(filepath.Join(local, name))
+		if err != nil {
+			return nil, localFileError(err)
+		}
+		if !info.IsDir() {
+			continue
+		}
+		claim, err := filetransfer.ClaimFolder(remote, name, info.Mode().Perm())
+		if err != nil {
+			return nil, errorstatus.BadRequest(err)
+		}
+		claims = append(claims, claim)
+	}
+	return claims, nil
+}
+
 func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	remote, err := filetransfer.CleanRemotePath(req.RemotePath)
 	if err != nil {
@@ -438,7 +467,11 @@ func planUploadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, errorstatus.BadRequest(err)
 	}
-	paths := fileTransferPaths{remote: remote, local: local, names: names, uploads: steps, total: total}
+	claims, err := newFolderClaims(remote, local, filetransfer.Unagreed(names, req.Replace))
+	if err != nil {
+		return fileTransferPaths{}, err
+	}
+	paths := fileTransferPaths{remote: remote, local: local, names: names, uploads: steps, claims: claims, total: total}
 	for _, step := range steps {
 		paths.commands = append(paths.commands, step.Command)
 	}
@@ -493,7 +526,10 @@ func (o *OperationsCoordinator) prepareFileTransfer(req FileTransferRequest) (fi
 	if err != nil {
 		return fileTransferPlan{}, err
 	}
-	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors, newExecutor: newExecutor}, nil
+	run := func(ctx context.Context, command []string) (containerCommandResult, error) {
+		return o.runContainerCommand(ctx, deps, req.Target, req.Container, command)
+	}
+	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors, newExecutor: newExecutor, run: run}, nil
 }
 
 // existingDestinations asks the destination itself which of the request's
@@ -1062,11 +1098,26 @@ func commitDownload(staging string, plan fileTransferPlan, extracted filetransfe
 var errUploadStreamEnded = errors.New("upload stream ended")
 
 // uploadFiles streams the selected local entries into the container, one tar
-// per step. A step that fails ends the copy, so nothing agreed is replaced
-// after a name that was not agreed turned out to be there. A cancelled or
-// failed upload may leave partial files in the container; nothing there can
-// roll them back.
+// per step, after taking the names of the folders it creates. A step that
+// fails ends the copy, so nothing agreed is replaced after a name that was not
+// agreed turned out to be there. A cancelled or failed upload may leave
+// partial files in the container; nothing there can roll them back. The
+// folders it made and put nothing in are removed again.
 func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
+	made, err := claimNewFolders(ctx, plan)
+	result := fileCopyResult{err: err}
+	if err == nil {
+		result = uploadArchives(ctx, transfer, plan)
+	}
+	if result.err != nil {
+		releaseFolders(ctx, plan, made)
+	}
+	return result
+}
+
+// uploadArchives runs the upload's tar steps in order and stops at the first
+// that fails.
+func uploadArchives(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
 	for index, step := range plan.paths.uploads {
 		if err := ctx.Err(); err != nil {
 			return fileCopyResult{err: err}
@@ -1076,6 +1127,44 @@ func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferP
 		}
 	}
 	return fileCopyResult{}
+}
+
+// claimNewFolders makes each folder the upload creates, before any tar runs,
+// and returns the ones it made. The destination said these names were free,
+// but tar would add to a folder that appeared since, and making the folder is
+// the one step that fails when its name is taken. A folder that cannot be made
+// ends the upload with the container's explanation. A container without mkdir
+// cannot be asked; its upload goes on, and tar still keeps every file that is
+// there.
+func claimNewFolders(ctx context.Context, plan fileTransferPlan) ([]filetransfer.FolderClaim, error) {
+	claims := plan.paths.claims
+	for made, claim := range claims {
+		if err := ctx.Err(); err != nil {
+			return claims[:made], err
+		}
+		result, err := plan.run(ctx, claim.Create)
+		switch {
+		case err == nil:
+			continue
+		case filetransfer.IsMissingExecutable(err, result.stderr):
+			return claims[:made], nil
+		}
+		return claims[:made], containerCommandError(err, result.stderr)
+	}
+	return claims, nil
+}
+
+// releaseFolders removes the folders an upload made, for one that did not
+// complete: only a folder that is still empty goes (rmdir), so what tar wrote
+// stays. Each was made by this upload, so none is anyone else's. It runs after
+// a cancel as well, on a short time limit of its own, and nothing depends on
+// it: a folder that stays is one the next try is asked about.
+func releaseFolders(ctx context.Context, plan fileTransferPlan, made []filetransfer.FolderClaim) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.FileTransferReleaseTimeout)
+	defer cancel()
+	for _, release := range filetransfer.ReleaseFolders(made, config.ContainerDirectoryStatBatch) {
+		_, _ = plan.run(ctx, release)
+	}
 }
 
 // uploadArchive streams one tar of the named local entries into a tar command.

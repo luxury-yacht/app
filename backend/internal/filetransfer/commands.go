@@ -9,9 +9,11 @@ package filetransfer
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -274,6 +276,53 @@ func UploadSteps(destinationDir string, names, replace []string) ([]UploadStep, 
 		}
 	}
 	return steps, nil
+}
+
+// FolderClaim is how an upload takes a new folder's name before tar writes
+// into it.
+type FolderClaim struct {
+	Name string
+	// Folder is the folder's path in the container.
+	Folder string
+	// Create makes the folder and fails when its name is taken, by anything.
+	Create []string
+}
+
+// ReleaseFolders are the commands that give claimed folders back, at most
+// batch folders each: `rmdir` removes a folder only while it is empty, and
+// goes on to the next one when it is not.
+func ReleaseFolders(claims []FolderClaim, batch int) [][]string {
+	var commands [][]string
+	for chunk := range slices.Chunk(claims, batch) {
+		command := make([]string, 0, len(chunk)+1)
+		command = append(command, "rmdir")
+		for _, claim := range chunk {
+			command = append(command, claim.Folder)
+		}
+		commands = append(commands, command)
+	}
+	return commands
+}
+
+// ClaimFolder builds the claim for a folder an upload is about to create in a
+// directory. tar told to keep what is there (-k) still adds to a folder that
+// is already there, so nothing but making the folder first tells a new folder
+// from one that appeared since the directory was asked what it has. tar then
+// leaves the folder's mode alone (GNU), so it is made with the local folder's:
+// its owner can always write, and group and others never can, as under the
+// usual umask.
+func ClaimFolder(destinationDir, name string, perm fs.FileMode) (FolderClaim, error) {
+	cleaned, err := CleanRemotePath(destinationDir)
+	if err != nil {
+		return FolderClaim{}, err
+	}
+	names, err := CleanEntryNames([]string{name})
+	if err != nil {
+		return FolderClaim{}, err
+	}
+	folder := joinRemote(cleaned, names[0])
+	mode := strconv.FormatUint(uint64(perm.Perm()&^0o022|0o700), 8)
+	return FolderClaim{Name: names[0], Folder: folder, Create: []string{"mkdir", "-m", mode, folder}}, nil
 }
 
 // ExistingCheck is one command that asks which of some names a directory has,

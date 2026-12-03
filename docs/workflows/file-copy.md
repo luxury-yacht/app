@@ -41,7 +41,8 @@ Pod. It is a cluster-scoped runtime operation
 - Exec passes a command's arguments in the request, so a download of many
   entries runs one `tar` command per `config.FileTransferDownloadBatch` names,
   one after another, into the same staging folder. An upload runs one or two
-  `tar` commands (see the upload steps below), whatever the number of names.
+  `tar` commands (see the upload steps below), whatever the number of names,
+  after one `mkdir` for each new top-level folder.
 - Requests carry the Pod's complete `ResourceRef`, cluster included, plus the
   container. `ListContainerDirectory` and `StartFileTransfer` reject any target
   that is not a core/v1 Pod and check exec permission (get or create on
@@ -66,8 +67,15 @@ Pod. It is a cluster-scoped runtime operation
     (`report.txt` and `REPORT.txt` on a disk that ignores case). The staging
     folder starts empty and files are created with `O_EXCL`, so the second
     file fails the copy with `filetransfer.ErrNameClash` instead of silently
-    replacing the first. Folders that differ this way merge while staging;
-    when they are top-level names the commit refuses them (below).
+    replacing the first.
+  - Folders that are one name on the disk (`project/logs` and `project/Logs`)
+    are refused the same way, at any depth, instead of being merged into one.
+    Extraction makes every folder itself with `Mkdir`, once, and remembers it
+    by the path the archive has for it. A folder or file that is already
+    under a name it did not make that way is another entry's, so it is
+    `ErrNameClash`. An archive may name one folder again, or after its files;
+    that is the same path and is accepted. Each archive of a download holds
+    different top-level names, so nothing one archive made is met by another.
 - A link the user selects is copied as the file or folder it points to, under
   the link's name. Links inside a copied folder are not followed. tar can only
   follow every link a command meets (`-h`) or none, and following all of them
@@ -117,7 +125,8 @@ Pod. It is a cluster-scoped runtime operation
     user, not an error. Sending the request again with those names in
     `Replace` starts the copy.
   - A name that appears after that check is still kept: the download's commit
-    refuses it and the upload's tar keeps it (both below).
+    refuses it, the upload's tar keeps a file, and the upload's `mkdir`
+    refuses a folder (all below).
 - `filetransfer.Commit` replaces only the agreed names and puts the
   destination back as it was if it cannot finish:
   - Before anything moves, every staged name must be there and no two may be
@@ -125,6 +134,24 @@ Pod. It is a cluster-scoped runtime operation
     inside the destination, so names it cannot tell apart are names the
     destination cannot tell apart. A name that was not agreed and is there
     refuses the commit with `ErrDestinationExists`.
+  - Every move the commit makes takes a free name only (`moveInto`): it fails
+    with `fs.ErrExist` when the name is taken and replaces nothing, so a name
+    that was free when it was checked and is taken when the entry arrives
+    refuses the commit with `ErrDestinationExists`. That holds for a name
+    that was not agreed, and for an agreed one where something new turned up
+    after the old entry was moved aside. Check and move are one step:
+    `renamex_np(RENAME_EXCL)` on macOS, `renameat2(RENAME_NOREPLACE)` on
+    Linux, `MoveFileEx` without the replace flag on Windows.
+  - A disk that has no such step (exFAT on macOS answers "not supported")
+    takes the name another way that fails if it is taken, so it still
+    replaces nothing (`moveWithoutDiskSupport`): a folder is made empty under
+    the name and the staged folder moved over it, which the system refuses
+    once anything is in it; a file gets a second name (hard link) and loses
+    the first; a file on a disk without hard links is copied into a file
+    created with `O_EXCL`, which costs a second write of that file and room
+    for it; a symbolic link is made again. Anything else there (a socket, a
+    device) is refused. If the old name then cannot be removed, the new one
+    is given up again, so a move that fails leaves the entry where it was.
   - An entry being replaced is moved into a hidden `.luxury-yacht-replaced-*`
     folder beside it, under the spelling the disk has for it (a name that
     differs only by case; never an unrelated hard link), and is deleted
@@ -137,9 +164,9 @@ Pod. It is a cluster-scoped runtime operation
     inside it blocks a plain delete). If it still cannot be deleted the copy
     ends with `ErrReplacedKept`, whose message says the copy finished and
     names the folder that holds what is left.
-  - Not closed: an entry created in the instant between the commit's check of
-    a name and its rename is replaced, because a plain rename replaces.
-    Nothing sweeps a staging or set-aside folder left by a crash; the
+  - An original that cannot return because its name was taken meanwhile
+    stays in the set-aside folder like any other that cannot be returned.
+  - Not closed: nothing sweeps a staging or set-aside folder left by a crash; the
     set-aside one holds the user's files, so it is never deleted unasked. A
     folder that is itself read-only cannot be moved aside, so replacing it
     fails with the permission error and changes nothing. A copy that ends
@@ -156,11 +183,40 @@ Pod. It is a cluster-scoped runtime operation
     failed step ends the copy, so nothing agreed is replaced after it.
   - The agreed names follow, to `tar -xmf`, as `kubectl cp` runs it: files are
     replaced and an existing folder gains the uploaded entries.
+  - `-k` keeps files, not folders: both tars add to a folder that is already
+    there and exit with success. So before the first tar, each top-level
+    folder among the names that were not agreed is made with
+    `mkdir -m <mode> <path>`, one exec per folder (`filetransfer.ClaimFolder`,
+    `claimNewFolders`). The start check said the name was free, and `mkdir`
+    fails if it has been taken since, by a folder, a file or a link. That
+    ends the upload with the container's explanation before anything is
+    written. One exec per folder is what tells the upload which folders are
+    its own, at the cost of one round trip per new top-level folder before
+    the first byte is sent.
+  - An upload that does not complete, for any reason (a name was taken, no
+    `tar`, a failed tar, a cancel), gives back the folders it made
+    (`releaseFolders`): `rmdir`, which removes only an empty folder, a batch
+    of folders per exec, so what tar already wrote stays. It runs on its own
+    context, bounded by `config.FileTransferReleaseTimeout`, because the
+    copy's context is over after a cancel. Without it an empty folder would
+    stay and the next try would be asked to replace a folder the app made. A
+    `mkdir` that was cut off may or may not have made its folder; that one is
+    not removed, because it may not be the upload's.
+  - GNU tar leaves the mode of a folder that is already there, so `mkdir`
+    sets it: the local folder's, always writable by its owner and never by
+    group or others. That is what tar gives an ordinary user under the usual
+    umask. It differs in one case: GNU tar running as root keeps group and
+    other write bits, which the top folder now lacks while the folders inside
+    it still get them. BusyBox tar sets the archive's mode on the folder
+    itself, whatever `mkdir` gave it.
   - A container without `ls` cannot answer the start check and the upload goes
-    on, protected by `-k` alone; a check that was cut off fails it.
-  - Both commands and the `ls -d` check were run against GNU tar
-    (`debian:stable-slim`) and BusyBox tar (`busybox:stable`) in local
-    containers, not only against the test fixture.
+    on, protected by `-k` and `mkdir`; a check that was cut off fails it. A
+    container without `mkdir` cannot make the claim and the upload goes on
+    protected by `-k` alone, which keeps files but adds to a folder that
+    appeared since the check.
+  - The tar commands, the `ls -d` check and the `mkdir`/`rmdir` claim were run
+    against GNU tools (`debian:stable-slim`) and BusyBox (`busybox:stable`)
+    in local containers, not only against the test fixture.
 - `StartFileTransfer` returns once the copy is registered and running
   (`FileTransferStart.Transfer`), or with the names to agree first and no
   copy (`Existing`). Progress and the single final status (`completed`, `failed`, `canceled`)
@@ -328,8 +384,11 @@ Pod. It is a cluster-scoped runtime operation
 
 ## Validation
 
-The Windows Hidden attribute path (`hidden_windows.go`) is compile-checked
-only; verify it on Windows before relying on it.
+The Windows Hidden attribute path (`hidden_windows.go`) and the Windows move
+that takes a free name only (`move_windows.go`) are compile-checked only;
+verify them on Windows before relying on them. The move was run on macOS
+(APFS, and an exFAT disk image for the path without a single step) and on
+Linux by running the package's tests, built for Linux, in a container.
 
 Run the backend tests for `backend/internal/filetransfer` and the
 `file_transfers` cases in `backend`, and the `file-copy` and Shell frontend

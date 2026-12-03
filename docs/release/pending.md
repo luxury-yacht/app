@@ -13,7 +13,7 @@
   - The folder on your computer is remembered the next time you open it.
   - Hidden files (names starting with a dot, and files your OS marks hidden) are left out until you turn on Show hidden files.
   - Shows progress, can be cancelled, and asks before replacing a file of the same name. A cancelled or failed download leaves no partial file, and a file being replaced is kept until the new one is in place.
-  - Only the files you agreed to replace are replaced, in either direction. A file the folder listing did not show is asked about first.
+  - Only the files and folders you agreed to replace are changed, in either direction. One the folder listing did not show is asked about first, and one that appears while the copy runs is left as it is.
   - A symbolic link you select is copied as the file or folder it points to, so the files of a mounted ConfigMap or Secret can be copied. Links inside a copied folder are skipped.
   - The container needs `tar` for copying and `ls` for browsing, so minimal images may not support it.
 - A new cluster view, API Resources, lists every object kind the cluster serves, built-in and custom. Similar to using `kubectl api-resources`.
