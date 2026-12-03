@@ -17,7 +17,7 @@ func TestExtractRefusesNamesWindowsWouldReadAsAnotherPath(t *testing.T) {
 		dest := t.TempDir()
 		archive := buildTar(t, []tar.Header{{Name: name, Typeflag: tar.TypeReg}}, map[string]string{name: "x"})
 
-		if _, err := Extract(archive, dest, []string{"conf"}, nil); !errors.Is(err, ErrUnsafeArchive) {
+		if _, err := NewDestination(dest, nil).Extract(archive, []string{"conf"}, nil); !errors.Is(err, ErrUnsafeArchive) {
 			t.Errorf("%s: Extract error = %v, want ErrUnsafeArchive", name, err)
 		}
 		if entries, _ := os.ReadDir(dest); len(entries) != 0 {

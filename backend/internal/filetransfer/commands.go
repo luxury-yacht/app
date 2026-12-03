@@ -267,16 +267,29 @@ func LinkedFolderCommands(dir string, names []string, batch int) ([][]string, er
 	return archiveLinkedFolders.commands(dir, names, batch)
 }
 
-// UploadCommand extracts a tar stream from stdin into a directory. It is the
-// command `kubectl cp` runs: a folder that is there is added to and a file
-// that is there is written over, so the names the user did not agree to
-// replace are asked about before it runs (ExistingChecks).
-func UploadCommand(destinationDir string) ([]string, error) {
+// UploadCommand extracts a tar stream from stdin into its final directory.
+// keepExisting is for new regular files. New directories must be claimed with
+// mkdir because tar implementations differ in how they handle existing folders.
+func UploadCommand(destinationDir string, keepExisting bool) ([]string, error) {
 	cleaned, err := CleanRemotePath(destinationDir)
 	if err != nil {
 		return nil, err
 	}
-	return []string{"tar", "-xmf", "-", "-C", cleaned}, nil
+	flags := "-xmf"
+	if keepExisting {
+		flags = "-xmkf"
+	}
+	return []string{"tar", flags, "-", "-C", cleaned}, nil
+}
+
+// ClaimUploadDirectories creates top-level directories by their final names.
+// mkdir must fail if any of them is already there, including empty folders.
+func ClaimUploadDirectories(dir string, names []string) []string {
+	command := []string{"mkdir", "--"}
+	for _, name := range names {
+		command = append(command, joinRemote(dir, name))
+	}
+	return command
 }
 
 // ExistingCheck is one command that asks which of some names a directory has,

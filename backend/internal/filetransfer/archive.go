@@ -42,6 +42,9 @@ var ErrEndMarkerUnwritten = errors.New("the archive's end marker was not written
 type TarSource struct {
 	Dir   string
 	Names []string
+	// RootKind optionally requires the selected names to keep the kind their
+	// destination was prepared for. Named links count as what they point to.
+	RootKind EntryKind
 	// OnBytes receives file-content byte counts as they are written.
 	OnBytes func(int64)
 }
@@ -79,6 +82,9 @@ func writeTarTree(writer *tar.Writer, source TarSource, base string) error {
 		relative, err := filepath.Rel(root, current)
 		if err != nil {
 			return err
+		}
+		if relative == "." && source.RootKind != "" && localKind(entry.Type()) != source.RootKind {
+			return fmt.Errorf("%q changed kind before it could be copied", base)
 		}
 		name := base
 		if relative != "." {
@@ -192,18 +198,17 @@ func safeEntryPath(name string) (string, error) {
 	return cleaned, nil
 }
 
-// Extract writes the regular files and directories of a tar stream under dir,
-// the way `kubectl cp` lands a download: a folder that is already there is
-// added to, a file that is already there is written over, and what had been
-// written when it fails stays. names are the entries of dir the archive may
-// write. The archive comes from the container, so a file or folder under any
+// Extract writes the regular files and directories of a tar stream directly
+// to the destination. Approved files are overwritten and approved folders
+// are merged. If it fails, whatever was written stays. names are the entries
+// the archive may write. The archive comes from the container, so a file or folder under any
 // other name is refused before it is written (ErrUnsafeArchive). Links and
 // special files are never created, so no later entry can be redirected through
 // one the archive brought: symbolic links and special files are skipped, and a
 // hard link lands as a copy of the file it names. onBytes receives
 // file-content byte counts as they are written.
-func Extract(r io.Reader, dir string, names []string, onBytes func(int64)) (ExtractResult, error) {
-	extraction := extraction{dir: dir, names: names, onBytes: onBytes, written: map[string]struct{}{}}
+func (d *Destination) Extract(r io.Reader, names []string, onBytes func(int64)) (ExtractResult, error) {
+	extraction := extraction{Destination: d, names: names, onBytes: onBytes, written: map[string]struct{}{}}
 	reader := tar.NewReader(r)
 	for {
 		header, err := reader.Next()
@@ -221,7 +226,7 @@ func Extract(r io.Reader, dir string, names []string, onBytes func(int64)) (Extr
 
 // extraction is one tar stream being written under dir.
 type extraction struct {
-	dir     string
+	*Destination
 	names   []string
 	onBytes func(int64)
 	// written are the files written so far, by the path the archive has for
@@ -272,17 +277,12 @@ func (e *extraction) entry(reader io.Reader, header *tar.Header, relative, top s
 	}
 	switch header.Typeflag {
 	case tar.TypeDir:
-		return 0, os.MkdirAll(e.path(relative), 0o755)
+		return 0, e.mkdir(relative)
 	case tar.TypeReg:
 		return e.write(reader, relative, header.FileInfo().Mode().Perm(), header.ModTime)
 	default:
 		return e.copyEarlierEntry(header, relative)
 	}
-}
-
-// path is where an archive path lands on disk.
-func (e *extraction) path(relative string) string {
-	return filepath.Join(e.dir, filepath.FromSlash(relative))
 }
 
 // copyEarlierEntry writes a hard-link entry as a copy of the file it refers
@@ -304,10 +304,8 @@ func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int6
 	if err != nil || !info.Mode().IsRegular() {
 		return -1, nil
 	}
-	// The second name can be the file itself: the same path, or one this disk
-	// cannot tell from it, such as one that differs only by case. Writing it
-	// would empty the file, and its content is already under that name.
-	if existing, err := os.Stat(e.path(relative)); err == nil && os.SameFile(info, existing) {
+	// A repeated archive entry can be a reference to itself.
+	if relative == linked {
 		return 0, nil
 	}
 	file, err := os.Open(source)
@@ -326,7 +324,7 @@ var errNotAFile = errors.New("is there already and is not a file")
 // already there, and returns its size.
 func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, modified time.Time) (int64, error) {
 	target := e.path(relative)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := e.mkdir(path.Dir(relative)); err != nil {
 		return 0, err
 	}
 	// Only a file is opened for writing. Opening a named pipe waits for a
@@ -335,9 +333,23 @@ func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, 
 		return 0, &fs.PathError{Op: "write", Path: target, Err: errNotAFile}
 	}
 	// Keep the permission bits but always let the owner read and replace it.
-	file, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm|0o600)
+	flags := os.O_CREATE | os.O_WRONLY | os.O_EXCL
+	if e.canReplace(relative) {
+		flags = os.O_CREATE | os.O_WRONLY
+	}
+	file, err := os.OpenFile(target, flags, perm|0o600)
 	if err != nil {
+		return 0, e.writeError(relative, err)
+	}
+	if err := e.claim(relative, file); err != nil {
+		_ = file.Close()
 		return 0, err
+	}
+	if e.canReplace(relative) {
+		if err := file.Truncate(0); err != nil {
+			_ = file.Close()
+			return 0, err
+		}
 	}
 	e.written[relative] = struct{}{}
 	written, copyErr := io.Copy(file, &countingReader{reader: reader, onBytes: e.onBytes})

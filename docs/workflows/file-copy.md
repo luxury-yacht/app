@@ -76,8 +76,9 @@ Pod. It is a cluster-scoped runtime operation
   operation, one id, one progress stream, one cancel.
 - Exec passes a command's arguments in the request, so a download of many
   entries runs one `tar` command per `config.FileTransferDownloadBatch` names,
-  one after another, into the destination folder. An upload runs one `tar`
-  command, whatever the number of names.
+  one after another, into the destination folder. An upload groups new files,
+  new folders and entries approved for overwrite into separate tar streams.
+  All streams belong to the same transfer.
 - Requests carry the Pod's complete `ResourceRef`, cluster included, plus the
   container. `ListContainerDirectory` and `StartFileTransfer` reject any target
   that is not a core/v1 Pod and check exec permission (get or create on
@@ -149,13 +150,16 @@ Pod. It is a cluster-scoped runtime operation
     (`filetransfer.WriteTar`); one that points at nothing refuses the upload
     before anything runs. Links inside an uploaded folder are archived as
     links, as before.
-- A download lands the way `kubectl cp` does: each archive is extracted
-  straight into the destination folder as it arrives (`filetransfer.Extract`).
-  There is no staging folder and nothing is rolled back; this was chosen over
-  staging to keep the copy simple.
-  - A folder that is already there is added to: files of the same name inside
-    it are written over and everything else in it stays. A file that is
-    already there is truncated and written in place.
+- Each download archive is extracted straight into the destination folder
+  (`filetransfer.Destination.Extract`). Failed and canceled copies leave any
+  changes they made in place.
+  - An approved existing folder is merged. Matching files are written over
+    and everything else stays. An approved file is truncated and written in place.
+  - New folders use `mkdir` and new files use an exclusive create at the
+    destination. A conflict that appears after the initial check fails the copy.
+  - The download tracks each destination file or directory's filesystem
+    identity across batches and followed links. If two source paths land on
+    the same entry, it reports both names before writing the second entry.
   - A failed or cancelled download leaves what it had written, a file cut
     short included. The dialog lists the destination again after an
     interrupted copy (`onInterrupted`), so what was left shows.
@@ -165,12 +169,9 @@ Pod. It is a cluster-scoped runtime operation
     was there. A file is written only over a file: a name taken by a named
     pipe, a device or a socket is refused, since opening a pipe would wait
     for a reader where a cancel cannot reach the copy.
-  - The path check is on the archive's names (`safeEntryPath`), not on where
-    local links lead: a local link under a requested name, or inside a folder
-    being added to, is written through. Links the archive brings are never
-    created.
-  - Not defended: another program writing the same names in the destination
-    while the copy runs.
+  - The archive path check (`safeEntryPath`) validates archive names. An
+    approved overwrite can follow an existing destination link. Links from
+    the archive are skipped or copied as contents.
 - An existing entry is replaced only when the request lists its name in
   `Replace`: the names the user agreed to replace, never one flag for the
   whole copy. Agreeing to one name is not agreeing to another.
@@ -190,25 +191,23 @@ Pod. It is a cluster-scoped runtime operation
     (`FileTransferStart.Existing`) lists them all. That is a question for the
     user, not an error. Sending the request again with those names in
     `Replace` starts the copy.
-  - A name that appears after that check: a download extracts in place and
-    writes over it, and so does an upload's tar (below).
+  - A name that appears after the check is refused by the destination's
+    create operation unless the user approved overwriting it.
 - An upload zeroes ownership in the archive, so a root process in the container
   does not chown files to the local user's uid. A cancelled or failed upload
   may leave partial files in the container; nothing there can roll them back.
-- An upload lands the way `kubectl cp` does: every selected entry goes in one
-  archive to one `tar -xmf - -C <folder>` (`filetransfer.UploadCommand`,
-  `uploadFiles`). This was chosen over separate keep and replace passes and
-  a `mkdir` for each new folder, to keep the copy simple.
-  - A folder that is already there gains the uploaded entries and a file that
-    is already there is written over, whether or not its name was agreed:
-    what was not agreed is asked about before the copy starts, and that is
-    the only protection.
-  - Not defended: an entry that appears in the container between that check
-    and the write is written over or added to.
-  - A container without `ls` cannot answer the start check, so nothing is
-    asked and the upload writes over what is there; a check that was cut off
-    fails the upload.
-  - The container needs only `tar`. tar makes the folders it extracts.
+- An upload extracts each archive directly into the final folder
+  (`filetransfer.UploadCommand`, `uploadFiles`).
+  - New top-level files go to `tar -xmkf`, which fails on existing files with
+    GNU and BusyBox tar. New top-level folders are claimed by `mkdir` before
+    their archive is sent. Once a folder is claimed, tar populates its tree.
+  - Approved top-level names go to `tar -xmf`. Existing folders gain the
+    uploaded entries and existing files are written over.
+  - If the container lacks `mkdir` for new folders or its tar does not provide
+    a verified way to fail on existing files, `FileTransferStart.Unverified`
+    lists the affected names. The user can allow overwrites for those names
+    before any data is sent. An image without `ls` still uses write-time
+    protection when available. A check cut off by the connection fails the copy.
   - An upload that does not complete removes nothing in the container: what
     it wrote stays, and the next try asks before replacing it.
   - An upload completes only if its `tar` read what was sent. `WriteTar`
@@ -378,8 +377,9 @@ Pod. It is a cluster-scoped runtime operation
   else cannot be copied.
 - Names already present in the destination folder ask once before they are
   replaced, in the footer; the direction button is disabled until that is
-  answered. Replace sends exactly those names in `Replace`; Keep Existing
-  copies nothing.
+  answered. Merge explains the effect on existing folder contents. Replace,
+  Merge and Allow Overwrites send the approved names in `Replace`. Keep
+  Existing copies nothing.
 - The question is asked first from the listing, which costs nothing. When the
   backend answers that the destination has other names of the selection
   (`useFileTransfer`'s `start` resolves with them), the dialog asks again
@@ -397,10 +397,10 @@ Pod. It is a cluster-scoped runtime operation
   changed, or after the copy was cancelled.
 - A copy that does not complete lists the destination folder again
   (`onInterrupted` in `useFileTransfer`), whether it failed or was cancelled
-  after it started: a copy stopped part-way, in either direction, can leave
-  files and folders behind. A copy cancelled before it started wrote nothing and
-  lists nothing. A start call that fails after the dialog has closed lists
-  nothing.
+  after it started. The dialog also reports that a started copy may have left
+  partial files or changed existing files. A copy cancelled before it started
+  wrote nothing and lists nothing. A start call that fails after the dialog
+  has closed lists nothing.
 - A selection belongs to one visit to a folder (`PaneSelection.visit`,
   `liveSelection` in `FileCopyModal.tsx`). A pane counts a visit each time a
   listing arrives for a folder other than the one on screen

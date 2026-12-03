@@ -110,6 +110,9 @@ type FileTransferStart struct {
 	// request did not list in Replace. Nothing was copied. Asking the user and
 	// sending the request again with these names in Replace starts the copy.
 	Existing []string `json:"existing"`
+	// Unverified lists names the container cannot write with verified overwrite
+	// protection. Nothing was copied. Proceeding requires explicit approval.
+	Unverified []string `json:"unverified,omitempty"`
 }
 
 // FileTransfer is a copy that has started.

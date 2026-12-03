@@ -12,11 +12,11 @@
   - The container side opens in the container's working directory.
   - The folder on your computer is remembered the next time you open it.
   - Hidden files (names starting with a dot, and files your OS marks hidden) are left out until you turn on Show hidden files.
-  - Shows progress, can be cancelled, and asks before replacing a file or folder of the same name. Replacing a folder adds to it, as `kubectl cp` does: files of the same name are written over and the rest stay.
-  - You are asked about every file or folder of the same name before the copy starts, including one the folder listing did not show. For an upload to a container without `ls`, that is limited to the names the listing showed.
+  - Shows progress, can be cancelled, and asks before replacing files or merging folders. Merging overwrites matching files and keeps the rest.
+  - Copies write directly to the destination. A new name that becomes occupied fails the copy. For uploads where the container cannot enforce this, the dialog asks whether to allow overwrites for the affected names.
   - A symbolic link you select is copied as the file or folder it points to, so the files of a mounted ConfigMap or Secret can be copied. Links inside a copied folder are skipped.
   - File and folder names are kept exactly as the container has them, including ones with line breaks or other unusual characters.
-  - Cancel works from the moment you start a copy, and a copy that did not transfer everything is reported as failed. A copy that is cancelled or fails can leave partial files where it was writing, as `kubectl cp` does; that folder is listed again so you see them.
+  - Cancel works from the moment you start a copy. If a started copy fails or is cancelled, the dialog warns that files may have changed and lists the destination again.
   - The container needs `tar` for copying and `find` or `ls` for browsing, so minimal images may not support it.
 - A new cluster view, API Resources, lists every object kind the cluster serves, built-in and custom. Similar to using `kubectl api-resources`.
   - Shows each kind's name, short names, API version, and scope, with filters for built-in or custom and for scope. Search also matches short names and API groups.

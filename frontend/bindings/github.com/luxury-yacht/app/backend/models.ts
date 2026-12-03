@@ -648,6 +648,12 @@ export interface FileTransferStart {
      * sending the request again with these names in Replace starts the copy.
      */
     "existing": string[] | null;
+
+    /**
+     * Unverified lists names the container cannot write with verified overwrite
+     * protection. Nothing was copied. Proceeding requires explicit approval.
+     */
+    "unverified"?: string[] | null;
 }
 
 /**

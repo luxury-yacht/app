@@ -48,6 +48,8 @@ describe('planCopy', () => {
       localPath: '/Users/me/Downloads',
       destination: '/Users/me/Downloads',
       replaces: [],
+      folders: [],
+      unverified: [],
       leftOut: 0,
       knownBytes: 2048,
     });

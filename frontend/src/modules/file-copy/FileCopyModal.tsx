@@ -143,18 +143,41 @@ const leftOutNote = (leftOut: number): string => {
     : ` · ${leftOut} broken links or special files are left out`;
 };
 
-/** The question a copy asks before it replaces entries of the same name. */
-const ReplaceQuestion = ({ plan, destination }: { plan: ReadyPlan; destination: string }) =>
-  plan.replaces.length === 1 ? (
+const overwriteAction = (plan: CopyPlan): string => {
+  if (plan.status !== 'ready') {
+    return 'Replace';
+  }
+  if (plan.unverified.length > 0) {
+    return 'Allow Overwrites';
+  }
+  const merges = plan.replaces.filter((name) => plan.folders.includes(name)).length;
+  if (merges === 0) {
+    return 'Replace';
+  }
+  return merges === plan.replaces.length ? 'Merge' : 'Merge and Replace';
+};
+
+/** The question a copy asks before it overwrites entries of the same name. */
+const ReplaceQuestion = ({ plan, destination }: { plan: ReadyPlan; destination: string }) => {
+  if (plan.unverified.length > 0) {
+    return (
+      <>
+        This container could not verify overwrite protection for{' '}
+        <CopiedEntries names={plan.unverified} /> in <code>{destination}</code>. Allow overwrites?
+      </>
+    );
+  }
+  const action = overwriteAction(plan);
+  return (
     <>
-      <code>{plan.replaces[0]}</code> already exists in <code>{destination}</code>. Replace it?
-    </>
-  ) : (
-    <>
-      {plan.replaces.length} of {plan.names.length} items already exist in{' '}
-      <code>{destination}</code>. Replace them?
+      <CopiedEntries names={plan.replaces} /> already{' '}
+      {plan.replaces.length === 1 ? 'exists' : 'exist'} in <code>{destination}</code>. {action}?
+      {action === 'Replace'
+        ? ''
+        : ' Matching folders are merged. Matching files are overwritten and other files stay.'}
     </>
   );
+};
 
 interface CopySentenceProps {
   plan: CopyPlan;
@@ -208,6 +231,8 @@ interface TransferStripProps {
   onCancel: () => void;
 }
 
+const PARTIAL_COPY_MESSAGE = 'The copy may have left partial files or changed existing files.';
+
 /** Progress of the running copy, or how the last one ended. */
 const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
   if (state.phase === 'idle') {
@@ -218,6 +243,14 @@ const TransferStrip = ({ state, onCancel }: TransferStripProps) => {
     return (
       <div className="file-copy-transfer" role="alert">
         <ErrorSurface kind="reported" message={state.message} />
+        {state.mayHaveWritten ? <span>{PARTIAL_COPY_MESSAGE}</span> : null}
+      </div>
+    );
+  }
+  if (state.phase === 'canceled') {
+    return (
+      <div className="file-copy-transfer" role="status">
+        Copy canceled. {PARTIAL_COPY_MESSAGE}
       </div>
     );
   }
@@ -756,7 +789,7 @@ const CopyFooter = ({
           Keep Existing
         </button>
         <button type="button" className="button warning" disabled={!canCopy} onClick={onCopy}>
-          Replace
+          {overwriteAction(plan)}
         </button>
       </>
     )}
@@ -881,7 +914,7 @@ const FileCopyModalContent = ({
   // copied and the dialog asks about those too.
   const startCopy = async (ready: ReadyPlan, into: string) => {
     const asked = ++lastCopyRef.current;
-    const existing = await startTransfer({
+    const { existing, unverified } = await startTransfer({
       request: {
         target: { ...objectTarget, namespace: pod.namespace },
         container: into,
@@ -903,7 +936,7 @@ const FileCopyModalContent = ({
       // now is about that one.
       return;
     }
-    if (existing.length === 0) {
+    if (existing.length === 0 && unverified.length === 0) {
       setKnownExisting(null);
       return;
     }
@@ -911,6 +944,7 @@ const FileCopyModalContent = ({
       direction: ready.direction,
       destination: ready.destination,
       names: [...ready.replaces, ...existing],
+      unverified: [...ready.unverified, ...unverified],
     };
     setKnownExisting(known);
     setAskedAbout(replaceQuestion(withKnownExisting(ready, known), into));

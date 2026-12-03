@@ -31,7 +31,8 @@ export type TransferState =
   | { phase: 'idle' }
   | { phase: 'running'; subject: TransferSubject; bytesCopied: number; totalBytes: number }
   | { phase: 'completed'; subject: TransferSubject; bytesCopied: number; skipped: number }
-  | { phase: 'failed'; subject: TransferSubject; message: string };
+  | { phase: 'canceled'; subject: TransferSubject }
+  | { phase: 'failed'; subject: TransferSubject; message: string; mayHaveWritten: boolean };
 
 export interface FileTransferRequest {
   /** The copy to ask for; the hook gives it its id. */
@@ -53,7 +54,12 @@ interface UseFileTransferOptions {
 const MISSING_TAR_MESSAGE =
   'This container has no tar, which copying files needs. Try another container.';
 
-const NOTHING_TO_AGREE: string[] = [];
+interface CopyApprovals {
+  existing: string[];
+  unverified: string[];
+}
+
+const NOTHING_TO_AGREE: CopyApprovals = { existing: [], unverified: [] };
 
 const errorContext = (clusterId: string) => ({
   action: 'copyFiles',
@@ -72,7 +78,7 @@ export const useFileTransfer = ({
   // it, so the copy can be followed and cancelled before the backend answers.
   const activeIdRef = useRef<string | null>(null);
   const cancelRequestedRef = useRef(false);
-  // Each copy is told to stop at most once, however many paths ask.
+  // Coalesce stop requests while they are in flight or acknowledged.
   const stoppedIdRef = useRef<string | null>(null);
   const onCompletedRef = useRef(onCompleted);
   const onInterruptedRef = useRef(onInterrupted);
@@ -130,14 +136,12 @@ export const useFileTransfer = ({
                   statusError(event.errorDetails, 'The copy failed.'),
                   errorContext(clusterId)
                 ).message;
-          ended({ phase: 'failed', subject, message });
+          ended({ phase: 'failed', subject, message, mayHaveWritten: true });
           onInterruptedRef.current(subject);
           return;
         }
         default:
-          // Cancelled: there is nothing to report, but a copy that was stopped
-          // part-way can have left files where it was writing.
-          ended({ phase: 'idle' });
+          ended({ phase: 'canceled', subject });
           onInterruptedRef.current(subject);
       }
     },
@@ -160,6 +164,10 @@ export const useFileTransfer = ({
     }
     stoppedIdRef.current = transferId;
     CancelFileTransfer(transferId).catch((error: unknown) => {
+      if (activeIdRef.current === transferId) {
+        stoppedIdRef.current = null;
+        cancelRequestedRef.current = false;
+      }
       errorHandler.handleInline(error, { action: 'cancelFileCopy', source: 'FileCopyModal' });
     });
   }, []);
@@ -167,16 +175,17 @@ export const useFileTransfer = ({
   // Acts on the backend's answer to a start call and returns the names that
   // are still to be agreed, if it started nothing because of them.
   const accept = useCallback(
-    (answer: backend.FileTransferStart | null, transferId: string): string[] => {
+    (answer: backend.FileTransferStart | null, transferId: string): CopyApprovals => {
       if (activeIdRef.current !== transferId) {
         // A short copy can end, through its events, before this answer.
         return NOTHING_TO_AGREE;
       }
-      const existing = answer?.existing ?? NOTHING_TO_AGREE;
-      if (answer?.canceled || existing.length > 0) {
+      const existing = answer?.existing ?? [];
+      const unverified = answer?.unverified ?? [];
+      if (answer?.canceled || existing.length > 0 || unverified.length > 0) {
         ended({ phase: 'idle' });
         // A copy the user cancelled meanwhile has nothing left to ask.
-        return cancelRequestedRef.current ? NOTHING_TO_AGREE : existing;
+        return cancelRequestedRef.current ? NOTHING_TO_AGREE : { existing, unverified };
       }
       if (!answer?.transfer) {
         throw new Error('The backend did not start the copy.');
@@ -195,13 +204,11 @@ export const useFileTransfer = ({
   );
 
   /**
-   * Asks the backend to start a copy. Resolves with the names the destination
-   * already has that the request did not agree to replace: nothing was copied
-   * and they are to be asked about. Empty when the copy started, failed, or
-   * was cancelled.
+   * Asks the backend to start a copy. It can ask for approval to overwrite
+   * existing entries or entries whose overwrite protection is unverified.
    */
   const start = useCallback(
-    async ({ request, subject }: FileTransferRequest): Promise<string[]> => {
+    async ({ request, subject }: FileTransferRequest): Promise<CopyApprovals> => {
       const transferId = crypto.randomUUID();
       subjectRef.current = subject;
       activeIdRef.current = transferId;
@@ -217,7 +224,7 @@ export const useFileTransfer = ({
       } catch (error) {
         const details = errorHandler.handleInline(error, errorContext(clusterId));
         if (activeIdRef.current === transferId) {
-          ended({ phase: 'failed', subject, message: details.message });
+          ended({ phase: 'failed', subject, message: details.message, mayHaveWritten: false });
           if (mountedRef.current) {
             onInterruptedRef.current(subject);
           }

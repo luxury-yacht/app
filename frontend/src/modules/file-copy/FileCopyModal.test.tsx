@@ -395,6 +395,43 @@ describe('FileCopyModal', () => {
     ]);
   });
 
+  it('merges a matching folder only after the user approves that name', async () => {
+    app.backend.answer('ListLocalDirectory', () => ({
+      ...LOCAL_DOWNLOADS,
+      entries: [entry('var', 'directory')],
+    }));
+    await open();
+    await select('Container', 'var');
+    await click(requireValue(button('Download'), 'Download button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([]);
+    await click(requireValue(button('Merge'), 'Merge button'));
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ names: ['var'], replace: ['var'] })],
+    ]);
+  });
+
+  it('requires explicit overwrite approval when an upload cannot be protected', async () => {
+    app.backend.answer('StartFileTransfer', () => ({
+      transfer: null,
+      existing: [],
+      unverified: ['notes.md'],
+      canceled: false,
+    }));
+    await open();
+    await select('This Computer', 'notes.md');
+    await click(requireValue(button('Upload'), 'Upload button'));
+
+    expect(app.backend.calls('StartFileTransfer')).toEqual([
+      [expect.objectContaining({ names: ['notes.md'], replace: [] })],
+    ]);
+    await click(requireValue(button('Allow Overwrites'), 'Allow Overwrites button'));
+    expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
+      names: ['notes.md'],
+      replace: ['notes.md'],
+    });
+  });
+
   it('adds rows with the toggle key and copies them in one transfer', async () => {
     await open();
     await select('Container', 'heap.hprof');
@@ -887,7 +924,7 @@ describe('FileCopyModal', () => {
     expect(app.backend.calls('StartFileTransfer')).toEqual([
       [expect.objectContaining({ replace: ['heap.hprof'] })],
     ]);
-    await click(requireValue(button('Replace'), 'Replace button'));
+    await click(requireValue(button('Merge and Replace'), 'Merge and Replace button'));
 
     expect(app.backend.calls('StartFileTransfer')[1]?.[0]).toMatchObject({
       names: ['var', 'heap.hprof'],
@@ -1290,6 +1327,23 @@ describe('FileCopyModal', () => {
 
     expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()]]);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the user retry cancellation when the request fails', async () => {
+    let attempts = 0;
+    app.backend.answer('CancelFileTransfer', () => {
+      if (++attempts === 1) {
+        throw new Error('Could not reach the backend');
+      }
+    });
+    await open();
+    await select('Container', 'heap.hprof');
+    await click(requireValue(button('Download'), 'Download button'));
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+    expect(app.errors.take(() => true)).toHaveLength(1);
+    await click(requireValue(button('Cancel Copy'), 'Cancel Copy button'));
+
+    expect(app.backend.calls('CancelFileTransfer')).toEqual([[copyId()], [copyId()]]);
   });
 
   // Cancel is offered from the moment a copy is asked for, while the backend

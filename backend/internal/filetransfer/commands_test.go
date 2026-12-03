@@ -118,7 +118,7 @@ func TestDownloadCommandsSplitALongSelection(t *testing.T) {
 }
 
 func TestUploadCommandExtractsIntoTheDestination(t *testing.T) {
-	got, err := UploadCommand("/etc/checkout/")
+	got, err := UploadCommand("/etc/checkout/", false)
 	if err != nil {
 		t.Fatalf("UploadCommand: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestCommandsKeepAFolderNameThatEndsInASpace(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(download, []string{"tar", "cf", "-", "-C", "/logs ", "./app.log "}) {
 		t.Fatalf("DownloadCommand = %q, %v", download, err)
 	}
-	upload, err := UploadCommand("/logs ")
+	upload, err := UploadCommand("/logs ", false)
 	if err != nil || !reflect.DeepEqual(upload, []string{"tar", "-xmf", "-", "-C", "/logs "}) {
 		t.Fatalf("UploadCommand = %q, %v", upload, err)
 	}

@@ -414,13 +414,19 @@ func (t *fileTransfer) addBytes(n int64) { t.copied.Add(n) }
 // with the commands the container runs.
 type fileTransferPaths struct {
 	// remote and local are the container folder and the folder on this computer.
-	remote string
-	local  string
-	names  []string
-	// commands are the tar commands the container runs, in order: one per
-	// batch of names for a download, one for an upload.
+	remote      string
+	local       string
+	names       []string
+	destination *filetransfer.Destination
+	// commands are the tar commands the container runs, in order.
 	commands [][]string
+	uploads  []uploadBatch
 	total    int64
+}
+
+type uploadBatch struct {
+	names    []string
+	rootKind filetransfer.EntryKind
 }
 
 type fileTransferPlan struct {
@@ -430,6 +436,8 @@ type fileTransferPlan struct {
 	// existing are the requested names the destination already has and the
 	// user did not agree to replace. A plan that has any must not run.
 	existing []string
+	// unverified are the upload names whose create-only mode is unavailable.
+	unverified []string
 	// executors run paths.commands, in order.
 	executors []remotecommand.Executor
 	// newExecutor prepares a command a download only learns it needs while it
@@ -475,30 +483,43 @@ func planDownloadPaths(req FileTransferRequest) (fileTransferPaths, error) {
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	return fileTransferPaths{remote: remote, local: local, names: req.Names, commands: commands}, nil
+	destination := filetransfer.NewDestination(local, req.Replace)
+	return fileTransferPaths{remote: remote, local: local, names: req.Names, destination: destination, commands: commands}, nil
 }
 
-// uploadSize is the file content an upload of the named entries sends. Every
-// entry must be a file or a folder that exists, or a link to one.
-func uploadSize(ctx context.Context, local string, names []string) (int64, error) {
+// uploadBatches measures the selected entries and groups them by the write
+// decision each requires in the container.
+func uploadBatches(ctx context.Context, local string, names, replace []string) ([]uploadBatch, int64, error) {
+	files := uploadBatch{rootKind: filetransfer.KindFile}
+	folders := uploadBatch{rootKind: filetransfer.KindDirectory}
+	approved := uploadBatch{}
 	var total int64
 	for _, name := range names {
 		source := filepath.Join(local, name)
 		// A named link is uploaded as what it points to.
 		info, err := os.Stat(source)
 		if err != nil {
-			return 0, localFileError(err)
+			return nil, 0, localFileError(err)
 		}
 		if !info.IsDir() && !info.Mode().IsRegular() {
-			return 0, errorstatus.BadRequest(fmt.Errorf("%s is not a file or folder", source))
+			return nil, 0, errorstatus.BadRequest(fmt.Errorf("%s is not a file or folder", source))
 		}
 		size, err := filetransfer.LocalSize(ctx, source)
 		if err != nil {
-			return 0, localFileError(err)
+			return nil, 0, localFileError(err)
 		}
 		total += size
+		switch {
+		case slices.Contains(replace, name):
+			approved.names = append(approved.names, name)
+		case info.IsDir():
+			folders.names = append(folders.names, name)
+		default:
+			files.names = append(files.names, name)
+		}
 	}
-	return total, nil
+	batches := []uploadBatch{files, folders, approved}
+	return slices.DeleteFunc(batches, func(batch uploadBatch) bool { return len(batch.names) == 0 }), total, nil
 }
 
 func planUploadPaths(ctx context.Context, req FileTransferRequest) (fileTransferPaths, error) {
@@ -514,15 +535,19 @@ func planUploadPaths(ctx context.Context, req FileTransferRequest) (fileTransfer
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	total, err := uploadSize(ctx, local, names)
+	batches, total, err := uploadBatches(ctx, local, names, req.Replace)
 	if err != nil {
 		return fileTransferPaths{}, err
 	}
-	command, err := filetransfer.UploadCommand(remote)
-	if err != nil {
-		return fileTransferPaths{}, errorstatus.BadRequest(err)
+	commands := make([][]string, 0, len(batches))
+	for _, batch := range batches {
+		command, err := filetransfer.UploadCommand(remote, batch.rootKind == filetransfer.KindFile)
+		if err != nil {
+			return fileTransferPaths{}, errorstatus.BadRequest(err)
+		}
+		commands = append(commands, command)
 	}
-	return fileTransferPaths{remote: remote, local: local, names: names, commands: [][]string{command}, total: total}, nil
+	return fileTransferPaths{remote: remote, local: local, names: names, commands: commands, uploads: batches, total: total}, nil
 }
 
 func planFileTransferPaths(ctx context.Context, req FileTransferRequest) (fileTransferPaths, error) {
@@ -562,6 +587,17 @@ func (o *OperationsCoordinator) prepareFileTransfer(ctx context.Context, req Fil
 	if len(existing) > 0 {
 		return fileTransferPlan{request: req, paths: paths, deps: deps, existing: existing}, nil
 	}
+	unverified, err := o.unverifiedUploads(ctx, deps, req, paths.uploads)
+	if err != nil {
+		return fileTransferPlan{}, err
+	}
+	if len(unverified) > 0 {
+		return fileTransferPlan{request: req, paths: paths, deps: deps, unverified: unverified}, nil
+	}
+	return o.prepareTransferExecutors(req, paths, deps)
+}
+
+func (o *OperationsCoordinator) prepareTransferExecutors(req FileTransferRequest, paths fileTransferPaths, deps common.Dependencies) (fileTransferPlan, error) {
 	newExecutor := func(command []string) (remotecommand.Executor, error) {
 		return o.buildShellExecutor(deps, req.Target.Namespace, req.Target.Name, "exec", &corev1.PodExecOptions{
 			Container: req.Container,
@@ -579,6 +615,41 @@ func (o *OperationsCoordinator) prepareFileTransfer(ctx context.Context, req Fil
 		return o.runContainerCommand(ctx, deps, req.Target, req.Container, command)
 	}
 	return fileTransferPlan{request: req, paths: paths, deps: deps, executors: executors, newExecutor: newExecutor, run: run}, nil
+}
+
+func (o *OperationsCoordinator) unverifiedUploads(ctx context.Context, deps common.Dependencies, req FileTransferRequest, batches []uploadBatch) ([]string, error) {
+	var unverified []string
+	for _, batch := range batches {
+		var tool string
+		switch batch.rootKind {
+		case filetransfer.KindFile:
+			tool = "tar"
+		case filetransfer.KindDirectory:
+			tool = "mkdir"
+		default:
+			continue
+		}
+		result, err := o.runContainerCommand(ctx, deps, req.Target, req.Container, []string{tool, "--help"})
+		if err != nil && !filetransfer.IsCommandExit(err, result.stderr) {
+			return nil, containerCommandError(err, result.stderr)
+		}
+		if !hasUploadProtection(tool, result, err) {
+			unverified = append(unverified, batch.names...)
+		}
+	}
+	return unverified, nil
+}
+
+func hasUploadProtection(tool string, result containerCommandResult, err error) bool {
+	missing := filetransfer.IsMissingExecutable(err, result.stderr)
+	if tool == "mkdir" {
+		return !missing
+	}
+	// GNU and BusyBox tar fail on a conflicting file with -k. Some other
+	// implementations (including BSD tar) silently report success after a skip.
+	// If tar is missing altogether, let the copy show the usual missing-tool error.
+	help := result.stdout + result.stderr
+	return missing || strings.Contains(help, "GNU tar") || strings.HasPrefix(help, "BusyBox ")
 }
 
 // existingDestinations asks the destination itself which of the request's
@@ -751,7 +822,7 @@ func (o *OperationsCoordinator) startAdmittedFileTransfer(
 ) (*FileTransferStart, error) {
 	plan, err := o.prepareFileTransfer(ctx, req)
 	var transfer *fileTransfer
-	if err == nil && len(plan.existing) == 0 {
+	if err == nil && len(plan.existing) == 0 && len(plan.unverified) == 0 {
 		transfer = newFileTransfer(req, plan, epoch, pending.cancel)
 		err = o.registerFileTransfer(ctx, transfer)
 	}
@@ -765,7 +836,7 @@ func (o *OperationsCoordinator) startAdmittedFileTransfer(
 	case err != nil:
 		return nil, err
 	}
-	return &FileTransferStart{Existing: plan.existing}, nil
+	return &FileTransferStart{Existing: plan.existing, Unverified: plan.unverified}, nil
 }
 
 // stoppedBeforeStart answers for a copy whose context ended while it was
@@ -882,8 +953,8 @@ func (o *OperationsCoordinator) CancelFileTransfer(transferID string) error {
 	return nil
 }
 
-// fileTransferCancel returns what cancels the copy with this ID, running or
-// pending. For an ID that is neither it remembers the cancel and returns nil.
+// fileTransferCancel applies a pending cancellation or returns a running
+// transfer's cancel function. It remembers a cancel for an unknown ID.
 func (o *OperationsCoordinator) fileTransferCancel(id string) context.CancelFunc {
 	o.fileTransfersMu.Lock()
 	defer o.fileTransfersMu.Unlock()
@@ -891,7 +962,9 @@ func (o *OperationsCoordinator) fileTransferCancel(id string) context.CancelFunc
 		return transfer.cancel
 	}
 	if pending := o.pendingFileTransfers[id]; pending != nil {
-		return pending.cancel
+		// Apply it before registration can promote this pending transfer.
+		pending.cancel()
+		return nil
 	}
 	if _, err := uuid.Parse(id); err != nil {
 		return nil
@@ -1093,7 +1166,7 @@ func (r *streamReader) Read(p []byte) (int, error) {
 // extractDownload unpacks the command's archive into the destination folder.
 func extractDownload(reader *io.PipeReader, paths fileTransferPaths, transfer *fileTransfer, stopStream func()) downloadExtraction {
 	stream := &streamReader{reader: reader}
-	result, err := filetransfer.Extract(stream, paths.local, paths.names, transfer.addBytes)
+	result, err := paths.destination.Extract(stream, paths.names, transfer.addBytes)
 	if err != nil {
 		// Nothing more will be read: stop the command and unblock its writer.
 		stopStream()
@@ -1347,19 +1420,38 @@ func downloadOutcome(plan fileTransferPlan, extracted filetransfer.ExtractResult
 // errUploadStreamEnded tells the archive writer the command stopped reading.
 var errUploadStreamEnded = errors.New("upload stream ended")
 
-// uploadFiles streams the selected local entries into the container as one
-// archive, to the one tar command `kubectl cp` runs. That tar adds to a folder
-// that is there and writes over a file that is there, so the names the user
-// did not agree to replace were asked about before the copy started. A
-// cancelled or failed upload may leave partial files in the container; nothing
-// there is rolled back or removed.
+// uploadFiles streams each batch into its final destination. New files use
+// tar's keep-existing mode. New folders must be created here before regular
+// tar can populate them. The user already approved the remaining entries.
 func uploadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {
-	// A copy cancelled in the instant it starts runs nothing in the container.
-	if err := ctx.Err(); err != nil {
-		return fileCopyResult{err: err}
+	for i, batch := range plan.paths.uploads {
+		if err := ctx.Err(); err != nil {
+			return fileCopyResult{err: err}
+		}
+		if batch.rootKind == filetransfer.KindDirectory {
+			if err := claimUploadDirectories(ctx, plan, batch.names); err != nil {
+				return fileCopyResult{err: err}
+			}
+		}
+		source := filetransfer.TarSource{Dir: plan.paths.local, Names: batch.names, RootKind: batch.rootKind, OnBytes: transfer.addBytes}
+		if result := uploadArchive(ctx, source, plan.executors[i]); result.err != nil {
+			return result
+		}
 	}
-	source := filetransfer.TarSource{Dir: plan.paths.local, Names: plan.paths.names, OnBytes: transfer.addBytes}
-	return uploadArchive(ctx, source, plan.executors[0])
+	return fileCopyResult{}
+}
+
+func claimUploadDirectories(ctx context.Context, plan fileTransferPlan, names []string) error {
+	for batch := range slices.Chunk(names, config.ContainerDirectoryStatBatch) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		result, err := plan.run(ctx, filetransfer.ClaimUploadDirectories(plan.paths.remote, batch))
+		if err != nil {
+			return containerCommandError(err, result.stderr)
+		}
+	}
+	return ctx.Err()
 }
 
 // uploadArchive streams one tar of local entries into a tar command.

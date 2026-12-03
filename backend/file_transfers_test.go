@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -60,6 +61,7 @@ func (e scriptedExecutor) StreamWithContext(ctx context.Context, streams remotec
 type fileTransferFixture struct {
 	operations *OperationsCoordinator
 	client     *fake.Clientset
+	tarHelp    string
 
 	mu     sync.Mutex
 	execs  []containerExec
@@ -89,6 +91,7 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 	fixture := &fileTransferFixture{
 		operations: base.coordinator,
 		client:     client,
+		tarHelp:    "GNU tar home page",
 		final:      make(chan FileTransferProgressEvent, 8),
 	}
 	executorFor := func(target *url.URL) remotecommand.Executor {
@@ -99,7 +102,16 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 				command:   query["command"],
 				stdin:     query.Get("stdin") == "true",
 			},
-			handler: handler,
+			handler: func(ctx context.Context, step containerExec, streams remotecommand.StreamOptions) error {
+				switch {
+				case slices.Equal(step.command, []string{"tar", "--help"}):
+					_, err := io.WriteString(streams.Stdout, fixture.tarHelp)
+					return err
+				case slices.Equal(step.command, []string{"mkdir", "--help"}):
+					return nil
+				}
+				return handler(ctx, step, streams)
+			},
 			record: func(exec containerExec) {
 				fixture.mu.Lock()
 				defer fixture.mu.Unlock()
@@ -325,7 +337,8 @@ func TestAContainerFolderWhoseNameEndsInASpaceIsUsedAsItself(t *testing.T) {
 		{"stat", "-c", filetransfer.StatFormat, "/srv/logs /app.log"},
 		{"tar", "cf", "-", "-C", "/srv/logs ", "./app.log"},
 		{"ls", "-d", "/srv/logs /app.log"},
-		{"tar", "-xmf", "-", "-C", "/srv/logs "},
+		{"tar", "--help"},
+		{"tar", "-xmkf", "-", "-C", "/srv/logs "},
 	}
 	ran := fixture.ranCommands()
 	got := make([][]string, len(ran))
@@ -903,6 +916,28 @@ func TestDownloadKeepsAnExistingFileUnlessItsNameWasAgreed(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(existing); string(got) != "new" {
 		t.Fatalf("file = %q after overwrite, want new", got)
+	}
+}
+
+func TestDownloadKeepsAnUnapprovedFileCreatedAfterItsCheck(t *testing.T) {
+	localDir := t.TempDir()
+	destination := filepath.Join(localDir, "heap.hprof")
+	archive := tarOf(t, map[string]string{"./heap.hprof": "new"})
+	fixture := newFileTransferFixture(t, func(_ context.Context, _ containerExec, streams remotecommand.StreamOptions) error {
+		if err := os.WriteFile(destination, []byte("appeared during copy"), 0o600); err != nil {
+			return err
+		}
+		_, err := streams.Stdout.Write(archive)
+		return err
+	})
+	if answer, err := fixture.operations.StartFileTransfer(downloadRequest("/var/log", localDir, "heap.hprof")); err != nil || answer.Transfer == nil {
+		t.Fatalf("StartFileTransfer = %+v, %v; want transfer", answer, err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusFailed {
+		t.Errorf("final event = %+v, want failed", final)
+	}
+	if got, err := os.ReadFile(destination); err != nil || string(got) != "appeared during copy" {
+		t.Errorf("destination = %q, %v; want original content", got, err)
 	}
 }
 
@@ -1643,6 +1678,8 @@ func archivedFiles(t *testing.T, archive []byte) map[string]string {
 func uploadContainer(received chan<- []byte, existing ...string) containerExecHandler {
 	return func(_ context.Context, exec containerExec, streams remotecommand.StreamOptions) error {
 		switch exec.command[0] {
+		case "mkdir":
+			return nil
 		case "ls":
 		default:
 			data, err := io.ReadAll(streams.Stdin)
@@ -1688,10 +1725,11 @@ func TestUploadStreamsTheLocalFileIntoTheContainer(t *testing.T) {
 	}
 
 	// Nothing was agreed to be replaced, so the destination is asked first.
-	// The copy itself is the one command `kubectl cp` runs.
+	// The copy uses direct extraction with keep-existing enabled.
 	wantExec := []containerExec{
 		{container: "sidecar", command: []string{"ls", "-d", "/etc/checkout/feature-flags.json"}},
-		{container: "sidecar", command: []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}, stdin: true},
+		{container: "sidecar", command: []string{"tar", "--help"}},
+		{container: "sidecar", command: []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}, stdin: true},
 	}
 	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExec) {
 		t.Fatalf("commands = %+v, want %+v", got, wantExec)
@@ -1704,6 +1742,71 @@ func TestUploadStreamsTheLocalFileIntoTheContainer(t *testing.T) {
 // The listing the user agreed on can be out of date or cut short, so the
 // backend asks the container itself before it writes anything, and answers
 // with every name that is there.
+func TestUploadKeepsAnUnapprovedFileCreatedAfterItsCheck(t *testing.T) {
+	help, err := exec.Command("tar", "--help").CombinedOutput()
+	if err != nil || !hasUploadProtection("tar", containerCommandResult{stdout: string(help)}, nil) {
+		t.Skip("this host does not have a tar that fails on existing files")
+	}
+	localDir, remoteDir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "a.txt"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(remoteDir, "a.txt")
+	fixture := newFileTransferFixture(t, func(ctx context.Context, step containerExec, streams remotecommand.StreamOptions) error {
+		if step.command[0] == "ls" {
+			return errors.New("command terminated with exit code 2")
+		}
+		if err := os.WriteFile(destination, []byte("appeared during copy"), 0o600); err != nil {
+			return err
+		}
+		args := slices.Clone(step.command[1:])
+		args[len(args)-1] = remoteDir
+		command := exec.CommandContext(ctx, "tar", args...)
+		command.Stdin, command.Stderr = streams.Stdin, streams.Stderr
+		return command.Run()
+	})
+	if answer, err := fixture.operations.StartFileTransfer(uploadRequest(localDir, "/srv", "a.txt")); err != nil || answer.Transfer == nil {
+		t.Fatalf("StartFileTransfer = %+v, %v; want transfer", answer, err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusFailed {
+		t.Errorf("final event = %+v, want failed", final)
+	}
+	if got, err := os.ReadFile(destination); err != nil || string(got) != "appeared during copy" {
+		t.Errorf("destination = %q, %v; want original content", got, err)
+	}
+}
+
+func TestUploadWithUnverifiedOverwriteProtectionWaitsForApproval(t *testing.T) {
+	received := make(chan []byte, 1)
+	fixture := newFileTransferFixture(t, uploadContainer(received))
+	fixture.tarHelp = "bsdtar extracts archives"
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "a.txt"), []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	request := uploadRequest(localDir, "/srv", "a.txt")
+	answer, err := fixture.operations.StartFileTransfer(request)
+	if err != nil || answer == nil || answer.Transfer != nil || !slices.Equal(answer.Unverified, []string{"a.txt"}) {
+		t.Fatalf("StartFileTransfer = %+v, %v; want it to ask first", answer, err)
+	}
+	for _, step := range fixture.ranCommands() {
+		if step.stdin {
+			t.Fatalf("uploaded before approval: %v", step.command)
+		}
+	}
+	request.Replace = []string{"a.txt"}
+	answer, err = fixture.operations.StartFileTransfer(request)
+	if err != nil || answer == nil || answer.Transfer == nil {
+		t.Fatalf("after approval: StartFileTransfer = %+v, %v; want transfer", answer, err)
+	}
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCompleted {
+		t.Errorf("final event = %+v, want completed", final)
+	}
+	if got := archivedFiles(t, <-received)["a.txt"]; got != "new" {
+		t.Errorf("uploaded file = %q, want new", got)
+	}
+}
+
 func TestUploadDoesNotStartWhileAnExistingNameIsNotAgreed(t *testing.T) {
 	received := make(chan []byte, 1)
 	fixture := newFileTransferFixture(t, uploadContainer(received, "/etc/checkout/b.yaml", "/etc/checkout/c.yaml"))
@@ -1835,10 +1938,8 @@ func TestUploadAsksAboutANameLsCannotPrintOnItsOwn(t *testing.T) {
 	}
 }
 
-// Names that were agreed and names that are new go to the container in one
-// archive; only the ones not agreed are asked about first.
-func TestUploadWithSomeNamesAgreedSendsEverythingInOneArchive(t *testing.T) {
-	received := make(chan []byte, 1)
+func TestUploadWithSomeNamesAgreedProtectsTheOtherNames(t *testing.T) {
+	received := make(chan []byte, 2)
 	fixture := newFileTransferFixture(t, uploadContainer(received, "/etc/checkout/a.yaml"))
 	localDir := t.TempDir()
 	for name, body := range map[string]string{"a.yaml": "agreed", "b.yaml": "fresh!"} {
@@ -1859,13 +1960,18 @@ func TestUploadWithSomeNamesAgreedSendsEverythingInOneArchive(t *testing.T) {
 
 	wantExec := []containerExec{
 		{container: "main", command: []string{"ls", "-d", "/etc/checkout/b.yaml"}},
+		{container: "main", command: []string{"tar", "--help"}},
+		{container: "main", command: []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}, stdin: true},
 		{container: "main", command: []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}, stdin: true},
 	}
 	if got := fixture.ranCommands(); !reflect.DeepEqual(got, wantExec) {
 		t.Fatalf("commands = %+v, want %+v", got, wantExec)
 	}
-	if got, want := archivedFiles(t, <-received), map[string]string{"a.yaml": "agreed", "b.yaml": "fresh!"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("uploaded files = %q, want %q", got, want)
+	if got := archivedFiles(t, <-received); !reflect.DeepEqual(got, map[string]string{"b.yaml": "fresh!"}) {
+		t.Errorf("protected archive = %q, want b.yaml", got)
+	}
+	if got := archivedFiles(t, <-received); !reflect.DeepEqual(got, map[string]string{"a.yaml": "agreed"}) {
+		t.Errorf("overwrite archive = %q, want a.yaml", got)
 	}
 }
 
@@ -1891,9 +1997,8 @@ func TestUploadOfOnlyAgreedNamesReplacesWithoutAsking(t *testing.T) {
 	}
 }
 
-// A container without `ls` cannot be asked what it has, so the upload runs
-// without a question, as `kubectl cp` would. A check that was cut off says
-// nothing, so the upload does not start.
+// A container without ls can still guard the actual write. A check that was
+// cut off says nothing about the container, so the upload does not start.
 func TestUploadCheckWithoutLsStillUploadsAndACutOffCheckDoesNot(t *testing.T) {
 	localDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(localDir, "a.yaml"), []byte("new"), 0o644); err != nil {
@@ -1912,8 +2017,8 @@ func TestUploadCheckWithoutLsStillUploadsAndACutOffCheckDoesNot(t *testing.T) {
 	if final := withoutLs.waitForFinal(t); final.Status != FileTransferStatusCompleted {
 		t.Fatalf("final event = %+v, want completed", final)
 	}
-	if ran := withoutLs.ranCommands(); len(ran) != 2 || !reflect.DeepEqual(ran[1].command, []string{"tar", "-xmf", "-", "-C", "/etc/checkout"}) {
-		t.Fatalf("commands = %+v, want the check and then tar", ran)
+	if ran := withoutLs.ranCommands(); len(ran) != 3 || !reflect.DeepEqual(ran[2].command, []string{"tar", "-xmkf", "-", "-C", "/etc/checkout"}) {
+		t.Fatalf("commands = %+v, want the checks and then guarded tar", ran)
 	}
 
 	cutOff := newFileTransferFixture(t, func(context.Context, containerExec, remotecommand.StreamOptions) error {
@@ -1974,8 +2079,8 @@ func TestUploadOfALinkThatPointsNowhereIsRefusedBeforeAnythingRuns(t *testing.T)
 	}
 }
 
-func TestUploadStreamsSeveralEntriesAsOneArchive(t *testing.T) {
-	received := make(chan []byte, 1)
+func TestUploadStreamsFilesAndFoldersAsOneTransfer(t *testing.T) {
+	received := make(chan []byte, 2)
 	fixture := newFileTransferFixture(t, uploadContainer(received))
 	localDir := t.TempDir()
 	for path, body := range map[string]string{"a.txt": "alpha", "conf/b.yaml": "bravo!", "not-selected.txt": "private"} {
@@ -2001,12 +2106,22 @@ func TestUploadStreamsSeveralEntriesAsOneArchive(t *testing.T) {
 		t.Fatalf("final event = %+v, want completed with 11 bytes", final)
 	}
 	ran := fixture.ranCommands()
-	tars := slices.DeleteFunc(slices.Clone(ran), func(exec containerExec) bool { return exec.command[0] != "tar" })
-	if len(tars) != 1 {
-		t.Fatalf("commands = %+v, want one tar for the whole selection", ran)
+	want := [][]string{
+		{"ls", "-d", "/srv/a.txt", "/srv/conf"},
+		{"tar", "--help"},
+		{"mkdir", "--help"},
+		{"tar", "-xmkf", "-", "-C", "/srv"},
+		{"mkdir", "--", "/srv/conf"},
+		{"tar", "-xmf", "-", "-C", "/srv"},
 	}
-	if got, want := archivedFiles(t, <-received), map[string]string{"a.txt": "alpha", "conf/b.yaml": "bravo!"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("uploaded files = %q, want %q", got, want)
+	if got := commandsOf(ran); !reflect.DeepEqual(got, want) {
+		t.Fatalf("commands = %q, want %q", got, want)
+	}
+	if got := archivedFiles(t, <-received); !reflect.DeepEqual(got, map[string]string{"a.txt": "alpha"}) {
+		t.Errorf("protected archive = %q, want a.txt", got)
+	}
+	if got := archivedFiles(t, <-received); !reflect.DeepEqual(got, map[string]string{"conf/b.yaml": "bravo!"}) {
+		t.Errorf("claimed folder archive = %q, want conf/b.yaml", got)
 	}
 }
 
@@ -2033,32 +2148,23 @@ func commandsOf(execs []containerExec) [][]string {
 	return commands
 }
 
-// tar makes the folders it extracts, so a new folder needs nothing but tar in
-// the container: no `mkdir` runs.
-func TestUploadOfANewFolderRunsNothingButTar(t *testing.T) {
-	received := make(chan []byte, 1)
-	fixture := newFileTransferFixture(t, uploadContainer(received))
-	localDir := uploadFolders(t, "conf")
-	if err := os.WriteFile(filepath.Join(localDir, "a.txt"), []byte("alpha"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := fixture.operations.StartFileTransfer(uploadRequest(localDir, "/srv", "a.txt", "conf")); err != nil {
+func TestUploadRefusesToMergeIntoAFolderCreatedAfterItsCheck(t *testing.T) {
+	fixture := newFileTransferFixture(t, func(_ context.Context, step containerExec, _ remotecommand.StreamOptions) error {
+		switch step.command[0] {
+		case "ls":
+			return errors.New("command terminated with exit code 2")
+		case "mkdir":
+			return errors.New("mkdir: cannot create directory '/srv/conf': File exists")
+		default:
+			t.Error("ran extraction after mkdir reported a conflict")
+			return nil
+		}
+	})
+	if _, err := fixture.operations.StartFileTransfer(uploadRequest(uploadFolders(t, "conf"), "/srv", "conf")); err != nil {
 		t.Fatalf("StartFileTransfer: %v", err)
 	}
-	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusCompleted {
-		t.Fatalf("final event = %+v, want completed", final)
-	}
-
-	want := [][]string{
-		{"ls", "-d", "/srv/a.txt", "/srv/conf"},
-		{"tar", "-xmf", "-", "-C", "/srv"},
-	}
-	if got := commandsOf(fixture.ranCommands()); !reflect.DeepEqual(got, want) {
-		t.Fatalf("commands = %q, want %q", got, want)
-	}
-	if got, want := archivedFiles(t, <-received), map[string]string{"a.txt": "alpha", "conf/inside.txt": "new"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("uploaded files = %q, want %q", got, want)
+	if final := fixture.waitForFinal(t); final.Status != FileTransferStatusFailed {
+		t.Fatalf("final event = %+v, want failed", final)
 	}
 }
 
@@ -2084,6 +2190,8 @@ func TestUploadThatDoesNotCompleteRemovesNothingFromTheContainer(t *testing.T) {
 	}
 	want := [][]string{
 		{"ls", "-d", "/srv/assets", "/srv/conf"},
+		{"mkdir", "--help"},
+		{"mkdir", "--", "/srv/assets", "/srv/conf"},
 		{"tar", "-xmf", "-", "-C", "/srv"},
 	}
 	if got := commandsOf(fixture.ranCommands()); !reflect.DeepEqual(got, want) {
@@ -2295,6 +2403,44 @@ func TestCancelWhileACopyIsBeingCheckedStopsItFromStarting(t *testing.T) {
 	// running, so asking for it again is not refused as a duplicate.
 	if _, _, err := fixture.operations.admitFileTransfer(request.ID, shellClusterID); err != nil {
 		t.Fatalf("the id of the cancelled copy cannot be asked for again: %v", err)
+	}
+}
+
+func TestCancelPendingTransferPreventsConcurrentPromotion(t *testing.T) {
+	fixture := newFileTransferFixture(t, nil)
+	o := fixture.operations
+	request := downloadRequest("/srv", t.TempDir(), "file.txt")
+	ctx, pending, err := o.admitFileTransfer(request.ID, shellClusterID)
+	if err != nil || pending == nil {
+		t.Fatalf("admitFileTransfer = %+v, %v", pending, err)
+	}
+	cancel := pending.cancel
+	cancelEntered, applyCancel := make(chan struct{}), make(chan struct{})
+	pending.cancel = func() {
+		close(cancelEntered)
+		<-applyCancel
+		cancel()
+	}
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- o.CancelFileTransfer(request.ID) }()
+	<-cancelEntered
+
+	transfer := newFileTransfer(request, fileTransferPlan{}, o.clusterOperationEpoch(shellClusterID), cancel)
+	promoted := make(chan error, 1)
+	go func() { promoted <- o.registerFileTransfer(ctx, transfer) }()
+	select {
+	case err := <-promoted:
+		close(applyCancel)
+		<-cancelled
+		t.Fatalf("promotion finished before pending cancellation was applied: %v", err)
+	case <-time.After(50 * time.Millisecond):
+		close(applyCancel)
+	}
+	if err := <-cancelled; err != nil {
+		t.Fatalf("CancelFileTransfer: %v", err)
+	}
+	if err := <-promoted; !errors.Is(err, context.Canceled) {
+		t.Fatalf("promotion after Cancel: %v; want canceled", err)
 	}
 }
 

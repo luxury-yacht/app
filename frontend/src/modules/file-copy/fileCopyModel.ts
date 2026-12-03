@@ -80,6 +80,10 @@ export type CopyPlan =
       destination: string;
       /** The names that already exist in the destination folder. */
       replaces: string[];
+      /** Selected folders that can merge with a same-named destination folder. */
+      folders: string[];
+      /** Names for which the container could not verify overwrite protection. */
+      unverified: string[];
       /** Selected special files and links that point at nothing, which the copy leaves out. */
       leftOut: number;
       /** File-content bytes to copy, when the listing knows them all. */
@@ -207,7 +211,7 @@ export const planCopy = (
   }
   const download = selection.side === 'remote';
   const destinationPane = download ? panes.local : panes.remote;
-  const existing = new Set(destinationPane.entries.map((entry) => entry.name));
+  const existing = new Map(destinationPane.entries.map((entry) => [entry.name, copiedKind(entry)]));
   const names = copyable.map((entry) => entry.name);
   return {
     status: 'ready',
@@ -217,6 +221,11 @@ export const planCopy = (
     localPath: panes.local.path,
     destination: destinationPane.path,
     replaces: names.filter((name) => existing.has(name)),
+    folders: copyable
+      .filter((entry) => copiedKind(entry) === KindDirectory)
+      .map((entry) => entry.name)
+      .filter((name) => !existing.has(name) || existing.get(name) === KindDirectory),
+    unverified: [],
     leftOut: selection.entries.length - copyable.length,
     knownBytes: copiedBytes(copyable),
   };
@@ -232,6 +241,7 @@ export interface KnownExisting {
   /** The folder the names are in, on the side `direction` copies to. */
   destination: string;
   names: readonly string[];
+  unverified?: readonly string[];
 }
 
 /** A plan that also replaces the names reported for the folder it lands in. */
@@ -244,8 +254,9 @@ export const withKnownExisting = (plan: CopyPlan, known: KnownExisting | null): 
   ) {
     return plan;
   }
-  const replaced = new Set([...plan.replaces, ...known.names]);
-  return { ...plan, replaces: plan.names.filter((name) => replaced.has(name)) };
+  const unverified = plan.names.filter((name) => known.unverified?.includes(name));
+  const replaced = new Set([...plan.replaces, ...known.names, ...unverified]);
+  return { ...plan, replaces: plan.names.filter((name) => replaced.has(name)), unverified };
 };
 
 /**
@@ -262,6 +273,8 @@ export const replaceQuestion = (plan: CopyPlan, container: string | null): strin
         plan.localPath,
         plan.names,
         plan.replaces,
+        plan.folders,
+        plan.unverified,
       ])
     : null;
 
