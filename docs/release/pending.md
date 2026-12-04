@@ -10,6 +10,7 @@
 
 - YAML search shows how many matches there are and which one is current, such as `2/6`.
   - Every match is highlighted, including different-case and regular-expression matches, and the current match has a solid fill.
+  - Enter, Shift+Enter and the arrow keys cycle through matches while the search field keeps focus; clicking the count focuses the field.
 
 ### Fixed
 

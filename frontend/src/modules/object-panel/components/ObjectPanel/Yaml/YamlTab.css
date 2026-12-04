@@ -74,6 +74,7 @@
   font-size: var(--font-size-button);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: text;
 }
 
 .yaml-display-error,

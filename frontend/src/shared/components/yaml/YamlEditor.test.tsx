@@ -295,6 +295,15 @@ describe('search', () => {
     });
   };
 
+  /** A key pressed wherever keyboard focus is, as the user's next key lands. */
+  const pressFocused = async (init: KeyboardEventInit) => {
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      );
+    });
+  };
+
   const matchCount = () => view.container.querySelector('.yaml-search-count')?.textContent ?? null;
 
   /** Each highlighted match's position, and which one is marked current. */
@@ -343,6 +352,44 @@ describe('search', () => {
     await typeSearch('');
     expect(matchCount()).toBeNull();
     expect(highlighted()).toEqual([]);
+  });
+
+  // Each key lands where focus is, so a step that left the field would strand
+  // every key after it.
+  it('keeps the find field focused while Enter and the arrow keys cycle through matches', async () => {
+    await start({ value: SEARCH_YAML });
+    await act(async () => findInput().focus());
+    await typeSearch('demo');
+    expect(matchCount()).toBe('1/3');
+
+    await pressFocused({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+    await pressFocused({ key: 'Enter' });
+    expect(matchCount()).toBe('3/3');
+    await pressFocused({ key: 'ArrowDown' });
+    expect(matchCount()).toBe('1/3');
+    await pressFocused({ key: 'ArrowRight' });
+    expect(matchCount()).toBe('2/3');
+    await pressFocused({ key: 'ArrowUp' });
+    expect(matchCount()).toBe('1/3');
+    await pressFocused({ key: 'ArrowLeft' });
+    expect(matchCount()).toBe('3/3');
+    await pressFocused({ key: 'Enter', shiftKey: true });
+    expect(matchCount()).toBe('2/3');
+    expect(document.activeElement).toBe(findInput());
+  });
+
+  it("puts the match count in the find field's label so a click on the count focuses the field", async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+
+    // jsdom only forwards a label click to its control; the app's WebKit view
+    // also focuses it.
+    const count = requireValue(
+      view.container.querySelector<HTMLElement>('.yaml-search-count'),
+      'expected the match count'
+    );
+    expect(count.closest('label')?.control).toBe(findInput());
   });
 
   it('keeps the count current when the selection leaves a match or the document changes', async () => {

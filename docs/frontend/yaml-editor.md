@@ -27,7 +27,11 @@ data-access/action boundaries.
   between matches come from `core/codemirror/search.ts`
   (`createSearchExtensions`, `findNextMatch`, `findPreviousMatch`):
   CodeMirror's own highlighter draws only while its panel is open, and its
-  find commands open that panel for an invalid regular expression.
+  find commands open that panel for an invalid regular expression. Keys in
+  the find field (Enter, Shift+Enter, arrows) step without focusing the
+  editor, so the next key steps again. The field and count share a `<label>`
+  so a click on the count focuses the field; the input's `aria-label` keeps
+  the count out of its accessible name.
 - Register as an `editor` keyboard surface when the editor needs key ownership.
 - Read-only editors stay focusable (content carries a tabindex): clipboard and
   select-all shortcuts route to the surface containing focus, so an

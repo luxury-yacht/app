@@ -355,23 +355,31 @@ const YamlEditor = ({
     [applySearchQuery]
   );
 
+  // Keys pressed in the find field step without leaving it, so the next key
+  // steps again; the editor scrolls the match into view without focus.
   const handleFindNext = useCallback(() => {
     const view = editorViewRef.current;
-    if (!view || !searchTerm) {
-      return;
+    if (view && searchTerm) {
+      findNextMatch(view);
     }
-    findNextMatch(view);
-    view.focus();
   }, [searchTerm]);
 
   const handleFindPrevious = useCallback(() => {
     const view = editorViewRef.current;
-    if (!view || !searchTerm) {
-      return;
+    if (view && searchTerm) {
+      findPreviousMatch(view);
     }
-    findPreviousMatch(view);
-    view.focus();
   }, [searchTerm]);
+
+  const handleNextButton = useCallback(() => {
+    handleFindNext();
+    editorViewRef.current?.focus();
+  }, [handleFindNext]);
+
+  const handlePreviousButton = useCallback(() => {
+    handleFindPrevious();
+    editorViewRef.current?.focus();
+  }, [handleFindPrevious]);
 
   const handleSearchKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -647,7 +655,7 @@ const YamlEditor = ({
         type: 'action',
         id: 'search-previous',
         icon: <YamlPreviousIcon width={16} height={16} />,
-        onClick: handleFindPrevious,
+        onClick: handlePreviousButton,
         title: 'Previous match',
         ariaLabel: 'Previous match',
         disabled: !searchTerm,
@@ -656,7 +664,7 @@ const YamlEditor = ({
         type: 'action',
         id: 'search-next',
         icon: <YamlNextIcon width={16} height={16} />,
-        onClick: handleFindNext,
+        onClick: handleNextButton,
         title: 'Next match',
         ariaLabel: 'Next match',
         disabled: !searchTerm,
@@ -701,8 +709,8 @@ const YamlEditor = ({
         : []),
     ],
     [
-      handleFindNext,
-      handleFindPrevious,
+      handleNextButton,
+      handlePreviousButton,
       searchState.caseSensitiveMatches,
       searchState.regexMatches,
       searchTerm,
@@ -719,18 +727,21 @@ const YamlEditor = ({
         <div className="yaml-header yaml-editor-header">
           {!!showSearch && (
             <div className="yaml-search-controls">
-              <div className="find-controls">
+              {/* A label, so a click on the count focuses the field; the
+                  field's aria-label keeps the count out of its name. */}
+              <label className="find-controls">
                 <input
                   ref={searchInputRef}
                   className="find-input"
                   type="text"
+                  aria-label={searchPlaceholder}
                   placeholder={searchPlaceholder}
                   value={searchTerm}
                   onChange={handleSearchChange}
                   onKeyDown={handleSearchKeyDown}
                 />
                 {!!matchCountLabel && <span className="yaml-search-count">{matchCountLabel}</span>}
-              </div>
+              </label>
               <IconBar items={searchIconBarItems} />
             </div>
           )}
