@@ -26,33 +26,54 @@
   flex-wrap: wrap;
 }
 
+/* The wrapper draws the find box so the match count sits inside it, right of
+   the text; the input itself is borderless and shrinks to make room. */
 .yaml-search-controls .find-controls {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xs);
-  padding: 0;
-}
-
-.yaml-search-controls .find-controls .find-input {
   width: 175px;
   min-width: 175px;
-  height: auto;
-  padding: 4px 8px;
+  padding: 0;
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--border-radius-sm);
+}
+
+.yaml-search-controls .find-controls:focus-within {
+  border-color: var(--color-accent);
+  box-shadow: var(--dropdown-trigger-focus-shadow);
+}
+
+.yaml-search-controls .find-controls .find-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  padding: 4px 8px;
+  background: transparent;
+  border: none;
   color: var(--color-text);
   font-size: var(--font-size-normal);
   outline: none;
 }
 
 .yaml-search-controls .find-controls .find-input:focus {
-  border-color: var(--color-accent);
+  border: none;
+  box-shadow: none;
 }
 
 .yaml-search-controls .find-controls .find-input::placeholder {
   color: var(--color-text-secondary);
   opacity: 0.6;
+}
+
+.yaml-search-controls .find-controls .yaml-search-count {
+  flex: none;
+  padding-right: 8px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-button);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .yaml-display-error,

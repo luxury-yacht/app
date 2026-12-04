@@ -153,6 +153,9 @@ vi.mock('@codemirror/view', () => ({
     contentAttributes: {
       of: (attrs: unknown) => ({ type: 'contentAttributes', attrs }),
     },
+    editorAttributes: {
+      of: (attrs: unknown) => ({ type: 'editorAttributes', attrs }),
+    },
     domEventHandlers(handlers: unknown) {
       return handlers;
     },
@@ -176,8 +179,6 @@ vi.mock('@codemirror/state', () => ({
 
 vi.mock('@codemirror/search', () => ({
   SearchQuery: codemirrorSearchMocks.SearchQuery,
-  findNext: codemirrorSearchMocks.findNext,
-  findPrevious: codemirrorSearchMocks.findPrevious,
   getSearchQuery: codemirrorSearchMocks.getSearchQuery,
   setSearchQuery: codemirrorSearchMocks.setSearchQuery,
 }));
@@ -188,7 +189,8 @@ vi.mock('@/core/codemirror/theme', () => ({
 
 vi.mock('@/core/codemirror/search', () => ({
   createSearchExtensions: () => ['search-ext'],
-  closeSearchPanel: () => undefined,
+  findNextMatch: codemirrorSearchMocks.findNext,
+  findPreviousMatch: codemirrorSearchMocks.findPrevious,
 }));
 
 const YAML = `

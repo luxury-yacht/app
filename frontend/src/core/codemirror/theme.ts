@@ -39,6 +39,11 @@ const viewStyleSpec = {
   '.cm-cursor': {
     borderLeftColor: 'var(--code-caret)',
   },
+  // A read-only editor still takes focus (for the Edit menu), and CodeMirror
+  // draws its caret in any focused editor.
+  '&.cm-read-only .cm-cursorLayer': {
+    display: 'none',
+  },
   '.cm-scroller': {
     fontFamily: monoFontStack,
     lineHeight: '1.5',
@@ -74,20 +79,18 @@ const viewStyleSpec = {
     outline: '1px solid var(--code-selection-match-outline)',
   },
   '.cm-searchMatch': {
-    backgroundColor: 'var(--code-selection-match-bg) !important',
-    color: 'var(--code-selection-match-text)',
-    outline: '1px solid var(--code-selection-match-outline)',
+    backgroundColor: 'var(--code-search-match-bg) !important',
+    outline: '1px solid var(--code-search-match-outline)',
   },
   '.cm-searchMatch.cm-searchMatch-selected': {
-    backgroundColor: 'var(--code-selection-match-selected-bg) !important',
-    color: 'var(--code-selection-match-selected-text)',
-    outline: '1px solid var(--code-selection-match-outline)',
+    backgroundColor: 'var(--code-search-match-current-bg) !important',
+    color: 'var(--code-search-match-current-text)',
+    outline: '1px solid var(--code-search-match-current-outline)',
   },
-  '.cm-activeLine .cm-searchMatch': {
-    backgroundColor: 'var(--code-selection-match-bg) !important',
-    color: 'var(--code-selection-match-text)',
-    outline: '1px solid var(--code-selection-match-outline)',
-    boxShadow: '0 0 0 1px var(--code-selection-match-outline) inset',
+  // Syntax-token spans sit inside the match mark; on the current match's
+  // solid fill they take its text color so the match stays readable.
+  '.cm-searchMatch.cm-searchMatch-selected *': {
+    color: 'inherit',
   },
   '.cm-activeLine .cm-selectionMatch': {
     backgroundColor: 'var(--code-selection-match-bg)',
@@ -95,94 +98,24 @@ const viewStyleSpec = {
     outline: '1px solid var(--code-selection-match-outline)',
     boxShadow: '0 0 0 1px var(--code-selection-match-outline) inset',
   },
+  // highlightSelectionMatches also marks copies of the current match's text,
+  // nested inside their search marks; the search mark alone shows them, so
+  // every match looks the same.
+  '.cm-searchMatch .cm-selectionMatch': {
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    outline: 'none',
+    boxShadow: 'none',
+  },
   '.cm-matchingBracket, .cm-nonmatchingBracket': {
     backgroundColor: 'var(--code-matching-bracket-bg)',
     outline: '1px solid var(--code-matching-bracket-outline)',
     color: 'var(--code-text-primary)',
   },
-  '.cm-panels, .cm-tooltip': {
+  '.cm-tooltip': {
     backgroundColor: 'var(--code-background)',
     color: 'var(--code-text-primary)',
     border: '1px solid var(--code-border)',
-  },
-  '.cm-panel.cm-search': {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '0.5rem',
-    padding: '0.5rem 0.75rem',
-    backgroundColor: 'var(--code-background)',
-    borderBottom: '1px solid var(--code-border)',
-  },
-  '.cm-panel.cm-search .cm-textfield': {
-    minWidth: '12rem',
-    padding: '0.35rem 0.5rem',
-    backgroundColor: 'var(--code-surface)',
-    color: 'var(--code-text-primary)',
-    border: '1px solid var(--code-border)',
-    borderRadius: 'var(--border-radius-sm)',
-  },
-  '.cm-panel.cm-search .cm-textfield:focus': {
-    outline: '1px solid var(--code-focus-ring)',
-    outlineOffset: '1px',
-  },
-  '.cm-panel.cm-search .cm-search-primary': {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '0.5rem',
-    width: '100%',
-  },
-  '.cm-panel.cm-search .cm-search-primary input[name="search"]': {
-    flex: '1 1 16rem',
-    minWidth: '12rem',
-  },
-  '.cm-panel.cm-search .cm-button': {
-    border: '1px solid var(--code-border)',
-    borderRadius: 'var(--border-radius-sm)',
-    backgroundColor: 'var(--code-button-bg)',
-    color: 'var(--code-text-primary)',
-    padding: '0.3rem 0.75rem',
-    fontSize: '0.85rem',
-    cursor: 'pointer',
-  },
-  '.cm-panel.cm-search .cm-button:hover': {
-    backgroundColor: 'var(--code-button-hover-bg)',
-  },
-  '.cm-panel.cm-search button[name="close"]': {
-    marginLeft: 'auto',
-    fontSize: '1.2rem',
-    lineHeight: 1,
-    padding: '0.15rem 0.45rem',
-  },
-  '.cm-panel.cm-search .cm-search-nav': {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.35rem',
-  },
-  '.cm-panel.cm-search .cm-search-replace, .cm-panel.cm-search .cm-search-advanced': {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '0.5rem',
-    width: '100%',
-  },
-  '.cm-panel.cm-search .cm-search-replace': {
-    marginTop: '0.25rem',
-  },
-  '.cm-panel.cm-search .cm-search-advanced': {
-    marginTop: '0.25rem',
-  },
-  '.cm-panel.cm-search .cm-search-replace[hidden], .cm-panel.cm-search .cm-search-advanced[hidden]':
-    {
-      display: 'none',
-    },
-  '.cm-panel.cm-search label': {
-    fontSize: '0.85rem',
-    color: 'var(--code-text-muted)',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '0.25rem',
   },
   '.cm-tooltip-autocomplete ul': {
     fontFamily: monoFontStack,

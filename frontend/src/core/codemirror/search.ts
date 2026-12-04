@@ -1,306 +1,214 @@
 /**
  * frontend/src/core/codemirror/search.ts
  *
- * Module source for search.
- * Implements search logic for the core layer.
+ * Search for editors that draw their own search controls: CodeMirror's search
+ * state and find commands, match highlighting, and the match count. The
+ * editor never opens CodeMirror's own search panel.
  */
 
 import {
-  closeSearchPanel as cmCloseSearchPanel,
-  openSearchPanel as cmOpenSearchPanel,
+  findNext,
+  findPrevious,
   getSearchQuery,
   highlightSelectionMatches,
-  SearchQuery,
+  type SearchQuery,
   search,
-  searchKeymap,
-  setSearchQuery,
 } from '@codemirror/search';
-import type { Extension } from '@codemirror/state';
-import { type EditorView, type KeyBinding, keymap } from '@codemirror/view';
+import { type EditorState, type Extension, RangeSetBuilder } from '@codemirror/state';
+import {
+  Decoration,
+  type DecorationSet,
+  type EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+} from '@codemirror/view';
 
 export interface SearchExtensionOptions {
-  // When true, show the search panel at the top of the editor.
-  // Defaults to true to match our existing layout.
-  top?: boolean;
-  // When true, include the custom search keymap bindings (Mod+F, Mod+Alt+F).
-  // Disable when the host component provides its own shortcuts.
-  enableKeymap?: boolean;
+  // Receives the search's match count and current match whenever either
+  // changes; null while the search is empty.
+  onMatchSummaryChange: (summary: SearchMatchSummary | null) => void;
 }
 
-type PanelMode = 'find' | 'replace';
-
-interface EnhanceOptions {
-  mode?: PanelMode;
+export interface SearchMatchSummary {
+  // Matches counted, at most MAX_COUNTED_SEARCH_MATCHES.
+  total: number;
+  // 1-based position of the match the main selection covers, or null when
+  // the selection is not on a match.
+  current: number | null;
+  // True when the document holds more matches than were counted.
+  more: boolean;
 }
+
+// Bounds the ranges kept per document change, so a broad regular expression
+// over a large document cannot allocate without limit on every edit.
+export const MAX_COUNTED_SEARCH_MATCHES = 10_000;
+
+interface MatchRange {
+  from: number;
+  to: number;
+}
+
+interface CountedMatches {
+  ranges: MatchRange[];
+  more: boolean;
+}
+
+const matchMark = Decoration.mark({ class: 'cm-searchMatch' });
+const currentMatchMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-selected' });
+
+const isSelectedRange = (state: EditorState, { from, to }: MatchRange): boolean =>
+  state.selection.main.from === from && state.selection.main.to === to;
+
+// CodeMirror's own match highlighter draws nothing unless its search panel is
+// open, and the app draws its own search controls instead of that panel.
+const buildMatchDecorations = (view: EditorView): DecorationSet => {
+  const query = getSearchQuery(view.state);
+  if (!query.valid) {
+    return Decoration.none;
+  }
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const { from, to } of view.visibleRanges) {
+    const cursor = query.getCursor(view.state, from, to);
+    for (let next = cursor.next(); !next.done; next = cursor.next()) {
+      const match = next.value;
+      if (match.to > match.from) {
+        builder.add(
+          match.from,
+          match.to,
+          isSelectedRange(view.state, match) ? currentMatchMark : matchMark
+        );
+      }
+    }
+  }
+  return builder.finish();
+};
+
+const searchQueryChanged = (update: ViewUpdate): boolean =>
+  getSearchQuery(update.state) !== getSearchQuery(update.startState);
+
+const searchMatchHighlighter = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+
+    constructor(view: EditorView) {
+      this.decorations = buildMatchDecorations(view);
+    }
+
+    update(update: ViewUpdate) {
+      if (
+        searchQueryChanged(update) ||
+        update.docChanged ||
+        update.selectionSet ||
+        update.viewportChanged
+      ) {
+        this.decorations = buildMatchDecorations(update.view);
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations }
+);
+
+const countMatches = (state: EditorState, query: SearchQuery): CountedMatches => {
+  const ranges: MatchRange[] = [];
+  if (!query.valid) {
+    return { ranges, more: false };
+  }
+  const cursor = query.getCursor(state);
+  for (let next = cursor.next(); !next.done; next = cursor.next()) {
+    if (ranges.length === MAX_COUNTED_SEARCH_MATCHES) {
+      return { ranges, more: true };
+    }
+    ranges.push({ from: next.value.from, to: next.value.to });
+  }
+  return { ranges, more: false };
+};
+
+// Ranges come from one forward cursor, so their starts strictly increase.
+const selectedMatchIndex = (state: EditorState, ranges: MatchRange[]): number => {
+  const { from } = state.selection.main;
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const start = ranges[middle].from;
+    if (start === from) {
+      return isSelectedRange(state, ranges[middle]) ? middle : -1;
+    }
+    if (start < from) {
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return -1;
+};
+
+const summarizeMatches = (
+  state: EditorState,
+  query: SearchQuery,
+  matches: CountedMatches
+): SearchMatchSummary | null => {
+  if (!query.search) {
+    return null;
+  }
+  const index = selectedMatchIndex(state, matches.ranges);
+  return {
+    total: matches.ranges.length,
+    current: index < 0 ? null : index + 1,
+    more: matches.more,
+  };
+};
+
+const sameSummary = (left: SearchMatchSummary | null, right: SearchMatchSummary | null): boolean =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.total === right.total &&
+    left.current === right.current &&
+    left.more === right.more);
+
+// Counts the matches once per query or document change; a selection change
+// only looks up which counted match it covers.
+const searchMatchReporter = (onChange: (summary: SearchMatchSummary | null) => void) =>
+  ViewPlugin.define((view) => {
+    let query = getSearchQuery(view.state);
+    let matches = countMatches(view.state, query);
+    let reported: SearchMatchSummary | null = null;
+    return {
+      update(update: ViewUpdate) {
+        if (searchQueryChanged(update) || update.docChanged) {
+          query = getSearchQuery(update.state);
+          matches = countMatches(update.state, query);
+        } else if (!update.selectionSet) {
+          return;
+        }
+        const summary = summarizeMatches(update.state, query, matches);
+        if (!sameSummary(summary, reported)) {
+          reported = summary;
+          onChange(summary);
+        }
+      },
+    };
+  });
+
+// CodeMirror's find commands open its own search panel when the query is
+// invalid (an unfinished regular expression); step only through valid ones.
+export const findNextMatch = (view: EditorView): boolean =>
+  getSearchQuery(view.state).valid && findNext(view);
+
+export const findPreviousMatch = (view: EditorView): boolean =>
+  getSearchQuery(view.state).valid && findPrevious(view);
 
 /**
- * Returns a reusable set of CodeMirror search extensions including the
- * search state, panel, keymap, and selection highlighting.
+ * Returns the search extensions: CodeMirror's search state (the query the
+ * find commands use), selection and search-match highlighting, and the
+ * match-count reporter.
  */
-export const createSearchExtensions = (options: SearchExtensionOptions = {}): Extension[] => {
-  const { top = true, enableKeymap = true } = options;
-  const extensions: Extension[] = [search({ top }), highlightSelectionMatches()];
-
-  if (!enableKeymap) {
-    return extensions;
-  }
-
-  const customBindings: KeyBinding[] = [
-    {
-      key: 'Mod-f',
-      run: (view) => {
-        openSearchPanel(view);
-        return true;
-      },
-      preventDefault: true,
-      scope: 'editor search-panel',
-    },
-    {
-      key: 'Mod-Alt-f',
-      run: (view) => {
-        if (view.state.readOnly) {
-          openSearchPanel(view);
-        } else {
-          openReplacePanel(view);
-        }
-        return true;
-      },
-      preventDefault: true,
-      scope: 'editor search-panel',
-    },
-  ];
-
-  const filteredSearchKeymap = searchKeymap.filter(
-    (binding) => binding.key !== 'Mod-f' && binding.key !== 'Escape'
-  );
-
-  extensions.push(keymap.of([...customBindings, ...filteredSearchKeymap]));
-
-  return extensions;
-};
-
-export const openSearchPanel = (view: EditorView | null | undefined): boolean => {
-  if (!view) {
-    return false;
-  }
-  const opened = cmOpenSearchPanel(view);
-  enhanceSearchPanel(view, { mode: 'find' });
-  return opened;
-};
-
-export const openReplacePanel = (view: EditorView | null | undefined): boolean => {
-  if (!view) {
-    return false;
-  }
-
-  const opened = cmOpenSearchPanel(view);
-  enhanceSearchPanel(view, { mode: 'replace' });
-
-  if (view.state.readOnly) {
-    return opened;
-  }
-
-  const current = getSearchQuery(view.state);
-  const query = new SearchQuery({
-    search: current.search,
-    caseSensitive: current.caseSensitive,
-    literal: current.literal,
-    regexp: current.regexp,
-    wholeWord: current.wholeWord,
-    replace: current.replace,
-  });
-
-  view.dispatch({
-    effects: setSearchQuery.of(query),
-  });
-
-  window.requestAnimationFrame(() => {
-    const replaceInput = findSearchElement<HTMLInputElement>(view, 'input[name="replace"]');
-    replaceInput?.focus();
-    replaceInput?.select();
-  });
-
-  return opened;
-};
-
-export const closeSearchPanel = (view: EditorView | null | undefined): boolean => {
-  if (!view) {
-    return false;
-  }
-  return cmCloseSearchPanel(view);
-};
-
-const findSearchElement = <T extends HTMLElement>(view: EditorView, selector: string): T | null => {
-  const root = view.dom.parentElement ?? view.dom;
-  return (root.querySelector(`.cm-search ${selector}`) as T | null) ?? null;
-};
-
-const enhanceSearchPanel = (view: EditorView, options: EnhanceOptions = {}, retries = 3): void => {
-  const panel = getSearchPanel(view);
-  if (!panel) {
-    if (retries > 0) {
-      window.requestAnimationFrame(() => enhanceSearchPanel(view, options, retries - 1));
-    }
-    return;
-  }
-
-  const mode = options.mode ?? (panel.dataset.mode as PanelMode | undefined) ?? 'find';
-  panel.dataset.mode = mode;
-
-  layoutSearchPanel(panel);
-};
-
-const getSearchPanel = (view: EditorView): HTMLElement | null => {
-  const root = view.dom.parentElement ?? view.dom;
-  return root.querySelector<HTMLElement>('.cm-search');
-};
-
-const removeNativeSearchLayout = (panel: HTMLElement): void => {
-  panel.querySelectorAll('br').forEach((br) => {
-    br.remove();
-  });
-  panel.querySelector<HTMLButtonElement>('button[name="close"]')?.remove();
-  panel.querySelector<HTMLButtonElement>('button[name="select"]')?.remove();
-};
-
-const getOrCreateSearchRow = (panel: HTMLElement, className: string): HTMLDivElement => {
-  const existing = panel.querySelector<HTMLDivElement>(`.${className}`);
-  if (existing) {
-    return existing;
-  }
-  const row = document.createElement('div');
-  row.className = className;
-  return row;
-};
-
-const updateNavButton = (button: HTMLButtonElement | null, label: '<' | '>'): void => {
-  if (!button) {
-    return;
-  }
-  const accessibleLabel = label === '>' ? 'Next match' : 'Previous match';
-  button.textContent = label;
-  button.setAttribute('aria-label', accessibleLabel);
-  button.title = accessibleLabel;
-};
-
-const preparePrimarySearchRow = (panel: HTMLElement): HTMLDivElement => {
-  const primaryRow = getOrCreateSearchRow(panel, 'cm-search-primary');
-  const searchInput = panel.querySelector<HTMLInputElement>('input[name="search"]');
-
-  if (searchInput && searchInput.parentElement !== primaryRow) {
-    primaryRow.insertBefore(searchInput, primaryRow.firstChild ?? null);
-  }
-  return primaryRow;
-};
-
-const prepareSearchNavigation = (panel: HTMLElement, primaryRow: HTMLDivElement): void => {
-  const navRow = getOrCreateSearchRow(panel, 'cm-search-nav');
-  const previousButton = panel.querySelector<HTMLButtonElement>('button[name="prev"]');
-  const nextButton = panel.querySelector<HTMLButtonElement>('button[name="next"]');
-  navRow.replaceChildren();
-
-  updateNavButton(previousButton, '<');
-  updateNavButton(nextButton, '>');
-  if (previousButton) {
-    navRow.appendChild(previousButton);
-  }
-  if (nextButton) {
-    navRow.appendChild(nextButton);
-  }
-  if (navRow.parentElement !== primaryRow) {
-    primaryRow.appendChild(navRow);
-  }
-};
-
-const prepareReplaceSearchRow = (panel: HTMLElement, mode: PanelMode): HTMLDivElement | null => {
-  const replaceInput = panel.querySelector<HTMLInputElement>('input[name="replace"]');
-  const replaceButtons = panel.querySelectorAll<HTMLButtonElement>(
-    'button[name="replace"], button[name="replaceAll"]'
-  );
-  const existing = panel.querySelector<HTMLDivElement>('.cm-search-replace');
-  if (!replaceInput && replaceButtons.length === 0) {
-    existing?.remove();
-    return null;
-  }
-
-  const container = existing ?? getOrCreateSearchRow(panel, 'cm-search-replace');
-  if (replaceInput && replaceInput.parentElement !== container) {
-    container.appendChild(replaceInput);
-  }
-  replaceButtons.forEach((button) => {
-    if (button.parentElement !== container) {
-      container.appendChild(button);
-    }
-  });
-  const showReplace = mode === 'replace';
-  container.toggleAttribute('hidden', !showReplace);
-  container.setAttribute('aria-hidden', showReplace ? 'false' : 'true');
-  return container;
-};
-
-const prepareAdvancedSearchRow = (panel: HTMLElement): HTMLDivElement | null => {
-  const labels = Array.from(panel.querySelectorAll<HTMLLabelElement>('label'));
-  const existing = panel.querySelector<HTMLDivElement>('.cm-search-advanced');
-  if (labels.length === 0) {
-    existing?.remove();
-    return null;
-  }
-
-  const advanced = existing ?? getOrCreateSearchRow(panel, 'cm-search-advanced');
-  advanced.replaceChildren(...labels);
-  advanced.hidden = true;
-  advanced.setAttribute('aria-hidden', 'true');
-  return advanced;
-};
-
-const orderSearchRows = (
-  panel: HTMLElement,
-  primaryRow: HTMLDivElement,
-  replaceRow: HTMLDivElement | null,
-  advancedRow: HTMLDivElement | null
-): void => {
-  const rows = [advancedRow, replaceRow, primaryRow];
-  for (const row of rows) {
-    if (row) {
-      panel.insertBefore(row, panel.firstChild);
-    }
-  }
-};
-
-const layoutSearchPanel = (panel: HTMLElement): void => {
-  removeNativeSearchLayout(panel);
-  const mode = (panel.dataset.mode as PanelMode | undefined) ?? 'find';
-  const primaryRow = preparePrimarySearchRow(panel);
-  prepareSearchNavigation(panel, primaryRow);
-  const replaceRow = prepareReplaceSearchRow(panel, mode);
-  const advancedRow = prepareAdvancedSearchRow(panel);
-  orderSearchRows(panel, primaryRow, replaceRow, advancedRow);
-};
-
-interface EnsureSearchPanelOptions {
-  preserveFocus?: boolean;
-}
-
-export const ensureSearchPanelVisible = (
-  view: EditorView | null | undefined,
-  mode: PanelMode = 'find',
-  options: EnsureSearchPanelOptions = {}
-): boolean => {
-  if (!view) {
-    return false;
-  }
-
-  const { preserveFocus = false } = options;
-
-  const opened = mode === 'replace' ? openReplacePanel(view) : openSearchPanel(view);
-
-  if (opened && preserveFocus) {
-    window.requestAnimationFrame(() => {
-      if (!view.hasFocus) {
-        view.focus();
-      }
-    });
-  }
-
-  return opened;
-};
+export const createSearchExtensions = ({
+  onMatchSummaryChange,
+}: SearchExtensionOptions): Extension[] => [
+  search(),
+  highlightSelectionMatches(),
+  searchMatchHighlighter,
+  searchMatchReporter(onMatchSummaryChange),
+];
