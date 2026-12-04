@@ -13,9 +13,17 @@ import {
   highlightSelectionMatches,
   type SearchQuery,
   search,
+  setSearchQuery,
 } from '@codemirror/search';
-import { type EditorState, type Extension, RangeSetBuilder } from '@codemirror/state';
 import {
+  type EditorState,
+  type Extension,
+  RangeSetBuilder,
+  StateField,
+  type Transaction,
+} from '@codemirror/state';
+import {
+  type Command,
   Decoration,
   type DecorationSet,
   type EditorView,
@@ -32,8 +40,8 @@ export interface SearchExtensionOptions {
 export interface SearchMatchSummary {
   // Matches counted, at most MAX_COUNTED_SEARCH_MATCHES.
   total: number;
-  // 1-based position of the match the main selection covers, or null when
-  // the selection is not on a match.
+  // 1-based position of the current match (the one last stepped to or
+  // selected), or null when there is none or an edit removed it.
   current: number | null;
   // True when the document holds more matches than were counted.
   more: boolean;
@@ -56,8 +64,63 @@ interface CountedMatches {
 const matchMark = Decoration.mark({ class: 'cm-searchMatch' });
 const currentMatchMark = Decoration.mark({ class: 'cm-searchMatch cm-searchMatch-selected' });
 
-const isSelectedRange = (state: EditorState, { from, to }: MatchRange): boolean =>
-  state.selection.main.from === from && state.selection.main.to === to;
+const sameRange = (left: MatchRange, right: MatchRange): boolean =>
+  left.from === right.from && left.to === right.to;
+
+// The query in force after a transaction. A state field's update cannot read
+// the transaction's new state, so this reads the query effects instead.
+const queryAfter = (tr: Transaction): SearchQuery => {
+  let query = getSearchQuery(tr.startState);
+  for (const effect of tr.effects) {
+    if (effect.is(setSearchQuery)) {
+      query = effect.value;
+    }
+  }
+  return query;
+};
+
+// The match a transaction leaves the main selection exactly on, if any.
+const matchAtSelection = (tr: Transaction): MatchRange | null => {
+  const { from, to } = tr.newSelection.main;
+  const query = queryAfter(tr);
+  if (from === to || !query.valid) {
+    return null;
+  }
+  const first = query.getCursor(tr.newDoc, from, to).next();
+  return !first.done && first.value.from === from && first.value.to === to ? { from, to } : null;
+};
+
+const nextCurrentMatch = (current: MatchRange | null, tr: Transaction): MatchRange | null => {
+  const queryChanged = tr.effects.some((effect) => effect.is(setSearchQuery));
+  if (queryChanged || tr.selection) {
+    const selected = matchAtSelection(tr);
+    if (selected) {
+      return current && !tr.docChanged && sameRange(current, selected) ? current : selected;
+    }
+    if (queryChanged) {
+      return null;
+    }
+  }
+  if (!current || !tr.docChanged) {
+    return current;
+  }
+  return { from: tr.changes.mapPos(current.from, 1), to: tr.changes.mapPos(current.to, -1) };
+};
+
+// The current match: the one the user last stepped to or selected. A
+// selection elsewhere (a click in the text) leaves it current, edits move it
+// with its text, and a new query starts over from the selection. An edit that
+// removes its text leaves a range no match equals, so none reads as current.
+const currentMatchField = StateField.define<MatchRange | null>({
+  create: () => null,
+  update: nextCurrentMatch,
+});
+
+const currentMatch = (state: EditorState): MatchRange | null =>
+  state.field(currentMatchField, false) ?? null;
+
+const currentMatchChanged = (update: ViewUpdate): boolean =>
+  currentMatch(update.state) !== currentMatch(update.startState);
 
 // CodeMirror's own match highlighter draws nothing unless its search panel is
 // open, and the app draws its own search controls instead of that panel.
@@ -66,6 +129,7 @@ const buildMatchDecorations = (view: EditorView): DecorationSet => {
   if (!query.valid) {
     return Decoration.none;
   }
+  const current = currentMatch(view.state);
   const builder = new RangeSetBuilder<Decoration>();
   for (const { from, to } of view.visibleRanges) {
     const cursor = query.getCursor(view.state, from, to);
@@ -75,7 +139,7 @@ const buildMatchDecorations = (view: EditorView): DecorationSet => {
         builder.add(
           match.from,
           match.to,
-          isSelectedRange(view.state, match) ? currentMatchMark : matchMark
+          current && sameRange(current, match) ? currentMatchMark : matchMark
         );
       }
     }
@@ -98,7 +162,7 @@ const searchMatchHighlighter = ViewPlugin.fromClass(
       if (
         searchQueryChanged(update) ||
         update.docChanged ||
-        update.selectionSet ||
+        currentMatchChanged(update) ||
         update.viewportChanged
       ) {
         this.decorations = buildMatchDecorations(update.view);
@@ -124,17 +188,20 @@ const countMatches = (state: EditorState, query: SearchQuery): CountedMatches =>
 };
 
 // Ranges come from one forward cursor, so their starts strictly increase.
-const selectedMatchIndex = (state: EditorState, ranges: MatchRange[]): number => {
-  const { from } = state.selection.main;
+const currentMatchIndex = (state: EditorState, ranges: MatchRange[]): number => {
+  const current = currentMatch(state);
+  if (!current) {
+    return -1;
+  }
   let low = 0;
   let high = ranges.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
     const start = ranges[middle].from;
-    if (start === from) {
-      return isSelectedRange(state, ranges[middle]) ? middle : -1;
+    if (start === current.from) {
+      return sameRange(current, ranges[middle]) ? middle : -1;
     }
-    if (start < from) {
+    if (start < current.from) {
       low = middle + 1;
     } else {
       high = middle - 1;
@@ -151,7 +218,7 @@ const summarizeMatches = (
   if (!query.search) {
     return null;
   }
-  const index = selectedMatchIndex(state, matches.ranges);
+  const index = currentMatchIndex(state, matches.ranges);
   return {
     total: matches.ranges.length,
     current: index < 0 ? null : index + 1,
@@ -167,8 +234,8 @@ const sameSummary = (left: SearchMatchSummary | null, right: SearchMatchSummary 
     left.current === right.current &&
     left.more === right.more);
 
-// Counts the matches once per query or document change; a selection change
-// only looks up which counted match it covers.
+// Counts the matches once per query or document change; a new current match
+// only looks up its place among the counted ones.
 const searchMatchReporter = (onChange: (summary: SearchMatchSummary | null) => void) =>
   ViewPlugin.define((view) => {
     let query = getSearchQuery(view.state);
@@ -179,7 +246,7 @@ const searchMatchReporter = (onChange: (summary: SearchMatchSummary | null) => v
         if (searchQueryChanged(update) || update.docChanged) {
           query = getSearchQuery(update.state);
           matches = countMatches(update.state, query);
-        } else if (!update.selectionSet) {
+        } else if (!currentMatchChanged(update)) {
           return;
         }
         const summary = summarizeMatches(update.state, query, matches);
@@ -191,23 +258,37 @@ const searchMatchReporter = (onChange: (summary: SearchMatchSummary | null) => v
     };
   });
 
-// CodeMirror's find commands open its own search panel when the query is
-// invalid (an unfinished regular expression); step only through valid ones.
-export const findNextMatch = (view: EditorView): boolean =>
-  getSearchQuery(view.state).valid && findNext(view);
+// CodeMirror's find commands step from the main selection, so a selection
+// moved off the current match first goes back to it; and they open its own
+// search panel for an invalid query (an unfinished regular expression), so
+// only valid ones step.
+const stepFromCurrentMatch = (view: EditorView, find: Command): boolean => {
+  if (!getSearchQuery(view.state).valid) {
+    return false;
+  }
+  const current = currentMatch(view.state);
+  const { main } = view.state.selection;
+  if (current && !sameRange(current, main)) {
+    view.dispatch({ selection: { anchor: current.from, head: current.to } });
+  }
+  return find(view);
+};
+
+export const findNextMatch = (view: EditorView): boolean => stepFromCurrentMatch(view, findNext);
 
 export const findPreviousMatch = (view: EditorView): boolean =>
-  getSearchQuery(view.state).valid && findPrevious(view);
+  stepFromCurrentMatch(view, findPrevious);
 
 /**
  * Returns the search extensions: CodeMirror's search state (the query the
- * find commands use), selection and search-match highlighting, and the
- * match-count reporter.
+ * find commands use), the current match, selection and search-match
+ * highlighting, and the match-count reporter.
  */
 export const createSearchExtensions = ({
   onMatchSummaryChange,
 }: SearchExtensionOptions): Extension[] => [
   search(),
+  currentMatchField,
   highlightSelectionMatches(),
   searchMatchHighlighter,
   searchMatchReporter(onMatchSummaryChange),

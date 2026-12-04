@@ -27,7 +27,11 @@ data-access/action boundaries.
   between matches come from `core/codemirror/search.ts`
   (`createSearchExtensions`, `findNextMatch`, `findPreviousMatch`):
   CodeMirror's own highlighter draws only while its panel is open, and its
-  find commands open that panel for an invalid regular expression. Keys in
+  find commands open that panel for an invalid regular expression. The
+  current match (count and solid fill) is the one last stepped to or
+  selected, held in editor state rather than read from the selection: a
+  click elsewhere keeps it, the next step goes on from it, edits move it, and
+  a new query starts over. Keys in
   the find field (Enter, Shift+Enter, arrows) step without focusing the
   editor, so the next key steps again. The field and count share a `<label>`
   so a click on the count focuses the field; the input's `aria-label` keeps

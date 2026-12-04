@@ -392,18 +392,46 @@ describe('search', () => {
     expect(count.closest('label')?.control).toBe(findInput());
   });
 
-  it('keeps the count current when the selection leaves a match or the document changes', async () => {
+  it('keeps the match last stepped to current while the selection moves elsewhere', async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+
+    // A click elsewhere in the text moves the selection, not the current match.
+    await select(0, 0);
+    expect(matchCount()).toBe('2/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(1));
+
+    // The next step goes on from the current match, not from the click.
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('3/3');
+
+    // Selecting a match makes it current.
+    await select(DEMO_POSITIONS[0], DEMO_POSITIONS[0] + 'demo'.length);
+    expect(matchCount()).toBe('1/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(0));
+  });
+
+  it('follows the current match through edits until an edit removes it', async () => {
     await start({ value: SEARCH_YAML, editable: true });
     await typeSearch('demo');
+    await select(0, 0);
     expect(matchCount()).toBe('1/3');
 
-    await select(0, 0);
+    // A new match ahead of the current one moves it to second place.
+    await userEdit(0, 0, '# demo\n');
+    expect(matchCount()).toBe('2/4');
+    expect(highlighted()).toHaveLength(4);
+
+    // With the current match deleted none is current, and the next step goes
+    // on from where it was.
+    const current = DEMO_POSITIONS[0] + '# demo\n'.length;
+    await userEdit(current, current + 'demo'.length, '');
     expect(matchCount()).toBe('–/3');
     expect(highlighted().some((match) => match.current)).toBe(false);
-
-    await userEdit(0, 0, '# demo\n');
-    expect(matchCount()).toBe('–/4');
-    expect(highlighted()).toHaveLength(4);
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
   });
 
   it('stops counting a very broad search at the cap and says there are more', async () => {
