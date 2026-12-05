@@ -183,6 +183,16 @@ export interface AppSettings {
     "paletteBrightnessDark": number;
 
     /**
+     * Tint skips the main background step in light mode
+     */
+    "palettePreserveBackgroundLight": boolean;
+
+    /**
+     * Tint skips the main background step in dark mode
+     */
+    "palettePreserveBackgroundDark": boolean;
+
+    /**
      * Custom accent hex for light mode (empty = default)
      */
     "accentColorLight": string;
@@ -909,6 +919,16 @@ export interface Theme {
      * -50 to +50
      */
     "paletteBrightnessDark": number;
+
+    /**
+     * Tint skips the main background step
+     */
+    "palettePreserveBackgroundLight": boolean;
+
+    /**
+     * Tint skips the main background step
+     */
+    "palettePreserveBackgroundDark": boolean;
 
     /**
      * Hex "#rrggbb" or empty for default

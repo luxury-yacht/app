@@ -71,6 +71,8 @@ type AppSettings struct {
 	PaletteHueDark                           int      `json:"paletteHueDark"`                           // Hue for gray palette tint in dark mode
 	PaletteSaturationDark                    int      `json:"paletteSaturationDark"`                    // Saturation intensity for gray palette tint in dark mode
 	PaletteBrightnessDark                    int      `json:"paletteBrightnessDark"`                    // Brightness offset for gray palette in dark mode
+	PalettePreserveBackgroundLight           bool     `json:"palettePreserveBackgroundLight"`           // Tint skips the main background step in light mode
+	PalettePreserveBackgroundDark            bool     `json:"palettePreserveBackgroundDark"`            // Tint skips the main background step in dark mode
 	AccentColorLight                         string   `json:"accentColorLight"`                         // Custom accent hex for light mode (empty = default)
 	AccentColorDark                          string   `json:"accentColorDark"`                          // Custom accent hex for dark mode (empty = default)
 	LinkColorLight                           string   `json:"linkColorLight"`                           // Custom link hex for light mode (empty = default)
@@ -114,6 +116,9 @@ type Theme struct {
 	PaletteHueDark         int `json:"paletteHueDark"`         // 0-360
 	PaletteSaturationDark  int `json:"paletteSaturationDark"`  // 0-100
 	PaletteBrightnessDark  int `json:"paletteBrightnessDark"`  // -50 to +50
+
+	PalettePreserveBackgroundLight bool `json:"palettePreserveBackgroundLight"` // Tint skips the main background step
+	PalettePreserveBackgroundDark  bool `json:"palettePreserveBackgroundDark"`  // Tint skips the main background step
 
 	AccentColorLight string `json:"accentColorLight,omitempty"` // Hex "#rrggbb" or empty for default
 	AccentColorDark  string `json:"accentColorDark,omitempty"`  // Hex "#rrggbb" or empty for default

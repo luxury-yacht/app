@@ -1,6 +1,7 @@
 ### Added
 
 - Added "Open Logs", "Open Events", "Edit YAML", and "Open Shell" to right-click context menus for objects that support those operations
+- Added a "Preserve background" theme option (Settings → Appearance) that keeps the tint off the main background so text stays readable. Light and dark mode each have their own setting.
 
 ### Changed
 

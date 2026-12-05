@@ -13,13 +13,14 @@
  * (test-utils/appState); the clipboard is the Wails runtime's.
  */
 
-import type { EditorView } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 import { Clipboard } from '@wailsio/runtime';
 import { act, type ComponentProps, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_COUNTED_SEARCH_MATCHES } from '@/core/codemirror/search';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
+import { changeAppearanceMode } from '@/utils/appearanceMode';
 import { isMacPlatform } from '@/utils/platform';
 import YamlEditor from './YamlEditor';
 
@@ -588,5 +589,26 @@ describe('protected ranges', () => {
 
     expect(resolver).toHaveBeenLastCalledWith(current);
     expect(protectedText()).toEqual([]);
+  });
+});
+
+describe('appearance', () => {
+  // CodeMirror picks its own dark-background defaults (selection, cursor) from
+  // the editor's theme type, so the app's light/dark switch has to reach it.
+  it('follows the app between light and dark', async () => {
+    app.preferences({ appearanceMode: 'light' });
+    app.backend.answer('UpdateAppPreferences', (request) => ({
+      settings: null,
+      changedKeys: (request.changes ?? []).map(({ key }) => key),
+    }));
+    await start();
+    const isDark = () =>
+      requireValue(editor, 'expected the editor').state.facet(EditorView.darkTheme);
+    expect(isDark()).toBe(false);
+
+    await act(async () => changeAppearanceMode('dark'));
+    await app.settle();
+
+    expect(isDark()).toBe(true);
   });
 });

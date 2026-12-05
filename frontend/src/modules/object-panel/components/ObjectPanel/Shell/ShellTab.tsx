@@ -38,6 +38,7 @@ import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import ContextMenu from '@shared/components/ContextMenu';
 import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
+import { useAppearanceChange } from '@shared/hooks/useAppearanceChange';
 import { useVirtualScrollbar } from '@shared/scrollbars/useVirtualScrollbar';
 import { resolveTerminalTheme, toXtermThemeDefinition } from '@shared/terminal/terminalTheme';
 import { buildCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
@@ -646,19 +647,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
     };
   }, [disposeTerminal]);
 
-  useEffect(() => {
-    const checkAppearanceMode = () => {
-      applyTerminalTheme();
-    };
-
-    const observer = new MutationObserver(checkAppearanceMode);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-appearance-mode', 'class'],
-    });
-
-    return () => observer.disconnect();
-  }, [applyTerminalTheme]);
+  useAppearanceChange(applyTerminalTheme);
 
   useEffect(() => {
     if (!terminalReady || !isActive) {

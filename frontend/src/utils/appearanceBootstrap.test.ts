@@ -16,6 +16,7 @@ describe('appearanceBootstrap', () => {
       paletteHue: 210,
       paletteSaturation: 50,
       paletteBrightness: 10,
+      palettePreserveBackground: false,
       accentColor: '#326ce5',
       linkColor: '#525252',
     });
@@ -28,11 +29,34 @@ describe('appearanceBootstrap', () => {
     expect(variables['--color-accent-dark-500']).toBeUndefined();
   });
 
+  // The first paint must match the live page, which keeps --color-bg's step
+  // (light: --color-base-50, dark: --color-base-900) untinted when preserved.
+  it.each([
+    ['light', '--color-base-50', '--color-base-900'],
+    ['dark', '--color-base-900', '--color-base-50'],
+  ] as const)(
+    'leaves the %s main background step untinted when preserved',
+    (mode, background, other) => {
+      const variables = buildAppearanceBootstrapVariables(mode, {
+        paletteHue: 210,
+        paletteSaturation: 50,
+        paletteBrightness: 0,
+        palettePreserveBackground: true,
+        accentColor: '',
+        linkColor: '',
+      });
+
+      expect(variables[background]).toBeUndefined();
+      expect(variables[other]).toMatch(/^hsl\(210,/);
+    }
+  );
+
   it('omits inactive palette and empty color overrides', () => {
     const variables = buildAppearanceBootstrapVariables('dark', {
       paletteHue: 0,
       paletteSaturation: 0,
       paletteBrightness: 0,
+      palettePreserveBackground: false,
       accentColor: '',
       linkColor: '',
     });
@@ -46,6 +70,7 @@ describe('appearanceBootstrap', () => {
         paletteHue: 0,
         paletteSaturation: 0,
         paletteBrightness: 0,
+        palettePreserveBackground: false,
         accentColor: '#326ce5',
         linkColor: '',
       },
@@ -53,6 +78,7 @@ describe('appearanceBootstrap', () => {
         paletteHue: 30,
         paletteSaturation: 25,
         paletteBrightness: -5,
+        palettePreserveBackground: false,
         accentColor: '#f59e0b',
         linkColor: '#aaaaaa',
       },

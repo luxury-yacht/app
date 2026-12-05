@@ -2,9 +2,10 @@
  * frontend/src/ui/settings/sections/AppearanceSection.test.tsx
  *
  * The Appearance settings: every input is named; the chosen mode is saved and
- * applied to the page; tint, accent, and link edits save through the
- * preference owner for the visible mode (bounded, normalized, and keeping the
- * other fields), and a live change or reset offers to save the default theme
+ * applied to the page; tint, preserve-background, accent, and link edits save
+ * through the preference owner for the visible mode (bounded, normalized, and
+ * keeping the other fields) and reach the page, an applied theme shows its
+ * values, and a live change or reset offers to save the default theme
  * with both modes' values; saved themes reorder from the keyboard with the
  * default theme last, save from the keyboard after their pattern validates,
  * cancel without saving, and show an invalid pattern inline. Runs inside the
@@ -33,6 +34,8 @@ const appearance = {
   paletteHueDark: 210,
   paletteSaturationDark: 12,
   paletteBrightnessDark: -3,
+  palettePreserveBackgroundLight: false,
+  palettePreserveBackgroundDark: true,
   accentColorLight: '#123456',
   accentColorDark: '#abcdef',
   linkColorLight: '#654321',
@@ -71,6 +74,16 @@ const buttonWithText = (text: string) =>
     ),
     `expected the ${text} button`
   );
+
+const preserveBackgroundSwitch = () =>
+  requireValue(
+    view.container.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Preserve background"]'
+    ),
+    'expected the preserve-background switch'
+  );
+
+const rootStyle = (property: string) => document.documentElement.style.getPropertyValue(property);
 
 const unsavedPrompt = () => view.container.querySelector('.themes-unsaved-default');
 
@@ -211,6 +224,51 @@ describe('AppearanceSection', () => {
       }),
     ]);
     expect(unsavedPrompt()).toBeNull();
+  });
+
+  it('saves and applies the visible mode’s preserved background, and offers it to the default theme', async () => {
+    app.preferences({ appearanceMode: 'dark' });
+    await showSection();
+    // --color-bg is --color-base-900 in dark mode (styles/appearance-modes/dark.css).
+    expect(preserveBackgroundSwitch().getAttribute('aria-checked')).toBe('true');
+    expect(rootStyle('--color-base-900')).toBe('');
+    expect(rootStyle('--color-base-800')).toMatch(/^hsl\(210, /);
+
+    await click(preserveBackgroundSwitch());
+
+    expect(saved()).toEqual([{ key: 'palettePreserveBackgroundDark', value: false }]);
+    expect(preserveBackgroundSwitch().getAttribute('aria-checked')).toBe('false');
+    expect(rootStyle('--color-base-900')).toMatch(/^hsl\(210, /);
+    expect(unsavedPrompt()).not.toBeNull();
+
+    await click(buttonWithText('Save'));
+
+    expect(savedThemes()).toEqual([
+      expect.objectContaining({
+        id: 'default',
+        ...appearance,
+        palettePreserveBackgroundDark: false,
+      }),
+    ]);
+  });
+
+  it('shows an applied theme’s preserve-background setting', async () => {
+    themes = [
+      theme({ id: 'paper', name: 'Paper', palettePreserveBackgroundLight: true }),
+      theme({ id: 'default', name: 'default' }),
+    ];
+    await showSection();
+    expect(preserveBackgroundSwitch().getAttribute('aria-checked')).toBe('false');
+
+    await click(
+      requireValue(
+        view.container.querySelector<HTMLButtonElement>('button[aria-label="Edit theme"]'),
+        'expected the Paper theme editor action'
+      )
+    );
+
+    expect(app.backend.calls('ApplyTheme')).toEqual([['paper']]);
+    expect(preserveBackgroundSwitch().getAttribute('aria-checked')).toBe('true');
   });
 
   it('offers to save the default theme again after a tint, accent, or link reset', async () => {

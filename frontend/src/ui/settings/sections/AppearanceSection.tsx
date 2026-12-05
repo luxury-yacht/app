@@ -20,12 +20,12 @@ import {
   PlusIcon,
 } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
+import ToggleSwitch from '@shared/components/ToggleSwitch';
 import { applyAccentBg, applyAccentColor } from '@utils/accentColor';
 import { errorHandler } from '@utils/errorHandler';
 import { applyLinkColor } from '@utils/linkColor';
 import {
   applyTintedPalette,
-  isPaletteActive,
   MAX_BRIGHTNESS_OFFSET,
   MAX_SATURATION,
   PALETTE_BRIGHTNESS_RANGE,
@@ -61,8 +61,9 @@ import {
   hydrateAppPreferences,
   normalizeIntegerPreferenceValue,
   palettePreferenceKeys,
+  setPalettePreserveBackground,
 } from '@/core/settings/appPreferences';
-import { changeAppearanceMode } from '@/utils/appearanceMode';
+import { applyAppearanceOverrides, changeAppearanceMode } from '@/utils/appearanceMode';
 import AppearanceColorControl from './AppearanceColorControl';
 import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
 import { useThemes } from './useThemes';
@@ -110,6 +111,7 @@ interface ThemeAppearanceValues {
   hue: number;
   saturation: number;
   brightness: number;
+  preserveBackground: boolean;
   accent: string;
   link: string;
 }
@@ -123,6 +125,7 @@ const getThemeAppearanceValues = (
       hue: theme.paletteHueLight,
       saturation: theme.paletteSaturationLight,
       brightness: theme.paletteBrightnessLight,
+      preserveBackground: theme.palettePreserveBackgroundLight,
       accent: theme.accentColorLight || '',
       link: theme.linkColorLight || '',
     };
@@ -131,6 +134,7 @@ const getThemeAppearanceValues = (
     hue: theme.paletteHueDark,
     saturation: theme.paletteSaturationDark,
     brightness: theme.paletteBrightnessDark,
+    preserveBackground: theme.palettePreserveBackgroundDark,
     accent: theme.accentColorDark || '',
     link: theme.linkColorDark || '',
   };
@@ -149,6 +153,7 @@ const getCurrentAppearanceValues = (
     hue: tint.hue,
     saturation: tint.saturation,
     brightness: tint.brightness,
+    preserveBackground: tint.preserveBackground,
     accent: getAccentColor(appearance) || '',
     link: getLinkColor(appearance) || '',
   };
@@ -158,6 +163,7 @@ const appearanceValuesEqual = (left: ThemeAppearanceValues, right: ThemeAppearan
   left.hue === right.hue &&
   left.saturation === right.saturation &&
   left.brightness === right.brightness &&
+  left.preserveBackground === right.preserveBackground &&
   left.accent === right.accent &&
   left.link === right.link;
 
@@ -200,6 +206,8 @@ const buildThemeWithCurrentAppearance = ({
     paletteHueDark: dark.hue,
     paletteSaturationDark: dark.saturation,
     paletteBrightnessDark: dark.brightness,
+    palettePreserveBackgroundLight: light.preserveBackground,
+    palettePreserveBackgroundDark: dark.preserveBackground,
     accentColorLight: light.accent,
     accentColorDark: dark.accent,
     linkColorLight: light.link,
@@ -639,6 +647,7 @@ function AppearanceSection() {
   const [paletteHue, setPaletteHue] = useState(0);
   const [paletteSaturation, setPaletteSaturation] = useState(0);
   const [paletteBrightness, setPaletteBrightness] = useState(0);
+  const [preserveBackground, setPreserveBackgroundState] = useState(false);
   const palettePreferenceWorkflow = useMemo(() => createPaletteTintPreferenceWorkflow(), []);
 
   // Accent color state.
@@ -685,15 +694,21 @@ function AppearanceSection() {
     brightness: getIntegerPreferenceMetadata(modePaletteKeys.brightness),
   };
 
-  // Reload slider/accent/link values when the resolved appearance mode changes.
-  useEffect(() => {
-    const tint = getPaletteTint(resolvedMode);
+  // Loads a mode's saved tint, accent, and link values into the controls.
+  const loadModeValues = useCallback((appearance: 'light' | 'dark') => {
+    const tint = getPaletteTint(appearance);
     setPaletteHue(tint.hue);
     setPaletteSaturation(tint.saturation);
     setPaletteBrightness(tint.brightness);
-    setAccentColorState(getAccentColor(resolvedMode));
-    setLinkColorState(getLinkColor(resolvedMode));
-  }, [resolvedMode]);
+    setPreserveBackgroundState(tint.preserveBackground);
+    setAccentColorState(getAccentColor(appearance));
+    setLinkColorState(getLinkColor(appearance));
+  }, []);
+
+  // Reload the controls when the resolved appearance mode changes.
+  useEffect(() => {
+    loadModeValues(resolvedMode);
+  }, [loadModeValues, resolvedMode]);
 
   // Auto-focus the palette inline edit input when it appears.
   useEffect(() => {
@@ -761,8 +776,15 @@ function AppearanceSection() {
     paletteSetters[field](value);
     const nextPalette = { ...paletteValues, [field]: value };
     const { hue, saturation, brightness } = nextPalette;
-    applyTintedPalette(hue, saturation, brightness);
+    applyTintedPalette({ hue, saturation, brightness, preserveBackground }, resolvedMode);
     debouncePalettePersist(hue, saturation, brightness);
+  };
+
+  const handlePreserveBackgroundChange = (enabled: boolean) => {
+    flagUnsavedDefaultThemeChange();
+    setPreserveBackgroundState(enabled);
+    applyTintedPalette({ ...paletteValues, preserveBackground: enabled }, resolvedMode);
+    setPalettePreserveBackground(resolvedMode, enabled);
   };
 
   const handlePaletteChange = (field: PaletteField, value: number) => {
@@ -964,28 +986,8 @@ function AppearanceSection() {
       setActiveThemeId(id);
       setHasUnsavedDefaultThemeChanges(false);
       await hydrateAppPreferences({ force: true });
-
-      const currentMode = resolvedMode === 'dark' ? 'dark' : 'light';
-      const tint = getPaletteTint(currentMode);
-      if (isPaletteActive(tint.saturation, tint.brightness)) {
-        applyTintedPalette(tint.hue, tint.saturation, tint.brightness);
-      } else {
-        applyTintedPalette(0, 0, 0);
-      }
-
-      const lightAccent = getAccentColor('light');
-      const darkAccent = getAccentColor('dark');
-      applyAccentColor(lightAccent, darkAccent);
-      applyAccentBg(currentMode === 'light' ? lightAccent : darkAccent, currentMode);
-
-      const currentLinkColor = getLinkColor(currentMode);
-      applyLinkColor(currentLinkColor, currentMode);
-
-      setPaletteHue(tint.hue);
-      setPaletteSaturation(tint.saturation);
-      setPaletteBrightness(tint.brightness);
-      setAccentColorState(getAccentColor(currentMode));
-      setLinkColorState(getLinkColor(currentMode));
+      applyAppearanceOverrides(resolvedMode);
+      loadModeValues(resolvedMode);
     } catch (error) {
       errorHandler.handle(error, { action: 'applyTheme' });
     }
@@ -996,10 +998,11 @@ function AppearanceSection() {
       hue: paletteHue,
       saturation: paletteSaturation,
       brightness: paletteBrightness,
+      preserveBackground,
       accent: accentColor || '',
       link: linkColor || '',
     }),
-    [accentColor, linkColor, paletteBrightness, paletteHue, paletteSaturation]
+    [accentColor, linkColor, paletteBrightness, paletteHue, paletteSaturation, preserveBackground]
   );
 
   // True when the current live values match the saved theme exactly.
@@ -1189,6 +1192,18 @@ function AppearanceSection() {
         onChange={handlePaletteChange}
         onReset={handlePaletteReset}
       />
+
+      <SettingRow
+        title="Preserve background"
+        help="Keep the main background color out of the tint so text on it keeps its contrast. Surfaces that share the background color stay untinted too."
+      >
+        <ToggleSwitch
+          id={`${elementIdPrefix}-palette-preserve-background`}
+          checked={preserveBackground}
+          onChange={handlePreserveBackgroundChange}
+          ariaLabel="Preserve background"
+        />
+      </SettingRow>
 
       <AppearanceColorControl
         title="Accent color"

@@ -16,7 +16,6 @@ import {
   useState,
 } from 'react';
 import { desktopRuntimeAvailable, onBroadcastEvent } from '@/core/desktop-runtime';
-import { eventBus } from '@/core/events';
 import {
   type AppearanceMode,
   applyBroadcastAppearanceModePreference,
@@ -69,15 +68,7 @@ export const AppearanceModeProvider: React.FC<AppearanceModeProviderProps> = ({ 
     document.documentElement.dataset.appearanceMode = next;
     document.documentElement.className = next;
     applyAppearanceOverrides(next);
-    setResolvedMode((prev) => {
-      if (prev !== next) {
-        // Emit after state update via microtask so subscribers see the new value.
-        queueMicrotask(() => {
-          eventBus.emit('settings:appearance-mode-resolved', next);
-        });
-      }
-      return next;
-    });
+    setResolvedMode(next);
   }, []);
 
   useEffect(() => {

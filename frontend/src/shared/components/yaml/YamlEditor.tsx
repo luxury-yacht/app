@@ -14,6 +14,7 @@ import IconBar, { type IconBarItem } from '@shared/components/IconBar/IconBar';
 import { RegexSearchIcon } from '@shared/components/icons/LogIcons';
 import { CaseSensitiveIcon } from '@shared/components/icons/SharedIcons';
 import { YamlNextIcon, YamlPreviousIcon } from '@shared/components/icons/YamlIcons';
+import { useAppearanceChange } from '@shared/hooks/useAppearanceChange';
 import { useKeyboardSurface, useSearchShortcutTarget } from '@ui/shortcuts';
 import { deriveCopyText } from '@ui/shortcuts/context';
 import CodeMirror, { ExternalChange } from '@uiw/react-codemirror';
@@ -99,6 +100,8 @@ const searchCountLabel = (summary: SearchMatchSummary | null): string | null => 
   }
   return `${summary.current ?? '\u2013'}/${summary.total}${summary.more ? '+' : ''}`;
 };
+
+const readIsDarkMode = () => document.documentElement.dataset.appearanceMode === 'dark';
 
 const DEFAULT_PROTECTED_TOOLTIP = 'Managed by Kubernetes. Shown for context and cannot be edited.';
 const DEFAULT_PROTECTED_BLOCKED_MESSAGE = 'Managed Kubernetes fields cannot be edited.';
@@ -242,28 +245,15 @@ const YamlEditor = ({
     position: { x: number; y: number };
     items: ContextMenuItem[];
   } | null>(null);
-  const [isDarkMode, setIsDarkMode] = useState(
-    () => document.documentElement.dataset.appearanceMode === 'dark'
-  );
+  const [isDarkMode, setIsDarkMode] = useState(readIsDarkMode);
 
   const editorViewRef = useRef<EditorView | null>(null);
   const editorSurfaceRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const canEdit = editable && !disabled;
 
-  useEffect(() => {
-    const checkAppearanceMode = () => {
-      setIsDarkMode(document.documentElement.dataset.appearanceMode === 'dark');
-    };
-
-    const observer = new MutationObserver(checkAppearanceMode);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-appearance-mode', 'class'],
-    });
-
-    return () => observer.disconnect();
-  }, []);
+  const updateIsDarkMode = useCallback(() => setIsDarkMode(readIsDarkMode()), []);
+  useAppearanceChange(updateIsDarkMode);
 
   const { theme: codeMirrorTheme, highlight: highlightExtension } = useMemo(
     () => buildCodeTheme(isDarkMode),

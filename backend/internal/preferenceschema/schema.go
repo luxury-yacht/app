@@ -87,6 +87,8 @@ const (
 	KeyPaletteHueDark                           = "paletteHueDark"
 	KeyPaletteSaturationDark                    = "paletteSaturationDark"
 	KeyPaletteBrightnessDark                    = "paletteBrightnessDark"
+	KeyPalettePreserveBackgroundLight           = "palettePreserveBackgroundLight"
+	KeyPalettePreserveBackgroundDark            = "palettePreserveBackgroundDark"
 	KeyAccentColorLight                         = "accentColorLight"
 	KeyAccentColorDark                          = "accentColorDark"
 	KeyLinkColorLight                           = "linkColorLight"
@@ -228,6 +230,8 @@ var preferences = []Preference{
 	ranged(KeyPaletteHueDark, 0, MinPaletteHue, MaxPaletteHue, NonPositiveClamp),
 	ranged(KeyPaletteSaturationDark, 0, MinPaletteSaturation, MaxPaletteSaturation, NonPositiveClamp),
 	ranged(KeyPaletteBrightnessDark, 0, MinPaletteBrightness, MaxPaletteBrightness, NonPositiveClamp),
+	flag(KeyPalettePreserveBackgroundLight, false),
+	flag(KeyPalettePreserveBackgroundDark, false),
 	color(KeyAccentColorLight),
 	color(KeyAccentColorDark),
 	color(KeyLinkColorLight),

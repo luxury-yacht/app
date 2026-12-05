@@ -7,7 +7,7 @@
 
 import { generateAccentBg, generateAccentShades } from './accentColor';
 import { generateLinkHoverColor } from './linkColor';
-import { generateTintedPalette, isPaletteActive } from './paletteTint';
+import { tintedPaletteForMode } from './paletteTint';
 
 export const APPEARANCE_BOOTSTRAP_STORAGE_KEY = 'app-appearance-bootstrap-v1';
 
@@ -17,6 +17,7 @@ export interface AppearanceBootstrapModeSettings {
   paletteHue: number;
   paletteSaturation: number;
   paletteBrightness: number;
+  palettePreserveBackground: boolean;
   accentColor: string;
   linkColor: string;
 }
@@ -38,14 +39,14 @@ export function buildAppearanceBootstrapVariables(
 ): Record<string, string> {
   const variables: Record<string, string> = {};
 
-  if (isPaletteActive(settings.paletteSaturation, settings.paletteBrightness)) {
-    for (const { token, value } of generateTintedPalette(
-      settings.paletteHue,
-      settings.paletteSaturation,
-      settings.paletteBrightness
-    )) {
-      variables[token] = value;
-    }
+  const tint = {
+    hue: settings.paletteHue,
+    saturation: settings.paletteSaturation,
+    brightness: settings.paletteBrightness,
+    preserveBackground: settings.palettePreserveBackground,
+  };
+  for (const { token, value } of tintedPaletteForMode(tint, mode)) {
+    variables[token] = value;
   }
 
   if (settings.accentColor) {

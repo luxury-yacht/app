@@ -426,6 +426,28 @@ describe('ShellTab', () => {
     });
   });
 
+  // A theme change rewrites the page root's color variables. xterm draws from
+  // resolved colors, so the terminal has to pick up the new values.
+  it('redraws the terminal in the new colors after a theme change', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--terminal-theme-background', 'rgb(1, 2, 3)');
+
+    try {
+      await renderShellTab();
+      await clickConnectButton();
+      const background = () =>
+        (getLatestTerminal()?.options.theme as Record<string, string> | undefined)?.background;
+      expect(background()).toBe('rgb(1, 2, 3)');
+
+      await act(async () => root.style.setProperty('--terminal-theme-background', 'rgb(4, 5, 6)'));
+      await flush();
+
+      expect(background()).toBe('rgb(4, 5, 6)');
+    } finally {
+      root.style.removeProperty('--terminal-theme-background');
+    }
+  });
+
   it('copies selection on mod+c when the terminal has a selection', async () => {
     await renderShellTab();
     await clickConnectButton();

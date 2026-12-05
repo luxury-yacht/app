@@ -1337,6 +1337,46 @@
       "repaired": 50
     },
     {
+      "key": "palettePreserveBackgroundLight",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": "x",
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": "x",
+      "repaired": false
+    },
+    {
       "key": "accentColorLight",
       "input": null,
       "repaired": ""

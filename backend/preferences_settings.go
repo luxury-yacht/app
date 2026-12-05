@@ -89,16 +89,19 @@ type settingsPreferences struct {
 	PaletteBrightness int `json:"paletteBrightness,omitempty"`
 
 	// Per-mode palette fields.
-	PaletteHueLight        int    `json:"paletteHueLight"`
-	PaletteSaturationLight int    `json:"paletteSaturationLight"`
-	PaletteBrightnessLight int    `json:"paletteBrightnessLight"`
-	PaletteHueDark         int    `json:"paletteHueDark"`
-	PaletteSaturationDark  int    `json:"paletteSaturationDark"`
-	PaletteBrightnessDark  int    `json:"paletteBrightnessDark"`
-	AccentColorLight       string `json:"accentColorLight,omitempty"`
-	AccentColorDark        string `json:"accentColorDark,omitempty"`
-	LinkColorLight         string `json:"linkColorLight,omitempty"`
-	LinkColorDark          string `json:"linkColorDark,omitempty"`
+	PaletteHueLight        int `json:"paletteHueLight"`
+	PaletteSaturationLight int `json:"paletteSaturationLight"`
+	PaletteBrightnessLight int `json:"paletteBrightnessLight"`
+	PaletteHueDark         int `json:"paletteHueDark"`
+	PaletteSaturationDark  int `json:"paletteSaturationDark"`
+	PaletteBrightnessDark  int `json:"paletteBrightnessDark"`
+	// When set, tinting leaves the mode's main background gray step alone.
+	PalettePreserveBackgroundLight bool   `json:"palettePreserveBackgroundLight"`
+	PalettePreserveBackgroundDark  bool   `json:"palettePreserveBackgroundDark"`
+	AccentColorLight               string `json:"accentColorLight,omitempty"`
+	AccentColorDark                string `json:"accentColorDark,omitempty"`
+	LinkColorLight                 string `json:"linkColorLight,omitempty"`
+	LinkColorDark                  string `json:"linkColorDark,omitempty"`
 
 	// Saved theme library. Order matters: first match wins for cluster pattern matching.
 	Themes []Theme `json:"themes,omitempty"`
@@ -291,6 +294,8 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.PaletteHueDark = preferences.PaletteHueDark
 	settings.PaletteSaturationDark = preferences.PaletteSaturationDark
 	settings.PaletteBrightnessDark = preferences.PaletteBrightnessDark
+	settings.PalettePreserveBackgroundLight = preferences.PalettePreserveBackgroundLight
+	settings.PalettePreserveBackgroundDark = preferences.PalettePreserveBackgroundDark
 	settings.AccentColorLight = preferences.AccentColorLight
 	settings.AccentColorDark = preferences.AccentColorDark
 	settings.LinkColorLight = preferences.LinkColorLight
@@ -338,6 +343,8 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	preferences.PaletteHueDark = settings.PaletteHueDark
 	preferences.PaletteSaturationDark = settings.PaletteSaturationDark
 	preferences.PaletteBrightnessDark = settings.PaletteBrightnessDark
+	preferences.PalettePreserveBackgroundLight = settings.PalettePreserveBackgroundLight
+	preferences.PalettePreserveBackgroundDark = settings.PalettePreserveBackgroundDark
 	preferences.AccentColorLight = settings.AccentColorLight
 	preferences.AccentColorDark = settings.AccentColorDark
 	preferences.LinkColorLight = settings.LinkColorLight
@@ -384,6 +391,8 @@ func defaultThemeFromPreferences(prefs settingsPreferences) Theme {
 	theme.PaletteHueDark = prefs.PaletteHueDark
 	theme.PaletteSaturationDark = prefs.PaletteSaturationDark
 	theme.PaletteBrightnessDark = prefs.PaletteBrightnessDark
+	theme.PalettePreserveBackgroundLight = prefs.PalettePreserveBackgroundLight
+	theme.PalettePreserveBackgroundDark = prefs.PalettePreserveBackgroundDark
 	theme.AccentColorLight = prefs.AccentColorLight
 	theme.AccentColorDark = prefs.AccentColorDark
 	theme.LinkColorLight = prefs.LinkColorLight
@@ -953,6 +962,8 @@ func (p *PreferencesService) ApplyTheme(id string) error {
 	settings.Preferences.PaletteHueDark = theme.PaletteHueDark
 	settings.Preferences.PaletteSaturationDark = theme.PaletteSaturationDark
 	settings.Preferences.PaletteBrightnessDark = theme.PaletteBrightnessDark
+	settings.Preferences.PalettePreserveBackgroundLight = theme.PalettePreserveBackgroundLight
+	settings.Preferences.PalettePreserveBackgroundDark = theme.PalettePreserveBackgroundDark
 	settings.Preferences.AccentColorLight = theme.AccentColorLight
 	settings.Preferences.AccentColorDark = theme.AccentColorDark
 	settings.Preferences.LinkColorLight = theme.LinkColorLight
@@ -975,6 +986,8 @@ func (p *PreferencesService) ApplyTheme(id string) error {
 		p.appSettings.PaletteHueDark = stored.PaletteHueDark
 		p.appSettings.PaletteSaturationDark = stored.PaletteSaturationDark
 		p.appSettings.PaletteBrightnessDark = stored.PaletteBrightnessDark
+		p.appSettings.PalettePreserveBackgroundLight = stored.PalettePreserveBackgroundLight
+		p.appSettings.PalettePreserveBackgroundDark = stored.PalettePreserveBackgroundDark
 		p.appSettings.AccentColorLight = stored.AccentColorLight
 		p.appSettings.AccentColorDark = stored.AccentColorDark
 		p.appSettings.LinkColorLight = stored.LinkColorLight

@@ -7,7 +7,7 @@
 
 import { applyAccentBg, applyAccentColor } from '@utils/accentColor';
 import { applyLinkColor } from '@utils/linkColor';
-import { applyTintedPalette, isPaletteActive } from '@utils/paletteTint';
+import { applyTintedPalette } from '@utils/paletteTint';
 import {
   type AppearanceMode,
   getAccentColor,
@@ -21,12 +21,7 @@ export const resolveAppearanceMode = (): 'light' | 'dark' =>
   document.documentElement.dataset.appearanceMode === 'dark' ? 'dark' : 'light';
 
 export const applyAppearanceOverrides = (mode: 'light' | 'dark'): void => {
-  const tint = getPaletteTint(mode);
-  if (isPaletteActive(tint.saturation, tint.brightness)) {
-    applyTintedPalette(tint.hue, tint.saturation, tint.brightness);
-  } else {
-    applyTintedPalette(0, 0, 0);
-  }
+  applyTintedPalette(getPaletteTint(mode), mode);
 
   const lightAccent = getAccentColor('light');
   const darkAccent = getAccentColor('dark');

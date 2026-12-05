@@ -11,7 +11,16 @@ import {
   GRAY_STEPS,
   generateTintedPalette,
   MAX_SATURATION,
+  type PaletteTint,
 } from './paletteTint';
+
+const tint = (fields: Partial<PaletteTint>): PaletteTint => ({
+  hue: 0,
+  saturation: 0,
+  brightness: 0,
+  preserveBackground: false,
+  ...fields,
+});
 
 describe('paletteTint', () => {
   // Store original style methods so we can spy/restore
@@ -86,7 +95,7 @@ describe('paletteTint', () => {
 
   describe('applyTintedPalette', () => {
     it('sets style properties for each gray step when saturation > 0', () => {
-      applyTintedPalette(200, 50);
+      applyTintedPalette(tint({ hue: 200, saturation: 50 }), 'light');
       expect(setPropertySpy).toHaveBeenCalledTimes(GRAY_STEPS.length);
       for (const { token } of GRAY_STEPS) {
         expect(setPropertySpy).toHaveBeenCalledWith(token, expect.stringContaining('hsl('));
@@ -94,18 +103,18 @@ describe('paletteTint', () => {
     });
 
     it('sets style properties when only brightness is non-zero', () => {
-      applyTintedPalette(0, 0, 20);
+      applyTintedPalette(tint({ brightness: 20 }), 'light');
       expect(setPropertySpy).toHaveBeenCalledTimes(GRAY_STEPS.length);
     });
 
     it('clears style properties when saturation is 0 and brightness is 0', () => {
       // First apply a palette
-      applyTintedPalette(200, 50);
+      applyTintedPalette(tint({ hue: 200, saturation: 50 }), 'light');
       setPropertySpy.mockClear();
       removePropertySpy.mockClear();
 
       // Now apply with saturation=0, brightness=0 which should clear
-      applyTintedPalette(200, 0, 0);
+      applyTintedPalette(tint({ hue: 200 }), 'light');
       expect(setPropertySpy).not.toHaveBeenCalled();
       expect(removePropertySpy).toHaveBeenCalledTimes(GRAY_STEPS.length);
     });
@@ -113,7 +122,7 @@ describe('paletteTint', () => {
 
   describe('clearTintedPalette', () => {
     it('removes all gray step style properties', () => {
-      applyTintedPalette(100, 80);
+      applyTintedPalette(tint({ hue: 100, saturation: 80 }), 'light');
       removePropertySpy.mockClear();
 
       clearTintedPalette();

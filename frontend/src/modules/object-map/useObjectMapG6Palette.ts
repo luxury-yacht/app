@@ -1,10 +1,11 @@
 /**
  * frontend/src/modules/object-map/useObjectMapG6Palette.ts
  *
- * React hook that observes object-map style changes and exposes the G6 palette
- * read from CSS variables.
+ * React hook that exposes the G6 palette read from CSS variables and re-reads
+ * it after each page appearance change.
  */
 
+import { useAppearanceChange } from '@shared/hooks/useAppearanceChange';
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ObjectMapG6Palette } from './objectMapG6Data';
@@ -32,40 +33,19 @@ export const useObjectMapG6Palette = (containerRef: RefObject<HTMLElement | null
     refreshPalette();
   }, [refreshPalette]);
 
+  // The palette is read again on the frame after mount, and a burst of style
+  // writes (a slider drag) refreshes it at most once per frame.
+  const frameRef = useRef(0);
+  const schedulePaletteRefresh = useCallback(() => {
+    cancelAnimationFrame(frameRef.current);
+    frameRef.current = requestAnimationFrame(refreshPalette);
+  }, [refreshPalette]);
+
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) {
-      return;
-    }
-    let frame = 0;
-    const schedulePaletteRefresh = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(refreshPalette);
-    };
-    const observer = new MutationObserver(schedulePaletteRefresh);
-    const observed = new Set<HTMLElement>([document.documentElement, document.body, container]);
-    const objectMapRoot = container.closest<HTMLElement>('.object-map');
-    if (objectMapRoot) {
-      observed.add(objectMapRoot);
-    }
-    observed.forEach((element) => {
-      observer.observe(element, {
-        attributes: true,
-        attributeFilter: ['class', 'style', 'data-appearance-mode', 'data-color-scheme'],
-      });
-    });
-    const colorSchemeQuery =
-      typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)')
-        : null;
-    colorSchemeQuery?.addEventListener('change', schedulePaletteRefresh);
     schedulePaletteRefresh();
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      colorSchemeQuery?.removeEventListener('change', schedulePaletteRefresh);
-    };
-  }, [containerRef, refreshPalette]);
+    return () => cancelAnimationFrame(frameRef.current);
+  }, [schedulePaletteRefresh]);
+  useAppearanceChange(schedulePaletteRefresh);
 
   return {
     palette,

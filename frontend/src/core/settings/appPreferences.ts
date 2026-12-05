@@ -27,6 +27,7 @@ import {
   getObjPanelLogsApiTimestampFormatValidationError,
   normalizeObjPanelLogsApiTimestampFormat,
 } from '@/utils/objPanelLogsApiTimestampFormat';
+import type { PaletteTint } from '@/utils/paletteTint';
 import {
   APP_PREFERENCE_KEYS,
   APP_PREFERENCE_SPECS,
@@ -137,6 +138,7 @@ const appearanceBootstrap = (preferences: AppPreferences): string =>
         paletteHue: preferences.paletteHueLight,
         paletteSaturation: preferences.paletteSaturationLight,
         paletteBrightness: preferences.paletteBrightnessLight,
+        palettePreserveBackground: preferences.palettePreserveBackgroundLight,
         accentColor: preferences.accentColorLight,
         linkColor: preferences.linkColorLight,
       },
@@ -144,6 +146,7 @@ const appearanceBootstrap = (preferences: AppPreferences): string =>
         paletteHue: preferences.paletteHueDark,
         paletteSaturation: preferences.paletteSaturationDark,
         paletteBrightness: preferences.paletteBrightnessDark,
+        palettePreserveBackground: preferences.palettePreserveBackgroundDark,
         accentColor: preferences.accentColorDark,
         linkColor: preferences.linkColorDark,
       },
@@ -261,20 +264,23 @@ export const palettePreferenceKeys = {
     hue: 'paletteHueLight',
     saturation: 'paletteSaturationLight',
     brightness: 'paletteBrightnessLight',
+    preserveBackground: 'palettePreserveBackgroundLight',
   },
   dark: {
     hue: 'paletteHueDark',
     saturation: 'paletteSaturationDark',
     brightness: 'paletteBrightnessDark',
+    preserveBackground: 'palettePreserveBackgroundDark',
   },
 } as const;
 
-const selectPaletteValues = (preferences: AppPreferences, mode: 'light' | 'dark') => {
+const selectPaletteValues = (preferences: AppPreferences, mode: 'light' | 'dark'): PaletteTint => {
   const keys = palettePreferenceKeys[mode];
   return {
     hue: preferences[keys.hue],
     saturation: preferences[keys.saturation],
     brightness: preferences[keys.brightness],
+    preserveBackground: preferences[keys.preserveBackground],
   };
 };
 
@@ -966,6 +972,17 @@ export const setPaletteTint = (
   commitPreferenceMutation(
     'Failed to persist palette tint:',
     buildPaletteTintMutation({ mode, hue, saturation, brightness })
+  );
+};
+
+// Persist whether a resolved appearance mode's tint leaves its main background
+// untinted, via fire-and-forget.
+export const setPalettePreserveBackground = (mode: 'light' | 'dark', enabled: boolean): void => {
+  commitPreferenceMutation(
+    'Failed to persist palette background preservation:',
+    singlePreferenceMutation(palettePreferenceKeys[mode].preserveBackground, enabled, {
+      persistAppearanceBootstrap: true,
+    })
   );
 };
 

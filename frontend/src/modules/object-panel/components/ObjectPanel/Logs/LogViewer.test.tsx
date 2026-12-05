@@ -1738,6 +1738,35 @@ describe('LogViewer active pod synchronisation', () => {
     expect(container().querySelector('.log-viewer-line span[style*="color"]')).toBeNull();
   });
 
+  // A theme change rewrites the page root's color variables. Inverse ANSI text
+  // is drawn in the log surface color, so it has to follow the new value.
+  it('redraws inverse ANSI text in the new surface color after a theme change', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--terminal-theme-background', 'rgb(1, 2, 3)');
+
+    try {
+      await openLogs(
+        [logLine('api', '\u001b[7minverse\u001b[0m', '2024-05-01T10:00:00Z')],
+        podProps()
+      );
+      const inverseText = () =>
+        requireValue(
+          Array.from(
+            container().querySelectorAll<HTMLSpanElement>('.log-viewer-line span[style]')
+          ).find((span) => span.textContent === 'inverse'),
+          'expected the inverse ANSI segment'
+        );
+      expect(inverseText().style.color).toBe('rgb(1, 2, 3)');
+
+      await act(async () => root.style.setProperty('--terminal-theme-background', 'rgb(4, 5, 6)'));
+      await app.settle();
+
+      expect(inverseText().style.color).toBe('rgb(4, 5, 6)');
+    } finally {
+      root.style.removeProperty('--terminal-theme-background');
+    }
+  });
+
   it('keeps workload metadata controls available for ANSI log rows', async () => {
     await openLogs(
       [
@@ -2433,6 +2462,25 @@ describe('LogViewer active pod synchronisation', () => {
     expect(dropdownLabel('pods')).toBe('Pods');
   });
 
+  // Each appearance mode defines its own --hash-color palette on the page root;
+  // the stylesheets are not loaded here, so tests set those variables inline.
+  const setPodPalette = (color: (slot: number) => string) => {
+    for (let slot = 1; slot <= 24; slot += 1) {
+      document.documentElement.style.setProperty(`--hash-color-${slot}`, color(slot));
+    }
+    document.documentElement.style.setProperty('--hash-color-fallback', 'rgb(99, 99, 99)');
+  };
+  const clearPodPalette = () => {
+    for (let slot = 1; slot <= 24; slot += 1) {
+      document.documentElement.style.removeProperty(`--hash-color-${slot}`);
+    }
+    document.documentElement.style.removeProperty('--hash-color-fallback');
+  };
+  const podColor = (pod: string) =>
+    getComputedStyle(requireControl(`Show only logs from pod ${pod}`)).getPropertyValue(
+      '--pod-color'
+    );
+
   it('assigns distinct workload pod colors while retaining all 24 palette slots', async () => {
     const firstPod = 'argocd-repo-server-7898d489bb-q26sj';
     const secondPod = 'argocd-repo-server-7898d489bb-nsqrr';
@@ -2440,13 +2488,7 @@ describe('LogViewer active pod synchronisation', () => {
       objPanelLogsApiTimestampFormat: 'YYYY/MM/DD HH:mm:ss',
       objPanelLogsApiTimestampUseLocalTimeZone: false,
     });
-    for (let index = 1; index <= 24; index += 1) {
-      document.documentElement.style.setProperty(
-        `--hash-color-${index}`,
-        `rgb(${index}, ${index}, ${index})`
-      );
-    }
-    document.documentElement.style.setProperty('--hash-color-fallback', 'rgb(99, 99, 99)');
+    setPodPalette((slot) => `rgb(${slot}, ${slot}, ${slot})`);
 
     try {
       await openLogs(
@@ -2457,18 +2499,33 @@ describe('LogViewer active pod synchronisation', () => {
         { activePodNames: [firstPod, secondPod] }
       );
 
-      const podColors = [firstPod, secondPod].map((pod) =>
-        requireControl(`Show only logs from pod ${pod}`).style.getPropertyValue('--pod-color')
-      );
+      const podColors = [firstPod, secondPod].map(podColor);
       expect(podColors[0]).toBeTruthy();
       expect(podColors[1]).toBeTruthy();
       expect(podColors[0]).not.toBe(podColors[1]);
       expect(podColors).toContain('rgb(24, 24, 24)');
     } finally {
-      for (let index = 1; index <= 24; index += 1) {
-        document.documentElement.style.removeProperty(`--hash-color-${index}`);
-      }
-      document.documentElement.style.removeProperty('--hash-color-fallback');
+      clearPodPalette();
+    }
+  });
+
+  it('recolors pods already on screen when the appearance mode switches palettes', async () => {
+    setPodPalette((slot) => `rgb(${slot}, 0, 0)`);
+
+    try {
+      await openLogs([logLine('web-1', 'first', '2024-05-01T10:00:00Z')], {
+        activePodNames: ['web-1'],
+      });
+      const slot = /^rgb\((\d+), 0, 0\)$/.exec(podColor('web-1'))?.[1];
+      expect(slot).toBeDefined();
+
+      // The other mode's palette keeps the slot and changes its color.
+      await act(async () => setPodPalette((paletteSlot) => `rgb(0, ${paletteSlot}, 0)`));
+      await app.settle();
+
+      expect(podColor('web-1')).toBe(`rgb(0, ${slot}, 0)`);
+    } finally {
+      clearPodPalette();
     }
   });
 

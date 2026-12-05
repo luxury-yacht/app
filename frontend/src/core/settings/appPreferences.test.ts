@@ -37,6 +37,7 @@ import {
   setObjPanelLogsBufferMaxSize,
   setObjPanelLogsTargetGlobalLimit,
   setObjPanelLogsTargetPerScopeLimit,
+  setPalettePreserveBackground,
   setPaletteTint,
   setPermissionSSRRFetchConcurrency,
   setSidebarGroupExpanded,
@@ -162,8 +163,18 @@ describe('appPreferences', () => {
     expect(getPreference('objPanelLogsTargetPerScopeLimit')).toBe(144);
     expect(getPreference('objPanelLogsTargetGlobalLimit')).toBe(180);
     expect(getPreference('gridTablePersistenceMode')).toBe('namespaced');
-    expect(getPaletteTint('light')).toEqual({ hue: 220, saturation: 50, brightness: -15 });
-    expect(getPaletteTint('dark')).toEqual({ hue: 120, saturation: 40, brightness: 10 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 220,
+      saturation: 50,
+      brightness: -15,
+      preserveBackground: false,
+    });
+    expect(getPaletteTint('dark')).toEqual({
+      hue: 120,
+      saturation: 40,
+      brightness: 10,
+      preserveBackground: false,
+    });
     expect(getAccentColor('light')).toBe('#326ce5');
     expect(getAccentColor('dark')).toBe('#f59e0b');
   });
@@ -234,8 +245,18 @@ describe('appPreferences', () => {
 
     await hydrateAppPreferences({ force: true });
 
-    expect(getPaletteTint('light')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
-    expect(getPaletteTint('dark')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 0,
+      saturation: 0,
+      brightness: 0,
+      preserveBackground: false,
+    });
+    expect(getPaletteTint('dark')).toEqual({
+      hue: 0,
+      saturation: 0,
+      brightness: 0,
+      preserveBackground: false,
+    });
     expect(getAccentColor('light')).toBe('');
     expect(getAccentColor('dark')).toBe('');
     expect(getPreference('dimInactiveNamespaces')).toBe(true);
@@ -775,10 +796,25 @@ describe('appPreferences', () => {
     try {
       appMocks.UpdateAppPreferences.mockRejectedValueOnce(new Error('forced failure'));
       setPaletteTint('light', 120, 60, 15);
-      expect(getPaletteTint('light')).toEqual({ hue: 120, saturation: 60, brightness: 15 });
+      expect(getPaletteTint('light')).toEqual({
+        hue: 120,
+        saturation: 60,
+        brightness: 15,
+        preserveBackground: false,
+      });
       await flushPromises();
-      expect(getPaletteTint('light')).toEqual({ hue: 20, saturation: 30, brightness: -5 });
-      expect(getPaletteTint('dark')).toEqual({ hue: 210, saturation: 0, brightness: 0 });
+      expect(getPaletteTint('light')).toEqual({
+        hue: 20,
+        saturation: 30,
+        brightness: -5,
+        preserveBackground: false,
+      });
+      expect(getPaletteTint('dark')).toEqual({
+        hue: 210,
+        saturation: 0,
+        brightness: 0,
+        preserveBackground: false,
+      });
       expect(localStorage.getItem('app-appearance-bootstrap-v1')).toBe(bootstrap);
       expect(observed).toEqual([
         'paletteHueLight=120',
@@ -794,6 +830,36 @@ describe('appPreferences', () => {
         unsubscribe();
       });
     }
+  });
+
+  // The startup script replays the mirror before React mounts, so the first
+  // paint keeps a preserved background step untinted too.
+  it('saves a preserved background and drops its step from the first-paint mirror', async () => {
+    appMocks.GetAppSettings.mockResolvedValue({ paletteHueDark: 210, paletteSaturationDark: 40 });
+    await hydrateAppPreferences({ force: true });
+    const darkMirror = () =>
+      JSON.parse(
+        requireValue(
+          localStorage.getItem('app-appearance-bootstrap-v1'),
+          'appearance bootstrap mirror'
+        )
+      ).dark;
+    expect(darkMirror()['--color-base-900']).toMatch(/^hsl\(210,/);
+
+    setPalettePreserveBackground('dark', true);
+    await flushPromises();
+
+    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
+      changes: [{ key: 'palettePreserveBackgroundDark', value: true }],
+    });
+    expect(getPaletteTint('dark')).toEqual({
+      hue: 210,
+      saturation: 40,
+      brightness: 0,
+      preserveBackground: true,
+    });
+    expect(darkMirror()['--color-base-900']).toBeUndefined();
+    expect(darkMirror()['--color-base-800']).toMatch(/^hsl\(210,/);
   });
 
   it('rejects invalid Object Panel Logs Tab API timestamp formats before persisting', async () => {
@@ -819,9 +885,19 @@ describe('appPreferences', () => {
 
     setPaletteTint('light', 180, 75, -25);
 
-    expect(getPaletteTint('light')).toEqual({ hue: 180, saturation: 75, brightness: -25 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 180,
+      saturation: 75,
+      brightness: -25,
+      preserveBackground: false,
+    });
     // Dark mode should remain at defaults.
-    expect(getPaletteTint('dark')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
+    expect(getPaletteTint('dark')).toEqual({
+      hue: 0,
+      saturation: 0,
+      brightness: 0,
+      preserveBackground: false,
+    });
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
       changes: [
         { key: 'paletteHueLight', value: 180 },
@@ -832,9 +908,19 @@ describe('appPreferences', () => {
 
     setPaletteTint('dark', 300, 60, 20);
 
-    expect(getPaletteTint('dark')).toEqual({ hue: 300, saturation: 60, brightness: 20 });
+    expect(getPaletteTint('dark')).toEqual({
+      hue: 300,
+      saturation: 60,
+      brightness: 20,
+      preserveBackground: false,
+    });
     // Light mode should be unchanged.
-    expect(getPaletteTint('light')).toEqual({ hue: 180, saturation: 75, brightness: -25 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 180,
+      saturation: 75,
+      brightness: -25,
+      preserveBackground: false,
+    });
     await flushPromises();
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
       changes: [
@@ -860,13 +946,23 @@ describe('appPreferences', () => {
     workflow.commitDebounced({ mode: 'light', hue: 20, saturation: 25, brightness: 5 });
     workflow.commitDebounced({ mode: 'light', hue: 40, saturation: 50, brightness: -5 });
 
-    expect(getPaletteTint('light')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 0,
+      saturation: 0,
+      brightness: 0,
+      preserveBackground: false,
+    });
     expect(appMocks.UpdateAppPreferences).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(50);
     await vi.runAllTimersAsync();
 
-    expect(getPaletteTint('light')).toEqual({ hue: 40, saturation: 50, brightness: -5 });
+    expect(getPaletteTint('light')).toEqual({
+      hue: 40,
+      saturation: 50,
+      brightness: -5,
+      preserveBackground: false,
+    });
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledTimes(1);
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
       changes: [

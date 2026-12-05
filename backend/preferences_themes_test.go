@@ -45,6 +45,7 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 			"paletteHueDark": 210,
 			"paletteSaturationDark": 35,
 			"paletteBrightnessDark": -7,
+			"palettePreserveBackgroundDark": true,
 			"accentColorLight": "#123456",
 			"accentColorDark": "#abcdef",
 			"linkColorLight": "#654321",
@@ -63,6 +64,8 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	assert.Equal(t, 210, defaultTheme.PaletteHueDark)
 	assert.Equal(t, 35, defaultTheme.PaletteSaturationDark)
 	assert.Equal(t, -7, defaultTheme.PaletteBrightnessDark)
+	assert.False(t, defaultTheme.PalettePreserveBackgroundLight)
+	assert.True(t, defaultTheme.PalettePreserveBackgroundDark)
 	assert.Equal(t, "#123456", defaultTheme.AccentColorLight)
 	assert.Equal(t, "#abcdef", defaultTheme.AccentColorDark)
 	assert.Equal(t, "#654321", defaultTheme.LinkColorLight)
@@ -292,9 +295,10 @@ func TestReorderThemes_InvalidIDs(t *testing.T) {
 
 // activeAppearance is the palette, accent, and link part of the active settings.
 type activeAppearance struct {
-	HueLight, SaturationLight, BrightnessLight   int
-	HueDark, SaturationDark, BrightnessDark      int
-	AccentLight, AccentDark, LinkLight, LinkDark string
+	HueLight, SaturationLight, BrightnessLight      int
+	HueDark, SaturationDark, BrightnessDark         int
+	PreserveBackgroundLight, PreserveBackgroundDark bool
+	AccentLight, AccentDark, LinkLight, LinkDark    string
 }
 
 func cachedAppearance(t *testing.T, preferences *PreferencesService) activeAppearance {
@@ -304,6 +308,7 @@ func cachedAppearance(t *testing.T, preferences *PreferencesService) activeAppea
 	return activeAppearance{
 		settings.PaletteHueLight, settings.PaletteSaturationLight, settings.PaletteBrightnessLight,
 		settings.PaletteHueDark, settings.PaletteSaturationDark, settings.PaletteBrightnessDark,
+		settings.PalettePreserveBackgroundLight, settings.PalettePreserveBackgroundDark,
 		settings.AccentColorLight, settings.AccentColorDark, settings.LinkColorLight, settings.LinkColorDark,
 	}
 }
@@ -320,6 +325,7 @@ func savedAppearance(t *testing.T, preferences *PreferencesService) activeAppear
 	return activeAppearance{
 		saved.PaletteHueLight, saved.PaletteSaturationLight, saved.PaletteBrightnessLight,
 		saved.PaletteHueDark, saved.PaletteSaturationDark, saved.PaletteBrightnessDark,
+		saved.PalettePreserveBackgroundLight, saved.PalettePreserveBackgroundDark,
 		saved.AccentColorLight, saved.AccentColorDark, saved.LinkColorLight, saved.LinkColorDark,
 	}
 }
@@ -406,20 +412,23 @@ func TestApplyTheme(t *testing.T) {
 	// Load first: ApplyTheme updates only a cache that exists, and a read after
 	// an unloaded apply would load the file and hide a stale cache.
 	ensurePreferencesLoaded(t, app.Preferences)
+	// The theme turns this off, so applying it must clear the active value.
+	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyPalettePreserveBackgroundDark, true))
 
 	// Save a theme with specific palette values.
 	theme := Theme{
-		ID:                     "t-apply",
-		Name:                   "Ocean Blue",
-		ClusterPattern:         "prod*",
-		PaletteHueLight:        210,
-		PaletteSaturationLight: 80,
-		PaletteBrightnessLight: 10,
-		PaletteHueDark:         220,
-		PaletteSaturationDark:  70,
-		PaletteBrightnessDark:  -15,
-		AccentColorLight:       "#0077cc",
-		AccentColorDark:        "#3399ff",
+		ID:                             "t-apply",
+		Name:                           "Ocean Blue",
+		ClusterPattern:                 "prod*",
+		PaletteHueLight:                210,
+		PaletteSaturationLight:         80,
+		PaletteBrightnessLight:         10,
+		PaletteHueDark:                 220,
+		PaletteSaturationDark:          70,
+		PaletteBrightnessDark:          -15,
+		PalettePreserveBackgroundLight: true,
+		AccentColorLight:               "#0077cc",
+		AccentColorDark:                "#3399ff",
 	}
 	require.NoError(t, app.Preferences.SaveTheme(theme))
 
@@ -435,6 +444,8 @@ func TestApplyTheme(t *testing.T) {
 	assert.Equal(t, 220, settings.Preferences.PaletteHueDark)
 	assert.Equal(t, 70, settings.Preferences.PaletteSaturationDark)
 	assert.Equal(t, -15, settings.Preferences.PaletteBrightnessDark)
+	assert.True(t, settings.Preferences.PalettePreserveBackgroundLight)
+	assert.False(t, settings.Preferences.PalettePreserveBackgroundDark)
 	assert.Equal(t, "#0077cc", settings.Preferences.AccentColorLight)
 	assert.Equal(t, "#3399ff", settings.Preferences.AccentColorDark)
 	assert.Equal(t, savedAppearance(t, app.Preferences), cachedAppearance(t, app.Preferences))

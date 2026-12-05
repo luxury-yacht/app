@@ -79,10 +79,10 @@ effects. App-state reads use `appStateAccess`
   `settings:preferences-changed` and every window force-hydrates
   (`windowBootstrap.ts`). An import broadcasts even when its own read-back
   fails, because the saved file changed.
-- Appearance's palette, accent, and link controls are the deliberate exception:
-  they keep live-preview drafts, and page styling re-reads those preferences only
-  on a light/dark change or when a theme is applied, so a rollback or another
-  window's change shows after either event or on restart.
+- Appearance's tint, preserve-background, accent, and link controls are the
+  deliberate exception: they keep live-preview drafts, and page styling re-reads
+  those preferences only on a light/dark change or when a theme is applied, so a
+  rollback or another window's change shows after either event or on restart.
 - Transient component state and state needed before Wails is available stay
   frontend-owned (last Settings tab, first-paint appearance caches, and the
   `'system'` default in `frontend/index.html`'s inline script, which runs before

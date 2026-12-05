@@ -56,6 +56,8 @@ export interface AppPreferences {
   paletteHueDark: number;
   paletteSaturationDark: number;
   paletteBrightnessDark: number;
+  palettePreserveBackgroundLight: boolean;
+  palettePreserveBackgroundDark: boolean;
   accentColorLight: string;
   accentColorDark: string;
   linkColorLight: string;
@@ -98,6 +100,8 @@ export const APP_PREFERENCE_KEYS = [
   "paletteHueDark",
   "paletteSaturationDark",
   "paletteBrightnessDark",
+  "palettePreserveBackgroundLight",
+  "palettePreserveBackgroundDark",
   "accentColorLight",
   "accentColorDark",
   "linkColorLight",
@@ -137,6 +141,8 @@ export const APP_PREFERENCE_SPECS = {
   paletteHueDark: {"key":"paletteHueDark","type":"integer","defaultValue":0,"min":0,"max":360,"nonPositive":"clamp"},
   paletteSaturationDark: {"key":"paletteSaturationDark","type":"integer","defaultValue":0,"min":0,"max":100,"nonPositive":"clamp"},
   paletteBrightnessDark: {"key":"paletteBrightnessDark","type":"integer","defaultValue":0,"min":-50,"max":50,"nonPositive":"clamp"},
+  palettePreserveBackgroundLight: {"key":"palettePreserveBackgroundLight","type":"boolean","defaultValue":false},
+  palettePreserveBackgroundDark: {"key":"palettePreserveBackgroundDark","type":"boolean","defaultValue":false},
   accentColorLight: {"key":"accentColorLight","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
   accentColorDark: {"key":"accentColorDark","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
   linkColorLight: {"key":"linkColorLight","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
