@@ -167,13 +167,13 @@ describe('appPreferences', () => {
       hue: 220,
       saturation: 50,
       brightness: -15,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(getPaletteTint('dark')).toEqual({
       hue: 120,
       saturation: 40,
       brightness: 10,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(getAccentColor('light')).toBe('#326ce5');
     expect(getAccentColor('dark')).toBe('#f59e0b');
@@ -238,7 +238,7 @@ describe('appPreferences', () => {
     expect(getPreference('errorReportingEnabled')).toBe(false);
   });
 
-  it('defaults palette hue, saturation, and brightness to 0 when not present', async () => {
+  it('defaults palette hue, saturation, and brightness to 0 and preserves the background when not present', async () => {
     appMocks.GetAppSettings.mockResolvedValue({
       appearanceMode: 'system',
     });
@@ -249,13 +249,13 @@ describe('appPreferences', () => {
       hue: 0,
       saturation: 0,
       brightness: 0,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(getPaletteTint('dark')).toEqual({
       hue: 0,
       saturation: 0,
       brightness: 0,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(getAccentColor('light')).toBe('');
     expect(getAccentColor('dark')).toBe('');
@@ -800,20 +800,20 @@ describe('appPreferences', () => {
         hue: 120,
         saturation: 60,
         brightness: 15,
-        preserveBackground: false,
+        preserveBackground: true,
       });
       await flushPromises();
       expect(getPaletteTint('light')).toEqual({
         hue: 20,
         saturation: 30,
         brightness: -5,
-        preserveBackground: false,
+        preserveBackground: true,
       });
       expect(getPaletteTint('dark')).toEqual({
         hue: 210,
         saturation: 0,
         brightness: 0,
-        preserveBackground: false,
+        preserveBackground: true,
       });
       expect(localStorage.getItem('app-appearance-bootstrap-v1')).toBe(bootstrap);
       expect(observed).toEqual([
@@ -835,7 +835,11 @@ describe('appPreferences', () => {
   // The startup script replays the mirror before React mounts, so the first
   // paint keeps a preserved background step untinted too.
   it('saves a preserved background and drops its step from the first-paint mirror', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({ paletteHueDark: 210, paletteSaturationDark: 40 });
+    appMocks.GetAppSettings.mockResolvedValue({
+      paletteHueDark: 210,
+      paletteSaturationDark: 40,
+      palettePreserveBackgroundDark: false,
+    });
     await hydrateAppPreferences({ force: true });
     const darkMirror = () =>
       JSON.parse(
@@ -889,14 +893,14 @@ describe('appPreferences', () => {
       hue: 180,
       saturation: 75,
       brightness: -25,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     // Dark mode should remain at defaults.
     expect(getPaletteTint('dark')).toEqual({
       hue: 0,
       saturation: 0,
       brightness: 0,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
       changes: [
@@ -912,14 +916,14 @@ describe('appPreferences', () => {
       hue: 300,
       saturation: 60,
       brightness: 20,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     // Light mode should be unchanged.
     expect(getPaletteTint('light')).toEqual({
       hue: 180,
       saturation: 75,
       brightness: -25,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     await flushPromises();
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
@@ -950,7 +954,7 @@ describe('appPreferences', () => {
       hue: 0,
       saturation: 0,
       brightness: 0,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(appMocks.UpdateAppPreferences).not.toHaveBeenCalled();
 
@@ -961,7 +965,7 @@ describe('appPreferences', () => {
       hue: 40,
       saturation: 50,
       brightness: -5,
-      preserveBackground: false,
+      preserveBackground: true,
     });
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledTimes(1);
     expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({

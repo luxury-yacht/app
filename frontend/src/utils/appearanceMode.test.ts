@@ -36,6 +36,7 @@ beforeEach(async () => {
     paletteHueDark: 210,
     paletteSaturationDark: 40,
     paletteBrightnessDark: -5,
+    palettePreserveBackgroundDark: false,
     accentColorLight: '#112233',
     accentColorDark: '#445566',
     linkColorLight: '#654321',

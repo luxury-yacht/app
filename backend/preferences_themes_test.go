@@ -45,7 +45,7 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 			"paletteHueDark": 210,
 			"paletteSaturationDark": 35,
 			"paletteBrightnessDark": -7,
-			"palettePreserveBackgroundDark": true,
+			"palettePreserveBackgroundDark": false,
 			"accentColorLight": "#123456",
 			"accentColorDark": "#abcdef",
 			"linkColorLight": "#654321",
@@ -64,8 +64,9 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	assert.Equal(t, 210, defaultTheme.PaletteHueDark)
 	assert.Equal(t, 35, defaultTheme.PaletteSaturationDark)
 	assert.Equal(t, -7, defaultTheme.PaletteBrightnessDark)
-	assert.False(t, defaultTheme.PalettePreserveBackgroundLight)
-	assert.True(t, defaultTheme.PalettePreserveBackgroundDark)
+	// Absent from the file, so the preference default (on).
+	assert.True(t, defaultTheme.PalettePreserveBackgroundLight)
+	assert.False(t, defaultTheme.PalettePreserveBackgroundDark)
 	assert.Equal(t, "#123456", defaultTheme.AccentColorLight)
 	assert.Equal(t, "#abcdef", defaultTheme.AccentColorDark)
 	assert.Equal(t, "#654321", defaultTheme.LinkColorLight)
@@ -78,6 +79,63 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	assert.Equal(t, 210, settings.Preferences.PaletteHueDark)
 	assert.Equal(t, "#123456", settings.Preferences.AccentColorLight)
 	assert.Equal(t, "#abcdef", settings.Preferences.AccentColorDark)
+}
+
+// A fresh install's default theme preserves the background, like the active
+// preferences, so applying it (cluster auto-apply's catch-all) keeps it on.
+func TestDefaultThemePreservesBackgroundOnFreshInstall(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 1)
+	assert.True(t, themes[0].PalettePreserveBackgroundLight)
+	assert.True(t, themes[0].PalettePreserveBackgroundDark)
+
+	require.NoError(t, app.Preferences.ApplyTheme("default"))
+	active := cachedAppearance(t, app.Preferences)
+	assert.True(t, active.PreserveBackgroundLight)
+	assert.True(t, active.PreserveBackgroundDark)
+}
+
+// Settings and themes saved before the preserve-background option read its
+// default (on) for the keys they lack; a saved false stays false.
+func TestSettingsSavedWithoutPreserveBackgroundReadTheDefault(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	configPath, err := app.Preferences.getSettingsFilePath()
+	require.NoError(t, err)
+	writeTestFileWithParents(t, configPath, []byte(`{
+		"schemaVersion": 1,
+		"preferences": {
+			"themes": [
+				{"id": "ocean", "name": "Ocean", "clusterPattern": "prod*", "paletteHueLight": 210},
+				{"id": "paper", "name": "Paper", "clusterPattern": "dev*", "palettePreserveBackgroundLight": false},
+				{"id": "default", "name": "default", "clusterPattern": ""}
+			]
+		}
+	}`), 0o644)
+	preserved := func(theme Theme) [2]bool {
+		return [2]bool{theme.PalettePreserveBackgroundLight, theme.PalettePreserveBackgroundDark}
+	}
+
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 3)
+	assert.Equal(t, 210, themes[0].PaletteHueLight)
+	assert.Equal(t, [2]bool{true, true}, preserved(themes[0]))
+	assert.Equal(t, [2]bool{false, true}, preserved(themes[1]))
+	assert.Equal(t, [2]bool{true, true}, preserved(themes[2]))
+	active := cachedAppearance(t, app.Preferences)
+	assert.True(t, active.PreserveBackgroundLight)
+	assert.True(t, active.PreserveBackgroundDark)
+
+	require.NoError(t, app.Preferences.ApplyTheme("paper"))
+	active = cachedAppearance(t, app.Preferences)
+	assert.False(t, active.PreserveBackgroundLight)
+	assert.True(t, active.PreserveBackgroundDark)
+	assert.Equal(t, savedAppearance(t, app.Preferences), active)
 }
 
 // TestSaveTheme_Create verifies that saving a theme with a new ID appends it
@@ -325,7 +383,7 @@ func savedAppearance(t *testing.T, preferences *PreferencesService) activeAppear
 	return activeAppearance{
 		saved.PaletteHueLight, saved.PaletteSaturationLight, saved.PaletteBrightnessLight,
 		saved.PaletteHueDark, saved.PaletteSaturationDark, saved.PaletteBrightnessDark,
-		saved.PalettePreserveBackgroundLight, saved.PalettePreserveBackgroundDark,
+		*saved.PalettePreserveBackgroundLight, *saved.PalettePreserveBackgroundDark,
 		saved.AccentColorLight, saved.AccentColorDark, saved.LinkColorLight, saved.LinkColorDark,
 	}
 }
@@ -376,6 +434,7 @@ func TestApplyThemeFailedSaveLeavesActiveValues(t *testing.T) {
 	ensurePreferencesLoaded(t, preferences)
 	seeded := activeAppearance{
 		HueLight: 10, SaturationLight: 20, BrightnessLight: 5,
+		PreserveBackgroundLight: true, PreserveBackgroundDark: true,
 		AccentLight: "#112233", LinkLight: "#445566",
 	}
 	require.Equal(t, seeded, cachedAppearance(t, preferences))
@@ -444,8 +503,8 @@ func TestApplyTheme(t *testing.T) {
 	assert.Equal(t, 220, settings.Preferences.PaletteHueDark)
 	assert.Equal(t, 70, settings.Preferences.PaletteSaturationDark)
 	assert.Equal(t, -15, settings.Preferences.PaletteBrightnessDark)
-	assert.True(t, settings.Preferences.PalettePreserveBackgroundLight)
-	assert.False(t, settings.Preferences.PalettePreserveBackgroundDark)
+	assert.True(t, *settings.Preferences.PalettePreserveBackgroundLight)
+	assert.False(t, *settings.Preferences.PalettePreserveBackgroundDark)
 	assert.Equal(t, "#0077cc", settings.Preferences.AccentColorLight)
 	assert.Equal(t, "#3399ff", settings.Preferences.AccentColorDark)
 	assert.Equal(t, savedAppearance(t, app.Preferences), cachedAppearance(t, app.Preferences))

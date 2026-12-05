@@ -1339,7 +1339,7 @@
     {
       "key": "palettePreserveBackgroundLight",
       "input": null,
-      "repaired": false
+      "repaired": true
     },
     {
       "key": "palettePreserveBackgroundLight",
@@ -1354,12 +1354,12 @@
     {
       "key": "palettePreserveBackgroundLight",
       "input": "x",
-      "repaired": false
+      "repaired": true
     },
     {
       "key": "palettePreserveBackgroundDark",
       "input": null,
-      "repaired": false
+      "repaired": true
     },
     {
       "key": "palettePreserveBackgroundDark",
@@ -1374,7 +1374,7 @@
     {
       "key": "palettePreserveBackgroundDark",
       "input": "x",
-      "repaired": false
+      "repaired": true
     },
     {
       "key": "accentColorLight",
