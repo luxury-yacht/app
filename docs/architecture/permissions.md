@@ -156,13 +156,14 @@ failure behavior, and diagnostics.
   ([YAML editing](yaml-editing.md#opening-in-edit-mode)). Its catalog
   permission is patch on the object itself, the check the YAML save makes;
   `buildEditYamlPermissionDescriptor` builds it for both the menu item and the
-  YAML tab's Edit button. Table and object-map menus offer it beside Open
-  Details for kinds whose panel has a YAML tab (`offersYamlTab`: every kind
-  except core Event and the Helm release), absent while patch is denied or
-  unanswered; the panel's own Actions menu does not.
-- Open Logs and Open Events open the object's panel on that tab and sit beside
-  Open Map in table and object-map menus, never in the panel's own Actions
-  menu. Open Events follows the Events tab (`offersEventsTab`: every kind except
+  YAML tab's Edit button. Table and object-map menus offer it after Open Events
+  for kinds whose panel has a YAML tab (`offersYamlTab`: every kind except core
+  Event and the Helm release), absent while patch is denied or unanswered; the
+  panel's own Actions menu does not.
+- Open Logs and Open Events open the object's panel on that tab. Table and
+  object-map menus list Open Details, Open Map, Open Logs, Open Events, and Edit
+  YAML, in that order, before Diff; the panel's own Actions menu has neither
+  item. Open Events follows the Events tab (`offersEventsTab`: every kind except
   core Event and the Helm release) and needs no grant. Open Logs follows the
   kind's `panel.logs` facet: a node's needs no grant; container logs need the
   catalog's get on core/v1 Pod `log`, which

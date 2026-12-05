@@ -258,11 +258,10 @@ const buildNavigationItems = ({
 }): ContextMenuItem[] =>
   compactMenuItems([
     buildOpenItem({ context, handlers }),
-    buildEditYamlItem(policy, handlers),
     buildObjectMapItem(handlers),
-    // In the panel's tab order.
     buildViewLogsItem(policy, handlers),
     buildViewEventsItem(policy, handlers),
+    buildEditYamlItem(policy, handlers),
     buildTableNavigationItem({ context, handlers }),
     buildGoToNamespaceItem(object, handlers),
     buildDiffItem(object),

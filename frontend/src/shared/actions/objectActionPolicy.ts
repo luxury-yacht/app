@@ -173,9 +173,9 @@ interface PanelTabActions {
 
 const NO_PANEL_TAB_ACTIONS: PanelTabActions = { editYaml: false, logs: 'none', events: false };
 
-// Edit YAML, Open Logs, and Open Events open the object's panel on that tab, so
-// they sit beside Open Details (never in the panel's own Actions menu), for
-// kinds whose panel has the tab.
+// Open Logs, Open Events, and Edit YAML open the object's panel on that tab, so
+// they sit with Open Details and Open Map (never in the panel's own Actions
+// menu), for kinds whose panel has the tab.
 const panelTabActionsOffered = (
   object: ObjectActionData,
   context: 'gridtable' | 'object-map' | 'object-panel',

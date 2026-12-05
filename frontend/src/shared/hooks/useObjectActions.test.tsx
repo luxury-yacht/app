@@ -811,7 +811,7 @@ describe('buildObjectActionItems', () => {
     const labels = (items: ContextMenuItem[]) =>
       items.map((item) => ('divider' in item ? 'divider' : item.label));
 
-    it('follows Open Details where the user may patch the object, and runs its handler', () => {
+    it('is offered where the user may patch the object, and runs its handler', () => {
       let invoked = false;
       const items = buildObjectActionItems({
         object: configMap,
@@ -825,10 +825,6 @@ describe('buildObjectActionItems', () => {
         permissions: { editYaml: allowed },
       });
 
-      expect(labels(items).slice(0, 2)).toEqual([
-        objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
-        objectActionLabel(OBJECT_ACTION_IDS.editYaml),
-      ]);
       const item = findAction(items, OBJECT_ACTION_IDS.editYaml);
       if (!item || !('onClick' in item)) {
         throw new Error('Edit YAML item missing onClick');
@@ -901,7 +897,7 @@ describe('buildObjectActionItems', () => {
     const labels = (items: ContextMenuItem[]) =>
       items.map((item) => ('divider' in item ? 'divider' : item.label));
 
-    it('follow Open Map in panel tab order and run their handlers', () => {
+    it('come after Open Map and before Edit YAML and Diff, and run their handlers', () => {
       const invoked: string[] = [];
       const items = buildObjectActionItems({
         object: deployment,
@@ -911,15 +907,18 @@ describe('buildObjectActionItems', () => {
           onObjectMap: () => undefined,
           onViewLogs: () => invoked.push('logs'),
           onViewEvents: () => invoked.push('events'),
+          onEditYaml: () => undefined,
         },
-        permissions: { viewLogs: allowed },
+        permissions: { viewLogs: allowed, editYaml: allowed },
       });
 
-      expect(labels(items).slice(0, 4)).toEqual([
+      expect(labels(items).slice(0, 6)).toEqual([
         objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
         objectActionLabel(OBJECT_ACTION_IDS.viewMap),
         objectActionLabel(OBJECT_ACTION_IDS.viewLogs),
         objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
+        objectActionLabel(OBJECT_ACTION_IDS.editYaml),
+        objectActionLabel(OBJECT_ACTION_IDS.diff),
       ]);
       for (const actionId of [OBJECT_ACTION_IDS.viewLogs, OBJECT_ACTION_IDS.viewEvents]) {
         const item = findAction(items, actionId);
