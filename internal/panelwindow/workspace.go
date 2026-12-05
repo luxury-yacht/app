@@ -3,6 +3,7 @@ package panelwindow
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -53,6 +54,7 @@ type SharedWorkspaceCommands interface {
 	GetPanelWorkspace(string, string) (WorkspaceSnapshot, error)
 	OpenPanelWorkspaceObject(string, TabSnapshot) (PanelOpenResult, error)
 	ClosePanelWorkspaceObject(string, string, string) error
+	RequestPanelView(string, string, string, PanelViewRequest) error
 	PublishDockedPanels(string, []WorkspaceGroup) error
 	AcknowledgePanelWorkspaceReady(string, int64) error
 	WithdrawRendererReady(string, int64) error
@@ -66,8 +68,32 @@ type WorkspaceChangedEvent struct {
 }
 
 type WorkspaceFocusRequestedEvent struct {
-	ClusterID string `json:"clusterId"`
-	PanelID   string `json:"panelId"`
+	ClusterID   string            `json:"clusterId"`
+	PanelID     string            `json:"panelId"`
+	ViewRequest *PanelViewRequest `json:"viewRequest,omitempty"`
+}
+
+// PanelViewRequest asks the window showing a panel to switch it to a view (Open
+// Map, Edit YAML from another window). EditYAML also starts a YAML edit there.
+type PanelViewRequest struct {
+	View     string `json:"view"`
+	EditYAML bool   `json:"editYaml,omitempty"`
+}
+
+// ValidatePanelViewRequest accepts a view the panel's tab could show, and a
+// YAML edit only on the yaml view.
+func ValidatePanelViewRequest(tab TabSnapshot, request PanelViewRequest) error {
+	if strings.TrimSpace(request.View) == "" {
+		return fmt.Errorf("panel view request requires a view")
+	}
+	if request.EditYAML && request.View != "yaml" {
+		return fmt.Errorf("a YAML edit request must ask for the yaml view")
+	}
+	tab.ActiveView = request.View
+	if err := validateTabReference(tab); err != nil {
+		return fmt.Errorf("panel %q cannot show view %q: %w", tab.PanelID, request.View, err)
+	}
+	return nil
 }
 
 type workspacePanelKey struct {
@@ -258,6 +284,14 @@ func (d *WorkspaceDirectory) SetPanelRemovalHandler(handler func([]PanelKey)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.onPanelsRemoved = handler
+}
+
+// Panel returns a listed panel and its placement.
+func (d *WorkspaceDirectory) Panel(clusterID, panelID string) (WorkspacePanel, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	panel, ok := d.panels[workspacePanelKey{clusterID, panelID}]
+	return panel, ok
 }
 
 // HasPanel reports whether a panel is open in any window, including retained placements.

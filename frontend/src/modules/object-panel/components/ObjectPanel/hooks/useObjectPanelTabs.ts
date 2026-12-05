@@ -12,7 +12,12 @@ import type {
   ViewType,
 } from '@modules/object-panel/components/ObjectPanel/types';
 import { hasCompleteObjectMapReference } from '@modules/object-panel/objectPanelRef';
-import { type KindFacets, lookupKindFacets } from '@shared/kinds/kindFacets';
+import {
+  type KindFacets,
+  lookupKindFacets,
+  offersEventsTab,
+  offersYamlTab,
+} from '@shared/kinds/kindFacets';
 import { useShortcuts } from '@ui/shortcuts';
 import { useEffect, useMemo } from 'react';
 import { resolveResourceMetricsScope } from '@/core/resource-metrics';
@@ -56,11 +61,18 @@ const TAB_GATES: Record<PanelTab['id'], (context: TabContext) => boolean> = {
   jobs: ({ facets }) => facets?.panel.jobs ?? false,
   logs: ({ capabilities }) => capabilities.hasObjPanelLogs,
   metrics: ({ objectData }) => resolveResourceMetricsScope(objectData).kind === 'domain',
-  events: ({ facets }) => facets?.panel.eventsTab ?? true,
-  yaml: ({ facets }) => facets?.panel.yamlTab ?? true,
+  events: ({ facets }) => offersEventsTab(facets),
+  yaml: ({ facets }) => offersYamlTab(facets),
   shell: ({ capabilities }) => capabilities.hasShell,
   manifest: ({ isHelmRelease }) => isHelmRelease,
   values: ({ isHelmRelease }) => isHelmRelease,
+};
+
+// Tabs whose gate has not decided yet. A view asked for one (Open Shell on a
+// fresh panel, whose named pods/exec check is still running) waits for the
+// answer instead of falling back to Details.
+const TAB_UNDECIDED: Partial<Record<PanelTab['id'], (context: TabContext) => boolean>> = {
+  shell: ({ capabilities }) => capabilities.shellPending,
 };
 
 const ORDERED_TABS: readonly PanelTab[] = [
@@ -86,14 +98,17 @@ export const useObjectPanelTabs = ({
   setActiveTab,
   currentTab,
 }: UseObjectPanelTabsArgs): ObjectPanelTabsResult => {
-  const availableTabs = useMemo(() => {
+  const { availableTabs, undecidedTabs } = useMemo(() => {
     const context: TabContext = {
       facets: lookupKindFacets(objectData),
       objectData,
       capabilities,
       isHelmRelease,
     };
-    return ORDERED_TABS.filter((tab) => TAB_GATES[tab.id](context));
+    return {
+      availableTabs: ORDERED_TABS.filter((tab) => TAB_GATES[tab.id](context)),
+      undecidedTabs: ORDERED_TABS.filter((tab) => TAB_UNDECIDED[tab.id]?.(context) ?? false),
+    };
   }, [capabilities, isHelmRelease, objectData]);
 
   useEffect(() => {
@@ -101,11 +116,11 @@ export const useObjectPanelTabs = ({
       return;
     }
 
-    const isViewAvailable = availableTabs.some((tab) => tab.id === currentTab);
-    if (!isViewAvailable && currentTab !== 'details') {
+    const isViewKept = [...availableTabs, ...undecidedTabs].some((tab) => tab.id === currentTab);
+    if (!isViewKept && currentTab !== 'details') {
       setActiveTab('details');
     }
-  }, [availableTabs, currentTab, setActiveTab, objectData]);
+  }, [availableTabs, undecidedTabs, currentTab, setActiveTab, objectData]);
 
   // Derive tab shortcuts from the visible tabs so shortcut numbers always
   // match the rendered tab bar (e.g., key "1" = first visible tab, "2" =

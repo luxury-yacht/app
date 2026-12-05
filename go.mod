@@ -31,7 +31,7 @@ require (
 	k8s.io/kubectl v0.37.3
 	k8s.io/metrics v0.37.3
 	k8s.io/streaming v0.37.3
-	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
+	k8s.io/utils v0.0.0-20261203222508-229abab9d2c4
 	sigs.k8s.io/gateway-api v1.7.0
 	sigs.k8s.io/yaml v1.6.0
 )

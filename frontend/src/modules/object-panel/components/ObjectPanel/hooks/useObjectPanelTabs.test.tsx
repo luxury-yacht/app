@@ -27,6 +27,7 @@ const app = installAppStateHarness();
 const baseCapabilities: ComputedCapabilities = {
   hasObjPanelLogs: true,
   hasShell: false,
+  shellPending: false,
   canEditYaml: true,
 };
 
@@ -330,6 +331,26 @@ describe('useObjectPanelTabs', () => {
       />
     );
 
+    expect(activeTab()).toBe('details');
+  });
+
+  // Open Shell opens a fresh panel on its Shell tab, whose pods/exec check has
+  // not answered yet; the view must survive until the check decides the tab.
+  it('keeps a requested Shell view while its permission check runs, then falls back once denied', async () => {
+    await start();
+    const probe = (shellPending: boolean) => (
+      <TabsProbe
+        objectData={inCluster(pod)}
+        capabilities={{ ...baseCapabilities, shellPending }}
+        initialTab="shell"
+      />
+    );
+
+    await view.show(probe(true));
+    expect(shownLabels).not.toContain('Shell');
+    expect(activeTab()).toBe('shell');
+
+    await view.show(probe(false));
     expect(activeTab()).toBe('details');
   });
 

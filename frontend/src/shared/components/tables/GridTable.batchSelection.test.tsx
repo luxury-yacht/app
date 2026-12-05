@@ -163,6 +163,30 @@ describe('GridTable batch-select mode', () => {
     expect(batchAction('Delete 1')).toBeDefined();
   });
 
+  it('marks a right-clicked row without checking or unchecking it', async () => {
+    const onRowPointerClick = vi.fn();
+    await view.show(
+      <BatchTable
+        enableContextMenu
+        getCustomContextMenuItems={() => [{ label: 'Action', onClick: () => undefined }]}
+        onRowPointerClick={onRowPointerClick}
+      />
+    );
+    await enterBatchMode();
+    await click(rowCell(1));
+
+    await act(async () => {
+      rowCell(2).dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 20, clientY: 20 })
+      );
+    });
+
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect(bodyRows()[2]?.dataset.rowFocused).toBe('true');
+    expect(checkedRows()).toEqual(['bravo']);
+    expect(onRowPointerClick).not.toHaveBeenCalled();
+  });
+
   it('keeps a link in the row opening its object instead of selecting the row', async () => {
     const onOpen = vi.fn();
     await view.show(

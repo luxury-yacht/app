@@ -1,11 +1,5 @@
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
-import {
-  findNext,
-  findPrevious,
-  getSearchQuery,
-  SearchQuery,
-  setSearchQuery,
-} from '@codemirror/search';
+import { getSearchQuery, SearchQuery, setSearchQuery } from '@codemirror/search';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import {
   Decoration,
@@ -22,7 +16,7 @@ import { CaseSensitiveIcon } from '@shared/components/icons/SharedIcons';
 import { YamlNextIcon, YamlPreviousIcon } from '@shared/components/icons/YamlIcons';
 import { useKeyboardSurface, useSearchShortcutTarget } from '@ui/shortcuts';
 import { deriveCopyText } from '@ui/shortcuts/context';
-import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import CodeMirror, { ExternalChange } from '@uiw/react-codemirror';
 import type React from 'react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
@@ -31,7 +25,12 @@ import {
   getCodeMirrorSelectedText,
   selectCodeMirrorContent,
 } from '@/core/codemirror/nativeActions';
-import { closeSearchPanel, createSearchExtensions } from '@/core/codemirror/search';
+import {
+  createSearchExtensions,
+  findNextMatch,
+  findPreviousMatch,
+  type SearchMatchSummary,
+} from '@/core/codemirror/search';
 import { buildCodeTheme } from '@/core/codemirror/theme';
 import './YamlEditor.css';
 
@@ -87,6 +86,18 @@ type YamlSearchState = {
 const DEFAULT_SEARCH_STATE: YamlSearchState = {
   caseSensitiveMatches: false,
   regexMatches: false,
+};
+
+// Reads "current/total", like the object map's search count; an en dash takes
+// the current match's place while the selection is on no match.
+const searchCountLabel = (summary: SearchMatchSummary | null): string | null => {
+  if (!summary) {
+    return null;
+  }
+  if (summary.total === 0) {
+    return '0/0';
+  }
+  return `${summary.current ?? '\u2013'}/${summary.total}${summary.more ? '+' : ''}`;
 };
 
 const DEFAULT_PROTECTED_TOOLTIP = 'Managed by Kubernetes. Shown for context and cannot be edited.';
@@ -226,6 +237,7 @@ const YamlEditor = ({
 }: YamlEditorProps & { ref?: React.Ref<YamlEditorHandle> }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [searchState, setSearchState] = useState<YamlSearchState>(DEFAULT_SEARCH_STATE);
+  const [matchSummary, setMatchSummary] = useState<SearchMatchSummary | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     position: { x: number; y: number };
     items: ContextMenuItem[];
@@ -234,7 +246,6 @@ const YamlEditor = ({
     () => document.documentElement.dataset.appearanceMode === 'dark'
   );
 
-  const editorRef = useRef<ReactCodeMirrorRef>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorSurfaceRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -260,7 +271,7 @@ const YamlEditor = ({
   );
 
   const searchExtensions = useMemo<Extension[]>(
-    () => createSearchExtensions({ enableKeymap: false }),
+    () => createSearchExtensions({ onMatchSummaryChange: setMatchSummary }),
     []
   );
 
@@ -337,29 +348,37 @@ const YamlEditor = ({
       }
       applySearchQuery(view, term);
       if (view && term) {
-        findNext(view);
+        findNextMatch(view);
       }
     },
     [applySearchQuery]
   );
 
+  // Keys pressed in the find field step without leaving it, so the next key
+  // steps again; the editor scrolls the match into view without focus.
   const handleFindNext = useCallback(() => {
     const view = editorViewRef.current;
-    if (!view || !searchTerm) {
-      return;
+    if (view && searchTerm) {
+      findNextMatch(view);
     }
-    findNext(view);
-    view.focus();
   }, [searchTerm]);
 
   const handleFindPrevious = useCallback(() => {
     const view = editorViewRef.current;
-    if (!view || !searchTerm) {
-      return;
+    if (view && searchTerm) {
+      findPreviousMatch(view);
     }
-    findPrevious(view);
-    view.focus();
   }, [searchTerm]);
+
+  const handleNextButton = useCallback(() => {
+    handleFindNext();
+    editorViewRef.current?.focus();
+  }, [handleFindNext]);
+
+  const handlePreviousButton = useCallback(() => {
+    handleFindPrevious();
+    editorViewRef.current?.focus();
+  }, [handleFindPrevious]);
 
   const handleSearchKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -526,9 +545,16 @@ const YamlEditor = ({
   // Read-only content is not editable and would otherwise be unfocusable,
   // which keeps document.activeElement outside the editor — clipboard and
   // select-all shortcuts route to the surface that contains the focused
-  // element, so the read-mode editor must be able to take focus.
-  const readModeFocusExtensions = useMemo<Extension[]>(
-    () => (canEdit ? [] : [EditorView.contentAttributes.of({ tabindex: '0' })]),
+  // element, so the read-mode editor must be able to take focus. Focus would
+  // also draw CodeMirror's caret, which the `cm-read-only` theme rule hides.
+  const readModeExtensions = useMemo<Extension[]>(
+    () =>
+      canEdit
+        ? []
+        : [
+            EditorView.contentAttributes.of({ tabindex: '0' }),
+            EditorView.editorAttributes.of({ class: 'cm-read-only' }),
+          ],
     [canEdit]
   );
 
@@ -539,7 +565,7 @@ const YamlEditor = ({
       highlightExtension,
       ...searchExtensions,
       ...protectedExtensions,
-      ...readModeFocusExtensions,
+      ...readModeExtensions,
       keymap.of(editorKeyBindings),
       contextMenuExtension,
       ...extraExtensions,
@@ -551,7 +577,7 @@ const YamlEditor = ({
       highlightExtension,
       lineWrapping,
       protectedExtensions,
-      readModeFocusExtensions,
+      readModeExtensions,
       searchExtensions,
     ]
   );
@@ -560,23 +586,12 @@ const YamlEditor = ({
     (view: EditorView) => {
       editorViewRef.current = view;
       setSearchTerm('');
+      setMatchSummary(null);
       clearSearchQuery(view);
-      closeSearchPanel(view);
       onCreateEditor?.(view);
     },
     [clearSearchQuery, onCreateEditor]
   );
-
-  useEffect(() => {
-    void value;
-    const view = editorRef.current?.view;
-    if (view) {
-      editorViewRef.current = view;
-      setSearchTerm('');
-      clearSearchQuery(view);
-      closeSearchPanel(view);
-    }
-  }, [clearSearchQuery, value]);
 
   useEffect(() => {
     applySearchQuery(editorViewRef.current, searchTerm);
@@ -629,7 +644,7 @@ const YamlEditor = ({
         type: 'action',
         id: 'search-previous',
         icon: <YamlPreviousIcon width={16} height={16} />,
-        onClick: handleFindPrevious,
+        onClick: handlePreviousButton,
         title: 'Previous match',
         ariaLabel: 'Previous match',
         disabled: !searchTerm,
@@ -638,7 +653,7 @@ const YamlEditor = ({
         type: 'action',
         id: 'search-next',
         icon: <YamlNextIcon width={16} height={16} />,
-        onClick: handleFindNext,
+        onClick: handleNextButton,
         title: 'Next match',
         ariaLabel: 'Next match',
         disabled: !searchTerm,
@@ -683,8 +698,8 @@ const YamlEditor = ({
         : []),
     ],
     [
-      handleFindNext,
-      handleFindPrevious,
+      handleNextButton,
+      handlePreviousButton,
       searchState.caseSensitiveMatches,
       searchState.regexMatches,
       searchTerm,
@@ -693,6 +708,7 @@ const YamlEditor = ({
   );
 
   const handleContextMenuClose = useCallback(() => setContextMenu(null), []);
+  const matchCountLabel = searchCountLabel(matchSummary);
 
   return (
     <div className={`yaml-editor ${className ?? ''}`}>
@@ -700,17 +716,21 @@ const YamlEditor = ({
         <div className="yaml-header yaml-editor-header">
           {!!showSearch && (
             <div className="yaml-search-controls">
-              <div className="find-controls">
+              {/* A label, so a click on the count focuses the field; the
+                  field's aria-label keeps the count out of its name. */}
+              <label className="find-controls">
                 <input
                   ref={searchInputRef}
                   className="find-input"
                   type="text"
+                  aria-label={searchPlaceholder}
                   placeholder={searchPlaceholder}
                   value={searchTerm}
                   onChange={handleSearchChange}
                   onKeyDown={handleSearchKeyDown}
                 />
-              </div>
+                {!!matchCountLabel && <span className="yaml-search-count">{matchCountLabel}</span>}
+              </label>
               <IconBar items={searchIconBarItems} />
             </div>
           )}
@@ -721,10 +741,13 @@ const YamlEditor = ({
         {!!largeDocumentNotice && <div className="yaml-editor-notice">{largeDocumentNotice}</div>}
         <div ref={editorSurfaceRef} className="codemirror-shell yaml-editor-shell">
           <CodeMirror
-            ref={editorRef}
             value={value}
             height={height}
             editable={canEdit}
+            // `editable` only stops typing; CodeMirror's editing commands
+            // (Backspace, Enter, Tab, undo, drop) check `readOnly`, and read
+            // mode is focusable for the Edit menu.
+            readOnly={!canEdit}
             basicSetup={{
               highlightActiveLine: true,
               highlightActiveLineGutter: true,

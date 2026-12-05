@@ -147,6 +147,7 @@ describe('ObjectPanelContent', () => {
     capabilities: {
       hasObjPanelLogs: true,
       hasShell: false,
+      shellPending: false,
       canEditYaml: true,
     },
     capabilityReasons: {},

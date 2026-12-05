@@ -19,6 +19,7 @@ import {
 
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import type { ViewType } from '@modules/object-panel/components/ObjectPanel/types';
+import { requestYamlEdit } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import { useObjectPanelState } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import { assertObjectRefHasRequiredIdentity } from '@shared/utils/objectIdentity';
@@ -26,6 +27,8 @@ import { useDockablePanelContext } from '@ui/dockable';
 import { getGroupForPanel } from '@ui/dockable/tabGroupState';
 import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
+import { getWindowIdentity } from '@/core/desktop-runtime';
+import { requestPanelView } from '@/core/panel-windows';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
 import { objectPanelTabSnapshot } from '@/core/panel-windows/tabTransfer';
 import { usePanelWorkspaceOpen } from '@/core/panel-windows/WorkspacePanelSync';
@@ -33,14 +36,25 @@ import { getPreference } from '@/core/settings/appPreferences';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { errorHandler, reportOperationalError } from '@/utils/errorHandler';
 
-export interface OpenWithObjectOptions {
-  /**
-   * Sub-tab to activate after the panel opens. Used by callers like
-   * the workloads "Map" right-click action that want to land on
-   * a specific tab instead of Details.
-   */
-  initialTab?: ViewType;
-}
+export type OpenWithObjectOptions =
+  | {
+      /**
+       * Sub-tab to activate after the panel opens. Used by callers like
+       * the workloads "Map" right-click action that want to land on
+       * a specific tab instead of Details.
+       */
+      initialTab?: ViewType;
+      editYaml?: never;
+    }
+  | {
+      initialTab: 'yaml';
+      /** Edit YAML from object menus: the YAML tab starts editing once it can. */
+      editYaml: true;
+    };
+
+/** The view an open asks for, in the form a panel shown elsewhere receives it. */
+const panelViewRequest = (options?: OpenWithObjectOptions): panelwindow.PanelViewRequest | null =>
+  options?.initialTab ? { view: options.initialTab, editYaml: options.editYaml } : null;
 
 // ---------------------------------------------------------------------------
 // CurrentObjectPanelContext
@@ -95,6 +109,7 @@ export function useObjectPanel() {
     onCloseObjectPanel,
     hydrateClusterMeta,
     setObjectPanelActiveTab,
+    showObjectPanelView,
     getOwnedPanel,
   } = useObjectPanelState();
   const { selectedClusterId, selectedKubeconfigs, getClusterMeta, setActiveKubeconfig } =
@@ -147,13 +162,27 @@ export function useObjectPanel() {
     [selectedClusterId, openClusterSelection, setActiveKubeconfig]
   );
 
-  const updateExistingPanelView = useCallback(
-    (clusterId: string, panelId: string, initialTab?: ViewType) => {
-      if (initialTab) {
-        setObjectPanelActiveTab(clusterId, panelId, initialTab);
+  // A panel already open takes the requested view where it is shown: here, or
+  // in the window the directory just focused it in.
+  const showRequestedView = useCallback(
+    (clusterId: string, panelId: string, shownHere: boolean, options?: OpenWithObjectOptions) => {
+      const request = panelViewRequest(options);
+      if (!request) {
+        return;
       }
+      if (shownHere) {
+        showObjectPanelView(clusterId, panelId, request);
+        return;
+      }
+      void requestPanelView(getWindowIdentity(), clusterId, panelId, request).catch((error) =>
+        reportOperationalError(error, {
+          source: 'useObjectPanel',
+          action: 'request-panel-view',
+          clusterId,
+        })
+      );
     },
-    [setObjectPanelActiveTab]
+    [showObjectPanelView]
   );
 
   const mountSharedPanel = useCallback(
@@ -161,12 +190,15 @@ export function useObjectPanel() {
       tab: panelwindow.TabSnapshot,
       enriched: PanelTarget,
       shouldAutoFloat: boolean,
-      requestedView?: ViewType
+      options?: OpenWithObjectOptions
     ) => {
       const panelId = panelTargetId(enriched);
       const restored = panelTargetFromSnapshot(tab);
       if (!activateObjectCluster(restored.clusterId)) {
         return;
+      }
+      if (options?.editYaml) {
+        requestYamlEdit(panelId);
       }
       onRowClick(isNonObjectPanelRef(restored) ? restored : { ...enriched, ...tab.objectRef }, {
         pendingNativeOpen: shouldAutoFloat,
@@ -176,7 +208,7 @@ export function useObjectPanel() {
       setObjectPanelActiveTab(
         restored.clusterId,
         panelId,
-        (requestedView ?? tab.activeView) as ViewType
+        (options?.initialTab ?? tab.activeView) as ViewType
       );
       if (shouldAutoFloat) {
         pendingFloatPanelIdRef.current = panelId;
@@ -202,7 +234,6 @@ export function useObjectPanel() {
       }
       const panelId = panelTargetId(enriched);
       const ownedPanel = getOwnedPanel(enriched.clusterId, panelId);
-      const requestedView = options?.initialTab;
       const shouldAutoFloat =
         !panelWindowRole &&
         ownedPanel === null &&
@@ -216,13 +247,16 @@ export function useObjectPanel() {
             return;
           }
           if (!result.render) {
-            if (ownedPanel) {
-              updateExistingPanelView(enriched.clusterId, panelId, requestedView);
-            }
+            showRequestedView(
+              enriched.clusterId,
+              result.panel.tab.panelId,
+              ownedPanel !== null,
+              options
+            );
             return;
           }
 
-          mountSharedPanel(result.panel.tab, enriched, shouldAutoFloat, requestedView);
+          mountSharedPanel(result.panel.tab, enriched, shouldAutoFloat, options);
         })
         .catch((error) =>
           reportOperationalError(error, {
@@ -237,7 +271,7 @@ export function useObjectPanel() {
       openClusterSelection,
       getOwnedPanel,
       panelWindowRole,
-      updateExistingPanelView,
+      showRequestedView,
       mountSharedPanel,
       openSharedPanel,
     ]

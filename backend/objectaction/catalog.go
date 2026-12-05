@@ -9,10 +9,14 @@ type PayloadField string
 const (
 	ViewDetails              ID            = "view-details"
 	ViewMap                  ID            = "view-map"
+	ViewLogs                 ID            = "view-logs"
+	ViewEvents               ID            = "view-events"
+	ViewShell                ID            = "view-shell"
 	GoToTable                ID            = "go-to-table"
 	GoToNamespace            ID            = "go-to-namespace"
 	Diff                     ID            = "diff"
 	ViewInvolved             ID            = "view-involved-object"
+	EditYAML                 ID            = "edit-yaml"
 	TriggerNow               ID            = "trigger-now"
 	Suspend                  ID            = "suspend"
 	Resume                   ID            = "resume"
@@ -104,10 +108,22 @@ func fixedPermission(id, slot, verb string, target fixedPermissionTarget) *Permi
 var Definitions = []Definition{
 	{Key: "viewDetails", ID: ViewDetails, Label: "Open Details"},
 	{Key: "viewMap", ID: ViewMap, Label: "Open Map"},
+	// Open Logs and Open Events open the object panel on that tab, so they have no
+	// backend action. Container logs are read from pods: get on pods/log, the
+	// pod's own or any in the namespace for the pods an object owns, gates the
+	// item as it does the panel's Logs tab.
+	{Key: "viewLogs", ID: ViewLogs, Label: "Open Logs", Permission: fixedPermission("view-logs", "viewLogs", "get", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "log", namespace: true, name: true})},
+	{Key: "viewEvents", ID: ViewEvents, Label: "Open Events"},
+	// Open Shell opens a pod's Shell tab without starting a session, so it has no
+	// backend action; PodExecPermissions gate it, as they do the Shell tab.
+	{Key: "viewShell", ID: ViewShell, Label: "Open Shell"},
 	{Key: "goToTable", ID: GoToTable, Label: "Go to Table View"},
 	{Key: "goToNamespace", ID: GoToNamespace, Label: "Go to Namespace"},
 	{Key: "diff", ID: Diff, Label: "Diff"},
 	{Key: "viewInvolvedObject", ID: ViewInvolved, Label: "View Object"},
+	// Edit YAML opens the object panel's YAML tab in edit mode, so it has no
+	// backend action; patch on the object, which the YAML save checks, gates it.
+	{Key: "editYaml", ID: EditYAML, Label: "Edit YAML", Permission: sourcePermission("edit-yaml", "editYaml", "patch")},
 	{Key: "triggerNow", ID: TriggerNow, Label: "Trigger Now", BackendAction: BackendTrigger, Permission: fixedPermission("trigger", "trigger", "create", fixedPermissionTarget{group: "batch", version: "v1", kind: "Job", subresource: "", namespace: true, name: false}), FrontendPermission: "batch/v1 Job create", BackendPermission: "resourcePermissionCheck(job, create)", DeniedReason: "trigger permission state"},
 	{Key: "suspend", ID: Suspend, Label: "Suspend", BackendAction: BackendSuspend, PayloadFields: []PayloadField{"suspend"}, Permission: fixedPermission("suspend", "suspend", "patch", fixedPermissionTarget{group: "batch", version: "v1", kind: "CronJob", subresource: "", namespace: true, name: true}), FrontendPermission: "batch/v1 CronJob patch", BackendPermission: "resourcePermissionCheck(cronjob, patch)", DeniedReason: "suspend permission state"},
 	{Key: "resume", ID: Resume, Label: "Resume", BackendAction: BackendSuspend, PayloadFields: []PayloadField{"suspend"}, Permission: fixedPermission("suspend", "suspend", "patch", fixedPermissionTarget{group: "batch", version: "v1", kind: "CronJob", subresource: "", namespace: true, name: true}), FrontendPermission: "batch/v1 CronJob patch", BackendPermission: "resourcePermissionCheck(cronjob, patch)", DeniedReason: "suspend permission state"},

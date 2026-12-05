@@ -484,6 +484,35 @@ describe('GridTable row menus', () => {
     expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Inspect Row 1');
   });
 
+  it('marks the right-clicked row as a click does, so the menu’s row is obvious', async () => {
+    const onRowPointerClick = vi.fn();
+    await renderGridTable({
+      data: createRows(3),
+      virtualization: { enabled: false },
+      enableContextMenu: true,
+      getCustomContextMenuItems: () => [{ label: 'Action', onClick: () => undefined }],
+      onRowPointerClick,
+    });
+    await click(requireValue(container.querySelectorAll('.gridtable-row')[0], 'first row'));
+    onRowPointerClick.mockClear();
+
+    await act(async () => {
+      requireValue(
+        container.querySelectorAll('.gridtable-row .grid-cell[data-column="label"]')[2],
+        'third row cell'
+      ).dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, button: 2, clientX: 20, clientY: 20 })
+      );
+    });
+
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect(focusedRows()).toEqual(['row-2']);
+    expect(onRowPointerClick).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'row-2' }),
+      expect.anything()
+    );
+  });
+
   it('closes the row menu on a pointer click elsewhere and keeps the table’s row focus', async () => {
     await renderGridTable({
       virtualization: { enabled: false },

@@ -194,6 +194,7 @@ describe('useObjectPanelCapabilities', () => {
     expect(capabilities().capabilities).toEqual({
       hasObjPanelLogs: false,
       hasShell: false,
+      shellPending: false,
       canEditYaml: false,
     });
     expect(Object.values(capabilities().capabilityReasons).every((reason) => !reason)).toBe(true);

@@ -8,7 +8,9 @@
  */
 
 import {
+  buildEditYamlCapabilityDescriptor,
   buildObjectActionCapabilityDescriptor,
+  buildViewLogsCapabilityDescriptor,
   type MutatingObjectActionId,
   OBJECT_ACTION_IDS,
 } from '@shared/actions/objectActionContract';
@@ -134,7 +136,13 @@ const addObjectActionCapability = (
 
 const addYamlCapabilityDescriptors = (accumulator: CapabilityDescriptorAccumulator): void => {
   addCapabilityDescriptor(accumulator, { id: 'view-yaml', verb: 'get' }, 'viewYaml');
-  addCapabilityDescriptor(accumulator, { id: 'edit-yaml', verb: 'patch' }, 'editYaml');
+  const editYaml = buildEditYamlCapabilityDescriptor({
+    ...accumulator.context,
+    kind: accumulator.context.resourceKind,
+  });
+  if (editYaml) {
+    addCapabilityDescriptor(accumulator, editYaml, 'editYaml');
+  }
 };
 
 const addFinalizerRemovalCapabilityDescriptors = (
@@ -157,23 +165,13 @@ const addLogsCapabilityDescriptor = (
   accumulator: CapabilityDescriptorAccumulator,
   featureSupport: FeatureSupport
 ): void => {
-  if (featureSupport.logs !== 'pod' && featureSupport.logs !== 'owned-pods') {
-    return;
-  }
-  const isPod = featureSupport.logs === 'pod';
-  addCapabilityDescriptor(
-    accumulator,
-    {
-      id: 'view-logs',
-      verb: 'get',
-      group: isPod ? accumulator.context.group : '',
-      version: isPod ? accumulator.context.version : 'v1',
-      resourceKind: isPod ? accumulator.context.resourceKind : 'Pod',
-      name: isPod ? accumulator.context.name : undefined,
-      subresource: 'log',
-    },
-    'viewObjPanelLogs'
+  const descriptor = buildViewLogsCapabilityDescriptor(
+    { ...accumulator.context, kind: accumulator.context.resourceKind },
+    featureSupport.logs
   );
+  if (descriptor) {
+    addCapabilityDescriptor(accumulator, descriptor, 'viewObjPanelLogs');
+  }
 };
 
 const addShellPermission = (
@@ -506,6 +504,10 @@ export const useObjectPanelCapabilities = ({
     return {
       hasObjPanelLogs,
       hasShell: featureSupport.shell !== 'none' && capabilityStates.shell.allowed,
+      shellPending:
+        featureSupport.shell !== 'none' &&
+        !capabilityStates.shell.allowed &&
+        capabilityStates.shell.pending,
       canEditYaml: featureSupport.edit && capabilityStates.editYaml.allowed,
     };
   }, [capabilityStates, featureSupport, viewObjPanelLogs]);

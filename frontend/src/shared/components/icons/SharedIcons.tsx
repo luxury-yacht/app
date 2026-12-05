@@ -1129,6 +1129,30 @@ export const CopyFilesIcon: React.FC<FixedColorIconProps> = ({
   </svg>
 );
 
+/** A prompt in a terminal window (shell session). */
+export const ShellIcon: React.FC<FixedColorIconProps> = ({
+  width = 24,
+  height = 24,
+  className,
+}) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={width}
+    height={height}
+    className={className}
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    focusable="false"
+  >
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M7 9l3 3-3 3M13 15h4" />
+  </svg>
+);
+
 /** Arrow down onto a line (download). */
 export const DownloadIcon: React.FC<FixedColorIconProps> = ({
   width = 24,

@@ -36,6 +36,7 @@ import {
 } from '@shared/components/icons/YamlIcons';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 import type { DriftField } from './yamlDriftFields';
+import { useYamlEditRequest } from './yamlEditRequests';
 import { resolveProtectedYamlRanges } from './yamlFieldPolicy';
 import { getYamlPanelBlockReason } from './yamlPanelGuard';
 import { INACTIVE_SCOPE, LARGE_MANIFEST_THRESHOLD, YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
@@ -1107,6 +1108,16 @@ const YamlTab: React.FC<YamlTabProps> = ({
     error: yamlError,
     hasContent: Boolean(yamlContent),
   });
+
+  useYamlEditRequest({
+    panelId,
+    isActive,
+    isEditing,
+    canEdit,
+    yamlShown: !blockingState,
+    startEditing: handleEnterEditClick,
+  });
+
   if (blockingState) {
     return blockingState;
   }

@@ -100,6 +100,7 @@ vi.mock('@codemirror/view', () => ({
   EditorView: Object.assign(class EditorViewMock {}, {
     decorations: { of: (value: unknown) => value, compute: () => ({}) },
     contentAttributes: { of: (attrs: unknown) => attrs },
+    editorAttributes: { of: (attrs: unknown) => attrs },
     domEventHandlers: (handlers: unknown) => handlers,
     lineWrapping: 'lineWrapping',
   }),
@@ -113,8 +114,6 @@ vi.mock('@codemirror/state', () => ({
 
 vi.mock('@codemirror/search', () => ({
   SearchQuery: class SearchQuery {},
-  findNext: () => true,
-  findPrevious: () => true,
   getSearchQuery: () => ({ search: '', wholeWord: false, replace: '' }),
   setSearchQuery: { of: (query: unknown) => query },
 }));
@@ -125,7 +124,8 @@ vi.mock('@/core/codemirror/theme', () => ({
 
 vi.mock('@/core/codemirror/search', () => ({
   createSearchExtensions: () => [],
-  closeSearchPanel: () => undefined,
+  findNextMatch: () => true,
+  findPreviousMatch: () => true,
 }));
 
 const YAML =

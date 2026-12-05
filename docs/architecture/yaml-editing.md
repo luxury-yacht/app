@@ -104,6 +104,27 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    editor and reported through `errorHandler.handleInline`, never as a toast
    that would repeat them.
 
+## Opening in edit mode
+
+Edit YAML in object menus calls
+`openWithObject(ref, { initialTab: 'yaml', editYaml: true })`. The edit request
+(`Yaml/yamlEditRequests.ts`, keyed by panel id) is recorded only in the window
+that shows the panel on its YAML tab, and panel eviction drops it:
+
+- Opened or already shown here: `useObjectPanel` records it
+  (`ObjectPanelStateContext.showObjectPanelView` for a panel already shown).
+- Shown in another window (another app window or a native panel window): the
+  directory focuses the panel there, and `RequestPanelView` asks that window to
+  show the view and start the edit. Open Map, Open Logs, Open Events, and Open
+  Shell use the same request without the edit.
+- Floated into a new window on open (floating default): the view travels in the
+  tab snapshot; the source forwards the unspent edit request with
+  `RequestPanelView` when the window opens, before the panel leaves it.
+
+The YAML tab starts editing through its own Edit path once it is active, may
+edit, and shows the YAML; until then the request waits, and one made while
+already editing is spent.
+
 ## Known Gaps (accepted)
 
 - Deleting a field owned by another manager does not warn: SSA dry runs cannot

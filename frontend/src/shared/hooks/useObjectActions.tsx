@@ -11,6 +11,7 @@ import {
   objectActionLabel,
 } from '@shared/actions/objectActionContract';
 import {
+  type ObjectActionContext,
   type ObjectActionData,
   type ObjectActionPolicy,
   type PermissionStatus,
@@ -25,18 +26,28 @@ import {
   DeleteIcon,
   DiffIcon,
   DrainIcon,
+  LogsIcon,
   OpenIcon,
   PortForwardIcon,
   RestartIcon,
   RollbackIcon,
   ScaleIcon,
+  ShellIcon,
 } from '@shared/components/icons/SharedIcons';
+import { YamlEditIcon } from '@shared/components/icons/YamlIcons';
 import { resourceLinkDisplayKind } from '@shared/utils/resourceLinkIdentity';
 import { eventBus } from '@/core/events';
 
 // Action handlers
 export interface ObjectActionHandlers {
   onOpen?: () => void;
+  // Open the object's panel on its YAML tab, already editing.
+  onEditYaml?: () => void;
+  // Open the object's panel on its Logs or Events tab.
+  onViewLogs?: () => void;
+  onViewEvents?: () => void;
+  // Pod-only: open the pod's panel on its Shell tab, without starting a session.
+  onViewShell?: () => void;
   onNavigateView?: () => void;
   onRestart?: () => void;
   onRollback?: () => void;
@@ -71,7 +82,7 @@ export type { ObjectActionData, PermissionStatus };
 // Options for building action items
 export interface BuildObjectActionsOptions {
   object: ObjectActionData;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   handlers: ObjectActionHandlers;
   permissions: {
     restart?: PermissionStatus | null;
@@ -82,6 +93,9 @@ export interface BuildObjectActionsOptions {
     delete?: PermissionStatus | null;
     portForward?: PermissionStatus | null;
     copyFiles?: PermissionStatus | null;
+    editYaml?: PermissionStatus | null;
+    viewLogs?: PermissionStatus | null;
+    viewShell?: PermissionStatus | null;
     cordon?: PermissionStatus | null;
     drain?: PermissionStatus | null;
   };
@@ -106,6 +120,21 @@ const buildOpenItem = ({
   };
 };
 
+const buildEditYamlItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.editYamlEnabled || !handlers.onEditYaml) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.editYaml,
+    label: objectActionLabel(OBJECT_ACTION_IDS.editYaml),
+    icon: <YamlEditIcon />,
+    onClick: handlers.onEditYaml,
+  };
+};
+
 const buildObjectMapItem = (handlers: ObjectActionHandlers): ContextMenuItem | null => {
   if (!handlers.onObjectMap) {
     return null;
@@ -115,6 +144,51 @@ const buildObjectMapItem = (handlers: ObjectActionHandlers): ContextMenuItem | n
     label: objectActionLabel(OBJECT_ACTION_IDS.viewMap),
     icon: <ObjectMapIcon />,
     onClick: handlers.onObjectMap,
+  };
+};
+
+const buildViewLogsItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewLogsEnabled || !handlers.onViewLogs) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewLogs,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewLogs),
+    icon: <LogsIcon />,
+    onClick: handlers.onViewLogs,
+  };
+};
+
+const buildViewEventsItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewEventsEnabled || !handlers.onViewEvents) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewEvents,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
+    icon: <LogsIcon />,
+    onClick: handlers.onViewEvents,
+  };
+};
+
+const buildViewShellItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewShellEnabled || !handlers.onViewShell) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewShell,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewShell),
+    icon: <ShellIcon />,
+    onClick: handlers.onViewShell,
   };
 };
 
@@ -198,10 +272,16 @@ const buildNavigationItems = ({
   object,
   context,
   handlers,
-}: Pick<BuildObjectActionsOptions, 'object' | 'context' | 'handlers'>): ContextMenuItem[] =>
+  policy,
+}: Pick<BuildObjectActionsOptions, 'object' | 'context' | 'handlers'> & {
+  policy: ObjectActionPolicy;
+}): ContextMenuItem[] =>
   compactMenuItems([
     buildOpenItem({ context, handlers }),
     buildObjectMapItem(handlers),
+    buildViewLogsItem(policy, handlers),
+    buildViewEventsItem(policy, handlers),
+    buildEditYamlItem(policy, handlers),
     buildTableNavigationItem({ context, handlers }),
     buildGoToNamespaceItem(object, handlers),
     buildDiffItem(object),
@@ -380,6 +460,7 @@ const buildMutationItems = (
     buildRollbackItem(policy, handlers, actionLoading),
     buildScaleItem(policy, handlers),
     ...buildNodeItems(policy, handlers, actionLoading),
+    buildViewShellItem(policy, handlers),
     buildPortForwardItem(policy, handlers, actionLoading),
     buildCopyFilesItem(policy, handlers, actionLoading),
   ]);
@@ -431,6 +512,10 @@ export function buildObjectActionItems({
       delete: Boolean(handlers.onDelete),
       portForward: Boolean(handlers.onPortForward),
       copyFiles: Boolean(handlers.onCopyFiles),
+      editYaml: Boolean(handlers.onEditYaml),
+      viewLogs: Boolean(handlers.onViewLogs),
+      viewEvents: Boolean(handlers.onViewEvents),
+      viewShell: Boolean(handlers.onViewShell),
       cordon: Boolean(handlers.onCordon),
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),
@@ -439,7 +524,7 @@ export function buildObjectActionItems({
     permissions,
     actionLoading,
   });
-  const menuItems = buildNavigationItems({ object, context, handlers });
+  const menuItems = buildNavigationItems({ object, context, handlers, policy });
   if (menuItems.length > 0 && policy.hasActionSection) {
     menuItems.push({ divider: true });
   }

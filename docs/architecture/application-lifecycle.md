@@ -201,6 +201,10 @@ close sequences: [dockable-panels.md](../frontend/dockable-panels.md).
   acknowledges reconstruction (`AcknowledgePanelTransfer`, or the cluster-view
   handoff, whose commit runs inside the selection mutation)
   ([renderer protocol](../frontend/dockable-panels.md#acknowledged-handoffs)).
+- `RequestPanelView` asks the window that shows a panel to switch it to a view
+  (and start a YAML edit), carried on that window's focus-requested event. It
+  never opens, claims, or moves a panel; a closed or retained panel ignores it,
+  and the receiving renderer ignores a panel it no longer shows.
 - Opening another app view of a cluster uses the move's cluster-selection
   admission and seeded window factory without committing source removal.
 - Runtime selection is the union of app views and panel references; panel and

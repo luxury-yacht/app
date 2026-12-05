@@ -164,7 +164,7 @@ func (r *Registry) OpenPanelWorkspaceObject(windowName string, tab panelwindow.T
 		return panelwindow.PanelOpenResult{}, err
 	}
 	if !render {
-		if err := r.focusWorkspacePanel(panel); err != nil {
+		if err := r.focusWorkspacePanel(panel, nil); err != nil {
 			return panelwindow.PanelOpenResult{}, err
 		}
 	}
@@ -194,13 +194,35 @@ func (r *Registry) releasePanelReservation(reservation *panelwindow.WorkspaceRes
 	r.releaseUnusedPanelWorkspace(clusterID)
 }
 
-func (r *Registry) focusWorkspacePanel(panel panelwindow.WorkspacePanel) error {
+// RequestPanelView asks the window that shows a panel to switch it to a view.
+// It never opens, claims, or moves a panel: a panel no window shows (closed,
+// or retained until an app view claims it) has no view to switch.
+func (r *Registry) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	if !r.windowHasCluster(windowName, clusterID) {
+		return fmt.Errorf("window %q does not display cluster %q", windowName, clusterID)
+	}
+	r.workspaceMu.Lock()
+	defer r.workspaceMu.Unlock()
+	panel, ok := r.workspace.Panel(clusterID, panelID)
+	if !ok || panel.Location.Kind == panelwindow.PanelLocationRetained {
+		return nil
+	}
+	if err := panelwindow.ValidatePanelViewRequest(panel.Tab, request); err != nil {
+		return err
+	}
+	return r.focusWorkspacePanel(panel, &request)
+}
+
+// focusWorkspacePanel focuses a panel in the window that shows it, switching it
+// to the requested view when there is one.
+func (r *Registry) focusWorkspacePanel(panel panelwindow.WorkspacePanel, request *panelwindow.PanelViewRequest) error {
 	location := panel.Location
+	clusterID, panelID := panel.Tab.ClusterID(), panel.Tab.PanelID
 	eventName := panelwindow.WorkspaceFocusRequestedEventName
-	var event any = panelwindow.WorkspaceFocusRequestedEvent{ClusterID: panel.Tab.ClusterID(), PanelID: panel.Tab.PanelID}
+	var event any = panelwindow.WorkspaceFocusRequestedEvent{ClusterID: clusterID, PanelID: panelID, ViewRequest: request}
 	if location.Kind == panelwindow.PanelLocationWindow {
 		eventName = panelwindow.WindowFocusRequestedEventName
-		event = panelwindow.WindowFocusRequestedEvent{PanelID: panel.Tab.PanelID}
+		event = panelwindow.WindowFocusRequestedEvent{ClusterID: clusterID, PanelID: panelID, ViewRequest: request}
 	}
 	if !r.emitWindowEvent(location.WindowName, eventName, event) || !r.focusWindow(location.WindowName) {
 		return fmt.Errorf("panel location %q is not available", location.WindowName)

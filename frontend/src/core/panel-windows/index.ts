@@ -24,6 +24,7 @@ import {
   RequestClusterTabTransfer,
   RequestPanelTabClose,
   RequestPanelTabTransfer,
+  RequestPanelView,
   WithdrawRendererReady,
 } from '@/core/backend-api';
 import type { panelwindow } from '@/core/backend-api/models';
@@ -40,6 +41,14 @@ export const closePanelWorkspaceObject = (
   clusterId: string,
   panelId: string
 ): Promise<void> => ClosePanelWorkspaceObject(windowName, clusterId, panelId);
+
+/** Asks the window showing a panel to switch it to a view, starting a YAML edit if asked. */
+export const requestPanelView = (
+  windowName: string,
+  clusterId: string,
+  panelId: string,
+  request: panelwindow.PanelViewRequest
+): Promise<void> => RequestPanelView(windowName, clusterId, panelId, request);
 
 export const publishDockedPanels = (windowName: string, groups: panelwindow.WorkspaceGroup[]) =>
   PublishDockedPanels(windowName, groups);

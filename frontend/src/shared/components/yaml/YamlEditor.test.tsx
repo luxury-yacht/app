@@ -15,8 +15,9 @@
 
 import type { EditorView } from '@codemirror/view';
 import { Clipboard } from '@wailsio/runtime';
-import { act, type ComponentProps } from 'react';
+import { act, type ComponentProps, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_COUNTED_SEARCH_MATCHES } from '@/core/codemirror/search';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 import { isMacPlatform } from '@/utils/platform';
@@ -43,11 +44,36 @@ const show = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
   );
 };
 
-const start = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
+const mountApp = async () => {
   const dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['default']);
   view = await app.render(null);
+};
+
+const start = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
+  await mountApp();
   await show(props);
+};
+
+/** An editable editor whose caller feeds every edit back as its value, as the YAML tab does. */
+function EditedYamlEditor({ initialValue }: Readonly<{ initialValue: string }>) {
+  const [value, setValue] = useState(initialValue);
+  return (
+    <YamlEditor
+      value={value}
+      onChange={setValue}
+      editable
+      ariaLabel="YAML editor"
+      onCreateEditor={(created) => {
+        editor = created;
+      }}
+    />
+  );
+}
+
+const startEditing = async (initialValue: string) => {
+  await mountApp();
+  await view.show(<EditedYamlEditor initialValue={initialValue} />);
 };
 
 const cm = () => requireValue(editor, 'expected the CodeMirror view');
@@ -71,6 +97,13 @@ const userEdit = async (from: number, to: number, insert: string) => {
 
 const focusEditor = async () => {
   await act(async () => content().focus());
+};
+
+/** A key pressed while the editor has focus. */
+const pressInEditor = async (key: string) => {
+  await act(async () => {
+    content().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
 };
 
 /** An Edit-menu command, as the native menu sends it. */
@@ -130,6 +163,23 @@ describe('editing', () => {
     if (reports) {
       expect(onChange).toHaveBeenCalledWith(`# note\n${YAML}`);
     }
+  });
+
+  it.each([
+    ['editable', { editable: true }, true],
+    ['read-only', { editable: false }, false],
+    ['editable but disabled', { editable: true, disabled: true }, false],
+  ] as const)('changes the text from editing keys only when %s', async (_case, props, changes) => {
+    await start(props);
+    await focusEditor();
+    await select(0, 'kind'.length);
+
+    // A read-only editor takes focus for the Edit menu, so its keys reach
+    // CodeMirror's editing commands.
+    await pressInEditor('Backspace');
+    await pressInEditor('Enter');
+
+    expect(doc()).toBe(changes ? `\n${YAML.slice('kind'.length)}` : YAML);
   });
 });
 
@@ -238,6 +288,216 @@ describe('the search shortcut', () => {
 
     expect(document.activeElement).toBe(search);
     expect(search.value).toBe('kind');
+  });
+});
+
+describe('search', () => {
+  // "Demo" once and "demo" twice: the default search ignores case.
+  const SEARCH_YAML = 'metadata:\n  name: Demo\n  labels:\n    app: demo\n    tier: demo\n';
+
+  const findInput = () =>
+    requireValue(
+      view.container.querySelector<HTMLInputElement>('.find-input'),
+      'expected the find input'
+    );
+
+  const typeSearch = async (value: string) => {
+    const setValue = requireValue(
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set,
+      'expected the input value setter'
+    );
+    await act(async () => {
+      setValue.call(findInput(), value);
+      findInput().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  const pressInSearch = async (init: KeyboardEventInit) => {
+    await act(async () => {
+      findInput().dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      );
+    });
+  };
+
+  /** A key pressed wherever keyboard focus is, as the user's next key lands. */
+  const pressFocused = async (init: KeyboardEventInit) => {
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+      );
+    });
+  };
+
+  const matchCount = () => view.container.querySelector('.yaml-search-count')?.textContent ?? null;
+
+  /** Each highlighted match's position, and which one is marked current. */
+  const highlighted = () =>
+    Array.from(view.container.querySelectorAll<HTMLElement>('.cm-searchMatch')).map((mark) => ({
+      at: cm().posAtDOM(mark),
+      current: mark.classList.contains('cm-searchMatch-selected'),
+    }));
+
+  const DEMO_POSITIONS = [...SEARCH_YAML.toLowerCase().matchAll(/demo/g)].map(
+    (match) => match.index
+  );
+
+  /** The three "demo" matches, with the one at `index` marked current. */
+  const demoMatchesWithCurrent = (index: number) =>
+    DEMO_POSITIONS.map((position, i) => ({ at: position, current: i === index }));
+
+  it('counts every match and shows which one is current while stepping through them', async () => {
+    await start({ value: SEARCH_YAML });
+    expect(matchCount()).toBeNull();
+
+    await typeSearch('demo');
+    expect(matchCount()).toBe('1/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(0));
+
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(1));
+
+    await pressInSearch({ key: 'ArrowDown' });
+    expect(matchCount()).toBe('3/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(2));
+
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('1/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(0));
+
+    await pressInSearch({ key: 'Enter', shiftKey: true });
+    expect(matchCount()).toBe('3/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(2));
+
+    await typeSearch('missing');
+    expect(matchCount()).toBe('0/0');
+    expect(highlighted()).toEqual([]);
+
+    await typeSearch('');
+    expect(matchCount()).toBeNull();
+    expect(highlighted()).toEqual([]);
+  });
+
+  // Each key lands where focus is, so a step that left the field would strand
+  // every key after it.
+  it('keeps the find field focused while Enter and the arrow keys cycle through matches', async () => {
+    await start({ value: SEARCH_YAML });
+    await act(async () => findInput().focus());
+    await typeSearch('demo');
+    expect(matchCount()).toBe('1/3');
+
+    await pressFocused({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+    await pressFocused({ key: 'Enter' });
+    expect(matchCount()).toBe('3/3');
+    await pressFocused({ key: 'ArrowDown' });
+    expect(matchCount()).toBe('1/3');
+    await pressFocused({ key: 'ArrowRight' });
+    expect(matchCount()).toBe('2/3');
+    await pressFocused({ key: 'ArrowUp' });
+    expect(matchCount()).toBe('1/3');
+    await pressFocused({ key: 'ArrowLeft' });
+    expect(matchCount()).toBe('3/3');
+    await pressFocused({ key: 'Enter', shiftKey: true });
+    expect(matchCount()).toBe('2/3');
+    expect(document.activeElement).toBe(findInput());
+  });
+
+  it("puts the match count in the find field's label so a click on the count focuses the field", async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+
+    // jsdom only forwards a label click to its control; the app's WebKit view
+    // also focuses it.
+    const count = requireValue(
+      view.container.querySelector<HTMLElement>('.yaml-search-count'),
+      'expected the match count'
+    );
+    expect(count.closest('label')?.control).toBe(findInput());
+  });
+
+  it('keeps the match last stepped to current while the selection moves elsewhere', async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+
+    // A click elsewhere in the text moves the selection, not the current match.
+    await select(0, 0);
+    expect(matchCount()).toBe('2/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(1));
+
+    // The next step goes on from the current match, not from the click.
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('3/3');
+
+    // Selecting a match makes it current.
+    await select(DEMO_POSITIONS[0], DEMO_POSITIONS[0] + 'demo'.length);
+    expect(matchCount()).toBe('1/3');
+    expect(highlighted()).toEqual(demoMatchesWithCurrent(0));
+  });
+
+  it('follows the current match through edits until an edit removes it', async () => {
+    await startEditing(SEARCH_YAML);
+    await typeSearch('demo');
+    await select(0, 0);
+    expect(matchCount()).toBe('1/3');
+
+    // A new match ahead of the current one moves it to second place.
+    await userEdit(0, 0, '# demo\n');
+    expect(matchCount()).toBe('2/4');
+    expect(highlighted()).toHaveLength(4);
+
+    // With the current match deleted none is current, and the next step goes
+    // on from where it was.
+    const current = DEMO_POSITIONS[0] + '# demo\n'.length;
+    await userEdit(current, current + 'demo'.length, '');
+    expect(matchCount()).toBe('–/3');
+    expect(highlighted().some((match) => match.current)).toBe(false);
+    await pressInSearch({ key: 'Enter' });
+    expect(matchCount()).toBe('2/3');
+  });
+
+  it('keeps the search through a new document from the caller and counts it again', async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+    expect(matchCount()).toMatch(/\/3$/);
+
+    // A refresh or a switched view replaces the whole document.
+    await show({ ...currentProps, value: `${SEARCH_YAML}    zone: demo\n` });
+
+    expect(findInput().value).toBe('demo');
+    expect(matchCount()).toMatch(/\/4$/);
+    expect(highlighted()).toHaveLength(4);
+  });
+
+  it('stops counting a very broad search at the cap and says there are more', async () => {
+    await start({ value: 'a\n'.repeat(MAX_COUNTED_SEARCH_MATCHES + 1) });
+
+    await typeSearch('a');
+
+    expect(matchCount()).toBe(`1/${MAX_COUNTED_SEARCH_MATCHES}+`);
+  });
+
+  it('counts regular-expression matches and treats an invalid expression as no matches', async () => {
+    await start({ value: SEARCH_YAML, showSearchOptions: true });
+    const regex = requireValue(
+      view.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Enable regular expression search"]'
+      ),
+      'expected the regex toggle'
+    );
+    await act(async () => regex.click());
+
+    await typeSearch('app|tier');
+    expect(matchCount()).toBe('1/2');
+
+    await typeSearch('[');
+    expect(matchCount()).toBe('0/0');
+    expect(highlighted()).toEqual([]);
+    // CodeMirror's own search panel stays closed; the editor's header owns search.
+    expect(view.container.querySelector('.cm-search')).toBeNull();
   });
 });
 

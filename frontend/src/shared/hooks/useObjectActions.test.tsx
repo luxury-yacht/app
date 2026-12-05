@@ -797,4 +797,293 @@ describe('buildObjectActionItems', () => {
       )
     ).toMatchObject({ actionId: OBJECT_ACTION_IDS.suspend });
   });
+
+  describe('Edit YAML', () => {
+    const configMap = {
+      kind: 'ConfigMap',
+      group: '',
+      version: 'v1',
+      name: 'app-config',
+      namespace: 'team-a',
+      clusterId: 'cluster-a',
+    };
+    const allowed = { allowed: true, pending: false };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('is offered where the user may patch the object, and runs its handler', () => {
+      let invoked = false;
+      const items = buildObjectActionItems({
+        object: configMap,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onEditYaml: () => {
+            invoked = true;
+          },
+        },
+        permissions: { editYaml: allowed },
+      });
+
+      const item = findAction(items, OBJECT_ACTION_IDS.editYaml);
+      if (!item || !('onClick' in item)) {
+        throw new Error('Edit YAML item missing onClick');
+      }
+      item.onClick?.();
+      expect(invoked).toBe(true);
+    });
+
+    it.each([
+      ['a core Event', { ...configMap, kind: 'Event' }, false],
+      [
+        'a Helm release',
+        { ...configMap, kind: 'HelmRelease', group: 'helm.sh', version: 'v3' },
+        false,
+      ],
+      ['a custom resource', { ...configMap, kind: 'Widget', group: 'example.com' }, true],
+    ])('is offered for %s only when its panel has a YAML tab', (_name, object, offered) => {
+      const items = buildObjectActionItems({
+        object,
+        context: 'object-map',
+        handlers: { onOpen: () => undefined, onEditYaml: () => undefined },
+        permissions: { editYaml: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.editYaml))).toBe(offered);
+    });
+
+    it('is not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: configMap,
+        context: 'object-panel',
+        handlers: { onEditYaml: () => undefined },
+        permissions: { editYaml: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+    });
+
+    it('waits for the patch permission and is not offered when it is denied', () => {
+      const build = (editYaml: { allowed: boolean; pending: boolean }) =>
+        buildObjectActionItems({
+          object: configMap,
+          context: 'gridtable',
+          handlers: { onOpen: () => undefined, onEditYaml: () => undefined },
+          permissions: { editYaml },
+        });
+
+      const pending = build({ allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build({ allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+    });
+  });
+
+  describe('Open Logs and Open Events', () => {
+    const object = (kind: string, group: string, version = 'v1', namespace?: string) => ({
+      kind,
+      group,
+      version,
+      name: 'web',
+      namespace,
+      clusterId: 'cluster-a',
+    });
+    const deployment = object('Deployment', 'apps', 'v1', 'team-a');
+    const allowed = { allowed: true, pending: false };
+    const handlers = { onViewLogs: () => undefined, onViewEvents: () => undefined };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('come after Open Map and before Edit YAML and Diff, and run their handlers', () => {
+      const invoked: string[] = [];
+      const items = buildObjectActionItems({
+        object: deployment,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onObjectMap: () => undefined,
+          onViewLogs: () => invoked.push('logs'),
+          onViewEvents: () => invoked.push('events'),
+          onEditYaml: () => undefined,
+        },
+        permissions: { viewLogs: allowed, editYaml: allowed },
+      });
+
+      expect(labels(items).slice(0, 6)).toEqual([
+        objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
+        objectActionLabel(OBJECT_ACTION_IDS.viewMap),
+        objectActionLabel(OBJECT_ACTION_IDS.viewLogs),
+        objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
+        objectActionLabel(OBJECT_ACTION_IDS.editYaml),
+        objectActionLabel(OBJECT_ACTION_IDS.diff),
+      ]);
+      for (const actionId of [OBJECT_ACTION_IDS.viewLogs, OBJECT_ACTION_IDS.viewEvents]) {
+        const item = findAction(items, actionId);
+        if (!item || !('onClick' in item)) {
+          throw new Error(`${actionId} item missing onClick`);
+        }
+        item.onClick?.();
+      }
+      expect(invoked).toEqual(['logs', 'events']);
+    });
+
+    it.each([
+      ['a pod', object('Pod', '', 'v1', 'team-a'), true],
+      ['a workload', deployment, true],
+      ['a node', object('Node', ''), true],
+      ['a ConfigMap', object('ConfigMap', '', 'v1', 'team-a'), false],
+      ['a custom resource named Pod', object('Pod', 'example.com', 'v1', 'team-a'), false],
+    ])('offers Open Logs for %s only when its panel has a Logs tab', (_name, target, offered) => {
+      const items = buildObjectActionItems({
+        object: target,
+        context: 'object-map',
+        handlers,
+        permissions: { viewLogs: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewLogs))).toBe(offered);
+    });
+
+    it.each([
+      ['a ConfigMap', object('ConfigMap', '', 'v1', 'team-a'), true],
+      ['a custom resource', object('Widget', 'example.com', 'v1', 'team-a'), true],
+      ['a core Event', object('Event', '', 'v1', 'team-a'), false],
+      ['a Helm release', object('HelmRelease', 'helm.sh', 'v3', 'team-a'), false],
+    ])(
+      'offers Open Events for %s only when its panel has an Events tab',
+      (_name, target, offered) => {
+        const items = buildObjectActionItems({
+          object: target,
+          context: 'gridtable',
+          handlers,
+          permissions: {},
+        });
+
+        expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewEvents))).toBe(offered);
+      }
+    );
+
+    it('waits for the pod logs permission and is not offered when it is denied; a node’s logs need none', () => {
+      const build = (target: ReturnType<typeof object>, viewLogs?: typeof allowed) =>
+        buildObjectActionItems({
+          object: target,
+          context: 'gridtable',
+          handlers,
+          permissions: { viewLogs },
+        });
+
+      const pending = build(deployment, { allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build(deployment, { allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+
+      expect(findAction(build(object('Node', '')), OBJECT_ACTION_IDS.viewLogs)).toBeDefined();
+    });
+
+    it('are not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: deployment,
+        context: 'object-panel',
+        handlers,
+        permissions: { viewLogs: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(findAction(items, OBJECT_ACTION_IDS.viewEvents)).toBeUndefined();
+    });
+  });
+
+  describe('Open Shell', () => {
+    const pod = {
+      kind: 'Pod',
+      group: '',
+      version: 'v1',
+      name: 'web-0',
+      namespace: 'team-a',
+      clusterId: 'cluster-a',
+      portForwardAvailable: true,
+    };
+    const allowed = { allowed: true, pending: false };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('sits above Port Forward for a pod the user may exec into, and runs its handler', () => {
+      let invoked = false;
+      const items = buildObjectActionItems({
+        object: pod,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onViewShell: () => {
+            invoked = true;
+          },
+          onPortForward: () => undefined,
+          onCopyFiles: () => undefined,
+        },
+        permissions: { viewShell: allowed, portForward: allowed, copyFiles: allowed },
+      });
+
+      const menu = labels(items);
+      const shellIndex = menu.indexOf(objectActionLabel(OBJECT_ACTION_IDS.viewShell));
+      expect(shellIndex).toBeGreaterThan(-1);
+      expect(menu[shellIndex + 1]).toBe(objectActionLabel(OBJECT_ACTION_IDS.portForward));
+      const item = findAction(items, OBJECT_ACTION_IDS.viewShell);
+      if (!item || !('onClick' in item)) {
+        throw new Error('Open Shell item missing onClick');
+      }
+      item.onClick?.();
+      expect(invoked).toBe(true);
+    });
+
+    it.each([
+      ['a pod', pod, true],
+      ['a node', { ...pod, kind: 'Node', namespace: undefined }, false],
+      ['a workload', { ...pod, kind: 'Deployment', group: 'apps' }, false],
+      ['a custom resource named Pod', { ...pod, group: 'example.com' }, false],
+    ])('is offered for %s only when its panel execs into it', (_name, object, offered) => {
+      const items = buildObjectActionItems({
+        object,
+        context: 'object-map',
+        handlers: { onViewShell: () => undefined },
+        permissions: { viewShell: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewShell))).toBe(offered);
+    });
+
+    it('waits for the pod exec permission and is not offered when it is denied', () => {
+      const build = (viewShell: { allowed: boolean; pending: boolean }) =>
+        buildObjectActionItems({
+          object: pod,
+          context: 'gridtable',
+          handlers: { onOpen: () => undefined, onViewShell: () => undefined },
+          permissions: { viewShell },
+        });
+
+      const pending = build({ allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build({ allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+    });
+
+    it('is not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: pod,
+        context: 'object-panel',
+        handlers: { onViewShell: () => undefined },
+        permissions: { viewShell: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+    });
+  });
 });

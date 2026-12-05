@@ -6,6 +6,12 @@
  */
 
 import type { ResourceLink } from '@core/refresh/types';
+import {
+  type KindPanelLogs,
+  lookupKindFacets,
+  offersEventsTab,
+  offersYamlTab,
+} from '@shared/kinds/kindFacets';
 import { lookupObjectActionKindCapability } from './objectActionCapabilities';
 import { OBJECT_ACTION_IDS, type ObjectActionId } from './objectActionContract';
 
@@ -49,6 +55,9 @@ export interface PermissionStatus {
   pending: boolean;
 }
 
+/** Where an object menu is shown: a table row, an object-map card, or the object's own panel. */
+export type ObjectActionContext = 'gridtable' | 'object-map' | 'object-panel';
+
 export interface ObjectActionPermissionStatuses {
   restart?: PermissionStatus | null;
   rollback?: PermissionStatus | null;
@@ -58,6 +67,9 @@ export interface ObjectActionPermissionStatuses {
   delete?: PermissionStatus | null;
   portForward?: PermissionStatus | null;
   copyFiles?: PermissionStatus | null;
+  editYaml?: PermissionStatus | null;
+  viewLogs?: PermissionStatus | null;
+  viewShell?: PermissionStatus | null;
   cordon?: PermissionStatus | null;
   drain?: PermissionStatus | null;
 }
@@ -71,6 +83,10 @@ export interface ObjectActionHandlerAvailability {
   delete?: boolean;
   portForward?: boolean;
   copyFiles?: boolean;
+  editYaml?: boolean;
+  viewLogs?: boolean;
+  viewEvents?: boolean;
+  viewShell?: boolean;
   cordon?: boolean;
   drain?: boolean;
   trigger?: boolean;
@@ -103,6 +119,10 @@ export interface ObjectActionPolicy {
   drainEnabled: boolean;
   portForwardEnabled: boolean;
   copyFilesEnabled: boolean;
+  editYamlEnabled: boolean;
+  viewLogsEnabled: boolean;
+  viewEventsEnabled: boolean;
+  viewShellEnabled: boolean;
   deleteEnabled: boolean;
 }
 
@@ -150,6 +170,59 @@ const copyFilesOffered = (
     capability?.copyFiles && handlers.copyFiles && object.clusterId.trim() && object.namespace
   );
 
+interface PanelTabActions {
+  editYaml: boolean;
+  /** Where Open Logs reads logs from; 'none' when it is not offered. */
+  logs: KindPanelLogs;
+  events: boolean;
+  /** Open Shell, for kinds whose shell execs into the object (pods). */
+  shell: boolean;
+}
+
+const NO_PANEL_TAB_ACTIONS: PanelTabActions = {
+  editYaml: false,
+  logs: 'none',
+  events: false,
+  shell: false,
+};
+
+// Open Logs, Open Events, Edit YAML, and Open Shell open the object's panel on
+// that tab (never in the panel's own Actions menu), for kinds whose panel has
+// the tab. Open Shell only shows the tab; it never starts a session.
+const panelTabActionsOffered = (
+  object: ObjectActionData,
+  context: ObjectActionContext,
+  handlers: ObjectActionHandlerAvailability
+): PanelTabActions => {
+  if (context === 'object-panel') {
+    return NO_PANEL_TAB_ACTIONS;
+  }
+  const facets = lookupKindFacets(object);
+  return {
+    editYaml: Boolean(handlers.editYaml) && offersYamlTab(facets),
+    logs: handlers.viewLogs ? (facets?.panel.logs ?? 'none') : 'none',
+    events: Boolean(handlers.viewEvents) && offersEventsTab(facets),
+    shell: Boolean(handlers.viewShell) && facets?.panel.shell === 'exec',
+  };
+};
+
+// Which offered panel-tab items the user's permissions allow. A node's logs
+// need no grant; container logs need get on pods/log; a pod shell needs exec.
+const panelTabItemsEnabled = (
+  panelTabs: PanelTabActions,
+  permissions: ObjectActionPermissionStatuses
+): Pick<
+  ObjectActionPolicy,
+  'editYamlEnabled' | 'viewLogsEnabled' | 'viewEventsEnabled' | 'viewShellEnabled'
+> => ({
+  editYamlEnabled: panelTabs.editYaml && permissionAllows(permissions.editYaml),
+  viewLogsEnabled:
+    panelTabs.logs === 'node' ||
+    (panelTabs.logs !== 'none' && permissionAllows(permissions.viewLogs)),
+  viewEventsEnabled: panelTabs.events,
+  viewShellEnabled: panelTabs.shell && permissionAllows(permissions.viewShell),
+});
+
 const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   if (typeof object.desiredReplicas === 'number' && Number.isFinite(object.desiredReplicas)) {
     return Math.max(0, object.desiredReplicas);
@@ -163,9 +236,17 @@ const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   return Number.isFinite(candidate) ? Math.max(0, candidate) : null;
 };
 
-const hasPendingPermission = (permissions: ObjectActionPermissionStatuses): boolean =>
+// The panel-tab items' checks count only where the item could be offered, so
+// the panel's own Actions menu does not wait for them.
+const hasPendingPermission = (
+  permissions: ObjectActionPermissionStatuses,
+  panelTabs: PanelTabActions
+): boolean =>
   Boolean(
-    permissions.restart?.pending ||
+    (panelTabs.editYaml && permissions.editYaml?.pending) ||
+      (panelTabs.logs !== 'none' && permissions.viewLogs?.pending) ||
+      (panelTabs.shell && permissions.viewShell?.pending) ||
+      permissions.restart?.pending ||
       permissions.rollback?.pending ||
       permissions.scale?.pending ||
       permissions.trigger?.pending ||
@@ -236,16 +317,17 @@ const hasActionSection = ({
   object,
   handlers,
   portForward,
-  copyFiles,
+  podExecItems,
   anyPending,
   isCronJob,
 }: {
   capability: ReturnType<typeof lookupObjectCapability>;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   object: ObjectActionData;
   handlers: ObjectActionHandlerAvailability;
   portForward: PortForwardAvailability;
-  copyFiles: boolean;
+  /** Open Shell or Copy Files is offered. */
+  podExecItems: boolean;
   anyPending: boolean;
   isCronJob: boolean;
 }): boolean =>
@@ -259,7 +341,7 @@ const hasActionSection = ({
       (capability?.cordon && handlers.cordon) ||
       (capability?.drain && handlers.drain) ||
       portForward.show ||
-      copyFiles ||
+      podExecItems ||
       (context !== 'gridtable' && handlers.delete)
   );
 
@@ -271,7 +353,7 @@ export const resolveObjectActionPolicy = ({
   actionLoading = false,
 }: {
   object: ObjectActionData;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   handlers: ObjectActionHandlerAvailability;
   permissions: ObjectActionPermissionStatuses;
   actionLoading?: boolean;
@@ -280,7 +362,8 @@ export const resolveObjectActionPolicy = ({
   const normalizedKind = capability?.kind ?? object.kind;
   const isCronJob = Boolean(capability?.trigger || capability?.suspend);
   const portForward = resolvePortForwardAvailability(object, handlers, capability);
-  const anyPending = hasPendingPermission(permissions);
+  const panelTabs = panelTabActionsOffered(object, context, handlers);
+  const anyPending = hasPendingPermission(permissions, panelTabs);
   const triggerEnabled =
     isCronJob && Boolean(handlers.trigger) && permissionAllows(permissions.trigger);
   const triggerDisabled = object.status === 'Suspended' || actionLoading;
@@ -315,7 +398,7 @@ export const resolveObjectActionPolicy = ({
       object,
       handlers,
       portForward,
-      copyFiles,
+      podExecItems: copyFiles || panelTabs.shell,
       anyPending,
       isCronJob,
     }),
@@ -330,6 +413,7 @@ export const resolveObjectActionPolicy = ({
     drainEnabled,
     portForwardEnabled,
     copyFilesEnabled,
+    ...panelTabItemsEnabled(panelTabs, permissions),
     deleteEnabled,
   };
 };
@@ -343,8 +427,12 @@ export const objectActionPolicyIds = (policy: ObjectActionPolicy): ObjectActionI
     policy.scaleActionId,
     policy.cordonActionId,
     policy.drainEnabled ? OBJECT_ACTION_IDS.drain : null,
+    policy.viewShellEnabled ? OBJECT_ACTION_IDS.viewShell : null,
     policy.portForward.show ? policy.portForward.actionId : null,
     policy.copyFilesEnabled ? OBJECT_ACTION_IDS.copyFiles : null,
+    policy.editYamlEnabled ? OBJECT_ACTION_IDS.editYaml : null,
+    policy.viewLogsEnabled ? OBJECT_ACTION_IDS.viewLogs : null,
+    policy.viewEventsEnabled ? OBJECT_ACTION_IDS.viewEvents : null,
     policy.deleteEnabled ? OBJECT_ACTION_IDS.delete : null,
   ];
   return ids.filter((id): id is ObjectActionId => Boolean(id));

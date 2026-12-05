@@ -29,6 +29,9 @@ func (r *sharedWorkspaceRecorder) OpenPanelWorkspaceObject(windowName string, ta
 func (r *sharedWorkspaceRecorder) ClosePanelWorkspaceObject(windowName, clusterID, panelID string) error {
 	return r.record(windowName, clusterID, panelID)
 }
+func (r *sharedWorkspaceRecorder) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	return r.record(windowName, clusterID, panelID, request)
+}
 func (r *sharedWorkspaceRecorder) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
 	return r.record(windowName, groups)
 }
@@ -51,6 +54,7 @@ func (r *sharedWorkspaceRecorder) FailClusterTabTransfer(windowName, id string) 
 func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *testing.T) {
 	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "api", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "production", Version: "v1", Kind: "Pod", Namespace: "payments", Name: "api"}}
 	groups := []panelwindow.WorkspaceGroup{{ClusterID: "production", GroupID: "right", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}
+	viewRequest := panelwindow.PanelViewRequest{View: "yaml", EditYAML: true}
 	request := panelwindow.ClusterTabTransferRequest{TransferID: "transfer-1", SourceWindowName: "workspace-1", TargetWindowName: "workspace-2", ClusterID: "production"}
 	snapshot := panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}
 	ctx := context.WithValue(context.Background(), application.WindowKey, panelCommandCaller("workspace-1"))
@@ -90,6 +94,9 @@ func TestSharedPanelWorkspaceBoundaryAuthenticatesAndPreservesEveryCommand(t *te
 		{"ClosePanelWorkspaceObject", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.ClosePanelWorkspaceObject(ctx, caller, "production", "api")
 		}, []any{"workspace-1", "production", "api"}},
+		{"RequestPanelView", func(service *DesktopService, ctx context.Context, caller string) error {
+			return service.RequestPanelView(ctx, caller, "production", "api", viewRequest)
+		}, []any{"workspace-1", "production", "api", viewRequest}},
 		{"PublishDockedPanels", func(service *DesktopService, ctx context.Context, caller string) error {
 			return service.PublishDockedPanels(ctx, caller, groups)
 		}, []any{"workspace-1", groups}},

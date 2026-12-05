@@ -1,7 +1,16 @@
 ### Added
 
-- Copy files to and from containers.
-  - Open it from a Pod's Actions menu, or from the Shell tab while a shell is connected.
-  - Browse both sides in two panes, select what you want, and copy it to the folder shown on the other side.
-  - Asks before replacing files or merging folders, shows progress, and can be cancelled.
-  - The container needs `tar`, and `find` or `ls`, so minimal images may not support it.
+- Added "Open Logs", "Open Events", "Edit YAML", and "Open Shell" to right-click context menus for objects that support those operations
+
+### Changed
+
+- Right-clicking a table row now highlights it, so it's clear which row the menu belongs to.
+- YAML search improvements.
+  - Now shows the number of matches and which match position is currently selected.
+  - Improved visibility of highlighted search matches.
+  - Improved keyboard support for selecting search matches (Enter and arrow keys work while search has focus)
+  - Search no longer clears while you edit or when the YAML refreshes.
+
+### Fixed
+
+- It's no longer possible to modify YAML in readonly mode.

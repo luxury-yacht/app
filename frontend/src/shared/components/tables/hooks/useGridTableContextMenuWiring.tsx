@@ -33,6 +33,8 @@ type ContextMenuWiringOptions<T> = {
   wrapperRef: RefObject<HTMLDivElement | null>;
   focusRef: RefObject<HTMLTableElement | null>;
   contextMenuActiveRef?: RefObject<boolean>;
+  /** Runs when a right-click opens a row's menu, so the row can be marked. */
+  onRowContextMenu?: (item: T, rowIndex: number, event: MouseEvent) => void;
 };
 
 // Builds all context-menu wiring for GridTable (items, open/close handlers, node rendering)
@@ -50,6 +52,7 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     wrapperRef,
     focusRef,
     contextMenuActiveRef: externalContextMenuActiveRef,
+    onRowContextMenu,
   } = options;
 
   const [isContextMenuVisible, setIsContextMenuVisible] = useState(false);
@@ -96,16 +99,26 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
   }, [closeContextMenu, contextMenuActiveRef, focusRef]);
 
   const handleCellContextMenu = useCallback(
-    (event: MouseEvent, columnKey: string, item: T | null, _rowIndex: number) => {
+    (event: MouseEvent, columnKey: string, item: T | null, rowIndex: number) => {
       if (!enableContextMenu) {
         return;
       }
       const opened = openCellContextMenu(event, columnKey, item);
-      if (opened) {
-        beginContextMenuInteraction(focusRef.current);
+      if (!opened) {
+        return;
       }
+      if (item !== null) {
+        onRowContextMenu?.(item, rowIndex, event);
+      }
+      beginContextMenuInteraction(focusRef.current);
     },
-    [beginContextMenuInteraction, enableContextMenu, focusRef, openCellContextMenu]
+    [
+      beginContextMenuInteraction,
+      enableContextMenu,
+      focusRef,
+      onRowContextMenu,
+      openCellContextMenu,
+    ]
   );
 
   const openFocusedRowContextMenu = useCallback(() => {

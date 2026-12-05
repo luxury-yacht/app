@@ -18,6 +18,10 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { clearHelmValuesView } from '@modules/object-panel/components/ObjectPanel/Helm/helmValuesViewCache';
 import { clearLogViewerPrefs } from '@modules/object-panel/components/ObjectPanel/Logs/logViewerPrefsCache';
 import type { ViewType } from '@modules/object-panel/components/ObjectPanel/types';
+import {
+  clearYamlEditRequest,
+  requestYamlEdit,
+} from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import { getObjectPanelScopeEvictions } from '@modules/object-panel/objectPanelRef';
 import type React from 'react';
 import {
@@ -110,6 +114,7 @@ const evictRemovedPanelCaches = (
         evictPanelScopes(ref);
         clearLogViewerPrefs(panelId);
         clearHelmValuesView(panelId);
+        clearYamlEditRequest(panelId);
       }
     }
   }
@@ -158,6 +163,18 @@ interface ObjectPanelStateContextType {
    * every consumer.
    */
   setObjectPanelActiveTab: (clusterId: string, panelId: string, tab: ViewType) => void;
+
+  /**
+   * Switches a panel this window shows to a requested view (Open Map or Edit
+   * YAML here, or another window's request); with editYaml its YAML tab starts
+   * editing once it can. A panel this window does not show is left alone: the
+   * directory may still place a panel here that this window just closed.
+   */
+  showObjectPanelView: (
+    clusterId: string,
+    panelId: string,
+    request: panelwindow.PanelViewRequest
+  ) => void;
 
   restorePanelTabs: (snapshot: Pick<panelwindow.GroupSnapshot, 'clusterId' | 'tabs'>) => void;
 
@@ -453,6 +470,19 @@ export const ObjectPanelStateProvider: React.FC<ObjectPanelStateProviderProps> =
     [updateClusterState]
   );
 
+  const showObjectPanelView = useCallback(
+    (targetClusterId: string, panelId: string, request: panelwindow.PanelViewRequest) => {
+      if (!stateByClusterRef.current[targetClusterId]?.openPanels.has(panelId)) {
+        return;
+      }
+      if (request.editYaml) {
+        requestYamlEdit(panelId);
+      }
+      setObjectPanelActiveTab(targetClusterId, panelId, request.view as ViewType);
+    },
+    [setObjectPanelActiveTab]
+  );
+
   const restorePanelTabs = useCallback(
     (snapshot: Pick<panelwindow.GroupSnapshot, 'clusterId' | 'tabs'>) => {
       setObjectPanelStateByCluster((previous) => {
@@ -534,6 +564,7 @@ export const ObjectPanelStateProvider: React.FC<ObjectPanelStateProviderProps> =
       },
       hydrateClusterMeta,
       setObjectPanelActiveTab,
+      showObjectPanelView,
       restorePanelTabs,
       getOwnedPanel,
       upsertOwnedPanel,
@@ -550,6 +581,7 @@ export const ObjectPanelStateProvider: React.FC<ObjectPanelStateProviderProps> =
       onCloseObjectPanel,
       hydrateClusterMeta,
       setObjectPanelActiveTab,
+      showObjectPanelView,
       restorePanelTabs,
       getOwnedPanel,
       upsertOwnedPanel,

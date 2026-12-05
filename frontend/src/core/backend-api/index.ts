@@ -106,6 +106,7 @@ export {
   RequestClusterTabTransfer,
   RequestPanelTabClose,
   RequestPanelTabTransfer,
+  RequestPanelView,
   ResizeShellSession,
   RestartAndApplyApplicationUpdate,
   RestoreClusterAttentionFindingType,

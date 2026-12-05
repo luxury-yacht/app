@@ -33,6 +33,7 @@ export type {
     PanelLocation,
     PanelOpenResult,
     PanelTransfer,
+    PanelViewRequest,
     TabCloseAuthorizedEvent,
     TabSnapshot,
     TabTransferCommittedEvent,

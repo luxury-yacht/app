@@ -31,7 +31,7 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 		"UpdateCommands":         {field: "updates", count: 6},
 		"AppLogCommands":         {field: "logs", count: 5},
 		"DesktopShellCommands":   {field: "desktopShell", count: 7},
-		"PanelWindowCommands":    {field: "panelWindows", count: 27},
+		"PanelWindowCommands":    {field: "panelWindows", count: 28},
 		"PanelMetricsCommands":   {field: "panelMetrics", count: 2},
 	}
 
@@ -64,8 +64,8 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 			require.Equal(t, owner.field+"."+method, delegations[method], method)
 		}
 	}
-	require.Len(t, seen, 133)
-	require.Len(t, delegations, 133)
+	require.Len(t, seen, 134)
+	require.Len(t, delegations, 134)
 }
 
 func desktopCommandInterfaces(
