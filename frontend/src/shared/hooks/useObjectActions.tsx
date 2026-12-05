@@ -11,6 +11,7 @@ import {
   objectActionLabel,
 } from '@shared/actions/objectActionContract';
 import {
+  type ObjectActionContext,
   type ObjectActionData,
   type ObjectActionPolicy,
   type PermissionStatus,
@@ -81,7 +82,7 @@ export type { ObjectActionData, PermissionStatus };
 // Options for building action items
 export interface BuildObjectActionsOptions {
   object: ObjectActionData;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   handlers: ObjectActionHandlers;
   permissions: {
     restart?: PermissionStatus | null;

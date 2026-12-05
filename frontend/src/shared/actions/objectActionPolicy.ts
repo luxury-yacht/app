@@ -55,6 +55,9 @@ export interface PermissionStatus {
   pending: boolean;
 }
 
+/** Where an object menu is shown: a table row, an object-map card, or the object's own panel. */
+export type ObjectActionContext = 'gridtable' | 'object-map' | 'object-panel';
+
 export interface ObjectActionPermissionStatuses {
   restart?: PermissionStatus | null;
   rollback?: PermissionStatus | null;
@@ -188,7 +191,7 @@ const NO_PANEL_TAB_ACTIONS: PanelTabActions = {
 // the tab. Open Shell only shows the tab; it never starts a session.
 const panelTabActionsOffered = (
   object: ObjectActionData,
-  context: 'gridtable' | 'object-map' | 'object-panel',
+  context: ObjectActionContext,
   handlers: ObjectActionHandlerAvailability
 ): PanelTabActions => {
   if (context === 'object-panel') {
@@ -319,7 +322,7 @@ const hasActionSection = ({
   isCronJob,
 }: {
   capability: ReturnType<typeof lookupObjectCapability>;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   object: ObjectActionData;
   handlers: ObjectActionHandlerAvailability;
   portForward: PortForwardAvailability;
@@ -350,7 +353,7 @@ export const resolveObjectActionPolicy = ({
   actionLoading = false,
 }: {
   object: ObjectActionData;
-  context: 'gridtable' | 'object-map' | 'object-panel';
+  context: ObjectActionContext;
   handlers: ObjectActionHandlerAvailability;
   permissions: ObjectActionPermissionStatuses;
   actionLoading?: boolean;

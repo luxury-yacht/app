@@ -35,6 +35,7 @@ import {
   objectActionPermissionStatus,
 } from '@shared/actions/objectActionContract';
 import type {
+  ObjectActionContext,
   ObjectActionPermissionStatuses,
   PermissionStatus,
 } from '@shared/actions/objectActionPolicy';
@@ -70,7 +71,6 @@ import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuar
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { errorHandler } from '@/utils/errorHandler';
 
-type ObjectActionContext = 'gridtable' | 'object-map' | 'object-panel';
 type ObjectActionReference = ObjectActionData & KubernetesObjectReference;
 
 export const resolveNavigateViewHandler = (
