@@ -467,6 +467,14 @@ export function RequestPanelTabTransfer(callerWindowName: string, request: panel
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RequestPanelTabTransfer", callerWindowName, request);
 }
 
+/**
+ * RequestPanelView asks the window showing a panel to switch it to a view, such
+ * as Open Map or Edit YAML chosen in another window.
+ */
+export function RequestPanelView(windowName: string, clusterID: string, panelID: string, request: panelwindow$0.PanelViewRequest): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RequestPanelView", windowName, clusterID, panelID, request);
+}
+
 export function ResizeShellSession(sessionID: string, columns: number, rows: number): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ResizeShellSession", sessionID, columns, rows);
 }

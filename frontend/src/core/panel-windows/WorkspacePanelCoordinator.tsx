@@ -5,6 +5,7 @@ import type { panelwindow } from '@/core/backend-api/models';
 import { getWindowIdentity } from '@/core/desktop-runtime';
 import { getObjectPanelLayoutDefaults } from '@/core/settings/appPreferences';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
+import { hasYamlEditRequest } from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import {
   useObjectPanelActiveTabs,
   useObjectPanelState,
@@ -29,6 +30,7 @@ import {
   onPanelWorkspaceFocusRequested,
   requestClusterTabTransfer,
   requestPanelTabTransfer,
+  requestPanelView,
 } from './index';
 import { NamedWorkspaceCapture } from './NamedWorkspaceCapture';
 import { NamedWorkspaceRestore } from './NamedWorkspaceRestore';
@@ -42,6 +44,23 @@ import {
 } from './tabTransfer';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { useRestoreWorkspacePanels } from './useRestoreWorkspacePanels';
+
+// A panel floated before its YAML tab could start an Edit YAML takes the
+// request along: the new window starts the edit. Call it before the panel
+// leaves this window, which drops the request here.
+const forwardYamlEditRequest = (windowName: string, clusterId: string, panelId: string) => {
+  if (!hasYamlEditRequest(panelId)) {
+    return;
+  }
+  void requestPanelView(windowName, clusterId, panelId, { view: 'yaml', editYaml: true }).catch(
+    (error) =>
+      reportOperationalError(error, {
+        source: 'WorkspacePanelCoordinator',
+        action: 'forward-yaml-edit',
+        clusterId,
+      })
+  );
+};
 
 const newIdentity = (prefix: string): string =>
   `${prefix}-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
@@ -259,11 +278,12 @@ export function WorkspacePanelCoordinator({ children }: Readonly<{ children: Rea
     (event: panelwindow.WindowOpenedEvent) => {
       pendingFloatGroupIdsRef.current.delete(event.groupId);
       for (const tab of event.tabs ?? []) {
+        forwardYamlEditRequest(windowName, event.clusterId, tab.panelId);
         removeOwnedPanel(event.clusterId, tab.panelId);
       }
       guards.releaseTransfer(event.transferId);
     },
-    [removeOwnedPanel, guards.releaseTransfer]
+    [windowName, removeOwnedPanel, guards.releaseTransfer]
   );
   const handlePanelWindowClosed = useCallback(
     (_windowName: string, groupId?: string) => {
@@ -357,7 +377,7 @@ function WorkspaceObjectRouteCoordinator({
   onAutoFloatRollbackSettled: (transferId: string) => void;
   children: React.ReactNode;
 }>) {
-  const { getOwnedPanel } = useObjectPanelState();
+  const { getOwnedPanel, showObjectPanelView } = useObjectPanelState();
   const restoreWorkspacePanels = useRestoreWorkspacePanels();
   const { selectedKubeconfigs, getClusterMeta, setActiveKubeconfig, selectedClusterId } =
     useKubeconfig();
@@ -473,11 +493,14 @@ function WorkspaceObjectRouteCoordinator({
 
   useEffect(
     () =>
-      onPanelWorkspaceFocusRequested(({ clusterId, panelId }) => {
+      onPanelWorkspaceFocusRequested(({ clusterId, panelId, viewRequest }) => {
         activateCluster(clusterId);
+        if (viewRequest) {
+          showObjectPanelView(clusterId, panelId, viewRequest);
+        }
         focusPanel(panelId, clusterId);
       }),
-    [activateCluster, focusPanel]
+    [activateCluster, showObjectPanelView, focusPanel]
   );
   return children;
 }

@@ -12,3 +12,4 @@
 ### Fixed
 
 - It's no longer possible to modify YAML when not in readonly mode.
+- Open Map on an object whose panel is open in another window now switches that panel to its map.

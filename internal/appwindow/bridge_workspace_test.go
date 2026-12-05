@@ -29,6 +29,9 @@ func (r *sharedWorkspaceBridgeRecorder) OpenPanelWorkspaceObject(windowName stri
 func (r *sharedWorkspaceBridgeRecorder) ClosePanelWorkspaceObject(windowName, clusterID, panelID string) error {
 	return r.record(windowName, clusterID, panelID)
 }
+func (r *sharedWorkspaceBridgeRecorder) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	return r.record(windowName, clusterID, panelID, request)
+}
 func (r *sharedWorkspaceBridgeRecorder) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
 	return r.record(windowName, groups)
 }
@@ -51,6 +54,7 @@ func (r *sharedWorkspaceBridgeRecorder) FailClusterTabTransfer(windowName, id st
 func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *testing.T) {
 	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "api", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "production", Version: "v1", Kind: "Pod", Namespace: "payments", Name: "api"}}
 	groups := []panelwindow.WorkspaceGroup{{ClusterID: "production", GroupID: "right", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}
+	viewRequest := panelwindow.PanelViewRequest{View: "yaml", EditYAML: true}
 	request := panelwindow.ClusterTabTransferRequest{TransferID: "transfer-1", SourceWindowName: "workspace-1", TargetWindowName: "workspace-2", ClusterID: "production"}
 	snapshot := panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}
 	cases := []struct {
@@ -87,6 +91,9 @@ func TestSharedWorkspaceBridgePreservesIdentityAndReportsUnboundRegistry(t *test
 		{"ClosePanelWorkspaceObject", func(bridge *Bridge) error {
 			return bridge.ClosePanelWorkspaceObject("workspace-1", "production", "api")
 		}, []any{"workspace-1", "production", "api"}},
+		{"RequestPanelView", func(bridge *Bridge) error {
+			return bridge.RequestPanelView("workspace-1", "production", "api", viewRequest)
+		}, []any{"workspace-1", "production", "api", viewRequest}},
 		{"PublishDockedPanels", func(bridge *Bridge) error { return bridge.PublishDockedPanels("workspace-1", groups) }, []any{"workspace-1", groups}},
 		{"OpenClusterWindow", func(bridge *Bridge) error {
 			return bridge.OpenClusterWindow("workspace-1", "production")

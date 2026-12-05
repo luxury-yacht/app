@@ -5,7 +5,8 @@
  * native window, tearing off and dropping tabs across windows, answering the
  * registry's tab-transfer requests, tearing off a cluster tab, auto-floating
  * panels when the user prefers floating, and mounting the moves the directory
- * targets at this view. Runs in the full app: its own coordinator, dock, guard
+ * targets at this view, and switching a panel it shows to the view another
+ * window asks for. Runs in the full app: its own coordinator, dock, guard
  * registry, object-panel state, publication queue, and kubeconfig owner, with
  * open panels hosted by its layout; gestures go through the real tab bars and
  * dock controls. Only the backend boundary is faked (test-utils/appState).
@@ -131,6 +132,10 @@ const start = async ({
     await openPod(name);
   }
 };
+
+/** The YAML editor's content is editable only while editing; undefined when none shows. */
+const yamlEditable = () =>
+  document.body.querySelector('.cm-content')?.getAttribute('contenteditable');
 
 const emitHere = async (name: string, payload: object) => {
   await act(async () => {
@@ -314,6 +319,63 @@ const tabTransferRequest = (
   }) as panelwindow.TabTransferRequest;
 
 describe('focus', () => {
+  it('switches a panel it shows to the view another window asks for', async () => {
+    await start();
+    // The Map tab reads the object's map once it shows.
+    const api = app.object(production, pod('api'));
+    app.snapshots.serve('object-map', requireValue(api.scopes.mapScope, 'expected a map scope'), {
+      clusterId: production.clusterId,
+      clusterName: production.clusterName,
+      seed: podRef(production, 'api'),
+      nodes: [],
+      edges: [],
+      maxNodes: 250,
+      truncated: false,
+    });
+
+    await emitHere('panel-workspace:focus-requested', {
+      clusterId: production.clusterId,
+      panelId: panelIdOf('api'),
+      viewRequest: { view: 'map' },
+    });
+
+    expect(
+      view.owners().objectPanels.getOwnedPanel(production.clusterId, panelIdOf('api'))?.activeView
+    ).toBe('map');
+  });
+
+  it('starts editing YAML in a panel it shows when another window asks', async () => {
+    await start();
+
+    await emitHere('panel-workspace:focus-requested', {
+      clusterId: production.clusterId,
+      panelId: panelIdOf('api'),
+      viewRequest: { view: 'yaml', editYaml: true },
+    });
+
+    expect(yamlEditable()).toBe('true');
+  });
+
+  // The directory can still list a panel here that this view just closed.
+  it('drops a view request for a panel it does not show', async () => {
+    await start();
+    await emitHere('panel-workspace:focus-requested', {
+      clusterId: production.clusterId,
+      panelId: panelIdOf('worker'),
+      viewRequest: { view: 'yaml', editYaml: true },
+    });
+
+    // Opened later on its YAML, the panel only shows it.
+    await act(async () => {
+      view
+        .owners()
+        .objectPanel.openWithObject(podRef(production, 'worker'), { initialTab: 'yaml' });
+    });
+    await app.settle();
+
+    expect(yamlEditable()).toBe('false');
+  });
+
   it('hands cross-cluster focus to the dock before the panel registers', async () => {
     await start({ open: [], twoClusters: true });
 

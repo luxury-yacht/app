@@ -54,6 +54,14 @@ func (bridge *Bridge) ClosePanelWorkspaceObject(windowName, clusterID, panelID s
 	return registry.ClosePanelWorkspaceObject(windowName, clusterID, panelID)
 }
 
+func (bridge *Bridge) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	registry, err := bridge.registryOrError()
+	if err != nil {
+		return err
+	}
+	return registry.RequestPanelView(windowName, clusterID, panelID, request)
+}
+
 func (bridge *Bridge) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
 	registry, err := bridge.registryOrError()
 	if err != nil {

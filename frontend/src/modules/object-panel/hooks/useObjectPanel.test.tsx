@@ -3,7 +3,8 @@
  *
  * Opening object and identity panels: an open claims the panel through the
  * shared directory, reuses a panel shown elsewhere or already open, applies
- * the requested or retained view, moves focus to it, switches to its cluster
+ * the requested or retained view, asks another window showing the panel to
+ * switch it to a requested view, moves focus to it, switches to its cluster
  * first, refuses incomplete identities, and floats only a newly opened panel
  * when the user prefers floating. Runs the hook in the full app, whose layout
  * hosts the open panels, with its real object-panel state, dock, and
@@ -82,6 +83,22 @@ const openObject = async (
   await app.settle();
 };
 
+/** The directory already shows the panel in native window panel-1. */
+const listedInPanelWindow = () =>
+  app.backend.answer('OpenPanelWorkspaceObject', (_windowName, tab) => ({
+    panel: {
+      tab,
+      location: {
+        kind: panelwindow.PanelLocationKind.PanelLocationWindow,
+        windowName: 'panel-1',
+        groupId: 'native',
+        index: 0,
+        active: true,
+      },
+    },
+    render: false,
+  }));
+
 const focusedPanelId = () =>
   document.activeElement?.closest('[data-panel-id]')?.getAttribute('data-panel-id');
 
@@ -102,20 +119,7 @@ describe('opening an object panel', () => {
 
   it('uses the shared panel shown elsewhere instead of opening a duplicate here', async () => {
     await start();
-    // The directory already shows the panel in a native window.
-    app.backend.answer('OpenPanelWorkspaceObject', (_windowName, tab) => ({
-      panel: {
-        tab,
-        location: {
-          kind: panelwindow.PanelLocationKind.PanelLocationWindow,
-          windowName: 'panel-1',
-          groupId: 'native',
-          index: 0,
-          active: true,
-        },
-      },
-      render: false,
-    }));
+    listedInPanelWindow();
 
     await openObject(pod());
 
@@ -123,7 +127,27 @@ describe('opening an object panel', () => {
       [app.windowName, expect.objectContaining({ objectRef: expect.objectContaining(pod()) })],
     ]);
     expect(panel().openPanels.size).toBe(0);
+    // A plain open leaves that window's panel on the view it shows.
+    expect(app.backend.calls('RequestPanelView')).toEqual([]);
   });
+
+  it.each([
+    ['Open Map', { initialTab: 'map' }, { view: 'map' }],
+    ['Edit YAML', { initialTab: 'yaml', editYaml: true }, { view: 'yaml', editYaml: true }],
+  ] as const)(
+    'asks the window showing the panel to switch it for %s',
+    async (_action, options, request) => {
+      await start();
+      listedInPanelWindow();
+
+      await openObject(pod(), options);
+
+      expect(app.backend.calls('RequestPanelView')).toEqual([
+        [app.windowName, dev.clusterId, objectPanelId(pod()), request],
+      ]);
+      expect(panel().openPanels.size).toBe(0);
+    }
+  );
 
   it('activates the existing tab instead of duplicating it, and focuses it again', async () => {
     await start();
@@ -287,6 +311,30 @@ describe('opening an object panel', () => {
         .map(([, snapshot]) => (snapshot.tabs ?? []).map((tab) => tab.panelId))
     ).toEqual([[objectPanelId(pod())], [objectPanelId({ ...pod(), name: 'worker' })]]);
   });
+  it.each([
+    ['Open Map', { initialTab: 'map' }, []],
+    ['Edit YAML', { initialTab: 'yaml', editYaml: true }, [{ view: 'yaml', editYaml: true }]],
+  ] as const)(
+    'floats %s onto its view and passes an edit on to the new window',
+    async (_action, options, requests) => {
+      app.preferences({ defaultObjectPanelPosition: 'floating' });
+      await start();
+
+      await openObject(pod(), options);
+      const [[, snapshot]] = app.backend.calls('BeginPanelWindowOpen');
+      // An edit request waits until the panel is in its new window.
+      expect(app.backend.calls('RequestPanelView')).toEqual([]);
+      await act(async () => {
+        await acknowledgePanelWindowReady('panel-1', snapshot.transferId);
+      });
+      await app.settle();
+
+      expect(snapshot.tabs?.map((tab) => tab.activeView)).toEqual([options.initialTab]);
+      expect(app.backend.calls('RequestPanelView')).toEqual(
+        requests.map((request) => [app.windowName, dev.clusterId, objectPanelId(pod()), request])
+      );
+    }
+  );
 });
 
 describe('opening an identity panel', () => {

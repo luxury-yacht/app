@@ -2,10 +2,14 @@
  * frontend/src/modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests.ts
  *
  * Edit YAML requests from object menus, keyed by the cluster-prefixed panelId
- * like helmValuesViewCache. useObjectPanel records one only where it shows the
- * panel on its YAML tab in this window; the YAML tab starts editing once it can
- * and spends the request. ObjectPanelStateContext evicts the entry with the
- * panel's other caches when the panel closes or moves to another window.
+ * like helmValuesViewCache. A request is recorded only in the window that
+ * shows the panel on its YAML tab (useObjectPanel opening it here,
+ * ObjectPanelStateContext.showObjectPanelView for one already shown here or
+ * asked for by another window); the YAML tab starts editing once it can and
+ * spends the request. A panel floated before its tab spent the request takes
+ * it to its new window (WorkspacePanelCoordinator). ObjectPanelStateContext
+ * evicts the entry with the panel's other caches when the panel closes or
+ * moves to another window.
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
@@ -30,6 +34,8 @@ export const requestYamlEdit = (panelId: string): void => {
   requests.add(panelId);
   notify();
 };
+
+export const hasYamlEditRequest = (panelId: string): boolean => requests.has(panelId);
 
 export const clearYamlEditRequest = (panelId: string): void => {
   if (requests.delete(panelId)) {

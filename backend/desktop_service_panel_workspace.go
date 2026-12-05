@@ -54,6 +54,15 @@ func (s *DesktopService) ClosePanelWorkspaceObject(ctx context.Context, windowNa
 	return s.panelWindows.ClosePanelWorkspaceObject(windowName, clusterID, panelID)
 }
 
+// RequestPanelView asks the window showing a panel to switch it to a view, such
+// as Open Map or Edit YAML chosen in another window.
+func (s *DesktopService) RequestPanelView(ctx context.Context, windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
+		return err
+	}
+	return s.panelWindows.RequestPanelView(windowName, clusterID, panelID, request)
+}
+
 func (s *DesktopService) PublishDockedPanels(ctx context.Context, windowName string, groups []panelwindow.WorkspaceGroup) error {
 	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
 		return err

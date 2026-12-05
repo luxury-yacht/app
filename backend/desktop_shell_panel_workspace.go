@@ -48,6 +48,13 @@ func (s *DesktopShell) ClosePanelWorkspaceObject(windowName, clusterID, panelID 
 	return s.panelWorkspace.ClosePanelWorkspaceObject(windowName, clusterID, panelID)
 }
 
+func (s *DesktopShell) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
+	if s.panelWorkspace == nil {
+		return fmt.Errorf("panel workspace registry is not available")
+	}
+	return s.panelWorkspace.RequestPanelView(windowName, clusterID, panelID, request)
+}
+
 func (s *DesktopShell) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
 	if s.panelWorkspace == nil {
 		return fmt.Errorf("panel workspace registry is not available")

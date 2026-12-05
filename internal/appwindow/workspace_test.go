@@ -275,3 +275,117 @@ func TestClosingAPanelRemovesItAndReleasesAnUnusedClusterWorkspace(t *testing.T)
 	require.Contains(t, events, second+":"+panelwindow.WorkspaceChangedEventName)
 	require.Contains(t, backend.releasedPanelReferences, "panel-workspace:cluster-1")
 }
+
+type recordedWindowEvent struct {
+	window string
+	name   string
+	event  any
+}
+
+type windowEventRecorder struct {
+	events  []recordedWindowEvent
+	focused []string
+}
+
+// newViewRequestRegistry has two app windows that both show cluster-1.
+func newViewRequestRegistry() (*Registry, string, string, *windowEventRecorder) {
+	lifecycle := newLifecycle()
+	first, second := lifecycle.Add(), lifecycle.Add()
+	recorder := &windowEventRecorder{}
+	registry := &Registry{lifecycle: lifecycle, panels: newPanelIndex(),
+		backend:   &recordingLifecycleBackend{windowClusters: map[string][]string{first: {"cluster-1"}, second: {"cluster-1"}}},
+		workspace: panelwindow.NewWorkspaceDirectory(),
+		emitWindowEvent: func(window, name string, event any) bool {
+			recorder.events = append(recorder.events, recordedWindowEvent{window, name, event})
+			return true
+		},
+		focusWindow: func(window string) bool {
+			recorder.focused = append(recorder.focused, window)
+			return true
+		},
+	}
+	return registry, first, second, recorder
+}
+
+func TestRequestPanelViewSwitchesThePanelInTheWindowThatShowsIt(t *testing.T) {
+	tab := validPanelGroupSnapshot().Tabs[0]
+	request := panelwindow.PanelViewRequest{View: "yaml", EditYAML: true}
+
+	t.Run("docked in another app window", func(t *testing.T) {
+		registry, first, second, recorder := newViewRequestRegistry()
+		_, err := registry.OpenPanelWorkspaceObject(second, tab)
+		require.NoError(t, err)
+		recorder.events = nil
+
+		require.NoError(t, registry.RequestPanelView(first, tab.ClusterID(), tab.PanelID, request))
+
+		require.Equal(t, []recordedWindowEvent{{second, panelwindow.WorkspaceFocusRequestedEventName,
+			panelwindow.WorkspaceFocusRequestedEvent{ClusterID: "cluster-1", PanelID: tab.PanelID, ViewRequest: &request}}}, recorder.events)
+		require.Equal(t, []string{second}, recorder.focused)
+	})
+
+	t.Run("in a native panel window", func(t *testing.T) {
+		registry, first, _, recorder := newViewRequestRegistry()
+		_, _, err := registry.workspace.Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationWindow, WindowName: "panel-1", GroupID: "native"})
+		require.NoError(t, err)
+
+		require.NoError(t, registry.RequestPanelView(first, tab.ClusterID(), tab.PanelID, request))
+
+		require.Equal(t, []recordedWindowEvent{{"panel-1", panelwindow.WindowFocusRequestedEventName,
+			panelwindow.WindowFocusRequestedEvent{ClusterID: "cluster-1", PanelID: tab.PanelID, ViewRequest: &request}}}, recorder.events)
+		require.Equal(t, []string{"panel-1"}, recorder.focused)
+	})
+}
+
+func TestRequestPanelViewIgnoresAPanelNoWindowShows(t *testing.T) {
+	tab := validPanelGroupSnapshot().Tabs[0]
+	request := panelwindow.PanelViewRequest{View: "map"}
+	registry, first, second, recorder := newViewRequestRegistry()
+
+	// Closed: the directory no longer lists it.
+	require.NoError(t, registry.RequestPanelView(first, tab.ClusterID(), tab.PanelID, request))
+	// Retained: no window shows it until an app view claims it again.
+	_, err := registry.OpenPanelWorkspaceObject(second, tab)
+	require.NoError(t, err)
+	registry.workspace.RetainWindow(second)
+	recorder.events = nil
+	require.NoError(t, registry.RequestPanelView(first, tab.ClusterID(), tab.PanelID, request))
+
+	require.Empty(t, recorder.events)
+	require.Empty(t, recorder.focused)
+}
+
+func TestRequestPanelViewRefusesARequestThePanelCannotTake(t *testing.T) {
+	object := validPanelGroupSnapshot().Tabs[0]
+	identity := panelwindow.TabSnapshot{Kind: panelwindow.TabKindIdentity, PanelID: "identity-alice", ActiveView: "details",
+		IdentityRef: panelwindow.IdentityReference{ClusterID: "cluster-1", Kind: "User", Name: "alice"}}
+	for _, tc := range []struct {
+		name     string
+		caller   string
+		tab      panelwindow.TabSnapshot
+		request  panelwindow.PanelViewRequest
+		contains string
+	}{
+		{"from a window that does not show the cluster", "workspace-other", object, panelwindow.PanelViewRequest{View: "map"}, "does not display cluster"},
+		{"without a view", "", object, panelwindow.PanelViewRequest{}, "requires a view"},
+		{"to edit YAML on another view", "", object, panelwindow.PanelViewRequest{View: "map", EditYAML: true}, "yaml view"},
+		{"for a view its kind of panel lacks", "", identity, panelwindow.PanelViewRequest{View: "yaml"}, `cannot show view "yaml"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry, first, second, recorder := newViewRequestRegistry()
+			_, err := registry.OpenPanelWorkspaceObject(second, tc.tab)
+			require.NoError(t, err)
+			recorder.events = nil
+			caller := tc.caller
+			if caller == "" {
+				caller = first
+			}
+
+			err = registry.RequestPanelView(caller, tc.tab.ClusterID(), tc.tab.PanelID, tc.request)
+
+			require.ErrorContains(t, err, tc.contains)
+			require.Empty(t, recorder.events)
+			require.Empty(t, recorder.focused)
+		})
+	}
+}

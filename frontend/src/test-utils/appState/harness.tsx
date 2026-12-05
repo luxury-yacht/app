@@ -484,9 +484,10 @@ const samePanelIdentity = (left: WorkspacePanel['tab'], right: WorkspacePanel['t
 /**
  * The backend's panel directory for this window. Mirrors
  * internal/appwindow/workspace.go OpenPanelWorkspaceObject,
- * ClosePanelWorkspaceObject, and Snapshot: a window opens panels only for
- * clusters it displays, re-opening a listed panel focuses it instead of
- * rendering it again, and every change rings `panel-workspace:changed`.
+ * ClosePanelWorkspaceObject, RequestPanelView, and Snapshot: a window opens
+ * panels only for clusters it displays, re-opening a listed panel focuses it
+ * instead of rendering it again, a view request goes to the window that shows
+ * the panel, and every change rings `panel-workspace:changed`.
  */
 const answerPanelDirectory = (session: Session): void => {
   const { backend: rpc, events } = session.transport;
@@ -509,6 +510,21 @@ const answerPanelDirectory = (session: Session): void => {
       (selection) => resolveClusterMeta(selection, session.kubeconfigs).id === clusterId
     );
 
+  // workspace.go focusWorkspacePanel: the focus event goes to the window that
+  // shows the panel, with the view another window asked for.
+  const focusListed = (listed: WorkspacePanel, viewRequest?: panelwindow.PanelViewRequest) => {
+    const { location } = listed;
+    const { clusterId } = panelTargetFromSnapshot(listed.tab);
+    const event = { clusterId, panelId: listed.tab.panelId, viewRequest };
+    events.emit(
+      location.kind === panelwindow.PanelLocationKind.PanelLocationWindow
+        ? 'panel-window:focus-requested'
+        : 'panel-workspace:focus-requested',
+      event,
+      { sender: location.windowName }
+    );
+  };
+
   rpc.answer('OpenPanelWorkspaceObject', (windowName, tab) => {
     const { clusterId } = panelTargetFromSnapshot(tab);
     if (!displays(clusterId)) {
@@ -521,22 +537,9 @@ const answerPanelDirectory = (session: Session): void => {
       throw new Error('panel identity does not match its object');
     }
     if (listed) {
-      // The directory focuses the panel where it already is (workspace.go
-      // focusWorkspacePanel) instead of rendering it again.
-      const { location } = listed;
-      if (location.kind === panelwindow.PanelLocationKind.PanelLocationWindow) {
-        events.emit(
-          'panel-window:focus-requested',
-          { panelId: tab.panelId },
-          { sender: location.windowName }
-        );
-      } else {
-        events.emit(
-          'panel-workspace:focus-requested',
-          { clusterId, panelId: tab.panelId },
-          { sender: location.windowName }
-        );
-      }
+      // The directory focuses the panel where it already is instead of
+      // rendering it again.
+      focusListed(listed);
       changed(clusterId);
       return { panel: listed, render: false };
     }
@@ -558,6 +561,20 @@ const answerPanelDirectory = (session: Session): void => {
     const entry = clusterEntry(clusterId);
     entry.panels = entry.panels.filter((panel) => panel.tab.panelId !== panelId);
     changed(clusterId);
+  });
+  // workspace.go RequestPanelView: no window shows a closed or retained panel.
+  rpc.answer('RequestPanelView', (windowName, clusterId, panelId, request) => {
+    if (!displays(clusterId)) {
+      throw new Error(`window ${windowName} does not display cluster ${clusterId}`);
+    }
+    const listed = clusterEntry(clusterId).panels.find((panel) => panel.tab.panelId === panelId);
+    if (!listed || listed.location.kind === panelwindow.PanelLocationKind.PanelLocationRetained) {
+      return;
+    }
+    if (!request.view || (request.editYaml && request.view !== 'yaml')) {
+      throw new Error('invalid panel view request');
+    }
+    focusListed(listed, request);
   });
   rpc.answer('GetPanelWorkspace', (_windowName, clusterId) => {
     const entry = clusterEntry(clusterId);

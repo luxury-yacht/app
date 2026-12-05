@@ -3,8 +3,9 @@
  *
  * A native panel window: it boots from its descriptor (cluster, tabs, active
  * view), acknowledges readiness or rolls the transfer back, shows its own
- * warnings, and routes tab menu docks, tab closes, dock-backs, drops, and
- * tear-offs through the panel-window protocol. Runs the real panel-window
+ * warnings, switches a panel to the view an app window asks for, and routes tab
+ * menu docks, tab closes, dock-backs, drops, and tear-offs through the
+ * panel-window protocol. Runs the real panel-window
  * shell through the panel bootstrap (test-utils/appState panel-window mode):
  * its object-panel state, dock, guard registry, and object panels; only the
  * backend boundary is faked.
@@ -272,6 +273,31 @@ describe('booting from its descriptor', () => {
 
     expect(takeReports('fail-ready-transfer')).toHaveLength(1);
     expect(takeReports('acknowledge-ready')).toHaveLength(1);
+  });
+});
+
+describe('switching a panel to the view an app window asks for', () => {
+  it('shows the panel’s YAML ready to edit for Edit YAML', async () => {
+    await openPanelWindow();
+    // The YAML tab reads the object's manifest once it shows.
+    app.servePanel(dev, podIdentity);
+
+    await act(async () => {
+      app.events.emit(
+        'panel-window:focus-requested',
+        {
+          clusterId: dev.clusterId,
+          panelId: panelIdOf(podIdentity),
+          viewRequest: { view: 'yaml', editYaml: true },
+        },
+        { sender: 'panel-1' }
+      );
+    });
+    await app.settle();
+
+    expect(document.body.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe(
+      'true'
+    );
   });
 });
 

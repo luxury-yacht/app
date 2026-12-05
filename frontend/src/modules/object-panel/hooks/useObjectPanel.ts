@@ -27,6 +27,8 @@ import { useDockablePanelContext } from '@ui/dockable';
 import { getGroupForPanel } from '@ui/dockable/tabGroupState';
 import { createContext, useCallback, useContext, useEffect, useRef } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
+import { getWindowIdentity } from '@/core/desktop-runtime';
+import { requestPanelView } from '@/core/panel-windows';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
 import { objectPanelTabSnapshot } from '@/core/panel-windows/tabTransfer';
 import { usePanelWorkspaceOpen } from '@/core/panel-windows/WorkspacePanelSync';
@@ -49,6 +51,10 @@ export type OpenWithObjectOptions =
       /** Edit YAML from object menus: the YAML tab starts editing once it can. */
       editYaml: true;
     };
+
+/** The view an open asks for, in the form a panel shown elsewhere receives it. */
+const panelViewRequest = (options?: OpenWithObjectOptions): panelwindow.PanelViewRequest | null =>
+  options?.initialTab ? { view: options.initialTab, editYaml: options.editYaml } : null;
 
 // ---------------------------------------------------------------------------
 // CurrentObjectPanelContext
@@ -103,6 +109,7 @@ export function useObjectPanel() {
     onCloseObjectPanel,
     hydrateClusterMeta,
     setObjectPanelActiveTab,
+    showObjectPanelView,
     getOwnedPanel,
   } = useObjectPanelState();
   const { selectedClusterId, selectedKubeconfigs, getClusterMeta, setActiveKubeconfig } =
@@ -155,16 +162,27 @@ export function useObjectPanel() {
     [selectedClusterId, openClusterSelection, setActiveKubeconfig]
   );
 
-  const updateExistingPanelView = useCallback(
-    (clusterId: string, panelId: string, options?: OpenWithObjectOptions) => {
-      if (options?.editYaml) {
-        requestYamlEdit(panelId);
+  // A panel already open takes the requested view where it is shown: here, or
+  // in the window the directory just focused it in.
+  const showRequestedView = useCallback(
+    (clusterId: string, panelId: string, shownHere: boolean, options?: OpenWithObjectOptions) => {
+      const request = panelViewRequest(options);
+      if (!request) {
+        return;
       }
-      if (options?.initialTab) {
-        setObjectPanelActiveTab(clusterId, panelId, options.initialTab);
+      if (shownHere) {
+        showObjectPanelView(clusterId, panelId, request);
+        return;
       }
+      void requestPanelView(getWindowIdentity(), clusterId, panelId, request).catch((error) =>
+        reportOperationalError(error, {
+          source: 'useObjectPanel',
+          action: 'request-panel-view',
+          clusterId,
+        })
+      );
     },
-    [setObjectPanelActiveTab]
+    [showObjectPanelView]
   );
 
   const mountSharedPanel = useCallback(
@@ -229,11 +247,12 @@ export function useObjectPanel() {
             return;
           }
           if (!result.render) {
-            // A panel shown in another window is focused there; only one
-            // shown here takes the requested view.
-            if (ownedPanel) {
-              updateExistingPanelView(enriched.clusterId, panelId, options);
-            }
+            showRequestedView(
+              enriched.clusterId,
+              result.panel.tab.panelId,
+              ownedPanel !== null,
+              options
+            );
             return;
           }
 
@@ -252,7 +271,7 @@ export function useObjectPanel() {
       openClusterSelection,
       getOwnedPanel,
       panelWindowRole,
-      updateExistingPanelView,
+      showRequestedView,
       mountSharedPanel,
       openSharedPanel,
     ]

@@ -65,7 +65,7 @@ export function PanelWindowShortcuts({
   descriptor,
   ready,
 }: Readonly<{ descriptor: PanelWindowDescriptor; ready: boolean }>) {
-  const { openPanels, upsertOwnedPanel } = useObjectPanelState();
+  const { openPanels, upsertOwnedPanel, showObjectPanelView } = useObjectPanelState();
   const activeTabs = useObjectPanelActiveTabs();
   const { tabGroups, focusPanel, commitTabClose, movePanelBetweenGroups } =
     useDockablePanelContext();
@@ -450,7 +450,16 @@ export function PanelWindowShortcuts({
     [descriptor.windowName, guards, prepareClose]
   );
 
-  useEffect(() => onPanelWindowFocusRequested(({ panelId }) => focusPanel(panelId)), [focusPanel]);
+  useEffect(
+    () =>
+      onPanelWindowFocusRequested(({ clusterId, panelId, viewRequest }) => {
+        if (viewRequest) {
+          showObjectPanelView(clusterId, panelId, viewRequest);
+        }
+        focusPanel(panelId);
+      }),
+    [showObjectPanelView, focusPanel]
+  );
 
   return <ApplicationMenuShortcuts enabled={ready} execute={executeApplicationMenuCommand} />;
 }

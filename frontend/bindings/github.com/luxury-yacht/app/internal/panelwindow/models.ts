@@ -256,6 +256,15 @@ export interface PanelTransfer {
     "view"?: boolean;
 }
 
+/**
+ * PanelViewRequest asks the window showing a panel to switch it to a view (Open
+ * Map, Edit YAML from another window). EditYAML also starts a YAML edit there.
+ */
+export interface PanelViewRequest {
+    "view": string;
+    "editYaml"?: boolean;
+}
+
 export interface TabCloseAuthorizedEvent {
     "panelId": string;
 }
@@ -359,7 +368,9 @@ export interface WindowDescriptor {
 }
 
 export interface WindowFocusRequestedEvent {
+    "clusterId": string;
     "panelId": string;
+    "viewRequest"?: PanelViewRequest | null;
 }
 
 export interface WindowOpenedEvent {
@@ -409,6 +420,7 @@ export interface WorkspaceDescriptor {
 export interface WorkspaceFocusRequestedEvent {
     "clusterId": string;
     "panelId": string;
+    "viewRequest"?: PanelViewRequest | null;
 }
 
 export interface WorkspaceGroup {

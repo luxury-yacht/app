@@ -296,7 +296,9 @@ type WindowOpenedEvent struct {
 }
 
 type WindowFocusRequestedEvent struct {
-	PanelID string `json:"panelId"`
+	ClusterID   string            `json:"clusterId"`
+	PanelID     string            `json:"panelId"`
+	ViewRequest *PanelViewRequest `json:"viewRequest,omitempty"`
 }
 
 type WindowCloseRequestedEvent struct {
