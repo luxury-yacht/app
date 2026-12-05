@@ -15,7 +15,7 @@
 
 import type { EditorView } from '@codemirror/view';
 import { Clipboard } from '@wailsio/runtime';
-import { act, type ComponentProps } from 'react';
+import { act, type ComponentProps, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_COUNTED_SEARCH_MATCHES } from '@/core/codemirror/search';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
@@ -44,11 +44,36 @@ const show = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
   );
 };
 
-const start = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
+const mountApp = async () => {
   const dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['default']);
   view = await app.render(null);
+};
+
+const start = async (props: Partial<ComponentProps<typeof YamlEditor>> = {}) => {
+  await mountApp();
   await show(props);
+};
+
+/** An editable editor whose caller feeds every edit back as its value, as the YAML tab does. */
+function EditedYamlEditor({ initialValue }: Readonly<{ initialValue: string }>) {
+  const [value, setValue] = useState(initialValue);
+  return (
+    <YamlEditor
+      value={value}
+      onChange={setValue}
+      editable
+      ariaLabel="YAML editor"
+      onCreateEditor={(created) => {
+        editor = created;
+      }}
+    />
+  );
+}
+
+const startEditing = async (initialValue: string) => {
+  await mountApp();
+  await view.show(<EditedYamlEditor initialValue={initialValue} />);
 };
 
 const cm = () => requireValue(editor, 'expected the CodeMirror view');
@@ -414,7 +439,7 @@ describe('search', () => {
   });
 
   it('follows the current match through edits until an edit removes it', async () => {
-    await start({ value: SEARCH_YAML, editable: true });
+    await startEditing(SEARCH_YAML);
     await typeSearch('demo');
     await select(0, 0);
     expect(matchCount()).toBe('1/3');
@@ -432,6 +457,19 @@ describe('search', () => {
     expect(highlighted().some((match) => match.current)).toBe(false);
     await pressInSearch({ key: 'Enter' });
     expect(matchCount()).toBe('2/3');
+  });
+
+  it('keeps the search through a new document from the caller and counts it again', async () => {
+    await start({ value: SEARCH_YAML });
+    await typeSearch('demo');
+    expect(matchCount()).toMatch(/\/3$/);
+
+    // A refresh or a switched view replaces the whole document.
+    await show({ ...currentProps, value: `${SEARCH_YAML}    zone: demo\n` });
+
+    expect(findInput().value).toBe('demo');
+    expect(matchCount()).toMatch(/\/4$/);
+    expect(highlighted()).toHaveLength(4);
   });
 
   it('stops counting a very broad search at the cap and says there are more', async () => {

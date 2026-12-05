@@ -16,7 +16,7 @@ import { CaseSensitiveIcon } from '@shared/components/icons/SharedIcons';
 import { YamlNextIcon, YamlPreviousIcon } from '@shared/components/icons/YamlIcons';
 import { useKeyboardSurface, useSearchShortcutTarget } from '@ui/shortcuts';
 import { deriveCopyText } from '@ui/shortcuts/context';
-import CodeMirror, { ExternalChange, type ReactCodeMirrorRef } from '@uiw/react-codemirror';
+import CodeMirror, { ExternalChange } from '@uiw/react-codemirror';
 import type React from 'react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
@@ -246,7 +246,6 @@ const YamlEditor = ({
     () => document.documentElement.dataset.appearanceMode === 'dark'
   );
 
-  const editorRef = useRef<ReactCodeMirrorRef>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorSurfaceRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -595,16 +594,6 @@ const YamlEditor = ({
   );
 
   useEffect(() => {
-    void value;
-    const view = editorRef.current?.view;
-    if (view) {
-      editorViewRef.current = view;
-      setSearchTerm('');
-      clearSearchQuery(view);
-    }
-  }, [clearSearchQuery, value]);
-
-  useEffect(() => {
     applySearchQuery(editorViewRef.current, searchTerm);
   }, [applySearchQuery, searchTerm]);
 
@@ -752,7 +741,6 @@ const YamlEditor = ({
         {!!largeDocumentNotice && <div className="yaml-editor-notice">{largeDocumentNotice}</div>}
         <div ref={editorSurfaceRef} className="codemirror-shell yaml-editor-shell">
           <CodeMirror
-            ref={editorRef}
             value={value}
             height={height}
             editable={canEdit}

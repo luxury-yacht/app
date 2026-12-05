@@ -31,7 +31,10 @@ data-access/action boundaries.
   current match (count and solid fill) is the one last stepped to or
   selected, held in editor state rather than read from the selection: a
   click elsewhere keeps it, the next step goes on from it, edits move it, and
-  a new query starts over. Keys in
+  a new query starts over. The search also stays when the caller replaces the
+  text (a refresh, another view, Cancel or Save): the count is taken on the
+  new text and no match is current until the next step. Only a new editor
+  starts with an empty search. Keys in
   the find field (Enter, Shift+Enter, arrows) step without focusing the
   editor, so the next key steps again. The field and count share a `<label>`
   so a click on the count focuses the field; the input's `aria-label` keeps

@@ -9,7 +9,8 @@
   - Now shows the number of matches and which match position is currently selected.
   - Improved visibility of highlighted search matches.
   - Improved keyboard support for selecting search matches (Enter and arrow keys work while search has focus)
+  - Search no longer clears while you edit or when the YAML refreshes.
 
 ### Fixed
 
-- It's no longer possible to modify YAML when not in readonly mode.
+- It's no longer possible to modify YAML in readonly mode.
