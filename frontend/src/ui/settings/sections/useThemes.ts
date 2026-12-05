@@ -2,13 +2,13 @@ import type { types } from '@core/backend-api/models';
 import { errorHandler } from '@utils/errorHandler';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  applyTheme as applyThemeApi,
   deleteTheme as deleteThemeApi,
   getThemes,
   reorderThemes,
   saveTheme,
   validateThemeClusterPattern,
 } from '@/core/settings/appPreferences';
+import { subscribeThemeLibrary } from '@/core/settings/windowTheme';
 
 export function useThemes() {
   const [themes, setThemes] = useState<types.Theme[]>([]);
@@ -45,6 +45,9 @@ export function useThemes() {
       mounted = false;
     };
   }, []);
+
+  // Another window's change, or an import, replaced the saved themes.
+  useEffect(() => subscribeThemeLibrary(() => void reloadThemes()), [reloadThemes]);
 
   const validateThemePattern = useCallback(async (pattern: string) => {
     try {
@@ -89,6 +92,5 @@ export function useThemes() {
     saveThemeEntry,
     deleteThemeEntry,
     reorderThemeEntries,
-    applyThemeEntry: applyThemeApi,
   };
 }

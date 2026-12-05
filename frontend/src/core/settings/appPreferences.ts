@@ -7,7 +7,6 @@
 import type { types } from '@core/backend-api/models';
 import { readAppSettings, readThemes, requestAppState } from '@/core/app-state-access';
 import {
-  ApplyTheme,
   DeleteTheme,
   MatchThemeForCluster,
   ReorderThemes,
@@ -18,16 +17,11 @@ import {
 import { desktopRuntimeAvailable, emitBroadcastEvent } from '@/core/desktop-runtime';
 import type { SidebarViewGroupId, ViewScope } from '@/core/navigation/viewRegistry';
 import { captureBootstrapError } from '@/core/telemetry/sentry';
-import {
-  APPEARANCE_BOOTSTRAP_STORAGE_KEY,
-  buildAppearanceBootstrapPayload,
-} from '@/utils/appearanceBootstrap';
 import { reportOperationalError } from '@/utils/errorHandler';
 import {
   getObjPanelLogsApiTimestampFormatValidationError,
   normalizeObjPanelLogsApiTimestampFormat,
 } from '@/utils/objPanelLogsApiTimestampFormat';
-import type { PaletteTint } from '@/utils/paletteTint';
 import {
   APP_PREFERENCE_KEYS,
   APP_PREFERENCE_SPECS,
@@ -36,7 +30,11 @@ import {
   type AppPreferences,
   type AppPreferenceValidation,
   HEX_COLOR_PATTERN,
+  THEME_FIELD_SPECS,
+  type ThemeFieldKey,
+  type ThemeFieldValues,
 } from './appPreferences.generated';
+import { notifyThemeLibraryChanged } from './windowTheme';
 
 export type { AppPreferenceKey, AppPreferences } from './appPreferences.generated';
 
@@ -71,36 +69,11 @@ export type PreferenceChange<K extends AppPreferenceKey = AppPreferenceKey> = {
 
 interface PreferenceMutationOptions {
   persistAppearanceMode?: AppearanceMode;
-  persistAppearanceBootstrap?: boolean;
 }
 
 interface PreferenceMutation {
   changes: PreferenceChange[];
   options?: PreferenceMutationOptions;
-}
-
-export interface PreferenceWorkflow<T> {
-  commit: (input: T) => void;
-  commitDebounced: (input: T) => void;
-  cancelPending: () => void;
-}
-
-interface PreferenceWorkflowConfig<T> {
-  label: string;
-  debounceMs?: number;
-  buildMutation: (input: T) => PreferenceMutation;
-}
-
-export interface PaletteTintPreferenceInput {
-  mode: 'light' | 'dark';
-  hue: number;
-  saturation: number;
-  brightness?: number;
-}
-
-export interface ColorPreferenceInput {
-  mode: 'light' | 'dark';
-  color: string;
 }
 
 type AppSettingsPayload = Partial<types.AppSettings>;
@@ -131,28 +104,6 @@ const persistAppearanceModeToLocalStorage = (mode: AppearanceMode): void => {
   }
 };
 
-const appearanceBootstrap = (preferences: AppPreferences): string =>
-  JSON.stringify(
-    buildAppearanceBootstrapPayload({
-      light: {
-        paletteHue: preferences.paletteHueLight,
-        paletteSaturation: preferences.paletteSaturationLight,
-        paletteBrightness: preferences.paletteBrightnessLight,
-        palettePreserveBackground: preferences.palettePreserveBackgroundLight,
-        accentColor: preferences.accentColorLight,
-        linkColor: preferences.linkColorLight,
-      },
-      dark: {
-        paletteHue: preferences.paletteHueDark,
-        paletteSaturation: preferences.paletteSaturationDark,
-        paletteBrightness: preferences.paletteBrightnessDark,
-        palettePreserveBackground: preferences.palettePreserveBackgroundDark,
-        accentColor: preferences.accentColorDark,
-        linkColor: preferences.linkColorDark,
-      },
-    })
-  );
-
 // A preference's spec from the backend schema; Settings reads defaults, bounds,
 // and options only through it.
 export const getPreferenceMetadata = <K extends AppPreferenceKey>(
@@ -177,10 +128,13 @@ const hexColorRe = new RegExp(HEX_COLOR_PATTERN);
 
 export const isHexColor = (value: string): boolean => hexColorRe.test(value);
 
+// The value rules a preference or theme field spec carries.
+type ValueRule = Omit<AppPreferenceSpec, 'key' | 'defaultValue'> & { defaultValue: unknown };
+
 // Integers follow the backend's Validate/Repair order: an option list matches
 // exactly; otherwise the non-positive rule tests the raw number, then the value
 // truncates toward zero and clamps.
-const repairInteger = (spec: AppPreferenceSpec, raw: unknown): number => {
+const repairInteger = (spec: ValueRule, raw: unknown): number => {
   const fallback = Number(spec.defaultValue);
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
     return fallback;
@@ -213,7 +167,7 @@ const repairByValidation: Record<
   'dayjs-format': (value) => normalizeObjPanelLogsApiTimestampFormat(value),
 };
 
-const repairString = (spec: AppPreferenceSpec, raw: unknown): string => {
+const repairString = (spec: ValueRule, raw: unknown): string => {
   const fallback = String(spec.defaultValue);
   if (typeof raw !== 'string') {
     return fallback;
@@ -227,21 +181,24 @@ const repairString = (spec: AppPreferenceSpec, raw: unknown): string => {
   return spec.validation ? repairByValidation[spec.validation](raw, fallback) : raw;
 };
 
-// Settles a raw value the way the backend schema's Repair rule does
-// (appPreferences.parity.test.ts holds the two together).
-const repairPreferenceValue = <K extends AppPreferenceKey>(
-  key: K,
-  raw: unknown
-): AppPreferences[K] => {
-  const spec: AppPreferenceSpec = APP_PREFERENCE_SPECS[key];
+const repairValue = (spec: ValueRule, raw: unknown): unknown => {
   if (spec.type === 'boolean') {
-    return (typeof raw === 'boolean' ? raw : spec.defaultValue) as AppPreferences[K];
+    return typeof raw === 'boolean' ? raw : spec.defaultValue;
   }
   if (spec.type === 'integer') {
-    return repairInteger(spec, raw) as AppPreferences[K];
+    return repairInteger(spec, raw);
   }
-  return repairString(spec, raw) as AppPreferences[K];
+  return repairString(spec, raw);
 };
+
+// Settles a raw value the way the backend schema's Repair rule does
+// (appPreferences.parity.test.ts holds the two together).
+const repairPreferenceValue = <K extends AppPreferenceKey>(key: K, raw: unknown) =>
+  repairValue(APP_PREFERENCE_SPECS[key], raw) as AppPreferences[K];
+
+/** Settles a theme color field's raw value the way the backend repairs a saved theme. */
+export const repairThemeFieldValue = <K extends ThemeFieldKey>(key: K, raw: unknown) =>
+  repairValue(THEME_FIELD_SPECS[key], raw) as ThemeFieldValues[K];
 
 export const normalizeIntegerPreferenceValue = (key: AppPreferenceKey, value?: number): number =>
   repairInteger(getIntegerPreferenceMetadata(key), value);
@@ -258,31 +215,6 @@ export const commitIntegerPreferenceInput = (
 
 export const isAppearanceMode = (value: string): value is AppearanceMode =>
   (APP_PREFERENCE_SPECS.appearanceMode.enumOptions as readonly string[]).includes(value);
-
-export const palettePreferenceKeys = {
-  light: {
-    hue: 'paletteHueLight',
-    saturation: 'paletteSaturationLight',
-    brightness: 'paletteBrightnessLight',
-    preserveBackground: 'palettePreserveBackgroundLight',
-  },
-  dark: {
-    hue: 'paletteHueDark',
-    saturation: 'paletteSaturationDark',
-    brightness: 'paletteBrightnessDark',
-    preserveBackground: 'palettePreserveBackgroundDark',
-  },
-} as const;
-
-const selectPaletteValues = (preferences: AppPreferences, mode: 'light' | 'dark'): PaletteTint => {
-  const keys = palettePreferenceKeys[mode];
-  return {
-    hue: preferences[keys.hue],
-    saturation: preferences[keys.saturation],
-    brightness: preferences[keys.brightness],
-    preserveBackground: preferences[keys.preserveBackground],
-  };
-};
 
 type PreferenceListener<K extends AppPreferenceKey> = (value: AppPreferences[K]) => void;
 
@@ -349,17 +281,13 @@ export const subscribePreference = <K extends AppPreferenceKey>(
 
 interface LocalStorageSnapshot {
   appearanceMode: string | null;
-  appearanceBootstrap: string | null;
 }
 
 const captureLocalStorageSnapshot = (): LocalStorageSnapshot => {
   try {
-    return {
-      appearanceMode: localStorage.getItem(APPEARANCE_MODE_STORAGE_KEY),
-      appearanceBootstrap: localStorage.getItem(APPEARANCE_BOOTSTRAP_STORAGE_KEY),
-    };
+    return { appearanceMode: localStorage.getItem(APPEARANCE_MODE_STORAGE_KEY) };
   } catch {
-    return { appearanceMode: null, appearanceBootstrap: null };
+    return { appearanceMode: null };
   }
 };
 
@@ -377,7 +305,6 @@ const restoreLocalStorageValue = (key: string, value: string | null): void => {
 
 const restoreLocalStorageSnapshot = (snapshot: LocalStorageSnapshot): void => {
   restoreLocalStorageValue(APPEARANCE_MODE_STORAGE_KEY, snapshot.appearanceMode);
-  restoreLocalStorageValue(APPEARANCE_BOOTSTRAP_STORAGE_KEY, snapshot.appearanceBootstrap);
 };
 
 const persistPreferenceChanges = async (changes: PreferenceChange[]): Promise<void> => {
@@ -406,13 +333,9 @@ const applyPreferenceChanges = (
 
 const projectAppearanceStorage = (
   storage: LocalStorageSnapshot,
-  preferences: AppPreferences,
   options?: PreferenceMutationOptions
 ): LocalStorageSnapshot => ({
   appearanceMode: options?.persistAppearanceMode ?? storage.appearanceMode,
-  appearanceBootstrap: options?.persistAppearanceBootstrap
-    ? appearanceBootstrap(preferences)
-    : storage.appearanceBootstrap,
 });
 
 // Cache, startup mirrors and subscribers observe the same confirmed base plus pending edits.
@@ -421,7 +344,7 @@ const publishPreferences = (): void => {
   let storage = confirmedStorage;
   for (const { mutation } of pendingMutations) {
     next = applyPreferenceChanges(next, mutation.changes);
-    storage = projectAppearanceStorage(storage, next, mutation.options);
+    storage = projectAppearanceStorage(storage, mutation.options);
   }
   const previous = preferenceCache;
   preferenceCache = next;
@@ -452,11 +375,7 @@ const finishPreferenceMutation = (
   if (queue === pendingMutations) {
     if (!failure) {
       confirmedPreferences = applyPreferenceChanges(confirmedPreferences, entry.mutation.changes);
-      confirmedStorage = projectAppearanceStorage(
-        confirmedStorage,
-        confirmedPreferences,
-        entry.mutation.options
-      );
+      confirmedStorage = projectAppearanceStorage(confirmedStorage, entry.mutation.options);
     }
     queue.shift();
     if (queue.length) {
@@ -495,7 +414,8 @@ const enqueuePreferenceMutation = (mutation: PreferenceMutation): Promise<void> 
   return completion;
 };
 
-// Every app window reloads the saved preferences when it receives this.
+// Every app window reloads the saved preferences, and matches its theme again,
+// when it receives this.
 const broadcastPreferencesChanged = async (): Promise<void> => {
   try {
     await emitBroadcastEvent('settings:preferences-changed', undefined);
@@ -540,36 +460,6 @@ const singlePreferenceMutation = <K extends AppPreferenceKey>(
   changes: [{ key, value }],
   options,
 });
-
-const createPreferenceWorkflow = <T>({
-  label,
-  debounceMs = 300,
-  buildMutation,
-}: PreferenceWorkflowConfig<T>): PreferenceWorkflow<T> => {
-  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const cancelPending = () => {
-    if (pendingTimer) {
-      clearTimeout(pendingTimer);
-      pendingTimer = null;
-    }
-  };
-
-  const commit = (input: T) => {
-    cancelPending();
-    commitPreferenceMutation(label, buildMutation(input));
-  };
-
-  const commitDebounced = (input: T) => {
-    cancelPending();
-    pendingTimer = setTimeout(() => {
-      pendingTimer = null;
-      commitPreferenceMutation(label, buildMutation(input));
-    }, debounceMs);
-  };
-
-  return { commit, commitDebounced, cancelPending };
-};
 
 interface PreferenceFetchResult<T> {
   value: T | null;
@@ -648,9 +538,8 @@ const hydrateLatestPreferences = async (): Promise<HydratedAppPreferences> => {
   anonymizedIdCache = snapshot.settings?.anonymizedId?.trim() ?? '';
   hydrated = true;
   persistAppearanceModeToLocalStorage(confirmedPreferences.appearanceMode);
-  confirmedStorage = projectAppearanceStorage(captureLocalStorageSnapshot(), confirmedPreferences, {
+  confirmedStorage = projectAppearanceStorage(captureLocalStorageSnapshot(), {
     persistAppearanceMode: confirmedPreferences.appearanceMode,
-    persistAppearanceBootstrap: true,
   });
   publishPreferences();
   return { ...preferenceCache, anonymizedId: anonymizedIdCache };
@@ -672,14 +561,15 @@ export const hydrateAppPreferences = async (options?: {
 };
 
 /**
- * Reloads the saved preferences after an import replaced them, and tells every
- * app window to reload them too. The broadcast goes out even when this
- * window's read-back fails, because the saved file did change.
+ * Reloads the saved preferences and themes after an import replaced them, and
+ * tells every app window to reload them too. The broadcast goes out even when
+ * this window's read-back fails, because the saved file did change.
  */
 export const reloadImportedAppPreferences = async (): Promise<HydratedAppPreferences> => {
   try {
     return await hydrateAppPreferences({ force: true });
   } finally {
+    notifyThemeLibraryChanged();
     if (desktopRuntimeAvailable()) {
       await broadcastPreferencesChanged();
     }
@@ -720,64 +610,6 @@ export const getObjectPanelLayoutDefaults = (): ObjectPanelLayoutDefaults => ({
   floatingWidth: preferenceCache.objectPanelFloatingWidth,
   floatingHeight: preferenceCache.objectPanelFloatingHeight,
 });
-
-// Returns palette tint values for the specified resolved appearance mode.
-export const getPaletteTint = (mode: 'light' | 'dark') =>
-  selectPaletteValues(preferenceCache, mode);
-
-// Returns the custom accent color hex for the specified resolved appearance mode (empty = default).
-export const getAccentColor = (mode: 'light' | 'dark'): string => {
-  return mode === 'light' ? preferenceCache.accentColorLight : preferenceCache.accentColorDark;
-};
-
-const buildAccentColorMutation = ({ mode, color }: ColorPreferenceInput): PreferenceMutation => {
-  const key = mode === 'light' ? 'accentColorLight' : 'accentColorDark';
-  return singlePreferenceMutation(key, color, { persistAppearanceBootstrap: true });
-};
-
-export const createAccentColorPreferenceWorkflow = (options?: {
-  debounceMs?: number;
-}): PreferenceWorkflow<ColorPreferenceInput> =>
-  createPreferenceWorkflow({
-    label: 'Failed to persist accent color:',
-    debounceMs: options?.debounceMs,
-    buildMutation: buildAccentColorMutation,
-  });
-
-// Persist accent color for a specific resolved appearance mode to backend via fire-and-forget.
-export const setAccentColor = (mode: 'light' | 'dark', color: string): void => {
-  commitPreferenceMutation(
-    'Failed to persist accent color:',
-    buildAccentColorMutation({ mode, color })
-  );
-};
-
-// Returns the custom link color hex for the specified resolved appearance mode (empty = default).
-export const getLinkColor = (mode: 'light' | 'dark'): string => {
-  return mode === 'light' ? preferenceCache.linkColorLight : preferenceCache.linkColorDark;
-};
-
-const buildLinkColorMutation = ({ mode, color }: ColorPreferenceInput): PreferenceMutation => {
-  const key = mode === 'light' ? 'linkColorLight' : 'linkColorDark';
-  return singlePreferenceMutation(key, color, { persistAppearanceBootstrap: true });
-};
-
-export const createLinkColorPreferenceWorkflow = (options?: {
-  debounceMs?: number;
-}): PreferenceWorkflow<ColorPreferenceInput> =>
-  createPreferenceWorkflow({
-    label: 'Failed to persist link color:',
-    debounceMs: options?.debounceMs,
-    buildMutation: buildLinkColorMutation,
-  });
-
-// Persist link color for a specific resolved appearance mode to backend via fire-and-forget.
-export const setLinkColor = (mode: 'light' | 'dark', color: string): void => {
-  commitPreferenceMutation(
-    'Failed to persist link color:',
-    buildLinkColorMutation({ mode, color })
-  );
-};
 
 export const setAppearanceModePreference = async (mode: AppearanceMode): Promise<void> => {
   const normalized = repairPreferenceValue('appearanceMode', mode);
@@ -936,56 +768,6 @@ export const setObjectPanelLayoutDefaults = (layout: ObjectPanelLayoutDefaults):
   });
 };
 
-const buildPaletteTintMutation = ({
-  mode,
-  hue,
-  saturation,
-  brightness = 0,
-}: PaletteTintPreferenceInput): PreferenceMutation => {
-  const keys = palettePreferenceKeys[mode];
-  return {
-    changes: [
-      { key: keys.hue, value: repairPreferenceValue(keys.hue, hue) },
-      { key: keys.saturation, value: repairPreferenceValue(keys.saturation, saturation) },
-      { key: keys.brightness, value: repairPreferenceValue(keys.brightness, brightness) },
-    ],
-    options: { persistAppearanceBootstrap: true },
-  };
-};
-
-export const createPaletteTintPreferenceWorkflow = (options?: {
-  debounceMs?: number;
-}): PreferenceWorkflow<PaletteTintPreferenceInput> =>
-  createPreferenceWorkflow({
-    label: 'Failed to persist palette tint:',
-    debounceMs: options?.debounceMs,
-    buildMutation: buildPaletteTintMutation,
-  });
-
-// Persist palette tint for a specific resolved appearance mode to backend via fire-and-forget.
-export const setPaletteTint = (
-  mode: 'light' | 'dark',
-  hue: number,
-  saturation: number,
-  brightness: number = 0
-): void => {
-  commitPreferenceMutation(
-    'Failed to persist palette tint:',
-    buildPaletteTintMutation({ mode, hue, saturation, brightness })
-  );
-};
-
-// Persist whether a resolved appearance mode's tint leaves its main background
-// untinted, via fire-and-forget.
-export const setPalettePreserveBackground = (mode: 'light' | 'dark', enabled: boolean): void => {
-  commitPreferenceMutation(
-    'Failed to persist palette background preservation:',
-    singlePreferenceMutation(palettePreferenceKeys[mode].preserveBackground, enabled, {
-      persistAppearanceBootstrap: true,
-    })
-  );
-};
-
 // --- Theme library helpers ---
 
 // Fetches all saved themes from the backend.
@@ -997,9 +779,19 @@ export const getThemes = async (): Promise<types.Theme[]> => {
   return result || [];
 };
 
+// Saved themes are the only stored colors: after a change, this window and
+// every other app window match their themes again.
+const publishThemeLibraryChange = async (): Promise<void> => {
+  notifyThemeLibraryChanged();
+  if (desktopRuntimeAvailable()) {
+    await broadcastPreferencesChanged();
+  }
+};
+
 // Persists a new or updated theme to the backend.
 export const saveTheme = async (theme: types.Theme): Promise<void> => {
   await SaveTheme(theme);
+  await publishThemeLibraryChange();
 };
 
 export const validateThemeClusterPattern = (
@@ -1009,27 +801,19 @@ export const validateThemeClusterPattern = (
 // Deletes a theme by its ID from the backend.
 export const deleteTheme = async (id: string): Promise<void> => {
   await DeleteTheme(id);
+  await publishThemeLibraryChange();
 };
 
 // Reorders themes in the backend by the given ordered list of IDs.
 export const reorderThemes = async (ids: string[]): Promise<void> => {
   await ReorderThemes(ids);
+  await publishThemeLibraryChange();
 };
 
-// Applies a saved theme's palette/accent values as the active settings.
-export const applyTheme = async (id: string): Promise<void> => {
-  await ApplyTheme(id);
-};
-
-// Returns the best-matching theme for a cluster context name, or null if none match.
-export const matchThemeForCluster = async (contextName: string): Promise<types.Theme | null> => {
-  try {
-    const result = await MatchThemeForCluster(contextName);
-    return result || null;
-  } catch {
-    return null;
-  }
-};
+// Returns the first saved theme whose pattern matches a cluster context name
+// (the default theme matches any), or null if none match.
+export const matchThemeForCluster = async (contextName: string): Promise<types.Theme | null> =>
+  (await MatchThemeForCluster(contextName)) ?? null;
 
 // Test helper to reset cached values between test runs.
 export const resetAppPreferencesCacheForTesting = (): void => {

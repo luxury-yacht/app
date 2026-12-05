@@ -108,10 +108,6 @@ export function ApplyObjectYaml(clusterID: string, request: $models.ObjectYAMLMu
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyObjectYaml", clusterID, request);
 }
 
-export function ApplyTheme(id: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyTheme", id);
-}
-
 export function BeginPanelWindowDock(windowName: string, targetPosition: string, snapshot: panelwindow$0.GroupSnapshot): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.BeginPanelWindowDock", windowName, targetPosition, snapshot);
 }

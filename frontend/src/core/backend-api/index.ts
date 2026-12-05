@@ -19,7 +19,6 @@ export {
   AppendPanelMetricSample,
   ApplyClusterWorkspace,
   ApplyObjectYaml,
-  ApplyTheme,
   BeginPanelWindowDock,
   BeginPanelWindowOpen,
   CancelDrainNodeJob,

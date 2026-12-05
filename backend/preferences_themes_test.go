@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +13,76 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 )
+
+// themeColorKeys are the theme color fields. Settings files written before
+// per-window themes also held them as shared active colors.
+var themeColorKeys = []string{
+	"paletteHueLight", "paletteSaturationLight", "paletteBrightnessLight", "palettePreserveBackgroundLight",
+	"paletteHueDark", "paletteSaturationDark", "paletteBrightnessDark", "palettePreserveBackgroundDark",
+	"accentColorLight", "accentColorDark", "linkColorLight", "linkColorDark",
+}
+
+// savedPreferenceKeys reads the keys of settings.json's preferences object.
+func savedPreferenceKeys(t *testing.T, preferences *PreferencesService) map[string]json.RawMessage {
+	t.Helper()
+	path, err := preferences.getSettingsFilePath()
+	require.NoError(t, err)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var file struct {
+		Preferences map[string]json.RawMessage `json:"preferences"`
+	}
+	require.NoError(t, json.Unmarshal(data, &file))
+	return file.Preferences
+}
+
+// Every schema theme field is bound, in schema order, to the Theme field the
+// frontend reads under the same JSON name, and Theme has no color field the
+// schema leaves out, so saving validates and reading repairs every color a
+// theme holds. Every field is sent even at its empty default, because the
+// frontend reads each one as present.
+func TestEveryThemeFieldIsBoundToItsThemeField(t *testing.T) {
+	specs := preferenceschema.ThemeFields()
+	specKeys := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		specKeys = append(specKeys, spec.Key)
+	}
+	boundKeys := make([]string, 0, len(themeFieldTable))
+	for _, field := range themeFieldTable {
+		boundKeys = append(boundKeys, field.spec.Key)
+	}
+	require.Equal(t, specKeys, boundKeys)
+
+	identity := map[string]bool{"id": true, "name": true, "clusterPattern": true}
+	fields := reflect.TypeFor[Theme]()
+	var tagged []string
+	for index := range fields.NumField() {
+		name := strings.Split(fields.Field(index).Tag.Get("json"), ",")[0]
+		if !identity[name] {
+			tagged = append(tagged, name)
+		}
+	}
+	require.ElementsMatch(t, specKeys, tagged)
+
+	defaults, err := json.Marshal(defaultThemeValues())
+	require.NoError(t, err)
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal(defaults, &sent))
+	for _, key := range specKeys {
+		require.Contains(t, sent, key)
+	}
+
+	for _, field := range themeFieldTable {
+		theme := defaultThemeValues()
+		value := nonDefaultValue(field.spec)
+		field.set(&theme, value)
+		data, err := json.Marshal(theme)
+		require.NoError(t, err)
+		var encoded map[string]any
+		require.NoError(t, json.Unmarshal(data, &encoded))
+		require.EqualValues(t, value, encoded[field.spec.Key], field.spec.Key)
+	}
+}
 
 // TestGetThemes_Default verifies that GetThemes always returns the protected
 // default theme.
@@ -28,7 +100,8 @@ func TestGetThemes_Default(t *testing.T) {
 
 // TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences verifies that
 // upgrades from settings files without a saved default theme preserve the
-// user's active appearance values as the new fallback theme.
+// user's old shared active colors as the new default theme, and the next save
+// drops the old keys: saved themes are the only stored colors.
 func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -72,17 +145,96 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	assert.Equal(t, "#654321", defaultTheme.LinkColorLight)
 	assert.Equal(t, "#fedcba", defaultTheme.LinkColorDark)
 
-	require.NoError(t, app.Preferences.ApplyTheme("default"))
-	settings, err := app.Preferences.loadSettingsFile()
+	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyUseShortResourceNames, true))
+	saved := savedPreferenceKeys(t, app.Preferences)
+	var kept []string
+	for _, key := range themeColorKeys {
+		if _, ok := saved[key]; ok {
+			kept = append(kept, key)
+		}
+	}
+	assert.Empty(t, kept)
+	themes, err = app.Preferences.GetThemes()
 	require.NoError(t, err)
-	assert.Equal(t, 18, settings.Preferences.PaletteHueLight)
-	assert.Equal(t, 210, settings.Preferences.PaletteHueDark)
-	assert.Equal(t, "#123456", settings.Preferences.AccentColorLight)
-	assert.Equal(t, "#abcdef", settings.Preferences.AccentColorDark)
+	assert.Equal(t, 18, themes[0].PaletteHueLight)
+	assert.Equal(t, "#fedcba", themes[0].LinkColorDark)
 }
 
-// A fresh install's default theme preserves the background, like the active
-// preferences, so applying it (cluster auto-apply's catch-all) keeps it on.
+// Settings files from before per-mode palettes held one hue, saturation, and
+// brightness; they seed both modes of the default theme.
+func TestLoadSettingsFileSeedsDefaultThemeFromSingleValuePalette(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	configPath, err := app.Preferences.getSettingsFilePath()
+	require.NoError(t, err)
+	writeTestFileWithParents(t, configPath, []byte(`{
+		"schemaVersion": 1,
+		"preferences": {"paletteHue": 180, "paletteSaturation": 65, "paletteBrightness": -10}
+	}`), 0o644)
+
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 1)
+	tint := func(theme Theme) [6]int {
+		return [6]int{
+			theme.PaletteHueLight, theme.PaletteSaturationLight, theme.PaletteBrightnessLight,
+			theme.PaletteHueDark, theme.PaletteSaturationDark, theme.PaletteBrightnessDark,
+		}
+	}
+	assert.Equal(t, [6]int{180, 65, -10, 180, 65, -10}, tint(themes[0]))
+}
+
+// Themes hold the only stored colors, so a theme read from settings.json is
+// repaired like any stored value: out-of-range numbers clamp and a malformed
+// color falls back to the default.
+func TestSavedThemesAreRepairedWhenRead(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	configPath, err := app.Preferences.getSettingsFilePath()
+	require.NoError(t, err)
+	writeTestFileWithParents(t, configPath, []byte(`{
+		"schemaVersion": 1,
+		"preferences": {
+			"themes": [
+				{"id": "loud", "name": "Loud", "clusterPattern": "dev*",
+					"paletteHueLight": 999, "paletteSaturationLight": 150,
+					"paletteBrightnessLight": -80, "accentColorLight": "#zzz"},
+				{"id": "default", "name": "default", "clusterPattern": ""}
+			]
+		}
+	}`), 0o644)
+
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 2)
+	loud := themes[0]
+	assert.Equal(t, []any{360, 100, -50, ""}, []any{
+		loud.PaletteHueLight, loud.PaletteSaturationLight, loud.PaletteBrightnessLight, loud.AccentColorLight,
+	})
+}
+
+// SaveTheme checks each color field the way a preference write is checked: a
+// malformed color is rejected and an out-of-range number is clamped.
+func TestSaveThemeValidatesColorFields(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+
+	err := app.Preferences.SaveTheme(Theme{
+		ID: "t-1", Name: "Broken", ClusterPattern: "dev*", AccentColorLight: "#zzz",
+	})
+	require.Error(t, err)
+
+	require.NoError(t, app.Preferences.SaveTheme(Theme{
+		ID: "t-1", Name: "Loud", ClusterPattern: "dev*", PaletteSaturationDark: 150,
+	}))
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 2)
+	assert.Equal(t, 100, themes[0].PaletteSaturationDark)
+}
+
+// A fresh install's default theme preserves the background (the option's
+// default), so windows painting it keep the background untinted.
 func TestDefaultThemePreservesBackgroundOnFreshInstall(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -92,15 +244,10 @@ func TestDefaultThemePreservesBackgroundOnFreshInstall(t *testing.T) {
 	require.Len(t, themes, 1)
 	assert.True(t, themes[0].PalettePreserveBackgroundLight)
 	assert.True(t, themes[0].PalettePreserveBackgroundDark)
-
-	require.NoError(t, app.Preferences.ApplyTheme("default"))
-	active := cachedAppearance(t, app.Preferences)
-	assert.True(t, active.PreserveBackgroundLight)
-	assert.True(t, active.PreserveBackgroundDark)
 }
 
-// Settings and themes saved before the preserve-background option read its
-// default (on) for the keys they lack; a saved false stays false.
+// Themes saved before the preserve-background option read its default (on)
+// for the keys they lack; a saved false stays false.
 func TestSettingsSavedWithoutPreserveBackgroundReadTheDefault(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -127,15 +274,6 @@ func TestSettingsSavedWithoutPreserveBackgroundReadTheDefault(t *testing.T) {
 	assert.Equal(t, [2]bool{true, true}, preserved(themes[0]))
 	assert.Equal(t, [2]bool{false, true}, preserved(themes[1]))
 	assert.Equal(t, [2]bool{true, true}, preserved(themes[2]))
-	active := cachedAppearance(t, app.Preferences)
-	assert.True(t, active.PreserveBackgroundLight)
-	assert.True(t, active.PreserveBackgroundDark)
-
-	require.NoError(t, app.Preferences.ApplyTheme("paper"))
-	active = cachedAppearance(t, app.Preferences)
-	assert.False(t, active.PreserveBackgroundLight)
-	assert.True(t, active.PreserveBackgroundDark)
-	assert.Equal(t, savedAppearance(t, app.Preferences), active)
 }
 
 // TestSaveTheme_Create verifies that saving a theme with a new ID appends it
@@ -349,176 +487,6 @@ func TestReorderThemes_InvalidIDs(t *testing.T) {
 	err = app.Preferences.ReorderThemes([]string{"default", "t-2", "t-1"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "default theme must remain last")
-}
-
-// activeAppearance is the palette, accent, and link part of the active settings.
-type activeAppearance struct {
-	HueLight, SaturationLight, BrightnessLight      int
-	HueDark, SaturationDark, BrightnessDark         int
-	PreserveBackgroundLight, PreserveBackgroundDark bool
-	AccentLight, AccentDark, LinkLight, LinkDark    string
-}
-
-func cachedAppearance(t *testing.T, preferences *PreferencesService) activeAppearance {
-	t.Helper()
-	settings, err := preferences.GetAppSettings()
-	require.NoError(t, err)
-	return activeAppearance{
-		settings.PaletteHueLight, settings.PaletteSaturationLight, settings.PaletteBrightnessLight,
-		settings.PaletteHueDark, settings.PaletteSaturationDark, settings.PaletteBrightnessDark,
-		settings.PalettePreserveBackgroundLight, settings.PalettePreserveBackgroundDark,
-		settings.AccentColorLight, settings.AccentColorDark, settings.LinkColorLight, settings.LinkColorDark,
-	}
-}
-
-func savedAppearance(t *testing.T, preferences *PreferencesService) activeAppearance {
-	t.Helper()
-	path, err := preferences.getSettingsFilePath()
-	require.NoError(t, err)
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var file settingsFile
-	require.NoError(t, json.Unmarshal(data, &file))
-	saved := file.Preferences
-	return activeAppearance{
-		saved.PaletteHueLight, saved.PaletteSaturationLight, saved.PaletteBrightnessLight,
-		saved.PaletteHueDark, saved.PaletteSaturationDark, saved.PaletteBrightnessDark,
-		*saved.PalettePreserveBackgroundLight, *saved.PalettePreserveBackgroundDark,
-		saved.AccentColorLight, saved.AccentColorDark, saved.LinkColorLight, saved.LinkColorDark,
-	}
-}
-
-// A theme can hold values outside the preference bounds (SaveTheme checks only
-// its identity and pattern). Applying it stores the repaired values, and the
-// cache that later saves write from holds the same values.
-func TestApplyThemeStoresRepairedValuesInCacheAndFile(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-	ensurePreferencesLoaded(t, app.Preferences)
-	require.NoError(t, app.Preferences.SaveTheme(Theme{
-		ID: "loud", Name: "Loud",
-		PaletteHueLight: 999, PaletteSaturationLight: 150, PaletteBrightnessLight: -80,
-		AccentColorLight: "#zzz",
-	}))
-
-	require.NoError(t, app.Preferences.ApplyTheme("loud"))
-
-	want := activeAppearance{HueLight: 360, SaturationLight: 100, BrightnessLight: -50}
-	require.Equal(t, want, savedAppearance(t, app.Preferences))
-	require.Equal(t, want, cachedAppearance(t, app.Preferences))
-
-	// An unrelated save writes the whole cache back to the file.
-	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyUseShortResourceNames, true))
-	require.Equal(t, want, savedAppearance(t, app.Preferences))
-	require.Equal(t, want, cachedAppearance(t, app.Preferences))
-}
-
-// A failed save leaves the active values where they were, in the cache and on
-// disk; the same apply succeeds once the file can be written.
-func TestApplyThemeFailedSaveLeavesActiveValues(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-	preferences := app.Preferences
-	require.NoError(t, updatePreferences(preferences,
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteHueLight, Value: 10},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteSaturationLight, Value: 20},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessLight, Value: 5},
-		AppPreferenceChange{Key: preferenceschema.KeyAccentColorLight, Value: "#112233"},
-		AppPreferenceChange{Key: preferenceschema.KeyLinkColorLight, Value: "#445566"},
-	))
-	require.NoError(t, preferences.SaveTheme(Theme{
-		ID: "ocean", Name: "Ocean",
-		PaletteHueLight: 210, PaletteSaturationLight: 80, PaletteBrightnessLight: -15,
-		AccentColorLight: "#0077cc", LinkColorLight: "#3399ff",
-	}))
-	ensurePreferencesLoaded(t, preferences)
-	seeded := activeAppearance{
-		HueLight: 10, SaturationLight: 20, BrightnessLight: 5,
-		PreserveBackgroundLight: true, PreserveBackgroundDark: true,
-		AccentLight: "#112233", LinkLight: "#445566",
-	}
-	require.Equal(t, seeded, cachedAppearance(t, preferences))
-	path, err := preferences.getSettingsFilePath()
-	require.NoError(t, err)
-	diskBefore, err := os.ReadFile(path)
-	require.NoError(t, err)
-
-	originalWrite := writeSettingsFileAtomic
-	t.Cleanup(func() { writeSettingsFileAtomic = originalWrite })
-	failure := errors.New("forced theme write failure")
-	writeSettingsFileAtomic = func(string, []byte, os.FileMode) error { return failure }
-	require.ErrorIs(t, preferences.ApplyTheme("ocean"), failure)
-	require.Equal(t, seeded, cachedAppearance(t, preferences))
-	diskAfter, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, diskBefore, diskAfter)
-
-	writeSettingsFileAtomic = originalWrite
-	require.NoError(t, preferences.ApplyTheme("ocean"))
-	applied := activeAppearance{
-		HueLight: 210, SaturationLight: 80, BrightnessLight: -15,
-		AccentLight: "#0077cc", LinkLight: "#3399ff",
-	}
-	require.Equal(t, applied, savedAppearance(t, preferences))
-	require.Equal(t, applied, cachedAppearance(t, preferences))
-}
-
-// TestApplyTheme verifies that ApplyTheme copies a saved theme's palette values
-// into the active settings fields, on disk and in the loaded cache.
-func TestApplyTheme(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-	// Load first: ApplyTheme updates only a cache that exists, and a read after
-	// an unloaded apply would load the file and hide a stale cache.
-	ensurePreferencesLoaded(t, app.Preferences)
-	// The theme turns this off, so applying it must clear the active value.
-	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyPalettePreserveBackgroundDark, true))
-
-	// Save a theme with specific palette values.
-	theme := Theme{
-		ID:                             "t-apply",
-		Name:                           "Ocean Blue",
-		ClusterPattern:                 "prod*",
-		PaletteHueLight:                210,
-		PaletteSaturationLight:         80,
-		PaletteBrightnessLight:         10,
-		PaletteHueDark:                 220,
-		PaletteSaturationDark:          70,
-		PaletteBrightnessDark:          -15,
-		PalettePreserveBackgroundLight: true,
-		AccentColorLight:               "#0077cc",
-		AccentColorDark:                "#3399ff",
-	}
-	require.NoError(t, app.Preferences.SaveTheme(theme))
-
-	// Apply the theme.
-	require.NoError(t, app.Preferences.ApplyTheme("t-apply"))
-
-	// Verify the active palette fields in settings match the theme's values.
-	settings, err := app.Preferences.loadSettingsFile()
-	require.NoError(t, err)
-	assert.Equal(t, 210, settings.Preferences.PaletteHueLight)
-	assert.Equal(t, 80, settings.Preferences.PaletteSaturationLight)
-	assert.Equal(t, 10, settings.Preferences.PaletteBrightnessLight)
-	assert.Equal(t, 220, settings.Preferences.PaletteHueDark)
-	assert.Equal(t, 70, settings.Preferences.PaletteSaturationDark)
-	assert.Equal(t, -15, settings.Preferences.PaletteBrightnessDark)
-	assert.True(t, *settings.Preferences.PalettePreserveBackgroundLight)
-	assert.False(t, *settings.Preferences.PalettePreserveBackgroundDark)
-	assert.Equal(t, "#0077cc", settings.Preferences.AccentColorLight)
-	assert.Equal(t, "#3399ff", settings.Preferences.AccentColorDark)
-	assert.Equal(t, savedAppearance(t, app.Preferences), cachedAppearance(t, app.Preferences))
-}
-
-// TestApplyTheme_NotFound verifies that ApplyTheme returns an error when the
-// requested theme ID does not exist.
-func TestApplyTheme_NotFound(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	err := app.Preferences.ApplyTheme("non-existent")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "theme not found: non-existent")
 }
 
 // TestMatchThemeForCluster_Match verifies that MatchThemeForCluster returns the

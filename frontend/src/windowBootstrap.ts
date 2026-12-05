@@ -13,6 +13,7 @@ import * as ReactDOM from 'react-dom/client';
 import { initializeWindowIdentity, onBroadcastEvent } from '@/core/desktop-runtime';
 import { type NativeWindowDescriptor, resolveNativeWindowDescriptor } from '@/core/panel-windows';
 import { hydrateAppPreferences, subscribePreference } from '@/core/settings/appPreferences';
+import { notifyThemeLibraryChanged } from '@/core/settings/windowTheme';
 import {
   configureErrorReportingFromPreferences,
   type SentryRuntimeConfig,
@@ -70,6 +71,8 @@ export const prepareWindow = async (
 
   preparation.disposers.push(
     onBroadcastEvent('settings:preferences-changed', () => {
+      // The saved themes may have changed too; the window matches its theme again.
+      notifyThemeLibraryChanged();
       // Hydration publishes changed preferences, auto-refresh included.
       void hydrateAppPreferences({ force: true }).catch((error) => {
         reportOperationalError(error, {

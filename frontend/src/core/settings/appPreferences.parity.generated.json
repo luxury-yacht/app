@@ -1015,7 +1015,9 @@
       "key": "objectPanelFloatingHeight",
       "input": 10000,
       "repaired": 9999
-    },
+    }
+  ],
+  "themeFieldVectors": [
     {
       "key": "paletteHueLight",
       "input": null,
@@ -1173,166 +1175,6 @@
     },
     {
       "key": "paletteBrightnessLight",
-      "input": 51,
-      "repaired": 50
-    },
-    {
-      "key": "paletteHueDark",
-      "input": null,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": 0,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": -1,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": "x",
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": 0.5,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": 0.9,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": -0.5,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": -10.7,
-      "repaired": 0
-    },
-    {
-      "key": "paletteHueDark",
-      "input": 360,
-      "repaired": 360
-    },
-    {
-      "key": "paletteHueDark",
-      "input": 361,
-      "repaired": 360
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": null,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": 0,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": -1,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": "x",
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": 0.5,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": 0.9,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": -0.5,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": -10.7,
-      "repaired": 0
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": 100,
-      "repaired": 100
-    },
-    {
-      "key": "paletteSaturationDark",
-      "input": 101,
-      "repaired": 100
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": null,
-      "repaired": 0
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": 0,
-      "repaired": 0
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -1,
-      "repaired": -1
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": "x",
-      "repaired": 0
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -51,
-      "repaired": -50
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -50,
-      "repaired": -50
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -49.5,
-      "repaired": -49
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": 0.9,
-      "repaired": 0
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -0.5,
-      "repaired": 0
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": -10.7,
-      "repaired": -10
-    },
-    {
-      "key": "paletteBrightnessDark",
-      "input": 50,
-      "repaired": 50
-    },
-    {
-      "key": "paletteBrightnessDark",
       "input": 51,
       "repaired": 50
     },
@@ -1355,6 +1197,166 @@
       "key": "palettePreserveBackgroundLight",
       "input": "x",
       "repaired": true
+    },
+    {
+      "key": "paletteHueDark",
+      "input": null,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": 0,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": -1,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": "x",
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": 0.5,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": 0.9,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": -0.5,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": -10.7,
+      "repaired": 0
+    },
+    {
+      "key": "paletteHueDark",
+      "input": 360,
+      "repaired": 360
+    },
+    {
+      "key": "paletteHueDark",
+      "input": 361,
+      "repaired": 360
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": null,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": 0,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": -1,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": "x",
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": 0.5,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": 0.9,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": -0.5,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": -10.7,
+      "repaired": 0
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": 100,
+      "repaired": 100
+    },
+    {
+      "key": "paletteSaturationDark",
+      "input": 101,
+      "repaired": 100
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": null,
+      "repaired": 0
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": 0,
+      "repaired": 0
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -1,
+      "repaired": -1
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": "x",
+      "repaired": 0
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -51,
+      "repaired": -50
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -50,
+      "repaired": -50
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -49.5,
+      "repaired": -49
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": 0.9,
+      "repaired": 0
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -0.5,
+      "repaired": 0
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": -10.7,
+      "repaired": -10
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": 50,
+      "repaired": 50
+    },
+    {
+      "key": "paletteBrightnessDark",
+      "input": 51,
+      "repaired": 50
     },
     {
       "key": "palettePreserveBackgroundDark",

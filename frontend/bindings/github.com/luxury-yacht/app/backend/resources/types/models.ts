@@ -153,66 +153,6 @@ export interface AppSettings {
     "objectPanelFloatingHeight": number;
 
     /**
-     * Hue for gray palette tint in light mode
-     */
-    "paletteHueLight": number;
-
-    /**
-     * Saturation intensity for gray palette tint in light mode
-     */
-    "paletteSaturationLight": number;
-
-    /**
-     * Brightness offset for gray palette in light mode
-     */
-    "paletteBrightnessLight": number;
-
-    /**
-     * Hue for gray palette tint in dark mode
-     */
-    "paletteHueDark": number;
-
-    /**
-     * Saturation intensity for gray palette tint in dark mode
-     */
-    "paletteSaturationDark": number;
-
-    /**
-     * Brightness offset for gray palette in dark mode
-     */
-    "paletteBrightnessDark": number;
-
-    /**
-     * Tint skips the main background step in light mode
-     */
-    "palettePreserveBackgroundLight": boolean;
-
-    /**
-     * Tint skips the main background step in dark mode
-     */
-    "palettePreserveBackgroundDark": boolean;
-
-    /**
-     * Custom accent hex for light mode (empty = default)
-     */
-    "accentColorLight": string;
-
-    /**
-     * Custom accent hex for dark mode (empty = default)
-     */
-    "accentColorDark": string;
-
-    /**
-     * Custom link hex for light mode (empty = default)
-     */
-    "linkColorLight": string;
-
-    /**
-     * Custom link hex for dark mode (empty = default)
-     */
-    "linkColorDark": string;
-
-    /**
      * Saved theme library
      */
     "themes": Theme[] | null;
@@ -933,22 +873,22 @@ export interface Theme {
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "accentColorLight"?: string;
+    "accentColorLight": string;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "accentColorDark"?: string;
+    "accentColorDark": string;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "linkColorLight"?: string;
+    "linkColorLight": string;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "linkColorDark"?: string;
+    "linkColorDark": string;
 }
 
 /**

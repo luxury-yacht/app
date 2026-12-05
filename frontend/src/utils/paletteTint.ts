@@ -6,12 +6,12 @@
  * the precomputed payload from appearanceBootstrap.ts.
  */
 
-import { APP_PREFERENCE_SPECS } from '@/core/settings/appPreferences.generated';
+import { THEME_FIELD_SPECS } from '@/core/settings/appPreferences.generated';
 
-// The palette preferences' ranges (backend preference schema): saturation runs
+// The theme palette fields' ranges (backend preference schema): saturation runs
 // 0..PALETTE_SATURATION_RANGE and brightness ±PALETTE_BRIGHTNESS_RANGE.
-export const PALETTE_SATURATION_RANGE: number = APP_PREFERENCE_SPECS.paletteSaturationLight.max;
-export const PALETTE_BRIGHTNESS_RANGE: number = APP_PREFERENCE_SPECS.paletteBrightnessLight.max;
+export const PALETTE_SATURATION_RANGE: number = THEME_FIELD_SPECS.paletteSaturationLight.max;
+export const PALETTE_BRIGHTNESS_RANGE: number = THEME_FIELD_SPECS.paletteBrightnessLight.max;
 
 // Gray scale token definitions with their original lightness values.
 // Lightness is derived from the neutral hex values in colors.css (:root).

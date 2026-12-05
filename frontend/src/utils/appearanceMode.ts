@@ -10,26 +10,29 @@ import { applyLinkColor } from '@utils/linkColor';
 import { applyTintedPalette } from '@utils/paletteTint';
 import {
   type AppearanceMode,
-  getAccentColor,
-  getLinkColor,
-  getPaletteTint,
   isAppearanceMode,
   setAppearanceModePreference,
 } from '@/core/settings/appPreferences';
+import { themeModeColors } from '@/core/settings/themeFields';
+import { getWindowTheme } from '@/core/settings/windowTheme';
 
 export const resolveAppearanceMode = (): 'light' | 'dark' =>
   document.documentElement.dataset.appearanceMode === 'dark' ? 'dark' : 'light';
 
+/**
+ * Paints this window's theme for `mode`. Until the window has a theme, the
+ * first paint (index.html) stays as it is.
+ */
 export const applyAppearanceOverrides = (mode: 'light' | 'dark'): void => {
-  applyTintedPalette(getPaletteTint(mode), mode);
-
-  const lightAccent = getAccentColor('light');
-  const darkAccent = getAccentColor('dark');
-  applyAccentColor(lightAccent, darkAccent);
-  applyAccentBg(mode === 'light' ? lightAccent : darkAccent, mode);
-
-  const linkColor = getLinkColor(mode);
-  applyLinkColor(linkColor, mode);
+  const theme = getWindowTheme();
+  if (!theme) {
+    return;
+  }
+  const colors = themeModeColors(theme, mode);
+  applyTintedPalette(colors.tint, mode);
+  applyAccentColor(theme.accentColorLight, theme.accentColorDark);
+  applyAccentBg(colors.accent, mode);
+  applyLinkColor(colors.link, mode);
 };
 
 /**

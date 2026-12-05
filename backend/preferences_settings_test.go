@@ -342,14 +342,6 @@ func TestAppSaveAndLoadAppSettingsRoundTrip(t *testing.T) {
 		ObjPanelLogsAPITimestampUseLocalTimeZone: true,
 		GridTablePersistenceMode:                 "namespaced",
 		DefaultObjectPanelPosition:               "floating",
-		PaletteHueLight:                          200,
-		PaletteSaturationLight:                   60,
-		PaletteBrightnessLight:                   -20,
-		PaletteHueDark:                           120,
-		PaletteSaturationDark:                    40,
-		PaletteBrightnessDark:                    10,
-		AccentColorLight:                         "#326ce5",
-		AccentColorDark:                          "#f59e0b",
 	}
 
 	require.NoError(t, app.Preferences.saveAppSettings())
@@ -380,14 +372,6 @@ func TestAppSaveAndLoadAppSettingsRoundTrip(t *testing.T) {
 	require.True(t, app.Preferences.appSettings.ObjPanelLogsAPITimestampUseLocalTimeZone)
 	require.Equal(t, "namespaced", app.Preferences.appSettings.GridTablePersistenceMode)
 	require.Equal(t, "floating", app.Preferences.appSettings.DefaultObjectPanelPosition)
-	require.Equal(t, 200, app.Preferences.appSettings.PaletteHueLight)
-	require.Equal(t, 60, app.Preferences.appSettings.PaletteSaturationLight)
-	require.Equal(t, -20, app.Preferences.appSettings.PaletteBrightnessLight)
-	require.Equal(t, 120, app.Preferences.appSettings.PaletteHueDark)
-	require.Equal(t, 40, app.Preferences.appSettings.PaletteSaturationDark)
-	require.Equal(t, 10, app.Preferences.appSettings.PaletteBrightnessDark)
-	require.Equal(t, "#326ce5", app.Preferences.appSettings.AccentColorLight)
-	require.Equal(t, "#f59e0b", app.Preferences.appSettings.AccentColorDark)
 }
 
 func TestAppSetAppearanceModePersistsAndLogs(t *testing.T) {
@@ -700,15 +684,11 @@ func TestAppPreferenceFractionalIntegersTruncateTowardZero(t *testing.T) {
 	require.NoError(t, updatePreferences(app.Preferences,
 		AppPreferenceChange{Key: preferenceschema.KeyKubernetesClientQPS, Value: 0.9},
 		AppPreferenceChange{Key: preferenceschema.KeyObjectPanelDockedRightWidth, Value: 0.5},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessLight, Value: -0.5},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessDark, Value: -10.7},
 	))
 
 	settings := app.Preferences.appSettings
 	require.Equal(t, 1, settings.KubernetesClientQPS)
 	require.Equal(t, 500, settings.ObjectPanelDockedRightWidth)
-	require.Equal(t, 0, settings.PaletteBrightnessLight)
-	require.Equal(t, -10, settings.PaletteBrightnessDark)
 }
 
 func TestAppSetKubernetesClientRateLimitsUpdatesExistingClients(t *testing.T) {
@@ -982,9 +962,6 @@ func TestNormalizeSettingsFileIsIdempotentAndPreservesExplicitValues(t *testing.
 			ObjectPanelDockedBottomHeight: preferenceschema.MaxObjectPanelLayoutValue + 1,
 			ObjectPanelFloatingWidth:      preferenceschema.MaxObjectPanelLayoutValue + 1,
 			ObjectPanelFloatingHeight:     preferenceschema.MaxObjectPanelLayoutValue + 1,
-			PaletteHue:                    175,
-			PaletteSaturation:             65,
-			PaletteBrightness:             -10,
 			Themes: []Theme{
 				{ID: "custom", Name: "Custom"},
 				{ID: defaultThemeID, Name: "Legacy default", ClusterPattern: "ignored"},
@@ -1007,9 +984,6 @@ func TestNormalizeSettingsFileIsIdempotentAndPreservesExplicitValues(t *testing.
 	require.Equal(t, preferenceschema.DefaultTablePageSize, got.Preferences.DefaultTablePageSize, "an off-list page size repairs to the default")
 	require.Equal(t, preferenceschema.MaxObjectPanelLayoutValue, got.Preferences.ObjectPanelDockedRightWidth)
 	require.Equal(t, preferenceschema.MaxObjectPanelLayoutValue, got.Preferences.ObjectPanelFloatingHeight)
-	require.Equal(t, 175, got.Preferences.PaletteHueLight)
-	require.Equal(t, 175, got.Preferences.PaletteHueDark)
-	require.Zero(t, got.Preferences.PaletteHue)
 	require.Equal(t, defaultKubeconfigSearchPaths(), got.Kubeconfig.SearchPaths)
 	require.Equal(t, []string{"custom", defaultThemeID}, []string{got.Preferences.Themes[0].ID, got.Preferences.Themes[1].ID})
 	require.Equal(t, defaultThemeName, got.Preferences.Themes[1].Name)
@@ -1026,16 +1000,12 @@ func TestNormalizeSettingsFileIsIdempotentAndPreservesExplicitValues(t *testing.
 // repairableValues are the stored values a read repairs.
 type repairableValues struct {
 	AppearanceMode, GridTablePersistenceMode, DefaultObjectPanelPosition string
-	AccentColorLight, LinkColorDark                                      string
-	PaletteHueLight, PaletteSaturationDark, PaletteBrightnessLight       int
 	DefaultTablePageSize                                                 int
 }
 
 func repairableFromFile(p settingsPreferences) repairableValues {
 	return repairableValues{
 		p.AppearanceMode, p.GridTablePersistenceMode, p.DefaultObjectPanelPosition,
-		p.AccentColorLight, p.LinkColorDark,
-		p.PaletteHueLight, p.PaletteSaturationDark, p.PaletteBrightnessLight,
 		p.DefaultTablePageSize,
 	}
 }
@@ -1050,12 +1020,9 @@ func TestSettingsReadsRepairStoredValues(t *testing.T) {
 	require.NoError(t, err)
 	writeTestFileWithParents(t, configPath, []byte(`{"schemaVersion":1,"preferences":{
 		"appearanceMode":"sepia","gridTablePersistenceMode":"per-cluster","defaultObjectPanelPosition":"left",
-		"accentColorLight":"#zzz","linkColorDark":"blue",
-		"paletteHueLight":999,"paletteSaturationDark":-5,"paletteBrightnessLight":80,
 		"defaultTablePageSize":37}}`), 0o644)
 	want := repairableValues{
 		AppearanceMode: "system", GridTablePersistenceMode: "shared", DefaultObjectPanelPosition: "right",
-		PaletteHueLight: 360, PaletteSaturationDark: 0, PaletteBrightnessLight: 50,
 		DefaultTablePageSize: 50,
 	}
 
@@ -1063,8 +1030,6 @@ func TestSettingsReadsRepairStoredValues(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, repairableValues{
 		settings.AppearanceMode, settings.GridTablePersistenceMode, settings.DefaultObjectPanelPosition,
-		settings.AccentColorLight, settings.LinkColorDark,
-		settings.PaletteHueLight, settings.PaletteSaturationDark, settings.PaletteBrightnessLight,
 		settings.DefaultTablePageSize,
 	})
 
@@ -1490,159 +1455,6 @@ func TestWriteFileAtomicPreservesExistingFileWhenReplacementFails(t *testing.T) 
 	data, readErr := os.ReadFile(path)
 	require.NoError(t, readErr)
 	require.Equal(t, "saved-state", string(data))
-}
-
-func TestAppSetPaletteTintPersistsAndClamps(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	// Normal values persist correctly for light mode.
-	require.NoError(t, updatePreferences(app.Preferences,
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteHueLight, Value: 220},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteSaturationLight, Value: 50},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessLight, Value: -15},
-	))
-	require.Equal(t, 220, app.Preferences.appSettings.PaletteHueLight)
-	require.Equal(t, 50, app.Preferences.appSettings.PaletteSaturationLight)
-	require.Equal(t, -15, app.Preferences.appSettings.PaletteBrightnessLight)
-	// Dark mode remains untouched.
-	require.Equal(t, 0, app.Preferences.appSettings.PaletteHueDark)
-	require.Equal(t, 0, app.Preferences.appSettings.PaletteSaturationDark)
-	require.Equal(t, 0, app.Preferences.appSettings.PaletteBrightnessDark)
-
-	// Round-trips through save/load.
-	app.Preferences.appSettings = nil
-	ensurePreferencesLoaded(t, app.Preferences)
-	require.Equal(t, 220, app.Preferences.appSettings.PaletteHueLight)
-	require.Equal(t, 50, app.Preferences.appSettings.PaletteSaturationLight)
-	require.Equal(t, -15, app.Preferences.appSettings.PaletteBrightnessLight)
-
-	// Logs the change.
-	entries := app.AppLogs.logger.GetEntries()
-	require.NotEmpty(t, entries)
-	last := entries[len(entries)-1]
-	require.Equal(t, "INFO", last.Level)
-	require.Contains(t, last.Message, "Palette brightness light changed to: -15")
-}
-
-func TestAppSetPaletteTintClampsOutOfRange(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	// Values above max are clamped (light mode).
-	require.NoError(t, updatePreferences(app.Preferences,
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteHueLight, Value: 400},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteSaturationLight, Value: 150},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessLight, Value: 80},
-	))
-	require.Equal(t, 360, app.Preferences.appSettings.PaletteHueLight)
-	require.Equal(t, 100, app.Preferences.appSettings.PaletteSaturationLight)
-	require.Equal(t, 50, app.Preferences.appSettings.PaletteBrightnessLight)
-
-	// Values below min are clamped (dark mode).
-	require.NoError(t, updatePreferences(app.Preferences,
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteHueDark, Value: -10},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteSaturationDark, Value: -5},
-		AppPreferenceChange{Key: preferenceschema.KeyPaletteBrightnessDark, Value: -100},
-	))
-	require.Equal(t, 0, app.Preferences.appSettings.PaletteHueDark)
-	require.Equal(t, 0, app.Preferences.appSettings.PaletteSaturationDark)
-	require.Equal(t, -50, app.Preferences.appSettings.PaletteBrightnessDark)
-}
-
-func TestAppSetPaletteTintDefaultsToZero(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	settings, err := app.Preferences.GetAppSettings()
-	require.NoError(t, err)
-	require.Equal(t, 0, settings.PaletteHueLight)
-	require.Equal(t, 0, settings.PaletteSaturationLight)
-	require.Equal(t, 0, settings.PaletteBrightnessLight)
-	require.Equal(t, 0, settings.PaletteHueDark)
-	require.Equal(t, 0, settings.PaletteSaturationDark)
-	require.Equal(t, 0, settings.PaletteBrightnessDark)
-}
-
-func TestAppPaletteTintMigration(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	// Write an old-format settings file with single-value palette fields.
-	configPath, err := app.Preferences.getSettingsFilePath()
-	require.NoError(t, err)
-
-	oldSettings := &settingsFile{
-		SchemaVersion: settingsSchemaVersion,
-		Preferences: settingsPreferences{
-			AppearanceMode:           "system",
-			GridTablePersistenceMode: "shared",
-			PaletteHue:               180,
-			PaletteSaturation:        65,
-			PaletteBrightness:        -10,
-			Refresh:                  &settingsRefresh{Auto: true, MetricsIntervalMs: preferenceschema.DefaultMetricsRefreshIntervalMs},
-		},
-	}
-	bytes, err := json.Marshal(oldSettings)
-	require.NoError(t, err)
-	writeTestFileWithParents(t, configPath, bytes, 0o644)
-
-	// Load and verify migration copies old values to both mode palettes.
-	ensurePreferencesLoaded(t, app.Preferences)
-	require.Equal(t, 180, app.Preferences.appSettings.PaletteHueLight)
-	require.Equal(t, 65, app.Preferences.appSettings.PaletteSaturationLight)
-	require.Equal(t, -10, app.Preferences.appSettings.PaletteBrightnessLight)
-	require.Equal(t, 180, app.Preferences.appSettings.PaletteHueDark)
-	require.Equal(t, 65, app.Preferences.appSettings.PaletteSaturationDark)
-	require.Equal(t, -10, app.Preferences.appSettings.PaletteBrightnessDark)
-}
-
-func TestAppSetAccentColorPersists(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	// Set light accent color.
-	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyAccentColorLight, "#ff5733"))
-	require.Equal(t, "#ff5733", app.Preferences.appSettings.AccentColorLight)
-	// Dark mode remains untouched.
-	require.Equal(t, "", app.Preferences.appSettings.AccentColorDark)
-
-	// Round-trips through save/load.
-	app.Preferences.appSettings = nil
-	ensurePreferencesLoaded(t, app.Preferences)
-	require.Equal(t, "#ff5733", app.Preferences.appSettings.AccentColorLight)
-	require.Equal(t, "", app.Preferences.appSettings.AccentColorDark)
-
-	// Logs the change.
-	entries := app.AppLogs.logger.GetEntries()
-	require.NotEmpty(t, entries)
-	last := entries[len(entries)-1]
-	require.Equal(t, "INFO", last.Level)
-	require.Contains(t, last.Message, "Accent color light changed to: #ff5733")
-}
-
-func TestAppSetAccentColorValidation(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
-
-	// Invalid hex format returns error.
-	err := updatePreference(app.Preferences, preferenceschema.KeyAccentColorLight, "ff5733")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid color format")
-
-	// Short hex returns error.
-	err = updatePreference(app.Preferences, preferenceschema.KeyAccentColorLight, "#fff")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid color format")
-
-	// Non-hex characters return error.
-	err = updatePreference(app.Preferences, preferenceschema.KeyAccentColorDark, "#zzzzzz")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid color format")
-
-	// Empty string is accepted (reset).
-	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyAccentColorDark, ""))
-	require.Equal(t, "", app.Preferences.appSettings.AccentColorDark)
 }
 
 func TestAppSettingsDefaultTablePageSize(t *testing.T) {

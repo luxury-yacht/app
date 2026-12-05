@@ -65,18 +65,6 @@ type AppSettings struct {
 	ObjectPanelDockedBottomHeight            int      `json:"objectPanelDockedBottomHeight"`            // Default height when docked bottom (px)
 	ObjectPanelFloatingWidth                 int      `json:"objectPanelFloatingWidth"`                 // Default floating width (px)
 	ObjectPanelFloatingHeight                int      `json:"objectPanelFloatingHeight"`                // Default floating height (px)
-	PaletteHueLight                          int      `json:"paletteHueLight"`                          // Hue for gray palette tint in light mode
-	PaletteSaturationLight                   int      `json:"paletteSaturationLight"`                   // Saturation intensity for gray palette tint in light mode
-	PaletteBrightnessLight                   int      `json:"paletteBrightnessLight"`                   // Brightness offset for gray palette in light mode
-	PaletteHueDark                           int      `json:"paletteHueDark"`                           // Hue for gray palette tint in dark mode
-	PaletteSaturationDark                    int      `json:"paletteSaturationDark"`                    // Saturation intensity for gray palette tint in dark mode
-	PaletteBrightnessDark                    int      `json:"paletteBrightnessDark"`                    // Brightness offset for gray palette in dark mode
-	PalettePreserveBackgroundLight           bool     `json:"palettePreserveBackgroundLight"`           // Tint skips the main background step in light mode
-	PalettePreserveBackgroundDark            bool     `json:"palettePreserveBackgroundDark"`            // Tint skips the main background step in dark mode
-	AccentColorLight                         string   `json:"accentColorLight"`                         // Custom accent hex for light mode (empty = default)
-	AccentColorDark                          string   `json:"accentColorDark"`                          // Custom accent hex for dark mode (empty = default)
-	LinkColorLight                           string   `json:"linkColorLight"`                           // Custom link hex for light mode (empty = default)
-	LinkColorDark                            string   `json:"linkColorDark"`                            // Custom link hex for dark mode (empty = default)
 	Themes                                   []Theme  `json:"themes"`                                   // Saved theme library
 }
 
@@ -120,11 +108,11 @@ type Theme struct {
 	PalettePreserveBackgroundLight bool `json:"palettePreserveBackgroundLight"` // Tint skips the main background step
 	PalettePreserveBackgroundDark  bool `json:"palettePreserveBackgroundDark"`  // Tint skips the main background step
 
-	AccentColorLight string `json:"accentColorLight,omitempty"` // Hex "#rrggbb" or empty for default
-	AccentColorDark  string `json:"accentColorDark,omitempty"`  // Hex "#rrggbb" or empty for default
+	AccentColorLight string `json:"accentColorLight"` // Hex "#rrggbb" or empty for default
+	AccentColorDark  string `json:"accentColorDark"`  // Hex "#rrggbb" or empty for default
 
-	LinkColorLight string `json:"linkColorLight,omitempty"` // Hex "#rrggbb" or empty for default
-	LinkColorDark  string `json:"linkColorDark,omitempty"`  // Hex "#rrggbb" or empty for default
+	LinkColorLight string `json:"linkColorLight"` // Hex "#rrggbb" or empty for default
+	LinkColorDark  string `json:"linkColorDark"`  // Hex "#rrggbb" or empty for default
 }
 
 // ThemeClusterPatternValidationResult reports whether a saved theme cluster

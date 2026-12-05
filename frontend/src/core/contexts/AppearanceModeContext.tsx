@@ -3,7 +3,8 @@
  *
  * Handles light, dark, and system appearance modes with persisted preferences.
  * Applies the resolved light/dark mode to the document and listens for system changes.
- * Also follows the appearance-mode preference.
+ * Also follows the appearance-mode preference, and paints the window's theme
+ * (core/settings/windowTheme.ts) for the resolved mode whenever either changes.
  */
 import type React from 'react';
 import {
@@ -23,7 +24,8 @@ import {
   subscribePreference,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
-import { applyAppearanceOverrides } from '@/utils/appearanceMode';
+import { subscribeWindowTheme } from '@/core/settings/windowTheme';
+import { applyAppearanceOverrides, resolveAppearanceMode } from '@/utils/appearanceMode';
 
 type ResolvedAppearanceMode = 'light' | 'dark';
 
@@ -72,6 +74,9 @@ export const AppearanceModeProvider: React.FC<AppearanceModeProviderProps> = ({ 
   }, []);
 
   useEffect(() => {
+    const unsubscribeWindowTheme = subscribeWindowTheme(() =>
+      applyAppearanceOverrides(resolveAppearanceMode())
+    );
     const preference = getPreference('appearanceMode');
     const initialMode = preference === 'system' ? detectSystemAppearanceMode() : preference;
 
@@ -104,6 +109,7 @@ export const AppearanceModeProvider: React.FC<AppearanceModeProviderProps> = ({ 
     // Cleanup function
     return () => {
       mediaQuery.removeEventListener('change', handleSystemModeChange);
+      unsubscribeWindowTheme();
       unsubscribeAppearanceMode();
       unsubscribeBroadcast();
     };

@@ -52,7 +52,6 @@ type NamedWorkspaceCommands interface {
 
 // PreferencesCommands is the frontend command surface owned by PreferencesService.
 type PreferencesCommands interface {
-	ApplyTheme(string) error
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
 	GetKubeconfigSearchPaths() ([]string, error)
@@ -341,10 +340,6 @@ func (s *DesktopService) SetClusterTabOrder(order []string) error {
 
 func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMessage) error {
 	return s.uiState.SetGridTablePersistence(key, payload)
-}
-
-func (s *DesktopService) ApplyTheme(id string) error {
-	return s.preferences.ApplyTheme(id)
 }
 
 func (s *DesktopService) DeleteTheme(id string) error {

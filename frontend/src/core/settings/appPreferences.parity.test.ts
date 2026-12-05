@@ -4,9 +4,9 @@
  * The frontend preference store agrees with the backend preference schema
  * (backend/internal/preferenceschema): every preference's metadata matches the
  * generated spec, and hydration settles every generated boundary input on the
- * value the backend's Repair rule settles it on. The Day.js format's stricter
- * frontend check is a deliberate difference; the vectors carry only the cases
- * both sides share.
+ * value the backend's Repair rule settles it on, as Settings settles a typed
+ * theme color value. The Day.js format's stricter frontend check is a
+ * deliberate difference; the vectors carry only the cases both sides share.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,9 +15,14 @@ import {
   getPreference,
   getPreferenceMetadata,
   hydrateAppPreferences,
+  repairThemeFieldValue,
   resetAppPreferencesCacheForTesting,
 } from './appPreferences';
-import { APP_PREFERENCE_KEYS, APP_PREFERENCE_SPECS } from './appPreferences.generated';
+import {
+  APP_PREFERENCE_KEYS,
+  APP_PREFERENCE_SPECS,
+  type ThemeFieldKey,
+} from './appPreferences.generated';
 import parity from './appPreferences.parity.generated.json';
 
 const appMocks = vi.hoisted(() => ({
@@ -40,6 +45,11 @@ interface ParityVector {
 }
 
 const vectors = parity.vectors as ParityVector[];
+const themeFieldVectors = parity.themeFieldVectors as {
+  key: ThemeFieldKey;
+  input: unknown;
+  repaired: unknown;
+}[];
 
 describe('app preference parity with the backend schema', () => {
   beforeEach(() => {
@@ -59,5 +69,13 @@ describe('app preference parity with the backend schema', () => {
     await hydrateAppPreferences({ force: true });
 
     expect(getPreference(vector.key)).toEqual(vector.repaired);
+  });
+
+  it.each(
+    themeFieldVectors.map(
+      (vector) => [`${vector.key} ← ${JSON.stringify(vector.input)}`, vector] as const
+    )
+  )('a theme color value settles %s like the backend', (_name, vector) => {
+    expect(repairThemeFieldValue(vector.key, vector.input)).toEqual(vector.repaired);
   });
 });

@@ -6,6 +6,8 @@ import {
   resetAppPreferencesCacheForTesting,
   setAppPreferencesForTesting,
 } from '@/core/settings/appPreferences';
+import { resetWindowThemeForTesting, setMatchedWindowTheme } from '@/core/settings/windowTheme';
+import { themeFixture } from '@/test-utils/themeFixture';
 import { AppearanceModeProvider, useAppearanceMode } from './AppearanceModeContext';
 
 const runtimeMocks = vi.hoisted(() => ({
@@ -43,11 +45,15 @@ describe('AppearanceModeProvider', () => {
 
   beforeEach(() => {
     resetAppPreferencesCacheForTesting();
-    setAppPreferencesForTesting({
-      accentColorDark: '#336699',
-      appearanceMode: 'light',
-      linkColorDark: '#abcdef',
-    });
+    setAppPreferencesForTesting({ appearanceMode: 'light' });
+    setMatchedWindowTheme(
+      themeFixture({
+        id: 'default',
+        name: 'default',
+        accentColorDark: '#336699',
+        linkColorDark: '#abcdef',
+      })
+    );
     runtimeMocks.broadcastHandler = undefined;
     runtimeMocks.onBroadcastEvent.mockReset();
     runtimeMocks.onBroadcastEvent.mockImplementation(
@@ -74,6 +80,7 @@ describe('AppearanceModeProvider', () => {
     act(() => root.unmount());
     container.remove();
     resetAppPreferencesCacheForTesting();
+    resetWindowThemeForTesting();
     localStorage.clear();
   });
 
