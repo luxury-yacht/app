@@ -274,6 +274,46 @@ describe('NsViewPods', () => {
     expect(activeView()).toBe('events');
   });
 
+  it('opens a pod on its Shell tab from Open Shell without starting a shell', async () => {
+    const panel = app.servePanel(
+      dev,
+      podIdentity('api-0'),
+      objectDetailOf('pod', { name: 'api-0' }) as never
+    );
+    // The Shell tab lists the pod's containers (backend/pod_logs.go).
+    app.backend.answer('GetPodContainers', () => [
+      { name: 'api', isInit: false, isEphemeral: false },
+    ]);
+    await start([pod()]);
+
+    const labels = await openRowMenu('api-0');
+    expect(labels[labels.indexOf('Open Shell') + 1]).toBe('Port Forward');
+    await activate(() => menuItem('Open Shell').click());
+
+    expect(view.openPanels()).toEqual([inCluster(podIdentity('api-0'))]);
+    expect(
+      view.owners().objectPanels.getOwnedPanel(dev.clusterId, objectPanelId(panel.ref))?.activeView
+    ).toBe('shell');
+    // The Shell tab is the selected panel tab, and nothing has connected.
+    const shellTab = Array.from(document.body.querySelectorAll('[role="tab"]')).find(
+      (tab) => tab.textContent?.trim() === 'Shell'
+    );
+    expect(shellTab?.getAttribute('aria-selected')).toBe('true');
+    expect(app.backend.calls('StartShellSession')).toEqual([]);
+  });
+
+  it('offers no Open Shell where the user may not exec into pods', async () => {
+    app.denyPermissions([
+      { verb: 'get', resourceKind: 'Pod', subresource: 'exec', namespace: 'team-a' },
+      { verb: 'create', resourceKind: 'Pod', subresource: 'exec', namespace: 'team-a' },
+    ]);
+    await start([pod()]);
+
+    const labels = await openRowMenu('api-0');
+    expect(labels).toContain('Port Forward');
+    expect(labels).not.toContain('Open Shell');
+  });
+
   it('offers no Open Logs where the user may not read pod logs', async () => {
     app.denyPermissions([
       { verb: 'get', resourceKind: 'Pod', subresource: 'log', namespace: 'team-a' },

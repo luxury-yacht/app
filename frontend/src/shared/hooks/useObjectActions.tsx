@@ -31,6 +31,7 @@ import {
   RestartIcon,
   RollbackIcon,
   ScaleIcon,
+  ShellIcon,
 } from '@shared/components/icons/SharedIcons';
 import { YamlEditIcon } from '@shared/components/icons/YamlIcons';
 import { resourceLinkDisplayKind } from '@shared/utils/resourceLinkIdentity';
@@ -44,6 +45,8 @@ export interface ObjectActionHandlers {
   // Open the object's panel on its Logs or Events tab.
   onViewLogs?: () => void;
   onViewEvents?: () => void;
+  // Pod-only: open the pod's panel on its Shell tab, without starting a session.
+  onViewShell?: () => void;
   onNavigateView?: () => void;
   onRestart?: () => void;
   onRollback?: () => void;
@@ -91,6 +94,7 @@ export interface BuildObjectActionsOptions {
     copyFiles?: PermissionStatus | null;
     editYaml?: PermissionStatus | null;
     viewLogs?: PermissionStatus | null;
+    viewShell?: PermissionStatus | null;
     cordon?: PermissionStatus | null;
     drain?: PermissionStatus | null;
   };
@@ -167,8 +171,23 @@ const buildViewEventsItem = (
   return {
     actionId: OBJECT_ACTION_IDS.viewEvents,
     label: objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
-    icon: <OpenIcon />,
+    icon: <LogsIcon />,
     onClick: handlers.onViewEvents,
+  };
+};
+
+const buildViewShellItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewShellEnabled || !handlers.onViewShell) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewShell,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewShell),
+    icon: <ShellIcon />,
+    onClick: handlers.onViewShell,
   };
 };
 
@@ -440,6 +459,7 @@ const buildMutationItems = (
     buildRollbackItem(policy, handlers, actionLoading),
     buildScaleItem(policy, handlers),
     ...buildNodeItems(policy, handlers, actionLoading),
+    buildViewShellItem(policy, handlers),
     buildPortForwardItem(policy, handlers, actionLoading),
     buildCopyFilesItem(policy, handlers, actionLoading),
   ]);
@@ -494,6 +514,7 @@ export function buildObjectActionItems({
       editYaml: Boolean(handlers.onEditYaml),
       viewLogs: Boolean(handlers.onViewLogs),
       viewEvents: Boolean(handlers.onViewEvents),
+      viewShell: Boolean(handlers.onViewShell),
       cordon: Boolean(handlers.onCordon),
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),

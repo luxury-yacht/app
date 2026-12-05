@@ -2,6 +2,7 @@
 
 - Edit YAML in object context menus opens the object's YAML tab ready to edit.
 - Open Logs and Open Events in object context menus open the object's Logs or Events tab.
+- Open Shell in pod context menus opens the pod's Shell tab without connecting.
 
 ### Changed
 

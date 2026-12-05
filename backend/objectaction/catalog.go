@@ -11,6 +11,7 @@ const (
 	ViewMap                  ID            = "view-map"
 	ViewLogs                 ID            = "view-logs"
 	ViewEvents               ID            = "view-events"
+	ViewShell                ID            = "view-shell"
 	GoToTable                ID            = "go-to-table"
 	GoToNamespace            ID            = "go-to-namespace"
 	Diff                     ID            = "diff"
@@ -113,6 +114,9 @@ var Definitions = []Definition{
 	// item as it does the panel's Logs tab.
 	{Key: "viewLogs", ID: ViewLogs, Label: "Open Logs", Permission: fixedPermission("view-logs", "viewLogs", "get", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "log", namespace: true, name: true})},
 	{Key: "viewEvents", ID: ViewEvents, Label: "Open Events"},
+	// Open Shell opens a pod's Shell tab without starting a session, so it has no
+	// backend action; PodExecPermissions gate it, as they do the Shell tab.
+	{Key: "viewShell", ID: ViewShell, Label: "Open Shell"},
 	{Key: "goToTable", ID: GoToTable, Label: "Go to Table View"},
 	{Key: "goToNamespace", ID: GoToNamespace, Label: "Go to Namespace"},
 	{Key: "diff", ID: Diff, Label: "Diff"},

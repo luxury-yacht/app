@@ -504,6 +504,10 @@ export const useObjectPanelCapabilities = ({
     return {
       hasObjPanelLogs,
       hasShell: featureSupport.shell !== 'none' && capabilityStates.shell.allowed,
+      shellPending:
+        featureSupport.shell !== 'none' &&
+        !capabilityStates.shell.allowed &&
+        capabilityStates.shell.pending,
       canEditYaml: featureSupport.edit && capabilityStates.editYaml.allowed,
     };
   }, [capabilityStates, featureSupport, viewObjPanelLogs]);

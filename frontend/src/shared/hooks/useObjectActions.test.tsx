@@ -998,4 +998,92 @@ describe('buildObjectActionItems', () => {
       expect(findAction(items, OBJECT_ACTION_IDS.viewEvents)).toBeUndefined();
     });
   });
+
+  describe('Open Shell', () => {
+    const pod = {
+      kind: 'Pod',
+      group: '',
+      version: 'v1',
+      name: 'web-0',
+      namespace: 'team-a',
+      clusterId: 'cluster-a',
+      portForwardAvailable: true,
+    };
+    const allowed = { allowed: true, pending: false };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('sits above Port Forward for a pod the user may exec into, and runs its handler', () => {
+      let invoked = false;
+      const items = buildObjectActionItems({
+        object: pod,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onViewShell: () => {
+            invoked = true;
+          },
+          onPortForward: () => undefined,
+          onCopyFiles: () => undefined,
+        },
+        permissions: { viewShell: allowed, portForward: allowed, copyFiles: allowed },
+      });
+
+      const menu = labels(items);
+      const shellIndex = menu.indexOf(objectActionLabel(OBJECT_ACTION_IDS.viewShell));
+      expect(shellIndex).toBeGreaterThan(-1);
+      expect(menu[shellIndex + 1]).toBe(objectActionLabel(OBJECT_ACTION_IDS.portForward));
+      const item = findAction(items, OBJECT_ACTION_IDS.viewShell);
+      if (!item || !('onClick' in item)) {
+        throw new Error('Open Shell item missing onClick');
+      }
+      item.onClick?.();
+      expect(invoked).toBe(true);
+    });
+
+    it.each([
+      ['a pod', pod, true],
+      ['a node', { ...pod, kind: 'Node', namespace: undefined }, false],
+      ['a workload', { ...pod, kind: 'Deployment', group: 'apps' }, false],
+      ['a custom resource named Pod', { ...pod, group: 'example.com' }, false],
+    ])('is offered for %s only when its panel execs into it', (_name, object, offered) => {
+      const items = buildObjectActionItems({
+        object,
+        context: 'object-map',
+        handlers: { onViewShell: () => undefined },
+        permissions: { viewShell: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewShell))).toBe(offered);
+    });
+
+    it('waits for the pod exec permission and is not offered when it is denied', () => {
+      const build = (viewShell: { allowed: boolean; pending: boolean }) =>
+        buildObjectActionItems({
+          object: pod,
+          context: 'gridtable',
+          handlers: { onOpen: () => undefined, onViewShell: () => undefined },
+          permissions: { viewShell },
+        });
+
+      const pending = build({ allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build({ allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+    });
+
+    it('is not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: pod,
+        context: 'object-panel',
+        handlers: { onViewShell: () => undefined },
+        permissions: { viewShell: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.viewShell)).toBeUndefined();
+    });
+  });
 });

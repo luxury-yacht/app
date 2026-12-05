@@ -294,21 +294,17 @@ const resolveNodePermissions = (
   return resolveNodeActionPermissionStatuses(nodeActionPermissionInputs(permissionMap, source));
 };
 
-// Copy Files needs exec into the pod; either of the generated grants allows it.
-const resolveCopyFilesPermission = (
+// Copy Files and Open Shell need exec into the pod; either of the generated
+// grants allows it.
+const resolvePodExecPermission = (
   permissionMap: PermissionMap,
-  source: ObjectActionIdentitySource,
-  capability: ObjectActionKindCapability | null
-): PermissionStatus | null => {
-  if (!capability?.copyFiles) {
-    return null;
-  }
-  return combineAlternativePermissions(
+  source: ObjectActionIdentitySource
+): PermissionStatus | null =>
+  combineAlternativePermissions(
     buildPodExecPermissionDescriptors(source).map((descriptor) =>
       objectActionPermissionStatus(permissionMap, descriptor)
     )
   );
-};
 
 const actionPermissionStatus = (
   permissionMap: PermissionMap,
@@ -333,11 +329,14 @@ const actionIdentitySources = (object: ObjectActionData) => {
     namespace: object.namespace ?? null,
     name: object.name,
   };
+  const facets = lookupKindFacets(object);
   return {
     capability,
     source,
     targetSource: { ...source, kind: object.kind },
-    logs: lookupKindFacets(object)?.panel.logs ?? 'none',
+    logs: facets?.panel.logs ?? 'none',
+    // Open Shell is offered where the shell execs into the object (pods).
+    podShell: facets?.panel.shell === 'exec',
   };
 };
 
@@ -345,8 +344,10 @@ export const resolveObjectActionPermissions = (
   object: ObjectActionData,
   permissionMap: PermissionMap
 ): ObjectActionPermissionStatuses => {
-  const { capability, source, targetSource, logs } = actionIdentitySources(object);
+  const { capability, source, targetSource, logs, podShell } = actionIdentitySources(object);
   const nodePermissions = resolveNodePermissions(permissionMap, source, capability);
+  const podExec =
+    capability?.copyFiles || podShell ? resolvePodExecPermission(permissionMap, source) : null;
 
   return {
     restart: actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.restart, source),
@@ -360,7 +361,8 @@ export const resolveObjectActionPermissions = (
       ? actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.suspend, source)
       : null,
     portForward: actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.portForward, source),
-    copyFiles: resolveCopyFilesPermission(permissionMap, source, capability),
+    copyFiles: capability?.copyFiles ? podExec : null,
+    viewShell: podShell ? podExec : null,
     editYaml: objectActionPermissionStatus(
       permissionMap,
       buildEditYamlPermissionDescriptor(targetSource)
@@ -376,7 +378,7 @@ export const resolveObjectActionPermissions = (
 // The checks behind every action the object's kind supports, keyed exactly as
 // resolveObjectActionPermissions reads them.
 const actionPermissionDescriptors = (object: ObjectActionData) => {
-  const { capability, source, targetSource, logs } = actionIdentitySources(object);
+  const { capability, source, targetSource, logs, podShell } = actionIdentitySources(object);
   const supported = [
     capability?.restart && OBJECT_ACTION_IDS.restart,
     capability?.rollback && OBJECT_ACTION_IDS.rollback,
@@ -389,7 +391,8 @@ const actionPermissionDescriptors = (object: ObjectActionData) => {
     capability?.cordon || capability?.drain
       ? Object.values(buildNodeActionPermissionDescriptorMap(source))
       : [];
-  const execChecks = capability?.copyFiles ? buildPodExecPermissionDescriptors(source) : [];
+  const execChecks =
+    capability?.copyFiles || podShell ? buildPodExecPermissionDescriptors(source) : [];
   // Edit YAML patches the object itself, and only kinds with a YAML tab offer it.
   const editYamlCheck = offersYamlTab(lookupKindFacets(object))
     ? buildEditYamlPermissionDescriptor(targetSource)
@@ -451,6 +454,8 @@ const buildNavigationHandlers = ({
     onEditYaml: () => openWithObject(actionObject, { initialTab: 'yaml', editYaml: true }),
     onViewLogs: () => openWithObject(actionObject, { initialTab: 'logs' }),
     onViewEvents: () => openWithObject(actionObject, { initialTab: 'events' }),
+    // Shows the Shell tab only; the user connects from there.
+    onViewShell: () => openWithObject(actionObject, { initialTab: 'shell' }),
     onNavigateView: resolveNavigateViewHandler(
       onNavigateView ? () => onNavigateView(actionObject) : undefined,
       () => navigateToView(actionObject),

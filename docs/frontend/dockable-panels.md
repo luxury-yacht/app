@@ -92,7 +92,7 @@ Tab rendering and drag payloads: [tabs.md](tabs.md). Keyboard:
   owns host replacement; the provider must not append a one-time DOM container.
 - A new object prefers the active compatible docked group. An already-open
   object focuses its placement: owner and docked tab, or native window and tab.
-  An open that asks for a view (Open Map, Open Logs, Open Events, Edit YAML)
+  An open that asks for a view (Open Map, Open Logs, Open Events, Open Shell, Edit YAML)
   switches the panel there: locally when this window shows it, otherwise
   through `RequestPanelView`, whose focus event carries the view request to the
   window that shows it.

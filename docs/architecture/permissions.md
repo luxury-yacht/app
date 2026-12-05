@@ -142,8 +142,8 @@ failure behavior, and diagnostics.
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
   coordinates presentation and request shape; it replaces no evaluator.
-- Copy Files, Edit YAML, and Open Logs are the permission-gated actions with no
-  backend action. Copy Files opens a dialog whose own commands check access
+- Copy Files, Edit YAML, Open Logs, and Open Shell are the permission-gated
+  actions with no backend action. Copy Files opens a dialog whose own commands check access
   ([file-copy.md](../workflows/file-copy.md)), so it never goes through
   `RunObjectAction` and is not a batch action. Its menu gate is the catalog's
   `PodExecPermissions` (generated as `POD_EXEC_PERMISSIONS`): get and create on
@@ -152,6 +152,13 @@ failure behavior, and diagnostics.
   not disabled, while that is denied or unanswered. The gate is
   namespace-level like Port Forward's, so a role granting exec only through
   `resourceNames` shows the Shell tab without the menu item.
+- Open Shell opens a pod's panel on its Shell tab and never starts a session;
+  the user connects from the tab. Table and object-map menus offer it above
+  Port Forward for kinds whose `panel.shell` facet is `exec` (pods); the
+  panel's own Actions menu does not. It shares Copy Files' `PodExecPermissions`
+  gate and is absent while that is denied or unanswered. A fresh panel asked for
+  the Shell view keeps it while its own exec check is pending
+  (`shellPending`) and falls back to Details only once that check denies it.
 - Edit YAML opens the object's panel on its YAML tab in edit mode
   ([YAML editing](yaml-editing.md#opening-in-edit-mode)). Its catalog
   permission is patch on the object itself, the check the YAML save makes;

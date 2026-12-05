@@ -28,6 +28,8 @@ export type FeatureSupport = {
 export type ComputedCapabilities = {
   hasObjPanelLogs: boolean;
   hasShell: boolean;
+  /** The kind has a shell whose permission check has not answered yet. */
+  shellPending: boolean;
   canEditYaml: boolean;
 };
 

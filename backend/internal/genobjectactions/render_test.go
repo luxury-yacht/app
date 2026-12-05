@@ -182,3 +182,13 @@ func TestRenderOffersOpenEventsWithoutAGrant(t *testing.T) {
 		t.Errorf("Open Events carries permission %+v, want none", *definition.Permission)
 	}
 }
+
+// Open Shell opens a pod's Shell tab without starting a session, so it has no
+// backend action and no permission of its own: the pod exec grants that gate
+// Copy Files and the Shell tab gate it.
+func TestRenderOffersOpenShellWithoutABackendAction(t *testing.T) {
+	definition := frontendOnlyDefinition(t, renderedCatalog(t), "viewShell", "view-shell")
+	if definition.Permission != nil {
+		t.Errorf("Open Shell carries permission %+v, want the pod exec grants", *definition.Permission)
+	}
+}
