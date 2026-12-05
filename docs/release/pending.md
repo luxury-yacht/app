@@ -1,8 +1,6 @@
 ### Added
 
-- Edit YAML in object context menus opens the object's YAML tab ready to edit.
-- Open Logs and Open Events in object context menus open the object's Logs or Events tab.
-- Open Shell in pod context menus opens the pod's Shell tab without connecting.
+- Added "Open Logs", "Open Events", "Edit YAML", and "Open Shell" to right-click context menus for objects that support those operations
 
 ### Changed
 
@@ -15,4 +13,3 @@
 ### Fixed
 
 - It's no longer possible to modify YAML when not in readonly mode.
-- Open Map on an object whose panel is open in another window now switches that panel to its map.
