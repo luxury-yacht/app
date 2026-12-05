@@ -6,6 +6,7 @@
 
 ### Changed
 
+- Right-clicking a table row now highlights it, so it's clear which row the menu belongs to.
 - YAML search improvements.
   - Now shows the number of matches and which match position is currently selected.
   - Improved visibility of highlighted search matches.

@@ -57,6 +57,7 @@ type FocusNavigationResult<T> = {
     event?: React.MouseEvent
   ) => void;
   handleRowClick: (item: T, index: number, event: React.MouseEvent) => void;
+  handleRowContextMenu: (item: T, index: number, event: React.MouseEvent) => void;
   getRowClassNameWithFocus: (item: T, index: number) => string;
 };
 
@@ -152,13 +153,19 @@ export function useGridTableFocusNavigation<T>({
     // Keyboard shortcuts are disabled via shortcutsActive when unfocused.
   }, []);
 
-  const handleRowActivation = useCallback(
-    (item: T, index: number, source: 'pointer' | 'keyboard', event?: React.MouseEvent) => {
+  const focusRow = useCallback(
+    (item: T, index: number, source: 'pointer' | 'keyboard') => {
       focusRef.current?.focus();
       lastNavigationMethodRef.current = source;
       setIsFocusedRowHighlightSuppressed(false);
-      const key = keyExtractor(item, index);
-      setFocusedRowKey(key);
+      setFocusedRowKey(keyExtractor(item, index));
+    },
+    [focusRef, keyExtractor]
+  );
+
+  const handleRowActivation = useCallback(
+    (item: T, index: number, source: 'pointer' | 'keyboard', event?: React.MouseEvent) => {
+      focusRow(item, index, source);
 
       if (source === 'keyboard') {
         onRowClick?.(item);
@@ -167,7 +174,20 @@ export function useGridTableFocusNavigation<T>({
         (onBatchRowPointerClick ?? onRowPointerClick)?.(item, event);
       }
     },
-    [focusRef, keyExtractor, onBatchRowPointerClick, onRowClick, onRowPointerClick]
+    [focusRow, onBatchRowPointerClick, onRowClick, onRowPointerClick]
+  );
+
+  // A row whose menu opens is marked as a click marks it, so the menu's row is
+  // obvious. Batch-select mode keeps its checked rows: a right-click never
+  // checks or unchecks one.
+  const handleRowContextMenu = useCallback(
+    (item: T, index: number, event: React.MouseEvent) => {
+      focusRow(item, index, 'pointer');
+      if (!onBatchRowPointerClick) {
+        onRowPointerClick?.(item, event);
+      }
+    },
+    [focusRow, onBatchRowPointerClick, onRowPointerClick]
   );
 
   const suppressFocusedRowHighlight = useCallback(() => {
@@ -254,6 +274,7 @@ export function useGridTableFocusNavigation<T>({
     handleWrapperBlur,
     handleRowActivation,
     handleRowClick,
+    handleRowContextMenu,
     getRowClassNameWithFocus,
   };
 }

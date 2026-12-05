@@ -28,7 +28,10 @@ virtualization, and native table accessibility. Apply the
   interactive descendants and passes the click, so a view that selects
   several rows can read its modifier keys (the Copy Files panes). A view that enables selection supplies
   `isRowSelected` so the shared row renderer owns the selected class,
-  `data-row-selected`, and `aria-selected`. A primary click on unused space in
+  `data-row-selected`, and `aria-selected`. A right-click that opens a row's
+  menu marks that row as a primary click does (row focus, then the view's
+  `onRowPointerClick`), so the menu's row is obvious; a right-click that opens
+  no menu changes nothing. A primary click on unused space in
   the scrollable body clears the focused-row highlight; controlled-selection
   views supply `onRowSelectionClear` to clear selection at the same boundary.
   Keyboard row moves (arrows, Page Up/Down, Home/End) also clear it, so the
@@ -123,7 +126,8 @@ virtualization, and native table accessibility. Apply the
   for it. While it shows, the body gains bottom space so the last rows can
   scroll out from under it.
 - While the mode is on, a row click selects instead of running
-  `onRowPointerClick`, and Shift extends the range. Links in a row still open
+  `onRowPointerClick`, and Shift extends the range. A right-click moves only
+  the row focus; it never checks or unchecks a row. Links in a row still open
   their object. The keyboard reaches a row's checkbox as a row control, and
   `Space` keeps its meaning on the table.
 - Only rows on screen count. Rows hidden by a filter or on another page are

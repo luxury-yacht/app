@@ -152,6 +152,7 @@ export function useGridTableInteractionWiring<T>({
     handleWrapperFocus,
     handleWrapperBlur,
     handleRowClick,
+    handleRowContextMenu,
     getRowClassNameWithFocus,
   } = useGridTableFocusNavigation<T>({
     tableData,
@@ -200,6 +201,7 @@ export function useGridTableInteractionWiring<T>({
     wrapperRef,
     focusRef: gridRef,
     contextMenuActiveRef,
+    onRowContextMenu: handleRowContextMenu,
   });
 
   const handleRowMouseEnterWithReset = useCallback(
