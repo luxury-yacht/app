@@ -135,3 +135,50 @@ func TestRenderOffersEditYAMLGatedByPatchOnTheObject(t *testing.T) {
 		t.Errorf("Edit YAML permission is scoped namespace=%t name=%t, want the object's namespace and name", permission.Namespace, permission.Name)
 	}
 }
+
+// frontendOnlyDefinition returns the catalog entry for an action the frontend
+// handles itself, failing when it is missing or goes through RunObjectAction.
+func frontendOnlyDefinition(t *testing.T, catalog generatedCatalog, key, id string) generatedDefinition {
+	t.Helper()
+	if got := catalog.IDs[key]; got != id {
+		t.Fatalf("%s id = %q, want %q", key, got, id)
+	}
+	definition, ok := catalog.Definitions[id]
+	if !ok {
+		t.Fatalf("no definition for %q", id)
+	}
+	if definition.BackendAction != "" {
+		t.Errorf("%q runs backend action %q; it must not go through RunObjectAction", id, definition.BackendAction)
+	}
+	return definition
+}
+
+// Open Logs opens the object panel's Logs tab. Container logs are read from
+// pods, so it is gated by get on core/v1 pods/log, the check the panel's Logs
+// tab makes: the pod's own, or any pod's in the namespace for the pods an
+// object owns.
+func TestRenderOffersOpenLogsGatedByGetOnPodLogs(t *testing.T) {
+	permission := frontendOnlyDefinition(t, renderedCatalog(t), "viewLogs", "view-logs").Permission
+	if permission == nil {
+		t.Fatal("Open Logs carries no permission")
+	}
+	if permission.Verb != "get" || permission.Slot != "viewLogs" {
+		t.Errorf("Open Logs permission = %s in slot %q, want get in slot viewLogs", permission.Verb, permission.Slot)
+	}
+	if permission.Group == nil || *permission.Group != "" || permission.Version != "v1" ||
+		permission.ResourceKind != "Pod" || permission.Subresource != "log" {
+		t.Errorf("Open Logs permission targets %+v, want core/v1 pods/log", *permission)
+	}
+	if !permission.Namespace || !permission.Name {
+		t.Errorf("Open Logs permission is scoped namespace=%t name=%t, want the namespace and the pod's name", permission.Namespace, permission.Name)
+	}
+}
+
+// Open Events opens the object panel's Events tab, which needs no grant beyond
+// the panel's own.
+func TestRenderOffersOpenEventsWithoutAGrant(t *testing.T) {
+	definition := frontendOnlyDefinition(t, renderedCatalog(t), "viewEvents", "view-events")
+	if definition.Permission != nil {
+		t.Errorf("Open Events carries permission %+v, want none", *definition.Permission)
+	}
+}

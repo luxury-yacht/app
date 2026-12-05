@@ -125,3 +125,10 @@ export const lookupKindByName = (kind: string | null | undefined): KindFacets | 
  * kind without facets (a custom resource). Core Events and Helm releases have none.
  */
 export const offersYamlTab = (facets: KindFacets | null): boolean => facets?.panel.yamlTab ?? true;
+
+/**
+ * Whether an object's panel has an Events tab: a kind whose facets say so, or a
+ * kind without facets (a custom resource). Core Events and Helm releases have none.
+ */
+export const offersEventsTab = (facets: KindFacets | null): boolean =>
+  facets?.panel.eventsTab ?? true;

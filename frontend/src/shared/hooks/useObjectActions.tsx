@@ -25,6 +25,7 @@ import {
   DeleteIcon,
   DiffIcon,
   DrainIcon,
+  LogsIcon,
   OpenIcon,
   PortForwardIcon,
   RestartIcon,
@@ -40,6 +41,9 @@ export interface ObjectActionHandlers {
   onOpen?: () => void;
   // Open the object's panel on its YAML tab, already editing.
   onEditYaml?: () => void;
+  // Open the object's panel on its Logs or Events tab.
+  onViewLogs?: () => void;
+  onViewEvents?: () => void;
   onNavigateView?: () => void;
   onRestart?: () => void;
   onRollback?: () => void;
@@ -86,6 +90,7 @@ export interface BuildObjectActionsOptions {
     portForward?: PermissionStatus | null;
     copyFiles?: PermissionStatus | null;
     editYaml?: PermissionStatus | null;
+    viewLogs?: PermissionStatus | null;
     cordon?: PermissionStatus | null;
     drain?: PermissionStatus | null;
   };
@@ -134,6 +139,36 @@ const buildObjectMapItem = (handlers: ObjectActionHandlers): ContextMenuItem | n
     label: objectActionLabel(OBJECT_ACTION_IDS.viewMap),
     icon: <ObjectMapIcon />,
     onClick: handlers.onObjectMap,
+  };
+};
+
+const buildViewLogsItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewLogsEnabled || !handlers.onViewLogs) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewLogs,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewLogs),
+    icon: <LogsIcon />,
+    onClick: handlers.onViewLogs,
+  };
+};
+
+const buildViewEventsItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.viewEventsEnabled || !handlers.onViewEvents) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.viewEvents,
+    label: objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
+    icon: <OpenIcon />,
+    onClick: handlers.onViewEvents,
   };
 };
 
@@ -225,6 +260,9 @@ const buildNavigationItems = ({
     buildOpenItem({ context, handlers }),
     buildEditYamlItem(policy, handlers),
     buildObjectMapItem(handlers),
+    // In the panel's tab order.
+    buildViewLogsItem(policy, handlers),
+    buildViewEventsItem(policy, handlers),
     buildTableNavigationItem({ context, handlers }),
     buildGoToNamespaceItem(object, handlers),
     buildDiffItem(object),
@@ -455,6 +493,8 @@ export function buildObjectActionItems({
       portForward: Boolean(handlers.onPortForward),
       copyFiles: Boolean(handlers.onCopyFiles),
       editYaml: Boolean(handlers.onEditYaml),
+      viewLogs: Boolean(handlers.onViewLogs),
+      viewEvents: Boolean(handlers.onViewEvents),
       cordon: Boolean(handlers.onCordon),
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),

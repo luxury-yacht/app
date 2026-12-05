@@ -885,4 +885,118 @@ describe('buildObjectActionItems', () => {
       expect(labels(denied)).not.toContain('Awaiting permissions...');
     });
   });
+
+  describe('Open Logs and Open Events', () => {
+    const object = (kind: string, group: string, version = 'v1', namespace?: string) => ({
+      kind,
+      group,
+      version,
+      name: 'web',
+      namespace,
+      clusterId: 'cluster-a',
+    });
+    const deployment = object('Deployment', 'apps', 'v1', 'team-a');
+    const allowed = { allowed: true, pending: false };
+    const handlers = { onViewLogs: () => undefined, onViewEvents: () => undefined };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('follow Open Map in panel tab order and run their handlers', () => {
+      const invoked: string[] = [];
+      const items = buildObjectActionItems({
+        object: deployment,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onObjectMap: () => undefined,
+          onViewLogs: () => invoked.push('logs'),
+          onViewEvents: () => invoked.push('events'),
+        },
+        permissions: { viewLogs: allowed },
+      });
+
+      expect(labels(items).slice(0, 4)).toEqual([
+        objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
+        objectActionLabel(OBJECT_ACTION_IDS.viewMap),
+        objectActionLabel(OBJECT_ACTION_IDS.viewLogs),
+        objectActionLabel(OBJECT_ACTION_IDS.viewEvents),
+      ]);
+      for (const actionId of [OBJECT_ACTION_IDS.viewLogs, OBJECT_ACTION_IDS.viewEvents]) {
+        const item = findAction(items, actionId);
+        if (!item || !('onClick' in item)) {
+          throw new Error(`${actionId} item missing onClick`);
+        }
+        item.onClick?.();
+      }
+      expect(invoked).toEqual(['logs', 'events']);
+    });
+
+    it.each([
+      ['a pod', object('Pod', '', 'v1', 'team-a'), true],
+      ['a workload', deployment, true],
+      ['a node', object('Node', ''), true],
+      ['a ConfigMap', object('ConfigMap', '', 'v1', 'team-a'), false],
+      ['a custom resource named Pod', object('Pod', 'example.com', 'v1', 'team-a'), false],
+    ])('offers Open Logs for %s only when its panel has a Logs tab', (_name, target, offered) => {
+      const items = buildObjectActionItems({
+        object: target,
+        context: 'object-map',
+        handlers,
+        permissions: { viewLogs: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewLogs))).toBe(offered);
+    });
+
+    it.each([
+      ['a ConfigMap', object('ConfigMap', '', 'v1', 'team-a'), true],
+      ['a custom resource', object('Widget', 'example.com', 'v1', 'team-a'), true],
+      ['a core Event', object('Event', '', 'v1', 'team-a'), false],
+      ['a Helm release', object('HelmRelease', 'helm.sh', 'v3', 'team-a'), false],
+    ])(
+      'offers Open Events for %s only when its panel has an Events tab',
+      (_name, target, offered) => {
+        const items = buildObjectActionItems({
+          object: target,
+          context: 'gridtable',
+          handlers,
+          permissions: {},
+        });
+
+        expect(Boolean(findAction(items, OBJECT_ACTION_IDS.viewEvents))).toBe(offered);
+      }
+    );
+
+    it('waits for the pod logs permission and is not offered when it is denied; a node’s logs need none', () => {
+      const build = (target: ReturnType<typeof object>, viewLogs?: typeof allowed) =>
+        buildObjectActionItems({
+          object: target,
+          context: 'gridtable',
+          handlers,
+          permissions: { viewLogs },
+        });
+
+      const pending = build(deployment, { allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build(deployment, { allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+
+      expect(findAction(build(object('Node', '')), OBJECT_ACTION_IDS.viewLogs)).toBeDefined();
+    });
+
+    it('are not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: deployment,
+        context: 'object-panel',
+        handlers,
+        permissions: { viewLogs: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.viewLogs)).toBeUndefined();
+      expect(findAction(items, OBJECT_ACTION_IDS.viewEvents)).toBeUndefined();
+    });
+  });
 });

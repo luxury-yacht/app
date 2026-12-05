@@ -142,8 +142,8 @@ failure behavior, and diagnostics.
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
   coordinates presentation and request shape; it replaces no evaluator.
-- Copy Files and Edit YAML are the permission-gated actions with no backend
-  action. Copy Files opens a dialog whose own commands check access
+- Copy Files, Edit YAML, and Open Logs are the permission-gated actions with no
+  backend action. Copy Files opens a dialog whose own commands check access
   ([file-copy.md](../workflows/file-copy.md)), so it never goes through
   `RunObjectAction` and is not a batch action. Its menu gate is the catalog's
   `PodExecPermissions` (generated as `POD_EXEC_PERMISSIONS`): get and create on
@@ -160,6 +160,17 @@ failure behavior, and diagnostics.
   Details for kinds whose panel has a YAML tab (`offersYamlTab`: every kind
   except core Event and the Helm release), absent while patch is denied or
   unanswered; the panel's own Actions menu does not.
+- Open Logs and Open Events open the object's panel on that tab and sit beside
+  Open Map in table and object-map menus, never in the panel's own Actions
+  menu. Open Events follows the Events tab (`offersEventsTab`: every kind except
+  core Event and the Helm release) and needs no grant. Open Logs follows the
+  kind's `panel.logs` facet: a node's needs no grant; container logs need the
+  catalog's get on core/v1 Pod `log`, which
+  `buildViewLogsPermissionDescriptor` builds for both the menu item and the
+  Logs tab (the pod's own, or any pod in the namespace for owned pods). The item
+  is absent while that is denied or unanswered. The menu's check is
+  namespace-level, so a role granting a pod's logs only through `resourceNames`
+  shows the Logs tab without the menu item.
 - A target may carry the object's `uid`. The action is then held to that object.
   For a delete, patch, or scale the API server does the refusing: the delete
   sends the UID as a precondition (`common.UserDeleteOptions`), the patch sets

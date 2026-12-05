@@ -115,8 +115,8 @@ that shows the panel on its YAML tab, and panel eviction drops it:
   (`ObjectPanelStateContext.showObjectPanelView` for a panel already shown).
 - Shown in another window (another app window or a native panel window): the
   directory focuses the panel there, and `RequestPanelView` asks that window to
-  show the view and start the edit. Open Map uses the same request without the
-  edit.
+  show the view and start the edit. Open Map, Open Logs, and Open Events use
+  the same request without the edit.
 - Floated into a new window on open (floating default): the view travels in the
   tab snapshot; the source forwards the unspent edit request with
   `RequestPanelView` when the window opens, before the panel leaves it.

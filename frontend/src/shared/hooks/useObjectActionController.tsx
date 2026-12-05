@@ -29,6 +29,7 @@ import {
   buildNodeActionPermissionDescriptorMap,
   buildObjectActionPermissionDescriptor,
   buildPodExecPermissionDescriptors,
+  buildViewLogsPermissionDescriptor,
   OBJECT_ACTION_IDS,
   type ObjectActionIdentitySource,
   objectActionPermissionStatus,
@@ -332,14 +333,19 @@ const actionIdentitySources = (object: ObjectActionData) => {
     namespace: object.namespace ?? null,
     name: object.name,
   };
-  return { capability, source, targetSource: { ...source, kind: object.kind } };
+  return {
+    capability,
+    source,
+    targetSource: { ...source, kind: object.kind },
+    logs: lookupKindFacets(object)?.panel.logs ?? 'none',
+  };
 };
 
 export const resolveObjectActionPermissions = (
   object: ObjectActionData,
   permissionMap: PermissionMap
 ): ObjectActionPermissionStatuses => {
-  const { capability, source, targetSource } = actionIdentitySources(object);
+  const { capability, source, targetSource, logs } = actionIdentitySources(object);
   const nodePermissions = resolveNodePermissions(permissionMap, source, capability);
 
   return {
@@ -359,6 +365,10 @@ export const resolveObjectActionPermissions = (
       permissionMap,
       buildEditYamlPermissionDescriptor(targetSource)
     ),
+    viewLogs: objectActionPermissionStatus(
+      permissionMap,
+      buildViewLogsPermissionDescriptor(targetSource, logs)
+    ),
     ...nodePermissions,
   };
 };
@@ -366,7 +376,7 @@ export const resolveObjectActionPermissions = (
 // The checks behind every action the object's kind supports, keyed exactly as
 // resolveObjectActionPermissions reads them.
 const actionPermissionDescriptors = (object: ObjectActionData) => {
-  const { capability, source, targetSource } = actionIdentitySources(object);
+  const { capability, source, targetSource, logs } = actionIdentitySources(object);
   const supported = [
     capability?.restart && OBJECT_ACTION_IDS.restart,
     capability?.rollback && OBJECT_ACTION_IDS.rollback,
@@ -388,6 +398,8 @@ const actionPermissionDescriptors = (object: ObjectActionData) => {
     ...supported.map((actionId) => buildObjectActionPermissionDescriptor(actionId, source)),
     buildObjectActionPermissionDescriptor(OBJECT_ACTION_IDS.delete, targetSource),
     editYamlCheck,
+    // Null unless the kind's panel streams container logs.
+    buildViewLogsPermissionDescriptor(targetSource, logs),
     ...nodeChecks,
     ...execChecks,
   ].filter((descriptor) => descriptor !== null);
@@ -437,6 +449,8 @@ const buildNavigationHandlers = ({
   return {
     onOpen: onOpen ? () => onOpen(actionObject) : undefined,
     onEditYaml: () => openWithObject(actionObject, { initialTab: 'yaml', editYaml: true }),
+    onViewLogs: () => openWithObject(actionObject, { initialTab: 'logs' }),
+    onViewEvents: () => openWithObject(actionObject, { initialTab: 'events' }),
     onNavigateView: resolveNavigateViewHandler(
       onNavigateView ? () => onNavigateView(actionObject) : undefined,
       () => navigateToView(actionObject),

@@ -21,6 +21,7 @@ import {
 } from '@/core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CanonicalRowTestOverrides, PodSnapshotEntry } from '@/core/refresh/types';
+import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -244,6 +245,44 @@ describe('NsViewPods', () => {
 
     expect(await portForward('web-0')).toBe('false');
     expect(await portForward('worker-0')).toBe('true');
+  });
+
+  it('opens a pod on its Logs tab from Open Logs and on its Events tab from Open Events', async () => {
+    const panel = app.servePanel(
+      dev,
+      podIdentity('api-0'),
+      objectDetailOf('pod', { name: 'api-0' }) as never
+    );
+    // The Logs tab lists the pod's containers (backend/pod_logs.go).
+    app.backend.answer('GetContainerLogsScopeContainers', () => []);
+    await start([pod()]);
+    const activeView = () =>
+      view.owners().objectPanels.getOwnedPanel(dev.clusterId, objectPanelId(panel.ref))?.activeView;
+
+    expect(await openRowMenu('api-0')).toEqual(
+      expect.arrayContaining(['Open Logs', 'Open Events'])
+    );
+    await activate(() => menuItem('Open Logs').click());
+
+    expect(view.openPanels()).toEqual([inCluster(podIdentity('api-0'))]);
+    expect(activeView()).toBe('logs');
+
+    await openRowMenu('api-0');
+    await activate(() => menuItem('Open Events').click());
+
+    expect(view.openPanels()).toEqual([inCluster(podIdentity('api-0'))]);
+    expect(activeView()).toBe('events');
+  });
+
+  it('offers no Open Logs where the user may not read pod logs', async () => {
+    app.denyPermissions([
+      { verb: 'get', resourceKind: 'Pod', subresource: 'log', namespace: 'team-a' },
+    ]);
+    await start([pod()]);
+
+    const labels = await openRowMenu('api-0');
+    expect(labels).toContain('Open Events');
+    expect(labels).not.toContain('Open Logs');
   });
 
   it('deletes a pod with full identity after confirmation where the user may delete it', async () => {

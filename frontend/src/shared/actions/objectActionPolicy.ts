@@ -6,7 +6,12 @@
  */
 
 import type { ResourceLink } from '@core/refresh/types';
-import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
+import {
+  type KindPanelLogs,
+  lookupKindFacets,
+  offersEventsTab,
+  offersYamlTab,
+} from '@shared/kinds/kindFacets';
 import { lookupObjectActionKindCapability } from './objectActionCapabilities';
 import { OBJECT_ACTION_IDS, type ObjectActionId } from './objectActionContract';
 
@@ -60,6 +65,7 @@ export interface ObjectActionPermissionStatuses {
   portForward?: PermissionStatus | null;
   copyFiles?: PermissionStatus | null;
   editYaml?: PermissionStatus | null;
+  viewLogs?: PermissionStatus | null;
   cordon?: PermissionStatus | null;
   drain?: PermissionStatus | null;
 }
@@ -74,6 +80,8 @@ export interface ObjectActionHandlerAvailability {
   portForward?: boolean;
   copyFiles?: boolean;
   editYaml?: boolean;
+  viewLogs?: boolean;
+  viewEvents?: boolean;
   cordon?: boolean;
   drain?: boolean;
   trigger?: boolean;
@@ -107,6 +115,8 @@ export interface ObjectActionPolicy {
   portForwardEnabled: boolean;
   copyFilesEnabled: boolean;
   editYamlEnabled: boolean;
+  viewLogsEnabled: boolean;
+  viewEventsEnabled: boolean;
   deleteEnabled: boolean;
 }
 
@@ -154,16 +164,39 @@ const copyFilesOffered = (
     capability?.copyFiles && handlers.copyFiles && object.clusterId.trim() && object.namespace
   );
 
-// Edit YAML opens the object's panel on its YAML tab, so it sits beside Open
-// Details (never in the panel's own Actions menu), for kinds whose panel has one.
-const editYamlOffered = (
+interface PanelTabActions {
+  editYaml: boolean;
+  /** Where Open Logs reads logs from; 'none' when it is not offered. */
+  logs: KindPanelLogs;
+  events: boolean;
+}
+
+const NO_PANEL_TAB_ACTIONS: PanelTabActions = { editYaml: false, logs: 'none', events: false };
+
+// Edit YAML, Open Logs, and Open Events open the object's panel on that tab, so
+// they sit beside Open Details (never in the panel's own Actions menu), for
+// kinds whose panel has the tab.
+const panelTabActionsOffered = (
   object: ObjectActionData,
   context: 'gridtable' | 'object-map' | 'object-panel',
   handlers: ObjectActionHandlerAvailability
-): boolean =>
-  context !== 'object-panel' &&
-  Boolean(handlers.editYaml) &&
-  offersYamlTab(lookupKindFacets(object));
+): PanelTabActions => {
+  if (context === 'object-panel') {
+    return NO_PANEL_TAB_ACTIONS;
+  }
+  const facets = lookupKindFacets(object);
+  return {
+    editYaml: Boolean(handlers.editYaml) && offersYamlTab(facets),
+    logs: handlers.viewLogs ? (facets?.panel.logs ?? 'none') : 'none',
+    events: Boolean(handlers.viewEvents) && offersEventsTab(facets),
+  };
+};
+
+// A node's logs need no grant; container logs need get on pods/log.
+const isViewLogsEnabled = (
+  logs: KindPanelLogs,
+  permissions: ObjectActionPermissionStatuses
+): boolean => logs === 'node' || (logs !== 'none' && permissionAllows(permissions.viewLogs));
 
 const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   if (typeof object.desiredReplicas === 'number' && Number.isFinite(object.desiredReplicas)) {
@@ -178,14 +211,15 @@ const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   return Number.isFinite(candidate) ? Math.max(0, candidate) : null;
 };
 
-// Edit YAML's check counts only where the item could be offered, so the
-// panel's own Actions menu does not wait for it.
+// The panel-tab items' checks count only where the item could be offered, so
+// the panel's own Actions menu does not wait for them.
 const hasPendingPermission = (
   permissions: ObjectActionPermissionStatuses,
-  editYaml: boolean
+  panelTabs: PanelTabActions
 ): boolean =>
   Boolean(
-    (editYaml && permissions.editYaml?.pending) ||
+    (panelTabs.editYaml && permissions.editYaml?.pending) ||
+      (panelTabs.logs !== 'none' && permissions.viewLogs?.pending) ||
       permissions.restart?.pending ||
       permissions.rollback?.pending ||
       permissions.scale?.pending ||
@@ -301,8 +335,8 @@ export const resolveObjectActionPolicy = ({
   const normalizedKind = capability?.kind ?? object.kind;
   const isCronJob = Boolean(capability?.trigger || capability?.suspend);
   const portForward = resolvePortForwardAvailability(object, handlers, capability);
-  const editYaml = editYamlOffered(object, context, handlers);
-  const anyPending = hasPendingPermission(permissions, editYaml);
+  const panelTabs = panelTabActionsOffered(object, context, handlers);
+  const anyPending = hasPendingPermission(permissions, panelTabs);
   const triggerEnabled =
     isCronJob && Boolean(handlers.trigger) && permissionAllows(permissions.trigger);
   const triggerDisabled = object.status === 'Suspended' || actionLoading;
@@ -325,7 +359,7 @@ export const resolveObjectActionPolicy = ({
     portForward.show && portForward.enabled && permissionAllows(permissions.portForward);
   const copyFiles = copyFilesOffered(object, handlers, capability);
   const copyFilesEnabled = copyFiles && permissionAllows(permissions.copyFiles);
-  const editYamlEnabled = editYaml && permissionAllows(permissions.editYaml);
+  const editYamlEnabled = panelTabs.editYaml && permissionAllows(permissions.editYaml);
   const deleteEnabled = Boolean(handlers.delete) && permissionAllows(permissions.delete);
 
   return {
@@ -354,6 +388,8 @@ export const resolveObjectActionPolicy = ({
     portForwardEnabled,
     copyFilesEnabled,
     editYamlEnabled,
+    viewLogsEnabled: isViewLogsEnabled(panelTabs.logs, permissions),
+    viewEventsEnabled: panelTabs.events,
     deleteEnabled,
   };
 };
@@ -370,6 +406,8 @@ export const objectActionPolicyIds = (policy: ObjectActionPolicy): ObjectActionI
     policy.portForward.show ? policy.portForward.actionId : null,
     policy.copyFilesEnabled ? OBJECT_ACTION_IDS.copyFiles : null,
     policy.editYamlEnabled ? OBJECT_ACTION_IDS.editYaml : null,
+    policy.viewLogsEnabled ? OBJECT_ACTION_IDS.viewLogs : null,
+    policy.viewEventsEnabled ? OBJECT_ACTION_IDS.viewEvents : null,
     policy.deleteEnabled ? OBJECT_ACTION_IDS.delete : null,
   ];
   return ids.filter((id): id is ObjectActionId => Boolean(id));

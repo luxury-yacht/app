@@ -9,6 +9,8 @@ type PayloadField string
 const (
 	ViewDetails              ID            = "view-details"
 	ViewMap                  ID            = "view-map"
+	ViewLogs                 ID            = "view-logs"
+	ViewEvents               ID            = "view-events"
 	GoToTable                ID            = "go-to-table"
 	GoToNamespace            ID            = "go-to-namespace"
 	Diff                     ID            = "diff"
@@ -105,6 +107,12 @@ func fixedPermission(id, slot, verb string, target fixedPermissionTarget) *Permi
 var Definitions = []Definition{
 	{Key: "viewDetails", ID: ViewDetails, Label: "Open Details"},
 	{Key: "viewMap", ID: ViewMap, Label: "Open Map"},
+	// Open Logs and Open Events open the object panel on that tab, so they have no
+	// backend action. Container logs are read from pods: get on pods/log, the
+	// pod's own or any in the namespace for the pods an object owns, gates the
+	// item as it does the panel's Logs tab.
+	{Key: "viewLogs", ID: ViewLogs, Label: "Open Logs", Permission: fixedPermission("view-logs", "viewLogs", "get", fixedPermissionTarget{group: "", version: "v1", kind: "Pod", subresource: "log", namespace: true, name: true})},
+	{Key: "viewEvents", ID: ViewEvents, Label: "Open Events"},
 	{Key: "goToTable", ID: GoToTable, Label: "Go to Table View"},
 	{Key: "goToNamespace", ID: GoToNamespace, Label: "Go to Namespace"},
 	{Key: "diff", ID: Diff, Label: "Diff"},

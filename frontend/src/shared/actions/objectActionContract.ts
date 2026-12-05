@@ -2,6 +2,7 @@
  * Frontend helpers for the backend-generated object-action catalog.
  */
 
+import type { KindPanelLogs } from '@shared/kinds/kindFacets';
 import {
   type CapabilityDescriptor,
   getPermissionKey,
@@ -174,6 +175,32 @@ export const buildEditYamlPermissionDescriptor = (
 export const buildEditYamlCapabilityDescriptor = (
   source: ObjectActionIdentitySource
 ): CapabilityDescriptor | null => toCapabilityDescriptor(buildEditYamlPermissionDescriptor(source));
+
+/**
+ * Get on pods/log, which container logs read: the pod's own for a pod, any pod's
+ * in the namespace for an object whose owned pods' logs it shows. It gates the
+ * panel's Logs tab and Open Logs in object menus; node logs need no such grant.
+ */
+export const buildViewLogsPermissionDescriptor = (
+  source: ObjectActionIdentitySource,
+  logs: KindPanelLogs
+): ObjectActionPermissionDescriptor | null => {
+  if (logs !== 'pod' && logs !== 'owned-pods') {
+    return null;
+  }
+  const descriptor = buildPermissionDescriptor(
+    OBJECT_ACTION_IDS.viewLogs,
+    OBJECT_ACTION_DEFINITIONS[OBJECT_ACTION_IDS.viewLogs].permission,
+    source
+  );
+  return descriptor && logs === 'owned-pods' ? { ...descriptor, name: undefined } : descriptor;
+};
+
+export const buildViewLogsCapabilityDescriptor = (
+  source: ObjectActionIdentitySource,
+  logs: KindPanelLogs
+): CapabilityDescriptor | null =>
+  toCapabilityDescriptor(buildViewLogsPermissionDescriptor(source, logs));
 
 export const buildNodeActionPermissionDescriptorMap = (
   source: ObjectActionIdentitySource

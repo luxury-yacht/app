@@ -10,6 +10,7 @@
 import {
   buildEditYamlCapabilityDescriptor,
   buildObjectActionCapabilityDescriptor,
+  buildViewLogsCapabilityDescriptor,
   type MutatingObjectActionId,
   OBJECT_ACTION_IDS,
 } from '@shared/actions/objectActionContract';
@@ -164,23 +165,13 @@ const addLogsCapabilityDescriptor = (
   accumulator: CapabilityDescriptorAccumulator,
   featureSupport: FeatureSupport
 ): void => {
-  if (featureSupport.logs !== 'pod' && featureSupport.logs !== 'owned-pods') {
-    return;
-  }
-  const isPod = featureSupport.logs === 'pod';
-  addCapabilityDescriptor(
-    accumulator,
-    {
-      id: 'view-logs',
-      verb: 'get',
-      group: isPod ? accumulator.context.group : '',
-      version: isPod ? accumulator.context.version : 'v1',
-      resourceKind: isPod ? accumulator.context.resourceKind : 'Pod',
-      name: isPod ? accumulator.context.name : undefined,
-      subresource: 'log',
-    },
-    'viewObjPanelLogs'
+  const descriptor = buildViewLogsCapabilityDescriptor(
+    { ...accumulator.context, kind: accumulator.context.resourceKind },
+    featureSupport.logs
   );
+  if (descriptor) {
+    addCapabilityDescriptor(accumulator, descriptor, 'viewObjPanelLogs');
+  }
 };
 
 const addShellPermission = (

@@ -23,7 +23,7 @@ export type ObjectActionName = (typeof OBJECT_ACTIONS)[keyof typeof OBJECT_ACTIO
 export const MUTATING_OBJECT_ACTION_IDS = catalog.mutatingIds;
 export type MutatingObjectActionId = (typeof MUTATING_OBJECT_ACTION_IDS)[number];
 export type ObjectActionPayloadField = 'replicas' | 'suspend' | 'drainOptions' | 'portForward' | 'debugContainer' | 'revision' | 'finalizer' | 'finalizerPath';
-export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'editYaml' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
+export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'editYaml' | 'viewLogs' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
 
 export interface GeneratedObjectActionPermission {
   id: string;
