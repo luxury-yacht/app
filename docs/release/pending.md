@@ -15,3 +15,6 @@
 ### Fixed
 
 - It's no longer possible to modify YAML in readonly mode.
+- Colors now update right away when you change the appearance.
+  - Pod colors in merged logs follow light/dark mode switches.
+  - Log and shell terminals pick up tint and accent changes.
