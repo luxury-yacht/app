@@ -104,6 +104,16 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    editor and reported through `errorHandler.handleInline`, never as a toast
    that would repeat them.
 
+## Opening in edit mode
+
+Edit YAML in object menus calls
+`openWithObject(ref, { initialTab: 'yaml', editYaml: true })`. `useObjectPanel`
+records the request (`Yaml/yamlEditRequests.ts`, keyed by panel id) only where
+it shows the panel on its YAML tab in this window, and panel eviction drops it.
+The YAML tab starts editing through its own Edit path once it is active, may
+edit, and shows the YAML; until then the request waits, and one made while
+already editing is spent.
+
 ## Known Gaps (accepted)
 
 - Deleting a field owned by another manager does not warn: SSA dry runs cannot
@@ -113,6 +123,10 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
   `x-kubernetes-list-type`; only SSA or precise JSON Patch fixes this.
 - A same-field change made by someone else during the edit is flagged as
   drift, but saving anyway still writes the draft's value, like kubectl edit.
+- Edit YAML for a panel in another native window focuses it without changing
+  its tab or editing, and a panel that floats into its own window on open
+  (floating default) shows YAML read-only: only the active view crosses
+  windows (`internal/panelwindow` `TabSnapshot`).
 
 ## Rejected Approaches
 

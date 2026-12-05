@@ -354,6 +354,7 @@ describe('ClusterViewNamespaces', () => {
 
     expect(await openRowMenu('payments')).toEqual([
       OBJECT_ACTION_IDS.viewDetails,
+      OBJECT_ACTION_IDS.editYaml,
       OBJECT_ACTION_IDS.goToNamespace,
       OBJECT_ACTION_IDS.diff,
       OBJECT_ACTION_IDS.delete,

@@ -119,3 +119,9 @@ export const lookupKindByName = (kind: string | null | undefined): KindFacets | 
   const name = kind?.trim().toLowerCase();
   return name ? (facetsByKindName.get(name) ?? null) : null;
 };
+
+/**
+ * Whether an object's panel has a YAML tab: a kind whose facets say so, or a
+ * kind without facets (a custom resource). Core Events and Helm releases have none.
+ */
+export const offersYamlTab = (facets: KindFacets | null): boolean => facets?.panel.yamlTab ?? true;

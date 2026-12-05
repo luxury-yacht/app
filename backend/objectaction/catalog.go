@@ -13,6 +13,7 @@ const (
 	GoToNamespace            ID            = "go-to-namespace"
 	Diff                     ID            = "diff"
 	ViewInvolved             ID            = "view-involved-object"
+	EditYAML                 ID            = "edit-yaml"
 	TriggerNow               ID            = "trigger-now"
 	Suspend                  ID            = "suspend"
 	Resume                   ID            = "resume"
@@ -108,6 +109,9 @@ var Definitions = []Definition{
 	{Key: "goToNamespace", ID: GoToNamespace, Label: "Go to Namespace"},
 	{Key: "diff", ID: Diff, Label: "Diff"},
 	{Key: "viewInvolvedObject", ID: ViewInvolved, Label: "View Object"},
+	// Edit YAML opens the object panel's YAML tab in edit mode, so it has no
+	// backend action; patch on the object, which the YAML save checks, gates it.
+	{Key: "editYaml", ID: EditYAML, Label: "Edit YAML", Permission: sourcePermission("edit-yaml", "editYaml", "patch")},
 	{Key: "triggerNow", ID: TriggerNow, Label: "Trigger Now", BackendAction: BackendTrigger, Permission: fixedPermission("trigger", "trigger", "create", fixedPermissionTarget{group: "batch", version: "v1", kind: "Job", subresource: "", namespace: true, name: false}), FrontendPermission: "batch/v1 Job create", BackendPermission: "resourcePermissionCheck(job, create)", DeniedReason: "trigger permission state"},
 	{Key: "suspend", ID: Suspend, Label: "Suspend", BackendAction: BackendSuspend, PayloadFields: []PayloadField{"suspend"}, Permission: fixedPermission("suspend", "suspend", "patch", fixedPermissionTarget{group: "batch", version: "v1", kind: "CronJob", subresource: "", namespace: true, name: true}), FrontendPermission: "batch/v1 CronJob patch", BackendPermission: "resourcePermissionCheck(cronjob, patch)", DeniedReason: "suspend permission state"},
 	{Key: "resume", ID: Resume, Label: "Resume", BackendAction: BackendSuspend, PayloadFields: []PayloadField{"suspend"}, Permission: fixedPermission("suspend", "suspend", "patch", fixedPermissionTarget{group: "batch", version: "v1", kind: "CronJob", subresource: "", namespace: true, name: true}), FrontendPermission: "batch/v1 CronJob patch", BackendPermission: "resourcePermissionCheck(cronjob, patch)", DeniedReason: "suspend permission state"},

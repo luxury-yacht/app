@@ -6,6 +6,7 @@
  */
 
 import type { ResourceLink } from '@core/refresh/types';
+import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
 import { lookupObjectActionKindCapability } from './objectActionCapabilities';
 import { OBJECT_ACTION_IDS, type ObjectActionId } from './objectActionContract';
 
@@ -58,6 +59,7 @@ export interface ObjectActionPermissionStatuses {
   delete?: PermissionStatus | null;
   portForward?: PermissionStatus | null;
   copyFiles?: PermissionStatus | null;
+  editYaml?: PermissionStatus | null;
   cordon?: PermissionStatus | null;
   drain?: PermissionStatus | null;
 }
@@ -71,6 +73,7 @@ export interface ObjectActionHandlerAvailability {
   delete?: boolean;
   portForward?: boolean;
   copyFiles?: boolean;
+  editYaml?: boolean;
   cordon?: boolean;
   drain?: boolean;
   trigger?: boolean;
@@ -103,6 +106,7 @@ export interface ObjectActionPolicy {
   drainEnabled: boolean;
   portForwardEnabled: boolean;
   copyFilesEnabled: boolean;
+  editYamlEnabled: boolean;
   deleteEnabled: boolean;
 }
 
@@ -150,6 +154,17 @@ const copyFilesOffered = (
     capability?.copyFiles && handlers.copyFiles && object.clusterId.trim() && object.namespace
   );
 
+// Edit YAML opens the object's panel on its YAML tab, so it sits beside Open
+// Details (never in the panel's own Actions menu), for kinds whose panel has one.
+const editYamlOffered = (
+  object: ObjectActionData,
+  context: 'gridtable' | 'object-map' | 'object-panel',
+  handlers: ObjectActionHandlerAvailability
+): boolean =>
+  context !== 'object-panel' &&
+  Boolean(handlers.editYaml) &&
+  offersYamlTab(lookupKindFacets(object));
+
 const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   if (typeof object.desiredReplicas === 'number' && Number.isFinite(object.desiredReplicas)) {
     return Math.max(0, object.desiredReplicas);
@@ -163,9 +178,15 @@ const extractDesiredReplicas = (object: ObjectActionData): number | null => {
   return Number.isFinite(candidate) ? Math.max(0, candidate) : null;
 };
 
-const hasPendingPermission = (permissions: ObjectActionPermissionStatuses): boolean =>
+// Edit YAML's check counts only where the item could be offered, so the
+// panel's own Actions menu does not wait for it.
+const hasPendingPermission = (
+  permissions: ObjectActionPermissionStatuses,
+  editYaml: boolean
+): boolean =>
   Boolean(
-    permissions.restart?.pending ||
+    (editYaml && permissions.editYaml?.pending) ||
+      permissions.restart?.pending ||
       permissions.rollback?.pending ||
       permissions.scale?.pending ||
       permissions.trigger?.pending ||
@@ -280,7 +301,8 @@ export const resolveObjectActionPolicy = ({
   const normalizedKind = capability?.kind ?? object.kind;
   const isCronJob = Boolean(capability?.trigger || capability?.suspend);
   const portForward = resolvePortForwardAvailability(object, handlers, capability);
-  const anyPending = hasPendingPermission(permissions);
+  const editYaml = editYamlOffered(object, context, handlers);
+  const anyPending = hasPendingPermission(permissions, editYaml);
   const triggerEnabled =
     isCronJob && Boolean(handlers.trigger) && permissionAllows(permissions.trigger);
   const triggerDisabled = object.status === 'Suspended' || actionLoading;
@@ -303,6 +325,7 @@ export const resolveObjectActionPolicy = ({
     portForward.show && portForward.enabled && permissionAllows(permissions.portForward);
   const copyFiles = copyFilesOffered(object, handlers, capability);
   const copyFilesEnabled = copyFiles && permissionAllows(permissions.copyFiles);
+  const editYamlEnabled = editYaml && permissionAllows(permissions.editYaml);
   const deleteEnabled = Boolean(handlers.delete) && permissionAllows(permissions.delete);
 
   return {
@@ -330,6 +353,7 @@ export const resolveObjectActionPolicy = ({
     drainEnabled,
     portForwardEnabled,
     copyFilesEnabled,
+    editYamlEnabled,
     deleteEnabled,
   };
 };
@@ -345,6 +369,7 @@ export const objectActionPolicyIds = (policy: ObjectActionPolicy): ObjectActionI
     policy.drainEnabled ? OBJECT_ACTION_IDS.drain : null,
     policy.portForward.show ? policy.portForward.actionId : null,
     policy.copyFilesEnabled ? OBJECT_ACTION_IDS.copyFiles : null,
+    policy.editYamlEnabled ? OBJECT_ACTION_IDS.editYaml : null,
     policy.deleteEnabled ? OBJECT_ACTION_IDS.delete : null,
   ];
   return ids.filter((id): id is ObjectActionId => Boolean(id));

@@ -1,5 +1,7 @@
 ### Added
 
+- Edit YAML in object context menus opens the object's YAML tab ready to edit.
+
 ### Changed
 
 - YAML search improvements.

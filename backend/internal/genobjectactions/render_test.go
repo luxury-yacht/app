@@ -97,3 +97,41 @@ func TestRenderOffersCopyFilesGatedByEitherPodExecGrant(t *testing.T) {
 		t.Errorf("exec grant verbs = %v, want get and create", verbs)
 	}
 }
+
+// Edit YAML opens the object panel's YAML tab in edit mode instead of going
+// through RunObjectAction, so it has no backend action. Its menu item is gated
+// by patch on the object itself, the verb the YAML save checks.
+func TestRenderOffersEditYAMLGatedByPatchOnTheObject(t *testing.T) {
+	catalog := renderedCatalog(t)
+
+	const id = "edit-yaml"
+	if got := catalog.IDs["editYaml"]; got != id {
+		t.Fatalf("editYaml id = %q, want %q", got, id)
+	}
+	definition, ok := catalog.Definitions[id]
+	if !ok {
+		t.Fatalf("no definition for %q", id)
+	}
+	if definition.BackendAction != "" {
+		t.Errorf("Edit YAML runs backend action %q; it must not go through RunObjectAction", definition.BackendAction)
+	}
+	for _, mutating := range catalog.MutatingIDs {
+		if mutating == id {
+			t.Errorf("%q is listed as a RunObjectAction action", id)
+		}
+	}
+	permission := definition.Permission
+	if permission == nil {
+		t.Fatal("Edit YAML carries no permission")
+	}
+	if permission.Verb != "patch" || permission.Slot != "editYaml" {
+		t.Errorf("Edit YAML permission = %s in slot %q, want patch in slot editYaml", permission.Verb, permission.Slot)
+	}
+	// The object's own kind and identity, not a fixed resource.
+	if permission.Group != nil || permission.ResourceKind != "" || permission.Subresource != "" {
+		t.Errorf("Edit YAML permission targets a fixed resource %+v, want the object itself", *permission)
+	}
+	if !permission.Namespace || !permission.Name {
+		t.Errorf("Edit YAML permission is scoped namespace=%t name=%t, want the object's namespace and name", permission.Namespace, permission.Name)
+	}
+}

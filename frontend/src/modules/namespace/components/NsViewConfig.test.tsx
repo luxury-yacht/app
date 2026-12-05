@@ -5,15 +5,18 @@
  * shares with the Autoscaling, Network, Quotas, RBAC, and Storage views
  * (modules/resource-grid/AggregatedResourceGridView.tsx). It lists the
  * namespace's ConfigMaps and Secrets from the backend's query in the visible
- * cluster, opens a row's object in its panel with full identity, offers Delete
- * only where the user may delete, deletes after confirmation, and lists every
- * namespace's objects under All Namespaces. Runs in the full app, navigated
+ * cluster, opens a row's object in its panel with full identity, opens it on
+ * its YAML tab already editing from Edit YAML where the user may patch it,
+ * offers Delete only where the user may delete, deletes after confirmation, and
+ * lists every namespace's objects under All Namespaces. Runs in the full app, navigated
  * through the sidebar, over a faked backend (test-utils/appState).
  */
 
+import { EditorView } from '@codemirror/view';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NamespaceConfigSummary } from '@/core/refresh/types';
+import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -104,6 +107,13 @@ const deleteTarget = (name: string, namespace = 'team-a') => ({
   name,
 });
 
+const panelButton = (label: string) =>
+  document.body.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+
+/** Whether the YAML editor takes typing: CodeMirror's content is editable. */
+const editorIsEditable = () =>
+  document.body.querySelector('.cm-content')?.getAttribute('contenteditable') === 'true';
+
 const rowTexts = () =>
   Array.from(view.container.querySelectorAll<HTMLElement>('.gridtable-row')).map((row) =>
     row.textContent?.trim()
@@ -155,6 +165,81 @@ describe('NsViewConfig', () => {
     expect(view.openPanels()).toEqual([
       { ...deleteTarget('app-config'), clusterName: dev.clusterName },
     ]);
+  });
+
+  it('opens a row’s object on its YAML tab, already editing, from Edit YAML', async () => {
+    const panel = app.servePanel(dev, deleteTarget('app-config'));
+    await start(() => [configMap('app-config')]);
+
+    expect(await openRowMenu('app-config')).toContain('Edit YAML');
+    await clickMenuItem('Edit YAML');
+
+    expect(view.openPanels()).toEqual([
+      { ...deleteTarget('app-config'), clusterName: dev.clusterName },
+    ]);
+    expect(
+      view.owners().objectPanels.getOwnedPanel(dev.clusterId, objectPanelId(panel.ref))?.activeView
+    ).toBe('yaml');
+    expect(panelButton('Save YAML')).not.toBeNull();
+    expect(editorIsEditable()).toBe(true);
+  });
+
+  it('edits again from Edit YAML when the object’s YAML tab is already showing', async () => {
+    app.servePanel(dev, deleteTarget('app-config'));
+    await start(() => [configMap('app-config')]);
+    await openRowMenu('app-config');
+    await clickMenuItem('Edit YAML');
+    await act(async () => requireValue(panelButton('Cancel edit'), 'expected Cancel edit').click());
+    await app.settle();
+    expect(editorIsEditable()).toBe(false);
+
+    await openRowMenu('app-config');
+    await clickMenuItem('Edit YAML');
+
+    expect(panelButton('Save YAML')).not.toBeNull();
+    expect(editorIsEditable()).toBe(true);
+  });
+
+  it('keeps unsaved edits when Edit YAML is chosen again while editing', async () => {
+    app.servePanel(dev, deleteTarget('app-config'));
+    await start(() => [configMap('app-config')]);
+    await openRowMenu('app-config');
+    await clickMenuItem('Edit YAML');
+    const editor = requireValue(
+      EditorView.findFromDOM(
+        requireValue(
+          document.body.querySelector<HTMLElement>('.cm-editor'),
+          'expected the YAML editor'
+        )
+      ),
+      'expected the editor view'
+    );
+    await act(async () => {
+      editor.dispatch({
+        changes: { from: editor.state.doc.length, insert: '\ndata:\n  mode: draft' },
+      });
+    });
+    // The pause before the user opens the menu outlasts the editor's typing
+    // latch (200ms in @uiw/react-codemirror), which defers outside value changes.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    await app.settle();
+
+    await openRowMenu('app-config');
+    await clickMenuItem('Edit YAML');
+
+    expect(editor.state.doc.toString()).toContain('mode: draft');
+    expect(panelButton('Save YAML')).not.toBeNull();
+  });
+
+  it('offers no Edit YAML where the user may not patch the object', async () => {
+    app.denyPermissions([{ verb: 'patch', resourceKind: 'ConfigMap', namespace: 'team-a' }]);
+    await start(() => [configMap('app-config')]);
+
+    const labels = await openRowMenu('app-config');
+    expect(labels).toContain('Open Details');
+    expect(labels).not.toContain('Edit YAML');
   });
 
   it('deletes a row’s object after confirmation where the user may delete it', async () => {

@@ -23,7 +23,7 @@ export type ObjectActionName = (typeof OBJECT_ACTIONS)[keyof typeof OBJECT_ACTIO
 export const MUTATING_OBJECT_ACTION_IDS = catalog.mutatingIds;
 export type MutatingObjectActionId = (typeof MUTATING_OBJECT_ACTION_IDS)[number];
 export type ObjectActionPayloadField = 'replicas' | 'suspend' | 'drainOptions' | 'portForward' | 'debugContainer' | 'revision' | 'finalizer' | 'finalizerPath';
-export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
+export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'editYaml' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer';
 
 export interface GeneratedObjectActionPermission {
   id: string;
@@ -112,12 +112,12 @@ func Render() ([]byte, error) {
 	for _, definition := range objectaction.Definitions {
 		id := string(definition.ID)
 		catalog.IDs[definition.Key] = id
-		generated := generatedDefinition{Label: definition.Label}
+		// A frontend-only action (Edit YAML) still carries the permission that gates it.
+		generated := generatedDefinition{Label: definition.Label, Permission: permissionValue(definition.Permission)}
 		if definition.BackendAction != "" {
 			fields := append([]objectaction.PayloadField{}, definition.PayloadFields...)
 			generated.BackendAction = definition.BackendAction
 			generated.PayloadFields = &fields
-			generated.Permission = permissionValue(definition.Permission)
 			generated.FrontendPermission = definition.FrontendPermission
 			generated.BackendPermission = definition.BackendPermission
 			generated.DeniedReason = definition.DeniedReason

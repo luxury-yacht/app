@@ -12,7 +12,7 @@ import type {
   ViewType,
 } from '@modules/object-panel/components/ObjectPanel/types';
 import { hasCompleteObjectMapReference } from '@modules/object-panel/objectPanelRef';
-import { type KindFacets, lookupKindFacets } from '@shared/kinds/kindFacets';
+import { type KindFacets, lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
 import { useShortcuts } from '@ui/shortcuts';
 import { useEffect, useMemo } from 'react';
 import { resolveResourceMetricsScope } from '@/core/resource-metrics';
@@ -57,7 +57,7 @@ const TAB_GATES: Record<PanelTab['id'], (context: TabContext) => boolean> = {
   logs: ({ capabilities }) => capabilities.hasObjPanelLogs,
   metrics: ({ objectData }) => resolveResourceMetricsScope(objectData).kind === 'domain',
   events: ({ facets }) => facets?.panel.eventsTab ?? true,
-  yaml: ({ facets }) => facets?.panel.yamlTab ?? true,
+  yaml: ({ facets }) => offersYamlTab(facets),
   shell: ({ capabilities }) => capabilities.hasShell,
   manifest: ({ isHelmRelease }) => isHelmRelease,
   values: ({ isHelmRelease }) => isHelmRelease,

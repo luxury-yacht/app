@@ -25,6 +25,7 @@ import {
   runObjectScale,
 } from '@shared/actions/objectActionClient';
 import {
+  buildEditYamlPermissionDescriptor,
   buildNodeActionPermissionDescriptorMap,
   buildObjectActionPermissionDescriptor,
   buildPodExecPermissionDescriptors,
@@ -55,6 +56,7 @@ import {
   type ObjectActionData,
   type ObjectActionHandlers,
 } from '@shared/hooks/useObjectActions';
+import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
 import { useCallback, useMemo, useState } from 'react';
 import {
   type PermissionCheck,
@@ -353,6 +355,10 @@ export const resolveObjectActionPermissions = (
       : null,
     portForward: actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.portForward, source),
     copyFiles: resolveCopyFilesPermission(permissionMap, source, capability),
+    editYaml: objectActionPermissionStatus(
+      permissionMap,
+      buildEditYamlPermissionDescriptor(targetSource)
+    ),
     ...nodePermissions,
   };
 };
@@ -374,9 +380,14 @@ const actionPermissionDescriptors = (object: ObjectActionData) => {
       ? Object.values(buildNodeActionPermissionDescriptorMap(source))
       : [];
   const execChecks = capability?.copyFiles ? buildPodExecPermissionDescriptors(source) : [];
+  // Edit YAML patches the object itself, and only kinds with a YAML tab offer it.
+  const editYamlCheck = offersYamlTab(lookupKindFacets(object))
+    ? buildEditYamlPermissionDescriptor(targetSource)
+    : null;
   return [
     ...supported.map((actionId) => buildObjectActionPermissionDescriptor(actionId, source)),
     buildObjectActionPermissionDescriptor(OBJECT_ACTION_IDS.delete, targetSource),
+    editYamlCheck,
     ...nodeChecks,
     ...execChecks,
   ].filter((descriptor) => descriptor !== null);
@@ -425,6 +436,7 @@ const buildNavigationHandlers = ({
   const actionObject = object as ObjectActionReference;
   return {
     onOpen: onOpen ? () => onOpen(actionObject) : undefined,
+    onEditYaml: () => openWithObject(actionObject, { initialTab: 'yaml', editYaml: true }),
     onNavigateView: resolveNavigateViewHandler(
       onNavigateView ? () => onNavigateView(actionObject) : undefined,
       () => navigateToView(actionObject),

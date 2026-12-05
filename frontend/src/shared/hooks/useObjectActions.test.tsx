@@ -797,4 +797,92 @@ describe('buildObjectActionItems', () => {
       )
     ).toMatchObject({ actionId: OBJECT_ACTION_IDS.suspend });
   });
+
+  describe('Edit YAML', () => {
+    const configMap = {
+      kind: 'ConfigMap',
+      group: '',
+      version: 'v1',
+      name: 'app-config',
+      namespace: 'team-a',
+      clusterId: 'cluster-a',
+    };
+    const allowed = { allowed: true, pending: false };
+    const labels = (items: ContextMenuItem[]) =>
+      items.map((item) => ('divider' in item ? 'divider' : item.label));
+
+    it('follows Open Details where the user may patch the object, and runs its handler', () => {
+      let invoked = false;
+      const items = buildObjectActionItems({
+        object: configMap,
+        context: 'gridtable',
+        handlers: {
+          onOpen: () => undefined,
+          onEditYaml: () => {
+            invoked = true;
+          },
+        },
+        permissions: { editYaml: allowed },
+      });
+
+      expect(labels(items).slice(0, 2)).toEqual([
+        objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
+        objectActionLabel(OBJECT_ACTION_IDS.editYaml),
+      ]);
+      const item = findAction(items, OBJECT_ACTION_IDS.editYaml);
+      if (!item || !('onClick' in item)) {
+        throw new Error('Edit YAML item missing onClick');
+      }
+      item.onClick?.();
+      expect(invoked).toBe(true);
+    });
+
+    it.each([
+      ['a core Event', { ...configMap, kind: 'Event' }, false],
+      [
+        'a Helm release',
+        { ...configMap, kind: 'HelmRelease', group: 'helm.sh', version: 'v3' },
+        false,
+      ],
+      ['a custom resource', { ...configMap, kind: 'Widget', group: 'example.com' }, true],
+    ])('is offered for %s only when its panel has a YAML tab', (_name, object, offered) => {
+      const items = buildObjectActionItems({
+        object,
+        context: 'object-map',
+        handlers: { onOpen: () => undefined, onEditYaml: () => undefined },
+        permissions: { editYaml: allowed },
+      });
+
+      expect(Boolean(findAction(items, OBJECT_ACTION_IDS.editYaml))).toBe(offered);
+    });
+
+    it('is not offered in the object panel’s own Actions menu', () => {
+      const items = buildObjectActionItems({
+        object: configMap,
+        context: 'object-panel',
+        handlers: { onEditYaml: () => undefined },
+        permissions: { editYaml: allowed },
+      });
+
+      expect(findAction(items, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+    });
+
+    it('waits for the patch permission and is not offered when it is denied', () => {
+      const build = (editYaml: { allowed: boolean; pending: boolean }) =>
+        buildObjectActionItems({
+          object: configMap,
+          context: 'gridtable',
+          handlers: { onOpen: () => undefined, onEditYaml: () => undefined },
+          permissions: { editYaml },
+        });
+
+      const pending = build({ allowed: false, pending: true });
+      expect(findAction(pending, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+      expect(labels(pending)).toContain('Awaiting permissions...');
+
+      const denied = build({ allowed: false, pending: false });
+      expect(findAction(denied, OBJECT_ACTION_IDS.editYaml)).toBeUndefined();
+      expect(labels(denied)).not.toContain('Awaiting permissions...');
+    });
+  });
 });

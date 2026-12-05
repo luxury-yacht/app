@@ -8,6 +8,7 @@
  */
 
 import {
+  buildEditYamlCapabilityDescriptor,
   buildObjectActionCapabilityDescriptor,
   type MutatingObjectActionId,
   OBJECT_ACTION_IDS,
@@ -134,7 +135,13 @@ const addObjectActionCapability = (
 
 const addYamlCapabilityDescriptors = (accumulator: CapabilityDescriptorAccumulator): void => {
   addCapabilityDescriptor(accumulator, { id: 'view-yaml', verb: 'get' }, 'viewYaml');
-  addCapabilityDescriptor(accumulator, { id: 'edit-yaml', verb: 'patch' }, 'editYaml');
+  const editYaml = buildEditYamlCapabilityDescriptor({
+    ...accumulator.context,
+    kind: accumulator.context.resourceKind,
+  });
+  if (editYaml) {
+    addCapabilityDescriptor(accumulator, editYaml, 'editYaml');
+  }
 };
 
 const addFinalizerRemovalCapabilityDescriptors = (

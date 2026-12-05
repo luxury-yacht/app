@@ -42,7 +42,7 @@ export interface ObjectActionIdentitySource {
 
 export interface ObjectActionPermissionDescriptor {
   id: string;
-  // Copy Files is gated here without being a RunObjectAction action.
+  // Copy Files and Edit YAML are gated here without being RunObjectAction actions.
   actionId: ObjectActionId;
   slot: ObjectActionPermissionSlot;
   clusterId?: string;
@@ -133,11 +133,9 @@ export const buildObjectActionPermissionDescriptor = (
 ): ObjectActionPermissionDescriptor | null =>
   buildPermissionDescriptor(actionId, requiredRunContract(actionId).permission, source);
 
-export const buildObjectActionCapabilityDescriptor = (
-  actionId: MutatingObjectActionId,
-  source: ObjectActionIdentitySource
+const toCapabilityDescriptor = (
+  descriptor: ObjectActionPermissionDescriptor | null
 ): CapabilityDescriptor | null => {
-  const descriptor = buildObjectActionPermissionDescriptor(actionId, source);
   if (!descriptor) {
     return null;
   }
@@ -153,6 +151,29 @@ export const buildObjectActionCapabilityDescriptor = (
     subresource: descriptor.subresource,
   };
 };
+
+export const buildObjectActionCapabilityDescriptor = (
+  actionId: MutatingObjectActionId,
+  source: ObjectActionIdentitySource
+): CapabilityDescriptor | null =>
+  toCapabilityDescriptor(buildObjectActionPermissionDescriptor(actionId, source));
+
+/**
+ * Patch on the object itself, which the YAML tab's save needs: it gates the
+ * tab's Edit button and Edit YAML in object menus.
+ */
+export const buildEditYamlPermissionDescriptor = (
+  source: ObjectActionIdentitySource
+): ObjectActionPermissionDescriptor | null =>
+  buildPermissionDescriptor(
+    OBJECT_ACTION_IDS.editYaml,
+    OBJECT_ACTION_DEFINITIONS[OBJECT_ACTION_IDS.editYaml].permission,
+    source
+  );
+
+export const buildEditYamlCapabilityDescriptor = (
+  source: ObjectActionIdentitySource
+): CapabilityDescriptor | null => toCapabilityDescriptor(buildEditYamlPermissionDescriptor(source));
 
 export const buildNodeActionPermissionDescriptorMap = (
   source: ObjectActionIdentitySource

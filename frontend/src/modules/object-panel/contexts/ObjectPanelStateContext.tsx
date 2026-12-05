@@ -18,6 +18,7 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { clearHelmValuesView } from '@modules/object-panel/components/ObjectPanel/Helm/helmValuesViewCache';
 import { clearLogViewerPrefs } from '@modules/object-panel/components/ObjectPanel/Logs/logViewerPrefsCache';
 import type { ViewType } from '@modules/object-panel/components/ObjectPanel/types';
+import { clearYamlEditRequest } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import { getObjectPanelScopeEvictions } from '@modules/object-panel/objectPanelRef';
 import type React from 'react';
 import {
@@ -110,6 +111,7 @@ const evictRemovedPanelCaches = (
         evictPanelScopes(ref);
         clearLogViewerPrefs(panelId);
         clearHelmValuesView(panelId);
+        clearYamlEditRequest(panelId);
       }
     }
   }

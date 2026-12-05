@@ -28,6 +28,7 @@ import { setWindowIdentity } from '@/core/window-identity';
 import { resetHelmValuesViewCacheForTesting } from '@/modules/object-panel/components/ObjectPanel/Helm/helmValuesViewCache';
 import { resetLogViewerPrefsCacheForTesting } from '@/modules/object-panel/components/ObjectPanel/Logs/logViewerPrefsCache';
 import { resetNodeLogDiscoveryCacheForTesting } from '@/modules/object-panel/components/ObjectPanel/NodeLogs/nodeLogsApi';
+import { resetYamlEditRequestsForTesting } from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import { resetObjectPanelTabRequestsForTesting } from '@/modules/object-panel/objectPanelTabRequests';
 import { resetAcknowledgedPanelTransfersForTesting } from '@/PanelWindowApp';
 import { setPendingFocusRequest } from '@/shared/components/tables/hooks/useGridTableExternalFocus';
@@ -66,6 +67,7 @@ export const resetAppModuleState = (): void => {
   resetHelmValuesViewCacheForTesting();
   resetNodeLogDiscoveryCacheForTesting();
   resetObjectPanelTabRequestsForTesting();
+  resetYamlEditRequestsForTesting();
   resetAcknowledgedPanelTransfersForTesting();
   resetPanelPublicationQueuesForTesting();
   resetRendererReadinessForTesting();

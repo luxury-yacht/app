@@ -142,8 +142,8 @@ failure behavior, and diagnostics.
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
   coordinates presentation and request shape; it replaces no evaluator.
-- Copy Files is the one permission-gated action with no backend action: it
-  opens a dialog whose own commands check access
+- Copy Files and Edit YAML are the permission-gated actions with no backend
+  action. Copy Files opens a dialog whose own commands check access
   ([file-copy.md](../workflows/file-copy.md)), so it never goes through
   `RunObjectAction` and is not a batch action. Its menu gate is the catalog's
   `PodExecPermissions` (generated as `POD_EXEC_PERMISSIONS`): get and create on
@@ -152,6 +152,14 @@ failure behavior, and diagnostics.
   not disabled, while that is denied or unanswered. The gate is
   namespace-level like Port Forward's, so a role granting exec only through
   `resourceNames` shows the Shell tab without the menu item.
+- Edit YAML opens the object's panel on its YAML tab in edit mode
+  ([YAML editing](yaml-editing.md#opening-in-edit-mode)). Its catalog
+  permission is patch on the object itself, the check the YAML save makes;
+  `buildEditYamlPermissionDescriptor` builds it for both the menu item and the
+  YAML tab's Edit button. Table and object-map menus offer it beside Open
+  Details for kinds whose panel has a YAML tab (`offersYamlTab`: every kind
+  except core Event and the Helm release), absent while patch is denied or
+  unanswered; the panel's own Actions menu does not.
 - A target may carry the object's `uid`. The action is then held to that object.
   For a delete, patch, or scale the API server does the refusing: the delete
   sends the UID as a precondition (`common.UserDeleteOptions`), the patch sets

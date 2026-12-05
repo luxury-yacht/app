@@ -31,12 +31,15 @@ import {
   RollbackIcon,
   ScaleIcon,
 } from '@shared/components/icons/SharedIcons';
+import { YamlEditIcon } from '@shared/components/icons/YamlIcons';
 import { resourceLinkDisplayKind } from '@shared/utils/resourceLinkIdentity';
 import { eventBus } from '@/core/events';
 
 // Action handlers
 export interface ObjectActionHandlers {
   onOpen?: () => void;
+  // Open the object's panel on its YAML tab, already editing.
+  onEditYaml?: () => void;
   onNavigateView?: () => void;
   onRestart?: () => void;
   onRollback?: () => void;
@@ -82,6 +85,7 @@ export interface BuildObjectActionsOptions {
     delete?: PermissionStatus | null;
     portForward?: PermissionStatus | null;
     copyFiles?: PermissionStatus | null;
+    editYaml?: PermissionStatus | null;
     cordon?: PermissionStatus | null;
     drain?: PermissionStatus | null;
   };
@@ -103,6 +107,21 @@ const buildOpenItem = ({
     label: objectActionLabel(OBJECT_ACTION_IDS.viewDetails),
     icon: <OpenIcon />,
     onClick: handlers.onOpen,
+  };
+};
+
+const buildEditYamlItem = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers
+): ContextMenuItem | null => {
+  if (!policy.editYamlEnabled || !handlers.onEditYaml) {
+    return null;
+  }
+  return {
+    actionId: OBJECT_ACTION_IDS.editYaml,
+    label: objectActionLabel(OBJECT_ACTION_IDS.editYaml),
+    icon: <YamlEditIcon />,
+    onClick: handlers.onEditYaml,
   };
 };
 
@@ -198,9 +217,13 @@ const buildNavigationItems = ({
   object,
   context,
   handlers,
-}: Pick<BuildObjectActionsOptions, 'object' | 'context' | 'handlers'>): ContextMenuItem[] =>
+  policy,
+}: Pick<BuildObjectActionsOptions, 'object' | 'context' | 'handlers'> & {
+  policy: ObjectActionPolicy;
+}): ContextMenuItem[] =>
   compactMenuItems([
     buildOpenItem({ context, handlers }),
+    buildEditYamlItem(policy, handlers),
     buildObjectMapItem(handlers),
     buildTableNavigationItem({ context, handlers }),
     buildGoToNamespaceItem(object, handlers),
@@ -431,6 +454,7 @@ export function buildObjectActionItems({
       delete: Boolean(handlers.onDelete),
       portForward: Boolean(handlers.onPortForward),
       copyFiles: Boolean(handlers.onCopyFiles),
+      editYaml: Boolean(handlers.onEditYaml),
       cordon: Boolean(handlers.onCordon),
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),
@@ -439,7 +463,7 @@ export function buildObjectActionItems({
     permissions,
     actionLoading,
   });
-  const menuItems = buildNavigationItems({ object, context, handlers });
+  const menuItems = buildNavigationItems({ object, context, handlers, policy });
   if (menuItems.length > 0 && policy.hasActionSection) {
     menuItems.push({ divider: true });
   }

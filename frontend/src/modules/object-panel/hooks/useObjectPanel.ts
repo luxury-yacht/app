@@ -19,6 +19,7 @@ import {
 
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import type { ViewType } from '@modules/object-panel/components/ObjectPanel/types';
+import { requestYamlEdit } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
 import { useObjectPanelState } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import { assertObjectRefHasRequiredIdentity } from '@shared/utils/objectIdentity';
@@ -33,14 +34,21 @@ import { getPreference } from '@/core/settings/appPreferences';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { errorHandler, reportOperationalError } from '@/utils/errorHandler';
 
-export interface OpenWithObjectOptions {
-  /**
-   * Sub-tab to activate after the panel opens. Used by callers like
-   * the workloads "Map" right-click action that want to land on
-   * a specific tab instead of Details.
-   */
-  initialTab?: ViewType;
-}
+export type OpenWithObjectOptions =
+  | {
+      /**
+       * Sub-tab to activate after the panel opens. Used by callers like
+       * the workloads "Map" right-click action that want to land on
+       * a specific tab instead of Details.
+       */
+      initialTab?: ViewType;
+      editYaml?: never;
+    }
+  | {
+      initialTab: 'yaml';
+      /** Edit YAML from object menus: the YAML tab starts editing once it can. */
+      editYaml: true;
+    };
 
 // ---------------------------------------------------------------------------
 // CurrentObjectPanelContext
@@ -148,9 +156,12 @@ export function useObjectPanel() {
   );
 
   const updateExistingPanelView = useCallback(
-    (clusterId: string, panelId: string, initialTab?: ViewType) => {
-      if (initialTab) {
-        setObjectPanelActiveTab(clusterId, panelId, initialTab);
+    (clusterId: string, panelId: string, options?: OpenWithObjectOptions) => {
+      if (options?.editYaml) {
+        requestYamlEdit(panelId);
+      }
+      if (options?.initialTab) {
+        setObjectPanelActiveTab(clusterId, panelId, options.initialTab);
       }
     },
     [setObjectPanelActiveTab]
@@ -161,12 +172,15 @@ export function useObjectPanel() {
       tab: panelwindow.TabSnapshot,
       enriched: PanelTarget,
       shouldAutoFloat: boolean,
-      requestedView?: ViewType
+      options?: OpenWithObjectOptions
     ) => {
       const panelId = panelTargetId(enriched);
       const restored = panelTargetFromSnapshot(tab);
       if (!activateObjectCluster(restored.clusterId)) {
         return;
+      }
+      if (options?.editYaml) {
+        requestYamlEdit(panelId);
       }
       onRowClick(isNonObjectPanelRef(restored) ? restored : { ...enriched, ...tab.objectRef }, {
         pendingNativeOpen: shouldAutoFloat,
@@ -176,7 +190,7 @@ export function useObjectPanel() {
       setObjectPanelActiveTab(
         restored.clusterId,
         panelId,
-        (requestedView ?? tab.activeView) as ViewType
+        (options?.initialTab ?? tab.activeView) as ViewType
       );
       if (shouldAutoFloat) {
         pendingFloatPanelIdRef.current = panelId;
@@ -202,7 +216,6 @@ export function useObjectPanel() {
       }
       const panelId = panelTargetId(enriched);
       const ownedPanel = getOwnedPanel(enriched.clusterId, panelId);
-      const requestedView = options?.initialTab;
       const shouldAutoFloat =
         !panelWindowRole &&
         ownedPanel === null &&
@@ -216,13 +229,15 @@ export function useObjectPanel() {
             return;
           }
           if (!result.render) {
+            // A panel shown in another window is focused there; only one
+            // shown here takes the requested view.
             if (ownedPanel) {
-              updateExistingPanelView(enriched.clusterId, panelId, requestedView);
+              updateExistingPanelView(enriched.clusterId, panelId, options);
             }
             return;
           }
 
-          mountSharedPanel(result.panel.tab, enriched, shouldAutoFloat, requestedView);
+          mountSharedPanel(result.panel.tab, enriched, shouldAutoFloat, options);
         })
         .catch((error) =>
           reportOperationalError(error, {
