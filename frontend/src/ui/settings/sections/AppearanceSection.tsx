@@ -26,16 +26,7 @@ import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
 import ToggleSwitch from '@shared/components/ToggleSwitch';
 import { errorHandler } from '@utils/errorHandler';
 import {
-  MAX_BRIGHTNESS_OFFSET,
-  MAX_SATURATION,
-  PALETTE_BRIGHTNESS_RANGE,
-  PALETTE_SATURATION_RANGE,
-  type PaletteTint,
-} from '@utils/paletteTint';
-import {
-  type CSSProperties,
   type Dispatch,
-  Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
@@ -50,14 +41,8 @@ import { useAppearanceMode } from '@/core/contexts/AppearanceModeContext';
 import {
   type AppearanceMode,
   getPreferenceMetadata,
-  repairThemeFieldValue,
   type ThemeChanges,
 } from '@/core/settings/appPreferences';
-import {
-  THEME_FIELD_SPECS,
-  type ThemeFieldKey,
-  type ThemeFieldValues,
-} from '@/core/settings/appPreferences.generated';
 import {
   DEFAULT_THEME_FIELDS,
   type ThemeMode,
@@ -70,13 +55,11 @@ import { setWindowThemePreview } from '@/core/settings/windowTheme';
 import { changeAppearanceMode } from '@/utils/appearanceMode';
 import AppearanceColorControl from './AppearanceColorControl';
 import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
+import { type ChangeThemeFields, SAVE_DELAY_MS, ThemeTintControls } from './ThemeTintControls';
 import { useThemeAutosave } from './useThemeAutosave';
 import { useThemes } from './useThemes';
 
 const DEFAULT_THEME_ID = 'default';
-
-/** Slider drags and color-picker moves save once they pause this long. */
-const SAVE_DELAY_MS = 300;
 
 /** The built-in accent and link colors an empty theme field leaves in place. */
 const BUILT_IN_ACCENT: Record<ThemeMode, string> = { light: '#326ce5', dark: '#f59e0b' };
@@ -125,20 +108,13 @@ const isDefaultTheme = (theme: types.Theme) => theme.id === DEFAULT_THEME_ID;
 const findTheme = (themes: readonly types.Theme[], id: string | null | undefined) =>
   themes.find((theme) => theme.id === id);
 
-/** Changes one color field of the edited theme; with a delay, the save waits for edits to pause. */
-type ChangeThemeField = <K extends ThemeFieldKey>(
-  key: K,
-  value: ThemeFieldValues[K],
-  delayMs?: number
-) => void;
-
 interface EditedTheme {
   /** The theme the controls edit, with its unsaved changes; null before any theme is known. */
   edited: types.Theme | null;
   /** The theme this window uses. */
   ownThemeId: string | null;
   pick: (themeId: string) => void;
-  change: ChangeThemeField;
+  change: ChangeThemeFields;
   /** Saves changes to a theme after the edits before it; resolves to whether it saved. */
   save: (themeId: string, changes: ThemeChanges) => Promise<boolean>;
   /** Adds a theme after the edits before it; resolves to whether it was added. */
@@ -186,12 +162,11 @@ function useEditedTheme(themes: readonly types.Theme[], writes: ThemeWrites): Ed
   }, [edited]);
   useEffect(() => () => setWindowThemePreview(null), []);
 
-  const change: ChangeThemeField = (key, value, delayMs) => {
+  const change: ChangeThemeFields = (changes, delayMs) => {
     if (!edited) {
       return;
     }
     const themeId = edited.id;
-    const changes: ThemeChanges = { [key]: value };
     setUnsaved((current) => ({
       themeId,
       changes: current?.themeId === themeId ? { ...current.changes, ...changes } : changes,
@@ -230,186 +205,28 @@ function useEditedTheme(themes: readonly types.Theme[], writes: ThemeWrites): Ed
   };
 }
 
-type PaletteSliderStyle = CSSProperties & {
-  '--palette-slider-thumb'?: string;
-};
-
 const appearanceModeOptions = [
   { value: 'system', label: 'System', icon: AppearanceModeIcon },
   { value: 'light', label: 'Light', icon: LightModeIcon },
   { value: 'dark', label: 'Dark', icon: DarkModeIcon },
 ] as const;
 
-const buildPaletteSliderStyle = (thumbColor: string, background?: string): PaletteSliderStyle => ({
-  '--palette-slider-thumb': thumbColor,
-  ...(background ? { background } : {}),
-});
-
-const paletteFields = [
-  { field: 'hue', label: 'Hue', suffix: '°' },
-  { field: 'saturation', label: 'Saturation', suffix: '%' },
-  { field: 'brightness', label: 'Brightness', suffix: '' },
-] as const;
-
-type PaletteField = (typeof paletteFields)[number]['field'];
-
-const paletteSliderStyles = ({
-  hue,
-  saturation,
-  brightness,
-}: PaletteTint): Record<PaletteField, PaletteSliderStyle> => {
-  const saturationOffset = (saturation / PALETTE_SATURATION_RANGE) * MAX_SATURATION;
-  const lightness = Math.min(
-    99,
-    Math.max(1, 50 + (brightness / PALETTE_BRIGHTNESS_RANGE) * MAX_BRIGHTNESS_OFFSET)
-  );
-  return {
-    hue: buildPaletteSliderStyle(`hsl(${hue}, 100%, 50%)`),
-    saturation: buildPaletteSliderStyle(
-      `hsl(${hue}, ${saturationOffset}%, 50%)`,
-      `linear-gradient(to right, hsl(0, 0%, 50%), hsl(${hue}, ${MAX_SATURATION}%, 50%))`
-    ),
-    brightness: buildPaletteSliderStyle(`hsl(${hue}, ${saturationOffset}%, ${lightness}%)`),
-  };
-};
-
-/** A tint value that becomes a text field when clicked: Enter applies a whole number; Escape or leaving cancels. */
-function PaletteValue({
-  label,
-  value,
-  suffix,
-  signed,
-  onCommit,
-}: Readonly<{
-  label: string;
-  value: number;
-  suffix: string;
-  signed: boolean;
-  onCommit: (value: number) => void;
-}>) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const editing = draft !== null;
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
-
-  const commit = () => {
-    const parsed = Number.parseInt(draft ?? '', 10);
-    setDraft(null);
-    if (!Number.isNaN(parsed)) {
-      onCommit(parsed);
-    }
-  };
-
-  if (editing) {
-    return (
-      <input
-        ref={inputRef}
-        className="palette-slider-value palette-hex-input"
-        aria-label={`${label} value`}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            setDraft(null);
-          } else {
-            e.stopPropagation();
-          }
-        }}
-        onBlur={() => setDraft(null)}
-        maxLength={4}
-      />
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="palette-slider-value palette-hex-clickable"
-      onClick={() => setDraft(String(value))}
-      title="Click to edit value"
-    >
-      {signed && value > 0 ? '+' : ''}
-      {value}
-      {suffix}
-    </button>
-  );
-}
-
-function PaletteControls({
-  tint,
-  mode,
-  onChange,
-}: Readonly<{ tint: PaletteTint; mode: ThemeMode; onChange: ChangeThemeField }>) {
-  const elementIdPrefix = useId();
-  const keys = themeFieldKeys[mode];
-  const styles = paletteSliderStyles(tint);
-  // Typed and dragged values settle the way the backend repairs a saved theme.
-  const change = (field: PaletteField, raw: number, delayMs?: number) =>
-    onChange(keys[field], repairThemeFieldValue(keys[field], raw), delayMs);
-  return (
-    <SettingRow
-      title="Tint"
-      help="Overall tint in the UI. Hue sets the color, saturation increases the strength, and brightness lightens or darkens."
-    >
-      <div className="palette-tint-controls">
-        {paletteFields.map(({ field, label, suffix }) => {
-          const spec = THEME_FIELD_SPECS[keys[field]];
-          return (
-            <Fragment key={field}>
-              <label htmlFor={`${elementIdPrefix}-palette-${field}`}>{label}</label>
-              <input
-                type="range"
-                id={`${elementIdPrefix}-palette-${field}`}
-                className={`palette-slider palette-slider-${field}`}
-                min={spec.min}
-                max={spec.max}
-                value={tint[field]}
-                onChange={(e) => change(field, Number(e.target.value), SAVE_DELAY_MS)}
-                style={styles[field]}
-              />
-              <PaletteValue
-                label={label}
-                value={tint[field]}
-                suffix={suffix}
-                signed={field === 'brightness'}
-                onCommit={(value) => change(field, value)}
-              />
-              <button
-                type="button"
-                className="palette-row-reset"
-                onClick={() => onChange(keys[field], spec.defaultValue)}
-                disabled={tint[field] === spec.defaultValue}
-                title={`Reset ${label}`}
-              >
-                ↺
-              </button>
-            </Fragment>
-          );
-        })}
-      </div>
-    </SettingRow>
-  );
-}
-
 function ThemeColorControls({
+  themeId,
   colors,
   mode,
   onChange,
-}: Readonly<{ colors: ThemeModeColors; mode: ThemeMode; onChange: ChangeThemeField }>) {
+}: Readonly<{
+  themeId: string;
+  colors: ThemeModeColors;
+  mode: ThemeMode;
+  onChange: ChangeThemeFields;
+}>) {
   const elementIdPrefix = useId();
   const keys = themeFieldKeys[mode];
   return (
     <>
-      <PaletteControls tint={colors.tint} mode={mode} onChange={onChange} />
+      <ThemeTintControls themeId={themeId} tint={colors.tint} mode={mode} onChange={onChange} />
 
       <SettingRow
         title="Preserve background"
@@ -418,7 +235,7 @@ function ThemeColorControls({
         <ToggleSwitch
           id={`${elementIdPrefix}-palette-preserve-background`}
           checked={colors.tint.preserveBackground}
-          onChange={(enabled) => onChange(keys.preserveBackground, enabled)}
+          onChange={(enabled) => onChange({ [keys.preserveBackground]: enabled })}
           ariaLabel="Preserve background"
         />
       </SettingRow>
@@ -428,8 +245,8 @@ function ThemeColorControls({
         help="Used for active states, focus, and other elements that require emphasis."
         value={colors.accent}
         defaultColor={BUILT_IN_ACCENT[mode]}
-        onChange={(hex) => onChange(keys.accent, hex, SAVE_DELAY_MS)}
-        onReset={() => onChange(keys.accent, '')}
+        onChange={(hex) => onChange({ [keys.accent]: hex }, SAVE_DELAY_MS)}
+        onReset={() => onChange({ [keys.accent]: '' })}
       />
 
       <AppearanceColorControl
@@ -437,8 +254,8 @@ function ThemeColorControls({
         help="Color of inline links in throughout the app."
         value={colors.link}
         defaultColor={BUILT_IN_LINK[mode]}
-        onChange={(hex) => onChange(keys.link, hex, SAVE_DELAY_MS)}
-        onReset={() => onChange(keys.link, '')}
+        onChange={(hex) => onChange({ [keys.link]: hex }, SAVE_DELAY_MS)}
+        onReset={() => onChange({ [keys.link]: '' })}
       />
     </>
   );
@@ -1033,6 +850,7 @@ function AppearanceSection() {
       </div>
 
       <ThemeColorControls
+        themeId={editor.edited?.id ?? ''}
         colors={themeModeColors(editor.edited ?? DEFAULT_THEME_FIELDS, resolvedMode)}
         mode={resolvedMode}
         onChange={editor.change}

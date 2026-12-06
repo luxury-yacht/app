@@ -5,7 +5,11 @@
  * applied to the page. The color controls start on the theme this window
  * uses and save every tint, preserve-background, accent, and link edit or
  * reset to that saved theme as you go (bounded, normalized, and sending only
- * the fields changed, so a rename saved just before is kept); picking another
+ * the fields changed, so a rename saved just before is kept). A tint color is
+ * one click, and choosing one for an untinted theme (swatch or Hue slider)
+ * also gives it medium strength; Strength and Brightness presets light only on
+ * their exact values, and the Advanced sliders open by themselves for a tint
+ * between the presets. Picking another
  * theme edits that one instead and previews it in this window until Settings
  * closes, and a waiting edit of the first theme still saves. A failed save is
  * reported and the controls return to the saved theme; deleting a theme drops
@@ -133,6 +137,32 @@ const slide = async (field: string, value: string) => {
   await act(async () => setInputValue(slider(field), value));
 };
 
+/** The buttons of a labeled choice group (tint colors, presets, appearance mode). */
+const choices = (group: string) =>
+  Array.from(
+    view.container.querySelectorAll<HTMLButtonElement>(`fieldset[aria-label="${group}"] button`)
+  );
+const choiceName = (button: HTMLButtonElement) => controlName(button) || button.textContent;
+const choice = (group: string, name: string) =>
+  requireValue(
+    choices(group).find((button) => choiceName(button) === name),
+    `expected ${name} in ${group}`
+  );
+/** The names of a group's pressed choices. */
+const pressed = (group: string) =>
+  choices(group)
+    .filter((button) => button.getAttribute('aria-pressed') === 'true')
+    .map(choiceName);
+
+/** The Advanced disclosure that holds the tint sliders. */
+const advanced = () =>
+  requireValue(
+    Array.from(view.container.querySelectorAll('details')).find(
+      (details) => details.querySelector('summary')?.textContent === 'Advanced'
+    ),
+    'expected the Advanced tint sliders'
+  );
+
 const rootStyle = (property: string) => document.documentElement.style.getPropertyValue(property);
 const link = () => rootStyle('--color-object-panel-link');
 
@@ -249,7 +279,9 @@ describe('AppearanceSection', () => {
 
     await slide('hue', '210');
     await flushDebouncedSaves();
-    expect(sentUpdates()).toEqual([{ id: 'dev', changes: { paletteHueLight: 210 } }]);
+    expect(sentUpdates()).toEqual([
+      { id: 'dev', changes: { paletteHueLight: 210, paletteSaturationLight: 65 } },
+    ]);
 
     await editTheme('Paper');
     expect(link()).toBe('#654321');
@@ -357,7 +389,7 @@ describe('AppearanceSection', () => {
     expect(savedTint()).toEqual([120, 35, -10]);
 
     for (const [field, expected] of [
-      ['Saturation', [120, 0, -10]],
+      ['Strength', [120, 0, -10]],
       ['Brightness', [120, 0, 0]],
       ['Hue', [0, 0, 0]],
     ] as const) {
@@ -370,6 +402,88 @@ describe('AppearanceSection', () => {
       await flushDebouncedSaves();
       expect(savedTint()).toEqual(expected);
     }
+  });
+
+  it('picks a tint color in one click, giving an untinted theme medium strength', async () => {
+    await showSection();
+    // Paper's light tint has no saturation: nothing to strengthen yet.
+    expect(pressed('Tint color')).toEqual(['No tint']);
+    expect(choices('Tint strength').every((button) => button.matches(':disabled'))).toBe(true);
+
+    await click(choice('Tint color', 'Blue'));
+
+    expect(sentUpdates()).toEqual([
+      { id: 'paper', changes: { paletteHueLight: 215, paletteSaturationLight: 65 } },
+    ]);
+    expect(pressed('Tint color')).toEqual(['Blue']);
+    expect(pressed('Tint strength')).toEqual(['Medium']);
+    expect(rootStyle('--color-base-500')).toMatch(/^hsl\(215, /);
+
+    // A tinted theme keeps its strength when its color changes.
+    await click(choice('Tint strength', 'Strong'));
+    await click(choice('Tint color', 'Red'));
+    await click(choice('Tint color', 'No tint'));
+
+    expect(sentUpdates().slice(1)).toEqual([
+      { id: 'paper', changes: { paletteSaturationLight: 100 } },
+      { id: 'paper', changes: { paletteHueLight: 0 } },
+      { id: 'paper', changes: { paletteSaturationLight: 0 } },
+    ]);
+    expect(rootStyle('--color-base-500')).toBe('');
+  });
+
+  it('lights a preset only on its exact value and saves a picked brightness', async () => {
+    app.preferences({ appearanceMode: 'dark' });
+    await showSection();
+    // Paper's dark tint (210°, 12, -3) sits between the swatches and presets.
+    expect(pressed('Tint color')).toEqual([]);
+    expect(pressed('Tint strength')).toEqual([]);
+    expect(pressed('Brightness')).toEqual([]);
+
+    await click(choice('Brightness', 'Lighter'));
+
+    expect(sentUpdates()).toEqual([{ id: 'paper', changes: { paletteBrightnessDark: 25 } }]);
+    expect(pressed('Brightness')).toEqual(['Lighter']);
+  });
+
+  it('opens the Advanced sliders by itself only for a tint between the presets', async () => {
+    app.backend.answer('UpdateAppPreferences', (request) => ({
+      settings: null,
+      changedKeys: (request.changes ?? []).map(({ key }) => key),
+    }));
+    // Dim's dark tint is a swatch and a strength preset, darker than any brightness preset.
+    const dim = theme({
+      id: 'dim',
+      name: 'Dim',
+      clusterPattern: 'dim-*',
+      paletteHueDark: 215,
+      paletteSaturationDark: 65,
+      paletteBrightnessDark: -3,
+    });
+    app.themes([paper, dim, defaultTheme]);
+    await showSection();
+    // Paper's light tint is untinted at normal brightness: the presets show it.
+    expect(advanced().open).toBe(false);
+
+    // Its dark tint sits between the presets.
+    await click(choice('Appearance mode', 'Dark'));
+    expect(advanced().open).toBe(true);
+
+    await editTheme('Dim');
+    expect(pressed('Tint color')).toEqual(['Blue']);
+    expect(advanced().open).toBe(true);
+  });
+
+  it('gives an untinted theme medium strength when its Hue slider moves', async () => {
+    await showSection();
+    vi.useFakeTimers();
+
+    await slide('hue', '120');
+    await flushDebouncedSaves();
+
+    expect(sentUpdates()).toEqual([
+      { id: 'paper', changes: { paletteHueLight: 120, paletteSaturationLight: 65 } },
+    ]);
   });
 
   it('saves bounded inline tint values while canceled and invalid edits change nothing', async () => {
@@ -398,7 +512,7 @@ describe('AppearanceSection', () => {
     await edit(2, 'bad', 'Enter');
 
     expect(sentUpdates()).toEqual([
-      { id: 'paper', changes: { paletteHueLight: 360 } },
+      { id: 'paper', changes: { paletteHueLight: 360, paletteSaturationLight: 65 } },
       { id: 'paper', changes: { paletteSaturationLight: 34 } },
     ]);
     expect(view.container.querySelector('.palette-tint-controls .palette-hex-input')).toBeNull();
@@ -427,8 +541,8 @@ describe('AppearanceSection', () => {
     await flushDebouncedSaves();
 
     expect(sentUpdates()).toEqual([
-      { id: 'dev', changes: { paletteHueLight: 90 } },
-      { id: 'paper', changes: { paletteHueLight: 40 } },
+      { id: 'dev', changes: { paletteHueLight: 90, paletteSaturationLight: 65 } },
+      { id: 'paper', changes: { paletteHueLight: 40, paletteSaturationLight: 65 } },
     ]);
   });
 
@@ -603,7 +717,9 @@ describe('AppearanceSection', () => {
 
     await flushDebouncedSaves();
 
-    expect(sentUpdates()).toEqual([{ id: 'dev', changes: { paletteHueLight: 90 } }]);
+    expect(sentUpdates()).toEqual([
+      { id: 'dev', changes: { paletteHueLight: 90, paletteSaturationLight: 65 } },
+    ]);
     expect(app.errors.records()).toEqual([]);
     expect(themeRow('Paper').getAttribute('aria-current')).toBe('true');
     expect(slider('hue').value).toBe('20');

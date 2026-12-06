@@ -14,6 +14,7 @@
 - Theme improvements.
   - Each window now properly uses the theme that matches its own cluster. Switching clusters in one window no longer changes another window's colors.
   - Color changes apply automatically (no longer prompts to save as default). Use the reset buttons to undo changes.
+  - The theme tint is now picked with color swatches and Strength and Brightness presets. The Hue, Strength, and Brightness sliders are under Advanced for fine-tuning.
 
 ### Fixed
 
