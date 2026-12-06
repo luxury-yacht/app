@@ -2,10 +2,12 @@ import type { types } from '@core/backend-api/models';
 import { errorHandler } from '@utils/errorHandler';
 import { useCallback, useEffect, useState } from 'react';
 import {
+  createTheme,
   deleteTheme as deleteThemeApi,
   getThemes,
   reorderThemes,
-  saveTheme,
+  type ThemeChanges,
+  updateTheme,
   validateThemeClusterPattern,
 } from '@/core/settings/appPreferences';
 import { subscribeThemeLibrary } from '@/core/settings/windowTheme';
@@ -61,9 +63,17 @@ export function useThemes() {
     }
   }, []);
 
-  const saveThemeEntry = useCallback(
+  const createThemeEntry = useCallback(
     async (theme: types.Theme) => {
-      await saveTheme(theme);
+      await createTheme(theme);
+      await reloadThemes();
+    },
+    [reloadThemes]
+  );
+
+  const updateThemeEntry = useCallback(
+    async (id: string, changes: ThemeChanges) => {
+      await updateTheme(id, changes);
       await reloadThemes();
     },
     [reloadThemes]
@@ -89,7 +99,8 @@ export function useThemes() {
     themes,
     themesLoading,
     validateThemePattern,
-    saveThemeEntry,
+    createThemeEntry,
+    updateThemeEntry,
     deleteThemeEntry,
     reorderThemeEntries,
   };

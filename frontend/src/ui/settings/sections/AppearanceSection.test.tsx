@@ -4,12 +4,13 @@
  * The Appearance settings: every input is named; the chosen mode is saved and
  * applied to the page. The color controls start on the theme this window
  * uses and save every tint, preserve-background, accent, and link edit or
- * reset to that saved theme as you go (bounded, normalized, and keeping its
- * other fields); picking another theme edits that one instead and previews it
- * in this window until Settings closes, and a waiting edit of the first theme
- * still saves. A failed save is reported and the
- * controls return to the saved theme; deleting a theme drops its unsaved
- * edits. Saved themes reorder from the keyboard with the default theme last,
+ * reset to that saved theme as you go (bounded, normalized, and sending only
+ * the fields changed, so a rename saved just before is kept); picking another
+ * theme edits that one instead and previews it in this window until Settings
+ * closes, and a waiting edit of the first theme still saves. A failed save is
+ * reported and the controls return to the saved theme; deleting a theme drops
+ * its unsaved edits, and an edit already queued saves before the delete
+ * rather than bringing the theme back. Saved themes reorder from the keyboard with the default theme last,
  * rename and change pattern from the keyboard after the pattern validates,
  * cancel without saving, show an invalid pattern inline, and a new theme
  * copies the edited theme's colors. Runs inside the production shell with the
@@ -60,9 +61,14 @@ const dev = theme({
 });
 const defaultTheme = theme({ id: 'default', name: 'default' });
 
-/** Themes the app saved, in order. */
-const savedThemes = () => app.backend.calls('SaveTheme').map(([sent]) => sent);
-const lastSaved = () => savedThemes().slice(-1)[0];
+/** Theme updates the app sent, in order: each theme's id and only the fields it changed. */
+const sentUpdates = () =>
+  app.backend.calls('UpdateTheme').map(([{ id, changes }]) => ({
+    id,
+    changes: Object.fromEntries((changes ?? []).map(({ key, value }) => [key, value])),
+  }));
+/** Themes the app created, in order. */
+const createdThemes = () => app.backend.calls('CreateTheme').map(([created]) => created);
 
 const setInputValue = (input: HTMLInputElement, value: string): void => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
@@ -226,7 +232,7 @@ describe('AppearanceSection', () => {
     expect(rootStyle('--color-base-500')).toMatch(/^hsl\(20, /);
     await flushDebouncedSaves();
 
-    expect(savedThemes()).toEqual([{ ...paper, paletteSaturationLight: 30 }]);
+    expect(sentUpdates()).toEqual([{ id: 'paper', changes: { paletteSaturationLight: 30 } }]);
     expect(app.backend.calls('UpdateAppPreferences')).toEqual([]);
   });
 
@@ -243,7 +249,7 @@ describe('AppearanceSection', () => {
 
     await slide('hue', '210');
     await flushDebouncedSaves();
-    expect(savedThemes()).toEqual([{ ...dev, paletteHueLight: 210 }]);
+    expect(sentUpdates()).toEqual([{ id: 'dev', changes: { paletteHueLight: 210 } }]);
 
     await editTheme('Paper');
     expect(link()).toBe('#654321');
@@ -265,7 +271,9 @@ describe('AppearanceSection', () => {
 
     await click(preserveBackgroundSwitch());
 
-    expect(savedThemes()).toEqual([{ ...paper, palettePreserveBackgroundDark: false }]);
+    expect(sentUpdates()).toEqual([
+      { id: 'paper', changes: { palettePreserveBackgroundDark: false } },
+    ]);
     expect(preserveBackgroundSwitch().getAttribute('aria-checked')).toBe('false');
     expect(rootStyle('--color-base-900')).toMatch(/^hsl\(210, /);
   });
@@ -281,12 +289,11 @@ describe('AppearanceSection', () => {
       );
     }
 
-    expect(lastSaved()).toEqual({
-      ...paper,
-      paletteHueLight: 0,
-      accentColorLight: '',
-      linkColorLight: '',
-    });
+    expect(sentUpdates()).toEqual([
+      { id: 'paper', changes: { paletteHueLight: 0 } },
+      { id: 'paper', changes: { accentColorLight: '' } },
+      { id: 'paper', changes: { linkColorLight: '' } },
+    ]);
   });
 
   it.each([
@@ -325,7 +332,7 @@ describe('AppearanceSection', () => {
       });
       await flushDebouncedSaves();
 
-      expect(savedThemes()).toEqual([{ ...paper, [key]: '#aabbcc' }]);
+      expect(sentUpdates()).toEqual([{ id: 'paper', changes: { [key]: '#aabbcc' } }]);
       expect(field.querySelector('.palette-hex-input')).toBeNull();
       expect(field.querySelector<HTMLInputElement>('input[type="color"]')?.value).toBe('#aabbcc');
     }
@@ -334,16 +341,19 @@ describe('AppearanceSection', () => {
   it('keeps the other tint fields when one is edited or reset', async () => {
     await showSection();
     vi.useFakeTimers();
-    /** The light tint the latest save wrote, as [hue, saturation, brightness]. */
-    const savedTint = () => {
-      const saved = requireValue(lastSaved(), 'expected a saved theme');
-      return [saved.paletteHueLight, saved.paletteSaturationLight, saved.paletteBrightnessLight];
-    };
+    /** The saved light tint the controls show once saves finish, as [hue, saturation, brightness]. */
+    const savedTint = () =>
+      ['hue', 'saturation', 'brightness'].map((field) => Number(slider(field).value));
     await slide('hue', '120');
     await slide('saturation', '35');
     await slide('brightness', '-10');
     await flushDebouncedSaves();
-    expect(savedThemes()).toHaveLength(1);
+    expect(sentUpdates()).toEqual([
+      {
+        id: 'paper',
+        changes: { paletteHueLight: 120, paletteSaturationLight: 35, paletteBrightnessLight: -10 },
+      },
+    ]);
     expect(savedTint()).toEqual([120, 35, -10]);
 
     for (const [field, expected] of [
@@ -387,15 +397,15 @@ describe('AppearanceSection', () => {
     await edit(2, '25', 'Escape');
     await edit(2, 'bad', 'Enter');
 
-    expect(savedThemes()).toEqual([
-      { ...paper, paletteHueLight: 360 },
-      { ...paper, paletteHueLight: 360, paletteSaturationLight: 34 },
+    expect(sentUpdates()).toEqual([
+      { id: 'paper', changes: { paletteHueLight: 360 } },
+      { id: 'paper', changes: { paletteSaturationLight: 34 } },
     ]);
     expect(view.container.querySelector('.palette-tint-controls .palette-hex-input')).toBeNull();
   });
 
   it('reports a failed save and returns the controls to the saved theme', async () => {
-    app.backend.answer('SaveTheme', () => {
+    app.backend.answer('UpdateTheme', () => {
       throw new Error('settings.json is read-only');
     });
     await showSection();
@@ -416,9 +426,9 @@ describe('AppearanceSection', () => {
     await slide('hue', '40');
     await flushDebouncedSaves();
 
-    expect(savedThemes()).toEqual([
-      { ...dev, paletteHueLight: 90 },
-      { ...paper, paletteHueLight: 40 },
+    expect(sentUpdates()).toEqual([
+      { id: 'dev', changes: { paletteHueLight: 90 } },
+      { id: 'paper', changes: { paletteHueLight: 40 } },
     ]);
   });
 
@@ -445,8 +455,158 @@ describe('AppearanceSection', () => {
     await flushDebouncedSaves();
 
     expect(app.backend.calls('DeleteTheme')).toEqual([['dev']]);
-    expect(savedThemes()).toEqual([]);
+    expect(sentUpdates()).toEqual([]);
     expect(themeRow('Paper').getAttribute('aria-current')).toBe('true');
+  });
+
+  // The saved theme list reloads after each write; until it does, the section
+  // still holds the theme as it was before the rename.
+  it('keeps a rename when a color is edited before the saved themes reload', async () => {
+    await showSection();
+    vi.useFakeTimers();
+    await editTheme('Dev');
+    const nameInput = requireValue(
+      view.container.querySelector<HTMLInputElement>('.theme-name-input'),
+      'expected the name input'
+    );
+    const patternInput = requireValue(
+      view.container.querySelector<HTMLInputElement>('.theme-pattern-input'),
+      'expected the pattern input'
+    );
+    await act(async () => {
+      setInputValue(nameInput, 'Production');
+      setInputValue(patternInput, 'prod-*');
+    });
+    const releaseReload = app.backend.hold('GetThemes');
+
+    await press(patternInput, 'Enter');
+    await slide('hue', '90');
+    await flushDebouncedSaves();
+    releaseReload();
+    await flushDebouncedSaves();
+
+    expect(themeRow('Production').querySelector('.theme-pattern')?.textContent).toBe('prod-*');
+    expect(slider('hue').value).toBe('90');
+    expect(
+      Array.from(view.container.querySelectorAll('.theme-name')).map((name) => name.textContent)
+    ).toEqual(['Paper', 'Production', 'default']);
+  });
+
+  it('does not bring back a deleted theme whose edit was still waiting to save', async () => {
+    await showSection();
+    vi.useFakeTimers();
+    await editTheme('Dev');
+    await click(
+      requireValue(
+        themeRow('Dev').querySelector<HTMLButtonElement>('button[aria-label="Cancel"]'),
+        'expected the Dev name editor Cancel button'
+      )
+    );
+    const releaseReload = app.backend.hold('GetThemes');
+    // The first save waits on its reload, so the second one queues behind it.
+    await click(preserveBackgroundSwitch());
+    await slide('hue', '90');
+    await flushDebouncedSaves();
+
+    await click(
+      requireValue(
+        themeRow('Dev').querySelector<HTMLButtonElement>('button[aria-label="Delete theme"]'),
+        'expected the Dev delete button'
+      )
+    );
+    await click(buttonWithText('Confirm'));
+    releaseReload();
+    await flushDebouncedSaves();
+
+    expect(app.backend.calls('DeleteTheme')).toEqual([['dev']]);
+    expect(
+      Array.from(view.container.querySelectorAll('.theme-name')).map((name) => name.textContent)
+    ).toEqual(['Paper', 'default']);
+    expect(app.errors.records()).toEqual([]);
+  });
+
+  it('renames without writing back a pattern another window changed while the editor was open', async () => {
+    await showSection();
+    await editTheme('Dev');
+    // Another window changes Dev's pattern; every window hears about it.
+    app.themes([paper, { ...dev, clusterPattern: 'dev-east-*' }, defaultTheme]);
+    await act(async () => {
+      app.events.emit('settings:preferences-changed');
+    });
+    await app.settle();
+    const nameInput = requireValue(
+      view.container.querySelector<HTMLInputElement>('.theme-name-input'),
+      'expected the name input'
+    );
+
+    await act(async () => setInputValue(nameInput, 'Development'));
+    await press(nameInput, 'Enter');
+
+    expect(sentUpdates()).toEqual([{ id: 'dev', changes: { name: 'Development' } }]);
+    expect(themeRow('Development').querySelector('.theme-pattern')?.textContent).toBe('dev-east-*');
+  });
+
+  it('lets a confirmed delete run once, with the dialog blocked until it finishes', async () => {
+    await showSection();
+    const releaseDelete = app.backend.hold('DeleteTheme');
+    await click(
+      requireValue(
+        themeRow('Dev').querySelector<HTMLButtonElement>('button[aria-label="Delete theme"]'),
+        'expected the Dev delete button'
+      )
+    );
+    const confirm = buttonWithText('Confirm');
+
+    await click(confirm);
+    expect(confirm.disabled).toBe(true);
+    await click(confirm);
+    releaseDelete();
+    await app.settle();
+
+    expect(app.backend.calls('DeleteTheme')).toEqual([['dev']]);
+    expect(app.errors.records()).toEqual([]);
+    expect(themeRow('Paper')).toBeTruthy();
+    expect(view.container.querySelectorAll('.theme-name')).toHaveLength(2);
+  });
+
+  it('treats deleting a theme another window already deleted as done', async () => {
+    await showSection();
+    await click(
+      requireValue(
+        themeRow('Dev').querySelector<HTMLButtonElement>('button[aria-label="Delete theme"]'),
+        'expected the Dev delete button'
+      )
+    );
+    // Another window deletes Dev while this window's confirmation is open.
+    app.themes([paper, defaultTheme]);
+
+    await click(buttonWithText('Confirm'));
+
+    expect(app.backend.calls('DeleteTheme')).toEqual([['dev']]);
+    expect(app.errors.records()).toEqual([]);
+    expect(
+      Array.from(view.container.querySelectorAll('.theme-name')).map((name) => name.textContent)
+    ).toEqual(['Paper', 'default']);
+  });
+
+  it('quietly drops an edit of a theme another window deleted before it saved', async () => {
+    await showSection();
+    vi.useFakeTimers();
+    await editTheme('Dev');
+    await slide('hue', '90');
+    // Another window deletes Dev before the edit saves; every window hears about it.
+    app.themes([paper, defaultTheme]);
+    await act(async () => {
+      app.events.emit('settings:preferences-changed');
+    });
+    await app.settle();
+
+    await flushDebouncedSaves();
+
+    expect(sentUpdates()).toEqual([{ id: 'dev', changes: { paletteHueLight: 90 } }]);
+    expect(app.errors.records()).toEqual([]);
+    expect(themeRow('Paper').getAttribute('aria-current')).toBe('true');
+    expect(slider('hue').value).toBe('20');
   });
 
   it('saves keyboard theme priority changes and keeps the default theme last', async () => {
@@ -504,23 +664,24 @@ describe('AppearanceSection', () => {
       await press(fields.pattern, 'Enter');
 
       expect(app.backend.calls('ValidateThemeClusterPattern').slice(-1)).toEqual([['prod-*']]);
-      // A new theme copies the colors of the theme being edited (this window's).
-      const colors = kind === 'new' ? paper : dev;
-      expect(savedThemes()).toEqual([
-        {
-          ...colors,
-          id: kind === 'existing' ? 'dev' : expect.any(String),
-          name: 'Production',
-          clusterPattern: 'prod-*',
-        },
-      ]);
+      if (kind === 'new') {
+        // A new theme copies the colors of the theme being edited (this window's).
+        expect(createdThemes()).toEqual([
+          { ...paper, id: expect.any(String), name: 'Production', clusterPattern: 'prod-*' },
+        ]);
+      } else {
+        // A rename sends only the name and pattern.
+        expect(sentUpdates()).toEqual([
+          { id: 'dev', changes: { name: 'Production', clusterPattern: 'prod-*' } },
+        ]);
+      }
 
       await openEditor('Production');
       const cancelled = inputs();
       await act(async () => setInputValue(cancelled.name, 'Do not save'));
       await press(cancelled.name, 'Escape');
 
-      expect(savedThemes()).toHaveLength(1);
+      expect([...createdThemes(), ...sentUpdates()]).toHaveLength(1);
       expect(view.container.querySelector('.theme-name-input')).toBeNull();
     }
   );
@@ -557,7 +718,7 @@ describe('AppearanceSection', () => {
     expect(app.backend.calls('ValidateThemeClusterPattern')).toEqual([['prod-[']]);
     expect(view.container.textContent).toContain('missing closing bracket');
     expect(patternInput.getAttribute('aria-invalid')).toBe('true');
-    expect(savedThemes()).toEqual([]);
+    expect(createdThemes()).toEqual([]);
     expect(app.errors.records()).toEqual([]);
 
     await act(async () => setInputValue(patternInput, 'prod-*'));

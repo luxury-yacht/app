@@ -892,6 +892,15 @@ export interface Theme {
 }
 
 /**
+ * ThemeChange sets one field of a saved theme: its name, its cluster pattern,
+ * or one of its color fields.
+ */
+export interface ThemeChange {
+    "key": string;
+    "value": any;
+}
+
+/**
  * ThemeClusterPatternValidationResult reports whether a saved theme cluster
  * pattern can be parsed by the app glob matcher.
  */
@@ -913,4 +922,13 @@ export interface UpdateAppPreferencesRequest {
 export interface UpdateAppPreferencesResponse {
     "settings": AppSettings | null;
     "changedKeys": string[] | null;
+}
+
+/**
+ * UpdateThemeRequest applies changes to one saved theme; its other fields keep
+ * their saved values.
+ */
+export interface UpdateThemeRequest {
+    "id": string;
+    "changes": ThemeChange[] | null;
 }

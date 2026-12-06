@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 )
 
@@ -213,18 +214,18 @@ func TestSavedThemesAreRepairedWhenRead(t *testing.T) {
 	})
 }
 
-// SaveTheme checks each color field the way a preference write is checked: a
+// CreateTheme checks each color field the way a preference write is checked: a
 // malformed color is rejected and an out-of-range number is clamped.
-func TestSaveThemeValidatesColorFields(t *testing.T) {
+func TestCreateThemeValidatesColorFields(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	err := app.Preferences.SaveTheme(Theme{
+	err := app.Preferences.CreateTheme(Theme{
 		ID: "t-1", Name: "Broken", ClusterPattern: "dev*", AccentColorLight: "#zzz",
 	})
 	require.Error(t, err)
 
-	require.NoError(t, app.Preferences.SaveTheme(Theme{
+	require.NoError(t, app.Preferences.CreateTheme(Theme{
 		ID: "t-1", Name: "Loud", ClusterPattern: "dev*", PaletteSaturationDark: 150,
 	}))
 	themes, err := app.Preferences.GetThemes()
@@ -276,77 +277,137 @@ func TestSettingsSavedWithoutPreserveBackgroundReadTheDefault(t *testing.T) {
 	assert.Equal(t, [2]bool{true, true}, preserved(themes[2]))
 }
 
-// TestSaveTheme_Create verifies that saving a theme with a new ID appends it
-// to the theme list.
-func TestSaveTheme_Create(t *testing.T) {
+// A created theme joins the library just before the default theme; an ID
+// already in the library, the default theme's included, is rejected rather
+// than overwriting the saved theme.
+func TestCreateThemeAddsANewThemeOnly(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	theme := Theme{
-		ID:              "t-1",
-		Name:            "Danger Red",
-		ClusterPattern:  "prod*",
-		PaletteHueLight: 0,
+	require.NoError(t, app.Preferences.CreateTheme(Theme{
+		ID: "t-1", Name: "Danger Red", ClusterPattern: "prod*", PaletteHueLight: 5,
+	}))
+
+	for _, id := range []string{"t-1", "default"} {
+		err := app.Preferences.CreateTheme(Theme{ID: id, Name: "Replacement", PaletteHueLight: 99})
+		require.Error(t, err)
+		assert.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason, id)
 	}
-
-	require.NoError(t, app.Preferences.SaveTheme(theme))
-
 	themes, err := app.Preferences.GetThemes()
 	require.NoError(t, err)
 	require.Len(t, themes, 2)
-	assert.Equal(t, "t-1", themes[0].ID)
-	assert.Equal(t, "Danger Red", themes[0].Name)
-	assert.Equal(t, "prod*", themes[0].ClusterPattern)
+	assert.Equal(t, []string{"t-1", "Danger Red", "prod*"}, []string{themes[0].ID, themes[0].Name, themes[0].ClusterPattern})
+	assert.Equal(t, 5, themes[0].PaletteHueLight)
 	assert.Equal(t, "default", themes[1].ID)
+	assert.NotEqual(t, 99, themes[1].PaletteHueLight)
 }
 
-// TestSaveTheme_Update verifies that saving a theme with an existing ID
-// updates it in place without changing the list length.
-func TestSaveTheme_Update(t *testing.T) {
+// Each update writes only the fields it names onto the saved theme, so a color
+// edit made from a copy taken before a rename cannot undo the rename (or move
+// a cluster to another theme by restoring the old pattern).
+func TestUpdateThemeChangesOnlyTheNamedFields(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
+	require.NoError(t, app.Preferences.CreateTheme(Theme{
+		ID: "t-1", Name: "Red", ClusterPattern: "prod*", PaletteHueLight: 10, AccentColorLight: "#112233",
+	}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-2", Name: "Blue", ClusterPattern: "dev*"}))
 
-	// Create two themes.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Red"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-2", Name: "Blue"}))
-
-	// Update the first theme.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Updated Red", ClusterPattern: "staging*"}))
+	require.NoError(t, app.Preferences.UpdateTheme(UpdateThemeRequest{ID: "t-1", Changes: []ThemeChange{
+		{Key: "name", Value: "Production"},
+		{Key: "clusterPattern", Value: "prod-*"},
+	}}))
+	// Values arrive from the frontend as JSON numbers.
+	require.NoError(t, app.Preferences.UpdateTheme(UpdateThemeRequest{ID: "t-1", Changes: []ThemeChange{
+		{Key: "paletteHueLight", Value: float64(200)},
+	}}))
 
 	themes, err := app.Preferences.GetThemes()
 	require.NoError(t, err)
 	require.Len(t, themes, 3)
-	// Order is preserved; the first theme should be the updated one.
-	assert.Equal(t, "t-1", themes[0].ID)
-	assert.Equal(t, "Updated Red", themes[0].Name)
-	assert.Equal(t, "staging*", themes[0].ClusterPattern)
-	// Second theme unchanged.
-	assert.Equal(t, "t-2", themes[1].ID)
-	assert.Equal(t, "Blue", themes[1].Name)
-	assert.Equal(t, "default", themes[2].ID)
+	updated := themes[0]
+	assert.Equal(t, []string{"t-1", "Production", "prod-*", "#112233"},
+		[]string{updated.ID, updated.Name, updated.ClusterPattern, updated.AccentColorLight})
+	assert.Equal(t, 200, updated.PaletteHueLight)
+	assert.Equal(t, []string{"t-2", "Blue", "dev*"}, []string{themes[1].ID, themes[1].Name, themes[1].ClusterPattern})
+	matched, err := app.Preferences.MatchThemeForCluster("prod-east")
+	require.NoError(t, err)
+	require.NotNil(t, matched)
+	assert.Equal(t, "t-1", matched.ID)
 }
 
-// TestSaveTheme_Validation verifies that SaveTheme rejects themes without
+// An update of a theme that is gone (deleted here or in another window) fails
+// instead of bringing the theme back.
+func TestUpdateThemeNeverRecreatesADeletedTheme(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-1", Name: "Red", ClusterPattern: "prod*"}))
+	require.NoError(t, app.Preferences.DeleteTheme("t-1"))
+
+	err := app.Preferences.UpdateTheme(UpdateThemeRequest{ID: "t-1", Changes: []ThemeChange{
+		{Key: "paletteHueLight", Value: float64(40)},
+	}})
+
+	assert.Equal(t, errorstatus.ReasonNotFound, errorstatus.Classify(err).Reason)
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	require.Len(t, themes, 1)
+	assert.Equal(t, "default", themes[0].ID)
+}
+
+// A batch with any change the theme rules reject is the caller's bad request
+// and saves none of it.
+func TestUpdateThemeRejectsAnInvalidBatchWhole(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-1", Name: "Red", ClusterPattern: "prod*"}))
+	before, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name   string
+		change ThemeChange
+	}{
+		{"unknown field", ThemeChange{Key: "id", Value: "t-2"}},
+		{"malformed color", ThemeChange{Key: "accentColorLight", Value: "#zzz"}},
+		{"wrong type", ThemeChange{Key: "paletteHueLight", Value: "red"}},
+		{"empty name", ThemeChange{Key: "name", Value: ""}},
+		{"name not text", ThemeChange{Key: "name", Value: float64(3)}},
+		{"invalid pattern", ThemeChange{Key: "clusterPattern", Value: "prod-["}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := app.Preferences.UpdateTheme(UpdateThemeRequest{ID: "t-1", Changes: []ThemeChange{
+				{Key: "paletteHueLight", Value: float64(90)},
+				tc.change,
+			}})
+			assert.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason)
+			after, err := app.Preferences.GetThemes()
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
+
+	err = app.Preferences.UpdateTheme(UpdateThemeRequest{Changes: []ThemeChange{{Key: "name", Value: "X"}}})
+	assert.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason)
+}
+
+// TestCreateTheme_Validation verifies that CreateTheme rejects themes without
 // required fields.
-func TestSaveTheme_Validation(t *testing.T) {
+func TestCreateTheme_Validation(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	// Missing ID.
-	err := app.Preferences.SaveTheme(Theme{Name: "No ID"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "theme ID is required")
-
-	// Missing name.
-	err = app.Preferences.SaveTheme(Theme{ID: "t-1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "theme name is required")
-
-	// Invalid cluster pattern.
-	err = app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Bad Pattern", ClusterPattern: "prod-["})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid cluster pattern")
-	assert.Contains(t, err.Error(), "missing closing bracket")
+	for name, theme := range map[string]Theme{
+		"missing ID":              {Name: "No ID"},
+		"missing name":            {ID: "t-1"},
+		"invalid cluster pattern": {ID: "t-1", Name: "Bad Pattern", ClusterPattern: "prod-["},
+	} {
+		err := app.Preferences.CreateTheme(theme)
+		assert.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason, name)
+	}
+	themes, err := app.Preferences.GetThemes()
+	require.NoError(t, err)
+	assert.Len(t, themes, 1)
 }
 
 func TestAppValidateThemeClusterPattern(t *testing.T) {
@@ -366,19 +427,19 @@ func TestAppValidateThemeClusterPattern(t *testing.T) {
 	assert.Equal(t, "Invalid cluster pattern: trailing escape.", result.Message)
 }
 
-// TestSaveTheme_DefaultProtectedFields verifies that the default theme can
-// store palette values but cannot be renamed or assigned a pattern.
-func TestSaveTheme_DefaultProtectedFields(t *testing.T) {
+// The default theme's colors can be updated, but it cannot be renamed or
+// given a pattern: it stays the catch-all.
+func TestUpdateThemeKeepsTheDefaultThemeIdentity(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	require.NoError(t, app.Preferences.SaveTheme(Theme{
-		ID:                     "default",
-		ClusterPattern:         "prod-*",
-		PaletteHueLight:        25,
-		PaletteSaturationLight: 50,
-		PaletteBrightnessLight: 10,
-	}))
+	require.NoError(t, app.Preferences.UpdateTheme(UpdateThemeRequest{ID: "default", Changes: []ThemeChange{
+		{Key: "name", Value: "Renamed"},
+		{Key: "clusterPattern", Value: "prod-*"},
+		{Key: "paletteHueLight", Value: float64(25)},
+		{Key: "paletteSaturationLight", Value: float64(50)},
+		{Key: "paletteBrightnessLight", Value: float64(10)},
+	}}))
 
 	themes, err := app.Preferences.GetThemes()
 	require.NoError(t, err)
@@ -397,8 +458,8 @@ func TestDeleteTheme(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// Seed two themes.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Red"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-2", Name: "Blue"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-1", Name: "Red"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-2", Name: "Blue"}))
 
 	// Delete the first.
 	require.NoError(t, app.Preferences.DeleteTheme("t-1"))
@@ -410,15 +471,14 @@ func TestDeleteTheme(t *testing.T) {
 	assert.Equal(t, "default", themes[1].ID)
 }
 
-// TestDeleteTheme_NotFound verifies that deleting a non-existent theme ID
-// returns an error.
+// Deleting a theme that is not in the library (another window deleted it
+// first) reports it as not found, so the caller can treat it as done.
 func TestDeleteTheme_NotFound(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
 	err := app.Preferences.DeleteTheme("non-existent")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "theme not found: non-existent")
+	assert.Equal(t, errorstatus.ReasonNotFound, errorstatus.Classify(err).Reason)
 }
 
 // TestDeleteTheme_DefaultProtected verifies that the default theme cannot be
@@ -439,9 +499,9 @@ func TestReorderThemes(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// Seed three themes in order.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Red"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-2", Name: "Blue"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-3", Name: "Green"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-1", Name: "Red"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-2", Name: "Blue"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-3", Name: "Green"}))
 
 	// Reorder: reverse the list.
 	require.NoError(t, app.Preferences.ReorderThemes([]string{"t-3", "t-2", "t-1", "default"}))
@@ -465,8 +525,8 @@ func TestReorderThemes_InvalidIDs(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-1", Name: "Red"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-2", Name: "Blue"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-1", Name: "Red"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-2", Name: "Blue"}))
 
 	// Wrong count (too few IDs).
 	err := app.Preferences.ReorderThemes([]string{"t-1", "default"})
@@ -496,8 +556,8 @@ func TestMatchThemeForCluster_Match(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// Save themes with patterns.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-dev", Name: "Dev Green", ClusterPattern: "dev-*"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-prod", Name: "Prod Red", ClusterPattern: "prod-*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-dev", Name: "Dev Green", ClusterPattern: "dev-*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-prod", Name: "Prod Red", ClusterPattern: "prod-*"}))
 
 	// Match a dev context.
 	matched, err := app.Preferences.MatchThemeForCluster("dev-us-east-1")
@@ -520,7 +580,7 @@ func TestMatchThemeForCluster_DefaultFallback(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-prod", Name: "Prod Red", ClusterPattern: "prod-*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-prod", Name: "Prod Red", ClusterPattern: "prod-*"}))
 
 	matched, err := app.Preferences.MatchThemeForCluster("staging-us-east-1")
 	require.NoError(t, err)
@@ -535,8 +595,8 @@ func TestMatchThemeForCluster_FirstMatchWins(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// Both patterns match "dev-cluster".
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-first", Name: "First Match", ClusterPattern: "dev-*"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-second", Name: "Second Match", ClusterPattern: "dev-cluster"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-first", Name: "First Match", ClusterPattern: "dev-*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-second", Name: "Second Match", ClusterPattern: "dev-cluster"}))
 
 	matched, err := app.Preferences.MatchThemeForCluster("dev-cluster")
 	require.NoError(t, err)
@@ -551,8 +611,8 @@ func TestMatchThemeForCluster_EmptyPattern(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// First theme has no pattern, so it behaves like "*".
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-catchall", Name: "Catch All", ClusterPattern: ""}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-dev", Name: "Dev", ClusterPattern: "dev-*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-catchall", Name: "Catch All", ClusterPattern: ""}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-dev", Name: "Dev", ClusterPattern: "dev-*"}))
 
 	matched, err := app.Preferences.MatchThemeForCluster("dev-cluster")
 	require.NoError(t, err)
@@ -573,9 +633,9 @@ func TestMatchThemeForCluster_Wildcards(t *testing.T) {
 	app := newSettingsEffectsTestFixture(t)
 
 	// Save themes with different wildcard patterns.
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-star", Name: "Star", ClusterPattern: "*dev*"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-question", Name: "Question", ClusterPattern: "stg-?"}))
-	require.NoError(t, app.Preferences.SaveTheme(Theme{ID: "t-prefix", Name: "Prefix", ClusterPattern: "prod*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-star", Name: "Star", ClusterPattern: "*dev*"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-question", Name: "Question", ClusterPattern: "stg-?"}))
+	require.NoError(t, app.Preferences.CreateTheme(Theme{ID: "t-prefix", Name: "Prefix", ClusterPattern: "prod*"}))
 
 	tests := []struct {
 		contextName string
@@ -618,13 +678,13 @@ func TestMatchThemeForCluster_Wildcards(t *testing.T) {
 
 // A failed theme write must not leak into the cache that later preference writes persist.
 func TestThemeLibraryMutationsPublishOnlyAfterPersistence(t *testing.T) {
-	for _, operation := range []string{"save", "delete", "reorder"} {
+	for _, operation := range []string{"create", "update", "delete", "reorder"} {
 		t.Run(operation, func(t *testing.T) {
 			setTestConfigEnv(t)
 			app := newSettingsEffectsTestFixture(t)
 			preferences := app.Preferences
-			require.NoError(t, preferences.SaveTheme(Theme{ID: "one", Name: "One"}))
-			require.NoError(t, preferences.SaveTheme(Theme{ID: "two", Name: "Two"}))
+			require.NoError(t, preferences.CreateTheme(Theme{ID: "one", Name: "One"}))
+			require.NoError(t, preferences.CreateTheme(Theme{ID: "two", Name: "Two"}))
 			ensurePreferencesLoaded(t, preferences)
 			before, err := preferences.GetAppSettings()
 			require.NoError(t, err)
@@ -634,8 +694,12 @@ func TestThemeLibraryMutationsPublishOnlyAfterPersistence(t *testing.T) {
 			require.NoError(t, err)
 			mutate := func() error {
 				switch operation {
-				case "save":
-					return preferences.SaveTheme(Theme{ID: "one", Name: "Updated"})
+				case "create":
+					return preferences.CreateTheme(Theme{ID: "three", Name: "Three"})
+				case "update":
+					return preferences.UpdateTheme(UpdateThemeRequest{ID: "one", Changes: []ThemeChange{
+						{Key: "name", Value: "Updated"},
+					}})
 				case "delete":
 					return preferences.DeleteTheme("one")
 				default:

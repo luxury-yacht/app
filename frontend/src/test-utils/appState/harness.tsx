@@ -42,9 +42,10 @@ import {
 } from '@/core/refresh/scopeSelector';
 import type { DomainPayloadMap, NamespaceSummary, RefreshDomain } from '@/core/refresh/types';
 import { setAppPreferencesForTesting } from '@/core/settings/appPreferences';
-import { ZOOM_LEVEL } from '@/core/settings/appPreferences.generated';
+import { THEME_FIELD_SPECS, ZOOM_LEVEL } from '@/core/settings/appPreferences.generated';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
 import { PanelWindowShell } from '@/PanelWindowApp';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { themeFixture } from '@/test-utils/themeFixture';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { AppLayout } from '@/ui/layout/AppLayout';
@@ -794,25 +795,56 @@ const answerBootRpcs = (session: Session): void => {
 };
 
 // Mirrors the theme library in backend/preferences_settings.go: the default
-// theme stays last, a saved theme replaces the one with its id or joins the
-// custom themes, and a cluster gets the first theme whose pattern matches.
+// theme stays last and keeps its name and catch-all pattern, a created theme
+// joins the custom themes (an existing id is a bad request), an update writes
+// only the theme fields it names onto the saved theme (an unknown field or an
+// empty name is a bad request), an update or delete of a missing theme is
+// NotFound (never recreated), and a cluster gets the first theme whose pattern
+// matches. Value and pattern rules are not modeled.
 const answerThemeLibrary = (session: Session): void => {
   const { backend: rpc } = session.transport;
   const withDefaultLast = (themes: Theme[]): Theme[] => [
     ...themes.filter((theme) => theme.id !== DEFAULT_THEME_ID),
     ...themes.filter((theme) => theme.id === DEFAULT_THEME_ID),
   ];
+  const rejection = (reason: 'BadRequest' | 'NotFound', message: string) =>
+    bindingRejection(makeErrorStatus(reason, message));
+  const updatableKeys = new Set<string>([
+    'name',
+    'clusterPattern',
+    ...Object.keys(THEME_FIELD_SPECS),
+  ]);
+  const keepDefaultIdentity = (theme: Theme): Theme =>
+    theme.id === DEFAULT_THEME_ID
+      ? { ...theme, name: DEFAULT_THEME_ID, clusterPattern: '' }
+      : theme;
   rpc.answer('GetThemes', () => session.themes.map((theme) => ({ ...theme })));
-  rpc.answer('SaveTheme', (theme) => {
-    const saved =
-      theme.id === DEFAULT_THEME_ID
-        ? { ...theme, name: DEFAULT_THEME_ID, clusterPattern: '' }
-        : { ...theme };
-    session.themes = session.themes.some((existing) => existing.id === saved.id)
-      ? session.themes.map((existing) => (existing.id === saved.id ? saved : existing))
-      : withDefaultLast([...session.themes, saved]);
+  rpc.answer('CreateTheme', (theme) => {
+    if (session.themes.some((existing) => existing.id === theme.id)) {
+      throw rejection('BadRequest', `theme already exists: ${theme.id}`);
+    }
+    session.themes = withDefaultLast([...session.themes, keepDefaultIdentity({ ...theme })]);
+  });
+  rpc.answer('UpdateTheme', ({ id, changes }) => {
+    const saved = session.themes.find((theme) => theme.id === id);
+    if (!saved) {
+      throw rejection('NotFound', `theme not found: ${id}`);
+    }
+    const unknown = (changes ?? []).find(({ key }) => !updatableKeys.has(key));
+    if (unknown) {
+      throw rejection('BadRequest', `unknown theme field: ${unknown.key}`);
+    }
+    const changed = Object.fromEntries((changes ?? []).map(({ key, value }) => [key, value]));
+    const updated = keepDefaultIdentity({ ...saved, ...changed });
+    if (!updated.name) {
+      throw rejection('BadRequest', 'theme name is required');
+    }
+    session.themes = session.themes.map((theme) => (theme.id === id ? updated : theme));
   });
   rpc.answer('DeleteTheme', (id) => {
+    if (!session.themes.some((theme) => theme.id === id)) {
+      throw rejection('NotFound', `theme not found: ${id}`);
+    }
     session.themes = session.themes.filter((theme) => theme.id !== id);
   });
   rpc.answer('ReorderThemes', (ids) => {

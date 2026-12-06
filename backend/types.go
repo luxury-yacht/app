@@ -24,6 +24,8 @@ type (
 	UpdateAppPreferencesResponse        = types.UpdateAppPreferencesResponse
 	AppearanceModeInfo                  = types.AppearanceModeInfo
 	Theme                               = types.Theme
+	ThemeChange                         = types.ThemeChange
+	UpdateThemeRequest                  = types.UpdateThemeRequest
 	ThemeClusterPatternValidationResult = types.ThemeClusterPatternValidationResult
 	ContainerLogsEntry                  = types.ContainerLogsEntry
 	ContainerLogsFetchRequest           = types.ContainerLogsFetchRequest

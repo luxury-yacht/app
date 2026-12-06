@@ -52,6 +52,7 @@ type NamedWorkspaceCommands interface {
 
 // PreferencesCommands is the frontend command surface owned by PreferencesService.
 type PreferencesCommands interface {
+	CreateTheme(Theme) error
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
 	GetKubeconfigSearchPaths() ([]string, error)
@@ -59,9 +60,9 @@ type PreferencesCommands interface {
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
 	ReorderThemes([]string) error
-	SaveTheme(Theme) error
 	SetZoomLevel(int) error
 	UpdateAppPreferences(UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error)
+	UpdateTheme(UpdateThemeRequest) error
 	ValidateThemeClusterPattern(string) ThemeClusterPatternValidationResult
 }
 
@@ -342,6 +343,10 @@ func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMes
 	return s.uiState.SetGridTablePersistence(key, payload)
 }
 
+func (s *DesktopService) CreateTheme(theme Theme) error {
+	return s.preferences.CreateTheme(theme)
+}
+
 func (s *DesktopService) DeleteTheme(id string) error {
 	return s.preferences.DeleteTheme(id)
 }
@@ -370,16 +375,16 @@ func (s *DesktopService) ReorderThemes(ids []string) error {
 	return s.preferences.ReorderThemes(ids)
 }
 
-func (s *DesktopService) SaveTheme(theme Theme) error {
-	return s.preferences.SaveTheme(theme)
-}
-
 func (s *DesktopService) SetZoomLevel(level int) error {
 	return s.preferences.SetZoomLevel(level)
 }
 
 func (s *DesktopService) UpdateAppPreferences(request UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error) {
 	return s.preferences.UpdateAppPreferences(request)
+}
+
+func (s *DesktopService) UpdateTheme(request UpdateThemeRequest) error {
+	return s.preferences.UpdateTheme(request)
 }
 
 func (s *DesktopService) ValidateThemeClusterPattern(pattern string) ThemeClusterPatternValidationResult {

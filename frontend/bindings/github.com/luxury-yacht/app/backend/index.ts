@@ -90,5 +90,6 @@ export type {
     ThemeClusterPatternValidationResult,
     UpdateAppPreferencesRequest,
     UpdateAppPreferencesResponse,
-    UpdateInfo
+    UpdateInfo,
+    UpdateThemeRequest
 } from "./models.js";

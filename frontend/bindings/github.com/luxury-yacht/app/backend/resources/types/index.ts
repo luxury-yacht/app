@@ -54,7 +54,9 @@ export type {
     Subject,
     TLSRouteDetails,
     Theme,
+    ThemeChange,
     ThemeClusterPatternValidationResult,
     UpdateAppPreferencesRequest,
-    UpdateAppPreferencesResponse
+    UpdateAppPreferencesResponse,
+    UpdateThemeRequest
 } from "./models.js";

@@ -1,6 +1,10 @@
 package backend
 
-import "github.com/luxury-yacht/app/backend/internal/preferenceschema"
+import (
+	"fmt"
+
+	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
+)
 
 // themeFieldDescriptor binds one theme color field declared in preferenceschema
 // to the Theme field that holds it. The schema owns the default, bounds, and
@@ -64,6 +68,37 @@ func repairThemeValues(theme Theme) Theme {
 		field.set(&theme, field.spec.Repair(field.current(&theme)))
 	}
 	return theme
+}
+
+// applyThemeChange sets the field a theme change names. The value must have
+// the field's type; validateTheme checks the result before it is stored.
+func applyThemeChange(theme *Theme, change ThemeChange) error {
+	switch change.Key {
+	case "name":
+		return setThemeText(&theme.Name, change)
+	case "clusterPattern":
+		return setThemeText(&theme.ClusterPattern, change)
+	}
+	for _, field := range themeFieldTable {
+		if field.spec.Key == change.Key {
+			value, err := field.spec.Validate(change.Value)
+			if err != nil {
+				return err
+			}
+			field.set(theme, value)
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown theme field: %s", change.Key)
+}
+
+func setThemeText(target *string, change ThemeChange) error {
+	value, ok := change.Value.(string)
+	if !ok {
+		return fmt.Errorf("%s: expected string value", change.Key)
+	}
+	*target = value
+	return nil
 }
 
 // validateThemeValues checks a theme being saved: a malformed color is an

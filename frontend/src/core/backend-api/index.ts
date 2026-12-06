@@ -31,6 +31,7 @@ export {
   CloseClusterView,
   ClosePanelWorkspaceObject,
   CloseShellSession,
+  CreateTheme,
   DeleteFavorite,
   DeleteGridTablePersistence,
   DeleteGridTablePersistenceEntries,
@@ -116,7 +117,6 @@ export {
   SaveCsvFile,
   SaveLogFile,
   SaveNamedWorkspace,
-  SaveTheme,
   SendShellInput,
   SetAppLogsPanelVisible,
   SetClusterAllowedNamespaces,
@@ -135,6 +135,7 @@ export {
   SubmitNamedWorkspaceCapture,
   UpdateAppPreferences,
   UpdateFavorite,
+  UpdateTheme,
   ValidateThemeClusterPattern,
   WithdrawRendererReady,
 } from '@bindings/github.com/luxury-yacht/app/backend/desktopservice';

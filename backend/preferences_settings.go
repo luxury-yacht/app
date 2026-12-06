@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
@@ -849,43 +850,80 @@ func (p *PreferencesService) updateThemeLibrary(update func([]Theme) ([]Theme, e
 	return nil
 }
 
-// SaveTheme creates or updates a theme in the library. If a theme with the
-// same ID exists it is updated in place; otherwise the theme is appended.
-func (p *PreferencesService) SaveTheme(theme Theme) error {
-	if theme.ID == "" {
-		return fmt.Errorf("theme ID is required")
-	}
+// validateTheme checks a theme about to be stored: the default theme keeps its
+// name and catch-all pattern, any other theme needs a name and a pattern the
+// glob matcher accepts, and every color field passes the schema's rules.
+func validateTheme(theme Theme) (Theme, error) {
 	themeIsDefault := theme.ID == defaultThemeID
 	if themeIsDefault {
 		theme = normalizeDefaultTheme(theme)
 	}
 	if theme.Name == "" {
-		return fmt.Errorf("theme name is required")
+		return Theme{}, fmt.Errorf("theme name is required")
 	}
 	if !themeIsDefault {
 		if err := validateThemeClusterPattern(theme.ClusterPattern); err != nil {
-			return err
+			return Theme{}, err
 		}
 	}
-	theme, err := validateThemeValues(theme)
-	if err != nil {
-		return err
-	}
+	return validateThemeValues(theme)
+}
 
+func themeIndex(themes []Theme, id string) int {
+	return slices.IndexFunc(themes, func(saved Theme) bool { return saved.ID == id })
+}
+
+// CreateTheme adds a new theme to the library, just before the default theme,
+// which stays last. An ID already in the library is rejected: saved themes
+// change only through UpdateTheme. A theme the rules reject is a bad request.
+func (p *PreferencesService) CreateTheme(theme Theme) error {
+	if theme.ID == "" {
+		return errorstatus.BadRequest(fmt.Errorf("theme ID is required"))
+	}
+	theme, err := validateTheme(theme)
+	if err != nil {
+		return errorstatus.BadRequest(err)
+	}
 	return p.updateThemeLibrary(func(themes []Theme) ([]Theme, error) {
-		if i := slices.IndexFunc(themes, func(saved Theme) bool { return saved.ID == theme.ID }); i >= 0 {
-			themes[i] = theme
-			return themes, nil
-		}
-		if themeIsDefault {
-			return append(themes, theme), nil
+		if themeIndex(themes, theme.ID) >= 0 {
+			return nil, errorstatus.BadRequest(fmt.Errorf("theme already exists: %s", theme.ID))
 		}
 		defaultThemeValue := themes[len(themes)-1]
 		return append(append(themes[:len(themes)-1], theme), defaultThemeValue), nil
 	})
 }
 
-// DeleteTheme removes a theme from the library by ID.
+// UpdateTheme applies the request's changes to the saved theme under the
+// preferences lock. Fields the request does not name keep their saved values,
+// so edits made from different copies of a theme never undo each other. A
+// theme that is gone is reported as not found rather than recreated; a change
+// the rules reject is a bad request and nothing is saved.
+func (p *PreferencesService) UpdateTheme(request UpdateThemeRequest) error {
+	if request.ID == "" {
+		return errorstatus.BadRequest(fmt.Errorf("theme ID is required"))
+	}
+	return p.updateThemeLibrary(func(themes []Theme) ([]Theme, error) {
+		i := themeIndex(themes, request.ID)
+		if i < 0 {
+			return nil, errorstatus.NotFound(fmt.Errorf("theme not found: %s", request.ID))
+		}
+		theme := themes[i]
+		for _, change := range request.Changes {
+			if err := applyThemeChange(&theme, change); err != nil {
+				return nil, errorstatus.BadRequest(err)
+			}
+		}
+		theme, err := validateTheme(theme)
+		if err != nil {
+			return nil, errorstatus.BadRequest(err)
+		}
+		themes[i] = theme
+		return themes, nil
+	})
+}
+
+// DeleteTheme removes a theme from the library by ID; a theme that is not
+// there (another window deleted it first) is reported as not found.
 func (p *PreferencesService) DeleteTheme(id string) error {
 	if id == defaultThemeID {
 		return fmt.Errorf("default theme cannot be deleted")
@@ -896,7 +934,7 @@ func (p *PreferencesService) DeleteTheme(id string) error {
 				return append(themes[:i], themes[i+1:]...), nil
 			}
 		}
-		return nil, fmt.Errorf("theme not found: %s", id)
+		return nil, errorstatus.NotFound(fmt.Errorf("theme not found: %s", id))
 	})
 }
 

@@ -7,17 +7,19 @@
 import type { types } from '@core/backend-api/models';
 import { readAppSettings, readThemes, requestAppState } from '@/core/app-state-access';
 import {
+  CreateTheme,
   DeleteTheme,
   MatchThemeForCluster,
   ReorderThemes,
-  SaveTheme,
   UpdateAppPreferences,
+  UpdateTheme,
   ValidateThemeClusterPattern,
 } from '@/core/backend-api';
 import { desktopRuntimeAvailable, emitBroadcastEvent } from '@/core/desktop-runtime';
 import type { SidebarViewGroupId, ViewScope } from '@/core/navigation/viewRegistry';
 import { captureBootstrapError } from '@/core/telemetry/sentry';
 import { reportOperationalError } from '@/utils/errorHandler';
+import { errorStatusOf } from '@/utils/errorStatus';
 import {
   getObjPanelLogsApiTimestampFormatValidationError,
   normalizeObjPanelLogsApiTimestampFormat,
@@ -788,9 +790,22 @@ const publishThemeLibraryChange = async (): Promise<void> => {
   }
 };
 
-// Persists a new or updated theme to the backend.
-export const saveTheme = async (theme: types.Theme): Promise<void> => {
-  await SaveTheme(theme);
+/** Fields of a saved theme an update can change: name, pattern, or a color field. */
+export type ThemeChanges = Partial<Pick<types.Theme, 'name' | 'clusterPattern'> & ThemeFieldValues>;
+
+// Adds a new theme to the backend's library (an existing ID is rejected).
+export const createTheme = async (theme: types.Theme): Promise<void> => {
+  await CreateTheme(theme);
+  await publishThemeLibraryChange();
+};
+
+// Writes only `changes` onto the saved theme, so fields changed elsewhere since
+// this window read the theme keep their saved values.
+export const updateTheme = async (id: string, changes: ThemeChanges): Promise<void> => {
+  await UpdateTheme({
+    id,
+    changes: Object.entries(changes).map(([key, value]) => ({ key, value })),
+  });
   await publishThemeLibraryChange();
 };
 
@@ -798,9 +813,16 @@ export const validateThemeClusterPattern = (
   pattern: string
 ): Promise<types.ThemeClusterPatternValidationResult> => ValidateThemeClusterPattern(pattern);
 
-// Deletes a theme by its ID from the backend.
+// Deletes a theme by its ID from the backend; one another window already
+// deleted counts as deleted.
 export const deleteTheme = async (id: string): Promise<void> => {
-  await DeleteTheme(id);
+  try {
+    await DeleteTheme(id);
+  } catch (error) {
+    if (errorStatusOf(error)?.reason !== 'NotFound') {
+      throw error;
+    }
+  }
   await publishThemeLibraryChange();
 };
 

@@ -47,7 +47,8 @@ const link = () => rootStyle('--color-object-panel-link');
 
 /** What the app saved: theme writes and preference changes. */
 const saves = () => [
-  ...app.backend.calls('SaveTheme'),
+  ...app.backend.calls('CreateTheme'),
+  ...app.backend.calls('UpdateTheme'),
   ...app.backend.calls('UpdateAppPreferences'),
 ];
 

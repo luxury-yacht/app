@@ -42,6 +42,7 @@ import {
   type SetStateAction,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -50,6 +51,7 @@ import {
   type AppearanceMode,
   getPreferenceMetadata,
   repairThemeFieldValue,
+  type ThemeChanges,
 } from '@/core/settings/appPreferences';
 import {
   THEME_FIELD_SPECS,
@@ -137,32 +139,47 @@ interface EditedTheme {
   ownThemeId: string | null;
   pick: (themeId: string) => void;
   change: ChangeThemeField;
-  /** Saves a theme after the edits before it; resolves to whether it saved. */
-  save: (theme: types.Theme) => Promise<boolean>;
-  /** Drops the unsaved edits of a theme being deleted. */
-  forget: (themeId: string) => void;
+  /** Saves changes to a theme after the edits before it; resolves to whether it saved. */
+  save: (themeId: string, changes: ThemeChanges) => Promise<boolean>;
+  /** Adds a theme after the edits before it; resolves to whether it was added. */
+  create: (theme: types.Theme) => Promise<boolean>;
+  /** Drops a theme's unsaved edits, then deletes it once the edits before it have saved. */
+  remove: (themeId: string) => Promise<void>;
+}
+
+interface ThemeWrites {
+  createThemeEntry: (theme: types.Theme) => Promise<void>;
+  updateThemeEntry: (id: string, changes: ThemeChanges) => Promise<void>;
+  deleteThemeEntry: (id: string) => Promise<void>;
+}
+
+/** Changes made to one theme that have not finished saving. */
+interface UnsavedChanges {
+  themeId: string;
+  changes: ThemeChanges;
 }
 
 /**
  * The saved theme the color controls edit: the picked theme, else this
- * window's theme, else the default. Edits show at once and save as you go;
- * the unsaved copy is dropped once its saves finish or fail, showing the
+ * window's theme, else the default. Edits show at once over the latest saved
+ * theme and save as you go, each sending only the fields it changed; the
+ * unsaved changes are dropped once their saves finish or fail, showing the
  * saved theme again. The window previews the edited theme until unmount.
  */
-function useEditedTheme(
-  themes: readonly types.Theme[],
-  saveTheme: (theme: types.Theme) => Promise<void>
-): EditedTheme {
+function useEditedTheme(themes: readonly types.Theme[], writes: ThemeWrites): EditedTheme {
   const ownTheme = useMatchedWindowTheme();
   const [pickedThemeId, setPickedThemeId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<types.Theme | null>(null);
-  const autosave = useThemeAutosave(saveTheme, () => setDraft(null));
+  const [unsaved, setUnsaved] = useState<UnsavedChanges | null>(null);
+  const autosave = useThemeAutosave(writes.updateThemeEntry, () => setUnsaved(null));
   const saved =
     findTheme(themes, pickedThemeId) ??
     findTheme(themes, ownTheme?.id) ??
     findTheme(themes, DEFAULT_THEME_ID) ??
     ownTheme;
-  const edited = draft && draft.id === saved?.id ? draft : saved;
+  const edited = useMemo(
+    () => (saved && unsaved?.themeId === saved.id ? { ...saved, ...unsaved.changes } : saved),
+    [saved, unsaved]
+  );
 
   useEffect(() => {
     setWindowThemePreview(edited);
@@ -173,18 +190,33 @@ function useEditedTheme(
     if (!edited) {
       return;
     }
-    const next = { ...edited, [key]: value };
-    setDraft(next);
+    const themeId = edited.id;
+    const changes: ThemeChanges = { [key]: value };
+    setUnsaved((current) => ({
+      themeId,
+      changes: current?.themeId === themeId ? { ...current.changes, ...changes } : changes,
+    }));
     if (delayMs === undefined) {
-      void autosave.save(next);
+      void autosave.save(themeId, changes);
     } else {
-      autosave.queue(next, delayMs);
+      autosave.queue(themeId, changes, delayMs);
     }
   };
 
-  const forget = (themeId: string) => {
+  const create = async (theme: types.Theme) => {
+    try {
+      await autosave.afterSaves(() => writes.createThemeEntry(theme));
+      return true;
+    } catch (error) {
+      errorHandler.handle(error, { action: 'saveTheme' });
+      return false;
+    }
+  };
+
+  const remove = (themeId: string) => {
     autosave.discard(themeId);
-    setDraft((current) => (current?.id === themeId ? null : current));
+    setUnsaved((current) => (current?.themeId === themeId ? null : current));
+    return autosave.afterSaves(() => writes.deleteThemeEntry(themeId));
   };
 
   return {
@@ -193,7 +225,8 @@ function useEditedTheme(
     pick: setPickedThemeId,
     change,
     save: autosave.save,
-    forget,
+    create,
+    remove,
   };
 }
 
@@ -415,6 +448,14 @@ type ThemeDraft = { name: string; clusterPattern: string };
 
 const EMPTY_THEME_DRAFT: ThemeDraft = { name: '', clusterPattern: '' };
 
+/** The fields of `draft` that differ from the values the editor opened with. */
+const changedDraftFields = (draft: ThemeDraft, opened: ThemeDraft): ThemeChanges =>
+  Object.fromEntries(
+    (Object.keys(draft) as (keyof ThemeDraft)[])
+      .filter((key) => draft[key] !== opened[key])
+      .map((key) => [key, draft[key]])
+  );
+
 /** The open name/pattern editor's draft, error, and cancel. */
 interface ThemeEditorFields {
   themeDraft: ThemeDraft;
@@ -450,12 +491,14 @@ function useThemeNameEditor(
   const [renamingThemeId, setRenamingThemeId] = useState<string | null>(null);
   const [creatingTheme, setCreatingTheme] = useState(false);
   const [themeDraft, setThemeDraft] = useState<ThemeDraft>(EMPTY_THEME_DRAFT);
+  const [openedDraft, setOpenedDraft] = useState<ThemeDraft>(EMPTY_THEME_DRAFT);
   const [themePatternError, setThemePatternError] = useState<string | null>(null);
 
   const open = (renaming: string | null, creating: boolean, draft: ThemeDraft) => {
     setRenamingThemeId(renaming);
     setCreatingTheme(creating);
     setThemeDraft(draft);
+    setOpenedDraft(draft);
     setThemePatternError(null);
   };
   const close = () => open(null, false, EMPTY_THEME_DRAFT);
@@ -482,7 +525,13 @@ function useThemeNameEditor(
       return;
     }
     const draft = await validDraft();
-    if (draft && (await editor.save({ ...edited, ...draft }))) {
+    if (!draft) {
+      return;
+    }
+    // Only what was changed here, so a name or pattern another window changed
+    // while the editor was open is not written back.
+    const changes = changedDraftFields(draft, openedDraft);
+    if (Object.keys(changes).length === 0 || (await editor.save(edited.id, changes))) {
       close();
     }
   };
@@ -497,7 +546,7 @@ function useThemeNameEditor(
       return;
     }
     const theme = { ...edited, ...draft, id: crypto.randomUUID() };
-    if (await editor.save(theme)) {
+    if (await editor.create(theme)) {
       close();
       editor.pick(theme.id);
     }
@@ -803,20 +852,19 @@ function SavedThemes({
   loading,
   editor,
   validateThemePattern,
-  deleteThemeEntry,
   reorderThemeEntries,
 }: Readonly<{
   themes: types.Theme[];
   loading: boolean;
   editor: EditedTheme;
   validateThemePattern: ValidateThemePattern;
-  deleteThemeEntry: (id: string) => Promise<void>;
   reorderThemeEntries: (ids: string[]) => Promise<void>;
 }>) {
   const elementIdPrefix = useId();
   const nameEditor = useThemeNameEditor(editor, validateThemePattern);
   const drag = useThemeDrag(themes, reorderThemeEntries);
   const [deleteConfirmThemeId, setDeleteConfirmThemeId] = useState<string | null>(null);
+  const [deletingTheme, setDeletingTheme] = useState(false);
   const newThemeNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -825,17 +873,20 @@ function SavedThemes({
     }
   }, [nameEditor.creatingTheme]);
 
+  // The dialog stays open, its buttons disabled, until the delete (which waits
+  // for queued edits to save) finishes.
   const handleDeleteThemeConfirm = async () => {
     const themeId = deleteConfirmThemeId;
-    if (!themeId) {
+    if (!themeId || deletingTheme) {
       return;
     }
-    editor.forget(themeId);
+    setDeletingTheme(true);
     try {
-      await deleteThemeEntry(themeId);
+      await editor.remove(themeId);
     } catch (error) {
       errorHandler.handle(error, { action: 'deleteTheme' });
     } finally {
+      setDeletingTheme(false);
       setDeleteConfirmThemeId(null);
     }
   };
@@ -919,6 +970,7 @@ function SavedThemes({
         message={`Delete "${findTheme(themes, deleteConfirmThemeId)?.name || 'this theme'}"?`}
         confirmText="Confirm"
         confirmButtonClass="danger"
+        busy={deletingTheme}
         onConfirm={handleDeleteThemeConfirm}
         onCancel={() => setDeleteConfirmThemeId(null)}
       />
@@ -932,11 +984,12 @@ function AppearanceSection() {
     themes,
     themesLoading,
     validateThemePattern,
-    saveThemeEntry,
+    createThemeEntry,
+    updateThemeEntry,
     deleteThemeEntry,
     reorderThemeEntries,
   } = useThemes();
-  const editor = useEditedTheme(themes, saveThemeEntry);
+  const editor = useEditedTheme(themes, { createThemeEntry, updateThemeEntry, deleteThemeEntry });
   const appearanceModeMetadata = getPreferenceMetadata('appearanceMode');
   const enabledAppearanceModeOptions = appearanceModeOptions.filter(
     (option) =>
@@ -990,7 +1043,6 @@ function AppearanceSection() {
         loading={themesLoading}
         editor={editor}
         validateThemePattern={validateThemePattern}
-        deleteThemeEntry={deleteThemeEntry}
         reorderThemeEntries={reorderThemeEntries}
       />
     </div>

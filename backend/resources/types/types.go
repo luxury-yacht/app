@@ -115,6 +115,20 @@ type Theme struct {
 	LinkColorDark  string `json:"linkColorDark"`  // Hex "#rrggbb" or empty for default
 }
 
+// ThemeChange sets one field of a saved theme: its name, its cluster pattern,
+// or one of its color fields.
+type ThemeChange struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+}
+
+// UpdateThemeRequest applies changes to one saved theme; its other fields keep
+// their saved values.
+type UpdateThemeRequest struct {
+	ID      string        `json:"id"`
+	Changes []ThemeChange `json:"changes"`
+}
+
 // ThemeClusterPatternValidationResult reports whether a saved theme cluster
 // pattern can be parsed by the app glob matcher.
 type ThemeClusterPatternValidationResult struct {

@@ -90,8 +90,8 @@ effects. App-state reads use `appStateAccess`
 
 - Saved themes are the only stored colors; there are no shared active-color
   preferences. A theme holds tint, preserve-background, accent, and link for
-  light and dark. `SaveTheme` and import validate its colors with the schema's
-  theme field rules; reads repair them. Every theme field is always sent (no
+  light and dark. `CreateTheme`, `UpdateTheme`, and import validate its colors
+  with the schema's theme field rules; reads repair them. Every theme field is always sent (no
   `omitempty`): the frontend reads each as present. A settings file from before
   per-window themes seeds its default theme from the old active colors when it
   has none, then drops those keys.
@@ -102,7 +102,17 @@ effects. App-state reads use `appStateAccess`
   the empty name. Matching is read-only in the backend: first matching pattern
   in library order, the default theme last and matching every name. A window
   re-matches when its cluster changes and when the theme library changes.
-- Theme library writes (save, delete, reorder) notify the writing window and
+- `CreateTheme` only adds a theme (an existing ID is a bad request). Every
+  change to a saved theme goes through `UpdateTheme`, which writes only the
+  fields it names onto the stored theme under the preferences lock; a theme
+  that no longer exists is `NotFound`, never recreated. Settings sends only the
+  fields an edit or rename changed, and runs its edits, creates, and deletes in
+  order (a delete waits for queued edits), so a stale copy in one window cannot
+  undo another window's rename or recreate a deleted theme. A theme another
+  window deleted is not an error: an edit to it is dropped and deleting it
+  again counts as done. Reorder is sent directly; `ReorderThemes` accepts only
+  the library's exact ID set.
+- Theme library writes (create, update, delete, reorder) notify the writing window and
   broadcast `settings:preferences-changed`; every window re-matches
   (`windowBootstrap.ts`), and so does an import.
 - First paint: the matched theme is cached for `frontend/index.html` to replay
