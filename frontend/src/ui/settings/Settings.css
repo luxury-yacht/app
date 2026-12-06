@@ -45,9 +45,11 @@
   margin: 0.4rem 0 0.75rem 0;
 }
 
-.settings-subgroup-description {
-  color: var(--color-text-secondary);
-  margin-bottom: 1rem;
+/* A subgroup label followed by a help icon. */
+.settings-subgroup-label--with-help {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
 }
 
 .settings-row {

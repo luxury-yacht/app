@@ -24,6 +24,7 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
 import ToggleSwitch from '@shared/components/ToggleSwitch';
+import Tooltip from '@shared/components/Tooltip';
 import { errorHandler } from '@utils/errorHandler';
 import {
   type Dispatch,
@@ -211,13 +212,30 @@ const appearanceModeOptions = [
   { value: 'dark', label: 'Dark', icon: DarkModeIcon },
 ] as const;
 
+/** How themes work, shown from the Theme heading's help icon. */
+const THEME_HELP = (
+  <>
+    Luxury Yacht themes use a simple palette, derived from a single color that you choose here. Each
+    theme stores colors for both light and dark modes. Switch between modes while editing the theme
+    to preview how it will look in each mode.
+    <br />
+    <br />
+    When saving a theme, you can specify a cluster name pattern to match. The first theme whose
+    pattern matches the active cluster name will be used for that cluster. For example, you can
+    create a red theme that matches <code>*prod*</code> names, and a green theme that matches{' '}
+    <code>*dev*</code> names. You can drag and drop themes to reorder them.
+    <br />
+    <br />
+    Click the Edit button on a saved theme to start editing that theme. The default theme can be
+    modified but cannot be deleted or reordered.
+  </>
+);
+
 function ThemeColorControls({
-  themeId,
   colors,
   mode,
   onChange,
 }: Readonly<{
-  themeId: string;
   colors: ThemeModeColors;
   mode: ThemeMode;
   onChange: ChangeThemeFields;
@@ -226,11 +244,11 @@ function ThemeColorControls({
   const keys = themeFieldKeys[mode];
   return (
     <>
-      <ThemeTintControls themeId={themeId} tint={colors.tint} mode={mode} onChange={onChange} />
+      <ThemeTintControls tint={colors.tint} mode={mode} onChange={onChange} />
 
       <SettingRow
         title="Preserve background"
-        help="Keep the main background color out of the tint so text on it keeps its contrast. Surfaces that share the background color stay untinted too."
+        help="Don't include the main background color in tinting. This can help keep proper contrast for text."
       >
         <ToggleSwitch
           id={`${elementIdPrefix}-palette-preserve-background`}
@@ -839,19 +857,13 @@ function AppearanceSection() {
         />
       </SettingRow>
 
-      <div className="settings-subgroup-label">Theme</div>
+      <div className="settings-subgroup-label settings-subgroup-label--with-help">
+        <span>Theme</span>
+        <Tooltip content={THEME_HELP} triggerLabel="Theme information" maxWidth={400} />
+      </div>
       <hr className="settings-subgroup-divider" />
 
-      <div className="settings-subgroup-description">
-        Each theme stores colors for both light and dark modes. Each window uses the first theme
-        whose pattern matches its cluster name -- for example, a red theme for prod clusters, blue
-        for dev, etc. The controls below edit the highlighted theme (this window's, unless you pick
-        another with its edit button) and save as you go. The default theme can be modified but
-        cannot be deleted.
-      </div>
-
       <ThemeColorControls
-        themeId={editor.edited?.id ?? ''}
         colors={themeModeColors(editor.edited ?? DEFAULT_THEME_FIELDS, resolvedMode)}
         mode={resolvedMode}
         onChange={editor.change}

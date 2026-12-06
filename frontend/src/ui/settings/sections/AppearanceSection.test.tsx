@@ -8,8 +8,7 @@
  * the fields changed, so a rename saved just before is kept). A tint color is
  * one click, and choosing one for an untinted theme (swatch or Tint slider)
  * also gives it medium strength; Strength and Brightness presets light only on
- * their exact values, and Fine-tune colors (which shows the tint sliders)
- * turns on by itself, never off, for a tint between the presets. Picking another
+ * their exact values, so a tint between them lights none. Picking another
  * theme edits that one instead and previews it in this window until Settings
  * closes, and a waiting edit of the first theme still saves. A failed save is
  * reported and the controls return to the saved theme; deleting a theme drops
@@ -154,16 +153,6 @@ const pressed = (group: string) =>
     .filter((button) => button.getAttribute('aria-pressed') === 'true')
     .map(choiceName);
 
-const fineTuneSwitch = () =>
-  requireValue(
-    view.container.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="Fine-tune colors"]'
-    ),
-    'expected the Fine-tune colors switch'
-  );
-/** Turns on Fine-tune colors, which shows the tint sliders. */
-const showSliders = () => click(fineTuneSwitch());
-
 const rootStyle = (property: string) => document.documentElement.style.getPropertyValue(property);
 const link = () => rootStyle('--color-object-panel-link');
 
@@ -195,7 +184,6 @@ describe('AppearanceSection', () => {
   // demand; their inputs are named too.
   it('gives every input a name, including the value and theme editors', async () => {
     await showSection();
-    await showSliders();
     const unnamedInputs = () =>
       Array.from(view.container.querySelectorAll('input'))
         .filter((input) => controlName(input) === '')
@@ -253,7 +241,6 @@ describe('AppearanceSection', () => {
 
   it('starts on this window’s theme and saves a tint change to it as you go', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     expect(themeRow('Paper').getAttribute('aria-current')).toBe('true');
     expect(slider('hue').value).toBe('20');
@@ -271,7 +258,6 @@ describe('AppearanceSection', () => {
 
   it('previews another theme while editing it, and returns to this window’s theme when Settings closes', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     expect(link()).toBe('#654321');
 
@@ -316,7 +302,6 @@ describe('AppearanceSection', () => {
 
   it('resets the tint, accent, and link fields of the edited theme to their defaults', async () => {
     await showSection();
-    await showSliders();
     for (const reset of ['Reset Tint', 'Reset Accent color', 'Reset Link color']) {
       await click(
         requireValue(
@@ -377,7 +362,6 @@ describe('AppearanceSection', () => {
 
   it('keeps the other tint fields when one is edited or reset', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     /** The saved light tint the controls show once saves finish, as [hue, saturation, brightness]. */
     const savedTint = () =>
@@ -445,9 +429,6 @@ describe('AppearanceSection', () => {
     expect(pressed('Tint color')).toEqual([]);
     expect(pressed('Tint strength')).toEqual([]);
     expect(pressed('Brightness')).toEqual([]);
-    // So Fine-tune colors starts on, with the sliders showing the saved tint.
-    expect(fineTuneSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(slider('hue').value).toBe('210');
 
     await click(choice('Brightness', 'Lighter'));
 
@@ -455,53 +436,8 @@ describe('AppearanceSection', () => {
     expect(pressed('Brightness')).toEqual(['Lighter']);
   });
 
-  it('turns Fine-tune colors on by itself for a tint between the presets, and never off', async () => {
-    app.backend.answer('UpdateAppPreferences', (request) => ({
-      settings: null,
-      changedKeys: (request.changes ?? []).map(({ key }) => key),
-    }));
-    // Dim's dark tint is a swatch and a strength preset, darker than any brightness preset.
-    const dim = theme({
-      id: 'dim',
-      name: 'Dim',
-      clusterPattern: 'dim-*',
-      paletteHueDark: 215,
-      paletteSaturationDark: 65,
-      paletteBrightnessDark: -3,
-    });
-    app.themes([paper, dim, defaultTheme]);
-    await showSection();
-    const fineTune = () => fineTuneSwitch().getAttribute('aria-checked');
-    const hueSlider = () => view.container.querySelector('[id$="-palette-hue"]');
-    // Paper's light tint is untinted at normal brightness: the presets show it.
-    expect(fineTune()).toBe('false');
-    expect(hueSlider()).toBeNull();
-
-    // Its dark tint sits between the presets.
-    await click(choice('Appearance mode', 'Dark'));
-    expect(fineTune()).toBe('true');
-    expect(slider('hue').value).toBe('210');
-
-    // Turned off, the sliders stay hidden while this theme's tint is edited.
-    await click(fineTuneSwitch());
-    await click(choice('Brightness', 'Lighter'));
-    expect(fineTune()).toBe('false');
-    expect(hueSlider()).toBeNull();
-
-    await editTheme('Dim');
-    expect(pressed('Tint color')).toEqual(['Blue']);
-    expect(fineTune()).toBe('true');
-
-    // A tint the presets fit leaves the sliders on.
-    await click(choice('Appearance mode', 'Light'));
-    expect(pressed('Tint color')).toEqual(['No tint']);
-    expect(fineTune()).toBe('true');
-    expect(slider('hue').value).toBe('20');
-  });
-
   it('gives an untinted theme medium strength when its Tint slider moves', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
 
     await slide('hue', '120');
@@ -514,7 +450,6 @@ describe('AppearanceSection', () => {
 
   it('saves bounded inline tint values while canceled and invalid edits change nothing', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     const edit = async (index: number, value: string, key: string) => {
       await click(
@@ -559,7 +494,6 @@ describe('AppearanceSection', () => {
 
   it('saves a waiting edit of one theme when another theme is edited before it saves', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     await editTheme('Dev');
     await slide('hue', '90');
@@ -576,7 +510,6 @@ describe('AppearanceSection', () => {
 
   it('drops a deleted theme’s unsaved edits instead of saving them back', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     await editTheme('Dev');
     await slide('hue', '90');
@@ -606,7 +539,6 @@ describe('AppearanceSection', () => {
   // still holds the theme as it was before the rename.
   it('keeps a rename when a color is edited before the saved themes reload', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     await editTheme('Dev');
     const nameInput = requireValue(
@@ -638,7 +570,6 @@ describe('AppearanceSection', () => {
 
   it('does not bring back a deleted theme whose edit was still waiting to save', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     await editTheme('Dev');
     await click(
@@ -736,7 +667,6 @@ describe('AppearanceSection', () => {
 
   it('quietly drops an edit of a theme another window deleted before it saved', async () => {
     await showSection();
-    await showSliders();
     vi.useFakeTimers();
     await editTheme('Dev');
     await slide('hue', '90');

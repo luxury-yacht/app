@@ -2,14 +2,11 @@
  * frontend/src/ui/settings/sections/ThemeTintControls.tsx
  *
  * The edited theme's tint for the visible mode: a color swatch, Strength and
- * Brightness presets, and a Fine-tune colors switch that shows Tint, Strength,
- * and Brightness sliders for values between the presets. Choosing a color for
- * an untinted theme (a swatch or the Tint slider) also gives it medium
- * strength, so the change shows. Fine-tune colors turns on by itself when the
- * theme's tint already sits between the presets.
+ * Brightness presets, and Tint, Strength, and Brightness sliders for values
+ * between the presets. Choosing a color for an untinted theme (a swatch or the
+ * Tint slider) also gives it medium strength, so the change shows.
  */
 
-import ToggleSwitch from '@shared/components/ToggleSwitch';
 import {
   MAX_BRIGHTNESS_OFFSET,
   MAX_SATURATION,
@@ -54,16 +51,6 @@ const BRIGHTNESS_PRESETS = [
   { label: 'Normal', value: 0 },
   { label: 'Lighter', value: PALETTE_BRIGHTNESS_RANGE / 2 },
 ];
-
-const isPreset = (presets: ReadonlyArray<{ value: number }>, value: number) =>
-  presets.some((preset) => preset.value === value);
-
-/** Whether the swatches and presets cannot show this tint (its hue only counts when tinted). */
-const isBetweenPresets = ({ hue, saturation, brightness }: PaletteTint) =>
-  (saturation > 0 &&
-    (!TINT_SWATCHES.some((swatch) => swatch.hue === hue) ||
-      !isPreset(STRENGTH_PRESETS, saturation))) ||
-  !isPreset(BRIGHTNESS_PRESETS, brightness);
 
 type PaletteSliderStyle = CSSProperties & {
   '--palette-slider-thumb'?: string;
@@ -277,34 +264,17 @@ function TintSwatches({
   );
 }
 
-/**
- * Whether Fine-tune colors is on: the user's choice, except that showing
- * another theme or mode whose tint sits between the presets turns it on.
- */
-function useFineTune(view: string, tint: PaletteTint) {
-  const [fineTune, setFineTune] = useState(() => ({ view, on: isBetweenPresets(tint) }));
-  // Adjusted during render, so the sliders never show a frame late.
-  if (fineTune.view !== view) {
-    setFineTune({ view, on: fineTune.on || isBetweenPresets(tint) });
-  }
-  return [fineTune.on, (on: boolean) => setFineTune({ view, on })] as const;
-}
-
 export function ThemeTintControls({
-  themeId,
   tint,
   mode,
   onChange,
 }: Readonly<{
-  /** The edited theme; Fine-tune colors turns on when it or the mode shows a tint between the presets. */
-  themeId: string;
   tint: PaletteTint;
   mode: ThemeMode;
   onChange: ChangeThemeFields;
 }>) {
   const keys = themeFieldKeys[mode];
   const tinted = tint.saturation > 0;
-  const [fineTune, setFineTune] = useFineTune(`${themeId}:${mode}`, tint);
   // Choosing a color for an untinted theme also gives it medium strength, so the change shows.
   const changeHue = (hue: number, delayMs?: number) =>
     onChange(
@@ -336,11 +306,8 @@ export function ThemeTintControls({
           onChange={(value) => onChange({ [keys.brightness]: value })}
         />
       </SettingRow>
-      <SettingRow title="Fine-tune colors" help="Show sliders to fine-tune the values.">
-        <ToggleSwitch checked={fineTune} onChange={setFineTune} ariaLabel="Fine-tune colors" />
-        {fineTune ? (
-          <TintSliders tint={tint} mode={mode} onChange={onChange} onHue={changeHue} />
-        ) : null}
+      <SettingRow title="Fine-tune colors" help="Set precise values instead of using presets.">
+        <TintSliders tint={tint} mode={mode} onChange={onChange} onHue={changeHue} />
       </SettingRow>
     </>
   );
