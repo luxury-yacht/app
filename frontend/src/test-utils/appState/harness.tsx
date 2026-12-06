@@ -88,7 +88,7 @@ const themePatternMatches = (pattern: string, contextName: string): boolean => {
     if (char === '?') {
       return '.';
     }
-    return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return char.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   }).join('');
   return new RegExp(`^${source}$`).test(contextName);
 };

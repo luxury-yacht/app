@@ -677,7 +677,12 @@ interface ThemeRowProps {
   onDelete: (themeId: string) => void;
 }
 
-const buildThemeRowClassName = ({ theme, isEdited, nameEditor, drag }: ThemeRowProps) =>
+const buildThemeRowClassName = ({
+  theme,
+  isEdited,
+  nameEditor,
+  drag,
+}: Pick<ThemeRowProps, 'theme' | 'isEdited' | 'nameEditor' | 'drag'>) =>
   [
     'setting-item setting-item-surface themes-table-row',
     isEdited && 'themes-table-row--selected',
@@ -693,7 +698,12 @@ const buildThemeRowClassName = ({ theme, isEdited, nameEditor, drag }: ThemeRowP
     .filter(Boolean)
     .join(' ');
 
-const ThemeRowFields = ({ elementIdPrefix, theme, isOwn, nameEditor }: ThemeRowProps) => {
+const ThemeRowFields = ({
+  elementIdPrefix,
+  theme,
+  isOwn,
+  nameEditor,
+}: Pick<ThemeRowProps, 'elementIdPrefix' | 'theme' | 'isOwn' | 'nameEditor'>) => {
   if (nameEditor.renamingThemeId === theme.id) {
     return (
       <ThemeEditor
@@ -712,7 +722,11 @@ const ThemeRowFields = ({ elementIdPrefix, theme, isOwn, nameEditor }: ThemeRowP
   );
 };
 
-const ThemeRowActions = ({ theme, nameEditor, onDelete }: ThemeRowProps) => {
+const ThemeRowActions = ({
+  theme,
+  nameEditor,
+  onDelete,
+}: Pick<ThemeRowProps, 'theme' | 'nameEditor' | 'onDelete'>) => {
   if (nameEditor.renamingThemeId === theme.id) {
     const { themeDraft, onCancel } = nameEditor.fields;
     return (

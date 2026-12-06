@@ -21,7 +21,7 @@ const windowThemeListeners = new Set<() => void>();
 const themeLibraryListeners = new Set<() => void>();
 
 const notify = (listeners: ReadonlySet<() => void>): void => {
-  for (const listener of [...listeners]) {
+  for (const listener of listeners) {
     listener();
   }
 };
