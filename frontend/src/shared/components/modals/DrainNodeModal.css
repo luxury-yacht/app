@@ -30,6 +30,46 @@
   word-break: break-all;
 }
 
+.drain-node-modal-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.drain-node-modal-advanced > summary {
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  padding: var(--spacing-xs) 0;
+}
+
+.drain-node-modal-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.drain-node-modal-advanced > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 4px 0 4px 6px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.15s ease;
+}
+
+.drain-node-modal-advanced[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.drain-node-modal-advanced > summary:hover {
+  color: var(--color-text);
+}
+
 .drain-node-modal-options {
   border: none;
   padding: 0;

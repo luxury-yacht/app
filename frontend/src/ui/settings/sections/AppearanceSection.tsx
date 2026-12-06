@@ -590,9 +590,10 @@ const ThemeRowFields = ({
 
 const ThemeRowActions = ({
   theme,
+  isEdited,
   nameEditor,
   onDelete,
-}: Pick<ThemeRowProps, 'theme' | 'nameEditor' | 'onDelete'>) => {
+}: Pick<ThemeRowProps, 'theme' | 'isEdited' | 'nameEditor' | 'onDelete'>) => {
   if (nameEditor.renamingThemeId === theme.id) {
     const { themeDraft, onCancel } = nameEditor.fields;
     return (
@@ -625,7 +626,7 @@ const ThemeRowActions = ({
     <>
       <button
         type="button"
-        className="theme-action-button"
+        className={`theme-action-button${isEdited ? ' theme-action-button--active' : ''}`}
         onClick={() => nameEditor.edit(theme)}
         aria-label="Edit theme"
         title="Edit theme"

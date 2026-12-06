@@ -66,7 +66,7 @@ export const DrainOptionsSection = ({
   }
 
   return (
-    <details className="disclosure">
+    <details className="drain-node-modal-advanced">
       <summary>Advanced Options</summary>
       <fieldset className="drain-node-modal-options" disabled={drainPending}>
         <label className="drain-node-modal-checkbox">

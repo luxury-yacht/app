@@ -462,15 +462,6 @@
   color: var(--color-text-secondary);
 }
 
-/* The tint's Advanced sliders: an unlabeled row tucked under the presets. */
-.theme-tint-advanced-row {
-  padding-top: 0;
-}
-
-.theme-tint-advanced {
-  width: 100%;
-}
-
 .palette-row-reset {
   background: transparent;
   border: 1px solid var(--color-border);
@@ -629,8 +620,9 @@
   gap: 0.25rem;
 }
 
+/* The theme the color controls edit. */
 .themes-table-row--selected {
-  box-shadow: inset 2px 0 0 0 var(--color-accent);
+  border-color: var(--color-accent);
 }
 
 .themes-table-row--dimmed {
@@ -753,6 +745,13 @@
 .theme-action-button:hover:not(:disabled) {
   color: var(--color-text);
   background: var(--color-bg-tertiary, var(--color-bg-secondary));
+}
+
+/* The edited theme's pencil, pressed like an active choice button. */
+.theme-action-button--active,
+.theme-action-button--active:hover:not(:disabled) {
+  color: var(--color-text-inverse);
+  background: var(--color-accent);
 }
 
 .theme-action-delete:hover {
