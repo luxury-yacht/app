@@ -232,6 +232,10 @@ func decodeSettingsDataFile(data []byte) (*settingsDataFile, settingsSideEffects
 	if err != nil {
 		return nil, settingsSideEffects{}, err
 	}
+	// Normalizing repairs theme colors, so check them as written first.
+	if err := validateImportedThemeColors(document.Preferences.Themes); err != nil {
+		return nil, settingsSideEffects{}, err
+	}
 	document.Preferences = normalizeSettingsFile(imported).Preferences
 	if err := validateImportedThemes(document.Preferences.Themes); err != nil {
 		return nil, settingsSideEffects{}, err
@@ -255,6 +259,17 @@ func validateImportedPreferences(imported *settingsFile) (settingsSideEffects, e
 		}
 	}
 	return effects, nil
+}
+
+// validateImportedThemeColors rejects a malformed theme color instead of
+// letting normalization repair it away.
+func validateImportedThemeColors(themes []Theme) error {
+	for _, theme := range themes {
+		if _, err := validateThemeValues(theme); err != nil {
+			return errorstatus.BadRequest(fmt.Errorf("validate settings import: theme %q: %w", theme.Name, err))
+		}
+	}
+	return nil
 }
 
 func validateImportedThemes(themes []Theme) error {

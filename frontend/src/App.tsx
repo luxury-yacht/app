@@ -5,7 +5,7 @@
  * Composes top-level providers, routes, and layout.
  */
 
-import { type ReactNode, useCallback, useEffect, useRef } from 'react';
+import { type ReactNode, useCallback, useEffect } from 'react';
 import '@styles/index.css';
 import './App.css';
 import { AuthErrorProvider } from '@core/contexts/AuthErrorContext';
@@ -36,12 +36,7 @@ import {
   usePanelLifecycleGuardRegistry,
 } from '@/core/panel-windows/panelLifecycleGuards';
 import { WorkspacePanelCoordinator } from '@/core/panel-windows/WorkspacePanelCoordinator';
-import {
-  applyTheme,
-  hydrateAppPreferences,
-  matchThemeForCluster,
-} from '@/core/settings/appPreferences';
-import { autoApplyClusterTheme } from '@/core/settings/clusterThemeAutoApply';
+import { useWindowTheme } from '@/core/settings/useWindowTheme';
 // Custom hooks
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useWailsRuntimeEvents } from '@/hooks/useWailsRuntimeEvents';
@@ -53,7 +48,6 @@ import {
   dispatchWorkspaceApplicationMenuCommand,
   type WorkspaceApplicationMenuActions,
 } from '@/ui/layout/workspaceApplicationMenuCommands';
-import { applyAppearanceOverrides, resolveAppearanceMode } from '@/utils/appearanceMode';
 
 // An application-menu command that opens a dialog closes the command palette
 // first: the palette never opens over a dialog, and no dialog opens over it.
@@ -69,13 +63,12 @@ const closePaletteThen = (openDialog: () => void) => () => {
  */
 function AppContent({ children }: Readonly<{ children: ReactNode }>) {
   const viewState = useViewState();
-  const { selectedClusterId, selectedClusterName } = useKubeconfig();
+  const { selectedClusterId, selectedClusterName, kubeconfigsLoading } = useKubeconfig();
   const { resetZoom, zoomIn, zoomOut } = useZoom();
   const { getClusterState } = useClusterLifecycle();
   const selectedClusterOperational = selectedClusterId
     ? isClusterOperationalState(getClusterState(selectedClusterId))
     : false;
-  const themeApplyRunRef = useRef(0);
 
   // Track the selected cluster in the permission store.
   useEffect(() => {
@@ -89,23 +82,9 @@ function AppContent({ children }: Readonly<{ children: ReactNode }>) {
     return installTypingAssistPolicyObserver();
   }, []);
 
-  // Auto-apply a matching theme when the active cluster changes.
-  useEffect(() => {
-    const runId = ++themeApplyRunRef.current;
-    if (!selectedClusterName) {
-      return;
-    }
-
-    void autoApplyClusterTheme({
-      selectedClusterName,
-      isCurrent: () => themeApplyRunRef.current === runId,
-      matchThemeForCluster,
-      applyTheme,
-      hydrateAppPreferences,
-      applyAppearanceOverrides: () => applyAppearanceOverrides(resolveAppearanceMode()),
-      onError: (error) => errorHandler.handle(error, { action: 'autoApplyClusterTheme' }),
-    });
-  }, [selectedClusterName]);
+  // Paint the theme matched for this window's selected cluster. The selection
+  // is known once kubeconfigs finish loading; until then the first paint stays.
+  useWindowTheme(kubeconfigsLoading ? null : selectedClusterName);
 
   // Callbacks for UI actions
   const handleToggleAppLogsPanel = useCallback(() => {

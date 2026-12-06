@@ -42,9 +42,11 @@ import {
 } from '@/core/refresh/scopeSelector';
 import type { DomainPayloadMap, NamespaceSummary, RefreshDomain } from '@/core/refresh/types';
 import { setAppPreferencesForTesting } from '@/core/settings/appPreferences';
-import { ZOOM_LEVEL } from '@/core/settings/appPreferences.generated';
+import { THEME_FIELD_SPECS, ZOOM_LEVEL } from '@/core/settings/appPreferences.generated';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
 import { PanelWindowShell } from '@/PanelWindowApp';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
+import { themeFixture } from '@/test-utils/themeFixture';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { AppLayout } from '@/ui/layout/AppLayout';
 import {
@@ -73,6 +75,24 @@ type KubeconfigInfo = NonNullable<BackendResult<'GetKubeconfigs'>['kubeconfigs']
 type WorkspaceState = BackendResult<'GetClusterWorkspaceStateForWindow'>;
 type WorkspaceClusterState = NonNullable<NonNullable<WorkspaceState['clusters']>[string]>;
 type AppSettings = NonNullable<BackendResult<'GetAppSettings'>>;
+type Theme = NonNullable<BackendResult<'GetThemes'>>[number];
+
+const DEFAULT_THEME_ID = 'default';
+
+// Mirrors backend/theme_pattern.go for `*`, `?`, and literals (classes and
+// escapes are not modeled); an empty pattern matches every name.
+const themePatternMatches = (pattern: string, contextName: string): boolean => {
+  const source = Array.from(pattern || '*', (char) => {
+    if (char === '*') {
+      return '.*';
+    }
+    if (char === '?') {
+      return '.';
+    }
+    return char.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+  }).join('');
+  return new RegExp(`^${source}$`).test(contextName);
+};
 
 const DEFAULT_WINDOW_NAME = 'workspace-1';
 // Reporting is unavailable in tests; production builds read these from Vite.
@@ -297,6 +317,12 @@ export interface AppStateHarness {
   ): () => void;
   /** Persisted preferences the bootstrap hydrates. */
   preferences(settings: Partial<AppSettings>): void;
+  /**
+   * The saved themes the backend holds, in match order; the default theme
+   * (id `default`) is kept last. Starts as the default theme alone, every
+   * color at its schema default (`themeFixture`).
+   */
+  themes(themes: Theme[]): void;
   /** Permission queries are allowed unless a denial matches. */
   denyPermissions(denials: PermissionDenial[]): void;
   /**
@@ -324,6 +350,7 @@ interface Session {
   workspace: { selectedKubeconfigs: string[]; visibleClusterId: string };
   favoriteClusters: string[];
   settings: Partial<AppSettings>;
+  themes: Theme[];
   denials: PermissionDenial[];
   decide: ((query: PermissionQuery) => PermissionDecision) | null;
   panelWindows: Map<string, PanelWindowDescriptor>;
@@ -755,7 +782,6 @@ const answerBootRpcs = (session: Session): void => {
   // Tables save their layout 250 ms after a change (useGridTablePersistence.ts).
   rpc.answer('SetGridTablePersistence', () => undefined);
   rpc.answer('SetClusterTabOrder', () => undefined);
-  rpc.answer('MatchThemeForCluster', () => null);
   rpc.answer('GetClusterAllowedNamespaces', () => []);
   rpc.answer('PublishDockedPanels', () => undefined);
   rpc.answer('AcknowledgePanelWorkspaceReady', () => undefined);
@@ -766,6 +792,71 @@ const answerBootRpcs = (session: Session): void => {
   rpc.answer('SetSidebarVisible', () => undefined);
   rpc.answer('LogAppLogsFromFrontend', () => undefined);
   rpc.answer('LogAppLogsFromFrontendWithCluster', () => undefined);
+};
+
+// Mirrors the theme library in backend/preferences_settings.go: the default
+// theme stays last and keeps its name and catch-all pattern, a created theme
+// joins the custom themes (an existing id is a bad request), an update writes
+// only the theme fields it names onto the saved theme (an unknown field or an
+// empty name is a bad request), an update or delete of a missing theme is
+// NotFound (never recreated), and a cluster gets the first theme whose pattern
+// matches. Value and pattern rules are not modeled.
+const answerThemeLibrary = (session: Session): void => {
+  const { backend: rpc } = session.transport;
+  const withDefaultLast = (themes: Theme[]): Theme[] => [
+    ...themes.filter((theme) => theme.id !== DEFAULT_THEME_ID),
+    ...themes.filter((theme) => theme.id === DEFAULT_THEME_ID),
+  ];
+  const rejection = (reason: 'BadRequest' | 'NotFound', message: string) =>
+    bindingRejection(makeErrorStatus(reason, message));
+  const updatableKeys = new Set<string>([
+    'name',
+    'clusterPattern',
+    ...Object.keys(THEME_FIELD_SPECS),
+  ]);
+  const keepDefaultIdentity = (theme: Theme): Theme =>
+    theme.id === DEFAULT_THEME_ID
+      ? { ...theme, name: DEFAULT_THEME_ID, clusterPattern: '' }
+      : theme;
+  rpc.answer('GetThemes', () => session.themes.map((theme) => ({ ...theme })));
+  rpc.answer('CreateTheme', (theme) => {
+    if (session.themes.some((existing) => existing.id === theme.id)) {
+      throw rejection('BadRequest', `theme already exists: ${theme.id}`);
+    }
+    session.themes = withDefaultLast([...session.themes, keepDefaultIdentity({ ...theme })]);
+  });
+  rpc.answer('UpdateTheme', ({ id, changes }) => {
+    const saved = session.themes.find((theme) => theme.id === id);
+    if (!saved) {
+      throw rejection('NotFound', `theme not found: ${id}`);
+    }
+    const unknown = (changes ?? []).find(({ key }) => !updatableKeys.has(key));
+    if (unknown) {
+      throw rejection('BadRequest', `unknown theme field: ${unknown.key}`);
+    }
+    const changed = Object.fromEntries((changes ?? []).map(({ key, value }) => [key, value]));
+    const updated = keepDefaultIdentity({ ...saved, ...changed });
+    if (!updated.name) {
+      throw rejection('BadRequest', 'theme name is required');
+    }
+    session.themes = session.themes.map((theme) => (theme.id === id ? updated : theme));
+  });
+  rpc.answer('DeleteTheme', (id) => {
+    if (!session.themes.some((theme) => theme.id === id)) {
+      throw rejection('NotFound', `theme not found: ${id}`);
+    }
+    session.themes = session.themes.filter((theme) => theme.id !== id);
+  });
+  rpc.answer('ReorderThemes', (ids) => {
+    session.themes = (ids ?? []).flatMap((id) => session.themes.filter((theme) => theme.id === id));
+  });
+  rpc.answer('MatchThemeForCluster', (contextName) => {
+    const match = session.themes.find((theme) =>
+      themePatternMatches(theme.clusterPattern, contextName)
+    );
+    return match ? { ...match } : null;
+  });
+  rpc.answer('ValidateThemeClusterPattern', () => ({ valid: true, message: '' }));
 };
 
 // Inputs for owner-level refresh tests that drive the orchestrator without
@@ -969,6 +1060,7 @@ export const installAppStateHarness = (
       workspace: { selectedKubeconfigs: [], visibleClusterId: '' },
       favoriteClusters: [],
       settings: {},
+      themes: [themeFixture({ id: DEFAULT_THEME_ID, name: DEFAULT_THEME_ID })],
       denials: [],
       decide: null,
       panelWindows: new Map(),
@@ -976,6 +1068,7 @@ export const installAppStateHarness = (
       inFlight: new Set(),
     };
     answerBootRpcs(session);
+    answerThemeLibrary(session);
     answerPanelDirectory(session);
   });
 
@@ -1342,6 +1435,9 @@ export const installAppStateHarness = (
     preferences(settings) {
       const active = current();
       active.settings = { ...active.settings, ...settings };
+    },
+    themes(themes) {
+      current().themes = themes.map((theme) => ({ ...theme }));
     },
     permissions(decide) {
       current().decide = decide;

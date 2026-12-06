@@ -23,6 +23,7 @@ import { clusterReadiness } from '@/core/refresh/clusterReadiness';
 import { refreshOrchestrator } from '@/core/refresh/orchestrator';
 import { resetContainerLogsStreamScopeParamsCacheForTesting } from '@/core/refresh/streaming/containerLogsStreamScopeParams';
 import { resetAppPreferencesCacheForTesting } from '@/core/settings/appPreferences';
+import { resetWindowThemeForTesting } from '@/core/settings/windowTheme';
 import { resetErrorReportingForTesting } from '@/core/telemetry/sentry';
 import { setWindowIdentity } from '@/core/window-identity';
 import { resetHelmValuesViewCacheForTesting } from '@/modules/object-panel/components/ObjectPanel/Helm/helmValuesViewCache';
@@ -54,6 +55,7 @@ export const resetAppModuleState = (): void => {
   clusterReadiness.resetForTests();
   resetPermissionStoreForTests();
   resetAppPreferencesCacheForTesting();
+  resetWindowThemeForTesting();
   resetErrorReportingForTesting();
   resetFavoritesCacheForTesting();
   resetClusterTabOrderCacheForTesting();

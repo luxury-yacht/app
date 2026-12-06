@@ -81,16 +81,22 @@ const (
 	KeyObjectPanelDockedBottomHeight            = "objectPanelDockedBottomHeight"
 	KeyObjectPanelFloatingWidth                 = "objectPanelFloatingWidth"
 	KeyObjectPanelFloatingHeight                = "objectPanelFloatingHeight"
-	KeyPaletteHueLight                          = "paletteHueLight"
-	KeyPaletteSaturationLight                   = "paletteSaturationLight"
-	KeyPaletteBrightnessLight                   = "paletteBrightnessLight"
-	KeyPaletteHueDark                           = "paletteHueDark"
-	KeyPaletteSaturationDark                    = "paletteSaturationDark"
-	KeyPaletteBrightnessDark                    = "paletteBrightnessDark"
-	KeyAccentColorLight                         = "accentColorLight"
-	KeyAccentColorDark                          = "accentColorDark"
-	KeyLinkColorLight                           = "linkColorLight"
-	KeyLinkColorDark                            = "linkColorDark"
+)
+
+// Theme field keys: the JSON names of a saved theme's color fields.
+const (
+	ThemeFieldPaletteHueLight                = "paletteHueLight"
+	ThemeFieldPaletteSaturationLight         = "paletteSaturationLight"
+	ThemeFieldPaletteBrightnessLight         = "paletteBrightnessLight"
+	ThemeFieldPalettePreserveBackgroundLight = "palettePreserveBackgroundLight"
+	ThemeFieldPaletteHueDark                 = "paletteHueDark"
+	ThemeFieldPaletteSaturationDark          = "paletteSaturationDark"
+	ThemeFieldPaletteBrightnessDark          = "paletteBrightnessDark"
+	ThemeFieldPalettePreserveBackgroundDark  = "palettePreserveBackgroundDark"
+	ThemeFieldAccentColorLight               = "accentColorLight"
+	ThemeFieldAccentColorDark                = "accentColorDark"
+	ThemeFieldLinkColorLight                 = "linkColorLight"
+	ThemeFieldLinkColorDark                  = "linkColorDark"
 )
 
 // Defaults and bounds. Runtime owners start from the same defaults, so they are
@@ -222,16 +228,45 @@ var preferences = []Preference{
 	ranged(KeyObjectPanelDockedBottomHeight, DefaultObjectPanelDockedBottomHeight, MinObjectPanelDockedBottomHeight, MaxObjectPanelLayoutValue, NonPositiveDefault),
 	ranged(KeyObjectPanelFloatingWidth, DefaultObjectPanelFloatingWidth, MinObjectPanelFloatingWidth, MaxObjectPanelLayoutValue, NonPositiveDefault),
 	ranged(KeyObjectPanelFloatingHeight, DefaultObjectPanelFloatingHeight, MinObjectPanelFloatingHeight, MaxObjectPanelLayoutValue, NonPositiveDefault),
-	ranged(KeyPaletteHueLight, 0, MinPaletteHue, MaxPaletteHue, NonPositiveClamp),
-	ranged(KeyPaletteSaturationLight, 0, MinPaletteSaturation, MaxPaletteSaturation, NonPositiveClamp),
-	ranged(KeyPaletteBrightnessLight, 0, MinPaletteBrightness, MaxPaletteBrightness, NonPositiveClamp),
-	ranged(KeyPaletteHueDark, 0, MinPaletteHue, MaxPaletteHue, NonPositiveClamp),
-	ranged(KeyPaletteSaturationDark, 0, MinPaletteSaturation, MaxPaletteSaturation, NonPositiveClamp),
-	ranged(KeyPaletteBrightnessDark, 0, MinPaletteBrightness, MaxPaletteBrightness, NonPositiveClamp),
-	color(KeyAccentColorLight),
-	color(KeyAccentColorDark),
-	color(KeyLinkColorLight),
-	color(KeyLinkColorDark),
+}
+
+// themeFields declares a saved theme's color fields with the same rules as
+// preferences: defaults for a fresh or older theme, validation when a theme is
+// saved, and repair when one is read back. Themes are the only stored colors.
+var themeFields = []Preference{
+	ranged(ThemeFieldPaletteHueLight, 0, MinPaletteHue, MaxPaletteHue, NonPositiveClamp),
+	ranged(ThemeFieldPaletteSaturationLight, 0, MinPaletteSaturation, MaxPaletteSaturation, NonPositiveClamp),
+	ranged(ThemeFieldPaletteBrightnessLight, 0, MinPaletteBrightness, MaxPaletteBrightness, NonPositiveClamp),
+	flag(ThemeFieldPalettePreserveBackgroundLight, true),
+	ranged(ThemeFieldPaletteHueDark, 0, MinPaletteHue, MaxPaletteHue, NonPositiveClamp),
+	ranged(ThemeFieldPaletteSaturationDark, 0, MinPaletteSaturation, MaxPaletteSaturation, NonPositiveClamp),
+	ranged(ThemeFieldPaletteBrightnessDark, 0, MinPaletteBrightness, MaxPaletteBrightness, NonPositiveClamp),
+	flag(ThemeFieldPalettePreserveBackgroundDark, true),
+	color(ThemeFieldAccentColorLight),
+	color(ThemeFieldAccentColorDark),
+	color(ThemeFieldLinkColorLight),
+	color(ThemeFieldLinkColorDark),
+}
+
+var themeFieldsByKey = func() map[string]Preference {
+	index := make(map[string]Preference, len(themeFields))
+	for _, field := range themeFields {
+		index[field.Key] = field
+	}
+	return index
+}()
+
+// ThemeFields returns every theme color field in declaration order.
+func ThemeFields() []Preference { return slices.Clone(themeFields) }
+
+// MustLookupThemeField returns the theme field declared for a key constant. An
+// unknown key is a programming error.
+func MustLookupThemeField(key string) Preference {
+	field, ok := themeFieldsByKey[key]
+	if !ok {
+		panic(fmt.Sprintf("preferenceschema: unknown theme field %q", key))
+	}
+	return field
 }
 
 var byKey = func() map[string]Preference {

@@ -45,6 +45,7 @@ import {
   objectPanelTabSnapshot,
   tabTransferRequestFromDragPayload,
 } from '@/core/panel-windows/tabTransfer';
+import { useWindowTheme } from '@/core/settings/useWindowTheme';
 import { PanelWindowShortcuts } from '@/ui/shortcuts/components/PanelWindowShortcuts';
 import { reportOperationalError } from '@/utils/errorHandler';
 import '@styles/index.css';
@@ -330,6 +331,8 @@ export function PanelWindowShell({
     clusterWorkspace.clusters,
     descriptor.clusterId
   );
+  // Match on the cluster's context name, not the display name above.
+  useWindowTheme(clusterWorkspace.clusters.get(descriptor.clusterId)?.clusterName ?? null);
   return (
     <AppErrorBoundary>
       <ErrorProvider>

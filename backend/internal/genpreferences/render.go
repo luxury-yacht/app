@@ -1,9 +1,10 @@
 // Package genpreferences renders the frontend's app-preference contract from
 // backend/internal/preferenceschema: the AppPreferences type, every key in
 // declaration order, each preference's spec (type, default, bounds, allowed
-// values, rules), the zoom bounds, and the color pattern. It also renders the
-// parity vectors: boundary inputs with the schema's Repair result, which the
-// frontend's normalizer must reproduce.
+// values, rules), a saved theme's color fields with the same kind of spec, the
+// zoom bounds, and the color pattern. It also renders the parity vectors:
+// boundary inputs with the schema's Repair result, which the frontend's
+// normalizer must reproduce.
 package genpreferences
 
 import (
@@ -37,6 +38,12 @@ export interface AppPreferenceSpec<K extends AppPreferenceKey = AppPreferenceKey
   /** Range integers: what a value <= 0 means. */
   readonly nonPositive?: AppPreferenceNonPositive;
   readonly validation?: AppPreferenceValidation;
+}
+
+export interface ThemeFieldSpec<K extends ThemeFieldKey = ThemeFieldKey>
+  extends Omit<AppPreferenceSpec, 'key' | 'defaultValue'> {
+  readonly key: K;
+  readonly defaultValue: ThemeFieldValues[K];
 }
 
 `
@@ -82,12 +89,38 @@ func Render() ([]byte, error) {
 	}
 	out.WriteString("} as const satisfies { readonly [K in AppPreferenceKey]: AppPreferenceSpec<K> };\n\n")
 
+	if err := renderThemeFields(&out); err != nil {
+		return nil, err
+	}
+
 	out.WriteString("/** Zoom level bounds (percent). Zoom has its own commands, not an app preference. */\n")
 	fmt.Fprintf(&out, "export const ZOOM_LEVEL = { defaultValue: %d, min: %d, max: %d } as const;\n\n",
 		preferenceschema.DefaultZoomLevel, preferenceschema.MinZoomLevel, preferenceschema.MaxZoomLevel)
 	out.WriteString("/** The #rrggbb form every color preference accepts. */\n")
 	fmt.Fprintf(&out, "export const HEX_COLOR_PATTERN = %q;\n", preferenceschema.HexColorPattern)
 	return []byte(out.String()), nil
+}
+
+// renderThemeFields writes a saved theme's color fields: their value types and
+// specs (bounds and defaults for the Settings controls).
+func renderThemeFields(out *strings.Builder) error {
+	fields := preferenceschema.ThemeFields()
+	out.WriteString("/** A saved theme's color fields (the only stored colors). */\n")
+	out.WriteString("export interface ThemeFieldValues {\n")
+	for _, field := range fields {
+		fmt.Fprintf(out, "  %s: %s;\n", field.Key, tsType(field))
+	}
+	out.WriteString("}\n\nexport type ThemeFieldKey = keyof ThemeFieldValues;\n\n")
+	out.WriteString("export const THEME_FIELD_SPECS = {\n")
+	for _, field := range fields {
+		encoded, err := json.Marshal(specRow(field))
+		if err != nil {
+			return fmt.Errorf("encode %s: %w", field.Key, err)
+		}
+		fmt.Fprintf(out, "  %s: %s,\n", field.Key, encoded)
+	}
+	out.WriteString("} as const satisfies { readonly [K in ThemeFieldKey]: ThemeFieldSpec<K> };\n\n")
+	return nil
 }
 
 func specRow(spec preferenceschema.Preference) specJSON {
@@ -134,24 +167,34 @@ type parityVector struct {
 }
 
 type parityFile struct {
-	GeneratedBy string         `json:"generatedBy"`
-	Vectors     []parityVector `json:"vectors"`
+	GeneratedBy       string         `json:"generatedBy"`
+	Vectors           []parityVector `json:"vectors"`
+	ThemeFieldVectors []parityVector `json:"themeFieldVectors"`
 }
 
-// RenderParityVectors generates boundary inputs for every preference with the
-// value the schema's Repair settles each one on.
+// RenderParityVectors generates boundary inputs for every preference and theme
+// field with the value the schema's Repair settles each one on.
 func RenderParityVectors() ([]byte, error) {
-	file := parityFile{GeneratedBy: "genpreferences; DO NOT EDIT. Regenerate with: go generate ./backend"}
-	for _, spec := range preferenceschema.All() {
-		for _, input := range vectorInputs(spec) {
-			file.Vectors = append(file.Vectors, parityVector{Key: spec.Key, Input: input, Repaired: spec.Repair(input)})
-		}
+	file := parityFile{
+		GeneratedBy:       "genpreferences; DO NOT EDIT. Regenerate with: go generate ./backend",
+		Vectors:           boundaryVectors(preferenceschema.All()),
+		ThemeFieldVectors: boundaryVectors(preferenceschema.ThemeFields()),
 	}
 	encoded, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return nil, err
 	}
 	return append(encoded, '\n'), nil
+}
+
+func boundaryVectors(specs []preferenceschema.Preference) []parityVector {
+	var vectors []parityVector
+	for _, spec := range specs {
+		for _, input := range vectorInputs(spec) {
+			vectors = append(vectors, parityVector{Key: spec.Key, Input: input, Repaired: spec.Repair(input)})
+		}
+	}
+	return vectors
 }
 
 // vectorInputs lists the inputs that exercise each of a preference's rules:

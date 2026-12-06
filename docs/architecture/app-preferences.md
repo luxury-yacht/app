@@ -11,8 +11,9 @@ effects. App-state reads use `appStateAccess`
 - `backend/internal/preferenceschema` declares each preference once: its key,
   type, default, bounds, allowed values, and validation, plus the zoom bounds
   and the color pattern. It covers every preference `UpdateAppPreferences`
-  accepts and no separate state (selected kubeconfigs, saved themes, window
-  geometry); zoom keeps its own commands.
+  accepts and no separate state (selected kubeconfigs, window geometry); zoom
+  keeps its own commands. It also declares the color fields a saved theme
+  holds (`ThemeFields`; see [Saved themes](#saved-themes-and-window-colors)).
 - Writes (update and import) use the schema's `Validate`; reads of
   `settings.json` use its `Repair`, so the backend stores and serves the values
   the UI shows. Type errors, unknown enums, and malformed colors reject a write;
@@ -49,14 +50,15 @@ effects. App-state reads use `appStateAccess`
   `subscribePreference(key, listener)` for non-React reactions. A subscriber
   hears only its own key's changes, with the new value, in declaration order;
   a throwing subscriber is reported and does not stop the others or the save.
-  Mode- or scope-keyed selectors (`getPaletteTint`, `getAccentColor`,
-  `getLinkColor`, `getSidebarGroupExpanded`, `getObjectPanelLayoutDefaults`)
-  read the same store. No per-preference event-bus events or one-off hooks.
+  Scope-keyed selectors (`getSidebarGroupExpanded`,
+  `getObjectPanelLayoutDefaults`) read the same store. No per-preference
+  event-bus events or one-off hooks.
 - `appPreferences.generated.ts` (from `backend/internal/genpreferences`) is the
   frontend's only copy of the schema: the `AppPreferences` type, the key order,
-  and each key's spec. `appPreferences.ts` derives defaults and metadata from it
-  and repairs values by the backend's rules; `appPreferences.parity.test.ts`
-  runs the generated parity vectors. Settings sections read defaults, bounds,
+  and each key's spec, plus the theme field specs (`THEME_FIELD_SPECS`).
+  `appPreferences.ts` derives defaults and metadata from it and repairs values
+  by the backend's rules (`repairThemeFieldValue` for theme colors);
+  `appPreferences.parity.test.ts` runs the generated parity vectors for both. Settings sections read defaults, bounds,
   and options only through `getPreferenceMetadata` and
   `getIntegerPreferenceMetadata`, never copying backend constants.
 - The Day.js timestamp format is the one deliberate difference: the frontend
@@ -65,9 +67,8 @@ effects. App-state reads use `appStateAccess`
 - One confirmed base plus ordered pending edits owns optimistic state. Writes
   and success notifications run in edit order. Failure removes only the failed
   edit; later edits stay visible, even for the same key. Cache values,
-  subscriber notifications, and the appearance-mode and appearance-bootstrap
-  localStorage follow that projection; restore the exact prior startup mirror
-  when its owning edit fails.
+  subscriber notifications, and the appearance-mode localStorage mirror follow
+  that projection; restore the exact prior mirror when its owning edit fails.
 - Hydration waits for pending writes and publishes schema/settings only if no
   edit or newer forced refresh invalidated the read. A native change callback
   starts hydration without awaiting it, so notification delivery can finish the
@@ -79,15 +80,52 @@ effects. App-state reads use `appStateAccess`
   `settings:preferences-changed` and every window force-hydrates
   (`windowBootstrap.ts`). An import broadcasts even when its own read-back
   fails, because the saved file changed.
-- Appearance's palette, accent, and link controls are the deliberate exception:
-  they keep live-preview drafts, and page styling re-reads those preferences only
-  on a light/dark change or when a theme is applied, so a rollback or another
-  window's change shows after either event or on restart.
 - Transient component state and state needed before Wails is available stay
   frontend-owned (last Settings tab, first-paint appearance caches, and the
   `'system'` default in `frontend/index.html`'s inline script, which runs before
   any module loads); Settings displaying a value is no reason to move it to the
   backend.
+
+## Saved themes and window colors
+
+- Saved themes are the only stored colors; there are no shared active-color
+  preferences. A theme holds tint, preserve-background, accent, and link for
+  light and dark. `CreateTheme`, `UpdateTheme`, and import validate its colors
+  with the schema's theme field rules; reads repair them. Every theme field is always sent (no
+  `omitempty`): the frontend reads each as present. A settings file from before
+  per-window themes seeds its default theme from the old active colors when it
+  has none, then drops those keys.
+- Each window paints its own theme and saves nothing to paint it
+  (`core/settings/windowTheme.ts`, `useWindowTheme.ts`). An app window paints
+  the theme `MatchThemeForCluster` returns for its selected cluster's context
+  name; a panel window, for its own cluster's; a window with no cluster matches
+  the empty name. Matching is read-only in the backend: first matching pattern
+  in library order, the default theme last and matching every name. A window
+  re-matches when its cluster changes and when the theme library changes.
+- `CreateTheme` only adds a theme (an existing ID is a bad request). Every
+  change to a saved theme goes through `UpdateTheme`, which writes only the
+  fields it names onto the stored theme under the preferences lock; a theme
+  that no longer exists is `NotFound`, never recreated. Settings sends only the
+  fields an edit or rename changed, and runs its edits, creates, and deletes in
+  order (a delete waits for queued edits), so a stale copy in one window cannot
+  undo another window's rename or recreate a deleted theme. A theme another
+  window deleted is not an error: an edit to it is dropped and deleting it
+  again counts as done. Reorder is sent directly; `ReorderThemes` accepts only
+  the library's exact ID set.
+- Theme library writes (create, update, delete, reorder) notify the writing window and
+  broadcast `settings:preferences-changed`; every window re-matches
+  (`windowBootstrap.ts`), and so does an import.
+- First paint: the matched theme is cached for `frontend/index.html` to replay
+  in the next window. Until a window's theme is matched, appearance overrides
+  leave that first paint in place.
+- Settings → Appearance edits one saved theme: this window's theme until a
+  theme's edit button picks another. While the Appearance tab is open this
+  window previews the edited theme. Edits save as you go, in order (slider and
+  color-picker moves after a 300 ms pause, other edits at once); a waiting edit
+  of one theme saves when another theme is edited, and on unmount; a failed
+  save is reported and the controls return to the saved theme; deleting a
+  theme drops its waiting edit. Renaming and pattern changes keep check/cancel
+  and validate the pattern first.
 
 ## Loading and runtime effects
 

@@ -82,6 +82,14 @@ func TestLookupFindsEveryKeyAndNothingElse(t *testing.T) {
 	require.Panics(t, func() { MustLookup("maxTableRows") })
 }
 
+// lookupRule finds a preference or a theme field; both follow the same rules.
+func lookupRule(key string) Preference {
+	if p, ok := Lookup(key); ok {
+		return p
+	}
+	return MustLookupThemeField(key)
+}
+
 // Validate is the write path (UpdateAppPreferences, import): it rejects what
 // the user could not have meant and settles every integer. Repair is the read
 // path (settings.json): whatever Validate rejects becomes the default.
@@ -104,10 +112,10 @@ func TestValidateAndRepair(t *testing.T) {
 		{"below min clamps", KeyObjectPanelDockedRightWidth, 100, MinObjectPanelDockedRightWidth, false},
 		{"json number", KeyKubernetesClientBurst, json.Number("42"), 42, false},
 		// Range integers with the clamp rule: zero and negatives are values.
-		{"negative fraction truncates toward zero", KeyPaletteBrightnessLight, -0.5, 0, false},
-		{"larger negative fraction truncates toward zero", KeyPaletteBrightnessLight, -10.7, -10, false},
-		{"below min clamps (clamp rule)", KeyPaletteBrightnessLight, -80, MinPaletteBrightness, false},
-		{"zero is a value", KeyPaletteHueLight, 0, 0, false},
+		{"negative fraction truncates toward zero", ThemeFieldPaletteBrightnessLight, -0.5, 0, false},
+		{"larger negative fraction truncates toward zero", ThemeFieldPaletteBrightnessLight, -10.7, -10, false},
+		{"below min clamps (clamp rule)", ThemeFieldPaletteBrightnessLight, -80, MinPaletteBrightness, false},
+		{"zero is a value", ThemeFieldPaletteHueLight, 0, 0, false},
 		// Option-list integers match exactly, with no truncation.
 		{"listed size keeps", KeyDefaultTablePageSize, 250, 250, false},
 		{"fraction next to an option is off-list", KeyDefaultTablePageSize, 25.5, DefaultTablePageSize, false},
@@ -117,9 +125,9 @@ func TestValidateAndRepair(t *testing.T) {
 		// Strings.
 		{"known enum keeps", KeyAppearanceMode, "dark", "dark", false},
 		{"unknown enum", KeyAppearanceMode, "sepia", "system", true},
-		{"empty color is the default color", KeyAccentColorLight, "", "", false},
-		{"hex color keeps", KeyAccentColorLight, "#a1B2c3", "#a1B2c3", false},
-		{"malformed color", KeyAccentColorLight, "#zzz", "", true},
+		{"empty color is the default color", ThemeFieldAccentColorLight, "", "", false},
+		{"hex color keeps", ThemeFieldAccentColorLight, "#a1B2c3", "#a1B2c3", false},
+		{"malformed color", ThemeFieldAccentColorLight, "#zzz", "", true},
 		{"empty format is the default", KeyObjPanelLogsAPITimestampFormat, "", DefaultObjPanelLogsAPITimestampFormat, false},
 		{"any non-empty format keeps", KeyObjPanelLogsAPITimestampFormat, "HH:mm", "HH:mm", false},
 		// Wrong types.
@@ -130,7 +138,7 @@ func TestValidateAndRepair(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := MustLookup(tc.key)
+			p := lookupRule(tc.key)
 			got, err := p.Validate(tc.raw)
 			if tc.invalid {
 				require.Error(t, err)
@@ -148,7 +156,7 @@ func TestValidateAndRepair(t *testing.T) {
 func TestValidateErrorsNameTheSetting(t *testing.T) {
 	_, err := MustLookup(KeyAppearanceMode).Validate("sepia")
 	require.ErrorContains(t, err, "invalid appearance mode: sepia")
-	_, err = MustLookup(KeyAccentColorLight).Validate("#zzz")
+	_, err = MustLookupThemeField(ThemeFieldAccentColorLight).Validate("#zzz")
 	require.ErrorContains(t, err, "invalid color format for accentColorLight")
 	_, err = MustLookup(KeyKubernetesClientQPS).Validate("x")
 	require.ErrorContains(t, err, "kubernetesClientQPS: expected integer value")

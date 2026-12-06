@@ -5,26 +5,15 @@
  * script can replay them before React mounts without duplicating color math.
  */
 
+import type { ThemeFieldValues } from '@/core/settings/appPreferences.generated';
+import { type ThemeModeColors, themeModeColors } from '@/core/settings/themeFields';
 import { generateAccentBg, generateAccentShades } from './accentColor';
 import { generateLinkHoverColor } from './linkColor';
-import { generateTintedPalette, isPaletteActive } from './paletteTint';
+import { tintedPaletteForMode } from './paletteTint';
 
 export const APPEARANCE_BOOTSTRAP_STORAGE_KEY = 'app-appearance-bootstrap-v1';
 
 export type ResolvedAppearanceMode = 'light' | 'dark';
-
-export interface AppearanceBootstrapModeSettings {
-  paletteHue: number;
-  paletteSaturation: number;
-  paletteBrightness: number;
-  accentColor: string;
-  linkColor: string;
-}
-
-export interface AppearanceBootstrapSettings {
-  light: AppearanceBootstrapModeSettings;
-  dark: AppearanceBootstrapModeSettings;
-}
 
 export interface AppearanceBootstrapPayload {
   version: 1;
@@ -34,42 +23,48 @@ export interface AppearanceBootstrapPayload {
 
 export function buildAppearanceBootstrapVariables(
   mode: ResolvedAppearanceMode,
-  settings: AppearanceBootstrapModeSettings
+  colors: ThemeModeColors
 ): Record<string, string> {
   const variables: Record<string, string> = {};
 
-  if (isPaletteActive(settings.paletteSaturation, settings.paletteBrightness)) {
-    for (const { token, value } of generateTintedPalette(
-      settings.paletteHue,
-      settings.paletteSaturation,
-      settings.paletteBrightness
-    )) {
-      variables[token] = value;
-    }
-  }
-
-  if (settings.accentColor) {
-    for (const { token, value } of generateAccentShades(settings.accentColor, mode)) {
-      variables[token] = value;
-    }
-    const { token, value } = generateAccentBg(settings.accentColor, mode);
+  for (const { token, value } of tintedPaletteForMode(colors.tint, mode)) {
     variables[token] = value;
   }
 
-  if (settings.linkColor) {
-    variables['--color-object-panel-link'] = settings.linkColor;
-    variables['--color-object-panel-link-hover'] = generateLinkHoverColor(settings.linkColor, mode);
+  if (colors.accent) {
+    for (const { token, value } of generateAccentShades(colors.accent, mode)) {
+      variables[token] = value;
+    }
+    const { token, value } = generateAccentBg(colors.accent, mode);
+    variables[token] = value;
+  }
+
+  if (colors.link) {
+    variables['--color-object-panel-link'] = colors.link;
+    variables['--color-object-panel-link-hover'] = generateLinkHoverColor(colors.link, mode);
   }
 
   return variables;
 }
 
 export function buildAppearanceBootstrapPayload(
-  settings: AppearanceBootstrapSettings
+  theme: ThemeFieldValues
 ): AppearanceBootstrapPayload {
   return {
     version: 1,
-    light: buildAppearanceBootstrapVariables('light', settings.light),
-    dark: buildAppearanceBootstrapVariables('dark', settings.dark),
+    light: buildAppearanceBootstrapVariables('light', themeModeColors(theme, 'light')),
+    dark: buildAppearanceBootstrapVariables('dark', themeModeColors(theme, 'dark')),
   };
 }
+
+/** Records `theme` as the colors the next window's first paint replays. */
+export const storeAppearanceBootstrap = (theme: ThemeFieldValues): void => {
+  try {
+    localStorage.setItem(
+      APPEARANCE_BOOTSTRAP_STORAGE_KEY,
+      JSON.stringify(buildAppearanceBootstrapPayload(theme))
+    );
+  } catch {
+    // Storage can be unavailable in tests, private browsing, or locked-down environments.
+  }
+};

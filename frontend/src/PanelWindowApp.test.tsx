@@ -5,7 +5,7 @@
  * view), acknowledges readiness or rolls the transfer back, shows its own
  * warnings, switches a panel to the view an app window asks for, and routes tab
  * menu docks, tab closes, dock-backs, drops, and tear-offs through the
- * panel-window protocol. Runs the real panel-window
+ * panel-window protocol. It paints the theme matched for its own cluster. Runs the real panel-window
  * shell through the panel bootstrap (test-utils/appState panel-window mode):
  * its object-panel state, dock, guard registry, and object panels; only the
  * backend boundary is faked.
@@ -25,6 +25,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
+import { themeFixture } from '@/test-utils/themeFixture';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { errorHandler } from '@/utils/errorHandler';
 
@@ -211,6 +212,30 @@ describe('booting from its descriptor', () => {
       ['panel-1', expect.any(Number)],
       ['panel-1', expect.any(Number)],
     ]);
+  });
+
+  it('paints the theme matched for its own cluster', async () => {
+    app.themes([
+      themeFixture({
+        id: 'alpha',
+        name: 'Alpha',
+        clusterPattern: 'alpha',
+        linkColorLight: '#aa0000',
+        linkColorDark: '#aa0000',
+      }),
+      themeFixture({
+        id: 'default',
+        name: 'default',
+        linkColorLight: '#00aa00',
+        linkColorDark: '#00aa00',
+      }),
+    ]);
+
+    await openPanelWindow();
+
+    expect(document.documentElement.style.getPropertyValue('--color-object-panel-link')).toBe(
+      '#aa0000'
+    );
   });
 
   it('shows a warning inside the floating window that raised it', async () => {

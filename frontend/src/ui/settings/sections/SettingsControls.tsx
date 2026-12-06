@@ -50,24 +50,29 @@ export function SettingRow({
   );
 }
 
-/** The same accessible choice group for appearance mode and panel position. */
-export function SettingsChoiceButtons<T extends string>({
+/**
+ * The same accessible choice group for appearance mode, panel position, and the
+ * theme tint presets. A value matching no option presses none.
+ */
+export function SettingsChoiceButtons<T extends string | number>({
   value,
   options,
   onChange,
   ariaLabel,
+  disabled = false,
 }: Readonly<{
   value: T;
   options: ReadonlyArray<{
     value: T;
     label: string;
-    icon: ComponentType<{ width?: number; height?: number }>;
+    icon?: ComponentType<{ width?: number; height?: number }>;
   }>;
   onChange: (value: T) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }>) {
   return (
-    <fieldset className="settings-choice-buttons" aria-label={ariaLabel}>
+    <fieldset className="settings-choice-buttons" aria-label={ariaLabel} disabled={disabled}>
       {options.map((option) => {
         const Icon = option.icon;
         const selected = value === option.value;
@@ -79,7 +84,7 @@ export function SettingsChoiceButtons<T extends string>({
             aria-pressed={selected}
             onClick={() => onChange(option.value)}
           >
-            <Icon width={18} height={18} />
+            {Icon ? <Icon width={18} height={18} /> : null}
             <span>{option.label}</span>
           </button>
         );

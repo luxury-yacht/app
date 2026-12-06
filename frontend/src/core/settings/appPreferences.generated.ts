@@ -23,6 +23,12 @@ export interface AppPreferenceSpec<K extends AppPreferenceKey = AppPreferenceKey
   readonly validation?: AppPreferenceValidation;
 }
 
+export interface ThemeFieldSpec<K extends ThemeFieldKey = ThemeFieldKey>
+  extends Omit<AppPreferenceSpec, 'key' | 'defaultValue'> {
+  readonly key: K;
+  readonly defaultValue: ThemeFieldValues[K];
+}
+
 export interface AppPreferences {
   sidebarClusterResourcesExpanded: boolean;
   sidebarClusterExtensionsExpanded: boolean;
@@ -50,16 +56,6 @@ export interface AppPreferences {
   objectPanelDockedBottomHeight: number;
   objectPanelFloatingWidth: number;
   objectPanelFloatingHeight: number;
-  paletteHueLight: number;
-  paletteSaturationLight: number;
-  paletteBrightnessLight: number;
-  paletteHueDark: number;
-  paletteSaturationDark: number;
-  paletteBrightnessDark: number;
-  accentColorLight: string;
-  accentColorDark: string;
-  linkColorLight: string;
-  linkColorDark: string;
 }
 
 export type AppPreferenceKey = keyof AppPreferences;
@@ -92,16 +88,6 @@ export const APP_PREFERENCE_KEYS = [
   "objectPanelDockedBottomHeight",
   "objectPanelFloatingWidth",
   "objectPanelFloatingHeight",
-  "paletteHueLight",
-  "paletteSaturationLight",
-  "paletteBrightnessLight",
-  "paletteHueDark",
-  "paletteSaturationDark",
-  "paletteBrightnessDark",
-  "accentColorLight",
-  "accentColorDark",
-  "linkColorLight",
-  "linkColorDark",
 ] as const satisfies readonly AppPreferenceKey[];
 
 export const APP_PREFERENCE_SPECS = {
@@ -131,17 +117,40 @@ export const APP_PREFERENCE_SPECS = {
   objectPanelDockedBottomHeight: {"key":"objectPanelDockedBottomHeight","type":"integer","defaultValue":600,"min":200,"max":9999,"nonPositive":"default"},
   objectPanelFloatingWidth: {"key":"objectPanelFloatingWidth","type":"integer","defaultValue":600,"min":450,"max":9999,"nonPositive":"default"},
   objectPanelFloatingHeight: {"key":"objectPanelFloatingHeight","type":"integer","defaultValue":800,"min":200,"max":9999,"nonPositive":"default"},
+} as const satisfies { readonly [K in AppPreferenceKey]: AppPreferenceSpec<K> };
+
+/** A saved theme's color fields (the only stored colors). */
+export interface ThemeFieldValues {
+  paletteHueLight: number;
+  paletteSaturationLight: number;
+  paletteBrightnessLight: number;
+  palettePreserveBackgroundLight: boolean;
+  paletteHueDark: number;
+  paletteSaturationDark: number;
+  paletteBrightnessDark: number;
+  palettePreserveBackgroundDark: boolean;
+  accentColorLight: string;
+  accentColorDark: string;
+  linkColorLight: string;
+  linkColorDark: string;
+}
+
+export type ThemeFieldKey = keyof ThemeFieldValues;
+
+export const THEME_FIELD_SPECS = {
   paletteHueLight: {"key":"paletteHueLight","type":"integer","defaultValue":0,"min":0,"max":360,"nonPositive":"clamp"},
   paletteSaturationLight: {"key":"paletteSaturationLight","type":"integer","defaultValue":0,"min":0,"max":100,"nonPositive":"clamp"},
   paletteBrightnessLight: {"key":"paletteBrightnessLight","type":"integer","defaultValue":0,"min":-50,"max":50,"nonPositive":"clamp"},
+  palettePreserveBackgroundLight: {"key":"palettePreserveBackgroundLight","type":"boolean","defaultValue":true},
   paletteHueDark: {"key":"paletteHueDark","type":"integer","defaultValue":0,"min":0,"max":360,"nonPositive":"clamp"},
   paletteSaturationDark: {"key":"paletteSaturationDark","type":"integer","defaultValue":0,"min":0,"max":100,"nonPositive":"clamp"},
   paletteBrightnessDark: {"key":"paletteBrightnessDark","type":"integer","defaultValue":0,"min":-50,"max":50,"nonPositive":"clamp"},
+  palettePreserveBackgroundDark: {"key":"palettePreserveBackgroundDark","type":"boolean","defaultValue":true},
   accentColorLight: {"key":"accentColorLight","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
   accentColorDark: {"key":"accentColorDark","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
   linkColorLight: {"key":"linkColorLight","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
   linkColorDark: {"key":"linkColorDark","type":"color","defaultValue":"","validation":"#rrggbb-or-empty"},
-} as const satisfies { readonly [K in AppPreferenceKey]: AppPreferenceSpec<K> };
+} as const satisfies { readonly [K in ThemeFieldKey]: ThemeFieldSpec<K> };
 
 /** Zoom level bounds (percent). Zoom has its own commands, not an app preference. */
 export const ZOOM_LEVEL = { defaultValue: 100, min: 50, max: 200 } as const;

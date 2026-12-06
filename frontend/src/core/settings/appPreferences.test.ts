@@ -5,22 +5,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { requireValue } from '@/test-utils/requireValue';
 import {
   type AppPreferenceKey,
   type AppPreferences,
   applyBroadcastAppearanceModePreference,
   commitIntegerPreferenceInput,
-  createPaletteTintPreferenceWorkflow,
-  getAccentColor,
-  getLinkColor,
   getObjectPanelLayoutDefaults,
-  getPaletteTint,
   getPreference,
   getSidebarGroupExpanded,
   hydrateAppPreferences,
   resetAppPreferencesCacheForTesting,
-  setAccentColor,
   setAppearanceModePreference,
   setAutoRefreshEnabled,
   setDefaultTablePageSize,
@@ -30,14 +24,12 @@ import {
   setGridTablePersistenceMode,
   setKubernetesClientBurst,
   setKubernetesClientQPS,
-  setLinkColor,
   setObjectPanelLayoutDefaults,
   setObjPanelLogsApiTimestampFormat,
   setObjPanelLogsApiTimestampUseLocalTimeZone,
   setObjPanelLogsBufferMaxSize,
   setObjPanelLogsTargetGlobalLimit,
   setObjPanelLogsTargetPerScopeLimit,
-  setPaletteTint,
   setPermissionSSRRFetchConcurrency,
   setSidebarGroupExpanded,
   setUseShortResourceNames,
@@ -137,14 +129,6 @@ describe('appPreferences', () => {
       objPanelLogsTargetPerScopeLimit: 144,
       objPanelLogsTargetGlobalLimit: 180,
       gridTablePersistenceMode: 'namespaced',
-      paletteHueLight: 220,
-      paletteSaturationLight: 50,
-      paletteBrightnessLight: -15,
-      paletteHueDark: 120,
-      paletteSaturationDark: 40,
-      paletteBrightnessDark: 10,
-      accentColorLight: '#326ce5',
-      accentColorDark: '#f59e0b',
     });
 
     await hydrateAppPreferences({ force: true });
@@ -162,10 +146,6 @@ describe('appPreferences', () => {
     expect(getPreference('objPanelLogsTargetPerScopeLimit')).toBe(144);
     expect(getPreference('objPanelLogsTargetGlobalLimit')).toBe(180);
     expect(getPreference('gridTablePersistenceMode')).toBe('namespaced');
-    expect(getPaletteTint('light')).toEqual({ hue: 220, saturation: 50, brightness: -15 });
-    expect(getPaletteTint('dark')).toEqual({ hue: 120, saturation: 40, brightness: 10 });
-    expect(getAccentColor('light')).toBe('#326ce5');
-    expect(getAccentColor('dark')).toBe('#f59e0b');
   });
 
   it('notifies hydrated preference changes in the established order', async () => {
@@ -227,17 +207,13 @@ describe('appPreferences', () => {
     expect(getPreference('errorReportingEnabled')).toBe(false);
   });
 
-  it('defaults palette hue, saturation, and brightness to 0 when not present', async () => {
+  it('defaults namespace preferences when the backend settings omit them', async () => {
     appMocks.GetAppSettings.mockResolvedValue({
       appearanceMode: 'system',
     });
 
     await hydrateAppPreferences({ force: true });
 
-    expect(getPaletteTint('light')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
-    expect(getPaletteTint('dark')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
-    expect(getAccentColor('light')).toBe('');
-    expect(getAccentColor('dark')).toBe('');
     expect(getPreference('dimInactiveNamespaces')).toBe(true);
     expect(getPreference('exclusiveNamespaces')).toBe(true);
   });
@@ -458,23 +434,6 @@ describe('appPreferences', () => {
     });
   });
 
-  it('persists link color updates through the shared update path', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      linkColorLight: '',
-      linkColorDark: '',
-    });
-
-    await hydrateAppPreferences({ force: true });
-
-    setLinkColor('light', '#326ce5');
-
-    expect(getLinkColor('light')).toBe('#326ce5');
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [{ key: 'linkColorLight', value: '#326ce5' }],
-    });
-  });
-
   it('rolls back optimistic runtime preference state and subscribers when persistence fails', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const events: boolean[] = [];
@@ -585,28 +544,6 @@ describe('appPreferences', () => {
     expect(getPreference('useShortResourceNames')).toBe(false);
   });
 
-  it('preserves a later color edit and its startup mirror when a mode save fails', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({ appearanceMode: 'system', linkColorLight: '' });
-    await hydrateAppPreferences({ force: true });
-    const first = deferred<unknown>();
-    appMocks.UpdateAppPreferences.mockReturnValueOnce(first.promise);
-    const failed = setAppearanceModePreference('dark').catch((error) => error);
-    setLinkColor('light', '#326ce5');
-    first.reject(new Error('mode save failed'));
-    await failed;
-    await flushPromises();
-    expect(getPreference('appearanceMode')).toBe('system');
-    expect(getLinkColor('light')).toBe('#326ce5');
-    expect(
-      JSON.parse(
-        requireValue(
-          localStorage.getItem('app-appearance-bootstrap-v1'),
-          'appearance bootstrap mirror'
-        )
-      ).light['--color-object-panel-link']
-    ).toBe('#326ce5');
-  });
-
   it('waits for pending preference writes before reading a forced refresh', async () => {
     appMocks.GetAppSettings.mockResolvedValue({ useShortResourceNames: false });
     await hydrateAppPreferences({ force: true });
@@ -712,81 +649,62 @@ describe('appPreferences', () => {
     expect(getPreference('useShortResourceNames')).toBe(true);
   });
 
-  it('keeps startup appearance mirrors in sync when a preference subscriber makes another edit', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({ appearanceMode: 'system', linkColorLight: '' });
-    await hydrateAppPreferences({ force: true });
-    const unsubscribe = subscribePreference('appearanceMode', () =>
-      setLinkColor('light', '#326ce5')
-    );
-    try {
-      await setAppearanceModePreference('light');
-      await flushPromises();
-      expect(getLinkColor('light')).toBe('#326ce5');
-      expect(
-        JSON.parse(
-          requireValue(
-            localStorage.getItem('app-appearance-bootstrap-v1'),
-            'appearance bootstrap mirror'
-          )
-        ).light['--color-object-panel-link']
-      ).toBe('#326ce5');
-      expect(appMocks.UpdateAppPreferences).toHaveBeenCalledTimes(2);
-    } finally {
-      unsubscribe();
-    }
-  });
-
-  it('rolls back appearance localStorage mirrors when persistence fails', async () => {
+  it('rolls back the appearance mode localStorage mirror when persistence fails', async () => {
     localStorage.setItem('app-appearance-mode-preference', 'system');
-    localStorage.setItem('app-appearance-bootstrap-v1', '{"light":{},"dark":{}}');
     appMocks.GetAppSettings.mockResolvedValue({ appearanceMode: 'system' });
     await hydrateAppPreferences({ force: true });
-    localStorage.setItem('app-appearance-mode-preference', 'system');
-    localStorage.setItem('app-appearance-bootstrap-v1', 'previous-bootstrap');
     appMocks.UpdateAppPreferences.mockRejectedValueOnce(new Error('forced failure'));
 
     await expect(setAppearanceModePreference('dark')).rejects.toThrow('forced failure');
 
     expect(getPreference('appearanceMode')).toBe('system');
     expect(localStorage.getItem('app-appearance-mode-preference')).toBe('system');
-    expect(localStorage.getItem('app-appearance-bootstrap-v1')).toBe('previous-bootstrap');
     expect(desktopRuntimeMocks.emitBroadcastEvent).not.toHaveBeenCalled();
   });
 
-  it('rolls back every palette field and its bootstrap mirror after a failed batch', async () => {
+  it('notifies only the changed fields of a batch and rolls every one back when it fails', async () => {
     appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      paletteHueLight: 20,
-      paletteSaturationLight: 30,
-      paletteBrightnessLight: -5,
-      paletteHueDark: 210,
+      objectPanelDockedRightWidth: 600,
+      objectPanelDockedBottomHeight: 400,
+      objectPanelFloatingWidth: 700,
+      objectPanelFloatingHeight: 500,
     });
     await hydrateAppPreferences({ force: true });
-    const bootstrap = localStorage.getItem('app-appearance-bootstrap-v1');
     const observed: string[] = [];
     const unsubscribers = (
       [
-        'paletteHueLight',
-        'paletteSaturationLight',
-        'paletteBrightnessLight',
-        'paletteHueDark',
+        'objectPanelDockedRightWidth',
+        'objectPanelDockedBottomHeight',
+        'objectPanelFloatingWidth',
+        'objectPanelFloatingHeight',
       ] as const
     ).map((key) => subscribePreference(key, (value) => observed.push(`${key}=${value}`)));
     try {
       appMocks.UpdateAppPreferences.mockRejectedValueOnce(new Error('forced failure'));
-      setPaletteTint('light', 120, 60, 15);
-      expect(getPaletteTint('light')).toEqual({ hue: 120, saturation: 60, brightness: 15 });
+      setObjectPanelLayoutDefaults({
+        dockedRightWidth: 650,
+        dockedBottomHeight: 400,
+        floatingWidth: 750,
+        floatingHeight: 500,
+      });
+      expect(getObjectPanelLayoutDefaults()).toEqual({
+        dockedRightWidth: 650,
+        dockedBottomHeight: 400,
+        floatingWidth: 750,
+        floatingHeight: 500,
+      });
       await flushPromises();
-      expect(getPaletteTint('light')).toEqual({ hue: 20, saturation: 30, brightness: -5 });
-      expect(getPaletteTint('dark')).toEqual({ hue: 210, saturation: 0, brightness: 0 });
-      expect(localStorage.getItem('app-appearance-bootstrap-v1')).toBe(bootstrap);
+      expect(getObjectPanelLayoutDefaults()).toEqual({
+        dockedRightWidth: 600,
+        dockedBottomHeight: 400,
+        floatingWidth: 700,
+        floatingHeight: 500,
+      });
       expect(observed).toEqual([
-        'paletteHueLight=120',
-        'paletteSaturationLight=60',
-        'paletteBrightnessLight=15',
-        'paletteHueLight=20',
-        'paletteSaturationLight=30',
-        'paletteBrightnessLight=-5',
+        'objectPanelDockedRightWidth=650',
+        'objectPanelFloatingWidth=750',
+        'objectPanelDockedRightWidth=600',
+        'objectPanelFloatingWidth=700',
       ]);
       expect(desktopRuntimeMocks.emitBroadcastEvent).not.toHaveBeenCalled();
     } finally {
@@ -804,80 +722,6 @@ describe('appPreferences', () => {
     expect(appMocks.UpdateAppPreferences).not.toHaveBeenCalled();
   });
 
-  it('setPaletteTint updates cache and calls backend for the specified mode', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      paletteHueLight: 0,
-      paletteSaturationLight: 0,
-      paletteBrightnessLight: 0,
-      paletteHueDark: 0,
-      paletteSaturationDark: 0,
-      paletteBrightnessDark: 0,
-    });
-
-    await hydrateAppPreferences({ force: true });
-
-    setPaletteTint('light', 180, 75, -25);
-
-    expect(getPaletteTint('light')).toEqual({ hue: 180, saturation: 75, brightness: -25 });
-    // Dark mode should remain at defaults.
-    expect(getPaletteTint('dark')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [
-        { key: 'paletteHueLight', value: 180 },
-        { key: 'paletteSaturationLight', value: 75 },
-        { key: 'paletteBrightnessLight', value: -25 },
-      ],
-    });
-
-    setPaletteTint('dark', 300, 60, 20);
-
-    expect(getPaletteTint('dark')).toEqual({ hue: 300, saturation: 60, brightness: 20 });
-    // Light mode should be unchanged.
-    expect(getPaletteTint('light')).toEqual({ hue: 180, saturation: 75, brightness: -25 });
-    await flushPromises();
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [
-        { key: 'paletteHueDark', value: 300 },
-        { key: 'paletteSaturationDark', value: 60 },
-        { key: 'paletteBrightnessDark', value: 20 },
-      ],
-    });
-  });
-
-  it('debounces workflow preference commits and persists only the latest value', async () => {
-    vi.useFakeTimers();
-    appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      paletteHueLight: 0,
-      paletteSaturationLight: 0,
-      paletteBrightnessLight: 0,
-    });
-
-    await hydrateAppPreferences({ force: true });
-    const workflow = createPaletteTintPreferenceWorkflow({ debounceMs: 50 });
-
-    workflow.commitDebounced({ mode: 'light', hue: 20, saturation: 25, brightness: 5 });
-    workflow.commitDebounced({ mode: 'light', hue: 40, saturation: 50, brightness: -5 });
-
-    expect(getPaletteTint('light')).toEqual({ hue: 0, saturation: 0, brightness: 0 });
-    expect(appMocks.UpdateAppPreferences).not.toHaveBeenCalled();
-
-    vi.advanceTimersByTime(50);
-    await vi.runAllTimersAsync();
-
-    expect(getPaletteTint('light')).toEqual({ hue: 40, saturation: 50, brightness: -5 });
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledTimes(1);
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [
-        { key: 'paletteHueLight', value: 40 },
-        { key: 'paletteSaturationLight', value: 50 },
-        { key: 'paletteBrightnessLight', value: -5 },
-      ],
-    });
-    vi.useRealTimers();
-  });
-
   it('commits integer preference inputs through the preference rules', async () => {
     await hydrateAppPreferences({ force: true });
     const persisted: number[] = [];
@@ -893,48 +737,6 @@ describe('appPreferences', () => {
       SPECS.kubernetesClientQPS.defaultValue,
       SPECS.kubernetesClientQPS.defaultValue,
     ]);
-  });
-  it('setAccentColor updates cache and calls backend for the specified mode', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      accentColorLight: '',
-      accentColorDark: '',
-    });
-
-    await hydrateAppPreferences({ force: true });
-
-    setAccentColor('light', '#326ce5');
-
-    expect(getAccentColor('light')).toBe('#326ce5');
-    // Dark mode should remain at default.
-    expect(getAccentColor('dark')).toBe('');
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [{ key: 'accentColorLight', value: '#326ce5' }],
-    });
-
-    setAccentColor('dark', '#f59e0b');
-
-    expect(getAccentColor('dark')).toBe('#f59e0b');
-    // Light mode should be unchanged.
-    expect(getAccentColor('light')).toBe('#326ce5');
-    await flushPromises();
-    expect(appMocks.UpdateAppPreferences).toHaveBeenCalledWith({
-      changes: [{ key: 'accentColorDark', value: '#f59e0b' }],
-    });
-  });
-
-  it('setAccentColor resets to empty string', async () => {
-    appMocks.GetAppSettings.mockResolvedValue({
-      appearanceMode: 'system',
-      accentColorLight: '#326ce5',
-      accentColorDark: '#f59e0b',
-    });
-
-    await hydrateAppPreferences({ force: true });
-
-    setAccentColor('light', '');
-    expect(getAccentColor('light')).toBe('');
-    expect(getAccentColor('dark')).toBe('#f59e0b');
   });
 
   // ---------------------------------------------------------------------
@@ -1182,28 +984,6 @@ describe('appPreferences', () => {
       expect(dim.values).toEqual([]);
       shortNames.unsubscribe();
       dim.unsubscribe();
-    });
-
-    it('notifies a palette, accent, or link key only when that mode value changes', async () => {
-      const lightHue = record('paletteHueLight');
-      const lightSaturation = record('paletteSaturationLight');
-      const darkHue = record('paletteHueDark');
-      const darkAccent = record('accentColorDark');
-      const lightLink = record('linkColorLight');
-
-      setPaletteTint('light', 0, 30, 0);
-      setPaletteTint('light', 0, 30, 0);
-      setAccentColor('dark', '#112233');
-      await flushPromises();
-
-      expect(lightSaturation.values).toEqual([30]);
-      expect(lightHue.values).toEqual([]);
-      expect(darkHue.values).toEqual([]);
-      expect(darkAccent.values).toEqual(['#112233']);
-      expect(lightLink.values).toEqual([]);
-      for (const subscription of [lightHue, lightSaturation, darkHue, darkAccent, lightLink]) {
-        subscription.unsubscribe();
-      }
     });
 
     it('keeps notifying and saving when one subscriber throws', async () => {

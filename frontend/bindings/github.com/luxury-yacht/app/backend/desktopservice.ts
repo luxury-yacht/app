@@ -108,10 +108,6 @@ export function ApplyObjectYaml(clusterID: string, request: $models.ObjectYAMLMu
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyObjectYaml", clusterID, request);
 }
 
-export function ApplyTheme(id: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyTheme", id);
-}
-
 export function BeginPanelWindowDock(windowName: string, targetPosition: string, snapshot: panelwindow$0.GroupSnapshot): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.BeginPanelWindowDock", windowName, targetPosition, snapshot);
 }
@@ -166,6 +162,10 @@ export function ClosePanelWorkspaceObject(windowName: string, clusterID: string,
 
 export function CloseShellSession(sessionID: string): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CloseShellSession", sessionID);
+}
+
+export function CreateTheme(theme: $models.Theme): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CreateTheme", theme);
 }
 
 export function DeleteFavorite(id: string): $CancellablePromise<void> {
@@ -515,10 +515,6 @@ export function SaveNamedWorkspace(window: string, name: string, replace: boolea
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SaveNamedWorkspace", window, name, replace, revision);
 }
 
-export function SaveTheme(theme: $models.Theme): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SaveTheme", theme);
-}
-
 export function SendShellInput(sessionID: string, data: string): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SendShellInput", sessionID, data);
 }
@@ -593,6 +589,10 @@ export function UpdateAppPreferences(request: $models.UpdateAppPreferencesReques
 
 export function UpdateFavorite(favorite: $models.Favorite): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.UpdateFavorite", favorite);
+}
+
+export function UpdateTheme(request: $models.UpdateThemeRequest): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.UpdateTheme", request);
 }
 
 export function ValidateThemeClusterPattern(pattern: string): $CancellablePromise<$models.ThemeClusterPatternValidationResult> {

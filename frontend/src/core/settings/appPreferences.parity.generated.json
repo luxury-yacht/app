@@ -1015,7 +1015,9 @@
       "key": "objectPanelFloatingHeight",
       "input": 10000,
       "repaired": 9999
-    },
+    }
+  ],
+  "themeFieldVectors": [
     {
       "key": "paletteHueLight",
       "input": null,
@@ -1177,6 +1179,26 @@
       "repaired": 50
     },
     {
+      "key": "palettePreserveBackgroundLight",
+      "input": null,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundLight",
+      "input": "x",
+      "repaired": true
+    },
+    {
       "key": "paletteHueDark",
       "input": null,
       "repaired": 0
@@ -1335,6 +1357,26 @@
       "key": "paletteBrightnessDark",
       "input": 51,
       "repaired": 50
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": null,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "palettePreserveBackgroundDark",
+      "input": "x",
+      "repaired": true
     },
     {
       "key": "accentColorLight",

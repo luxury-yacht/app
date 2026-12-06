@@ -117,9 +117,8 @@ export interface AppEvents {
     lastDeliveryAt?: number;
   };
 
-  // Settings events. Preference changes are not bus events: subscribe through
+  // Preference changes are not bus events: subscribe through
   // subscribePreference / usePreference in core/settings.
-  'settings:appearance-mode-resolved': 'light' | 'dark';
 
   // Grid table external focus — emitted to request that a visible GridTable
   // finds and focuses a specific row matching the given resource fields.

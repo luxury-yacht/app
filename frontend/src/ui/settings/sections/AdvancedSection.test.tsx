@@ -15,6 +15,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
 import { controlName } from '@/test-utils/controlName';
 import { requireValue } from '@/test-utils/requireValue';
+import { themeFixture } from '@/test-utils/themeFixture';
 import AdvancedSection from './AdvancedSection';
 
 const app = installAppStateHarness();
@@ -63,12 +64,18 @@ beforeEach(async () => {
     kubernetesClientQPS: 100,
     kubernetesClientBurst: 200,
     permissionSSRRFetchConcurrency: 8,
-    // A themed page: the shell applies these overrides when it starts.
-    paletteHueLight: 200,
-    paletteSaturationLight: 40,
-    accentColorLight: '#123456',
-    linkColorLight: '#654321',
   });
+  // A themed page: the shell applies this window's theme when it starts.
+  app.themes([
+    themeFixture({
+      id: 'default',
+      name: 'default',
+      paletteHueLight: 200,
+      paletteSaturationLight: 40,
+      accentColorLight: '#123456',
+      linkColorLight: '#654321',
+    }),
+  ]);
   // Mirrors backend/preferences_settings.go UpdateAppPreferences: the next read
   // returns what was saved.
   app.backend.answer('UpdateAppPreferences', (request) => {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
@@ -83,25 +84,13 @@ type settingsPreferences struct {
 	ObjectPanelFloatingWidth           int                    `json:"objectPanelFloatingWidth"`
 	ObjectPanelFloatingHeight          int                    `json:"objectPanelFloatingHeight"`
 
-	// Migration: old single-value palette fields, read-only, omitted when zero.
-	PaletteHue        int `json:"paletteHue,omitempty"`
-	PaletteSaturation int `json:"paletteSaturation,omitempty"`
-	PaletteBrightness int `json:"paletteBrightness,omitempty"`
-
-	// Per-mode palette fields.
-	PaletteHueLight        int    `json:"paletteHueLight"`
-	PaletteSaturationLight int    `json:"paletteSaturationLight"`
-	PaletteBrightnessLight int    `json:"paletteBrightnessLight"`
-	PaletteHueDark         int    `json:"paletteHueDark"`
-	PaletteSaturationDark  int    `json:"paletteSaturationDark"`
-	PaletteBrightnessDark  int    `json:"paletteBrightnessDark"`
-	AccentColorLight       string `json:"accentColorLight,omitempty"`
-	AccentColorDark        string `json:"accentColorDark,omitempty"`
-	LinkColorLight         string `json:"linkColorLight,omitempty"`
-	LinkColorDark          string `json:"linkColorDark,omitempty"`
-
 	// Saved theme library. Order matters: first match wins for cluster pattern matching.
 	Themes []Theme `json:"themes,omitempty"`
+
+	// legacyActiveColors holds the shared active colors a file written before
+	// per-window themes kept. It only seeds a missing default theme and, being
+	// unexported, is never written back.
+	legacyActiveColors *Theme
 }
 
 func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
@@ -124,8 +113,68 @@ func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
 		}
 	}
 
+	themes, err := decodeSavedThemes(decoded.Themes, data)
+	if err != nil {
+		return err
+	}
+	decoded.Themes = themes
+	if decoded.legacyActiveColors, err = decodeLegacyActiveColors(data); err != nil {
+		return err
+	}
 	*p = settingsPreferences(decoded)
 	return nil
+}
+
+// decodeLegacyActiveColors reads the shared active colors from a preferences
+// object written before per-window themes; their keys are the theme fields'.
+// The oldest files held one hue, saturation, and brightness for both modes.
+func decodeLegacyActiveColors(preferences []byte) (*Theme, error) {
+	colors := defaultThemeValues()
+	if err := json.Unmarshal(preferences, &colors); err != nil {
+		return nil, err
+	}
+	var single struct {
+		Hue        int `json:"paletteHue"`
+		Saturation int `json:"paletteSaturation"`
+		Brightness int `json:"paletteBrightness"`
+	}
+	if err := json.Unmarshal(preferences, &single); err != nil {
+		return nil, err
+	}
+	singleSet := single.Hue != 0 || single.Saturation != 0 || single.Brightness != 0
+	perModeSet := colors.PaletteHueLight != 0 || colors.PaletteSaturationLight != 0 ||
+		colors.PaletteBrightnessLight != 0 || colors.PaletteHueDark != 0 ||
+		colors.PaletteSaturationDark != 0 || colors.PaletteBrightnessDark != 0
+	if singleSet && !perModeSet {
+		colors.PaletteHueLight, colors.PaletteHueDark = single.Hue, single.Hue
+		colors.PaletteSaturationLight, colors.PaletteSaturationDark = single.Saturation, single.Saturation
+		colors.PaletteBrightnessLight, colors.PaletteBrightnessDark = single.Brightness, single.Brightness
+	}
+	return &colors, nil
+}
+
+// decodeSavedThemes reads saved themes over the preference defaults, so a
+// field a theme was saved without (one added after it was saved) takes its
+// default rather than the zero value.
+func decodeSavedThemes(themes []Theme, preferences []byte) ([]Theme, error) {
+	if len(themes) == 0 {
+		return themes, nil
+	}
+	var raw struct {
+		Themes []json.RawMessage `json:"themes"`
+	}
+	if err := json.Unmarshal(preferences, &raw); err != nil {
+		return nil, err
+	}
+	defaults := defaultThemeValues()
+	decoded := make([]Theme, len(raw.Themes))
+	for i, item := range raw.Themes {
+		decoded[i] = defaults
+		if err := json.Unmarshal(item, &decoded[i]); err != nil {
+			return nil, err
+		}
+	}
+	return decoded, nil
 }
 
 // settingsRefresh captures user-configurable refresh settings.
@@ -207,7 +256,6 @@ func normalizeSettingsFile(settings *settingsFile) *settingsFile {
 func completeSettingsFile(settings *settingsFile) {
 	normalizeSettingsMetadata(settings)
 	completePreferences(&settings.Preferences)
-	migrateLegacyPalettePreferences(&settings.Preferences)
 	normalizeKubeconfigSettings(&settings.Kubeconfig)
 }
 
@@ -285,16 +333,6 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.ObjectPanelDockedBottomHeight = preferences.ObjectPanelDockedBottomHeight
 	settings.ObjectPanelFloatingWidth = preferences.ObjectPanelFloatingWidth
 	settings.ObjectPanelFloatingHeight = preferences.ObjectPanelFloatingHeight
-	settings.PaletteHueLight = preferences.PaletteHueLight
-	settings.PaletteSaturationLight = preferences.PaletteSaturationLight
-	settings.PaletteBrightnessLight = preferences.PaletteBrightnessLight
-	settings.PaletteHueDark = preferences.PaletteHueDark
-	settings.PaletteSaturationDark = preferences.PaletteSaturationDark
-	settings.PaletteBrightnessDark = preferences.PaletteBrightnessDark
-	settings.AccentColorLight = preferences.AccentColorLight
-	settings.AccentColorDark = preferences.AccentColorDark
-	settings.LinkColorLight = preferences.LinkColorLight
-	settings.LinkColorDark = preferences.LinkColorDark
 }
 
 // writeAppPreferences maps AppSettings preferences into the settings.json
@@ -332,34 +370,6 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	preferences.ObjectPanelDockedBottomHeight = settings.ObjectPanelDockedBottomHeight
 	preferences.ObjectPanelFloatingWidth = settings.ObjectPanelFloatingWidth
 	preferences.ObjectPanelFloatingHeight = settings.ObjectPanelFloatingHeight
-	preferences.PaletteHueLight = settings.PaletteHueLight
-	preferences.PaletteSaturationLight = settings.PaletteSaturationLight
-	preferences.PaletteBrightnessLight = settings.PaletteBrightnessLight
-	preferences.PaletteHueDark = settings.PaletteHueDark
-	preferences.PaletteSaturationDark = settings.PaletteSaturationDark
-	preferences.PaletteBrightnessDark = settings.PaletteBrightnessDark
-	preferences.AccentColorLight = settings.AccentColorLight
-	preferences.AccentColorDark = settings.AccentColorDark
-	preferences.LinkColorLight = settings.LinkColorLight
-	preferences.LinkColorDark = settings.LinkColorDark
-}
-
-func migrateLegacyPalettePreferences(preferences *settingsPreferences) {
-	// Migrate old single-value palette fields to per-mode fields.
-	prefs := preferences
-	if (prefs.PaletteHue != 0 || prefs.PaletteSaturation != 0 || prefs.PaletteBrightness != 0) &&
-		prefs.PaletteHueLight == 0 && prefs.PaletteSaturationLight == 0 && prefs.PaletteBrightnessLight == 0 &&
-		prefs.PaletteHueDark == 0 && prefs.PaletteSaturationDark == 0 && prefs.PaletteBrightnessDark == 0 {
-		prefs.PaletteHueLight = prefs.PaletteHue
-		prefs.PaletteSaturationLight = prefs.PaletteSaturation
-		prefs.PaletteBrightnessLight = prefs.PaletteBrightness
-		prefs.PaletteHueDark = prefs.PaletteHue
-		prefs.PaletteSaturationDark = prefs.PaletteSaturation
-		prefs.PaletteBrightnessDark = prefs.PaletteBrightness
-		prefs.PaletteHue = 0
-		prefs.PaletteSaturation = 0
-		prefs.PaletteBrightness = 0
-	}
 }
 
 func normalizeKubeconfigSettings(kubeconfig *settingsKubeconfig) {
@@ -368,27 +378,18 @@ func normalizeKubeconfigSettings(kubeconfig *settingsKubeconfig) {
 	}
 }
 
+// defaultTheme is the default theme holding every field's default.
 func defaultTheme() Theme {
-	return Theme{
-		ID:             defaultThemeID,
-		Name:           defaultThemeName,
-		ClusterPattern: "",
-	}
+	return normalizeDefaultTheme(defaultThemeValues())
 }
 
+// defaultThemeFromPreferences is the default theme for a file that has none
+// saved: an older file's shared active colors, or the defaults.
 func defaultThemeFromPreferences(prefs settingsPreferences) Theme {
-	theme := defaultTheme()
-	theme.PaletteHueLight = prefs.PaletteHueLight
-	theme.PaletteSaturationLight = prefs.PaletteSaturationLight
-	theme.PaletteBrightnessLight = prefs.PaletteBrightnessLight
-	theme.PaletteHueDark = prefs.PaletteHueDark
-	theme.PaletteSaturationDark = prefs.PaletteSaturationDark
-	theme.PaletteBrightnessDark = prefs.PaletteBrightnessDark
-	theme.AccentColorLight = prefs.AccentColorLight
-	theme.AccentColorDark = prefs.AccentColorDark
-	theme.LinkColorLight = prefs.LinkColorLight
-	theme.LinkColorDark = prefs.LinkColorDark
-	return theme
+	if prefs.legacyActiveColors != nil {
+		return normalizeDefaultTheme(*prefs.legacyActiveColors)
+	}
+	return defaultTheme()
 }
 
 func normalizeDefaultTheme(theme Theme) Theme {
@@ -411,10 +412,10 @@ func normalizeThemes(themes []Theme, fallbackDefault Theme) []Theme {
 			}
 			continue
 		}
-		normalized = append(normalized, theme)
+		normalized = append(normalized, repairThemeValues(theme))
 	}
 
-	normalized = append(normalized, defaultThemeValue)
+	normalized = append(normalized, repairThemeValues(defaultThemeValue))
 	return normalized
 }
 
@@ -849,39 +850,80 @@ func (p *PreferencesService) updateThemeLibrary(update func([]Theme) ([]Theme, e
 	return nil
 }
 
-// SaveTheme creates or updates a theme in the library. If a theme with the
-// same ID exists it is updated in place; otherwise the theme is appended.
-func (p *PreferencesService) SaveTheme(theme Theme) error {
-	if theme.ID == "" {
-		return fmt.Errorf("theme ID is required")
-	}
+// validateTheme checks a theme about to be stored: the default theme keeps its
+// name and catch-all pattern, any other theme needs a name and a pattern the
+// glob matcher accepts, and every color field passes the schema's rules.
+func validateTheme(theme Theme) (Theme, error) {
 	themeIsDefault := theme.ID == defaultThemeID
 	if themeIsDefault {
 		theme = normalizeDefaultTheme(theme)
 	}
 	if theme.Name == "" {
-		return fmt.Errorf("theme name is required")
+		return Theme{}, fmt.Errorf("theme name is required")
 	}
 	if !themeIsDefault {
 		if err := validateThemeClusterPattern(theme.ClusterPattern); err != nil {
-			return err
+			return Theme{}, err
 		}
 	}
+	return validateThemeValues(theme)
+}
 
+func themeIndex(themes []Theme, id string) int {
+	return slices.IndexFunc(themes, func(saved Theme) bool { return saved.ID == id })
+}
+
+// CreateTheme adds a new theme to the library, just before the default theme,
+// which stays last. An ID already in the library is rejected: saved themes
+// change only through UpdateTheme. A theme the rules reject is a bad request.
+func (p *PreferencesService) CreateTheme(theme Theme) error {
+	if theme.ID == "" {
+		return errorstatus.BadRequest(fmt.Errorf("theme ID is required"))
+	}
+	theme, err := validateTheme(theme)
+	if err != nil {
+		return errorstatus.BadRequest(err)
+	}
 	return p.updateThemeLibrary(func(themes []Theme) ([]Theme, error) {
-		if i := slices.IndexFunc(themes, func(saved Theme) bool { return saved.ID == theme.ID }); i >= 0 {
-			themes[i] = theme
-			return themes, nil
-		}
-		if themeIsDefault {
-			return append(themes, theme), nil
+		if themeIndex(themes, theme.ID) >= 0 {
+			return nil, errorstatus.BadRequest(fmt.Errorf("theme already exists: %s", theme.ID))
 		}
 		defaultThemeValue := themes[len(themes)-1]
 		return append(append(themes[:len(themes)-1], theme), defaultThemeValue), nil
 	})
 }
 
-// DeleteTheme removes a theme from the library by ID.
+// UpdateTheme applies the request's changes to the saved theme under the
+// preferences lock. Fields the request does not name keep their saved values,
+// so edits made from different copies of a theme never undo each other. A
+// theme that is gone is reported as not found rather than recreated; a change
+// the rules reject is a bad request and nothing is saved.
+func (p *PreferencesService) UpdateTheme(request UpdateThemeRequest) error {
+	if request.ID == "" {
+		return errorstatus.BadRequest(fmt.Errorf("theme ID is required"))
+	}
+	return p.updateThemeLibrary(func(themes []Theme) ([]Theme, error) {
+		i := themeIndex(themes, request.ID)
+		if i < 0 {
+			return nil, errorstatus.NotFound(fmt.Errorf("theme not found: %s", request.ID))
+		}
+		theme := themes[i]
+		for _, change := range request.Changes {
+			if err := applyThemeChange(&theme, change); err != nil {
+				return nil, errorstatus.BadRequest(err)
+			}
+		}
+		theme, err := validateTheme(theme)
+		if err != nil {
+			return nil, errorstatus.BadRequest(err)
+		}
+		themes[i] = theme
+		return themes, nil
+	})
+}
+
+// DeleteTheme removes a theme from the library by ID; a theme that is not
+// there (another window deleted it first) is reported as not found.
 func (p *PreferencesService) DeleteTheme(id string) error {
 	if id == defaultThemeID {
 		return fmt.Errorf("default theme cannot be deleted")
@@ -892,7 +934,7 @@ func (p *PreferencesService) DeleteTheme(id string) error {
 				return append(themes[:i], themes[i+1:]...), nil
 			}
 		}
-		return nil, fmt.Errorf("theme not found: %s", id)
+		return nil, errorstatus.NotFound(fmt.Errorf("theme not found: %s", id))
 	})
 }
 
@@ -921,67 +963,6 @@ func (p *PreferencesService) ReorderThemes(ids []string) error {
 		}
 		return reordered, nil
 	})
-}
-
-// ApplyTheme loads a saved theme by ID and copies its palette values into the
-// active settings fields, then persists. The frontend re-reads settings to
-// pick up the changes.
-func (p *PreferencesService) ApplyTheme(id string) error {
-	p.settingsMu.Lock()
-	defer p.settingsMu.Unlock()
-
-	settings, err := p.loadSettingsFile()
-	if err != nil {
-		return fmt.Errorf("loading settings: %w", err)
-	}
-
-	var theme *Theme
-	for i, t := range settings.Preferences.Themes {
-		if t.ID == id {
-			theme = &settings.Preferences.Themes[i]
-			break
-		}
-	}
-	if theme == nil {
-		return fmt.Errorf("theme not found: %s", id)
-	}
-
-	// Copy theme values into active palette fields.
-	settings.Preferences.PaletteHueLight = theme.PaletteHueLight
-	settings.Preferences.PaletteSaturationLight = theme.PaletteSaturationLight
-	settings.Preferences.PaletteBrightnessLight = theme.PaletteBrightnessLight
-	settings.Preferences.PaletteHueDark = theme.PaletteHueDark
-	settings.Preferences.PaletteSaturationDark = theme.PaletteSaturationDark
-	settings.Preferences.PaletteBrightnessDark = theme.PaletteBrightnessDark
-	settings.Preferences.AccentColorLight = theme.AccentColorLight
-	settings.Preferences.AccentColorDark = theme.AccentColorDark
-	settings.Preferences.LinkColorLight = theme.LinkColorLight
-	settings.Preferences.LinkColorDark = theme.LinkColorDark
-	// A saved theme can hold values outside the preference bounds; repair them
-	// before they are stored and cached.
-	normalizeSettingsFile(settings)
-
-	if err := p.saveSettingsFile(settings); err != nil {
-		return err
-	}
-
-	// Sync the in-memory cache with the stored values so saveAppSettings, which
-	// writes from the cache, keeps them.
-	if p.appSettings != nil {
-		stored := settings.Preferences
-		p.appSettings.PaletteHueLight = stored.PaletteHueLight
-		p.appSettings.PaletteSaturationLight = stored.PaletteSaturationLight
-		p.appSettings.PaletteBrightnessLight = stored.PaletteBrightnessLight
-		p.appSettings.PaletteHueDark = stored.PaletteHueDark
-		p.appSettings.PaletteSaturationDark = stored.PaletteSaturationDark
-		p.appSettings.PaletteBrightnessDark = stored.PaletteBrightnessDark
-		p.appSettings.AccentColorLight = stored.AccentColorLight
-		p.appSettings.AccentColorDark = stored.AccentColorDark
-		p.appSettings.LinkColorLight = stored.LinkColorLight
-		p.appSettings.LinkColorDark = stored.LinkColorDark
-		p.appSettings.Themes = append([]Theme(nil), stored.Themes...)
-	}
-	return nil
 }
 
 // MatchThemeForCluster returns the first saved theme whose ClusterPattern

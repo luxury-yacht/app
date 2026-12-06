@@ -153,56 +153,6 @@ export interface AppSettings {
     "objectPanelFloatingHeight": number;
 
     /**
-     * Hue for gray palette tint in light mode
-     */
-    "paletteHueLight": number;
-
-    /**
-     * Saturation intensity for gray palette tint in light mode
-     */
-    "paletteSaturationLight": number;
-
-    /**
-     * Brightness offset for gray palette in light mode
-     */
-    "paletteBrightnessLight": number;
-
-    /**
-     * Hue for gray palette tint in dark mode
-     */
-    "paletteHueDark": number;
-
-    /**
-     * Saturation intensity for gray palette tint in dark mode
-     */
-    "paletteSaturationDark": number;
-
-    /**
-     * Brightness offset for gray palette in dark mode
-     */
-    "paletteBrightnessDark": number;
-
-    /**
-     * Custom accent hex for light mode (empty = default)
-     */
-    "accentColorLight": string;
-
-    /**
-     * Custom accent hex for dark mode (empty = default)
-     */
-    "accentColorDark": string;
-
-    /**
-     * Custom link hex for light mode (empty = default)
-     */
-    "linkColorLight": string;
-
-    /**
-     * Custom link hex for dark mode (empty = default)
-     */
-    "linkColorDark": string;
-
-    /**
      * Saved theme library
      */
     "themes": Theme[] | null;
@@ -911,24 +861,43 @@ export interface Theme {
     "paletteBrightnessDark": number;
 
     /**
-     * Hex "#rrggbb" or empty for default
+     * Tint skips the main background step
      */
-    "accentColorLight"?: string;
+    "palettePreserveBackgroundLight": boolean;
+
+    /**
+     * Tint skips the main background step
+     */
+    "palettePreserveBackgroundDark": boolean;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "accentColorDark"?: string;
+    "accentColorLight": string;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "linkColorLight"?: string;
+    "accentColorDark": string;
 
     /**
      * Hex "#rrggbb" or empty for default
      */
-    "linkColorDark"?: string;
+    "linkColorLight": string;
+
+    /**
+     * Hex "#rrggbb" or empty for default
+     */
+    "linkColorDark": string;
+}
+
+/**
+ * ThemeChange sets one field of a saved theme: its name, its cluster pattern,
+ * or one of its color fields.
+ */
+export interface ThemeChange {
+    "key": string;
+    "value": any;
 }
 
 /**
@@ -953,4 +922,13 @@ export interface UpdateAppPreferencesRequest {
 export interface UpdateAppPreferencesResponse {
     "settings": AppSettings | null;
     "changedKeys": string[] | null;
+}
+
+/**
+ * UpdateThemeRequest applies changes to one saved theme; its other fields keep
+ * their saved values.
+ */
+export interface UpdateThemeRequest {
+    "id": string;
+    "changes": ThemeChange[] | null;
 }

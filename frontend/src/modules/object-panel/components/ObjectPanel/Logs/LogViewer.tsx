@@ -142,7 +142,14 @@ interface LogViewerProps {
 }
 
 const CONTAINER_LOGS_DOMAIN = 'container-logs' as const;
-const POD_LOG_COLOR_PALETTE_SLOTS = Array.from({ length: 24 }, (_, index) => index + 1);
+// Pod colors name the shared --hash-color-N slots, the same set kind badges
+// use; the browser resolves them for the current appearance mode, so rows on
+// screen recolor when the mode switches.
+const POD_LOG_COLOR_PALETTE = Array.from(
+  { length: 24 },
+  (_, index) => `var(--hash-color-${index + 1})`
+);
+const POD_LOG_FALLBACK_COLOR = 'var(--hash-color-fallback)';
 const EMPTY_CONTAINER_LOG_ENTRIES: ContainerLogsEntry[] = [];
 
 type LogEmptyState =
@@ -640,17 +647,11 @@ const LogViewerInner: React.FC<LogViewerProps> = ({
   });
   const showPausedLogsState = logsLoadingState.showPausedEmptyState;
 
-  // Generate consistent colors for pods (workload view).
-  // Reads the shared --hash-color-N palette so pod-log colors and kind badges
-  // draw from the same set; values resolve per appearance mode.
-  const podColors = useMemo(() => {
-    const styles = getComputedStyle(document.documentElement);
-    const palette = POD_LOG_COLOR_PALETTE_SLOTS.map((slot) =>
-      styles.getPropertyValue(`--hash-color-${slot}`).trim()
-    );
-    const fallbackColor = styles.getPropertyValue('--hash-color-fallback').trim();
-    return buildStablePodColorMap(availablePods, palette, fallbackColor);
-  }, [availablePods]);
+  // Consistent colors for pods (workload view).
+  const podColors = useMemo(
+    () => buildStablePodColorMap(availablePods, POD_LOG_COLOR_PALETTE, POD_LOG_FALLBACK_COLOR),
+    [availablePods]
+  );
   // Hidden timestamps format as empty, which the CSV export keeps for its reserved column.
   const formatApiTimestamp = useCallback(
     (timestamp: string) =>

@@ -1,8 +1,11 @@
 /**
  * frontend/src/ui/settings/sections/AppearanceSection.tsx
  *
- * Appearance tab content: Mode (System/Light/Dark) + Theme (tint sliders,
- * accent, link, saved themes).
+ * Appearance tab content: Mode (System/Light/Dark) and Theme. The color
+ * controls edit one saved theme — this window's theme until another theme's
+ * edit button picks it — and save each change to it as you go. While this tab
+ * is open the window previews the edited theme. Saved themes are renamed,
+ * re-patterned, reordered, added, and deleted here too.
  */
 
 import type { types } from '@core/backend-api/models';
@@ -20,27 +23,15 @@ import {
   PlusIcon,
 } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
-import { applyAccentBg, applyAccentColor } from '@utils/accentColor';
+import ToggleSwitch from '@shared/components/ToggleSwitch';
+import Tooltip from '@shared/components/Tooltip';
 import { errorHandler } from '@utils/errorHandler';
-import { applyLinkColor } from '@utils/linkColor';
 import {
-  applyTintedPalette,
-  isPaletteActive,
-  MAX_BRIGHTNESS_OFFSET,
-  MAX_SATURATION,
-  PALETTE_BRIGHTNESS_RANGE,
-  PALETTE_SATURATION_RANGE,
-} from '@utils/paletteTint';
-import {
-  type CSSProperties,
   type Dispatch,
-  Fragment,
-  type ReactElement,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
   type SetStateAction,
-  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -50,26 +41,30 @@ import {
 import { useAppearanceMode } from '@/core/contexts/AppearanceModeContext';
 import {
   type AppearanceMode,
-  createAccentColorPreferenceWorkflow,
-  createLinkColorPreferenceWorkflow,
-  createPaletteTintPreferenceWorkflow,
-  getAccentColor,
-  getIntegerPreferenceMetadata,
-  getLinkColor,
-  getPaletteTint,
   getPreferenceMetadata,
-  hydrateAppPreferences,
-  normalizeIntegerPreferenceValue,
-  palettePreferenceKeys,
+  type ThemeChanges,
 } from '@/core/settings/appPreferences';
+import {
+  DEFAULT_THEME_FIELDS,
+  type ThemeMode,
+  type ThemeModeColors,
+  themeFieldKeys,
+  themeModeColors,
+} from '@/core/settings/themeFields';
+import { useMatchedWindowTheme } from '@/core/settings/useWindowTheme';
+import { setWindowThemePreview } from '@/core/settings/windowTheme';
 import { changeAppearanceMode } from '@/utils/appearanceMode';
 import AppearanceColorControl from './AppearanceColorControl';
 import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
+import { type ChangeThemeFields, SAVE_DELAY_MS, ThemeTintControls } from './ThemeTintControls';
+import { useThemeAutosave } from './useThemeAutosave';
 import { useThemes } from './useThemes';
 
 const DEFAULT_THEME_ID = 'default';
 
-type PaletteField = 'hue' | 'saturation' | 'brightness';
+/** The built-in accent and link colors an empty theme field leaves in place. */
+const BUILT_IN_ACCENT: Record<ThemeMode, string> = { light: '#326ce5', dark: '#f59e0b' };
+const BUILT_IN_LINK: Record<ThemeMode, string> = { light: '#525252', dark: '#aaaaaa' };
 
 export function reorderThemeByOffset(
   ids: string[],
@@ -89,11 +84,127 @@ export function reorderThemeByOffset(
   return reordered;
 }
 
+// The order after dropping `themeId` on `targetId`; null when nothing moves or
+// the default theme would move.
+const moveThemeTo = (ids: string[], themeId: string, targetId: string): string[] | null => {
+  const fromIndex = ids.indexOf(themeId);
+  const toIndex = ids.indexOf(targetId);
+  if (
+    themeId === targetId ||
+    themeId === DEFAULT_THEME_ID ||
+    targetId === DEFAULT_THEME_ID ||
+    fromIndex < 0 ||
+    toIndex < 0
+  ) {
+    return null;
+  }
+  const reordered = [...ids];
+  reordered.splice(fromIndex, 1);
+  reordered.splice(toIndex, 0, themeId);
+  return reordered;
+};
+
 const isDefaultTheme = (theme: types.Theme) => theme.id === DEFAULT_THEME_ID;
 
-type PaletteSliderStyle = CSSProperties & {
-  '--palette-slider-thumb'?: string;
-};
+const findTheme = (themes: readonly types.Theme[], id: string | null | undefined) =>
+  themes.find((theme) => theme.id === id);
+
+interface EditedTheme {
+  /** The theme the controls edit, with its unsaved changes; null before any theme is known. */
+  edited: types.Theme | null;
+  /** The theme this window uses. */
+  ownThemeId: string | null;
+  pick: (themeId: string) => void;
+  change: ChangeThemeFields;
+  /** Saves changes to a theme after the edits before it; resolves to whether it saved. */
+  save: (themeId: string, changes: ThemeChanges) => Promise<boolean>;
+  /** Adds a theme after the edits before it; resolves to whether it was added. */
+  create: (theme: types.Theme) => Promise<boolean>;
+  /** Drops a theme's unsaved edits, then deletes it once the edits before it have saved. */
+  remove: (themeId: string) => Promise<void>;
+}
+
+interface ThemeWrites {
+  createThemeEntry: (theme: types.Theme) => Promise<void>;
+  updateThemeEntry: (id: string, changes: ThemeChanges) => Promise<void>;
+  deleteThemeEntry: (id: string) => Promise<void>;
+}
+
+/** Changes made to one theme that have not finished saving. */
+interface UnsavedChanges {
+  themeId: string;
+  changes: ThemeChanges;
+}
+
+/**
+ * The saved theme the color controls edit: the picked theme, else this
+ * window's theme, else the default. Edits show at once over the latest saved
+ * theme and save as you go, each sending only the fields it changed; the
+ * unsaved changes are dropped once their saves finish or fail, showing the
+ * saved theme again. The window previews the edited theme until unmount.
+ */
+function useEditedTheme(themes: readonly types.Theme[], writes: ThemeWrites): EditedTheme {
+  const ownTheme = useMatchedWindowTheme();
+  const [pickedThemeId, setPickedThemeId] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState<UnsavedChanges | null>(null);
+  const autosave = useThemeAutosave(writes.updateThemeEntry, () => setUnsaved(null));
+  const saved =
+    findTheme(themes, pickedThemeId) ??
+    findTheme(themes, ownTheme?.id) ??
+    findTheme(themes, DEFAULT_THEME_ID) ??
+    ownTheme;
+  const edited = useMemo(
+    () => (saved && unsaved?.themeId === saved.id ? { ...saved, ...unsaved.changes } : saved),
+    [saved, unsaved]
+  );
+
+  useEffect(() => {
+    setWindowThemePreview(edited);
+  }, [edited]);
+  useEffect(() => () => setWindowThemePreview(null), []);
+
+  const change: ChangeThemeFields = (changes, delayMs) => {
+    if (!edited) {
+      return;
+    }
+    const themeId = edited.id;
+    setUnsaved((current) => ({
+      themeId,
+      changes: current?.themeId === themeId ? { ...current.changes, ...changes } : changes,
+    }));
+    if (delayMs === undefined) {
+      void autosave.save(themeId, changes);
+    } else {
+      autosave.queue(themeId, changes, delayMs);
+    }
+  };
+
+  const create = async (theme: types.Theme) => {
+    try {
+      await autosave.afterSaves(() => writes.createThemeEntry(theme));
+      return true;
+    } catch (error) {
+      errorHandler.handle(error, { action: 'saveTheme' });
+      return false;
+    }
+  };
+
+  const remove = (themeId: string) => {
+    autosave.discard(themeId);
+    setUnsaved((current) => (current?.themeId === themeId ? null : current));
+    return autosave.afterSaves(() => writes.deleteThemeEntry(themeId));
+  };
+
+  return {
+    edited,
+    ownThemeId: ownTheme?.id ?? null,
+    pick: setPickedThemeId,
+    change,
+    save: autosave.save,
+    create,
+    remove,
+  };
+}
 
 const appearanceModeOptions = [
   { value: 'system', label: 'System', icon: AppearanceModeIcon },
@@ -101,200 +212,235 @@ const appearanceModeOptions = [
   { value: 'dark', label: 'Dark', icon: DarkModeIcon },
 ] as const;
 
-const buildPaletteSliderStyle = (thumbColor: string, background?: string): PaletteSliderStyle => ({
-  '--palette-slider-thumb': thumbColor,
-  ...(background ? { background } : {}),
-});
+/** How themes work, shown from the Theme heading's help icon. */
+const THEME_HELP = (
+  <>
+    Luxury Yacht themes use a simple palette, derived from a single color that you choose here. Each
+    theme stores colors for both light and dark modes. Switch between modes while editing the theme
+    to preview how it will look in each mode.
+    <br />
+    <br />
+    When saving a theme, you can specify a cluster name pattern to match. The first theme whose
+    pattern matches the active cluster name will be used for that cluster. For example, you can
+    create a red theme that matches <code>*prod*</code> names, and a green theme that matches{' '}
+    <code>*dev*</code> names. You can drag and drop themes to reorder them.
+    <br />
+    <br />
+    Click the Edit button on a saved theme to start editing that theme. The default theme can be
+    modified but cannot be deleted or reordered.
+  </>
+);
 
-interface ThemeAppearanceValues {
-  hue: number;
-  saturation: number;
-  brightness: number;
-  accent: string;
-  link: string;
-}
-
-const getThemeAppearanceValues = (
-  theme: types.Theme,
-  appearance: 'light' | 'dark'
-): ThemeAppearanceValues => {
-  if (appearance === 'light') {
-    return {
-      hue: theme.paletteHueLight,
-      saturation: theme.paletteSaturationLight,
-      brightness: theme.paletteBrightnessLight,
-      accent: theme.accentColorLight || '',
-      link: theme.linkColorLight || '',
-    };
-  }
-  return {
-    hue: theme.paletteHueDark,
-    saturation: theme.paletteSaturationDark,
-    brightness: theme.paletteBrightnessDark,
-    accent: theme.accentColorDark || '',
-    link: theme.linkColorDark || '',
-  };
-};
-
-const getCurrentAppearanceValues = (
-  appearance: 'light' | 'dark',
-  activeAppearance: 'light' | 'dark',
-  activeValues: ThemeAppearanceValues
-): ThemeAppearanceValues => {
-  if (appearance === activeAppearance) {
-    return activeValues;
-  }
-  const tint = getPaletteTint(appearance);
-  return {
-    hue: tint.hue,
-    saturation: tint.saturation,
-    brightness: tint.brightness,
-    accent: getAccentColor(appearance) || '',
-    link: getLinkColor(appearance) || '',
-  };
-};
-
-const appearanceValuesEqual = (left: ThemeAppearanceValues, right: ThemeAppearanceValues) =>
-  left.hue === right.hue &&
-  left.saturation === right.saturation &&
-  left.brightness === right.brightness &&
-  left.accent === right.accent &&
-  left.link === right.link;
-
-const doesThemeMatchCurrentAppearance = (
-  theme: types.Theme,
-  resolvedMode: 'light' | 'dark',
-  activeValues: ThemeAppearanceValues
-) =>
-  appearanceValuesEqual(
-    getThemeAppearanceValues(theme, 'light'),
-    getCurrentAppearanceValues('light', resolvedMode, activeValues)
-  ) &&
-  appearanceValuesEqual(
-    getThemeAppearanceValues(theme, 'dark'),
-    getCurrentAppearanceValues('dark', resolvedMode, activeValues)
-  );
-
-const buildThemeWithCurrentAppearance = ({
-  theme,
-  name,
-  clusterPattern,
-  resolvedMode,
-  activeValues,
-}: {
-  theme: Pick<types.Theme, 'id' | 'name' | 'clusterPattern'> & Partial<types.Theme>;
-  name: string;
-  clusterPattern: string;
-  resolvedMode: 'light' | 'dark';
-  activeValues: ThemeAppearanceValues;
-}) => {
-  const light = getCurrentAppearanceValues('light', resolvedMode, activeValues);
-  const dark = getCurrentAppearanceValues('dark', resolvedMode, activeValues);
-  return {
-    ...theme,
-    name,
-    clusterPattern,
-    paletteHueLight: light.hue,
-    paletteSaturationLight: light.saturation,
-    paletteBrightnessLight: light.brightness,
-    paletteHueDark: dark.hue,
-    paletteSaturationDark: dark.saturation,
-    paletteBrightnessDark: dark.brightness,
-    accentColorLight: light.accent,
-    accentColorDark: dark.accent,
-    linkColorLight: light.link,
-    linkColorDark: dark.link,
-  };
-};
-
-interface ThemeSavePlan {
-  existing: types.Theme;
-  isDefault: boolean;
-  name: string;
-  clusterPattern: string;
-}
-
-const getThemeSavePlan = (
-  activeThemeId: string | null,
-  themes: types.Theme[],
-  draft: { name: string; clusterPattern: string }
-): ThemeSavePlan | null => {
-  if (!activeThemeId) {
-    return null;
-  }
-  const existing = themes.find((theme) => theme.id === activeThemeId);
-  const name = draft.name.trim();
-  if (!existing || !name) {
-    return null;
-  }
-  const isDefault = existing.id === DEFAULT_THEME_ID;
-  return {
-    existing,
-    isDefault,
-    name: isDefault ? existing.name : name,
-    clusterPattern: isDefault ? '' : draft.clusterPattern.trim(),
-  };
-};
-
-const paletteFields = [
-  { field: 'hue', label: 'Hue', suffix: '°' },
-  { field: 'saturation', label: 'Saturation', suffix: '%' },
-  { field: 'brightness', label: 'Brightness', suffix: '' },
-] as const;
-
-function PaletteControls({
-  values,
-  styles,
-  bounds,
-  renderEditableValue,
+function ThemeColorControls({
+  colors,
+  mode,
   onChange,
-  onReset,
 }: Readonly<{
-  values: Record<PaletteField, number>;
-  styles: Record<PaletteField, PaletteSliderStyle>;
-  bounds: Record<PaletteField, { min: number; max?: number }>;
-  renderEditableValue: (field: PaletteField, value: number, suffix: string) => ReactElement;
-  onChange: (field: PaletteField, value: number) => void;
-  onReset: (field: PaletteField) => void;
+  colors: ThemeModeColors;
+  mode: ThemeMode;
+  onChange: ChangeThemeFields;
 }>) {
   const elementIdPrefix = useId();
+  const keys = themeFieldKeys[mode];
   return (
-    <SettingRow
-      title="Tint"
-      help="Overall tint in the UI. Hue sets the color, saturation increases the strength, and brightness lightens or darkens."
-    >
-      <div className="palette-tint-controls">
-        {paletteFields.map(({ field, label, suffix }) => (
-          <Fragment key={field}>
-            <label htmlFor={`${elementIdPrefix}-palette-${field}`}>{label}</label>
-            <input
-              type="range"
-              id={`${elementIdPrefix}-palette-${field}`}
-              className={`palette-slider palette-slider-${field}`}
-              min={bounds[field].min}
-              max={bounds[field].max}
-              value={values[field]}
-              onChange={(e) => onChange(field, Number(e.target.value))}
-              style={styles[field]}
-            />
-            {renderEditableValue(field, values[field], suffix)}
-            <button
-              type="button"
-              className="palette-row-reset"
-              onClick={() => onReset(field)}
-              disabled={values[field] === 0}
-              title={`Reset ${label}`}
-            >
-              ↺
-            </button>
-          </Fragment>
-        ))}
-      </div>
-    </SettingRow>
+    <>
+      <ThemeTintControls tint={colors.tint} mode={mode} onChange={onChange} />
+
+      <SettingRow
+        title="Preserve background"
+        help="Don't include the main background color in tinting. This can help keep proper contrast for text."
+      >
+        <ToggleSwitch
+          id={`${elementIdPrefix}-palette-preserve-background`}
+          checked={colors.tint.preserveBackground}
+          onChange={(enabled) => onChange({ [keys.preserveBackground]: enabled })}
+          ariaLabel="Preserve background"
+        />
+      </SettingRow>
+
+      <AppearanceColorControl
+        title="Accent color"
+        help="Used for active states, focus, and other elements that require emphasis."
+        value={colors.accent}
+        defaultColor={BUILT_IN_ACCENT[mode]}
+        onChange={(hex) => onChange({ [keys.accent]: hex }, SAVE_DELAY_MS)}
+        onReset={() => onChange({ [keys.accent]: '' })}
+      />
+
+      <AppearanceColorControl
+        title="Link color"
+        help="Color of inline links in throughout the app."
+        value={colors.link}
+        defaultColor={BUILT_IN_LINK[mode]}
+        onChange={(hex) => onChange({ [keys.link]: hex }, SAVE_DELAY_MS)}
+        onReset={() => onChange({ [keys.link]: '' })}
+      />
+    </>
   );
 }
 
 type ThemeDraft = { name: string; clusterPattern: string };
+
+const EMPTY_THEME_DRAFT: ThemeDraft = { name: '', clusterPattern: '' };
+
+/** The fields of `draft` that differ from the values the editor opened with. */
+const changedDraftFields = (draft: ThemeDraft, opened: ThemeDraft): ThemeChanges =>
+  Object.fromEntries(
+    (Object.keys(draft) as (keyof ThemeDraft)[])
+      .filter((key) => draft[key] !== opened[key])
+      .map((key) => [key, draft[key]])
+  );
+
+/** The open name/pattern editor's draft, error, and cancel. */
+interface ThemeEditorFields {
+  themeDraft: ThemeDraft;
+  themePatternError: string | null;
+  setThemeDraft: Dispatch<SetStateAction<ThemeDraft>>;
+  setThemePatternError: (value: string | null) => void;
+  onCancel: () => void;
+}
+
+interface ThemeNameEditor {
+  /** The saved theme whose name and pattern are open for editing. */
+  renamingThemeId: string | null;
+  creatingTheme: boolean;
+  fields: ThemeEditorFields;
+  /** Picks a theme to edit; any theme but the default also opens its name and pattern. */
+  edit: (theme: types.Theme) => void;
+  startNew: () => void;
+  saveRename: () => void;
+  saveNew: () => void;
+}
+
+type ValidateThemePattern = (pattern: string) => Promise<types.ThemeClusterPatternValidationResult>;
+
+/**
+ * Name and pattern editing for a saved theme or a new one. Saving validates
+ * the pattern first and shows a rejection inline; a new theme copies the
+ * edited theme's colors and becomes the edited theme.
+ */
+function useThemeNameEditor(
+  editor: EditedTheme,
+  validateThemePattern: ValidateThemePattern
+): ThemeNameEditor {
+  const [renamingThemeId, setRenamingThemeId] = useState<string | null>(null);
+  const [creatingTheme, setCreatingTheme] = useState(false);
+  const [themeDraft, setThemeDraft] = useState<ThemeDraft>(EMPTY_THEME_DRAFT);
+  const [openedDraft, setOpenedDraft] = useState<ThemeDraft>(EMPTY_THEME_DRAFT);
+  const [themePatternError, setThemePatternError] = useState<string | null>(null);
+
+  const open = (renaming: string | null, creating: boolean, draft: ThemeDraft) => {
+    setRenamingThemeId(renaming);
+    setCreatingTheme(creating);
+    setThemeDraft(draft);
+    setOpenedDraft(draft);
+    setThemePatternError(null);
+  };
+  const close = () => open(null, false, EMPTY_THEME_DRAFT);
+
+  // The trimmed draft once it has a name and its pattern validates.
+  const validDraft = async (): Promise<ThemeDraft | null> => {
+    const name = themeDraft.name.trim();
+    if (!name) {
+      return null;
+    }
+    const clusterPattern = themeDraft.clusterPattern.trim();
+    setThemePatternError(null);
+    const result = await validateThemePattern(clusterPattern);
+    if (!result.valid) {
+      setThemePatternError(result.message || 'Invalid cluster pattern.');
+      return null;
+    }
+    return { name, clusterPattern };
+  };
+
+  const saveRename = async () => {
+    const { edited } = editor;
+    if (!edited || edited.id !== renamingThemeId) {
+      return;
+    }
+    const draft = await validDraft();
+    if (!draft) {
+      return;
+    }
+    // Only what was changed here, so a name or pattern another window changed
+    // while the editor was open is not written back.
+    const changes = changedDraftFields(draft, openedDraft);
+    if (Object.keys(changes).length === 0 || (await editor.save(edited.id, changes))) {
+      close();
+    }
+  };
+
+  const saveNew = async () => {
+    const { edited } = editor;
+    if (!edited) {
+      return;
+    }
+    const draft = await validDraft();
+    if (!draft) {
+      return;
+    }
+    const theme = { ...edited, ...draft, id: crypto.randomUUID() };
+    if (await editor.create(theme)) {
+      close();
+      editor.pick(theme.id);
+    }
+  };
+
+  return {
+    renamingThemeId,
+    creatingTheme,
+    fields: { themeDraft, themePatternError, setThemeDraft, setThemePatternError, onCancel: close },
+    edit: (theme) => {
+      editor.pick(theme.id);
+      open(isDefaultTheme(theme) ? null : theme.id, false, {
+        name: theme.name,
+        clusterPattern: theme.clusterPattern,
+      });
+    },
+    startNew: () => open(null, true, EMPTY_THEME_DRAFT),
+    saveRename: () => void saveRename(),
+    saveNew: () => void saveNew(),
+  };
+}
+
+interface ThemeDrag {
+  draggingThemeId: string | null;
+  dropTargetThemeId: string | null;
+  setDraggingThemeId: (id: string | null) => void;
+  setDropTargetThemeId: Dispatch<SetStateAction<string | null>>;
+  drop: (targetId: string) => void;
+  keyboardReorder: (themeId: string, offset: -1 | 1) => void;
+}
+
+/** Reorders saved themes by drag and drop or the arrow keys; the default theme stays last. */
+function useThemeDrag(
+  themes: readonly types.Theme[],
+  reorderThemeEntries: (ids: string[]) => Promise<void>
+): ThemeDrag {
+  const [draggingThemeId, setDraggingThemeId] = useState<string | null>(null);
+  const [dropTargetThemeId, setDropTargetThemeId] = useState<string | null>(null);
+  const ids = themes.map((theme) => theme.id);
+  const reorder = (reordered: string[] | null) => {
+    if (reordered) {
+      reorderThemeEntries(reordered).catch((error: unknown) =>
+        errorHandler.handle(error, { action: 'reorderThemes' })
+      );
+    }
+  };
+  return {
+    draggingThemeId,
+    dropTargetThemeId,
+    setDraggingThemeId,
+    setDropTargetThemeId,
+    drop: (targetId) => {
+      setDraggingThemeId(null);
+      setDropTargetThemeId(null);
+      reorder(draggingThemeId ? moveThemeTo(ids, draggingThemeId, targetId) : null);
+    },
+    keyboardReorder: (themeId, offset) => reorder(reorderThemeByOffset(ids, themeId, offset)),
+  };
+}
 
 const handleThemeEditorKeyDown = (
   event: ReactKeyboardEvent<HTMLInputElement>,
@@ -312,58 +458,8 @@ const handleThemeEditorKeyDown = (
   event.stopPropagation();
 };
 
-const buildThemeRowClassName = (
-  themeId: string,
-  activeThemeId: string | null,
-  draggingThemeId: string | null,
-  dropTargetThemeId: string | null,
-  isDefault: boolean
-) =>
-  [
-    'setting-item setting-item-surface themes-table-row',
-    themeId === draggingThemeId && 'themes-table-row--dragging',
-    themeId === dropTargetThemeId &&
-      themeId !== draggingThemeId &&
-      !isDefault &&
-      'themes-table-row--drop-target',
-    activeThemeId && activeThemeId !== themeId && 'themes-table-row--dimmed',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-interface ThemeRowSharedProps {
-  elementIdPrefix: string;
-  theme: types.Theme;
-  isDefault: boolean;
-  activeThemeId: string | null;
-  themeDraft: ThemeDraft;
-  themePatternError: string | null;
-  setThemeDraft: Dispatch<SetStateAction<ThemeDraft>>;
-  setThemePatternError: (value: string | null) => void;
-  onSave: () => void;
-  onCancel: () => void;
-}
-
-interface ThemeDragHandleProps {
-  theme: types.Theme;
-  isDefault: boolean;
-  draggingThemeId: string | null;
-  setDraggingThemeId: (id: string | null) => void;
-  setDropTargetThemeId: Dispatch<SetStateAction<string | null>>;
-  onDrop: (themeId: string) => void;
-  onKeyboardReorder: (themeId: string, offset: -1 | 1) => void;
-}
-
-const ThemeDragHandle = ({
-  theme,
-  isDefault,
-  draggingThemeId,
-  setDraggingThemeId,
-  setDropTargetThemeId,
-  onDrop,
-  onKeyboardReorder,
-}: ThemeDragHandleProps) => {
-  if (isDefault) {
+const ThemeDragHandle = ({ theme, drag }: { theme: types.Theme; drag: ThemeDrag }) => {
+  if (isDefaultTheme(theme)) {
     return <span className="themes-drag-handle themes-drag-handle--placeholder" />;
   }
   return (
@@ -373,32 +469,32 @@ const ThemeDragHandle = ({
       draggable
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = 'move';
-        setDraggingThemeId(theme.id);
+        drag.setDraggingThemeId(theme.id);
       }}
       onDragEnd={() => {
-        setDraggingThemeId(null);
-        setDropTargetThemeId(null);
+        drag.setDraggingThemeId(null);
+        drag.setDropTargetThemeId(null);
       }}
       onDragOver={(event) => {
-        if (!draggingThemeId) {
+        if (!drag.draggingThemeId) {
           return;
         }
         event.preventDefault();
-        setDropTargetThemeId(theme.id);
+        drag.setDropTargetThemeId(theme.id);
       }}
       onDragLeave={() => {
-        setDropTargetThemeId((current) => (current === theme.id ? null : current));
+        drag.setDropTargetThemeId((current) => (current === theme.id ? null : current));
       }}
       onDrop={(event) => {
         event.preventDefault();
-        onDrop(theme.id);
+        drag.drop(theme.id);
       }}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
           return;
         }
         event.preventDefault();
-        onKeyboardReorder(theme.id, event.key === 'ArrowUp' ? -1 : 1);
+        drag.keyboardReorder(theme.id, event.key === 'ArrowUp' ? -1 : 1);
       }}
       aria-label={`Reorder ${theme.name}. Use Up and Down Arrow keys.`}
       title="Drag or use Up and Down Arrow keys to reorder"
@@ -408,15 +504,11 @@ const ThemeDragHandle = ({
   );
 };
 
-type ThemeEditorProps = Pick<
-  ThemeRowSharedProps,
-  | 'themeDraft'
-  | 'themePatternError'
-  | 'setThemeDraft'
-  | 'setThemePatternError'
-  | 'onSave'
-  | 'onCancel'
-> & { errorId: string; nameInputRef?: Ref<HTMLInputElement> };
+type ThemeEditorProps = ThemeEditorFields & {
+  onSave: () => void;
+  errorId: string;
+  nameInputRef?: Ref<HTMLInputElement>;
+};
 
 const ThemeEditor = (props: ThemeEditorProps) => {
   return (
@@ -457,63 +549,91 @@ const ThemeEditor = (props: ThemeEditorProps) => {
   );
 };
 
-const ThemeRowFields = (props: ThemeRowSharedProps) => {
-  if (props.activeThemeId !== props.theme.id || props.isDefault) {
-    return (
-      <div className="theme-summary">
-        <span className="theme-name">{props.theme.name}</span>
-        <span className="theme-pattern">{props.theme.clusterPattern || '*'}</span>
-      </div>
-    );
-  }
-  return <ThemeEditor {...props} errorId={`${props.elementIdPrefix}-theme-pattern-error-active`} />;
-};
-
-interface ThemeRowActionsProps {
+interface ThemeRowProps {
+  elementIdPrefix: string;
   theme: types.Theme;
-  isDefault: boolean;
-  activeThemeId: string | null;
-  themeDraft: ThemeDraft;
-  onSave: () => void;
-  onCancel: () => void;
-  currentMatches: boolean;
-  onEdit: (theme: types.Theme) => void;
+  /** The color controls edit this theme. */
+  isEdited: boolean;
+  /** This window uses this theme. */
+  isOwn: boolean;
+  nameEditor: ThemeNameEditor;
+  drag: ThemeDrag;
   onDelete: (themeId: string) => void;
 }
 
-const isThemeSaveDisabled = (props: ThemeRowActionsProps) => {
-  if (!props.currentMatches) {
-    return false;
-  }
-  if (props.isDefault) {
-    return true;
+const buildThemeRowClassName = ({
+  theme,
+  isEdited,
+  nameEditor,
+  drag,
+}: Pick<ThemeRowProps, 'theme' | 'isEdited' | 'nameEditor' | 'drag'>) =>
+  [
+    'setting-item setting-item-surface themes-table-row',
+    isEdited && 'themes-table-row--selected',
+    theme.id === drag.draggingThemeId && 'themes-table-row--dragging',
+    theme.id === drag.dropTargetThemeId &&
+      theme.id !== drag.draggingThemeId &&
+      !isDefaultTheme(theme) &&
+      'themes-table-row--drop-target',
+    nameEditor.renamingThemeId &&
+      nameEditor.renamingThemeId !== theme.id &&
+      'themes-table-row--dimmed',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+const ThemeRowFields = ({
+  elementIdPrefix,
+  theme,
+  isOwn,
+  nameEditor,
+}: Pick<ThemeRowProps, 'elementIdPrefix' | 'theme' | 'isOwn' | 'nameEditor'>) => {
+  if (nameEditor.renamingThemeId === theme.id) {
+    return (
+      <ThemeEditor
+        {...nameEditor.fields}
+        onSave={nameEditor.saveRename}
+        errorId={`${elementIdPrefix}-theme-pattern-error-active`}
+      />
+    );
   }
   return (
-    props.themeDraft.name === props.theme.name &&
-    props.themeDraft.clusterPattern === props.theme.clusterPattern
+    <div className="theme-summary">
+      <span className="theme-name">{theme.name}</span>
+      <span className="theme-pattern">{theme.clusterPattern || '*'}</span>
+      <span className="theme-in-use">{isOwn ? 'this window' : null}</span>
+    </div>
   );
 };
 
-const ThemeRowActions = (props: ThemeRowActionsProps) => {
-  if (props.activeThemeId === props.theme.id) {
+const ThemeRowActions = ({
+  theme,
+  isEdited,
+  nameEditor,
+  onDelete,
+}: Pick<ThemeRowProps, 'theme' | 'isEdited' | 'nameEditor' | 'onDelete'>) => {
+  if (nameEditor.renamingThemeId === theme.id) {
+    const { themeDraft, onCancel } = nameEditor.fields;
     return (
       <>
         <button
           type="button"
           className="theme-action-button"
-          onClick={props.onSave}
-          disabled={isThemeSaveDisabled(props)}
-          aria-label="Save changes to theme"
-          title="Save changes to theme"
+          onClick={nameEditor.saveRename}
+          disabled={
+            themeDraft.name === theme.name && themeDraft.clusterPattern === theme.clusterPattern
+          }
+          aria-label="Save name and pattern"
+          title="Save name and pattern"
         >
           <CheckIcon width={16} height={16} />
         </button>
         <button
           type="button"
           className="theme-action-button"
-          onClick={props.onCancel}
+          onClick={onCancel}
           aria-label="Cancel"
-          title="Cancel — revert to saved theme"
+          title="Cancel name and pattern changes"
         >
           <CloseIcon width={14} height={14} />
         </button>
@@ -524,20 +644,20 @@ const ThemeRowActions = (props: ThemeRowActionsProps) => {
     <>
       <button
         type="button"
-        className="theme-action-button"
-        onClick={() => props.onEdit(props.theme)}
+        className={`theme-action-button${isEdited ? ' theme-action-button--active' : ''}`}
+        onClick={() => nameEditor.edit(theme)}
         aria-label="Edit theme"
         title="Edit theme"
       >
         <EditIcon width={16} height={16} />
       </button>
-      {props.isDefault ? (
+      {isDefaultTheme(theme) ? (
         <span className="theme-action-spacer" />
       ) : (
         <button
           type="button"
           className="theme-action-button theme-action-delete"
-          onClick={() => props.onDelete(props.theme.id)}
+          onClick={() => onDelete(theme.id)}
           aria-label="Delete theme"
           title="Delete theme"
         >
@@ -548,81 +668,13 @@ const ThemeRowActions = (props: ThemeRowActionsProps) => {
   );
 };
 
-interface ThemeRowProps extends ThemeRowSharedProps, Omit<ThemeDragHandleProps, 'isDefault'> {
-  dropTargetThemeId: string | null;
-  currentMatches: boolean;
-  onEdit: (theme: types.Theme) => void;
-  onDelete: (themeId: string) => void;
-}
-
 const ThemeRow = (props: ThemeRowProps) => (
-  <div
-    className={buildThemeRowClassName(
-      props.theme.id,
-      props.activeThemeId,
-      props.draggingThemeId,
-      props.dropTargetThemeId,
-      props.isDefault
-    )}
-  >
-    <ThemeDragHandle
-      theme={props.theme}
-      isDefault={props.isDefault}
-      draggingThemeId={props.draggingThemeId}
-      setDraggingThemeId={props.setDraggingThemeId}
-      setDropTargetThemeId={props.setDropTargetThemeId}
-      onDrop={props.onDrop}
-      onKeyboardReorder={props.onKeyboardReorder}
-    />
-    <ThemeRowFields
-      elementIdPrefix={props.elementIdPrefix}
-      theme={props.theme}
-      isDefault={props.isDefault}
-      activeThemeId={props.activeThemeId}
-      themeDraft={props.themeDraft}
-      themePatternError={props.themePatternError}
-      setThemeDraft={props.setThemeDraft}
-      setThemePatternError={props.setThemePatternError}
-      onSave={props.onSave}
-      onCancel={props.onCancel}
-    />
-    <ThemeRowActions
-      theme={props.theme}
-      isDefault={props.isDefault}
-      activeThemeId={props.activeThemeId}
-      themeDraft={props.themeDraft}
-      onSave={props.onSave}
-      onCancel={props.onCancel}
-      currentMatches={props.currentMatches}
-      onEdit={props.onEdit}
-      onDelete={props.onDelete}
-    />
+  <div className={buildThemeRowClassName(props)} aria-current={props.isEdited ? 'true' : undefined}>
+    <ThemeDragHandle theme={props.theme} drag={props.drag} />
+    <ThemeRowFields {...props} />
+    <ThemeRowActions {...props} />
   </div>
 );
-
-const UnsavedDefaultThemePrompt = ({
-  hasChanges,
-  activeThemeId,
-  defaultTheme,
-  onSave,
-}: {
-  hasChanges: boolean;
-  activeThemeId: string | null;
-  defaultTheme: types.Theme | null;
-  onSave: () => void;
-}) => {
-  if (!hasChanges || activeThemeId === DEFAULT_THEME_ID || !defaultTheme) {
-    return null;
-  }
-  return (
-    <output className="themes-unsaved-default">
-      <span>There are unsaved changes. Save as default?</span>
-      <button type="button" className="themes-unsaved-default-action" onClick={onSave}>
-        Save
-      </button>
-    </output>
-  );
-};
 
 const ThemesTable = ({ loading, children }: { loading: boolean; children: ReactNode }) => {
   if (loading) {
@@ -631,92 +683,155 @@ const ThemesTable = ({ loading, children }: { loading: boolean; children: ReactN
   return <div className="themes-table">{children}</div>;
 };
 
-function AppearanceSection() {
+function SavedThemes({
+  themes,
+  loading,
+  editor,
+  validateThemePattern,
+  reorderThemeEntries,
+}: Readonly<{
+  themes: types.Theme[];
+  loading: boolean;
+  editor: EditedTheme;
+  validateThemePattern: ValidateThemePattern;
+  reorderThemeEntries: (ids: string[]) => Promise<void>;
+}>) {
   const elementIdPrefix = useId();
+  const nameEditor = useThemeNameEditor(editor, validateThemePattern);
+  const drag = useThemeDrag(themes, reorderThemeEntries);
+  const [deleteConfirmThemeId, setDeleteConfirmThemeId] = useState<string | null>(null);
+  const [deletingTheme, setDeletingTheme] = useState(false);
+  const newThemeNameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (nameEditor.creatingTheme) {
+      newThemeNameInputRef.current?.focus();
+    }
+  }, [nameEditor.creatingTheme]);
+
+  // The dialog stays open, its buttons disabled, until the delete (which waits
+  // for queued edits to save) finishes.
+  const handleDeleteThemeConfirm = async () => {
+    const themeId = deleteConfirmThemeId;
+    if (!themeId || deletingTheme) {
+      return;
+    }
+    setDeletingTheme(true);
+    try {
+      await editor.remove(themeId);
+    } catch (error) {
+      errorHandler.handle(error, { action: 'deleteTheme' });
+    } finally {
+      setDeletingTheme(false);
+      setDeleteConfirmThemeId(null);
+    }
+  };
+
+  return (
+    <SettingRow
+      title="Saved themes"
+      help={
+        <>
+          Themes can be automatically applied to clusters whose name matches the pattern.
+          <ul className="themes-help-list">
+            <li>
+              Patterns support wildcards and ranges such as <code>*</code>, <code>?</code>, and{' '}
+              <code>[a-z]</code>
+            </li>
+            <li>Themes are applied based on first match.</li>
+            <li>Use the drag handles to change order.</li>
+            <li>Default theme always resolves last, and matches any cluster name.</li>
+          </ul>
+        </>
+      }
+    >
+      <div className="themes-section">
+        <ThemesTable loading={loading}>
+          {themes.map((theme) => (
+            <ThemeRow
+              key={theme.id}
+              elementIdPrefix={elementIdPrefix}
+              theme={theme}
+              isEdited={editor.edited?.id === theme.id}
+              isOwn={editor.ownThemeId === theme.id}
+              nameEditor={nameEditor}
+              drag={drag}
+              onDelete={setDeleteConfirmThemeId}
+            />
+          ))}
+          {nameEditor.creatingTheme ? (
+            <div className="setting-item setting-item-surface themes-table-row themes-table-row--new">
+              <span className="themes-drag-handle themes-drag-handle--placeholder"></span>
+              <ThemeEditor
+                {...nameEditor.fields}
+                nameInputRef={newThemeNameInputRef}
+                errorId={`${elementIdPrefix}-theme-pattern-error-new`}
+                onSave={nameEditor.saveNew}
+              />
+              <button
+                type="button"
+                className="theme-action-button"
+                onClick={nameEditor.saveNew}
+                aria-label="Save new theme"
+                title="Save new theme"
+              >
+                <CheckIcon width={16} height={16} />
+              </button>
+              <button
+                type="button"
+                className="theme-action-button"
+                onClick={nameEditor.fields.onCancel}
+                aria-label="Cancel"
+                title="Cancel"
+              >
+                <CloseIcon width={14} height={14} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="button generic settings-add-button themes-save-new-row"
+              onClick={nameEditor.startNew}
+            >
+              <PlusIcon width={12} height={12} />
+              Save new theme
+            </button>
+          )}
+        </ThemesTable>
+      </div>
+
+      <ConfirmationModal
+        isOpen={deleteConfirmThemeId !== null}
+        title="Delete Theme"
+        message={`Delete "${findTheme(themes, deleteConfirmThemeId)?.name || 'this theme'}"?`}
+        confirmText="Confirm"
+        confirmButtonClass="danger"
+        busy={deletingTheme}
+        onConfirm={handleDeleteThemeConfirm}
+        onCancel={() => setDeleteConfirmThemeId(null)}
+      />
+    </SettingRow>
+  );
+}
+
+function AppearanceSection() {
   const { mode, resolvedMode } = useAppearanceMode();
-
-  // Palette tint state for hue/saturation/brightness sliders.
-  const [paletteHue, setPaletteHue] = useState(0);
-  const [paletteSaturation, setPaletteSaturation] = useState(0);
-  const [paletteBrightness, setPaletteBrightness] = useState(0);
-  const palettePreferenceWorkflow = useMemo(() => createPaletteTintPreferenceWorkflow(), []);
-
-  // Accent color state.
-  const [accentColor, setAccentColorState] = useState('');
-  const accentColorPreferenceWorkflow = useMemo(() => createAccentColorPreferenceWorkflow(), []);
-
-  // Link color state.
-  const [linkColor, setLinkColorState] = useState('');
-  const linkColorPreferenceWorkflow = useMemo(() => createLinkColorPreferenceWorkflow(), []);
-
-  // Inline editing for palette slider values.
-  const [editingPaletteField, setEditingPaletteField] = useState<PaletteField | null>(null);
-  const [paletteDraft, setPaletteDraft] = useState('');
-  const paletteInputRef = useRef<HTMLInputElement>(null);
-
   const {
     themes,
     themesLoading,
     validateThemePattern,
-    saveThemeEntry,
+    createThemeEntry,
+    updateThemeEntry,
     deleteThemeEntry,
     reorderThemeEntries,
-    applyThemeEntry,
   } = useThemes();
-  const [activeThemeId, setActiveThemeId] = useState<string | null>(null);
-  const [creatingTheme, setCreatingTheme] = useState(false);
-  const [themeDraft, setThemeDraft] = useState({ name: '', clusterPattern: '' });
-  const [draggingThemeId, setDraggingThemeId] = useState<string | null>(null);
-  const [dropTargetThemeId, setDropTargetThemeId] = useState<string | null>(null);
-  const [deleteConfirmThemeId, setDeleteConfirmThemeId] = useState<string | null>(null);
-  const [hasUnsavedDefaultThemeChanges, setHasUnsavedDefaultThemeChanges] = useState(false);
-  const [themePatternError, setThemePatternError] = useState<string | null>(null);
-  const newThemeNameInputRef = useRef<HTMLInputElement>(null);
+  const editor = useEditedTheme(themes, { createThemeEntry, updateThemeEntry, deleteThemeEntry });
   const appearanceModeMetadata = getPreferenceMetadata('appearanceMode');
   const enabledAppearanceModeOptions = appearanceModeOptions.filter(
     (option) =>
       !appearanceModeMetadata.enumOptions ||
       appearanceModeMetadata.enumOptions.includes(option.value)
   );
-  const modePaletteKeys = palettePreferenceKeys[resolvedMode];
-  const paletteBounds = {
-    hue: getIntegerPreferenceMetadata(modePaletteKeys.hue),
-    saturation: getIntegerPreferenceMetadata(modePaletteKeys.saturation),
-    brightness: getIntegerPreferenceMetadata(modePaletteKeys.brightness),
-  };
-
-  // Reload slider/accent/link values when the resolved appearance mode changes.
-  useEffect(() => {
-    const tint = getPaletteTint(resolvedMode);
-    setPaletteHue(tint.hue);
-    setPaletteSaturation(tint.saturation);
-    setPaletteBrightness(tint.brightness);
-    setAccentColorState(getAccentColor(resolvedMode));
-    setLinkColorState(getLinkColor(resolvedMode));
-  }, [resolvedMode]);
-
-  // Auto-focus the palette inline edit input when it appears.
-  useEffect(() => {
-    if (editingPaletteField && paletteInputRef.current) {
-      paletteInputRef.current.focus();
-      paletteInputRef.current.select();
-    }
-  }, [editingPaletteField]);
-
-  useEffect(() => {
-    if (creatingTheme) {
-      newThemeNameInputRef.current?.focus();
-    }
-  }, [creatingTheme]);
-
-  // Clean up pending preference commits on unmount.
-  useEffect(() => {
-    return () => {
-      palettePreferenceWorkflow.cancelPending();
-      accentColorPreferenceWorkflow.cancelPending();
-      linkColorPreferenceWorkflow.cancelPending();
-    };
-  }, [accentColorPreferenceWorkflow, linkColorPreferenceWorkflow, palettePreferenceWorkflow]);
 
   const handleAppearanceModeChange = async (nextMode: AppearanceMode) => {
     try {
@@ -724,432 +839,6 @@ function AppearanceSection() {
     } catch (error) {
       errorHandler.handle(error, { action: 'setAppearanceMode', mode: nextMode });
     }
-  };
-
-  const flagUnsavedDefaultThemeChange = () => {
-    if (activeThemeId === null) {
-      setHasUnsavedDefaultThemeChanges(true);
-    }
-  };
-
-  // Debounced palette tint persistence — avoids backend hammering during fast drags.
-  const debouncePalettePersist = useCallback(
-    (hue: number, saturation: number, brightness: number) => {
-      palettePreferenceWorkflow.commitDebounced({
-        mode: resolvedMode,
-        hue,
-        saturation,
-        brightness,
-      });
-    },
-    [palettePreferenceWorkflow, resolvedMode]
-  );
-
-  const paletteValues = {
-    hue: paletteHue,
-    saturation: paletteSaturation,
-    brightness: paletteBrightness,
-  };
-  const paletteSetters = {
-    hue: setPaletteHue,
-    saturation: setPaletteSaturation,
-    brightness: setPaletteBrightness,
-  };
-
-  const updatePaletteField = (field: PaletteField, value: number) => {
-    flagUnsavedDefaultThemeChange();
-    paletteSetters[field](value);
-    const nextPalette = { ...paletteValues, [field]: value };
-    const { hue, saturation, brightness } = nextPalette;
-    applyTintedPalette(hue, saturation, brightness);
-    debouncePalettePersist(hue, saturation, brightness);
-  };
-
-  const handlePaletteChange = (field: PaletteField, value: number) => {
-    updatePaletteField(field, normalizeIntegerPreferenceValue(modePaletteKeys[field], value));
-  };
-
-  const handlePaletteReset = (field: PaletteField) => {
-    updatePaletteField(field, Number(getPreferenceMetadata(modePaletteKeys[field]).defaultValue));
-  };
-
-  const debounceAccentPersist = useCallback(
-    (color: string) => {
-      accentColorPreferenceWorkflow.commitDebounced({ mode: resolvedMode, color });
-    },
-    [accentColorPreferenceWorkflow, resolvedMode]
-  );
-
-  const handleAccentColorChange = (hex: string) => {
-    flagUnsavedDefaultThemeChange();
-    setAccentColorState(hex);
-    applyAccentColor(
-      resolvedMode === 'light' ? hex : getAccentColor('light'),
-      resolvedMode === 'dark' ? hex : getAccentColor('dark')
-    );
-    applyAccentBg(hex, resolvedMode);
-    debounceAccentPersist(hex);
-  };
-
-  const handleAccentReset = () => {
-    flagUnsavedDefaultThemeChange();
-    setAccentColorState('');
-    applyAccentColor(
-      resolvedMode === 'light' ? '' : getAccentColor('light'),
-      resolvedMode === 'dark' ? '' : getAccentColor('dark')
-    );
-    applyAccentBg('', resolvedMode);
-    accentColorPreferenceWorkflow.commit({ mode: resolvedMode, color: '' });
-  };
-
-  const defaultAccent = resolvedMode === 'light' ? '#326ce5' : '#f59e0b';
-
-  const debounceLinkPersist = useCallback(
-    (color: string) => {
-      linkColorPreferenceWorkflow.commitDebounced({ mode: resolvedMode, color });
-    },
-    [linkColorPreferenceWorkflow, resolvedMode]
-  );
-
-  const handleLinkColorChange = (hex: string) => {
-    flagUnsavedDefaultThemeChange();
-    setLinkColorState(hex);
-    applyLinkColor(hex, resolvedMode);
-    debounceLinkPersist(hex);
-  };
-
-  const handleLinkReset = () => {
-    flagUnsavedDefaultThemeChange();
-    setLinkColorState('');
-    applyLinkColor('', resolvedMode);
-    linkColorPreferenceWorkflow.commit({ mode: resolvedMode, color: '' });
-  };
-
-  const defaultLink = resolvedMode === 'light' ? '#525252' : '#aaaaaa';
-
-  const handlePaletteValueClick = (field: PaletteField) => {
-    setPaletteDraft(String(paletteValues[field]));
-    setEditingPaletteField(field);
-  };
-
-  const handlePaletteValueCommit = () => {
-    if (!editingPaletteField) {
-      return;
-    }
-    const parsed = Number.parseInt(paletteDraft, 10);
-    if (Number.isNaN(parsed)) {
-      setEditingPaletteField(null);
-      return;
-    }
-    handlePaletteChange(editingPaletteField, parsed);
-    setEditingPaletteField(null);
-  };
-
-  const handlePaletteValueCancel = () => setEditingPaletteField(null);
-
-  const validateThemePatternDraft = async (pattern: string): Promise<boolean> => {
-    setThemePatternError(null);
-    const result = await validateThemePattern(pattern);
-    if (!result.valid) {
-      setThemePatternError(result.message || 'Invalid cluster pattern.');
-      return false;
-    }
-    return true;
-  };
-
-  const handleSaveCurrentAsTheme = () => {
-    setThemePatternError(null);
-    setCreatingTheme(true);
-    setThemeDraft({ name: '', clusterPattern: '' });
-  };
-
-  // Enter edit mode for an existing theme: applies the theme to the live UI
-  // (so palette sliders/colors reflect it) and seeds the row inputs with the
-  // theme's current name and pattern. Save / Cancel icons drive commit/revert.
-  const handleEnterEditMode = (theme: types.Theme) => {
-    setThemePatternError(null);
-    setThemeDraft({ name: theme.name, clusterPattern: theme.clusterPattern });
-    if (isDefaultTheme(theme) && hasUnsavedDefaultThemeChanges) {
-      setActiveThemeId(theme.id);
-      return;
-    }
-    void handleApplyTheme(theme.id);
-  };
-
-  // Commit the active theme's edits (palette + name/pattern from themeDraft).
-  const handleSaveActiveTheme = async () => {
-    const plan = getThemeSavePlan(activeThemeId, themes, themeDraft);
-    if (!plan) {
-      return;
-    }
-    if (!plan.isDefault && !(await validateThemePatternDraft(plan.clusterPattern))) {
-      return;
-    }
-
-    try {
-      const updated = buildThemeFromCurrentAppearance({
-        theme: plan.existing,
-        name: plan.name,
-        clusterPattern: plan.clusterPattern,
-      });
-      await saveThemeEntry(updated);
-      setActiveThemeId(null);
-      if (plan.isDefault) {
-        setHasUnsavedDefaultThemeChanges(false);
-      }
-    } catch (error) {
-      errorHandler.handle(error, { action: 'saveTheme' });
-    }
-  };
-
-  // Cancel: re-apply the saved theme values and exit edit mode.
-  const handleCancelActiveTheme = async () => {
-    if (!activeThemeId) {
-      return;
-    }
-    await handleApplyTheme(activeThemeId);
-    setThemePatternError(null);
-    setActiveThemeId(null);
-    if (activeThemeId === DEFAULT_THEME_ID) {
-      setHasUnsavedDefaultThemeChanges(false);
-    }
-  };
-
-  const handleThemeSave = async () => {
-    if (!themeDraft.name.trim()) {
-      return;
-    }
-    const clusterPattern = themeDraft.clusterPattern.trim();
-
-    if (!(await validateThemePatternDraft(clusterPattern))) {
-      return;
-    }
-
-    try {
-      const newTheme = buildThemeFromCurrentAppearance({
-        theme: {
-          id: crypto.randomUUID(),
-          name: themeDraft.name.trim(),
-          clusterPattern,
-        },
-      });
-      await saveThemeEntry(newTheme);
-      setCreatingTheme(false);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'saveTheme' });
-    }
-  };
-
-  const handleThemeEditCancel = () => {
-    setThemePatternError(null);
-    setCreatingTheme(false);
-  };
-
-  const handleDeleteThemeConfirm = async () => {
-    if (!deleteConfirmThemeId) {
-      return;
-    }
-    try {
-      await deleteThemeEntry(deleteConfirmThemeId);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'deleteTheme' });
-    } finally {
-      setDeleteConfirmThemeId(null);
-    }
-  };
-
-  const handleApplyTheme = async (id: string) => {
-    try {
-      await applyThemeEntry(id);
-      setActiveThemeId(id);
-      setHasUnsavedDefaultThemeChanges(false);
-      await hydrateAppPreferences({ force: true });
-
-      const currentMode = resolvedMode === 'dark' ? 'dark' : 'light';
-      const tint = getPaletteTint(currentMode);
-      if (isPaletteActive(tint.saturation, tint.brightness)) {
-        applyTintedPalette(tint.hue, tint.saturation, tint.brightness);
-      } else {
-        applyTintedPalette(0, 0, 0);
-      }
-
-      const lightAccent = getAccentColor('light');
-      const darkAccent = getAccentColor('dark');
-      applyAccentColor(lightAccent, darkAccent);
-      applyAccentBg(currentMode === 'light' ? lightAccent : darkAccent, currentMode);
-
-      const currentLinkColor = getLinkColor(currentMode);
-      applyLinkColor(currentLinkColor, currentMode);
-
-      setPaletteHue(tint.hue);
-      setPaletteSaturation(tint.saturation);
-      setPaletteBrightness(tint.brightness);
-      setAccentColorState(getAccentColor(currentMode));
-      setLinkColorState(getLinkColor(currentMode));
-    } catch (error) {
-      errorHandler.handle(error, { action: 'applyTheme' });
-    }
-  };
-
-  const activeAppearanceValues = useMemo<ThemeAppearanceValues>(
-    () => ({
-      hue: paletteHue,
-      saturation: paletteSaturation,
-      brightness: paletteBrightness,
-      accent: accentColor || '',
-      link: linkColor || '',
-    }),
-    [accentColor, linkColor, paletteBrightness, paletteHue, paletteSaturation]
-  );
-
-  // True when the current live values match the saved theme exactly.
-  const themeMatchesCurrent = useCallback(
-    (theme: types.Theme): boolean =>
-      doesThemeMatchCurrentAppearance(theme, resolvedMode, activeAppearanceValues),
-    [activeAppearanceValues, resolvedMode]
-  );
-
-  const defaultTheme = themes.find(isDefaultTheme) ?? null;
-
-  function buildThemeFromCurrentAppearance({
-    theme,
-    name = theme.name,
-    clusterPattern = theme.clusterPattern,
-  }: {
-    theme: Pick<types.Theme, 'id' | 'name' | 'clusterPattern'> & Partial<types.Theme>;
-    name?: string;
-    clusterPattern?: string;
-  }): types.Theme {
-    return buildThemeWithCurrentAppearance({
-      theme,
-      name,
-      clusterPattern,
-      resolvedMode,
-      activeValues: activeAppearanceValues,
-    });
-  }
-
-  const handleSaveDefaultThemeFromPrompt = async () => {
-    if (!defaultTheme) {
-      return;
-    }
-    try {
-      await saveThemeEntry(
-        buildThemeFromCurrentAppearance({
-          theme: defaultTheme,
-          name: defaultTheme.name,
-          clusterPattern: '',
-        })
-      );
-      setHasUnsavedDefaultThemeChanges(false);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'saveDefaultTheme' });
-    }
-  };
-
-  const handleThemeDrop = async (targetId: string) => {
-    if (
-      !draggingThemeId ||
-      draggingThemeId === targetId ||
-      draggingThemeId === DEFAULT_THEME_ID ||
-      targetId === DEFAULT_THEME_ID
-    ) {
-      setDraggingThemeId(null);
-      setDropTargetThemeId(null);
-      return;
-    }
-    const ids = themes.map((t) => t.id);
-    const fromIdx = ids.indexOf(draggingThemeId);
-    const toIdx = ids.indexOf(targetId);
-    if (fromIdx === -1 || toIdx === -1) {
-      return;
-    }
-
-    const reordered = [...ids];
-    reordered.splice(fromIdx, 1);
-    reordered.splice(toIdx, 0, draggingThemeId);
-
-    try {
-      await reorderThemeEntries(reordered);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'reorderThemes' });
-    } finally {
-      setDraggingThemeId(null);
-      setDropTargetThemeId(null);
-    }
-  };
-
-  const handleThemeKeyboardReorder = async (themeId: string, offset: -1 | 1) => {
-    const reordered = reorderThemeByOffset(
-      themes.map((theme) => theme.id),
-      themeId,
-      offset
-    );
-    if (!reordered) {
-      return;
-    }
-    try {
-      await reorderThemeEntries(reordered);
-    } catch (error) {
-      errorHandler.handle(error, { action: 'reorderThemes' });
-    }
-  };
-
-  const saturationOffset = (paletteSaturation / PALETTE_SATURATION_RANGE) * MAX_SATURATION;
-  const brightnessLightness = Math.min(
-    99,
-    Math.max(1, 50 + (paletteBrightness / PALETTE_BRIGHTNESS_RANGE) * MAX_BRIGHTNESS_OFFSET)
-  );
-  const hueSliderStyle = buildPaletteSliderStyle(`hsl(${paletteHue}, 100%, 50%)`);
-  const saturationSliderStyle = buildPaletteSliderStyle(
-    `hsl(${paletteHue}, ${saturationOffset}%, 50%)`,
-    `linear-gradient(to right, hsl(0, 0%, 50%), hsl(${paletteHue}, ${MAX_SATURATION}%, 50%))`
-  );
-  const brightnessSliderStyle = buildPaletteSliderStyle(
-    `hsl(${paletteHue}, ${saturationOffset}%, ${brightnessLightness}%)`
-  );
-
-  const renderEditableValue = (
-    field: 'hue' | 'saturation' | 'brightness',
-    value: number,
-    suffix: string
-  ) => {
-    if (editingPaletteField === field) {
-      return (
-        <input
-          ref={paletteInputRef}
-          className="palette-slider-value palette-hex-input"
-          aria-label={`${paletteFields.find((entry) => entry.field === field)?.label ?? field} value`}
-          value={paletteDraft}
-          onChange={(e) => setPaletteDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handlePaletteValueCommit();
-            } else if (e.key === 'Escape') {
-              e.preventDefault();
-              handlePaletteValueCancel();
-            } else {
-              e.stopPropagation();
-            }
-          }}
-          onBlur={handlePaletteValueCancel}
-          maxLength={4}
-        />
-      );
-    }
-    return (
-      <button
-        type="button"
-        className="palette-slider-value palette-hex-clickable"
-        onClick={() => handlePaletteValueClick(field)}
-        title="Click to edit value"
-      >
-        {value > 0 && field === 'brightness' ? '+' : ''}
-        {value}
-        {suffix}
-      </button>
-    );
   };
 
   return (
@@ -1168,161 +857,24 @@ function AppearanceSection() {
         />
       </SettingRow>
 
-      <div className="settings-subgroup-label">Theme</div>
+      <div className="settings-subgroup-label settings-subgroup-label--with-help">
+        <span>Theme</span>
+        <Tooltip content={THEME_HELP} triggerLabel="Theme information" maxWidth={400} />
+      </div>
       <hr className="settings-subgroup-divider" />
 
-      <div className="settings-subgroup-description">
-        Each theme stores data for both light and dark modes. The default theme can be modified but
-        cannot be deleted. Use pattern matching to automatically apply themes based on the cluster
-        name -- for example, a red theme for prod clusters, blue for dev, etc.
-      </div>
-
-      <PaletteControls
-        values={paletteValues}
-        styles={{
-          hue: hueSliderStyle,
-          saturation: saturationSliderStyle,
-          brightness: brightnessSliderStyle,
-        }}
-        bounds={paletteBounds}
-        renderEditableValue={renderEditableValue}
-        onChange={handlePaletteChange}
-        onReset={handlePaletteReset}
+      <ThemeColorControls
+        colors={themeModeColors(editor.edited ?? DEFAULT_THEME_FIELDS, resolvedMode)}
+        mode={resolvedMode}
+        onChange={editor.change}
       />
 
-      <AppearanceColorControl
-        title="Accent color"
-        help="Used for active states, focus, and other elements that require emphasis."
-        value={accentColor}
-        defaultColor={defaultAccent}
-        onChange={handleAccentColorChange}
-        onReset={handleAccentReset}
-      />
-
-      <AppearanceColorControl
-        title="Link color"
-        help="Color of inline links in throughout the app."
-        value={linkColor}
-        defaultColor={defaultLink}
-        onChange={handleLinkColorChange}
-        onReset={handleLinkReset}
-      />
-
-      <SettingRow
-        title="Saved themes"
-        help={
-          <>
-            {}
-            Themes can be automatically applied to clusters whose name matches the pattern.
-            <ul className="themes-help-list">
-              <li>
-                Patterns support wildcards and ranges such as <code>*</code>, <code>?</code>, and{' '}
-                <code>[a-z]</code>
-              </li>
-              <li>Themes are applied based on first match.</li>
-              <li>Use the drag handles to change order.</li>
-              <li>Default theme always resolves last, and matches any cluster name.</li>
-            </ul>
-            {}
-          </>
-        }
-      >
-        <div className="themes-section">
-          <ThemesTable loading={themesLoading}>
-            <UnsavedDefaultThemePrompt
-              hasChanges={hasUnsavedDefaultThemeChanges}
-              activeThemeId={activeThemeId}
-              defaultTheme={defaultTheme}
-              onSave={() => {
-                void handleSaveDefaultThemeFromPrompt();
-              }}
-            />
-            {themes.map((theme) => (
-              <ThemeRow
-                key={theme.id}
-                elementIdPrefix={elementIdPrefix}
-                theme={theme}
-                isDefault={isDefaultTheme(theme)}
-                activeThemeId={activeThemeId}
-                themeDraft={themeDraft}
-                themePatternError={themePatternError}
-                setThemeDraft={setThemeDraft}
-                setThemePatternError={setThemePatternError}
-                onSave={() => {
-                  void handleSaveActiveTheme();
-                }}
-                onCancel={() => {
-                  void handleCancelActiveTheme();
-                }}
-                draggingThemeId={draggingThemeId}
-                dropTargetThemeId={dropTargetThemeId}
-                setDraggingThemeId={setDraggingThemeId}
-                setDropTargetThemeId={setDropTargetThemeId}
-                onDrop={(themeId) => {
-                  void handleThemeDrop(themeId);
-                }}
-                onKeyboardReorder={(themeId, offset) => {
-                  void handleThemeKeyboardReorder(themeId, offset);
-                }}
-                currentMatches={themeMatchesCurrent(theme)}
-                onEdit={handleEnterEditMode}
-                onDelete={setDeleteConfirmThemeId}
-              />
-            ))}
-            {creatingTheme ? (
-              <div className="setting-item setting-item-surface themes-table-row themes-table-row--new">
-                <span className="themes-drag-handle themes-drag-handle--placeholder"></span>
-                <ThemeEditor
-                  nameInputRef={newThemeNameInputRef}
-                  errorId={`${elementIdPrefix}-theme-pattern-error-new`}
-                  themeDraft={themeDraft}
-                  themePatternError={themePatternError}
-                  setThemeDraft={setThemeDraft}
-                  setThemePatternError={setThemePatternError}
-                  onSave={handleThemeSave}
-                  onCancel={handleThemeEditCancel}
-                />
-                <button
-                  type="button"
-                  className="theme-action-button"
-                  onClick={handleThemeSave}
-                  aria-label="Save new theme"
-                  title="Save new theme"
-                >
-                  <CheckIcon width={16} height={16} />
-                </button>
-                <button
-                  type="button"
-                  className="theme-action-button"
-                  onClick={handleThemeEditCancel}
-                  aria-label="Cancel"
-                  title="Cancel"
-                >
-                  <CloseIcon width={14} height={14} />
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="button generic settings-add-button themes-save-new-row"
-                onClick={handleSaveCurrentAsTheme}
-              >
-                <PlusIcon width={12} height={12} />
-                Save new theme
-              </button>
-            )}
-          </ThemesTable>
-        </div>
-      </SettingRow>
-
-      <ConfirmationModal
-        isOpen={deleteConfirmThemeId !== null}
-        title="Delete Theme"
-        message={`Delete "${themes.find((t) => t.id === deleteConfirmThemeId)?.name || 'this theme'}"?`}
-        confirmText="Confirm"
-        confirmButtonClass="danger"
-        onConfirm={handleDeleteThemeConfirm}
-        onCancel={() => setDeleteConfirmThemeId(null)}
+      <SavedThemes
+        themes={themes}
+        loading={themesLoading}
+        editor={editor}
+        validateThemePattern={validateThemePattern}
+        reorderThemeEntries={reorderThemeEntries}
       />
     </div>
   );

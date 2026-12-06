@@ -26,7 +26,10 @@ import {
 } from '@/utils/objPanelLogsApiTimestampFormat';
 import { PreferenceNumberRow, type PreferenceNumberSetting, SettingRow } from './SettingsControls';
 
-const TIMESTAMP_EXAMPLE = '2026-04-11T12:34:55.000Z';
+// The preview's sample time gives every field a distinct value: single-digit
+// month, day, minute, and second show padding, hour 15 tells 24- from 12-hour,
+// and non-zero milliseconds show SSS.
+const TIMESTAMP_EXAMPLE_WALL_CLOCK = '2026-01-02T15:04:05.678';
 const TIMESTAMP_FORMAT_REFERENCE =
   'https://day.js.org/docs/en/parse/string-format#list-of-all-available-parsing-tokens';
 
@@ -57,6 +60,14 @@ const CONSTRAINTS: PreferenceNumberSetting[] = [
   },
 ];
 
+// The sample keeps the same wall-clock time in either zone; shifting one UTC
+// instant into the local zone would move its hour. A date-time string without
+// an offset is parsed as local time.
+const timestampExample = (useLocalTimeZone: boolean): string =>
+  useLocalTimeZone
+    ? new Date(TIMESTAMP_EXAMPLE_WALL_CLOCK).toISOString()
+    : `${TIMESTAMP_EXAMPLE_WALL_CLOCK}Z`;
+
 function TimestampFormatRow({
   id,
   useLocalTimeZone,
@@ -67,7 +78,11 @@ function TimestampFormatRow({
   const shown = draft ?? format;
   const preview = getObjPanelLogsApiTimestampFormatValidationError(shown)
     ? null
-    : formatObjPanelLogsApiTimestamp(TIMESTAMP_EXAMPLE, shown.trim(), useLocalTimeZone);
+    : formatObjPanelLogsApiTimestamp(
+        timestampExample(useLocalTimeZone),
+        shown.trim(),
+        useLocalTimeZone
+      );
 
   const commit = (raw: string) => {
     const validationError = getObjPanelLogsApiTimestampFormatValidationError(raw);

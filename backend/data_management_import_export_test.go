@@ -524,10 +524,13 @@ func TestDecodeSettingsDataFileRejectsInvalidPortableSettings(t *testing.T) {
 		require.ErrorContains(t, err, "invalid appearance mode")
 	})
 
-	// Reading settings repairs a malformed color; an import still rejects it.
-	t.Run("color", func(t *testing.T) {
+	// Reading settings repairs a malformed theme color; an import still rejects it.
+	t.Run("theme color", func(t *testing.T) {
 		document := makeDocument()
-		document.Preferences.AccentColorLight = "#zzz"
+		custom := defaultThemeValues()
+		custom.ID, custom.Name, custom.ClusterPattern = "custom", "Custom", "prod-*"
+		custom.AccentColorLight = "#zzz"
+		document.Preferences.Themes = append(document.Preferences.Themes, custom)
 		data, err := json.Marshal(document)
 		require.NoError(t, err)
 		_, _, err = decodeSettingsDataFile(data)
