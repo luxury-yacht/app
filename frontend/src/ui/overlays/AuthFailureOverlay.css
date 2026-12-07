@@ -14,7 +14,6 @@
   color: var(--color-text-secondary);
   background-color: color-mix(in srgb, var(--color-bg) 90%, transparent);
   z-index: 10;
-  backdrop-filter: blur(2px);
 }
 
 .auth-failure-overlay-content {

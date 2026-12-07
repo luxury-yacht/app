@@ -34,9 +34,7 @@
 
 /* The shared dialog backdrop's dim, below the title bar and just under the
    palette. It never takes presses: the palette closes on a press outside and
-   swallows it. No blur: the palette sits beside this layer, not inside it as a
-   dialog sits in its backdrop, and WebKit then draws stray lines where the
-   palette's shadow meets a blurred layer (the 1px blur is not visible anyway). */
+   swallows it. */
 .command-palette-backdrop {
   position: fixed;
   top: var(--app-header-height);

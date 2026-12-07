@@ -1,3 +1,7 @@
+### Breaking Change
+
+⚠️ Minimum supported macOS version is now macOS 13 (Ventura).
+
 ### Added
 
 - New Attention findings:
@@ -22,4 +26,5 @@
 
 ### Changed
 
-### Fixed
+- Updated styling of the embedded pods table for better visual grouping.
+- Removed blur from modal dialogs app-wide for consistency.

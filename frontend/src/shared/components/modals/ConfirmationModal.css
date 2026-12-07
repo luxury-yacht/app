@@ -2,12 +2,6 @@
    Confirmation Modal Specific Styles
    ========================================================================== */
 
-/* Modal Sizing */
-.confirmation-modal {
-  min-width: 400px;
-  max-width: 500px;
-}
-
 /* Content Body */
 .confirmation-modal-body {
   padding: 1.5rem;

@@ -1,9 +1,5 @@
 /* Favorite Save Modal */
 
-.fav-save-modal {
-  max-width: calc(var(--modal-width-md) + var(--spacing-xxl));
-}
-
 .fav-save-footer-spacer {
   flex: 1;
 }

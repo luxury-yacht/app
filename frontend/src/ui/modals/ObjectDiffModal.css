@@ -2,10 +2,6 @@
    Object Diff Modal
    ========================================================================== */
 
-.object-diff-modal {
-  max-width: 1600px;
-}
-
 .object-diff-modal-content {
   display: flex;
   flex-direction: column;
@@ -91,8 +87,6 @@
   background: var(--color-bg);
   display: flex;
   flex-direction: column;
-  min-height: 260px;
-  height: clamp(320px, calc(var(--modal-viewport-height) * 0.7), 1600px);
 }
 
 .object-diff-viewer-header {

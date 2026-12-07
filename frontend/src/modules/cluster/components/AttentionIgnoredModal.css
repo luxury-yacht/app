@@ -1,14 +1,3 @@
-.attention-ignored-modal {
-  width: min(
-    var(--modal-width-md),
-    calc(var(--modal-viewport-width) - var(--modal-viewport-gutter))
-  );
-  --modal-max-height: min(
-    var(--modal-height-lg),
-    calc(var(--modal-viewport-height) - var(--modal-viewport-gutter))
-  );
-}
-
 .attention-ignored-body {
   padding: var(--spacing-lg) var(--spacing-xl);
   overflow: auto;

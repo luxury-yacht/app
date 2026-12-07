@@ -48,14 +48,22 @@ focus trap, backdrop, Escape handling, or app-background blocking.
   a dialog: it does not open over one, and an application-menu command that
   opens a dialog closes it first.
 - Nested modals only through the shared stack.
+- Every dialog's size lives in the Modal Sizes section of
+  `frontend/styles/components/modals.css`, keyed by its `containerClassName`;
+  a dialog's own stylesheet sets no width, height, or `--modal-max-height`.
+  That section stays after the shared surface rules, so a dialog's size never
+  depends on stylesheet load order. A small dialog takes one of the shared
+  widths (`--modal-width-sm`, `--modal-width-md`, `--modal-width-lg`); a large
+  one joins the shared rule that grows with the window at one fixed height.
 - Size modals with the shared `--modal-viewport-height` and
   `--modal-viewport-width`, which account for app zoom; never raw `vh`/`vw`
   under the zoomed body.
 - The shared container caps its height to the backdrop's content box
-  (excluding the titlebar and outer padding). Modal-specific limits go in
-  `--modal-max-height` so they cannot bypass that cap. Content scrolls inside
-  the modal; on very short windows the container also scrolls so header and
-  footer controls stay reachable.
+  (excluding the titlebar and outer padding). A dialog that grows with its
+  content sets its limit in `--modal-max-height`, never `max-height`, so it
+  cannot bypass that cap; a fixed-height dialog sets `height`, which the cap
+  still bounds. Content scrolls inside the modal; on very short windows the
+  container also scrolls so header and footer controls stay reachable.
 
 ## Validation
 

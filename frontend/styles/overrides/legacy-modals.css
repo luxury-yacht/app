@@ -7,11 +7,6 @@
     bottom: 0.5rem;
   }
 
-  .settings-modal {
-    width: 95%;
-    margin: 1rem;
-  }
-
   .setting-item {
     flex-direction: column;
     align-items: flex-start;

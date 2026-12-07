@@ -282,9 +282,10 @@ export const PodsTable: React.FC<PodsTableProps> = React.memo(
         memory: { width: 200, minWidth: 200 },
         age: { autoWidth: true },
       };
-      // An attached table drops the column that would only repeat its parent row.
-      const parentColumnKey = attachedTo ? podParentColumnKey(attachedTo) : null;
-      const shownColumns = baseColumns.filter((column) => column.key !== parentColumnKey);
+      // An attached table drops its Kind column (every row is a Pod, and its
+      // Name still opens it) and the column that would only repeat its parent row.
+      const hiddenColumnKeys = attachedTo ? ['kind', podParentColumnKey(attachedTo)] : [];
+      const shownColumns = baseColumns.filter((column) => !hiddenColumnKeys.includes(column.key));
       const withNamespace = showNamespaceColumn
         ? cf.withNamespaceColumn(shownColumns, {
             afterColumnKey: 'name',

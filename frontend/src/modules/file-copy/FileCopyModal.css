@@ -6,11 +6,6 @@
  */
 
 .file-copy-modal {
-  width: calc(var(--modal-viewport-width) * 0.9);
-  max-width: 1500px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.7);
-  /* As tall as its cap, so the panes show as many rows as the window allows. */
-  height: var(--modal-max-height);
   display: flex;
   flex-direction: column;
 }

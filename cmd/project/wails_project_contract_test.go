@@ -757,22 +757,37 @@ func TestProjectUsesWailsTaskRunnerWithoutMage(t *testing.T) {
 }
 
 func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {
-	rootTaskfile := readTestFile(t, repositoryPath("Taskfile.yml"))
-	darwinTaskfile := readTestFile(t, repositoryPath("build", "darwin", "Taskfile.yml"))
+	rootTaskfilePath := repositoryPath("Taskfile.yml")
+	var rootTaskfile struct {
+		Vars struct {
+			DeploymentTarget string `yaml:"MACOS_DEPLOYMENT_TARGET"`
+			DarwinCGOEnv     string `yaml:"DARWIN_CGO_ENV"`
+		} `yaml:"vars"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(readTestFile(t, rootTaskfilePath)), &rootTaskfile))
+	require.Equal(t, "13.0", rootTaskfile.Vars.DeploymentTarget)
+	require.Equal(t, `{{if eq OS "darwin"}}env MACOSX_DEPLOYMENT_TARGET={{.MACOS_DEPLOYMENT_TARGET}} CGO_CFLAGS="-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}" CGO_LDFLAGS="-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}" {{end}}`, rootTaskfile.Vars.DarwinCGOEnv)
 
-	require.Contains(t, rootTaskfile, `MACOS_DEPLOYMENT_TARGET: "12.0"`)
-	require.Contains(t, rootTaskfile, `DARWIN_CGO_ENV: '{{if eq OS "darwin"}}env MACOSX_DEPLOYMENT_TARGET={{.MACOS_DEPLOYMENT_TARGET}} CGO_CFLAGS="-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}" CGO_LDFLAGS="-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}" {{end}}'`)
-	for _, command := range []string{
-		`'{{.DARWIN_CGO_ENV}}go test ./...'`,
-		`'{{.DARWIN_CGO_ENV}}go run ./cmd/project backend-coverage'`,
-		`'{{.DARWIN_CGO_ENV}}go test ./... -race'`,
+	for task, command := range map[string]string{
+		"test:backend":          "{{.DARWIN_CGO_ENV}}go test ./...",
+		"test:backend-coverage": "{{.DARWIN_CGO_ENV}}go run ./cmd/project backend-coverage",
+		"test:race":             "{{.DARWIN_CGO_ENV}}go test ./... -race",
 	} {
-		require.Contains(t, rootTaskfile, command)
+		require.Contains(t, taskCommands(t, rootTaskfilePath, task), command, task)
 	}
 
-	require.Contains(t, darwinTaskfile, `CGO_CFLAGS: "-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}"`)
-	require.Contains(t, darwinTaskfile, `CGO_LDFLAGS: "-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}"`)
-	require.Contains(t, darwinTaskfile, `MACOSX_DEPLOYMENT_TARGET: "{{.MACOS_DEPLOYMENT_TARGET}}"`)
+	var darwinTaskfile struct {
+		Tasks map[string]struct {
+			Env map[string]string `yaml:"env"`
+		} `yaml:"tasks"`
+	}
+	darwinTaskfilePath := repositoryPath("build", "darwin", "Taskfile.yml")
+	require.NoError(t, yaml.Unmarshal([]byte(readTestFile(t, darwinTaskfilePath)), &darwinTaskfile))
+	require.Subset(t, darwinTaskfile.Tasks["build:native"].Env, map[string]string{
+		"CGO_CFLAGS":               "-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}",
+		"CGO_LDFLAGS":              "-mmacosx-version-min={{.MACOS_DEPLOYMENT_TARGET}}",
+		"MACOSX_DEPLOYMENT_TARGET": "{{.MACOS_DEPLOYMENT_TARGET}}",
+	})
 }
 
 func TestReleaseWorkflowUsesConfiguredVVersionTags(t *testing.T) {

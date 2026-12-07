@@ -10,9 +10,6 @@
    ========================================================================== */
 
 .port-forward-modal {
-  width: calc(var(--modal-viewport-width) * 0.9);
-  max-width: 500px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
   display: flex;
   flex-direction: column;
 }

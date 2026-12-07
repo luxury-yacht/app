@@ -1,11 +1,4 @@
 /* ShortcutHelpModal: category sidebar (shared modal-sidebar) + filterable list. */
-.shortcut-help-modal {
-  max-width: 600px;
-  /* Keep one height while switching categories or filtering. The shared
-     surface still caps it to the available window height. */
-  height: calc(var(--modal-viewport-height) * 0.75);
-}
-
 .shortcut-help-context {
   margin: 1rem 0 0;
   padding: 0.5rem 0.75rem;

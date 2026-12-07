@@ -2,17 +2,17 @@
    Shared Modal Surface
    ========================================================================== */
 
-/* The overlay is a transparent positioning layer only. It must never animate
-   opacity: the backdrop child uses backdrop-filter, and an ancestor whose
-   opacity drops below 1 forms a backdrop root, which WebKitGTK (the Linux
-   Wails webview) composites outside the fading group — the dim/blur then
-   pops instead of fading. The fade lives on .modal-backdrop's own paint
-   properties instead. */
+/* The overlay is a transparent positioning layer only; the backdrop's dim
+   fades on .modal-backdrop's own background color. */
 .modal-overlay {
   /* Portal content is zoomed with the body; viewport units are not. */
   --modal-viewport-height: calc(100dvh / var(--app-zoom-factor, 1));
   --modal-viewport-width: calc(100dvw / var(--app-zoom-factor, 1));
   --modal-max-height: calc(var(--modal-viewport-height) * 0.85);
+  /* Shared widths for the dialogs in Modal Sizes below. */
+  --modal-width-sm: 26.25rem;
+  --modal-width-md: 32.5rem;
+  --modal-width-lg: 37.5rem;
   position: fixed;
   inset: 0;
   z-index: var(--z-index-modal, 1050);
@@ -36,8 +36,6 @@
   right: 0;
   bottom: 0;
   background-color: var(--modal-overlay-bg);
-  backdrop-filter: blur(var(--modal-bg-blur));
-  -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -377,26 +375,18 @@
 @keyframes modal-backdrop-fade-in {
   from {
     background-color: transparent;
-    backdrop-filter: blur(0);
-    -webkit-backdrop-filter: blur(0);
   }
   to {
     background-color: var(--modal-overlay-bg);
-    backdrop-filter: blur(var(--modal-bg-blur));
-    -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   }
 }
 
 @keyframes modal-backdrop-fade-out {
   from {
     background-color: var(--modal-overlay-bg);
-    backdrop-filter: blur(var(--modal-bg-blur));
-    -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   }
   to {
     background-color: transparent;
-    backdrop-filter: blur(0);
-    -webkit-backdrop-filter: blur(0);
   }
 }
 
@@ -455,4 +445,67 @@
     background-color 200ms ease,
     border-color 200ms ease,
     color 200ms ease;
+}
+
+/* ==========================================================================
+   Modal Sizes
+   --------------------------------------------------------------------------
+   Every dialog's size lives here, keyed by the containerClassName it passes
+   to ModalSurface. Without a rule here a dialog fills the backdrop's width
+   and grows with its content up to --modal-max-height (85% of the window).
+   This section stays after every shared rule above, the narrow-window ones
+   included, so a dialog's own size always wins whatever order the component
+   stylesheets load in.
+   ========================================================================== */
+
+/* Small, medium, and large fixed widths -------------------------------- */
+/* A fixed width still shrinks to fit a narrower window. */
+
+.scale-modal {
+  width: var(--modal-width-sm);
+}
+
+/* .named-workspace-save-modal is both the Save and Manage workspace dialogs. */
+.confirmation-modal,
+.about-modal,
+.named-workspace-save-modal,
+.attention-ignored-modal,
+.custom-metadata-column-editor,
+.fav-save-modal {
+  width: var(--modal-width-md);
+}
+
+/* .drain-node-modal is both the Drain and Batch Drain dialogs. */
+.port-forward-modal,
+.shortcut-help-modal,
+.drain-node-modal {
+  width: var(--modal-width-lg);
+}
+
+.shortcut-help-modal {
+  /* One height while switching categories or filtering. */
+  height: min(calc(var(--modal-viewport-height) * 0.8), 1000px);
+}
+
+/* Grows with the window -------------------------------------------------- */
+
+/* One height, so the dialog never resizes as its content changes: switching
+   Settings tabs, toggling Rollback's "diff only", or loading files and diffs. */
+.settings-modal,
+.rollback-modal,
+.file-copy-modal,
+.object-diff-modal {
+  width: calc(var(--modal-viewport-width) * 0.9);
+  max-width: 1500px;
+  height: calc(var(--modal-viewport-height) * 0.8);
+}
+
+.settings-modal {
+  max-width: 1100px;
+}
+
+/* The diff viewer fills the dialog below the object selectors. */
+.object-diff-viewer {
+  flex: 1;
+  min-height: 260px;
 }
