@@ -19,6 +19,9 @@
   /* Page-size dropdowns (pagination footers and Settings ▸ Display ▸ Tables)
      share this width so the same option list renders the same everywhere. */
   --page-size-dropdown-width: 4.75rem;
+  /* A table nested in a row detail keeps its toolbar to one slim line. */
+  --gridtable-nested-control-size: 1.375rem;
+  --gridtable-nested-search-width: 11.25rem;
   --modal-width-md: 32.5rem;
   --modal-height-lg: 40rem;
   --modal-viewport-gutter: var(--spacing-xxl);

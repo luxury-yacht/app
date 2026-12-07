@@ -22,4 +22,9 @@
 
 ### Changed
 
+- Pods opened under a Workloads or Nodes row:
+  - Slimmer toolbar, so the pods start closer to their row
+  - No Kind column, and the table sits inset on both sides
+- Dialogs dim the app behind them without blurring it, like the command palette
+
 ### Fixed

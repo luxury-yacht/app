@@ -2,12 +2,8 @@
    Shared Modal Surface
    ========================================================================== */
 
-/* The overlay is a transparent positioning layer only. It must never animate
-   opacity: the backdrop child uses backdrop-filter, and an ancestor whose
-   opacity drops below 1 forms a backdrop root, which WebKitGTK (the Linux
-   Wails webview) composites outside the fading group — the dim/blur then
-   pops instead of fading. The fade lives on .modal-backdrop's own paint
-   properties instead. */
+/* The overlay is a transparent positioning layer only; the backdrop's dim
+   fades on .modal-backdrop's own background color. */
 .modal-overlay {
   /* Portal content is zoomed with the body; viewport units are not. */
   --modal-viewport-height: calc(100dvh / var(--app-zoom-factor, 1));
@@ -36,8 +32,6 @@
   right: 0;
   bottom: 0;
   background-color: var(--modal-overlay-bg);
-  backdrop-filter: blur(var(--modal-bg-blur));
-  -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -377,26 +371,18 @@
 @keyframes modal-backdrop-fade-in {
   from {
     background-color: transparent;
-    backdrop-filter: blur(0);
-    -webkit-backdrop-filter: blur(0);
   }
   to {
     background-color: var(--modal-overlay-bg);
-    backdrop-filter: blur(var(--modal-bg-blur));
-    -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   }
 }
 
 @keyframes modal-backdrop-fade-out {
   from {
     background-color: var(--modal-overlay-bg);
-    backdrop-filter: blur(var(--modal-bg-blur));
-    -webkit-backdrop-filter: blur(var(--modal-bg-blur));
   }
   to {
     background-color: transparent;
-    backdrop-filter: blur(0);
-    -webkit-backdrop-filter: blur(0);
   }
 }
 
