@@ -9,6 +9,10 @@
   --modal-viewport-height: calc(100dvh / var(--app-zoom-factor, 1));
   --modal-viewport-width: calc(100dvw / var(--app-zoom-factor, 1));
   --modal-max-height: calc(var(--modal-viewport-height) * 0.85);
+  /* Shared sizes for the dialogs in Modal Sizes below. */
+  --modal-width-md: 32.5rem;
+  --modal-height-lg: 40rem;
+  --modal-viewport-gutter: var(--spacing-xxl);
   position: fixed;
   inset: 0;
   z-index: var(--z-index-modal, 1050);
@@ -441,4 +445,125 @@
     background-color 200ms ease,
     border-color 200ms ease,
     color 200ms ease;
+}
+
+/* ==========================================================================
+   Modal Sizes
+   --------------------------------------------------------------------------
+   Every dialog's size lives here, keyed by the containerClassName it passes
+   to ModalSurface. Without a rule here a dialog fills the backdrop's width
+   and grows with its content up to --modal-max-height (85% of the window).
+   This section stays after every shared rule above, the narrow-window ones
+   included, so a dialog's own size always wins whatever order the component
+   stylesheets load in.
+   ========================================================================== */
+
+/* Fixed width ------------------------------------------------------------ */
+
+.scale-modal {
+  min-width: 420px;
+  max-width: 420px;
+}
+
+.confirmation-modal {
+  min-width: 400px;
+  max-width: 500px;
+}
+
+.port-forward-modal {
+  /* width: calc(var(--modal-viewport-width) * 0.9); */
+  min-width: 500px;
+  max-width: 500px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+}
+
+/* About, and the named-workspace Save and Manage dialogs. */
+.about-modal,
+.named-workspace-save-modal {
+  max-width: var(--modal-width-md);
+}
+
+.attention-ignored-modal {
+  width: min(
+    var(--modal-width-md),
+    calc(var(--modal-viewport-width) - var(--modal-viewport-gutter))
+  );
+  --modal-max-height: min(
+    var(--modal-height-lg),
+    calc(var(--modal-viewport-height) - var(--modal-viewport-gutter))
+  );
+}
+
+.custom-metadata-column-editor {
+  max-width: 540px;
+}
+
+.fav-save-modal {
+  max-width: calc(var(--modal-width-md) + var(--spacing-xxl));
+}
+
+.shortcut-help-modal {
+  max-width: 600px;
+  /* Keep one height while switching categories or filtering. */
+  height: calc(var(--modal-viewport-height) * 0.8);
+  max-height: 1000px;
+}
+
+/* Drain node and batch drain. */
+.modal-container.drain-node-modal {
+  width: min(640px, calc(var(--modal-viewport-width) * 0.95));
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+}
+
+/* Grows with the window -------------------------------------------------- */
+
+.settings-modal {
+  min-width: min(720px, 100%);
+  width: calc(var(--modal-viewport-width) * 0.9);
+  max-width: 1100px;
+  /* Keep one height whichever tab is open. */
+  height: calc(var(--modal-viewport-height) * 0.8);
+}
+
+@media (max-width: 768px) {
+  .settings-modal {
+    margin: 1rem;
+  }
+}
+
+/* Let Settings shrink below its minimum width on very narrow windows. */
+@media (max-width: 760px) {
+  .settings-modal {
+    min-width: 0;
+    width: calc(var(--modal-viewport-width) * 0.95);
+  }
+}
+
+/* Fixed so toggling "diff only" doesn't resize the dialog. */
+.rollback-modal {
+  width: min(1100px, calc(var(--modal-viewport-width) * 0.9));
+  height: min(calc(var(--modal-viewport-height) * 0.8), 800px);
+}
+
+.file-copy-modal {
+  width: calc(var(--modal-viewport-width) * 0.9);
+  max-width: 1500px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
+  /* As tall as its cap, so the panes show as many rows as the window allows. */
+  height: var(--modal-max-height);
+}
+
+.object-diff-modal {
+  width: calc(var(--modal-viewport-width) * 0.9);
+  max-width: 1600px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
+  /* As tall as its cap, so the panes show as many rows as the window allows. */
+  height: var(--modal-max-height);
+}
+
+/* The diff dialog grows with its content; its viewer's height sets how tall
+   it gets. */
+.object-diff-viewer {
+  min-height: 260px;
+  height: clamp(320px, calc(var(--modal-viewport-height) * 0.7), 1600px);
 }

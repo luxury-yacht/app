@@ -6,10 +6,6 @@
    shared tokens and the standard `.button` / `.status-chip` vocabulary.
    ========================================================================== */
 
-.about-modal {
-  max-width: var(--modal-width-md);
-}
-
 .about-modal-content {
   display: flex;
   flex-direction: column;
