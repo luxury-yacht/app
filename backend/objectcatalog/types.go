@@ -95,12 +95,14 @@ const (
 	ReportedStatusHealth     = "health"
 	ReportedStatusOperation  = "operation"
 	ReportedStatusConditions = "conditions"
+	ReportedStatusExpiration = "expiration"
+	ReportedStatusRenewal    = "renewal"
 	// ReportedStatusLimits lists the resources an object uses too much of its limit for.
 	ReportedStatusLimits = "limits"
 )
 
 var reportedAspects = [...]string{
-	ReportedStatusSync, ReportedStatusHealth, ReportedStatusOperation, ReportedStatusConditions, ReportedStatusLimits,
+	ReportedStatusSync, ReportedStatusHealth, ReportedStatusOperation, ReportedStatusConditions, ReportedStatusLimits, ReportedStatusExpiration, ReportedStatusRenewal,
 }
 
 // reportedValueSeparator joins an aspect's values; reported values (Argo CD statuses,

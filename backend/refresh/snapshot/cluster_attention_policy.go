@@ -137,6 +137,21 @@ var attentionClassificationRules = []attentionClassificationRule{
 		Kinds: []string{"NodePool"}, ReportedStatus: objectcatalog.ReportedStatusLimits, Statuses: []string{"cpu", "memory"},
 		Severity: AttentionSeverityWarning,
 	},
+	{ID: "hpa-scaling-failed", Label: "Autoscaler unable to scale", Sources: []attentionSource{attentionSourceReportedStatus},
+		Groups: []string{"autoscaling"}, Kinds: []string{"HorizontalPodAutoscaler"}, ReportedStatus: objectcatalog.ReportedStatusConditions,
+		Statuses: []string{"AbleToScale", "ScalingActive"}, Severity: AttentionSeverityWarning},
+	{ID: "pvc-lost", Label: "Persistent volume claim lost", Sources: []attentionSource{attentionSourceReportedStatus},
+		Groups: []string{""}, Kinds: []string{"PersistentVolumeClaim"}, ReportedStatus: objectcatalog.ReportedStatusHealth,
+		Statuses: []string{"Lost"}, Severity: AttentionSeverityError},
+	{ID: "external-secret-sync-failed", Label: "External secret sync failed", Sources: []attentionSource{attentionSourceReportedStatus},
+		Groups: []string{"external-secrets.io"}, Kinds: []string{"ExternalSecret"}, ReportedStatus: objectcatalog.ReportedStatusConditions,
+		Statuses: []string{"Ready"}, Severity: AttentionSeverityError, FindingReason: "ExternalSecret reports Ready=False"},
+	{ID: "certificate-issuance-failed", Label: "Certificate issuance failed", Sources: []attentionSource{attentionSourceReportedStatus},
+		Groups: []string{"cert-manager.io"}, Kinds: []string{"Certificate"}, ReportedStatus: objectcatalog.ReportedStatusConditions,
+		Statuses: []string{"Issuing"}, Severity: AttentionSeverityError, FindingReason: "Certificate issuance or renewal failed"},
+	{ID: "karpenter-nodeclaim-stalled", Label: "Karpenter node provisioning stalled", Sources: []attentionSource{attentionSourceReportedStatus},
+		Groups: []string{"karpenter.sh"}, Kinds: []string{"NodeClaim"}, ReportedStatus: objectcatalog.ReportedStatusConditions,
+		Statuses: []string{"Launched", "Registered", "Initialized"}, Severity: AttentionSeverityWarning, Grace: 10 * time.Minute},
 }
 
 // attentionReportedStatusKinds lists the kinds whose reported statuses the policy classifies.
@@ -153,9 +168,26 @@ func attentionReportedStatusKinds() []string {
 type attentionSignal string
 
 const (
+	attentionSignalPodVolumeSetupFailed  attentionSignal = "pod-volume-setup-failed"
+	attentionSignalPVCProvisioningFailed attentionSignal = "pvc-provisioning-failed"
+)
+
+const attentionSignalServiceNoReadyEndpoints attentionSignal = "service-no-ready-endpoints"
+
+const (
+	attentionSignalCertificateExpiring attentionSignal = "certificate-expiring"
+	attentionSignalCertificateExpired  attentionSignal = "certificate-expired"
+)
+
+const (
 	attentionSignalDeletionBlockedByFinalizer attentionSignal = "deletion-blocked-by-finalizer"
 	attentionSignalPodNotReady                attentionSignal = "pod-not-ready"
 	attentionSignalPodIPAllocationFailed      attentionSignal = "pod-ip-allocation-failed"
+	attentionSignalPodUnschedulable                           = "pod-unschedulable"
+	attentionSignalNodeDiskPressure                           = "node-disk-pressure"
+	attentionSignalNodeMemoryPressure                         = "node-memory-pressure"
+	attentionSignalNodePIDPressure                            = "node-pid-pressure"
+	attentionSignalNodeNetworkUnavailable                     = "node-network-unavailable"
 	attentionSignalRestarts                   attentionSignal = "restarts"
 	attentionSignalReplicaMismatch            attentionSignal = "replica-mismatch"
 )
@@ -168,17 +200,37 @@ type attentionSignalPolicy struct {
 }
 
 var attentionSignalPolicies = map[attentionSignal]attentionSignalPolicy{
+	attentionSignalPodVolumeSetupFailed:       {Severity: AttentionSeverityError, Label: "Pod volume setup failed"},
+	attentionSignalPVCProvisioningFailed:      {Severity: AttentionSeverityError, Label: "Volume provisioning failed"},
+	attentionSignalServiceNoReadyEndpoints:    {Severity: AttentionSeverityWarning, Grace: attentionWarningGrace, Label: "Service has no ready endpoints"},
+	attentionSignalCertificateExpiring:        {Severity: AttentionSeverityWarning, Label: "Certificate expires soon"},
+	attentionSignalCertificateExpired:         {Severity: AttentionSeverityError, Label: "Certificate expired"},
 	attentionSignalDeletionBlockedByFinalizer: {Severity: AttentionSeverityWarning, Label: "Deletion blocked by Finalizer"},
 	attentionSignalPodNotReady:                {Severity: AttentionSeverityWarning, Grace: attentionWarningGrace, GraceSeverity: AttentionSeverityInfo, Label: "Pods not ready"},
 	attentionSignalPodIPAllocationFailed:      {Severity: AttentionSeverityError, Label: "Pod IP allocation failed"},
+	attentionSignalPodUnschedulable:           {Severity: AttentionSeverityWarning, Label: "Pod cannot schedule"},
+	attentionSignalNodeDiskPressure:           {Severity: AttentionSeverityWarning, Label: "Node disk pressure"},
+	attentionSignalNodeMemoryPressure:         {Severity: AttentionSeverityWarning, Label: "Node memory pressure"},
+	attentionSignalNodePIDPressure:            {Severity: AttentionSeverityWarning, Label: "Node PID pressure"},
+	attentionSignalNodeNetworkUnavailable:     {Severity: AttentionSeverityWarning, Label: "Node network unavailable"},
 	attentionSignalRestarts:                   {Severity: AttentionSeverityWarning, Label: "Restarts"},
 	attentionSignalReplicaMismatch:            {Severity: AttentionSeverityWarning, Grace: attentionWarningGrace, Label: "Replica mismatch"},
 }
 
 var attentionSignalOrder = []attentionSignal{
+	attentionSignalPodVolumeSetupFailed,
+	attentionSignalPVCProvisioningFailed,
+	attentionSignalServiceNoReadyEndpoints,
+	attentionSignalCertificateExpiring,
+	attentionSignalCertificateExpired,
 	attentionSignalDeletionBlockedByFinalizer,
 	attentionSignalPodNotReady,
 	attentionSignalPodIPAllocationFailed,
+	attentionSignalPodUnschedulable,
+	attentionSignalNodeDiskPressure,
+	attentionSignalNodeMemoryPressure,
+	attentionSignalNodePIDPressure,
+	attentionSignalNodeNetworkUnavailable,
 	attentionSignalRestarts,
 	attentionSignalReplicaMismatch,
 }

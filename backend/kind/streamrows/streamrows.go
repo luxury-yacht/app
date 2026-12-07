@@ -65,6 +65,8 @@ type PodAggregate struct {
 	Phase     string
 	// AwaitingIPAllocation is true for a scheduled, pending Pod that needs a Pod IP.
 	AwaitingIPAllocation bool
+	AwaitingVolumeSetup  bool
+	SchedulingFailure    string
 
 	ContainerCount     int
 	InitContainerCount int

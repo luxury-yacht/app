@@ -415,6 +415,8 @@ var policySpecs = []policySpec{
 		Mode:   ModeOptional,
 		Reason: "optional attention health resources",
 		Runtime: []Resource{
+			fromIdentity(service.Identity),
+			fromIdentity(endpointslice.Identity),
 			fromIdentity(pods.Identity),
 			fromIdentity(deployment.Identity),
 			fromIdentity(statefulset.Identity),

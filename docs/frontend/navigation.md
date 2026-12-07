@@ -143,15 +143,19 @@ resource views remain the place to browse and operate on full inventories.
     UID; includes discovered custom resources and Namespace `spec.finalizers`.
   - Objects reporting their own status: Argo CD Applications (sync, health,
     last sync operation phase, active conditions), ApplicationSets (health,
-    True conditions), Karpenter NodePools (resources over the limit threshold)
+    True conditions), and Karpenter NodePools (resources over the limit threshold)
     → `argocd-application-out-of-sync`, `argocd-application-degraded`,
     `argocd-application-missing`, `argocd-application-sync-failed`,
     `argocd-application-error`, `argocd-applicationset-error`,
     `karpenter-nodepool-near-limit`. An aspect may hold several values; a rule
-    matches when any does, and each matching rule adds a cause. Reported
-    statuses lack transition times, so these findings have no grace period.
+    matches when any does, and each matching rule adds a cause.
     The NodePool threshold lives with the Karpenter facts, so the Karpenter
     table, NodePool details, and Attention flag the same pools.
+  - The same status feed covers HPA scaling failures, lost PVCs, ExternalSecret
+    sync errors, certificate issuance failures and expiration, and Karpenter
+    NodeClaims stuck in a provisioning stage. Certificate expiry warnings begin
+    within seven days and honor a later scheduled renewal. NodeClaims have a
+    ten-minute startup grace period.
 - Neither subset publishes before the catalog's first full sync (a partial view
   would read as deletions). Catalog absence never proves deletion (failed or
   denied listing, removed CRD), so catalog findings never prune per-object
@@ -181,6 +185,15 @@ resource views remain the place to browse and operate on full inventories.
   UID. It appears on the Pod with the assigned node and owner, independently of
   generic warning Events. It clears on IP assignment, Pod replacement, or loss
   or expiry of the supporting Event.
+- **Pod cannot schedule** reports the scheduler's reason from the current
+  PodScheduled condition. **Pod volume setup failed** and **Volume provisioning
+  failed** pair warning Events with the current Pod or pending PVC UID.
+  These causes have their own ignore rules. Ready nodes can also appear for
+  disk, memory, or PID pressure, or an unavailable node network.
+- **Service has no ready endpoints** uses readable EndpointSlices for
+  selector-backed Services after the startup grace period. It needs a complete
+  endpoint list for the Service's namespace. An unavailable list supplies no
+  negative evidence, and recovery clears the finding as endpoints become ready.
 - Ignore scopes per cause: this finding on this object, this type in this
   cluster (persisted with that cluster), or this type in all clusters (current
   and future). Object rules key

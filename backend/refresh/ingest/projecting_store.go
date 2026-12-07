@@ -138,6 +138,12 @@ type BundleSeeder interface {
 	SeedBundles(rows []Bundle)
 }
 
+// ScopedBundleSeeder receives the scopes whose restored resource versions
+// establish a LIST baseline, including namespaces with zero objects.
+type ScopedBundleSeeder interface {
+	SeedBundlesWithScope(rows []Bundle, clusterWide bool, namespaces []string)
+}
+
 // ProjectingStore is a cache.Store that holds the PROJECTED row per object
 // instead of the full source object. On Add/Update/Replace it runs the injected
 // projection and stores only the result keyed by cache.MetaNamespaceKeyFunc; the
@@ -1036,14 +1042,29 @@ func (s *ProjectingStore) seedBundleSinksLocked() {
 	var bundles []Bundle
 	for _, sink := range s.bundleSinks {
 		seeder, ok := sink.(BundleSeeder)
-		if !ok {
+		scoped, usesScope := sink.(ScopedBundleSeeder)
+		if !ok && !usesScope {
 			continue
 		}
 		if bundles == nil {
 			_, _, bundles = replaceRows(s.rows)
 		}
-		seeder.SeedBundles(bundles)
+		if usesScope {
+			s.seedBundleScope(scoped, bundles)
+		} else {
+			seeder.SeedBundles(bundles)
+		}
 	}
+}
+
+func (s *ProjectingStore) seedBundleScope(seeder ScopedBundleSeeder, bundles []Bundle) {
+	namespaces := make([]string, 0, len(s.partitionRVs))
+	for namespace, rv := range s.partitionRVs {
+		if rv != "" {
+			namespaces = append(namespaces, namespace)
+		}
+	}
+	seeder.SeedBundlesWithScope(bundles, s.rv != "" && len(s.partitionRVs) == 0, namespaces)
 }
 
 // MarkSynced flips the store's synced flag without a Replace, for the stage-3 resume path:

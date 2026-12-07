@@ -89,7 +89,7 @@ func TestNewNodeIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 	if !ok {
 		t.Fatalf("Aggregate half is %T, want nodeOverviewFact", bundle.Aggregate)
 	}
-	if gotAgg != wantAgg {
+	if !reflect.DeepEqual(gotAgg, wantAgg) {
 		t.Fatalf("Aggregate half mismatch:\n got=%#v\nwant=%#v", gotAgg, wantAgg)
 	}
 

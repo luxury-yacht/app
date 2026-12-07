@@ -100,3 +100,36 @@ func TestClusterAttentionReadinessFiltersUnavailableSourcesAndRecovers(t *testin
 		})
 	}
 }
+
+func TestAttentionRemovesOnlyFindingsWhoseSupportingReadWasRevoked(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, time.Now)
+	t.Cleanup(index.stopForTest)
+	pod := attentionTestRef("Pod", "default", "blocked")
+	index.maintained.store.Upsert(AttentionFinding{
+		Ref: pod, Namespace: pod.Namespace, Severity: AttentionSeverityError,
+		Causes: []AttentionCause{
+			{Type: "pod-volume-setup-failed", Severity: AttentionSeverityError, Message: "attach failed"},
+			{Type: "pod-not-ready", Severity: AttentionSeverityWarning, Message: "0/1 ready"},
+		},
+	})
+	builder := &ClusterAttentionBuilder{index: index, sources: []typedTableResourceSource{
+		{Kind: "Pod", Resource: "pods"}, {Kind: "Event", Resource: "events"},
+	}}
+	base := WithClusterMeta(context.Background(), meta)
+	for _, eventsAllowed := range []bool{false, true} {
+		ctx := domainpermissions.WithAllowedResources(base, clusterAttentionDomainName,
+			domainpermissions.AllowedResources{"core/pods": true, "core/events": eventsAllowed})
+		result, err := builder.Build(ctx, refresh.JoinClusterScope(meta.ClusterID, "?limit=10"))
+		require.NoError(t, err)
+		payload := result.Payload.(ClusterAttentionSnapshot)
+		require.Len(t, payload.Rows, 1)
+		if eventsAllowed {
+			require.Equal(t, []string{"pod-volume-setup-failed", "pod-not-ready"}, attentionCauseTypes(payload.Rows[0].Causes))
+			require.Equal(t, AttentionSeverityCounts{Error: 1}, payload.SeverityCounts)
+		} else {
+			require.Equal(t, []string{"pod-not-ready"}, attentionCauseTypes(payload.Rows[0].Causes))
+			require.Equal(t, AttentionSeverityCounts{Warning: 1}, payload.SeverityCounts)
+		}
+	}
+}
