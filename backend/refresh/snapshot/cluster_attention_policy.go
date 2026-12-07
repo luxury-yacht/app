@@ -155,6 +155,7 @@ type attentionSignal string
 const (
 	attentionSignalDeletionBlockedByFinalizer attentionSignal = "deletion-blocked-by-finalizer"
 	attentionSignalPodNotReady                attentionSignal = "pod-not-ready"
+	attentionSignalPodIPAllocationFailed      attentionSignal = "pod-ip-allocation-failed"
 	attentionSignalRestarts                   attentionSignal = "restarts"
 	attentionSignalReplicaMismatch            attentionSignal = "replica-mismatch"
 )
@@ -169,6 +170,7 @@ type attentionSignalPolicy struct {
 var attentionSignalPolicies = map[attentionSignal]attentionSignalPolicy{
 	attentionSignalDeletionBlockedByFinalizer: {Severity: AttentionSeverityWarning, Label: "Deletion blocked by Finalizer"},
 	attentionSignalPodNotReady:                {Severity: AttentionSeverityWarning, Grace: attentionWarningGrace, GraceSeverity: AttentionSeverityInfo, Label: "Pods not ready"},
+	attentionSignalPodIPAllocationFailed:      {Severity: AttentionSeverityError, Label: "Pod IP allocation failed"},
 	attentionSignalRestarts:                   {Severity: AttentionSeverityWarning, Label: "Restarts"},
 	attentionSignalReplicaMismatch:            {Severity: AttentionSeverityWarning, Grace: attentionWarningGrace, Label: "Replica mismatch"},
 }
@@ -176,6 +178,7 @@ var attentionSignalPolicies = map[attentionSignal]attentionSignalPolicy{
 var attentionSignalOrder = []attentionSignal{
 	attentionSignalDeletionBlockedByFinalizer,
 	attentionSignalPodNotReady,
+	attentionSignalPodIPAllocationFailed,
 	attentionSignalRestarts,
 	attentionSignalReplicaMismatch,
 }

@@ -169,13 +169,18 @@ resource views remain the place to browse and operate on full inventories.
     Node states.
   - `error`: Pod, workload, or Node states whose canonical status presentation
     is `error`.
-- Multiple signals take the highest severity and keep all causes. Inactive
-  info findings, restarts, and errors are immediate. Transient unhealthy Pods
-  show immediately as `info` (`pod-unhealthy`) and become `warning` at their
-  grace deadline; `pod-not-ready` (container readiness) transitions the same
-  way. Transient workload warnings and replica mismatches stay hidden until
-  grace ends. The Overview count and `pod-not-ready` exclude Succeeded Pods
-  and Pods without containers.
+- Multiple signals take the highest severity and show causes in error, warning,
+  then info order. Inactive info findings, restarts, and errors are immediate.
+  Transient unhealthy Pods show immediately as `info` (`pod-unhealthy`) and
+  become `warning` at their grace deadline; `pod-not-ready` (container
+  readiness) transitions the same way. Transient workload warnings and replica
+  mismatches stay hidden until grace ends. The Overview count and
+  `pod-not-ready` exclude Succeeded Pods and Pods without containers.
+- **Pod IP allocation failed** pairs a current Pod waiting for an IP with a
+  sandbox creation warning that reports an IP assignment failure for that Pod
+  UID. It appears on the Pod with the assigned node and owner, independently of
+  generic warning Events. It clears on IP assignment, Pod replacement, or loss
+  or expiry of the supporting Event.
 - Ignore scopes per cause: this finding on this object, this type in this
   cluster (persisted with that cluster), or this type in all clusters (current
   and future). Object rules key

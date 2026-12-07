@@ -243,20 +243,22 @@ func clusterAttentionQueryCapabilities() ResourceQueryCapabilities {
 }
 
 type attentionSourceRecord struct {
-	Ref                resourcemodel.ResourceRef
-	Metadata           *resourcemodel.ResourceTableMetadata
-	Source             attentionSource
-	objectNamespace    string
-	Status             string
-	StatusState        string
-	StatusPresentation string
-	StatusReason       string
-	Ready              string
-	Restarts           int32
-	FinalizerBlocked   bool
-	DeletionTimestamp  int64
-	Message            string
-	AgeTimestamp       int64
+	Ref                    resourcemodel.ResourceRef
+	Metadata               *resourcemodel.ResourceTableMetadata
+	Source                 attentionSource
+	objectNamespace        string
+	Status                 string
+	StatusState            string
+	StatusPresentation     string
+	StatusReason           string
+	Ready                  string
+	Restarts               int32
+	FinalizerBlocked       bool
+	DeletionTimestamp      int64
+	Message                string
+	AgeTimestamp           int64
+	podIPAllocationMessage string
+	podIPAllocationTarget  *resourcemodel.ResourceRef
 	// ReportedStatuses maps each aspect a reported-status object reports about itself (for
 	// example an Argo CD Application's sync, health, and conditions) to its current values.
 	ReportedStatuses map[string][]string
@@ -302,15 +304,16 @@ type clusterAttentionIndex struct {
 	maintained *typedMaintainedStore[AttentionFinding]
 	now        func() time.Time
 
-	mu                sync.Mutex
-	sources           map[string]attentionSourceState
-	owners            map[string]map[string]struct{}
-	ownerKinds        map[string]map[string]struct{}
-	unavailableOwners map[string]struct{}
-	healthFindings    map[string]AttentionFinding
-	finalizerFindings map[string]AttentionFinding
-	findings          map[string]AttentionFinding
-	deadlines         attentionDeadlineHeap
+	mu                    sync.Mutex
+	sources               map[string]attentionSourceState
+	owners                map[string]map[string]struct{}
+	ownerKinds            map[string]map[string]struct{}
+	unavailableOwners     map[string]struct{}
+	healthFindings        map[string]AttentionFinding
+	podIPAllocationEvents map[string]map[string]struct{}
+	finalizerFindings     map[string]AttentionFinding
+	findings              map[string]AttentionFinding
+	deadlines             attentionDeadlineHeap
 	// bell rings the Attention doorbell and owns the index's timers, so
 	// stopping the cluster generation cancels or joins them.
 	bell                doorbell.Bell
@@ -331,17 +334,18 @@ func newClusterAttentionIndex(meta ClusterMeta, now func() time.Time, bell doorb
 		now = time.Now
 	}
 	index := &clusterAttentionIndex{
-		meta:              meta,
-		now:               now,
-		bell:              bell,
-		sources:           make(map[string]attentionSourceState),
-		owners:            make(map[string]map[string]struct{}),
-		ownerKinds:        make(map[string]map[string]struct{}),
-		unavailableOwners: make(map[string]struct{}),
-		healthFindings:    make(map[string]AttentionFinding),
-		finalizerFindings: make(map[string]AttentionFinding),
-		findings:          make(map[string]AttentionFinding),
-		deadlines:         attentionDeadlineHeap{},
+		meta:                  meta,
+		now:                   now,
+		bell:                  bell,
+		sources:               make(map[string]attentionSourceState),
+		owners:                make(map[string]map[string]struct{}),
+		ownerKinds:            make(map[string]map[string]struct{}),
+		unavailableOwners:     make(map[string]struct{}),
+		healthFindings:        make(map[string]AttentionFinding),
+		podIPAllocationEvents: make(map[string]map[string]struct{}),
+		finalizerFindings:     make(map[string]AttentionFinding),
+		findings:              make(map[string]AttentionFinding),
+		deadlines:             attentionDeadlineHeap{},
 	}
 	index.maintained = newTypedMaintainedStore(meta, attentionQuerypageSchema(), attentionTableQueryAdapter())
 	heap.Init(&index.deadlines)
@@ -453,6 +457,9 @@ func (i *clusterAttentionIndex) filterIgnoredFindingLocked(finding *AttentionFin
 	if len(causes) == 0 {
 		return nil
 	}
+	sort.SliceStable(causes, func(left, right int) bool {
+		return attentionSeverityPriority(causes[left].Severity) > attentionSeverityPriority(causes[right].Severity)
+	})
 	finding.Causes = causes
 	finding.Severity = attentionCauseSeverity(causes)
 	return finding
@@ -712,7 +719,7 @@ func (i *clusterAttentionIndex) RestoreFrom(path string) error {
 			continue
 		}
 		key := attentionRefKey(row.Ref)
-		healthCauses, finalizerCauses := splitFinalizerCauses(row.Causes)
+		healthCauses, finalizerCauses := restoredAttentionCauses(row.Causes)
 		if len(healthCauses) > 0 {
 			health := row
 			health.Causes = healthCauses
@@ -886,6 +893,7 @@ func (i *clusterAttentionIndex) upsertSourceLocked(owner string, record attentio
 	}
 	i.owners[owner][key] = struct{}{}
 	i.applyHealthFindingLocked(key, evaluation.Finding)
+	i.updatePodIPAllocationEventLocked(key, previous.record.podIPAllocationTarget, record.podIPAllocationTarget)
 	if !state.deadline.IsZero() {
 		heap.Push(&i.deadlines, attentionDeadline{key: key, generation: state.generation, at: state.deadline})
 	}
@@ -926,6 +934,7 @@ func (i *clusterAttentionIndex) deleteSourceLocked(owner, key string) {
 	delete(i.sources, key)
 	delete(i.owners[owner], key)
 	i.applyHealthFindingLocked(key, nil)
+	i.updatePodIPAllocationEventLocked(key, state.record.podIPAllocationTarget, nil)
 }
 
 // deleteRestoredFindingLocked removes a finding restored from spill that has
@@ -993,6 +1002,7 @@ func (i *clusterAttentionIndex) mergedFindingLocked(key string) *AttentionFindin
 	case hasHealth:
 		row = health
 	}
+	i.addPodIPAllocationCauseLocked(key, &row)
 	return i.filterIgnoredFindingLocked(&row)
 }
 
@@ -1018,13 +1028,16 @@ func sameAttentionObject(left, right resourcemodel.ResourceRef) bool {
 	return leftUID == "" || rightUID == "" || leftUID == rightUID
 }
 
-func splitFinalizerCauses(causes []AttentionCause) (health, finalizer []AttentionCause) {
+func restoredAttentionCauses(causes []AttentionCause) (health, finalizer []AttentionCause) {
 	for _, cause := range causes {
-		if cause.Type == string(attentionSignalDeletionBlockedByFinalizer) {
+		switch cause.Type {
+		case string(attentionSignalDeletionBlockedByFinalizer):
 			finalizer = append(finalizer, cause)
-			continue
+		case string(attentionSignalPodIPAllocationFailed):
+			// Rebuild this cause when both the Pod and Event sources are seeded.
+		default:
+			health = append(health, cause)
 		}
-		health = append(health, cause)
 	}
 	return health, finalizer
 }
@@ -1049,6 +1062,7 @@ func (i *clusterAttentionIndex) EvaluateDue(now time.Time) {
 		state.deadline = evaluation.NextEvaluation
 		i.sources[deadline.key] = state
 		i.applyHealthFindingLocked(deadline.key, evaluation.Finding)
+		i.publishPodIPAllocationTargetLocked(state.record.podIPAllocationTarget)
 		if !state.deadline.IsZero() {
 			heap.Push(&i.deadlines, attentionDeadline{key: deadline.key, generation: state.generation, at: state.deadline})
 		}
@@ -1422,6 +1436,7 @@ func fillEventAttentionRecord(record *attentionSourceRecord, catalog objectcatal
 	record.StatusReason = fact.Reason
 	record.Message = fact.Message
 	record.AgeTimestamp = fact.lastObserved().UnixMilli()
+	record.podIPAllocationTarget = podIPAllocationFailureTarget(record.Ref.ClusterID, fact)
 	if blocker, blocked := catalog.FinalizerBlocker(); blocked {
 		record.FinalizerBlocked = true
 		record.DeletionTimestamp = blocker.DeletionTimestamp
@@ -1471,6 +1486,7 @@ func attentionRecordFromBundle(source attentionSource, bundle ingest.Bundle) (at
 		record.Ready = row.Ready
 		record.Restarts = row.Restarts
 		record.AgeTimestamp = row.AgeTimestamp
+		record.podIPAllocationMessage = podIPAllocationFailureMessage(row, bundle.Aggregate)
 	case attentionSourceWorkload:
 		row, typed := bundle.Table.(WorkloadSummary)
 		if !typed {
