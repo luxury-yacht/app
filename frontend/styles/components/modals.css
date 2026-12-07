@@ -9,11 +9,10 @@
   --modal-viewport-height: calc(100dvh / var(--app-zoom-factor, 1));
   --modal-viewport-width: calc(100dvw / var(--app-zoom-factor, 1));
   --modal-max-height: calc(var(--modal-viewport-height) * 0.85);
-  /* Shared sizes for the dialogs in Modal Sizes below. */
+  /* Shared widths for the dialogs in Modal Sizes below. */
   --modal-width-sm: 26.25rem;
   --modal-width-md: 32.5rem;
   --modal-width-lg: 37.5rem;
-  --modal-height-lg: 40rem;
   position: fixed;
   inset: 0;
   z-index: var(--z-index-modal, 1050);
@@ -476,10 +475,6 @@
   width: var(--modal-width-md);
 }
 
-.attention-ignored-modal {
-  --modal-max-height: var(--modal-height-lg);
-}
-
 /* .drain-node-modal is both the Drain and Batch Drain dialogs. */
 .port-forward-modal,
 .shortcut-help-modal,
@@ -487,18 +482,9 @@
   width: var(--modal-width-lg);
 }
 
-.port-forward-modal {
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
-}
-
 .shortcut-help-modal {
   /* One height while switching categories or filtering. */
-  --modal-max-height: min(calc(var(--modal-viewport-height) * 0.8), 1000px);
-  height: var(--modal-max-height);
-}
-
-.drain-node-modal {
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+  height: min(calc(var(--modal-viewport-height) * 0.8), 1000px);
 }
 
 /* Grows with the window -------------------------------------------------- */
@@ -511,8 +497,7 @@
 .object-diff-modal {
   width: calc(var(--modal-viewport-width) * 0.9);
   max-width: 1500px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
-  height: var(--modal-max-height);
+  height: calc(var(--modal-viewport-height) * 0.8);
 }
 
 .settings-modal {

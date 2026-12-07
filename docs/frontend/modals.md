@@ -59,10 +59,11 @@ focus trap, backdrop, Escape handling, or app-background blocking.
   `--modal-viewport-width`, which account for app zoom; never raw `vh`/`vw`
   under the zoomed body.
 - The shared container caps its height to the backdrop's content box
-  (excluding the titlebar and outer padding). Modal-specific limits go in
-  `--modal-max-height` so they cannot bypass that cap. Content scrolls inside
-  the modal; on very short windows the container also scrolls so header and
-  footer controls stay reachable.
+  (excluding the titlebar and outer padding). A dialog that grows with its
+  content sets its limit in `--modal-max-height`, never `max-height`, so it
+  cannot bypass that cap; a fixed-height dialog sets `height`, which the cap
+  still bounds. Content scrolls inside the modal; on very short windows the
+  container also scrolls so header and footer controls stay reachable.
 
 ## Validation
 
