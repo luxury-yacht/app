@@ -461,8 +461,7 @@
 /* Fixed width ------------------------------------------------------------ */
 
 .scale-modal {
-  min-width: 420px;
-  max-width: 420px;
+  width: 420px;
 }
 
 .confirmation-modal {
@@ -471,10 +470,8 @@
 }
 
 .port-forward-modal {
-  /* width: calc(var(--modal-viewport-width) * 0.9); */
-  min-width: 500px;
-  max-width: 500px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
+  width: 600px;
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
 }
 
 /* About, and the named-workspace Save and Manage dialogs. */
@@ -504,65 +501,29 @@
 
 .shortcut-help-modal {
   max-width: 600px;
-  /* Keep one height while switching categories or filtering. */
   height: calc(var(--modal-viewport-height) * 0.8);
   max-height: 1000px;
 }
 
-/* Drain node and batch drain. */
 .modal-container.drain-node-modal {
   width: min(640px, calc(var(--modal-viewport-width) * 0.95));
   --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
 }
 
-/* Grows with the window -------------------------------------------------- */
-
-.settings-modal {
-  min-width: min(720px, 100%);
-  width: calc(var(--modal-viewport-width) * 0.9);
-  max-width: 1100px;
-  /* Keep one height whichever tab is open. */
-  height: calc(var(--modal-viewport-height) * 0.8);
-}
-
-@media (max-width: 768px) {
-  .settings-modal {
-    margin: 1rem;
-  }
-}
-
-/* Let Settings shrink below its minimum width on very narrow windows. */
-@media (max-width: 760px) {
-  .settings-modal {
-    min-width: 0;
-    width: calc(var(--modal-viewport-width) * 0.95);
-  }
-}
-
-/* Fixed so toggling "diff only" doesn't resize the dialog. */
-.rollback-modal {
-  width: min(1100px, calc(var(--modal-viewport-width) * 0.9));
-  height: min(calc(var(--modal-viewport-height) * 0.8), 800px);
-}
-
-.file-copy-modal {
+.settings-modal,
+.rollback-modal,
+.file-copy-modal,
+.object-diff-modal {
   width: calc(var(--modal-viewport-width) * 0.9);
   max-width: 1500px;
   --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
-  /* As tall as its cap, so the panes show as many rows as the window allows. */
   height: var(--modal-max-height);
 }
 
-.object-diff-modal {
-  width: calc(var(--modal-viewport-width) * 0.9);
-  max-width: 1600px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
-  /* As tall as its cap, so the panes show as many rows as the window allows. */
-  height: var(--modal-max-height);
+.settings-modal {
+  max-width: 1100px;
 }
 
-/* The diff dialog grows with its content; its viewer's height sets how tall
-   it gets. */
 .object-diff-viewer {
   min-height: 260px;
   height: clamp(320px, calc(var(--modal-viewport-height) * 0.7), 1600px);
