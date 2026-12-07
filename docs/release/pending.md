@@ -22,10 +22,8 @@
 
 ### Changed
 
-- Pods opened under a Workloads or Nodes row:
-  - Slimmer toolbar, so the pods start closer to their row
-  - No Kind column, and the table sits inset on both sides
-- Dialogs dim the app behind them without blurring it, like the command palette
-- Dialogs come in a few standard sizes, so similar dialogs open at the same size
+- ⚠️ Breaking Change -- minimum supported macOS version is now macOS 13 (Ventura)
+- Updated styling of the embedded pods table for better visual grouping.
+- Removed blur from modal dialogs app-wide for consistency.
 
 ### Fixed
