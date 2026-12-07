@@ -78,6 +78,7 @@ func NewServiceIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		var metaObj metav1.Object = svc
 		return ingest.Bundle{
 			Table:     service.BuildStreamSummary(meta, svc, nil),
+			Aggregate: len(svc.Spec.Selector) > 0 && svc.Spec.Type != corev1.ServiceTypeExternalName && svc.DeletionTimestamp == nil,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
 		}, nil

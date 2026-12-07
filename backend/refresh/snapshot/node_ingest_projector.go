@@ -64,7 +64,8 @@ type nodeOverviewFact struct {
 	IsVirtualKubelet bool
 	// Version is the per-node resourceVersion-or-creation watermark the overview folds into
 	// its version, matching resourceVersionOrTimestamp on the typed node.
-	Version uint64
+	Version             uint64
+	AttentionConditions []corev1.NodeCondition
 }
 
 // projectNodeOverviewFact reduces a typed Node to the nodeOverviewFact the cluster-overview
@@ -77,6 +78,7 @@ func projectNodeOverviewFact(node *corev1.Node) nodeOverviewFact {
 		AllocatableMemoryBytes: node.Status.Allocatable.Memory().Value(),
 		Unschedulable:          node.Spec.Unschedulable,
 		Version:                resourceVersionOrTimestamp(node),
+		AttentionConditions:    nodeAttentionConditions(node.Status.Conditions),
 	}
 	for _, cond := range node.Status.Conditions {
 		if cond.Type == corev1.NodeReady {

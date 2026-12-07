@@ -150,8 +150,9 @@ func TestSummaryReportsKarpenterNodePoolLimitWarnings(t *testing.T) {
 	claim := builtinDescriptor("karpenter.sh", "v1", "NodeClaim", "nodeclaims", false)
 	object := pool("9", "10Gi")
 	object.SetKind("NodeClaim")
-	_, ok = summaryFromObject("cluster-a", claim, object).ReportedStatus()
-	require.False(t, ok, "only NodePools report limit usage")
+	claimStatus, ok := summaryFromObject("cluster-a", claim, object).ReportedStatus()
+	require.True(t, ok)
+	require.Empty(t, claimStatus.Statuses, "NodeClaims report startup stages, not limit usage")
 }
 
 func requireNoSubsetUpdate(t *testing.T, updates <-chan SubsetUpdate) {

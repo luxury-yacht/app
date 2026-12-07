@@ -36,6 +36,7 @@ const (
 	attentionSourcePod      attentionSource = "pod"
 	attentionSourceWorkload attentionSource = "workload"
 	attentionSourceNode     attentionSource = "node"
+	attentionSourceService  attentionSource = "service"
 	attentionSourceEvent    attentionSource = "event"
 	// attentionSourceReportedStatus is a status an object reports about itself, published
 	// by the object catalog (for example an Argo CD Application's sync status).
@@ -127,7 +128,7 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	if strings.TrimSpace(baseScope) != "" {
 		return nil, fmt.Errorf("%s scope must be cluster-wide", clusterAttentionDomainName)
 	}
-	rows, queryScope := b.visibleRows(ctx)
+	rows, queryScope, filteredCauses := b.visibleRows(ctx)
 	severityCounts := countAttentionSeverities(rows)
 	capabilities := clusterAttentionQueryCapabilities()
 	capabilities.KindVocabulary = make([]string, 0, len(queryScope.availableKinds))
@@ -135,37 +136,25 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 		capabilities.KindVocabulary = append(capabilities.KindVocabulary, kind)
 	}
 	sort.Strings(capabilities.KindVocabulary)
-	windowRows := func() []AttentionFinding {
-		window := append([]AttentionFinding(nil), rows...)
-		sort.SliceStable(window, func(left, right int) bool {
-			if window[left].Ref.Name == window[right].Ref.Name {
-				return attentionRefKey(window[left].Ref) < attentionRefKey(window[right].Ref)
-			}
-			return strings.ToLower(window[left].Ref.Name) < strings.ToLower(window[right].Ref.Name)
-		})
-		return window
-	}
+	windowRows := func() []AttentionFinding { return sortedAttentionWindow(rows) }
 	issues := typedTableQueryResourceIssues(ctx, clusterAttentionDomainName, query, b.sources)
 	if b.catalogService != nil {
 		if service := b.catalogService(); service != nil {
 			issues = append(issues, catalogHealthIssues(service.Health())...)
 		}
 	}
-	resolved := resolveMaintainedDirect(
-		b.index.maintained.store,
-		query,
-		queryScope,
-		attentionTableQueryAdapter(),
-		attentionQuerypageSchema(),
-		windowRows,
-		newTypedSnapshotPageConfig(
-			capabilities,
-			config.SnapshotClusterAttentionEntryLimit,
-			"findings",
-			func(row AttentionFinding) string { return row.Ref.Kind },
-			issues,
-		),
+	pageConfig := newTypedSnapshotPageConfig(
+		capabilities, config.SnapshotClusterAttentionEntryLimit, "findings",
+		func(row AttentionFinding) string { return row.Ref.Kind }, issues,
 	)
+	adapter, querySchema := attentionTableQueryAdapter(), attentionQuerypageSchema()
+	var resolved typedSnapshotPage[AttentionFinding]
+	if filteredCauses {
+		// Removing evidence can change search matches, severity sort, and facets.
+		resolved = resolveTypedSnapshotPageViaStore(query.Request.Table, windowRows(), query, adapter, querySchema, pageConfig)
+	} else {
+		resolved = resolveMaintainedDirect(b.index.maintained.store, query, queryScope, adapter, querySchema, windowRows, pageConfig)
+	}
 
 	snapshotScope := ""
 	if query.Enabled {
@@ -187,7 +176,7 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	}, nil
 }
 
-func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionFinding, maintainedQueryScope) {
+func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionFinding, maintainedQueryScope, bool) {
 	unavailable := make(map[schema.GroupResource]bool)
 	for _, source := range withTypedTableResourceReadiness(ctx, clusterAttentionDomainName, b.sources) {
 		unavailable[schema.GroupResource{Group: source.Group, Resource: source.Resource}] = !source.State.servesRows()
@@ -196,10 +185,17 @@ func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionF
 	visible := rows[:0]
 	kinds := make(map[string]bool)
 	resources := make(map[string]bool)
+	filteredCauses := false
 	for _, row := range rows {
 		// Catalog-owned kinds have their own permission checks. Match the complete
 		// group/resource so a revoked built-in kind cannot hide an unrelated CRD.
 		if unavailable[schema.GroupResource{Group: row.Ref.Group, Resource: row.Ref.Resource}] {
+			continue
+		}
+		var changed bool
+		row, changed = attentionFilterUnavailableCauses(row, unavailable)
+		filteredCauses = filteredCauses || changed
+		if changed && len(row.Causes) == 0 {
 			continue
 		}
 		visible = append(visible, row)
@@ -213,7 +209,7 @@ func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionF
 	return visible, maintainedQueryScope{
 		availableKinds: kinds,
 		filters:        map[string][]string{"resource": allowed},
-	}
+	}, filteredCauses
 }
 
 func countAttentionSeverities(rows []AttentionFinding) AttentionSeverityCounts {
@@ -243,20 +239,25 @@ func clusterAttentionQueryCapabilities() ResourceQueryCapabilities {
 }
 
 type attentionSourceRecord struct {
-	Ref                resourcemodel.ResourceRef
-	Metadata           *resourcemodel.ResourceTableMetadata
-	Source             attentionSource
-	objectNamespace    string
-	Status             string
-	StatusState        string
-	StatusPresentation string
-	StatusReason       string
-	Ready              string
-	Restarts           int32
-	FinalizerBlocked   bool
-	DeletionTimestamp  int64
-	Message            string
-	AgeTimestamp       int64
+	Ref                    resourcemodel.ResourceRef
+	Metadata               *resourcemodel.ResourceTableMetadata
+	Source                 attentionSource
+	objectNamespace        string
+	Status                 string
+	StatusState            string
+	StatusPresentation     string
+	StatusReason           string
+	Ready                  string
+	Restarts               int32
+	FinalizerBlocked       bool
+	DeletionTimestamp      int64
+	Message                string
+	AgeTimestamp           int64
+	podIPAllocationMessage string
+	startupFailure         *attentionStartupFailure
+	awaitingVolumeSetup    bool
+	conditionCauses        []AttentionCause
+	trackServiceEndpoints  bool
 	// ReportedStatuses maps each aspect a reported-status object reports about itself (for
 	// example an Argo CD Application's sync, health, and conditions) to its current values.
 	ReportedStatuses map[string][]string
@@ -298,19 +299,21 @@ func (h *attentionDeadlineHeap) Pop() interface{} {
 // clusterAttentionIndex owns source records, time-based reevaluation, and the
 // maintained query rows for exactly one cluster.
 type clusterAttentionIndex struct {
-	meta       ClusterMeta
-	maintained *typedMaintainedStore[AttentionFinding]
-	now        func() time.Time
+	meta             ClusterMeta
+	maintained       *typedMaintainedStore[AttentionFinding]
+	now              func() time.Time
+	serviceEndpoints attentionEndpointState
 
-	mu                sync.Mutex
-	sources           map[string]attentionSourceState
-	owners            map[string]map[string]struct{}
-	ownerKinds        map[string]map[string]struct{}
-	unavailableOwners map[string]struct{}
-	healthFindings    map[string]AttentionFinding
-	finalizerFindings map[string]AttentionFinding
-	findings          map[string]AttentionFinding
-	deadlines         attentionDeadlineHeap
+	mu                   sync.Mutex
+	sources              map[string]attentionSourceState
+	owners               map[string]map[string]struct{}
+	ownerKinds           map[string]map[string]struct{}
+	unavailableOwners    map[string]struct{}
+	healthFindings       map[string]AttentionFinding
+	startupFailureEvents map[string]map[string]struct{}
+	finalizerFindings    map[string]AttentionFinding
+	findings             map[string]AttentionFinding
+	deadlines            attentionDeadlineHeap
 	// bell rings the Attention doorbell and owns the index's timers, so
 	// stopping the cluster generation cancels or joins them.
 	bell                doorbell.Bell
@@ -331,17 +334,18 @@ func newClusterAttentionIndex(meta ClusterMeta, now func() time.Time, bell doorb
 		now = time.Now
 	}
 	index := &clusterAttentionIndex{
-		meta:              meta,
-		now:               now,
-		bell:              bell,
-		sources:           make(map[string]attentionSourceState),
-		owners:            make(map[string]map[string]struct{}),
-		ownerKinds:        make(map[string]map[string]struct{}),
-		unavailableOwners: make(map[string]struct{}),
-		healthFindings:    make(map[string]AttentionFinding),
-		finalizerFindings: make(map[string]AttentionFinding),
-		findings:          make(map[string]AttentionFinding),
-		deadlines:         attentionDeadlineHeap{},
+		meta:                 meta,
+		now:                  now,
+		bell:                 bell,
+		sources:              make(map[string]attentionSourceState),
+		owners:               make(map[string]map[string]struct{}),
+		ownerKinds:           make(map[string]map[string]struct{}),
+		unavailableOwners:    make(map[string]struct{}),
+		healthFindings:       make(map[string]AttentionFinding),
+		startupFailureEvents: make(map[string]map[string]struct{}),
+		finalizerFindings:    make(map[string]AttentionFinding),
+		findings:             make(map[string]AttentionFinding),
+		deadlines:            attentionDeadlineHeap{},
 	}
 	index.maintained = newTypedMaintainedStore(meta, attentionQuerypageSchema(), attentionTableQueryAdapter())
 	heap.Init(&index.deadlines)
@@ -453,6 +457,9 @@ func (i *clusterAttentionIndex) filterIgnoredFindingLocked(finding *AttentionFin
 	if len(causes) == 0 {
 		return nil
 	}
+	sort.SliceStable(causes, func(left, right int) bool {
+		return attentionSeverityPriority(causes[left].Severity) > attentionSeverityPriority(causes[right].Severity)
+	})
 	finding.Causes = causes
 	finding.Severity = attentionCauseSeverity(causes)
 	return finding
@@ -712,7 +719,7 @@ func (i *clusterAttentionIndex) RestoreFrom(path string) error {
 			continue
 		}
 		key := attentionRefKey(row.Ref)
-		healthCauses, finalizerCauses := splitFinalizerCauses(row.Causes)
+		healthCauses, finalizerCauses := restoredAttentionCauses(row.Causes)
 		if len(healthCauses) > 0 {
 			health := row
 			health.Causes = healthCauses
@@ -878,18 +885,23 @@ func (i *clusterAttentionIndex) upsertSourceLocked(owner string, record attentio
 	state := attentionSourceState{
 		record: record, owner: owner, generation: previous.generation + 1,
 	}
-	evaluation := evaluateAttentionSource(record, now)
-	state.deadline = evaluation.NextEvaluation
-	i.sources[key] = state
 	if i.owners[owner] == nil {
 		i.owners[owner] = make(map[string]struct{})
 	}
 	i.owners[owner][key] = struct{}{}
+	i.publishSourceEvaluationLocked(key, state, now)
+	i.updateStartupFailureEventLocked(key, previous.record.startupFailure, record.startupFailure)
+	return pruned
+}
+
+func (i *clusterAttentionIndex) publishSourceEvaluationLocked(key string, state attentionSourceState, now time.Time) {
+	evaluation := i.evaluateSourceLocked(state.record, now)
+	state.deadline = evaluation.NextEvaluation
+	i.sources[key] = state
 	i.applyHealthFindingLocked(key, evaluation.Finding)
 	if !state.deadline.IsZero() {
 		heap.Push(&i.deadlines, attentionDeadline{key: key, generation: state.generation, at: state.deadline})
 	}
-	return pruned
 }
 
 // pruneSupersededIgnoresLocked drops saved ignores of an earlier object with the live
@@ -926,6 +938,7 @@ func (i *clusterAttentionIndex) deleteSourceLocked(owner, key string) {
 	delete(i.sources, key)
 	delete(i.owners[owner], key)
 	i.applyHealthFindingLocked(key, nil)
+	i.updateStartupFailureEventLocked(key, state.record.startupFailure, nil)
 }
 
 // deleteRestoredFindingLocked removes a finding restored from spill that has
@@ -977,7 +990,7 @@ func (i *clusterAttentionIndex) publishMergedFindingLocked(key string) {
 }
 
 func (i *clusterAttentionIndex) mergedFindingLocked(key string) *AttentionFinding {
-	health, hasHealth := i.healthFindings[key]
+	health, hasHealth := i.healthWithStartupFailuresLocked(key)
 	finalizer, hasFinalizer := i.finalizerFindings[key]
 	if !hasHealth && !hasFinalizer {
 		return nil
@@ -1018,13 +1031,17 @@ func sameAttentionObject(left, right resourcemodel.ResourceRef) bool {
 	return leftUID == "" || rightUID == "" || leftUID == rightUID
 }
 
-func splitFinalizerCauses(causes []AttentionCause) (health, finalizer []AttentionCause) {
+func restoredAttentionCauses(causes []AttentionCause) (health, finalizer []AttentionCause) {
 	for _, cause := range causes {
-		if cause.Type == string(attentionSignalDeletionBlockedByFinalizer) {
+		switch cause.Type {
+		case string(attentionSignalDeletionBlockedByFinalizer):
 			finalizer = append(finalizer, cause)
-			continue
+		case string(attentionSignalPodIPAllocationFailed), string(attentionSignalServiceNoReadyEndpoints),
+			string(attentionSignalPodVolumeSetupFailed), string(attentionSignalPVCProvisioningFailed):
+			// Rebuild joined causes when their sources are seeded.
+		default:
+			health = append(health, cause)
 		}
-		health = append(health, cause)
 	}
 	return health, finalizer
 }
@@ -1045,13 +1062,8 @@ func (i *clusterAttentionIndex) EvaluateDue(now time.Time) {
 		if !exists || state.generation != deadline.generation || !state.deadline.Equal(deadline.at) {
 			continue
 		}
-		evaluation := evaluateAttentionSource(state.record, now)
-		state.deadline = evaluation.NextEvaluation
-		i.sources[deadline.key] = state
-		i.applyHealthFindingLocked(deadline.key, evaluation.Finding)
-		if !state.deadline.IsZero() {
-			heap.Push(&i.deadlines, attentionDeadline{key: deadline.key, generation: state.generation, at: state.deadline})
-		}
+		i.publishSourceEvaluationLocked(deadline.key, state, now)
+		i.publishStartupFailureTargetLocked(state.record.startupFailure)
 	}
 	i.armTimerLocked()
 }
@@ -1243,14 +1255,16 @@ func attentionCauseMessages(causes []AttentionCause) []string {
 }
 
 type ClusterAttentionPermissions struct {
-	IncludePods         bool
-	IncludeDeployments  bool
-	IncludeStatefulSets bool
-	IncludeDaemonSets   bool
-	IncludeJobs         bool
-	IncludeCronJobs     bool
-	IncludeNodes        bool
-	IncludeEvents       bool
+	IncludePods           bool
+	IncludeDeployments    bool
+	IncludeStatefulSets   bool
+	IncludeDaemonSets     bool
+	IncludeJobs           bool
+	IncludeCronJobs       bool
+	IncludeNodes          bool
+	IncludeEvents         bool
+	IncludeServices       bool
+	IncludeEndpointSlices bool
 }
 
 type ClusterAttentionOptions struct {
@@ -1280,6 +1294,7 @@ func RegisterClusterAttentionDomain(
 	index.SetIgnoreRules(options.IgnoreRules)
 	index.SetIgnoredObjectPruner(options.IgnoredObjectPruner)
 	sources := clusterAttentionSources(permissions)
+	includeServiceHealth := permissions.IncludeServices && permissions.IncludeEndpointSlices
 	registerAttentionIngestSources(index, ingestManager, []attentionIngestRegistration{
 		{PodGVR, attentionSourcePod, permissions.IncludePods},
 		{DeploymentGVR, attentionSourceWorkload, permissions.IncludeDeployments},
@@ -1289,7 +1304,11 @@ func RegisterClusterAttentionDomain(
 		{CronJobGVR, attentionSourceWorkload, permissions.IncludeCronJobs},
 		{NodeGVR, attentionSourceNode, permissions.IncludeNodes},
 		{EventGVR, attentionSourceEvent, permissions.IncludeEvents},
+		{ServiceGVR, attentionSourceService, includeServiceHealth},
 	})
+	if includeServiceHealth && ingestManager != nil {
+		ingestManager.AddBundleSink(EndpointSliceGVR, attentionEndpointSink{index: index})
+	}
 	reg.RegisterMaintainedStore(clusterAttentionDomainName, index)
 	if err := reg.Register(refresh.DomainConfig{
 		Name: clusterAttentionDomainName, BuildSnapshot: (&ClusterAttentionBuilder{
@@ -1311,6 +1330,8 @@ func clusterAttentionSources(permissions ClusterAttentionPermissions) []typedTab
 		{Kind: "CronJob", Group: "batch", Resource: "cronjobs", State: typedTableSourceState(permissions.IncludeCronJobs)},
 		{Kind: "Node", Group: "", Resource: "nodes", State: typedTableSourceState(permissions.IncludeNodes)},
 		{Kind: "Event", Group: "", Resource: "events", State: typedTableSourceState(permissions.IncludeEvents)},
+		{Kind: ServiceGVK.Kind, Group: ServiceGVR.Group, Resource: ServiceGVR.Resource, State: typedTableSourceState(permissions.IncludeServices)},
+		{Kind: EndpointSliceGVK.Kind, Group: EndpointSliceGVR.Group, Resource: EndpointSliceGVR.Resource, QueryKinds: []string{ServiceGVK.Kind}, State: typedTableSourceState(permissions.IncludeEndpointSlices)},
 	}
 }
 
@@ -1332,6 +1353,8 @@ func attentionKindForSource(source attentionSource, gvr schema.GroupVersionResou
 		return "Pod"
 	case attentionSourceNode:
 		return "Node"
+	case attentionSourceService:
+		return ServiceGVK.Kind
 	case attentionSourceEvent:
 		return "Event"
 	case attentionSourceWorkload:
@@ -1388,7 +1411,7 @@ func (s attentionBundleSink) SeedBundles(bundles []ingest.Bundle) {
 // the half attentionRecordFromBundle reads for source: the Event's slim fact,
 // or every other source's Table row.
 func attentionBundleCarriesSource(source attentionSource, bundle ingest.Bundle) bool {
-	if source == attentionSourceEvent {
+	if source == attentionSourceEvent || source == attentionSourceService {
 		return bundle.Aggregate != nil
 	}
 	return bundle.Table != nil
@@ -1422,6 +1445,7 @@ func fillEventAttentionRecord(record *attentionSourceRecord, catalog objectcatal
 	record.StatusReason = fact.Reason
 	record.Message = fact.Message
 	record.AgeTimestamp = fact.lastObserved().UnixMilli()
+	record.startupFailure = startupFailureFromEvent(record.Ref.ClusterID, fact)
 	if blocker, blocked := catalog.FinalizerBlocker(); blocked {
 		record.FinalizerBlocked = true
 		record.DeletionTimestamp = blocker.DeletionTimestamp
@@ -1442,7 +1466,7 @@ func evaluateAttentionSource(record attentionSourceRecord, now time.Time) attent
 	case attentionSourceEvent:
 		return evaluateEventAttention(record, now)
 	case attentionSourceReportedStatus:
-		return evaluateReportedStatusAttention(record)
+		return evaluateReportedStatusAttention(record, now)
 	default:
 		return attentionEvaluation{}
 	}
@@ -1471,6 +1495,9 @@ func attentionRecordFromBundle(source attentionSource, bundle ingest.Bundle) (at
 		record.Ready = row.Ready
 		record.Restarts = row.Restarts
 		record.AgeTimestamp = row.AgeTimestamp
+		record.podIPAllocationMessage = podIPAllocationFailureMessage(row, bundle.Aggregate)
+		record.awaitingVolumeSetup = podVolumeSetupPending(bundle.Aggregate)
+		record.conditionCauses = podAttentionConditionCauses(bundle.Aggregate)
 	case attentionSourceWorkload:
 		row, typed := bundle.Table.(WorkloadSummary)
 		if !typed {
@@ -1492,8 +1519,13 @@ func attentionRecordFromBundle(source attentionSource, bundle ingest.Bundle) (at
 		record.StatusReason = row.StatusReason
 		record.Restarts = row.Restarts
 		record.AgeTimestamp = row.AgeTimestamp
+		record.conditionCauses = nodeAttentionConditionCauses(bundle.Aggregate)
 	case attentionSourceEvent:
 		if !fillEventAttentionRecord(&record, catalog, bundle.Aggregate) {
+			return attentionSourceRecord{}, false
+		}
+	case attentionSourceService:
+		if !fillServiceAttentionRecord(&record, catalog, bundle.Aggregate) {
 			return attentionSourceRecord{}, false
 		}
 	default:
@@ -1508,7 +1540,7 @@ func evaluatePodOrWorkloadAttention(record attentionSourceRecord, now time.Time)
 
 	nextEvaluation := time.Time{}
 	graceDeadline, beforeGrace := warningGraceDeadline(record.AgeTimestamp, now)
-	causes := make([]AttentionCause, 0, 3)
+	causes := append(make([]AttentionCause, 0, 3+len(record.conditionCauses)), record.conditionCauses...)
 	if statusNeedsAttention {
 		var deferred bool
 		causes, deferred = appendGraceAwareCause(
@@ -1577,14 +1609,24 @@ func appendGraceAwareCause(
 
 // Every matching reported-status rule contributes a cause, since an object can report
 // several problems at once (an Application out of sync and degraded).
-func evaluateReportedStatusAttention(record attentionSourceRecord) attentionEvaluation {
+func evaluateReportedStatusAttention(record attentionSourceRecord, now time.Time) attentionEvaluation {
 	causes := make([]AttentionCause, 0, len(record.ReportedStatuses))
+	expiryCause, nextEvaluation := certificateExpiryCause(record, now)
+	causes = appendAttentionCause(causes, expiryCause)
 	for _, rule := range attentionClassificationRules {
-		if view, applies := reportedStatusView(rule, record); applies {
-			causes = appendAttentionCause(causes, classificationCause(rule, view))
+		view, applies := reportedStatusView(rule, record)
+		if !applies {
+			continue
 		}
+		if deadline := attentionGraceDeadline(record.AgeTimestamp, now, rule.Grace); !deadline.IsZero() {
+			nextEvaluation = earlierAttentionDeadline(nextEvaluation, deadline)
+			continue
+		}
+		causes = appendAttentionCause(causes, classificationCause(rule, view))
 	}
-	return findingEvaluation(record, causes)
+	evaluation := findingEvaluation(record, causes)
+	evaluation.NextEvaluation = nextEvaluation
+	return evaluation
 }
 
 // reportedStatusView is the record as a reported-status rule sees it. The rule applies when
@@ -1609,9 +1651,10 @@ func reportedStatusView(rule attentionClassificationRule, record attentionSource
 func evaluateNodeAttention(record attentionSourceRecord) attentionEvaluation {
 	classification, needsAttention := classifyAttentionSource(record)
 	if !needsAttention {
-		return attentionEvaluation{}
+		return findingEvaluation(record, record.conditionCauses)
 	}
-	return findingEvaluation(record, []AttentionCause{classificationCause(classification, record)})
+	causes := append([]AttentionCause{classificationCause(classification, record)}, record.conditionCauses...)
+	return findingEvaluation(record, causes)
 }
 
 func evaluateEventAttention(record attentionSourceRecord, now time.Time) attentionEvaluation {

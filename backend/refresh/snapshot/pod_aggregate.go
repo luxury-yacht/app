@@ -49,12 +49,16 @@ func projectPodAggregate(pod *corev1.Pod, sources PodOwnerSources) streamrows.Po
 func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ownerSummary streamrows.PodSummary) streamrows.PodAggregate {
 	ownerKey := podAggregateOwnerKey(pod, sources, ownerSummary)
 	agg := streamrows.PodAggregate{
-		Namespace:          pod.Namespace,
-		Name:               pod.Name,
-		NodeName:           pod.Spec.NodeName,
-		Phase:              string(pod.Status.Phase),
-		ContainerCount:     len(pod.Spec.Containers),
-		InitContainerCount: len(pod.Spec.InitContainers),
+		Namespace: pod.Namespace,
+		Name:      pod.Name,
+		NodeName:  pod.Spec.NodeName,
+		Phase:     string(pod.Status.Phase),
+		AwaitingIPAllocation: pod.Spec.NodeName != "" && !pod.Spec.HostNetwork &&
+			pod.DeletionTimestamp == nil && pod.Status.Phase == corev1.PodPending && pod.Status.PodIP == "",
+		AwaitingVolumeSetup: podAwaitingVolumeSetup(pod),
+		SchedulingFailure:   podSchedulingFailure(pod),
+		ContainerCount:      len(pod.Spec.Containers),
+		InitContainerCount:  len(pod.Spec.InitContainers),
 		// The grouping key attributes metrics to the visible owning workload.
 		OwnerKey: ownerKey,
 		// WorkloadKind is cluster-overview's metrics-bucketing kind: the controlling

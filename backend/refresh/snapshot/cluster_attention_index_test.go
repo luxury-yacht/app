@@ -52,7 +52,7 @@ func TestClusterAttentionIndexMergesFinalizerAndHealthFindingsForOneObject(t *te
 	require.Len(t, rows, 1)
 	require.Equal(t, "Terminating", rows[0].Status)
 	require.Equal(t, []string{
-		"deletion-blocked-by-finalizer", "error-presentation", "restarts",
+		"error-presentation", "deletion-blocked-by-finalizer", "restarts",
 	}, attentionCauseTypes(rows[0].Causes))
 
 	index.ReplaceFinalizerBlockers(nil)

@@ -391,7 +391,7 @@ func catalogCRDDefinition(item metav1.Object) *apiextensions.Definition {
 func reportedObjectStatuses(item metav1.Object) (reportedStatusValues, bool) {
 	object, ok := item.(*unstructuredv1.Unstructured)
 	if !ok {
-		return reportedStatusValues{}, false
+		return reportedBuiltinHealth(item)
 	}
 	if status, ok := argocd.ReportedAttentionStatus(object); ok {
 		return newReportedStatusValues(map[string][]string{
@@ -404,7 +404,7 @@ func reportedObjectStatuses(item metav1.Object) (reportedStatusValues, bool) {
 	if warnings, ok := karpenter.LimitWarnings(object); ok {
 		return newReportedStatusValues(map[string][]string{ReportedStatusLimits: warnings}), true
 	}
-	return reportedStatusValues{}, false
+	return reportedUnstructuredHealth(object)
 }
 
 func reportedValue(value string) []string {

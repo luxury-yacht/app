@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
@@ -58,6 +60,62 @@ func TestClusterAttentionDoorbellServesEventFindingsFromTheEventsStore(t *testin
 			server.Delete(t, warning)
 		}
 	}
+}
+
+func TestAttentionServiceFindingFollowsEndpointChanges(t *testing.T) {
+	server := newReflectorAPIServer(t)
+	svc := &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "redis", Namespace: "default", CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour))},
+		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "redis"}},
+	}
+	server.Create(t, svc)
+	h := newReflectorHarness(t, server, "")
+	require.Eventually(t, func() bool {
+		return slices.Contains(attentionRefNames(t, h), "Service/redis")
+	}, 5*time.Second, 20*time.Millisecond, "the Service should report having no ready endpoints")
+
+	slice := &discoveryv1.EndpointSlice{
+		ObjectMeta:  metav1.ObjectMeta{Name: "redis-a", Namespace: "default", Labels: map[string]string{discoveryv1.LabelServiceName: "redis"}},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"192.0.2.2"}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)}}},
+	}
+	server.Create(t, slice)
+	require.Eventually(t, func() bool {
+		return !slices.Contains(attentionRefNames(t, h), "Service/redis")
+	}, 5*time.Second, 20*time.Millisecond, "one ready endpoint clears the finding")
+	server.Delete(t, slice)
+	require.Eventually(t, func() bool {
+		return slices.Contains(attentionRefNames(t, h), "Service/redis")
+	}, 5*time.Second, 20*time.Millisecond, "losing the last ready endpoint raises the finding")
+}
+
+func TestAttentionServiceFindingSurvivesEmptyEndpointStoreRestore(t *testing.T) {
+	server := newReflectorAPIServer(t)
+	server.Create(t, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "redis", Namespace: "default", CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour))},
+		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "redis"}},
+	})
+	before := newReflectorHarness(t, server, "")
+	require.Eventually(t, func() bool {
+		return slices.Contains(attentionRefNames(t, before), "Service/redis")
+	}, 5*time.Second, 20*time.Millisecond)
+	after := newReflectorHarness(t, server, before.spill(t))
+	require.Eventually(t, func() bool {
+		return slices.Contains(attentionRefNames(t, after), "Service/redis")
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
+func TestAttentionDoesNotInferEndpointFailureFromDeniedList(t *testing.T) {
+	server := newReflectorAPIServer(t)
+	server.Allow(func(attrs authorizationv1.ResourceAttributes) bool {
+		return attrs.Group != "metrics.k8s.io" && attrs.Resource != "endpointslices"
+	})
+	server.Create(t, &corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "redis", Namespace: "default", CreationTimestamp: metav1.NewTime(time.Now().Add(-time.Hour))},
+		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "redis"}},
+	})
+	h := newReflectorHarness(t, server, "")
+	require.NotContains(t, attentionRefNames(t, h), "Service/redis")
 }
 
 // The namespace warning rollup and the Cluster Overview's Recent Events read
