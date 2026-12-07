@@ -10,9 +10,10 @@
   --modal-viewport-width: calc(100dvw / var(--app-zoom-factor, 1));
   --modal-max-height: calc(var(--modal-viewport-height) * 0.85);
   /* Shared sizes for the dialogs in Modal Sizes below. */
+  --modal-width-sm: 26.25rem;
   --modal-width-md: 32.5rem;
+  --modal-width-lg: 37.5rem;
   --modal-height-lg: 40rem;
-  --modal-viewport-gutter: var(--spacing-xxl);
   position: fixed;
   inset: 0;
   z-index: var(--z-index-modal, 1050);
@@ -458,58 +459,52 @@
    stylesheets load in.
    ========================================================================== */
 
-/* Fixed width ------------------------------------------------------------ */
+/* Small, medium, and large fixed widths -------------------------------- */
+/* A fixed width still shrinks to fit a narrower window. */
 
 .scale-modal {
-  width: 420px;
+  width: var(--modal-width-sm);
 }
 
-.confirmation-modal {
-  min-width: 400px;
-  max-width: 500px;
-}
-
-.port-forward-modal {
-  width: 600px;
-  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
-}
-
-/* About, and the named-workspace Save and Manage dialogs. */
+/* .named-workspace-save-modal is both the Save and Manage workspace dialogs. */
+.confirmation-modal,
 .about-modal,
-.named-workspace-save-modal {
-  max-width: var(--modal-width-md);
+.named-workspace-save-modal,
+.attention-ignored-modal,
+.custom-metadata-column-editor,
+.fav-save-modal {
+  width: var(--modal-width-md);
 }
 
 .attention-ignored-modal {
-  width: min(
-    var(--modal-width-md),
-    calc(var(--modal-viewport-width) - var(--modal-viewport-gutter))
-  );
-  --modal-max-height: min(
-    var(--modal-height-lg),
-    calc(var(--modal-viewport-height) - var(--modal-viewport-gutter))
-  );
+  --modal-max-height: var(--modal-height-lg);
 }
 
-.custom-metadata-column-editor {
-  max-width: 540px;
+/* .drain-node-modal is both the Drain and Batch Drain dialogs. */
+.port-forward-modal,
+.shortcut-help-modal,
+.drain-node-modal {
+  width: var(--modal-width-lg);
 }
 
-.fav-save-modal {
-  max-width: calc(var(--modal-width-md) + var(--spacing-xxl));
+.port-forward-modal {
+  --modal-max-height: calc(var(--modal-viewport-height) * 0.8);
 }
 
 .shortcut-help-modal {
-  max-width: 600px;
-  height: calc(var(--modal-viewport-height) * 0.8);
-  max-height: 1000px;
+  /* One height while switching categories or filtering. */
+  --modal-max-height: min(calc(var(--modal-viewport-height) * 0.8), 1000px);
+  height: var(--modal-max-height);
 }
 
-.modal-container.drain-node-modal {
-  width: min(640px, calc(var(--modal-viewport-width) * 0.95));
+.drain-node-modal {
   --modal-max-height: calc(var(--modal-viewport-height) * 0.9);
 }
 
+/* Grows with the window -------------------------------------------------- */
+
+/* One height, so the dialog never resizes as its content changes: switching
+   Settings tabs, toggling Rollback's "diff only", or loading files and diffs. */
 .settings-modal,
 .rollback-modal,
 .file-copy-modal,
@@ -524,7 +519,8 @@
   max-width: 1100px;
 }
 
+/* The diff viewer fills the dialog below the object selectors. */
 .object-diff-viewer {
+  flex: 1;
   min-height: 260px;
-  height: clamp(320px, calc(var(--modal-viewport-height) * 0.7), 1600px);
 }
