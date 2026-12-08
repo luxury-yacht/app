@@ -133,7 +133,6 @@ const WindowHeader: React.FC<WindowHeaderProps> = ({ title, leading, children })
         className="app-header-drag-control"
         tabIndex={-1}
         aria-label="Toggle window maximize"
-        title="Double-click to maximize or restore the window"
         onClick={(event) => {
           if (event.detail === 0) {
             void toggleWindowMaximize();
@@ -141,11 +140,7 @@ const WindowHeader: React.FC<WindowHeaderProps> = ({ title, leading, children })
         }}
         onDoubleClick={() => void toggleWindowMaximize()}
       >
-        {title ? (
-          <span className="app-header-title" title={title}>
-            {title}
-          </span>
-        ) : null}
+        {title ? <span className="app-header-title">{title}</span> : null}
       </button>
       {children}
       {usesCustomFrame ? (

@@ -311,7 +311,6 @@ const ClusterTabs: React.FC<ClusterTabsProps> = ({ onOpenCluster }) => {
       closeClusterSelection(tab.selection);
     },
     extraProps: {
-      title: tab.label,
       onContextMenu: (event: React.MouseEvent) => {
         event.preventDefault();
         setPanelMenu({

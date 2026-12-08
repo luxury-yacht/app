@@ -123,9 +123,6 @@ describe('AppHeader', () => {
       platformMock.isMacPlatform.mockReturnValue(isMac);
       await act(async () => root.render(<WindowHeader title="Production" />));
       expect(container.querySelector('header')?.textContent).toContain('Production');
-      expect(container.querySelector('.app-header-title')?.getAttribute('title')).toBe(
-        'Production'
-      );
     }
   );
 
