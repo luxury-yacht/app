@@ -879,8 +879,9 @@
   color: var(--color-text);
 }
 
-.cost-provider-none {
-  color: var(--color-text-tertiary);
+/* The credentials choice keeps its own width instead of filling the column. */
+.cost-provider-fields .segmented-button {
+  justify-self: start;
 }
 
 /* Many picked clusters end in an ellipsis instead of widening the row. */
@@ -900,10 +901,11 @@
   text-overflow: ellipsis;
 }
 
-/* The row editor's label and control pairs. */
+/* The row editor's label and control pairs. The label column fits the longest
+   label of any credentials type, so switching types does not shift the controls. */
 .cost-provider-fields {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
   align-items: center;
   gap: 0.35rem 0.75rem;
   min-width: 0;

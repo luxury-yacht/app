@@ -153,25 +153,25 @@ function ProviderCard({
         {isDefault ? <StatusChip variant="info">Default</StatusChip> : null}
       </div>
       <dl className="cost-provider-facts">
-        <dt>Sign-in</dt>
+        <dt>Credentials</dt>
         <dd>
           {METHOD_LABELS[provider.method]}
           {provider.profile ? (
             <span className="cost-provider-credential"> {provider.profile}</span>
           ) : null}
         </dd>
-        <dt>Clusters</dt>
-        <dd className="cost-provider-clusters">
-          {clusters.length > 0 ? (
-            clusters.map((name) => (
-              <span key={name} className="cost-provider-cluster" title={name}>
-                {name}
-              </span>
-            ))
-          ) : (
-            <span className="cost-provider-none">None assigned</span>
-          )}
-        </dd>
+        {clusters.length > 0 ? (
+          <>
+            <dt>Clusters</dt>
+            <dd className="cost-provider-clusters">
+              {clusters.map((name) => (
+                <span key={name} className="cost-provider-cluster" title={name}>
+                  {name}
+                </span>
+              ))}
+            </dd>
+          </>
+        ) : null}
       </dl>
     </div>
   );
@@ -334,15 +334,17 @@ export function CostProviders() {
 
   return (
     <SettingRow
-      title="Providers"
+      title="Authentication Providers"
       help={
         <>
-          Cost data reads prices with a provider for the cluster&apos;s cloud.
+          Cost calculation requires authentication to your cloud provider to fetch pricing data.
           <ul className="settings-help-list">
-            <li>A provider assigned to a cluster is always used for it.</li>
-            <li>Other clusters use their cloud&apos;s default, the first provider in its group.</li>
-            <li>Use the drag handles to change the order within a cloud.</li>
-            <li>Access keys are saved in the system credential store.</li>
+            <li>An auth provider may be assigned to specific clusters.</li>
+            <li>
+              Unassigned clusters use the Default provider. The default is the first provider in the
+              list. Drag and drop to reorder.
+            </li>
+            <li>Secret data such as API keys are saved in the OS default credential store.</li>
           </ul>
         </>
       }

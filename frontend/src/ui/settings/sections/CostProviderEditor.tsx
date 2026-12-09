@@ -1,8 +1,8 @@
 /**
  * frontend/src/ui/settings/sections/CostProviderEditor.tsx
  *
- * A cost provider's row editor: its name, cloud, sign-in method and that
- * method's fields, and the clusters that always use it. The backend lists
+ * A cost provider's row editor: its name, cloud, kind of credentials and
+ * their fields, and the clusters that always use it. The backend lists
  * each cloud's methods; an edit leaves a saved access key alone unless a new
  * one is typed.
  */
@@ -10,6 +10,7 @@
 import { backend } from '@core/backend-api/models';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
 import { CheckIcon, CloseIcon } from '@shared/components/icons/SharedIcons';
+import SegmentedButton from '@shared/components/SegmentedButton';
 import { assertNever } from '@shared/utils/assertNever';
 import {
   type Dispatch,
@@ -21,7 +22,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { SettingsChoiceButtons } from './SettingsControls';
 import { handleRowEditorKeyDown } from './SettingsReorderList';
 
 const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
@@ -163,7 +163,7 @@ const ACCESS_KEY_FIELDS = [
   { key: 'sessionToken', label: 'Session token', secret: true, optional: true },
 ] as const;
 
-/** The fields of the draft's sign-in method. */
+/** The fields for the draft's kind of credentials. */
 function MethodFields({
   idPrefix,
   draft,
@@ -272,9 +272,9 @@ export function CostProviderEditor({
           options={clouds.map(({ cloud }) => ({ value: cloud, label: CLOUD_LABELS[cloud] }))}
           onChange={chooseCloud}
         />
-        <span>Sign-in</span>
-        <SettingsChoiceButtons
-          ariaLabel="Sign-in method"
+        <span>Credentials</span>
+        <SegmentedButton
+          ariaLabel="Credentials"
           value={draft.method}
           options={methods.map((method) => ({ value: method, label: METHOD_LABELS[method] }))}
           onChange={(method) => setDraft((current) => ({ ...current, method }))}
