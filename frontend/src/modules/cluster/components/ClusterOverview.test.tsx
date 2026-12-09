@@ -11,7 +11,7 @@
  * zero. Its pod and node cards navigate to the matching Attention findings,
  * the All Namespaces Pods view, or the Nodes view; its latest warning events
  * open their object on the Events tab and form one keyboard stop whose focus
- * survives refreshes. A priced cluster also gets a Compute Cost card for the
+ * survives refreshes. A priced cluster also gets a Cost card for the
  * chosen allocation. Runs in the full app over a faked backend
  * (test-utils/appState).
  */
@@ -186,23 +186,35 @@ const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
   };
 };
 
-/** The Compute Cost card, or null when the Overview has none. */
+/** The Cost card, or null when the Overview has none. */
 const costCard = () =>
   view.container.querySelector<HTMLElement>('[data-testid="cluster-cost-summary"]');
 
-/** Each cost figure the card shows for a workload kind. */
-const costByKind = () =>
-  ['deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'other'].map(
-    (key) =>
-      byTestId(`cluster-workload-usage-cost-${key}`)?.querySelector('.metric-legend__count')
-        ?.textContent
+/** The amount the card's run rate gives for `label` (per hour, per day, ...), with any share. */
+const costFigure = (label: string) => {
+  const term = Array.from(costCard()?.querySelectorAll('dt') ?? []).find(
+    (element) => element.textContent === label
   );
+  const amount = term?.nextElementSibling;
+  return amount ? Array.from(amount.children, (part) => part.textContent) : [];
+};
 
-/** The namespaces the card lists, with their cost, highest first. */
-const topNamespaces = () =>
-  Array.from(costCard()?.querySelectorAll('[data-testid="cluster-cost-namespace"]') ?? []).map(
-    (row) => row.textContent
+/**
+ * The card's ranked list named `name`: each row's label, hourly cost, and
+ * share of the cluster's cost, in the order shown. Bars and color dots are
+ * decorative.
+ */
+const costRanking = (name: string) => {
+  const list = Array.from(costCard()?.querySelectorAll('ol') ?? []).find(
+    (element) =>
+      document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === name
   );
+  return Array.from(list?.children ?? [], (row) =>
+    Array.from(row.children)
+      .filter((part) => part.getAttribute('aria-hidden') !== 'true')
+      .map((part) => part.textContent)
+  );
+};
 
 beforeEach(() => {
   dev = openCluster('dev');
@@ -411,16 +423,28 @@ describe('ClusterOverview', () => {
     view = await app.mountApp();
 
     expect(costReads()).toEqual([dev.clusterId]);
-    expect(statValueFor('per hour')).toBe('$10.00');
-    expect(statValueFor('per month')).toBe('$7,300.00');
-    expect(statValueFor('idle per hour')).toBe('$1.00');
-    expect(costByKind()).toEqual(['$4.00', '$2.00', '$1.00', '$0.00', '$1.00', '$1.00']);
-    expect(topNamespaces()).toEqual([
-      '$5.00apps',
-      '$2.00web',
-      '$1.00data',
-      '$0.60ops',
-      '$0.30misc',
+    expect(costFigure('per hour')).toEqual(['$10.00']);
+    expect(costFigure('per day')).toEqual(['$240.00']);
+    expect(costFigure('per month')).toEqual(['$7,300.00']);
+    expect(costFigure('idle per hour')).toEqual(['$1.00', '10.0%']);
+    // Highest cost first; a kind without cost is left out, and idle closes the
+    // list so the rows add up to the cluster's cost.
+    expect(costRanking('By workload kind')).toEqual([
+      ['deployments', '$4.00', '40.0%'],
+      ['statefulsets', '$2.00', '20.0%'],
+      ['daemonsets', '$1.00', '10.0%'],
+      ['cronjobs', '$1.00', '10.0%'],
+      ['other', '$1.00', '10.0%'],
+      ['idle', '$1.00', '10.0%'],
+    ]);
+    // The five highest-cost namespaces, then the rest together.
+    expect(costRanking('Highest-cost namespaces')).toEqual([
+      ['apps', '$5.00', '50.0%'],
+      ['web', '$2.00', '20.0%'],
+      ['data', '$1.00', '10.0%'],
+      ['ops', '$0.60', '6.0%'],
+      ['misc', '$0.30', '3.0%'],
+      ['1 more namespace', '$0.10', '1.0%'],
     ]);
     // Every node is priced: no warning.
     expect(costCard()?.querySelector('.metrics-warning-banner')).toBeNull();
@@ -443,10 +467,16 @@ describe('ClusterOverview', () => {
       'the Close Settings button'
     );
 
-    expect(statValueFor('per hour')).toBe('$10.00');
-    expect(statValueFor('idle per hour')).toBe('$3.00');
-    expect(costByKind()).toEqual(['$7.00', '$0.00', '$0.00', '$0.00', '$0.00', '$0.00']);
-    expect(topNamespaces()).toEqual(['$4.00web', '$3.00apps']);
+    expect(costFigure('per hour')).toEqual(['$10.00']);
+    expect(costFigure('idle per hour')).toEqual(['$3.00', '30.0%']);
+    expect(costRanking('By workload kind')).toEqual([
+      ['deployments', '$7.00', '70.0%'],
+      ['idle', '$3.00', '30.0%'],
+    ]);
+    expect(costRanking('Highest-cost namespaces')).toEqual([
+      ['web', '$4.00', '40.0%'],
+      ['apps', '$3.00', '30.0%'],
+    ]);
   });
 
   it('warns when some nodes are not priced and has no card without prices', async () => {

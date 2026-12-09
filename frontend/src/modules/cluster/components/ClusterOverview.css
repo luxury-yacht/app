@@ -704,6 +704,142 @@
   margin-top: 2rem;
 }
 
+/* Cost card: the run rate, then the cost of each workload kind and of
+   the highest-cost namespaces as ranked rows. */
+.stacked-bar__segment--idle {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-text-tertiary) 0 1.5px,
+    transparent 1.5px 4px
+  );
+}
+
+.metric-legend__dot--idle {
+  border: 1.5px solid var(--color-text-tertiary);
+  box-sizing: border-box;
+}
+
+.stacked-bar__segment--namespace {
+  background: var(--color-text-secondary);
+}
+
+/* The card spans the Overview, whose width follows the sidebar as well as the
+   window, so the card lays out by its own width (see the container query
+   below) rather than by the window-width breakpoint. */
+.cost-summary {
+  container-type: inline-size;
+}
+
+.cost-summary__columns {
+  display: grid;
+  grid-template-columns: minmax(11rem, 0.7fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1.25rem 1.5rem;
+}
+
+.cost-summary__column + .cost-summary__column {
+  padding-left: 1.5rem;
+  border-left: 1px solid var(--color-border);
+}
+
+/* The run rate: a column of headline stats like the other cards'. Each is a
+   dt/dd pair, shown value first. */
+.cost-summary__figures {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.cost-summary__figure {
+  flex-direction: row-reverse;
+}
+
+.cost-summary__figure dd {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-summary__figure .cost-ranking__share {
+  font-size: 0.75rem;
+}
+
+.cost-ranking {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(3rem, 1fr) auto auto;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+}
+
+.cost-ranking__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+/* A long name stops at 12rem, with the full name in its tooltip, so the bars
+   keep their room. */
+.cost-ranking__label {
+  min-width: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cost-ranking__label .metric-legend__dot {
+  display: inline-block;
+  margin-right: 0.4rem;
+}
+
+.cost-ranking__bar {
+  height: 6px;
+  margin-top: 0;
+}
+
+.cost-ranking__amount {
+  color: var(--color-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cost-ranking__share {
+  color: var(--color-text-tertiary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Too narrow for three columns: they stack, and the run rate becomes a row of
+   stats, as in the other cards. */
+@container (max-width: 960px) {
+  .cost-summary__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cost-summary__column + .cost-summary__column {
+    padding: 1.25rem 0 0;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+  }
+
+  .cost-summary__figures {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+  }
+}
+
 @media (min-width: 1000px) {
   .overview-grid {
     grid-template-columns: 1fr 1fr;

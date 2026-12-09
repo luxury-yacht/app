@@ -1,5 +1,5 @@
 /**
- * Presentation rules shared by the Cost views and the Overview Compute Cost
+ * Presentation rules shared by the Cost views and the Overview Cost
  * card: which rows a breakdown shows, period projection, and the text for a
  * report that cannot show rows.
  */
@@ -13,7 +13,7 @@ export type CostBreakdown = 'nodes' | 'namespaces' | 'workloads' | 'pods';
 
 const Status = backend.ClusterCostReportStatus;
 
-export const HOURS_PER_MONTH = 730;
+const HOURS_PER_MONTH = 730;
 
 /** Each period a cost is shown for: its column key and header, unit, and hours. */
 export const COST_PERIODS = [
@@ -61,7 +61,13 @@ const workloadKindKey = ({ group, kind }: backend.ClusterCostRow['ref']) =>
   OVERVIEW_WORKLOAD_KINDS.find((entry) => entry.group === group && entry.kind === kind)?.key ??
   'other';
 
-/** The Overview card's figures: idle cost, cost per workload kind, top namespaces. */
+const TOP_NAMESPACE_COUNT = 5;
+
+/**
+ * The Overview card's figures: idle cost, the workload kinds with cost and
+ * the namespaces, each highest first, with the namespaces past the top five
+ * summed.
+ */
 export function costOverview(report: backend.ClusterCostReport, separateIdle: boolean) {
   const breakdown = allocationBreakdown(report, separateIdle);
   const byKind = new Map<string, number>();
@@ -69,16 +75,23 @@ export function costOverview(report: backend.ClusterCostReport, separateIdle: bo
     const key = workloadKindKey(ref);
     byKind.set(key, (byKind.get(key) ?? 0) + hourlyUSD);
   }
+  const highestFirst = (a: { hourlyUSD: number }, b: { hourlyUSD: number }) =>
+    b.hourlyUSD - a.hourlyUSD;
+  const namespaces = [...(breakdown.namespaces ?? [])].sort(highestFirst);
+  const remaining = namespaces.slice(TOP_NAMESPACE_COUNT);
   return {
     // Cost no pod is charged for. Sharing idle cost leaves only nodes without
     // pods; keeping it separate leaves all the capacity no pod requested.
     idleHourlyUSD: breakdown.idleHourlyUSD,
-    workloadKinds: [...OVERVIEW_WORKLOAD_KINDS, { key: 'other', label: 'other' }].map(
-      ({ key, label }) => ({ key, label, hourlyUSD: byKind.get(key) ?? 0 })
-    ),
-    topNamespaces: [...(breakdown.namespaces ?? [])]
-      .sort((a, b) => b.hourlyUSD - a.hourlyUSD)
-      .slice(0, 5),
+    workloadKinds: [...OVERVIEW_WORKLOAD_KINDS, { key: 'other', label: 'other' }]
+      .map(({ key, label }) => ({ key, label, hourlyUSD: byKind.get(key) ?? 0 }))
+      .filter(({ hourlyUSD }) => hourlyUSD > 0)
+      .sort(highestFirst),
+    topNamespaces: namespaces.slice(0, TOP_NAMESPACE_COUNT),
+    otherNamespaces: {
+      count: remaining.length,
+      hourlyUSD: remaining.reduce((sum, { hourlyUSD }) => sum + hourlyUSD, 0),
+    },
   };
 }
 

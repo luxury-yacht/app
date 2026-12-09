@@ -64,7 +64,7 @@ local providers and their assignments.
 Use exact precision (`useExactCostPrecision`) is a display preference, off by
 default: costs round to cents, and turning it on shows up to six decimal
 places. Both format the same underlying cost estimates in the Cost views, the
-Overview Compute Cost card, and Node Overview.
+Overview Cost card, and Node Overview.
 
 Idle cost is the node capacity no pod requested. Separate idle costs
 (`separateIdleCost`) is off by default: each node's price is split by its

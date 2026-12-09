@@ -79,7 +79,7 @@ causes Kubernetes API work. Mechanics and transport live in
   acquire/release only the changed clusters.
 - A lease is consumer demand. An open background workspace is not demand for
   expensive producers that only feed visible data.
-- The Cost views and the Cluster Overview's Compute Cost card read the cluster
+- The Cost views and the Cluster Overview's Cost card read the cluster
   cost report through one store, so they share its reuse window. Overview
   reads it only once the cluster's data services start. Because the backend
   lists nodes before it can tell a cluster has no provider, each Overview

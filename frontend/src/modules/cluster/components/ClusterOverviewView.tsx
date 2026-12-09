@@ -103,7 +103,7 @@ export interface ClusterOverviewViewProps {
   nodes: NodePresentation;
   workloads: WorkloadPresentation;
   recentEvents: RecentEventsPresentation;
-  /** The Compute Cost card, when the cluster's prices are ready. */
+  /** The Cost card, when the cluster's prices are ready. */
   costCard?: React.ReactNode;
 }
 
@@ -154,7 +154,7 @@ const ResourceUtilizationTooltip = ({
   </div>
 );
 
-export const WorkloadUsageBreakdown = ({
+const WorkloadUsageBreakdown = ({
   testKey,
   total,
   items,
