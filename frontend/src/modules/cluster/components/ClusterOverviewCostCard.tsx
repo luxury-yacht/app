@@ -10,75 +10,13 @@ import { useId } from 'react';
 import {
   COST_PERIODS,
   costOverview,
-  formatCostShare,
   formatPeriodCost,
   readyCostReport,
   unpricedNodeCount,
   unpricedNodesReason,
 } from './clusterCostPresentation';
+import { formatShare, RankedBreakdown, type RankedBreakdownRow } from './RankedBreakdown';
 import { useClusterCostReport } from './useClusterCostReport';
-
-interface CostRankingRow {
-  key: string;
-  label: string;
-  hourlyUSD: number;
-  /** The bar color (a `stacked-bar__segment--` modifier); no bar without one. */
-  variant?: string;
-  /** The color dot before the label (a `metric-legend__dot--` modifier). */
-  dot?: string;
-}
-
-/**
- * Rows ranked by cost: label, a bar scaled to the costliest row, the hourly
- * cost, and its share of the cluster's cost. A row without a bar color (the
- * namespaces past the top five) has no bar.
- */
-function CostRanking({
-  labelledBy,
-  rows,
-  totalHourlyUSD,
-  formatHourly,
-}: {
-  labelledBy: string;
-  rows: CostRankingRow[];
-  totalHourlyUSD: number;
-  formatHourly: (hourlyUSD: number) => string;
-}) {
-  // Bars scale to the costliest row that has one.
-  const highest = Math.max(
-    0,
-    ...rows.filter(({ variant }) => variant).map(({ hourlyUSD }) => hourlyUSD)
-  );
-  return (
-    <ol className="cost-ranking" aria-labelledby={labelledBy}>
-      {rows.map(({ key, label, hourlyUSD, variant, dot }) => (
-        <li key={key} className="cost-ranking__row">
-          <span className="cost-ranking__label" title={label}>
-            {dot ? (
-              <span
-                className={`metric-legend__dot metric-legend__dot--${dot}`}
-                aria-hidden="true"
-              />
-            ) : null}
-            {label}
-          </span>
-          {variant ? (
-            <span className="stacked-bar cost-ranking__bar" aria-hidden="true">
-              <span
-                className={`stacked-bar__segment stacked-bar__segment--${variant}`}
-                style={{ width: `${highest > 0 ? (hourlyUSD / highest) * 100 : 0}%` }}
-              />
-            </span>
-          ) : (
-            <span aria-hidden="true" />
-          )}
-          <span className="cost-ranking__amount">{formatHourly(hourlyUSD)}</span>
-          <span className="cost-ranking__share">{formatCostShare(hourlyUSD, totalHourlyUSD)}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   const { state } = useClusterCostReport(clusterId);
@@ -97,17 +35,17 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   const total = report.totalHourlyUSD;
   const hourly = (hourlyUSD: number) => formatPeriodCost(hourlyUSD, 1, exact);
   const unpriced = unpricedNodeCount(report);
-  const namespaceRows: CostRankingRow[] = topNamespaces.map(({ ref, hourlyUSD }) => ({
+  const namespaceRows: RankedBreakdownRow[] = topNamespaces.map(({ ref, hourlyUSD }) => ({
     key: ref.name ?? '',
     label: ref.name ?? '',
-    hourlyUSD,
+    value: hourlyUSD,
     variant: 'namespace',
   }));
   if (otherNamespaces.count > 0) {
     namespaceRows.push({
       key: 'more',
       label: `${otherNamespaces.count} more ${otherNamespaces.count === 1 ? 'namespace' : 'namespaces'}`,
-      hourlyUSD: otherNamespaces.hourlyUSD,
+      value: otherNamespaces.hourlyUSD,
     });
   }
 
@@ -139,7 +77,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
               <dt className="metric-stat__label">idle per hour</dt>
               <dd className="metric-stat__count">
                 <span>{hourly(idleHourlyUSD)}</span>
-                <span className="cost-ranking__share">{formatCostShare(idleHourlyUSD, total)}</span>
+                <span className="ranked-breakdown__share">{formatShare(idleHourlyUSD, total)}</span>
               </dd>
             </div>
           </dl>
@@ -149,25 +87,19 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
             <h3 id={kindsHeadingId}>By workload kind</h3>
             <div className="metric-legend__total">per hour</div>
           </div>
-          <CostRanking
+          <RankedBreakdown
             labelledBy={kindsHeadingId}
-            totalHourlyUSD={total}
-            formatHourly={hourly}
+            total={total}
+            formatValue={hourly}
             rows={[
               ...workloadKinds.map(({ key, label, hourlyUSD }) => ({
                 key,
                 label,
-                hourlyUSD,
+                value: hourlyUSD,
                 variant: key,
                 dot: key,
               })),
-              {
-                key: 'idle',
-                label: 'idle',
-                hourlyUSD: idleHourlyUSD,
-                variant: 'idle',
-                dot: 'idle',
-              },
+              { key: 'idle', label: 'idle', value: idleHourlyUSD, variant: 'idle', dot: 'idle' },
             ]}
           />
         </section>
@@ -176,10 +108,10 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
             <h3 id={namespacesHeadingId}>Highest-cost namespaces</h3>
             <div className="metric-legend__total">per hour</div>
           </div>
-          <CostRanking
+          <RankedBreakdown
             labelledBy={namespacesHeadingId}
-            totalHourlyUSD={total}
-            formatHourly={hourly}
+            total={total}
+            formatValue={hourly}
             rows={namespaceRows}
           />
         </section>

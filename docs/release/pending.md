@@ -17,6 +17,9 @@
 
 ### Changed
 
+- The Cluster Overview's Workloads card ranks workload types by count, each
+  with a bar and its share of all workloads.
+
 ### Fixed
 
 - Scrollbars sit on their scroll area's edge and follow the pointer when the

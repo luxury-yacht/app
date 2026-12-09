@@ -26,10 +26,6 @@ export const COST_PERIODS = [
 export const formatPeriodCost = (hourlyUSD: number, hours: number, exact: boolean) =>
   formatCostUSD(hourlyUSD * hours, exact);
 
-/** A row's part of the cluster's priced compute, or a dash when nothing is priced. */
-export const formatCostShare = (hourlyUSD: number, totalHourlyUSD: number) =>
-  totalHourlyUSD > 0 ? `${((hourlyUSD / totalHourlyUSD) * 100).toFixed(1)}%` : '—';
-
 /**
  * The report's breakdown for the Separate idle costs setting. Splitting each
  * node's price by its pods' requests shares the node's idle capacity among

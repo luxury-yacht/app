@@ -200,12 +200,11 @@ const costFigure = (label: string) => {
 };
 
 /**
- * The card's ranked list named `name`: each row's label, hourly cost, and
- * share of the cluster's cost, in the order shown. Bars and color dots are
- * decorative.
+ * The Overview's ranked list named `name`: each row's label, figure, and share
+ * of the whole, in the order shown. Bars and color dots are decorative.
  */
-const costRanking = (name: string) => {
-  const list = Array.from(costCard()?.querySelectorAll('ol') ?? []).find(
+const ranking = (name: string) => {
+  const list = Array.from(view.container.querySelectorAll('ol')).find(
     (element) =>
       document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === name
   );
@@ -243,6 +242,10 @@ describe('ClusterOverview', () => {
       terminatingPods: 2,
       restartedPods: 7,
       notReadyPods: 9,
+      totalDeployments: 6,
+      totalStatefulSets: 2,
+      totalDaemonSets: 3,
+      totalCronJobs: 0,
     });
     app.snapshots.serve('cluster-overview', overviewScope(dev), overview);
     const release = holdOverviewReads(overview);
@@ -250,6 +253,12 @@ describe('ClusterOverview', () => {
 
     expect(statValueFor('total')).toBe('—');
     expect(statValueFor('namespaces')).toBe('—');
+    expect(ranking('By Type')).toEqual([
+      ['deployments', '—', '—'],
+      ['statefulsets', '—', '—'],
+      ['daemonsets', '—', '—'],
+      ['cronjobs', '—', '—'],
+    ]);
 
     await release();
 
@@ -265,6 +274,13 @@ describe('ClusterOverview', () => {
         byTestId(`cluster-pod-status-${key}`)?.textContent?.replace(/\D/g, '')
       )
     ).toEqual(['40', '1', '1', '2', '7', '9']);
+    // Workload types rank by count, each with its share of all workloads.
+    expect(ranking('By Type')).toEqual([
+      ['deployments', '6', '54.5%'],
+      ['daemonsets', '3', '27.3%'],
+      ['statefulsets', '2', '18.2%'],
+      ['cronjobs', '0', '0.0%'],
+    ]);
     // Every source was readable: no card explains a restriction.
     expect(view.container.querySelector('[data-testid$="-permission-note"]')).toBeNull();
     expect(view.container.querySelector('[data-testid$="-permission-chip"]')).toBeNull();
@@ -429,7 +445,7 @@ describe('ClusterOverview', () => {
     expect(costFigure('idle per hour')).toEqual(['$1.00', '10.0%']);
     // Highest cost first; a kind without cost is left out, and idle closes the
     // list so the rows add up to the cluster's cost.
-    expect(costRanking('By workload kind')).toEqual([
+    expect(ranking('By workload kind')).toEqual([
       ['deployments', '$4.00', '40.0%'],
       ['statefulsets', '$2.00', '20.0%'],
       ['daemonsets', '$1.00', '10.0%'],
@@ -438,7 +454,7 @@ describe('ClusterOverview', () => {
       ['idle', '$1.00', '10.0%'],
     ]);
     // The five highest-cost namespaces, then the rest together.
-    expect(costRanking('Highest-cost namespaces')).toEqual([
+    expect(ranking('Highest-cost namespaces')).toEqual([
       ['apps', '$5.00', '50.0%'],
       ['web', '$2.00', '20.0%'],
       ['data', '$1.00', '10.0%'],
@@ -469,11 +485,11 @@ describe('ClusterOverview', () => {
 
     expect(costFigure('per hour')).toEqual(['$10.00']);
     expect(costFigure('idle per hour')).toEqual(['$3.00', '30.0%']);
-    expect(costRanking('By workload kind')).toEqual([
+    expect(ranking('By workload kind')).toEqual([
       ['deployments', '$7.00', '70.0%'],
       ['idle', '$3.00', '30.0%'],
     ]);
-    expect(costRanking('Highest-cost namespaces')).toEqual([
+    expect(ranking('Highest-cost namespaces')).toEqual([
       ['web', '$4.00', '40.0%'],
       ['apps', '$3.00', '30.0%'],
     ]);

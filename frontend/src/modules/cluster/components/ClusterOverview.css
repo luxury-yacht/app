@@ -763,11 +763,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cost-summary__figure .cost-ranking__share {
-  font-size: 0.75rem;
-}
-
-.cost-ranking {
+.ranked-breakdown {
   display: grid;
   grid-template-columns: minmax(0, max-content) minmax(3rem, 1fr) auto auto;
   gap: 0.5rem 0.75rem;
@@ -778,7 +774,7 @@
   font-size: 0.75rem;
 }
 
-.cost-ranking__row {
+.ranked-breakdown__row {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
@@ -787,7 +783,7 @@
 
 /* A long name stops at 12rem, with the full name in its tooltip, so the bars
    keep their room. */
-.cost-ranking__label {
+.ranked-breakdown__label {
   min-width: 0;
   max-width: 12rem;
   overflow: hidden;
@@ -796,28 +792,37 @@
   white-space: nowrap;
 }
 
-.cost-ranking__label .metric-legend__dot {
+.ranked-breakdown__label .metric-legend__dot {
   display: inline-block;
   margin-right: 0.4rem;
 }
 
-.cost-ranking__bar {
+.ranked-breakdown__bar {
   height: 6px;
   margin-top: 0;
 }
 
-.cost-ranking__amount {
+.ranked-breakdown__value {
   color: var(--color-text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
-.cost-ranking__share {
+.ranked-breakdown__share {
   color: var(--color-text-tertiary);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+/* A part with nothing in it stays listed, dimmed like an empty legend item. */
+.ranked-breakdown__row--empty {
+  opacity: 0.55;
+}
+
+.cost-summary__figure .ranked-breakdown__share {
+  font-size: 0.75rem;
 }
 
 /* Too narrow for three columns: they stack, and the run rate becomes a row of

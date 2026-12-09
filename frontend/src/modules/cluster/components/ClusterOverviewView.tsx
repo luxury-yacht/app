@@ -11,13 +11,14 @@ import { TABLE_NO_VALUE_TEXT } from '@shared/components/tables/tableNoValue';
 import type { ResourceCalculations } from '@shared/utils/resourceCalculations';
 import { formatMemoryValue } from '@shared/utils/resourceCalculations';
 import { useKeyboardSurface } from '@ui/shortcuts/surfaces';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ClusterOverviewPayload, RecentEventEntry } from '@/core/refresh/types';
 import { clusterOverviewCpuValue, clusterOverviewMemoryValue } from '@/core/resource-metrics';
 import type { MetricsBannerInfo } from '@/shared/utils/metricsAvailability';
 import ClusterOverviewRestrictionNotice, {
   type OverviewRestriction,
 } from './ClusterOverviewRestrictionNotice';
+import { RankedBreakdown } from './RankedBreakdown';
 
 const DASH = '—';
 
@@ -566,6 +567,7 @@ const NodesSummaryCard = ({
   </div>
 );
 
+/** Workload types ranked by count, ties in the given order, each with its share. */
 const WorkloadTypeBreakdown = ({
   items,
   total,
@@ -574,37 +576,30 @@ const WorkloadTypeBreakdown = ({
   items: OverviewMetricItem[];
   total: number;
   showSkeleton: boolean;
-}) => (
-  <div className="workload-breakdown">
-    <div className="metric-header">
-      <h3>By Type</h3>
-      <div className="metric-legend__total">
-        <span className="metric-legend__total-value">{showSkeleton ? DASH : String(total)}</span>
-        <span className="metric-legend__total-label"> total</span>
+}) => {
+  const headingId = useId();
+  const rows = items
+    .map(({ key, label, value, variant }) => ({ key, label, value, variant, dot: variant }))
+    .sort((a, b) => b.value - a.value);
+  return (
+    <div className="workload-breakdown">
+      <div className="metric-header">
+        <h3 id={headingId}>By Type</h3>
+        <div className="metric-legend__total">
+          <span className="metric-legend__total-value">{showSkeleton ? DASH : String(total)}</span>
+          <span className="metric-legend__total-label"> total</span>
+        </div>
       </div>
+      <RankedBreakdown
+        labelledBy={headingId}
+        rows={rows}
+        total={total}
+        formatValue={String}
+        pending={showSkeleton}
+      />
     </div>
-    <StackedBar items={items} total={total} hidden={showSkeleton} />
-    <div className="metric-legend">
-      <div className="metric-legend__items">
-        {items.map((item) => (
-          <div
-            key={item.key}
-            className="metric-legend__item"
-            aria-disabled={item.value === 0}
-            data-testid={`cluster-workload-${item.key}`}
-          >
-            <span
-              className={`metric-legend__dot metric-legend__dot--${item.variant}`}
-              aria-hidden="true"
-            />
-            <span className="metric-legend__count">{showSkeleton ? DASH : item.value}</span>
-            <span className="metric-legend__label">{item.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  </div>
-);
+  );
+};
 
 const PodStatusCard = ({
   item,

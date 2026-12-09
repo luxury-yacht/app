@@ -37,7 +37,6 @@ import {
   costRows,
   costStateMessage,
   costUpdateFailure,
-  formatCostShare,
   formatPeriodCost,
   isCostReportLoading,
   needsCostProvider,
@@ -45,6 +44,7 @@ import {
   unpricedNodeCount,
   unpricedNodesReason,
 } from './clusterCostPresentation';
+import { formatShare } from './RankedBreakdown';
 import { useClusterCostReport } from './useClusterCostReport';
 
 type CostRow = backend.ClusterCostRow;
@@ -173,7 +173,7 @@ function useCostColumns({
       cf.createTextColumn<CostRow>(
         'share',
         'Share',
-        ({ hourlyUSD }) => formatCostShare(hourlyUSD, totalHourlyUSD),
+        ({ hourlyUSD }) => formatShare(hourlyUSD, totalHourlyUSD),
         costOptions
       ),
     ];
