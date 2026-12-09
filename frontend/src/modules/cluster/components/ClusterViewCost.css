@@ -1,37 +1,47 @@
-/* Cost view totals in the table footer, in the pagination footer's text style. */
-.cost-totals,
-.cost-totals__facts {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-md);
-}
-
+/* Cost view totals in the table footer, in the pagination footer's text style.
+   Without room for one line, the totals and each chip move whole to the next
+   line. */
 .cost-totals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   line-height: 1.2;
   white-space: nowrap;
 }
 
+/* Total and Idle stack as rows of one grid: a label, then each period's
+   amount in its own column. The rows share the columns through subgrid, so
+   amounts line up while each row keeps its term and description. */
 .cost-totals__facts {
+  display: inline-grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 0.125rem var(--spacing-sm);
   margin: 0;
 }
 
-.cost-totals__fact,
-.cost-totals__amounts {
-  display: inline-flex;
+.cost-totals__fact {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: var(--spacing-xs);
   margin: 0;
 }
 
 .cost-totals__amounts {
-  gap: var(--spacing-sm);
+  display: grid;
+  grid-column: 2 / -1;
+  grid-template-columns: subgrid;
+  margin: 0;
 }
 
+/* Right-aligned, so the units and decimal points of the rows line up. */
 .cost-totals__amount {
   display: inline-flex;
   align-items: baseline;
+  justify-self: end;
 }
 
 .cost-totals__value {
