@@ -123,9 +123,8 @@ var appPreferenceTable = []preferenceDescriptor{
 		func(s *AppSettings) *int { return &s.DefaultTablePageSize }),
 	bindPreference(preferenceschema.KeyUseExactCostPrecision, "Use exact cost precision changed to", nil,
 		func(s *AppSettings) *bool { return &s.UseExactCostPrecision }),
-	// The Cost views' allocation choice is a toolbar toggle, so it is not logged.
-	unloggedPreference(bindPreference(preferenceschema.KeyCostAllocation, "", nil,
-		func(s *AppSettings) *string { return &s.CostAllocation })),
+	bindPreference(preferenceschema.KeyCostAllocation, "Cost allocation changed to", nil,
+		func(s *AppSettings) *string { return &s.CostAllocation }),
 	bindPreference(preferenceschema.KeyDefaultObjectPanelPosition, "Default object panel position changed to", nil,
 		func(s *AppSettings) *string { return &s.DefaultObjectPanelPosition }),
 	bindPreference(preferenceschema.KeyObjectPanelDockedRightWidth, "", nil,

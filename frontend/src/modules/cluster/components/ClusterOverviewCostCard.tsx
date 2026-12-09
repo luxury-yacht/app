@@ -1,7 +1,7 @@
 /**
  * The Cluster Overview's Compute Cost card: the cluster's run-rate, its idle
  * cost, cost per workload kind, and the highest-cost namespaces under the
- * allocation chosen in the Cost views. Shown only while the cluster has prices.
+ * allocation chosen in Settings → Cost Data. Shown only while the cluster has prices.
  */
 
 import { usePreference } from '@core/settings/usePreference';

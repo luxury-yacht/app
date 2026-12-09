@@ -64,9 +64,10 @@ local providers and their assignments.
 Use exact precision (`useExactCostPrecision`) is a display preference, off by
 default: costs round to cents, and turning it on shows up to six decimal
 places. Both format the same underlying cost estimates in the Cost views, the
-Overview Compute Cost card, and Node Overview. Cost allocation (`requests` by default, or `capacity`) is the Cost
-views' toolbar choice; it is shared by the allocated views and the Overview
-card, persisted, and not logged.
+Overview Compute Cost card, and Node Overview. Cost allocation (`requests` by default, or `capacity`) is chosen in
+Settings → Cost Data, not in the views. It applies to the allocated views
+(Namespaces, Workloads, Pods) and the Overview card, and a change is logged
+like other Settings choices.
 
 ## Frontend metadata and rollback
 

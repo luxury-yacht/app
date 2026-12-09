@@ -1,14 +1,14 @@
 /**
  * The Cost views: one GridTable per breakdown (nodes, namespaces, workloads,
  * pods) of the selected cluster's cost report, with hourly, daily, and monthly
- * cost columns, the Allocation choice in the filter bar, and the view's hourly
- * totals on the left of the footer.
+ * cost columns and the view's hourly totals on the left of the footer. The
+ * allocation the allocated views use is chosen in Settings → Cost Data.
  */
 
 import './ClusterViewCost.css';
 import type { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
-import { type CostAllocation, setCostAllocation } from '@core/settings/appPreferences';
+import type { CostAllocation } from '@core/settings/appPreferences';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -17,7 +17,7 @@ import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTabl
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import type { IconBarItem } from '@shared/components/IconBar/IconBar';
-import { RefreshIcon, ScaleIcon } from '@shared/components/icons/SharedIcons';
+import { RefreshIcon } from '@shared/components/icons/SharedIcons';
 import { StatusChip } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
@@ -32,7 +32,6 @@ import {
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import {
-  COST_ALLOCATIONS,
   COST_PERIODS,
   type CostBreakdown,
   costRows,
@@ -95,68 +94,26 @@ const costRowKey = ({ ref }: CostRow) => buildRequiredCanonicalObjectRowKey(ref)
 const costRowKind = ({ ref }: CostRow) => ref.kind;
 const costRowSearchText = ({ ref }: CostRow) => [ref.name ?? '', ref.namespace ?? ''];
 
-const nextChoice = <V,>(values: readonly V[], value: V) =>
-  values[(values.indexOf(value) + 1) % values.length];
-
-/** A filter-bar button that steps through a choice, with the full list on its caret. */
-function choiceSplit<V extends string>(
-  id: string,
-  icon: React.ReactNode,
-  title: string,
-  choices: ReadonlyArray<{ value: V; label: string }>,
-  value: V,
-  onChange: (value: V) => void
-): IconBarItem {
-  const current = choices.find((choice) => choice.value === value)?.label ?? value;
-  const values = choices.map((choice) => choice.value);
-  return {
-    type: 'split',
-    id,
-    icon,
-    behavior: 'cycle',
-    active: false,
-    title: `${title}: ${current}`,
-    label: current,
-    menuLabel: `Choose ${title.toLowerCase()}`,
-    onClick: () => onChange(nextChoice(values, value)),
-    menuItems: choices.map((choice) => ({
-      label: choice.label,
-      checked: choice.value === value,
-      onClick: () => onChange(choice.value),
-    })),
-  };
-}
-
 function useCostViewActions({
-  allocated,
-  allocation,
   refreshing,
   refresh,
 }: {
-  allocated: boolean;
-  allocation: CostAllocation;
   refreshing: boolean;
   refresh: () => void;
 }): IconBarItem[] {
-  return useMemo(() => {
-    const refreshAction: IconBarItem = {
-      type: 'action',
-      id: 'cost-refresh',
-      icon: <RefreshIcon width={16} height={16} />,
-      title: 'Recalculate estimates',
-      onClick: refresh,
-      disabled: refreshing,
-    };
-    const allocationChoice = choiceSplit(
-      'cost-allocation',
-      <ScaleIcon width={16} height={16} />,
-      'Allocation',
-      COST_ALLOCATIONS,
-      allocation,
-      setCostAllocation
-    );
-    return allocated ? [allocationChoice, refreshAction] : [refreshAction];
-  }, [allocated, allocation, refresh, refreshing]);
+  return useMemo(
+    () => [
+      {
+        type: 'action',
+        id: 'cost-refresh',
+        icon: <RefreshIcon width={16} height={16} />,
+        title: 'Recalculate estimates',
+        onClick: refresh,
+        disabled: refreshing,
+      },
+    ],
+    [refresh, refreshing]
+  );
 }
 
 function useCostColumns({
@@ -351,8 +308,6 @@ function ClusterCostTable({
   );
   const { columns, openCostObject } = useCostColumns({ config, report, exact });
   const viewActions = useCostViewActions({
-    allocated: config.allocated,
-    allocation,
     refreshing: loading,
     refresh,
   });

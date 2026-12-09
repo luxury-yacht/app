@@ -400,7 +400,7 @@ describe('ClusterOverview', () => {
     expect(text()).not.toContain('Collecting metrics');
   });
 
-  it('shows a priced cluster’s compute cost for the allocation chosen in the Cost views', async () => {
+  it('shows a priced cluster’s compute cost for the allocation chosen in Settings', async () => {
     app.preferences({ sidebarClusterCostExpanded: true });
     app.backend.answer('GetClusterCostReport', () => pricedCostReport(dev));
     app.backend.answer('UpdateAppPreferences', (request) => {
@@ -425,12 +425,25 @@ describe('ClusterOverview', () => {
     // Every node is priced: no warning.
     expect(costCard()?.querySelector('.metrics-warning-banner')).toBeNull();
 
-    await view.goTo({ clusterView: 'cost-namespaces' });
+    // The open card follows a change made in Settings → Cost Data.
+    await act(async () => app.events.emit('open-settings'));
+    await app.settle();
     await click(
-      view.container.querySelector('button[aria-label^="Allocation"]'),
-      'the Allocation button'
+      [...document.querySelectorAll('.modal-sidebar-item')].find(
+        (item) => item.textContent === 'Cost Data'
+      ),
+      'the Cost Data settings category'
     );
-    await view.goTo({ clusterView: 'overview' });
+    await click(
+      [...document.querySelectorAll('fieldset[aria-label="Cost allocation"] button')].find(
+        (button) => button.textContent === 'Capacity'
+      ),
+      'the Capacity allocation choice'
+    );
+    await click(
+      document.querySelector('button[aria-label="Close Settings"]'),
+      'the Close Settings button'
+    );
 
     expect(statValueFor('per hour')).toBe('$10.00');
     expect(statValueFor('unallocated per hour')).toBe('$3.00');

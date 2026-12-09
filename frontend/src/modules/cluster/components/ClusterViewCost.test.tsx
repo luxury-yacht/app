@@ -84,6 +84,35 @@ const toolbarButton = (view: MountedApp, label: string) =>
   );
 const refreshButton = (view: MountedApp) => toolbarButton(view, 'Recalculate estimates');
 
+/** Chooses how costs are allocated in Settings → Cost Data, then closes Settings. */
+const chooseAllocation = async (label: 'Requests' | 'Capacity') => {
+  await act(async () => app.events.emit('open-settings'));
+  await app.settle();
+  const category = requireValue(
+    [...document.querySelectorAll<HTMLButtonElement>('.modal-sidebar-item')].find(
+      (button) => button.textContent === 'Cost Data'
+    ),
+    'Cost Data settings category'
+  );
+  await act(async () => category.click());
+  const choice = requireValue(
+    [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        'fieldset[aria-label="Cost allocation"] button'
+      ),
+    ].find((button) => button.textContent === label),
+    `${label} allocation choice`
+  );
+  await act(async () => choice.click());
+  await app.settle();
+  const close = requireValue(
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close Settings"]'),
+    'Close Settings button'
+  );
+  await act(async () => close.click());
+  await app.settle();
+};
+
 /** Saves preference changes the way the backend does, so the store keeps them. */
 const answerPreferenceUpdates = () =>
   app.backend.answer('UpdateAppPreferences', (request) => {
@@ -327,7 +356,7 @@ it('rounds every period to cents until exact precision is turned on, using the l
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 });
 
-it('keeps the chosen allocation across the Cost views of one cluster price report', async () => {
+it('applies the allocation chosen in Settings across the Cost views of one cluster price report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -401,10 +430,11 @@ it('keeps the chosen allocation across the Cost views of one cluster price repor
   const costRow = () =>
     requireValue(view.container.querySelector('.gridtable-row'), 'first cost row');
   expect(periodCosts(view)).toEqual(['$2.00', '$48.00', '$1,460.00']);
+  // Allocation is chosen in Settings, not in the view's filter bar.
+  expect(view.container.querySelector('button[aria-label^="Allocation"]')).toBeNull();
   const initialReads = app.backend.calls('GetClusterCostReport').length;
 
-  await act(async () => toolbarButton(view, 'Allocation').click());
-  await app.settle();
+  await chooseAllocation('Capacity');
   expect(periodCosts(view)).toEqual(['$1.00', '$24.00', '$730.00']);
   expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
     { changes: [{ key: 'costAllocation', value: 'capacity' }] },
@@ -494,8 +524,7 @@ it('totals every row of a view beside its page controls for the chosen allocatio
   expect(footerAmounts(view, 'Unallocated')).toEqual([]);
   expect(costTotals(view)).not.toContain('Idle');
 
-  await act(async () => toolbarButton(view, 'Allocation').click());
-  await app.settle();
+  await chooseAllocation('Capacity');
   expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
   expect(footerAmounts(view, 'Unallocated')).toEqual([
     'hour $18.00',
@@ -542,8 +571,7 @@ it('totals only the rows the filters keep, across every page', async () => {
   expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
 
   // Unallocated capacity belongs to no row, so a filtered total leaves it out.
-  await act(async () => toolbarButton(view, 'Allocation').click());
-  await app.settle();
+  await chooseAllocation('Capacity');
   expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
   expect(footerAmounts(view, 'Unallocated')).toEqual([]);
 

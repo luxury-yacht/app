@@ -14,11 +14,6 @@ export type CostBreakdown = 'nodes' | 'namespaces' | 'workloads' | 'pods';
 
 const Status = backend.ClusterCostReportStatus;
 
-export const COST_ALLOCATIONS = [
-  { value: 'requests', label: 'Requests' },
-  { value: 'capacity', label: 'Capacity' },
-] as const satisfies ReadonlyArray<{ value: CostAllocation; label: string }>;
-
 export const HOURS_PER_MONTH = 730;
 
 /** Each period a cost is shown for: its column key and header, unit, and hours. */
