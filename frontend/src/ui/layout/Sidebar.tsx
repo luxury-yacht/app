@@ -22,7 +22,9 @@ import {
   ClusterOverviewIcon,
   ClusterResourcesIcon,
   CollapseSidebarIcon,
+  CostIcon,
   ExpandSidebarIcon,
+  type IconProps,
   NamespaceIcon,
   NamespaceOpenIcon,
   SearchIcon,
@@ -30,6 +32,7 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import LoadingSpinner from '@shared/components/LoadingSpinner';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
+import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
 import { useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import {
@@ -38,6 +41,7 @@ import {
   GLOBAL_VIEW_DESCRIPTORS,
   type NamespaceViewDescriptor,
   SIDEBAR_VIEW_GROUPS,
+  type SidebarViewGroupId,
 } from '@/core/navigation/viewRegistry';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -569,7 +573,7 @@ const ClusterSidebarView = ({
       controls.isTargetSelected({ kind: 'cluster-view', view: view.id }) ? 'page' : undefined
     }
   >
-    <CategoryIcon width={14} height={14} />
+    <ClusterViewIcon view={view.id} size={14} />
     <span>{sidebarViewLabel(view)}</span>
   </button>
 );
@@ -596,6 +600,11 @@ const toggleSidebarGroup = (target: SidebarGroupTarget) => {
   }
 };
 
+// Groups without an entry share the resource-stack icon.
+const SIDEBAR_GROUP_ICONS: Partial<Record<SidebarViewGroupId, React.FC<IconProps>>> = {
+  cost: CostIcon,
+};
+
 const SidebarViewGroup = ({
   label,
   target,
@@ -611,6 +620,7 @@ const SidebarViewGroup = ({
 }>) => {
   const expanded = usePreference(sidebarGroupKey(target));
   const namespaced = target.kind === 'namespace-group-toggle';
+  const GroupIcon = SIDEBAR_GROUP_ICONS[target.id] ?? ClusterResourcesIcon;
   return (
     <div className="sidebar-view-group">
       <button
@@ -630,7 +640,7 @@ const SidebarViewGroup = ({
         aria-expanded={expanded}
         aria-controls={regionId}
       >
-        <ClusterResourcesIcon width={14} height={14} />
+        <GroupIcon width={14} height={14} />
         <span>{label}</span>
       </button>
       {expanded ? (
@@ -687,7 +697,7 @@ const ClusterLeadEntries = (props: ClusterSidebarSectionProps) => (
             : undefined
         }
       >
-        <WarningIcon width={14} height={14} />
+        <ClusterViewIcon view={props.attentionView.id} size={14} />
         <span className="sidebar-attention-label">{props.attentionView.label}</span>
         <SidebarAttentionBadges counts={props.attentionCounts} />
       </button>
