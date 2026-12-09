@@ -1,7 +1,8 @@
 /**
  * The Cluster Overview's Compute Cost card: the cluster's run-rate, its idle
- * cost, cost per workload kind, and the highest-cost namespaces under the
- * allocation chosen in Settings → Cost Data. Shown only while the cluster has prices.
+ * cost, cost per workload kind, and the highest-cost namespaces, following
+ * Separate idle costs in Settings → Cost Data. Shown only while the cluster
+ * has prices.
  */
 
 import { usePreference } from '@core/settings/usePreference';
@@ -27,13 +28,13 @@ function CostStat({ count, label }: { count: string; label: string }) {
 
 export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   const { state } = useClusterCostReport(clusterId);
-  const allocation = usePreference('costAllocation');
+  const separateIdle = usePreference('separateIdleCost');
   const exact = usePreference('useExactCostPrecision');
   const report = readyCostReport(state);
   if (!report) {
     return null;
   }
-  const { idle, workloadKinds, topNamespaces } = costOverview(report, allocation);
+  const { idleHourlyUSD, workloadKinds, topNamespaces } = costOverview(report, separateIdle);
   const hourly = (hourlyUSD: number) => formatPeriodCost(hourlyUSD, 1, exact);
   const unpriced = unpricedNodeCount(report);
 
@@ -56,7 +57,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
           count={formatPeriodCost(report.totalHourlyUSD, HOURS_PER_MONTH, exact)}
           label="per month"
         />
-        <CostStat count={hourly(idle.hourlyUSD)} label={`${idle.name} per hour`} />
+        <CostStat count={hourly(idleHourlyUSD)} label="idle per hour" />
       </div>
       <div className="metric-header">
         <h3>Cost per hour by workload kind</h3>

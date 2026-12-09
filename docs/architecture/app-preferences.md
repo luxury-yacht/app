@@ -64,10 +64,17 @@ local providers and their assignments.
 Use exact precision (`useExactCostPrecision`) is a display preference, off by
 default: costs round to cents, and turning it on shows up to six decimal
 places. Both format the same underlying cost estimates in the Cost views, the
-Overview Compute Cost card, and Node Overview. Cost allocation (`requests` by default, or `capacity`) is chosen in
-Settings → Cost Data, not in the views. It applies to the allocated views
-(Namespaces, Workloads, Pods) and the Overview card, and a change is logged
-like other Settings choices.
+Overview Compute Cost card, and Node Overview.
+
+Idle cost is the node capacity no pod requested. Separate idle costs
+(`separateIdleCost`) is off by default: each node's price is split by its
+pods' requests, so its idle capacity is shared among them. Turned on, pods
+are charged for the part of the node they request and the rest shows as idle.
+The backend computes both breakdowns (`requestBased` and `capacityBased` in
+the cost report), and the toggle picks one. It is set in Settings → Cost
+Data, not in the views, applies to the allocated views (Namespaces,
+Workloads, Pods) and the Overview card, and a change is logged like other
+Settings.
 
 ## Frontend metadata and rollback
 

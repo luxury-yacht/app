@@ -28,25 +28,26 @@ func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 	require.True(t, preferences.appSettings.UseExactCostPrecision)
 }
 
-// Allocation is a Settings choice, so a change is recorded in the app log like
-// the other Settings choices.
-func TestCostAllocationDefaultsToRequestsAndLogsChanges(t *testing.T) {
+// Idle cost is shared among each node's pods unless the Settings toggle
+// separates it; a change is recorded in the app log like other Settings.
+func TestSeparateIdleCostDefaultsOffAndLogsChanges(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
 	settings, err := app.Preferences.GetAppSettings()
 	require.NoError(t, err)
-	require.Equal(t, "requests", settings.CostAllocation)
+	require.False(t, settings.SeparateIdleCost, "idle cost is shared by default")
 
-	require.NoError(t, updatePreference(app.Preferences, "costAllocation", "capacity"))
+	require.NoError(t, updatePreference(app.Preferences, "separateIdleCost", true))
 	app.Preferences.appSettings = nil
 	ensurePreferencesLoaded(t, app.Preferences)
-	require.Equal(t, "capacity", app.Preferences.appSettings.CostAllocation)
+	require.True(t, app.Preferences.appSettings.SeparateIdleCost)
 
 	entries := app.AppLogs.logger.GetEntries()
 	require.NotEmpty(t, entries)
 	last := entries[len(entries)-1]
 	require.Equal(t, "INFO", last.Level)
-	require.Contains(t, last.Message, "Cost allocation changed to: capacity")
+	require.Contains(t, last.Message, "Separate idle cost changed to: true")
+	require.Error(t, updatePreference(app.Preferences, "separateIdleCost", "separated"))
 }
 
 // awsProfileProvider saves an AWS-profile provider and returns its ID.

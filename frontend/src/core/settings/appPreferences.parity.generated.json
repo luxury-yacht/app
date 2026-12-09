@@ -782,34 +782,24 @@
       "repaired": false
     },
     {
-      "key": "costAllocation",
+      "key": "separateIdleCost",
       "input": null,
-      "repaired": "requests"
+      "repaired": false
     },
     {
-      "key": "costAllocation",
-      "input": "requests",
-      "repaired": "requests"
+      "key": "separateIdleCost",
+      "input": true,
+      "repaired": true
     },
     {
-      "key": "costAllocation",
-      "input": "capacity",
-      "repaired": "capacity"
+      "key": "separateIdleCost",
+      "input": false,
+      "repaired": false
     },
     {
-      "key": "costAllocation",
-      "input": "unknown-option",
-      "repaired": "requests"
-    },
-    {
-      "key": "costAllocation",
-      "input": "",
-      "repaired": "requests"
-    },
-    {
-      "key": "costAllocation",
-      "input": 7,
-      "repaired": "requests"
+      "key": "separateIdleCost",
+      "input": "x",
+      "repaired": false
     },
     {
       "key": "defaultObjectPanelPosition",

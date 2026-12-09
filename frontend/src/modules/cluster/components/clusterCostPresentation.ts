@@ -6,7 +6,6 @@
 
 import { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
-import type { CostAllocation } from '@core/settings/appPreferences';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { assertNever } from '@shared/utils/assertNever';
 
@@ -31,26 +30,22 @@ export const formatPeriodCost = (hourlyUSD: number, hours: number, exact: boolea
 export const formatCostShare = (hourlyUSD: number, totalHourlyUSD: number) =>
   totalHourlyUSD > 0 ? `${((hourlyUSD / totalHourlyUSD) * 100).toFixed(1)}%` : '—';
 
-const allocationBreakdown = (report: backend.ClusterCostReport, allocation: CostAllocation) =>
-  allocation === 'capacity' ? report.capacityBased : report.requestBased;
+/**
+ * The report's breakdown for the Separate idle costs setting. Splitting each
+ * node's price by its pods' requests shares the node's idle capacity among
+ * them; splitting it by the node's allocatable resources keeps it separate.
+ */
+const allocationBreakdown = (report: backend.ClusterCostReport, separateIdle: boolean) =>
+  separateIdle ? report.capacityBased : report.requestBased;
 
-/** The rows a breakdown lists. Node prices do not depend on the allocation. */
+/** The rows a breakdown lists. Node prices do not depend on how idle cost is handled. */
 export const costRows = (
   report: backend.ClusterCostReport,
   breakdown: CostBreakdown,
-  allocation: CostAllocation
+  separateIdle: boolean
 ): backend.ClusterCostRow[] =>
-  (breakdown === 'nodes' ? report.nodes : allocationBreakdown(report, allocation)[breakdown]) ?? [];
-
-/**
- * Cost no pod is charged for. Request-based allocation charges each node's
- * full price to its pods, so only nodes without pods are idle; capacity-based
- * allocation leaves the capacity no pod requested.
- */
-const idleCost = (report: backend.ClusterCostReport, allocation: CostAllocation) =>
-  allocation === 'capacity'
-    ? { name: 'unallocated', hourlyUSD: report.capacityBased.idleHourlyUSD }
-    : { name: 'idle', hourlyUSD: report.requestBased.idleHourlyUSD };
+  (breakdown === 'nodes' ? report.nodes : allocationBreakdown(report, separateIdle)[breakdown]) ??
+  [];
 
 // The workload kinds the Overview colors; anything else (bare pods, owners
 // that could not be resolved, other controllers) is "other".
@@ -67,15 +62,17 @@ const workloadKindKey = ({ group, kind }: backend.ClusterCostRow['ref']) =>
   'other';
 
 /** The Overview card's figures: idle cost, cost per workload kind, top namespaces. */
-export function costOverview(report: backend.ClusterCostReport, allocation: CostAllocation) {
-  const breakdown = allocationBreakdown(report, allocation);
+export function costOverview(report: backend.ClusterCostReport, separateIdle: boolean) {
+  const breakdown = allocationBreakdown(report, separateIdle);
   const byKind = new Map<string, number>();
   for (const { ref, hourlyUSD } of breakdown.workloads ?? []) {
     const key = workloadKindKey(ref);
     byKind.set(key, (byKind.get(key) ?? 0) + hourlyUSD);
   }
   return {
-    idle: idleCost(report, allocation),
+    // Cost no pod is charged for. Sharing idle cost leaves only nodes without
+    // pods; keeping it separate leaves all the capacity no pod requested.
+    idleHourlyUSD: breakdown.idleHourlyUSD,
     workloadKinds: [...OVERVIEW_WORKLOAD_KINDS, { key: 'other', label: 'other' }].map(
       ({ key, label }) => ({ key, label, hourlyUSD: byKind.get(key) ?? 0 })
     ),

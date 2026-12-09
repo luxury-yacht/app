@@ -84,8 +84,8 @@ const toolbarButton = (view: MountedApp, label: string) =>
   );
 const refreshButton = (view: MountedApp) => toolbarButton(view, 'Recalculate estimates');
 
-/** Chooses how costs are allocated in Settings → Cost Data, then closes Settings. */
-const chooseAllocation = async (label: 'Requests' | 'Capacity') => {
+/** Turns on Separate idle costs in Settings → Cost Data, then closes Settings. */
+const separateIdleCosts = async () => {
   await act(async () => app.events.emit('open-settings'));
   await app.settle();
   const category = requireValue(
@@ -95,15 +95,11 @@ const chooseAllocation = async (label: 'Requests' | 'Capacity') => {
     'Cost Data settings category'
   );
   await act(async () => category.click());
-  const choice = requireValue(
-    [
-      ...document.querySelectorAll<HTMLButtonElement>(
-        'fieldset[aria-label="Cost allocation"] button'
-      ),
-    ].find((button) => button.textContent === label),
-    `${label} allocation choice`
+  const toggle = requireValue(
+    document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Separate idle costs"]'),
+    'Separate idle costs switch'
   );
-  await act(async () => choice.click());
+  await act(async () => toggle.click());
   await app.settle();
   const close = requireValue(
     document.querySelector<HTMLButtonElement>('button[aria-label="Close Settings"]'),
@@ -356,7 +352,7 @@ it('rounds every period to cents until exact precision is turned on, using the l
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 });
 
-it('applies the allocation chosen in Settings across the Cost views of one cluster price report', async () => {
+it('applies Separate idle costs from Settings across the Cost views of one cluster price report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -430,14 +426,14 @@ it('applies the allocation chosen in Settings across the Cost views of one clust
   const costRow = () =>
     requireValue(view.container.querySelector('.gridtable-row'), 'first cost row');
   expect(periodCosts(view)).toEqual(['$2.00', '$48.00', '$1,460.00']);
-  // Allocation is chosen in Settings, not in the view's filter bar.
+  // Idle cost handling is set in Settings, not in the view's filter bar.
   expect(view.container.querySelector('button[aria-label^="Allocation"]')).toBeNull();
   const initialReads = app.backend.calls('GetClusterCostReport').length;
 
-  await chooseAllocation('Capacity');
+  await separateIdleCosts();
   expect(periodCosts(view)).toEqual(['$1.00', '$24.00', '$730.00']);
   expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
-    { changes: [{ key: 'costAllocation', value: 'capacity' }] },
+    { changes: [{ key: 'separateIdleCost', value: true }] },
   ]);
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(initialReads);
 
@@ -470,7 +466,7 @@ it('applies the allocation chosen in Settings across the Cost views of one clust
   ).toContain('worker');
 });
 
-it('totals every row of a view beside its page controls for the chosen allocation', async () => {
+it('totals every row of a view beside its page controls, with idle cost shared or separate', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -519,18 +515,13 @@ it('totals every row of a view beside its page controls for the chosen allocatio
   expect(footer.querySelector('.table-pagination-controls')).not.toBeNull();
   // The page shows 25 rows; the total covers all 30, in every period.
   expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
-  // Request-based allocation charges every occupied node in full, so there is
-  // no unallocated figure to show.
-  expect(footerAmounts(view, 'Unallocated')).toEqual([]);
+  // Sharing idle cost charges every occupied node in full, so there is no
+  // idle figure to show.
   expect(costTotals(view)).not.toContain('Idle');
 
-  await chooseAllocation('Capacity');
+  await separateIdleCosts();
   expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
-  expect(footerAmounts(view, 'Unallocated')).toEqual([
-    'hour $18.00',
-    'day $432.00',
-    'month $13,140.00',
-  ]);
+  expect(footerAmounts(view, 'Idle')).toEqual(['hour $18.00', 'day $432.00', 'month $13,140.00']);
 });
 
 it('totals only the rows the filters keep, across every page', async () => {
@@ -570,18 +561,14 @@ it('totals only the rows the filters keep, across every page', async () => {
   expect(renderedRowCount(view)).toBe(25);
   expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
 
-  // Unallocated capacity belongs to no row, so a filtered total leaves it out.
-  await chooseAllocation('Capacity');
+  // Idle capacity belongs to no row, so a filtered total leaves it out.
+  await separateIdleCosts();
   expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
-  expect(footerAmounts(view, 'Unallocated')).toEqual([]);
+  expect(footerAmounts(view, 'Idle')).toEqual([]);
 
   await filterRows(view, '');
   expect(footerAmounts(view, 'Total')).toEqual(['hour $14.50', 'day $348.00', 'month $10,585.00']);
-  expect(footerAmounts(view, 'Unallocated')).toEqual([
-    'hour $25.50',
-    'day $612.00',
-    'month $18,615.00',
-  ]);
+  expect(footerAmounts(view, 'Idle')).toEqual(['hour $25.50', 'day $612.00', 'month $18,615.00']);
 });
 
 it('lists each Cost view by name until the user sorts it', async () => {

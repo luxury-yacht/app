@@ -53,7 +53,7 @@ export interface AppPreferences {
   gridTablePersistenceMode: 'shared' | 'namespaced';
   defaultTablePageSize: 25 | 50 | 100 | 250 | 500 | 1000;
   useExactCostPrecision: boolean;
-  costAllocation: 'requests' | 'capacity';
+  separateIdleCost: boolean;
   defaultObjectPanelPosition: 'right' | 'bottom' | 'floating';
   objectPanelDockedRightWidth: number;
   objectPanelDockedBottomHeight: number;
@@ -88,7 +88,7 @@ export const APP_PREFERENCE_KEYS = [
   "gridTablePersistenceMode",
   "defaultTablePageSize",
   "useExactCostPrecision",
-  "costAllocation",
+  "separateIdleCost",
   "defaultObjectPanelPosition",
   "objectPanelDockedRightWidth",
   "objectPanelDockedBottomHeight",
@@ -120,7 +120,7 @@ export const APP_PREFERENCE_SPECS = {
   gridTablePersistenceMode: {"key":"gridTablePersistenceMode","type":"enum","defaultValue":"shared","enumOptions":["shared","namespaced"]},
   defaultTablePageSize: {"key":"defaultTablePageSize","type":"integer","defaultValue":50,"intOptions":[25,50,100,250,500,1000]},
   useExactCostPrecision: {"key":"useExactCostPrecision","type":"boolean","defaultValue":false},
-  costAllocation: {"key":"costAllocation","type":"enum","defaultValue":"requests","enumOptions":["requests","capacity"]},
+  separateIdleCost: {"key":"separateIdleCost","type":"boolean","defaultValue":false},
   defaultObjectPanelPosition: {"key":"defaultObjectPanelPosition","type":"enum","defaultValue":"right","enumOptions":["right","bottom","floating"]},
   objectPanelDockedRightWidth: {"key":"objectPanelDockedRightWidth","type":"integer","defaultValue":600,"min":500,"max":9999,"nonPositive":"default"},
   objectPanelDockedBottomHeight: {"key":"objectPanelDockedBottomHeight","type":"integer","defaultValue":600,"min":200,"max":9999,"nonPositive":"default"},

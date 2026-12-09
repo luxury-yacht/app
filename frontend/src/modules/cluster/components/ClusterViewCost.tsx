@@ -1,14 +1,13 @@
 /**
  * The Cost views: one GridTable per breakdown (nodes, namespaces, workloads,
  * pods) of the selected cluster's cost report, with hourly, daily, and monthly
- * cost columns and the view's hourly totals on the left of the footer. The
- * allocation the allocated views use is chosen in Settings → Cost Data.
+ * cost columns and the view's hourly totals on the left of the footer. Whether
+ * the allocated views share idle cost is chosen in Settings → Cost Data.
  */
 
 import './ClusterViewCost.css';
 import type { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
-import type { CostAllocation } from '@core/settings/appPreferences';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -221,7 +220,7 @@ function CostTotals({
   state,
   rows,
   filtered,
-  allocation,
+  separateIdle,
   exact,
 }: {
   config: CostViewConfig;
@@ -231,26 +230,23 @@ function CostTotals({
   rows: readonly CostRow[];
   /** Whether the filters hide any of the report's rows. */
   filtered: boolean;
-  allocation: CostAllocation;
+  separateIdle: boolean;
   exact: boolean;
 }) {
   const totalHourlyUSD = rows.reduce((sum, row) => sum + row.hourlyUSD, 0);
-  // Only capacity-based allocation leaves cost unallocated worth showing: the
-  // capacity no pod requested. Request-based allocation charges every
-  // occupied node in full, leaving just empty nodes. That cost belongs to no
-  // row, so a filtered total leaves it out.
-  const unallocatedHourlyUSD =
-    config.allocated && allocation === 'capacity' && !filtered
-      ? report.capacityBased.idleHourlyUSD
-      : null;
+  // Only separate idle cost is worth showing: the capacity no pod requested.
+  // Sharing idle cost charges every occupied node in full, leaving just empty
+  // nodes. Idle cost belongs to no row, so a filtered total leaves it out.
+  const idleHourlyUSD =
+    config.allocated && separateIdle && !filtered ? report.capacityBased.idleHourlyUSD : null;
   const unpriced = unpricedNodeCount(report);
   const updateFailure = costUpdateFailure(state);
   return (
     <div className="cost-totals">
       <dl className="cost-totals__facts">
         <CostAmounts label="Total" hourlyUSD={totalHourlyUSD} exact={exact} />
-        {unallocatedHourlyUSD === null ? null : (
-          <CostAmounts label="Unallocated" hourlyUSD={unallocatedHourlyUSD} exact={exact} />
+        {idleHourlyUSD === null ? null : (
+          <CostAmounts label="Idle" hourlyUSD={idleHourlyUSD} exact={exact} />
         )}
       </dl>
       {unpriced > 0 ? (
@@ -297,14 +293,14 @@ function ClusterCostTable({
 }) {
   const config = COST_VIEWS[breakdown];
   const { state, refresh } = useClusterCostReport(clusterId);
-  const allocation = usePreference('costAllocation');
+  const separateIdle = usePreference('separateIdleCost');
   const exact = usePreference('useExactCostPrecision');
   const preferredPageSize = usePreference('defaultTablePageSize');
   const report = readyCostReport(state);
   const loading = isCostReportLoading(state);
   const rows = useMemo(
-    () => (report ? costRows(report, breakdown, allocation) : NO_ROWS),
-    [allocation, breakdown, report]
+    () => (report ? costRows(report, breakdown, separateIdle) : NO_ROWS),
+    [breakdown, report, separateIdle]
   );
   const { columns, openCostObject } = useCostColumns({ config, report, exact });
   const viewActions = useCostViewActions({
@@ -366,7 +362,7 @@ function ClusterCostTable({
                 state={state}
                 rows={filteredRows}
                 filtered={filteredRows.length < rows.length}
-                allocation={allocation}
+                separateIdle={separateIdle}
                 exact={exact}
               />
             )

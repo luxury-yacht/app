@@ -140,8 +140,8 @@ const costRow = (
 
 /**
  * A priced cluster's report as backend/cluster_cost_report.go builds it:
- * $10/hour across two nodes, $1 of it on an empty node under request-based
- * allocation and $3 unallocated under capacity-based allocation.
+ * $10/hour across two nodes: $1 idle on an empty node when idle cost is shared,
+ * and $3 idle when it is kept separate.
  */
 const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
   const namespace = (name: string, hourlyUSD: number) =>
@@ -400,7 +400,7 @@ describe('ClusterOverview', () => {
     expect(text()).not.toContain('Collecting metrics');
   });
 
-  it('shows a priced cluster’s compute cost for the allocation chosen in Settings', async () => {
+  it('shows a priced cluster’s compute cost, with idle cost shared or separate as set in Settings', async () => {
     app.preferences({ sidebarClusterCostExpanded: true });
     app.backend.answer('GetClusterCostReport', () => pricedCostReport(dev));
     app.backend.answer('UpdateAppPreferences', (request) => {
@@ -435,10 +435,8 @@ describe('ClusterOverview', () => {
       'the Cost Data settings category'
     );
     await click(
-      [...document.querySelectorAll('fieldset[aria-label="Cost allocation"] button')].find(
-        (button) => button.textContent === 'Capacity'
-      ),
-      'the Capacity allocation choice'
+      document.querySelector('[role="switch"][aria-label="Separate idle costs"]'),
+      'the Separate idle costs switch'
     );
     await click(
       document.querySelector('button[aria-label="Close Settings"]'),
@@ -446,7 +444,7 @@ describe('ClusterOverview', () => {
     );
 
     expect(statValueFor('per hour')).toBe('$10.00');
-    expect(statValueFor('unallocated per hour')).toBe('$3.00');
+    expect(statValueFor('idle per hour')).toBe('$3.00');
     expect(costByKind()).toEqual(['$7.00', '$0.00', '$0.00', '$0.00', '$0.00', '$0.00']);
     expect(topNamespaces()).toEqual(['$4.00web', '$3.00apps']);
   });

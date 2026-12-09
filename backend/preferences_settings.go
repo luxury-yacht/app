@@ -94,7 +94,7 @@ type settingsPreferences struct {
 	GridTablePersistenceMode           string                 `json:"gridTablePersistenceMode"`
 	DefaultTablePageSize               int                    `json:"defaultTablePageSize"`
 	UseExactCostPrecision              bool                   `json:"useExactCostPrecision"`
-	CostAllocation                     string                 `json:"costAllocation"`
+	SeparateIdleCost                   bool                   `json:"separateIdleCost"`
 	DefaultObjectPanelPosition         string                 `json:"defaultObjectPanelPosition"`
 	ObjectPanelDockedRightWidth        int                    `json:"objectPanelDockedRightWidth"`
 	ObjectPanelDockedBottomHeight      int                    `json:"objectPanelDockedBottomHeight"`
@@ -299,7 +299,6 @@ func completePreferences(preferences *settingsPreferences) {
 	fillNil(&preferences.ObjPanelLogs, defaults.ObjPanelLogs)
 	fillEmpty(&preferences.AppearanceMode, defaults.AppearanceMode)
 	fillEmpty(&preferences.GridTablePersistenceMode, defaults.GridTablePersistenceMode)
-	fillEmpty(&preferences.CostAllocation, defaults.CostAllocation)
 	fillEmpty(&preferences.DefaultObjectPanelPosition, defaults.DefaultObjectPanelPosition)
 }
 
@@ -349,7 +348,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.GridTablePersistenceMode = preferences.GridTablePersistenceMode
 	settings.DefaultTablePageSize = preferences.DefaultTablePageSize
 	settings.UseExactCostPrecision = preferences.UseExactCostPrecision
-	settings.CostAllocation = preferences.CostAllocation
+	settings.SeparateIdleCost = preferences.SeparateIdleCost
 	settings.DefaultObjectPanelPosition = preferences.DefaultObjectPanelPosition
 	settings.ObjectPanelDockedRightWidth = preferences.ObjectPanelDockedRightWidth
 	settings.ObjectPanelDockedBottomHeight = preferences.ObjectPanelDockedBottomHeight
@@ -389,7 +388,7 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	preferences.GridTablePersistenceMode = settings.GridTablePersistenceMode
 	preferences.DefaultTablePageSize = settings.DefaultTablePageSize
 	preferences.UseExactCostPrecision = settings.UseExactCostPrecision
-	preferences.CostAllocation = settings.CostAllocation
+	preferences.SeparateIdleCost = settings.SeparateIdleCost
 	preferences.DefaultObjectPanelPosition = settings.DefaultObjectPanelPosition
 	preferences.ObjectPanelDockedRightWidth = settings.ObjectPanelDockedRightWidth
 	preferences.ObjectPanelDockedBottomHeight = settings.ObjectPanelDockedBottomHeight

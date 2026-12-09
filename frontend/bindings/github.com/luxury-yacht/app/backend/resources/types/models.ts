@@ -134,9 +134,9 @@ export interface AppSettings {
     "useExactCostPrecision": boolean;
 
     /**
-     * "requests" or "capacity"
+     * Show idle node capacity separately instead of sharing it among pods
      */
-    "costAllocation": string;
+    "separateIdleCost": boolean;
 
     /**
      * "right", "bottom", or "floating"

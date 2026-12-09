@@ -78,7 +78,7 @@ const (
 	KeyGridTablePersistenceMode                 = "gridTablePersistenceMode"
 	KeyDefaultTablePageSize                     = "defaultTablePageSize"
 	KeyUseExactCostPrecision                    = "useExactCostPrecision"
-	KeyCostAllocation                           = "costAllocation"
+	KeySeparateIdleCost                         = "separateIdleCost"
 	KeyDefaultObjectPanelPosition               = "defaultObjectPanelPosition"
 	KeyObjectPanelDockedRightWidth              = "objectPanelDockedRightWidth"
 	KeyObjectPanelDockedBottomHeight            = "objectPanelDockedBottomHeight"
@@ -228,7 +228,9 @@ var preferences = []Preference{
 	choice(KeyGridTablePersistenceMode, "shared", "grid table persistence mode", []string{"shared", "namespaced"}),
 	{Key: KeyDefaultTablePageSize, Type: Integer, Default: DefaultTablePageSize, IntOptions: TablePageSizeOptions()},
 	flag(KeyUseExactCostPrecision, false),
-	choice(KeyCostAllocation, "requests", "cost allocation", []string{"requests", "capacity"}),
+	// Idle cost is the node capacity no pod requested: shared among each node's
+	// pods unless this keeps it separate.
+	flag(KeySeparateIdleCost, false),
 	choice(KeyDefaultObjectPanelPosition, DefaultObjectPanelPosition, "default object panel position", []string{"right", "bottom", "floating"}),
 	ranged(KeyObjectPanelDockedRightWidth, DefaultObjectPanelDockedRightWidth, MinObjectPanelDockedRightWidth, MaxObjectPanelLayoutValue, NonPositiveDefault),
 	ranged(KeyObjectPanelDockedBottomHeight, DefaultObjectPanelDockedBottomHeight, MinObjectPanelDockedBottomHeight, MaxObjectPanelLayoutValue, NonPositiveDefault),
