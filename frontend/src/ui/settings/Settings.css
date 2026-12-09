@@ -774,39 +774,130 @@
    Cost providers
    ========================================================================== */
 
-.cost-provider-summary {
-  display: grid;
-  grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr) minmax(0, 1fr);
+.cost-provider-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.cost-provider-group + .cost-provider-group {
+  margin-top: 0.5rem;
+}
+
+.cost-provider-group-title {
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.35rem;
+  gap: 0.4rem;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.cost-provider-group-note {
+  font-weight: 400;
+  color: var(--color-text-tertiary);
+}
+
+/* Provider rows are several lines tall; the handle and buttons stay at the top. */
+.settings-list-row.cost-provider-row {
+  align-items: start;
+  padding-block: 0.5rem;
+}
+
+.settings-list-row.cost-provider-row .settings-list-drag-handle {
+  padding-top: 0.2rem;
+}
+
+.settings-list-row.cost-provider-row .settings-list-action {
+  height: 1.5rem;
+}
+
+.cost-provider-card {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
-.cost-provider-name,
-.cost-provider-detail,
-.cost-provider-clusters {
+.cost-provider-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .cost-provider-name {
   font-size: var(--font-size-mono);
   font-family: var(--font-family-mono);
   color: var(--color-text);
+  overflow-wrap: anywhere;
 }
 
-.cost-provider-detail {
+/* Labelled Sign-in and Clusters lines. */
+.cost-provider-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.3rem 0.9rem;
+  margin: 0.4rem 0 0;
   font-size: var(--font-size-sm);
+}
+
+.cost-provider-facts dt {
+  color: var(--color-text-tertiary);
+}
+
+.cost-provider-facts dd {
+  margin: 0;
+  min-width: 0;
   color: var(--color-text-secondary);
 }
 
-/* The clusters that always use the provider. */
+.cost-provider-credential {
+  font-family: var(--font-family-mono);
+  color: var(--color-text);
+}
+
 .cost-provider-clusters {
-  font-size: var(--font-size-sm);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+/* One tag per cluster; a name longer than the row is cut, with the full name on hover. */
+.cost-provider-cluster {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--border-radius-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  color: var(--color-text);
+}
+
+.cost-provider-none {
   color: var(--color-text-tertiary);
-  text-align: right;
+}
+
+/* Many picked clusters end in an ellipsis instead of widening the row. */
+.cost-provider-clusters-dropdown {
+  width: 100%;
+  min-width: 0;
+}
+
+.cost-provider-clusters-dropdown .dropdown-trigger {
+  width: 100%;
+  min-width: 0;
+}
+
+.cost-provider-clusters-dropdown .dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The row editor's label and control pairs. */
@@ -818,13 +909,4 @@
   min-width: 0;
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
-}
-
-/* The editor is several lines tall; its Save and Cancel stay at the top. */
-.settings-list-row:has(.cost-provider-fields) {
-  align-items: start;
-}
-
-.settings-list-row:has(.cost-provider-fields) .settings-list-action {
-  height: 1.5rem;
 }

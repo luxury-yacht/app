@@ -289,6 +289,7 @@ export function CostProviderEditor({
         <span>Clusters</span>
         <Dropdown
           ariaLabel="Clusters"
+          className="cost-provider-clusters-dropdown"
           multiple
           placeholder="None"
           value={draft.clusterIds}

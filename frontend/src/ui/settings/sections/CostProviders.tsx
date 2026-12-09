@@ -1,11 +1,11 @@
 /**
  * frontend/src/ui/settings/sections/CostProviders.tsx
  *
- * Cost Data's providers. A cluster's costs use the provider assigned to it;
- * otherwise the first provider in this list for the cluster's cloud;
- * otherwise none, and the cost views ask for one. Providers are added and
- * edited in their row, reordered by drag or the arrow keys, and deleted
- * after confirmation.
+ * Cost Data's providers, grouped by cloud. A cluster's costs use the provider
+ * assigned to it; otherwise its cloud's default, the first provider of that
+ * cloud in the saved list; otherwise none, and the cost views ask for one.
+ * Providers are added and edited in their row, reordered within their cloud
+ * by drag or the arrow keys, and deleted after confirmation.
  */
 
 import { readCostProviders, requestAppState } from '@core/app-state-access';
@@ -21,7 +21,8 @@ import { resolveClusterMeta } from '@modules/kubernetes/config/kubeconfigSelecti
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { DeleteIcon, EditIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StatusChip } from '@shared/components/StatusChip';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CLOUD_LABELS,
   type ClusterOption,
@@ -100,26 +101,96 @@ const clusterOptionsFor = (
     .map((id) => ({ value: id, label: id })),
 ];
 
-const describeProvider = (provider: backend.CostProvider) =>
-  [CLOUD_LABELS[provider.cloud], METHOD_LABELS[provider.method], provider.profile]
-    .filter(Boolean)
-    .join(' · ');
+/** Each cloud's providers in list order, so the first is the cloud's default. */
+export function groupProvidersByCloud<P extends { cloud: string }>(
+  providers: readonly P[],
+  clouds: readonly P['cloud'][]
+): { cloud: P['cloud']; providers: P[] }[] {
+  return clouds
+    .map((cloud) => ({
+      cloud,
+      providers: providers.filter((provider) => provider.cloud === cloud),
+    }))
+    .filter((group) => group.providers.length > 0);
+}
+
+/** The full list's order after one cloud is reordered: its providers keep their cloud's slots. */
+export function reorderWithinCloud<P extends { id: string; cloud: string }>(
+  providers: readonly P[],
+  cloud: string,
+  ids: readonly string[]
+): string[] {
+  let next = 0;
+  return providers.map((provider) => {
+    if (provider.cloud !== cloud) {
+      return provider.id;
+    }
+    const id = ids[next] ?? provider.id;
+    next += 1;
+    return id;
+  });
+}
 
 /** What the list is doing: nothing, adding a provider, or editing one. */
 type Editing = { kind: 'none' } | { kind: 'new' } | { kind: 'edit'; id: string };
 
+const ROW_CLASS = 'cost-provider-row';
+
+function ProviderCard({
+  provider,
+  isDefault,
+  clusterNames,
+}: {
+  provider: backend.CostProvider;
+  isDefault: boolean;
+  clusterNames: Map<string, string>;
+}) {
+  const clusters = (provider.clusterIds ?? []).map((id) => clusterNames.get(id) ?? id);
+  return (
+    <div className="cost-provider-card">
+      <div className="cost-provider-title">
+        <span className="cost-provider-name">{provider.name}</span>
+        {isDefault ? <StatusChip variant="info">Default</StatusChip> : null}
+      </div>
+      <dl className="cost-provider-facts">
+        <dt>Sign-in</dt>
+        <dd>
+          {METHOD_LABELS[provider.method]}
+          {provider.profile ? (
+            <span className="cost-provider-credential"> {provider.profile}</span>
+          ) : null}
+        </dd>
+        <dt>Clusters</dt>
+        <dd className="cost-provider-clusters">
+          {clusters.length > 0 ? (
+            clusters.map((name) => (
+              <span key={name} className="cost-provider-cluster" title={name}>
+                {name}
+              </span>
+            ))
+          ) : (
+            <span className="cost-provider-none">None assigned</span>
+          )}
+        </dd>
+      </dl>
+    </div>
+  );
+}
+
 interface ProviderRowProps {
   provider: backend.CostProvider;
+  isDefault: boolean;
   editing: Editing;
   reorder: ListReorder;
   clusterNames: Map<string, string>;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
-  editor: (provider: backend.CostProvider) => React.ReactNode;
+  editor: (provider: backend.CostProvider) => ReactNode;
 }
 
 function ProviderRow({
   provider,
+  isDefault,
   editing,
   reorder,
   clusterNames,
@@ -128,26 +199,19 @@ function ProviderRow({
   editor,
 }: ProviderRowProps) {
   const edited = editing.kind === 'edit' && editing.id === provider.id;
-  const clusters = (provider.clusterIds ?? []).map((id) => clusterNames.get(id) ?? id).join(', ');
   return (
     <div
-      className={listRowClassName(provider.id, reorder, {
+      className={`${listRowClassName(provider.id, reorder, {
         selected: edited,
         dimmed: editing.kind !== 'none' && !edited,
-      })}
+      })} ${ROW_CLASS}`}
     >
       <ReorderHandle id={provider.id} name={provider.name} reorder={reorder} />
       {edited ? (
         editor(provider)
       ) : (
         <>
-          <div className="cost-provider-summary">
-            <span className="cost-provider-name">{provider.name}</span>
-            <span className="cost-provider-detail">{describeProvider(provider)}</span>
-            <span className="cost-provider-clusters" title={clusters}>
-              {clusters}
-            </span>
-          </div>
+          <ProviderCard provider={provider} isDefault={isDefault} clusterNames={clusterNames} />
           <button
             type="button"
             className="settings-list-action"
@@ -172,6 +236,47 @@ function ProviderRow({
   );
 }
 
+type GroupRowProps = Omit<ProviderRowProps, 'provider' | 'isDefault' | 'reorder'>;
+
+/** One cloud's providers; its rows reorder among themselves. */
+function ProviderGroup({
+  cloud,
+  providers,
+  onReorder,
+  ...rowProps
+}: GroupRowProps & {
+  cloud: backend.CostCloud;
+  providers: backend.CostProvider[];
+  onReorder: (ids: string[]) => void;
+}) {
+  const reorder = useListReorder(
+    providers.map(({ id }) => id),
+    onReorder
+  );
+  const label = CLOUD_LABELS[cloud];
+  return (
+    <section className="cost-provider-group" aria-label={`${label} providers`}>
+      <div className="cost-provider-group-title">
+        {label}
+        <span className="cost-provider-group-note">
+          Unassigned {label} clusters use the default.
+        </span>
+      </div>
+      <div className="settings-list">
+        {providers.map((provider, index) => (
+          <ProviderRow
+            key={provider.id}
+            provider={provider}
+            isDefault={index === 0}
+            reorder={reorder}
+            {...rowProps}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 const deleteMessage = (provider: backend.CostProvider | undefined) =>
   provider?.clusterIds?.length
     ? `Delete "${provider.name}"? Its clusters will use the first provider for their cloud.`
@@ -186,6 +291,10 @@ export function CostProviders() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const providers = settings?.providers ?? [];
   const clouds = settings?.clouds ?? [];
+  const groups = groupProvidersByCloud(
+    providers,
+    clouds.map(({ cloud }) => cloud)
+  );
 
   const run = async (change: () => Promise<void>): Promise<boolean> => {
     setSaving(true);
@@ -201,10 +310,6 @@ export function CostProviders() {
       setSaving(false);
     }
   };
-  const reorder = useListReorder(
-    providers.map(({ id }) => id),
-    (ids) => void run(() => reorderCostProviders(ids))
-  );
   const save = async (request: backend.SaveCostProviderRequest) => {
     if (await run(() => saveCostProvider(request))) {
       setEditing({ kind: 'none' });
@@ -235,8 +340,8 @@ export function CostProviders() {
           Cost data reads prices with a provider for the cluster&apos;s cloud.
           <ul className="settings-help-list">
             <li>A provider assigned to a cluster is always used for it.</li>
-            <li>Otherwise the first provider for the cluster&apos;s cloud is used.</li>
-            <li>Use the drag handles to change order.</li>
+            <li>Other clusters use their cloud&apos;s default, the first provider in its group.</li>
+            <li>Use the drag handles to change the order within a cloud.</li>
             <li>Access keys are saved in the system credential store.</li>
           </ul>
         </>
@@ -244,12 +349,17 @@ export function CostProviders() {
     >
       <div className="settings-list-section">
         <SettingsList loading={!settings && !readFailure} loadingText="Loading providers...">
-          {providers.map((provider) => (
-            <ProviderRow
-              key={provider.id}
-              provider={provider}
+          {groups.map((group) => (
+            <ProviderGroup
+              key={group.cloud}
+              cloud={group.cloud}
+              providers={group.providers}
+              onReorder={(ids) =>
+                void run(() =>
+                  reorderCostProviders(reorderWithinCloud(providers, group.cloud, ids))
+                )
+              }
               editing={editing}
-              reorder={reorder}
               clusterNames={clusterNames}
               onEdit={(id) => {
                 setSaveFailure(null);
@@ -260,7 +370,9 @@ export function CostProviders() {
             />
           ))}
           {editing.kind === 'new' ? (
-            <div className="setting-item setting-item-surface settings-list-row settings-list-row--new">
+            <div
+              className={`setting-item setting-item-surface settings-list-row settings-list-row--new ${ROW_CLASS}`}
+            >
               <span className="settings-list-drag-handle settings-list-drag-handle--placeholder" />
               {editor()}
             </div>

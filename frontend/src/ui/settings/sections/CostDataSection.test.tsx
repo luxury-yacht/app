@@ -86,6 +86,12 @@ const rowNames = () =>
     (name) => name.textContent
   );
 
+// Providers marked as their cloud's default: the first of that cloud in the list.
+const defaultNames = () =>
+  [...view.container.querySelectorAll<HTMLElement>('.settings-list-row')]
+    .filter((row) => row.querySelector('.status-chip')?.textContent === 'Default')
+    .map((row) => row.querySelector('.cost-provider-name')?.textContent);
+
 const toggleCluster = async (label: string) => {
   await click(labeled('Clusters'));
   await click(
@@ -220,17 +226,19 @@ describe('CostDataSection providers', () => {
     expect(rowNames()).toEqual(['keys-renamed']);
   });
 
-  it('reorders providers from the keyboard and deletes one after confirmation', async () => {
+  it('reorders providers from the keyboard, moving the default, and deletes one after confirmation', async () => {
     providers = [
       { id: 'one', name: 'one', cloud: AWS, method: PROFILE, profile: 'one', clusterIds: [] },
       { id: 'two', name: 'two', cloud: AWS, method: PROFILE, profile: 'two', clusterIds: [] },
     ];
     await view.show(<CostDataSection key="reloaded" />);
     await app.settle();
+    expect(defaultNames()).toEqual(['one']);
 
     await press(labeled('Reorder two. Use Up and Down Arrow keys.'), 'ArrowUp');
     expect(app.backend.calls('ReorderCostProviders')).toEqual([[['two', 'one']]]);
     expect(rowNames()).toEqual(['two', 'one']);
+    expect(defaultNames()).toEqual(['two']);
     // The first provider cannot move further up.
     await press(labeled('Reorder two. Use Up and Down Arrow keys.'), 'ArrowUp');
     expect(app.backend.calls('ReorderCostProviders')).toHaveLength(1);

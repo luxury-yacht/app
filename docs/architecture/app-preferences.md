@@ -47,8 +47,10 @@ their labels. A cluster's explicit provider is stored by provider ID in its
 cluster's nodes on a cloud (known from the nodes' provider IDs), the backend
 uses the cluster's explicit provider, even one for another cloud, which leaves
 the cluster with none; otherwise the first provider for that cloud in list
-order; otherwise none, and the cost views ask the user to add one. Each
-provider lists every cluster assigned to it, including contexts no longer in a
+order; otherwise none, and the cost views ask the user to add one. Settings
+shows the one list grouped by cloud, marks each group's first provider as that
+cloud's Default, and reorders a provider only within its cloud, so other
+clouds keep their positions. Each provider lists every cluster assigned to it, including contexts no longer in a
 kubeconfig. Saving a provider sets exactly its clusters, taking any of them from
 another provider; deleting one returns its clusters to automatic matching.
 Named AWS profiles resolve through the AWS SDK. An access-key provider's key ID,
