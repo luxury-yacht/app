@@ -100,8 +100,14 @@ same slot.
   surface; target parsing accepts only registered group IDs. Namespace group
   disclosure is shared across namespaces and clusters and survives collapsing
   the parent namespace; keyboard targets carry the namespace key and group ID.
-  When a subgroup expands, the namespace scroll owner rechecks the whole
-  namespace group after the animation.
+  When a subgroup expands, the sidebar scroller rechecks the whole namespace
+  group after the animation, treating the pinned heading as covered space.
+- The whole sidebar is one scroller (`.sidebar-scroll`); the namespace list
+  does not scroll on its own. Each section heading is sticky and stays pinned
+  until the next section's heading pushes it out, so the gap after a section
+  lives inside it. The scroller's `scroll-padding-top` equals the heading
+  height, so focus moves and `scrollIntoView` stop below the pinned heading
+  (checked in WKWebView). Headings reserve room for the collapse button.
 - Navigating to a grouped view reveals its category and, for namespace views,
   its parent namespace, including repeated Alt-click navigation after a manual
   collapse. Both scopes share this policy and resolve the group from available

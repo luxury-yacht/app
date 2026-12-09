@@ -562,7 +562,7 @@ describe('Sidebar', () => {
     expect(viewState().activeClusterTab).toBe('config');
   });
 
-  it('scrolls the whole expanded namespace group into view, after toggling and after its animation', async () => {
+  it('scrolls the whole expanded namespace group into view in the sidebar, clear of the pinned heading', async () => {
     // A kubeconfig context name may contain quotes; the group is still found.
     const quoted = app.cluster({ name: 'dev', context: 'team"b' });
     serveCluster(dev);
@@ -573,7 +573,11 @@ describe('Sidebar', () => {
     vi.useFakeTimers();
 
     await act(async () => toggle.click());
-    const list = requireValue(toggle.closest<HTMLElement>('.namespace-items'), 'expected the list');
+    // The whole sidebar scrolls as one list, so it is the scroll owner.
+    const list = requireValue(
+      toggle.closest<HTMLElement>('.sidebar-scroll'),
+      'expected the sidebar scroller'
+    );
     const group = requireValue(
       toggle.closest<HTMLElement>('.sidebar-namespace-group'),
       'expected the namespace group'
@@ -599,6 +603,18 @@ describe('Sidebar', () => {
     await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
     expect(scrollGroup).not.toHaveBeenCalled();
     groupBottom = 900;
+    await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
+    expect(scrollGroup).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
+
+    // A group whose top sits under the pinned Namespaces heading is not fully in view.
+    scrollGroup.mockClear();
+    groupBottom = 700;
+    const heading = requireValue(
+      group.closest('.sidebar-section')?.querySelector<HTMLElement>('h3'),
+      'expected the Namespaces heading'
+    );
+    heading.getBoundingClientRect = () => DOMRect.fromRect({ y: 200, height: 28 });
+    group.getBoundingClientRect = () => DOMRect.fromRect({ y: 210, height: groupBottom - 210 });
     await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
     expect(scrollGroup).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
   });

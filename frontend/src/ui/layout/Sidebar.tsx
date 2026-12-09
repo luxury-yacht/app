@@ -89,16 +89,19 @@ const expandSelectedNamespace = (
 const scrollExpandedNamespaceIntoView = (namespaceKey: string) => {
   const escapedKey = escapeAttributeSelectorValue(namespaceKey);
   const namespaceElement = document.querySelector(`.sidebar-item[data-namespace="${escapedKey}"]`);
-  const parentContainer = namespaceElement?.closest('.namespace-items');
+  const scroller = namespaceElement?.closest('.sidebar-scroll');
   const namespaceGroup = namespaceElement?.closest('.sidebar-namespace-group');
-  if (!namespaceElement || !parentContainer || !namespaceGroup) {
+  if (!namespaceElement || !scroller || !namespaceGroup) {
     return;
   }
 
-  const containerRect = parentContainer.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  // The section heading pins to the top of the scroller and covers what is under it.
+  const heading = namespaceGroup.closest('.sidebar-section')?.querySelector('h3');
+  const visibleTop = Math.max(scrollerRect.top, heading?.getBoundingClientRect().bottom ?? 0);
   const namespaceGroupRect = namespaceGroup.getBoundingClientRect();
   const needsScroll =
-    namespaceGroupRect.top < containerRect.top || namespaceGroupRect.bottom > containerRect.bottom;
+    namespaceGroupRect.top < visibleTop || namespaceGroupRect.bottom > scrollerRect.bottom;
   if (needsScroll) {
     namespaceGroup.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -786,7 +789,7 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
     return <ClusterDataPausedState className="sidebar-empty-message" />;
   }
   return (
-    <div className="namespace-items">
+    <>
       {props.namespaces.map((namespace) => (
         <SidebarNamespaceRow
           availableViews={availableViews}
@@ -809,7 +812,7 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
       {props.namespaceScope.scope.length > 0 ? (
         <NamespaceScopeAddRow state={props.namespaceScope} />
       ) : null}
-    </div>
+    </>
   );
 };
 
@@ -848,11 +851,11 @@ const SidebarExpandedContent = ({
     return null;
   }
   return (
-    <>
+    <div className="sidebar-scroll">
       {globalSection}
       {clusterSection}
       {namespaceSection}
-    </>
+    </div>
   );
 };
 
