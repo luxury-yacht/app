@@ -22,6 +22,15 @@ export default function CostDataSection() {
   return (
     <div className="settings-panel">
       <h2 className="settings-panel-title">Cost Data</h2>
+      <div className="settings-panel-notice">
+        ⚠️ Cost data reporting has some limitations. Currently, AWS is the only supported cloud
+        provider, and USD is the only supported currency. Support for other clouds and currencies
+        will be added in future releases.
+      </div>
+
+      <div className="settings-subgroup-label">Defaults</div>
+      <hr className="settings-subgroup-divider" />
+
       <SettingRow
         title="Separate idle costs"
         help={
@@ -50,6 +59,10 @@ export default function CostDataSection() {
           ariaLabel="Use exact precision"
         />
       </SettingRow>
+
+      <div className="settings-subgroup-label">Authentication</div>
+      <hr className="settings-subgroup-divider" />
+
       <CostProviders />
     </div>
   );
