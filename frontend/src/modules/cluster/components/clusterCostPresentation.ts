@@ -6,7 +6,7 @@
 
 import { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
-import type { CostAllocation, CostDisplayPrecision } from '@core/settings/appPreferences';
+import type { CostAllocation } from '@core/settings/appPreferences';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { assertNever } from '@shared/utils/assertNever';
 
@@ -32,8 +32,8 @@ export const COST_PERIODS = [
 export const formatPeriodCost = (
   hourlyUSD: number,
   hours: number,
-  precision: CostDisplayPrecision
-) => formatCostUSD(hourlyUSD * hours, precision);
+  exact: boolean
+) => formatCostUSD(hourlyUSD * hours, exact);
 
 /** A row's part of the cluster's priced compute, or a dash when nothing is priced. */
 export const formatCostShare = (hourlyUSD: number, totalHourlyUSD: number) =>

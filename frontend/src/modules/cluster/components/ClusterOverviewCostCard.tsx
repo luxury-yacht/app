@@ -28,13 +28,13 @@ function CostStat({ count, label }: { count: string; label: string }) {
 export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   const { state } = useClusterCostReport(clusterId);
   const allocation = usePreference('costAllocation');
-  const precision = usePreference('costDisplayPrecision');
+  const exact = usePreference('useExactCostPrecision');
   const report = readyCostReport(state);
   if (!report) {
     return null;
   }
   const { idle, workloadKinds, topNamespaces } = costOverview(report, allocation);
-  const hourly = (hourlyUSD: number) => formatPeriodCost(hourlyUSD, 1, precision);
+  const hourly = (hourlyUSD: number) => formatPeriodCost(hourlyUSD, 1, exact);
   const unpriced = unpricedNodeCount(report);
 
   return (
@@ -53,7 +53,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
       <div className="metric-stats">
         <CostStat count={hourly(report.totalHourlyUSD)} label="per hour" />
         <CostStat
-          count={formatPeriodCost(report.totalHourlyUSD, HOURS_PER_MONTH, precision)}
+          count={formatPeriodCost(report.totalHourlyUSD, HOURS_PER_MONTH, exact)}
           label="per month"
         />
         <CostStat count={hourly(idle.hourlyUSD)} label={`${idle.name} per hour`} />

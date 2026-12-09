@@ -262,7 +262,7 @@ it('does not watch cluster changes when no node can be priced', async () => {
   );
 });
 
-it('changes displayed precision of every period using the loaded report', async () => {
+it('rounds every period to cents until exact precision is turned on, using the loaded report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -292,7 +292,7 @@ it('changes displayed precision of every period using the loaded report', async 
   answerPreferenceUpdates();
   const view = await app.mountApp();
   await view.goTo({ clusterView: 'cost-namespaces' });
-  expect(firstRowCost(view)).toBe('$0.0765');
+  expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
   const reads = app.backend.calls('GetClusterCostReport').length;
 
   await act(async () => app.events.emit('open-settings'));
@@ -304,24 +304,22 @@ it('changes displayed precision of every period using the loaded report', async 
     'Cost Data settings category'
   );
   await act(async () => category.click());
-  const choice = (label: string) =>
-    requireValue(
-      [
-        ...document.querySelectorAll<HTMLButtonElement>('[aria-label="Cost precision"] button'),
-      ].find((button) => button.textContent === label),
-      label
-    );
-  expect(choice('Exact').getAttribute('aria-pressed')).toBe('true');
-  await act(async () => choice('Rounded').click());
+  const exact = requireValue(
+    document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Use exact precision"]'),
+    'Use exact precision switch'
+  );
+  expect(exact.getAttribute('aria-checked')).toBe('false');
+  await act(async () => exact.click());
   await app.settle();
   expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
-    { changes: [{ key: 'costDisplayPrecision', value: 'rounded' }] },
+    { changes: [{ key: 'useExactCostPrecision', value: true }] },
   ]);
-  expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
-
-  await act(async () => choice('Exact').click());
-  await app.settle();
+  expect(exact.getAttribute('aria-checked')).toBe('true');
   expect(firstRowCost(view)).toBe('$0.0765');
+
+  await act(async () => exact.click());
+  await app.settle();
+  expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
 
   await act(async () => app.events.emit('settings:aws-providers-changed', 'another:cluster'));

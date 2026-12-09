@@ -762,34 +762,24 @@
       "repaired": 50
     },
     {
-      "key": "costDisplayPrecision",
+      "key": "useExactCostPrecision",
       "input": null,
-      "repaired": "exact"
+      "repaired": false
     },
     {
-      "key": "costDisplayPrecision",
-      "input": "rounded",
-      "repaired": "rounded"
+      "key": "useExactCostPrecision",
+      "input": true,
+      "repaired": true
     },
     {
-      "key": "costDisplayPrecision",
-      "input": "exact",
-      "repaired": "exact"
+      "key": "useExactCostPrecision",
+      "input": false,
+      "repaired": false
     },
     {
-      "key": "costDisplayPrecision",
-      "input": "unknown-option",
-      "repaired": "exact"
-    },
-    {
-      "key": "costDisplayPrecision",
-      "input": "",
-      "repaired": "exact"
-    },
-    {
-      "key": "costDisplayPrecision",
-      "input": 7,
-      "repaired": "exact"
+      "key": "useExactCostPrecision",
+      "input": "x",
+      "repaired": false
     },
     {
       "key": "costAllocation",

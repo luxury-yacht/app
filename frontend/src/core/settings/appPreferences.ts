@@ -42,7 +42,6 @@ export type { AppPreferenceKey, AppPreferences } from './appPreferences.generate
 
 export type AppearanceMode = AppPreferences['appearanceMode'];
 export type GridTablePersistenceMode = AppPreferences['gridTablePersistenceMode'];
-export type CostDisplayPrecision = AppPreferences['costDisplayPrecision'];
 export type CostAllocation = AppPreferences['costAllocation'];
 export type ObjectPanelPosition = AppPreferences['defaultObjectPanelPosition'];
 export type { SidebarGroupScope };
@@ -759,11 +758,8 @@ export const setDefaultTablePageSize = (size: number): void => {
   );
 };
 
-export const setCostDisplayPrecision = (precision: CostDisplayPrecision): void => {
-  commitPreferenceMutation(
-    'Failed to persist cost display precision:',
-    singlePreferenceMutation('costDisplayPrecision', precision)
-  );
+export const setUseExactCostPrecision = async (exact: boolean): Promise<void> => {
+  await enqueuePreferenceMutation(singlePreferenceMutation('useExactCostPrecision', exact));
 };
 
 export const setCostAllocation = (allocation: CostAllocation): void => {

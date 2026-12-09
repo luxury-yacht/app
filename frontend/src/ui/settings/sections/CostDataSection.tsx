@@ -1,6 +1,6 @@
 import { readAWSProfileSettings, requestAppState } from '@core/app-state-access';
 import type { backend } from '@core/backend-api/models';
-import { getPreferenceMetadata, setCostDisplayPrecision } from '@core/settings/appPreferences';
+import { setUseExactCostPrecision } from '@core/settings/appPreferences';
 import {
   onAWSProvidersChanged,
   removeAWSProfile,
@@ -11,14 +11,10 @@ import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { AddAWSProvider } from './AddAWSProvider';
-import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
-
-const COST_PRECISION_OPTIONS = [
-  { value: 'rounded', label: 'Rounded' },
-  { value: 'exact', label: 'Exact' },
-] as const;
+import ToggleSwitch from '@/shared/components/ToggleSwitch';
+import { SettingRow, usePreferenceToggle } from './SettingsControls';
 
 const assignedClusters = (profile: backend.AWSProfileEntry): string[] =>
   profile.assignedClusterIds ?? [];
@@ -173,20 +169,25 @@ function AWSProfiles({ clusterId, clusterName }: { clusterId: string; clusterNam
 
 export default function CostDataSection() {
   const { selectedClusterId, selectedClusterName } = useKubeconfig();
-  const precision = usePreference('costDisplayPrecision');
-  const precisionOptions = getPreferenceMetadata('costDisplayPrecision').enumOptions;
+  const elementIdPrefix = useId();
+  const useExactPrecision = usePreference('useExactCostPrecision');
+  const handleExactPrecisionToggle = usePreferenceToggle({
+    action: 'setUseExactCostPrecision',
+    valueKey: 'exact',
+    persist: setUseExactCostPrecision,
+  });
   return (
     <div className="settings-panel">
       <h2 className="settings-panel-title">Cost Data</h2>
       <SettingRow
-        title="Cost precision"
-        help="Rounded shows cents. Exact shows up to six decimal places."
+        title="Use exact precision"
+        help="Show costs to six decimal places instead of rounding to cents."
       >
-        <SettingsChoiceButtons
-          ariaLabel="Cost precision"
-          value={precision}
-          options={COST_PRECISION_OPTIONS.filter(({ value }) => precisionOptions?.includes(value))}
-          onChange={setCostDisplayPrecision}
+        <ToggleSwitch
+          id={`${elementIdPrefix}-exact-cost-precision`}
+          checked={useExactPrecision}
+          onChange={handleExactPrecisionToggle}
+          ariaLabel="Use exact precision"
         />
       </SettingRow>
       <AWSProfiles

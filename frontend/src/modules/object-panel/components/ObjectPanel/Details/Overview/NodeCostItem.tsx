@@ -1,6 +1,5 @@
 import { backend } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
-import type { CostDisplayPrecision } from '@core/settings/appPreferences';
 import { onAWSProvidersChanged } from '@core/settings/awsProfiles';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
@@ -18,12 +17,12 @@ const EstimateStatus = backend.NodeCostEstimateStatus;
 
 function estimateLabel(
   estimate: backend.NodeCostEstimate,
-  precision: CostDisplayPrecision
+  exact: boolean
 ): string | null {
   switch (estimate.status) {
     case EstimateStatus.NodeCostEstimateStatusEstimated:
       return typeof estimate.hourlyUSD === 'number'
-        ? `${formatCostUSD(estimate.hourlyUSD, precision)} USD/hour`
+        ? `${formatCostUSD(estimate.hourlyUSD, exact)} USD/hour`
         : 'Unavailable';
     case EstimateStatus.NodeCostEstimateStatusUnconfigured:
       return 'Add an AWS provider in Settings → Cost Data.';
@@ -39,14 +38,14 @@ function estimateLabel(
   }
 }
 
-function stateLabel(state: EstimateState, precision: CostDisplayPrecision): string | null {
+function stateLabel(state: EstimateState, exact: boolean): string | null {
   switch (state.status) {
     case 'loading':
       return 'Loading…';
     case 'failed':
       return 'Unavailable';
     case 'read':
-      return estimateLabel(state.estimate, precision);
+      return estimateLabel(state.estimate, exact);
     case 'idle':
     case 'paused':
       return null;
@@ -63,7 +62,7 @@ const canRetryEstimate = (state: EstimateState) =>
 
 export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
   const { clusterId, group, version, kind, namespace, name } = target;
-  const precision = usePreference('costDisplayPrecision');
+  const exact = usePreference('useExactCostPrecision');
   const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
   const [request, setRequest] = useState<{ reason: 'startup' | 'user' }>({ reason: 'startup' });
 
@@ -100,7 +99,7 @@ export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
     };
   }, [clusterId, group, version, kind, namespace, name, request]);
 
-  const label = stateLabel(estimate, precision);
+  const label = stateLabel(estimate, exact);
   const canRetry = canRetryEstimate(estimate);
   if (!label && !canRetry) {
     return null;

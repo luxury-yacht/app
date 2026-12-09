@@ -129,9 +129,9 @@ export interface AppSettings {
     "defaultTablePageSize": number;
 
     /**
-     * "rounded" or "exact"
+     * Show costs to six decimal places instead of cents
      */
-    "costDisplayPrecision": string;
+    "useExactCostPrecision": boolean;
 
     /**
      * "requests" or "capacity"

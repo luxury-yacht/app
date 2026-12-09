@@ -10,7 +10,6 @@ import type { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
 import {
   type CostAllocation,
-  type CostDisplayPrecision,
   setCostAllocation,
 } from '@core/settings/appPreferences';
 import { usePreference } from '@core/settings/usePreference';
@@ -166,11 +165,11 @@ function useCostViewActions({
 function useCostColumns({
   config,
   report,
-  precision,
+  exact,
 }: {
   config: CostViewConfig;
   report: backend.ClusterCostReport | undefined;
-  precision: CostDisplayPrecision;
+  exact: boolean;
 }) {
   const { openWithObject } = useObjectPanel();
   const { navigateToView } = useNavigateToView();
@@ -212,7 +211,7 @@ function useCostColumns({
         cf.createTextColumn<CostRow>(
           key,
           header,
-          ({ hourlyUSD }) => formatPeriodCost(hourlyUSD, hours, precision),
+          ({ hourlyUSD }) => formatPeriodCost(hourlyUSD, hours, exact),
           costOptions
         )
       ),
@@ -226,7 +225,7 @@ function useCostColumns({
   }, [
     config.namespaced,
     openCostObject,
-    precision,
+    exact,
     showCostObjectView,
     totalHourlyUSD,
     useShortResourceNames,
@@ -238,11 +237,11 @@ function useCostColumns({
 function CostAmounts({
   label,
   hourlyUSD,
-  precision,
+  exact,
 }: {
   label: string;
   hourlyUSD: number;
-  precision: CostDisplayPrecision;
+  exact: boolean;
 }) {
   return (
     <div className="cost-totals__fact">
@@ -251,7 +250,7 @@ function CostAmounts({
         {COST_PERIODS.map(({ unit, hours }) => (
           <span key={unit} className="cost-totals__amount">
             <span className="cost-totals__value" data-cost-period={unit}>
-              {formatPeriodCost(hourlyUSD, hours, precision)}
+              {formatPeriodCost(hourlyUSD, hours, exact)}
             </span>
             <span>/{unit}</span>
           </span>
@@ -269,7 +268,7 @@ function CostTotals({
   rows,
   filtered,
   allocation,
-  precision,
+  exact,
 }: {
   config: CostViewConfig;
   report: backend.ClusterCostReport;
@@ -279,7 +278,7 @@ function CostTotals({
   /** Whether the filters hide any of the report's rows. */
   filtered: boolean;
   allocation: CostAllocation;
-  precision: CostDisplayPrecision;
+  exact: boolean;
 }) {
   const totalHourlyUSD = rows.reduce((sum, row) => sum + row.hourlyUSD, 0);
   // Only capacity-based allocation leaves cost unallocated worth showing: the
@@ -295,9 +294,9 @@ function CostTotals({
   return (
     <div className="cost-totals">
       <dl className="cost-totals__facts">
-        <CostAmounts label="Total" hourlyUSD={totalHourlyUSD} precision={precision} />
+        <CostAmounts label="Total" hourlyUSD={totalHourlyUSD} exact={exact} />
         {unallocatedHourlyUSD === null ? null : (
-          <CostAmounts label="Unallocated" hourlyUSD={unallocatedHourlyUSD} precision={precision} />
+          <CostAmounts label="Unallocated" hourlyUSD={unallocatedHourlyUSD} exact={exact} />
         )}
       </dl>
       {unpriced > 0 ? (
@@ -345,7 +344,7 @@ function ClusterCostTable({
   const config = COST_VIEWS[breakdown];
   const { state, refresh } = useClusterCostReport(clusterId);
   const allocation = usePreference('costAllocation');
-  const precision = usePreference('costDisplayPrecision');
+  const exact = usePreference('useExactCostPrecision');
   const preferredPageSize = usePreference('defaultTablePageSize');
   const report = readyCostReport(state);
   const loading = isCostReportLoading(state);
@@ -353,7 +352,7 @@ function ClusterCostTable({
     () => (report ? costRows(report, breakdown, allocation) : NO_ROWS),
     [allocation, breakdown, report]
   );
-  const { columns, openCostObject } = useCostColumns({ config, report, precision });
+  const { columns, openCostObject } = useCostColumns({ config, report, exact });
   const viewActions = useCostViewActions({
     allocated: config.allocated,
     allocation,
@@ -416,7 +415,7 @@ function ClusterCostTable({
                 rows={filteredRows}
                 filtered={filteredRows.length < rows.length}
                 allocation={allocation}
-                precision={precision}
+                exact={exact}
               />
             )
           : undefined

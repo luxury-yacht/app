@@ -10,7 +10,7 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-func TestCostDisplayPrecisionDefaultsToExactAndPersistsRounded(t *testing.T) {
+func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 	setTestConfigEnv(t)
 	preferences := newSettingsEffectsTestFixture(t).Preferences
 	path, err := preferences.getSettingsFilePath()
@@ -18,13 +18,13 @@ func TestCostDisplayPrecisionDefaultsToExactAndPersistsRounded(t *testing.T) {
 	writeTestFileWithParents(t, path, []byte(`{"preferences":{}}`), 0o644)
 	before, err := preferences.GetAppSettings()
 	require.NoError(t, err)
-	require.Equal(t, "exact", before.CostDisplayPrecision)
-	require.NoError(t, updatePreference(preferences, "costDisplayPrecision", "rounded"))
+	require.False(t, before.UseExactCostPrecision, "costs are rounded to cents by default")
+	require.NoError(t, updatePreference(preferences, "useExactCostPrecision", true))
 	preferences.appSettings = nil
 	ensurePreferencesLoaded(t, preferences)
-	require.Equal(t, "rounded", preferences.appSettings.CostDisplayPrecision)
-	require.Error(t, updatePreference(preferences, "costDisplayPrecision", "unsupported"))
-	require.Equal(t, "rounded", preferences.appSettings.CostDisplayPrecision)
+	require.True(t, preferences.appSettings.UseExactCostPrecision)
+	require.Error(t, updatePreference(preferences, "useExactCostPrecision", "exact"))
+	require.True(t, preferences.appSettings.UseExactCostPrecision)
 }
 
 func TestAWSAccessKeyProfilesAreResolvedFromTheCredentialStore(t *testing.T) {

@@ -77,7 +77,7 @@ const (
 	KeyObjPanelLogsTargetGlobalLimit            = "objPanelLogsTargetGlobalLimit"
 	KeyGridTablePersistenceMode                 = "gridTablePersistenceMode"
 	KeyDefaultTablePageSize                     = "defaultTablePageSize"
-	KeyCostDisplayPrecision                     = "costDisplayPrecision"
+	KeyUseExactCostPrecision                    = "useExactCostPrecision"
 	KeyCostAllocation                           = "costAllocation"
 	KeyDefaultObjectPanelPosition               = "defaultObjectPanelPosition"
 	KeyObjectPanelDockedRightWidth              = "objectPanelDockedRightWidth"
@@ -227,7 +227,7 @@ var preferences = []Preference{
 	ranged(KeyObjPanelLogsTargetGlobalLimit, DefaultObjPanelLogsTargetGlobalLimit, MinObjPanelLogsTargetGlobalLimit, MaxObjPanelLogsTargetGlobalLimit, NonPositiveDefault),
 	choice(KeyGridTablePersistenceMode, "shared", "grid table persistence mode", []string{"shared", "namespaced"}),
 	{Key: KeyDefaultTablePageSize, Type: Integer, Default: DefaultTablePageSize, IntOptions: TablePageSizeOptions()},
-	choice(KeyCostDisplayPrecision, "exact", "cost display precision", []string{"rounded", "exact"}),
+	flag(KeyUseExactCostPrecision, false),
 	choice(KeyCostAllocation, "requests", "cost allocation", []string{"requests", "capacity"}),
 	choice(KeyDefaultObjectPanelPosition, DefaultObjectPanelPosition, "default object panel position", []string{"right", "bottom", "floating"}),
 	ranged(KeyObjectPanelDockedRightWidth, DefaultObjectPanelDockedRightWidth, MinObjectPanelDockedRightWidth, MaxObjectPanelLayoutValue, NonPositiveDefault),

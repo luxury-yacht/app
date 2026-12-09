@@ -122,7 +122,8 @@ describe('an opened panel’s Overview', () => {
     const requests = app.backend.calls('GetNodeCostEstimate');
     expect(requests).not.toHaveLength(0);
     expect(requests).toEqual(requests.map(() => [{ ...target, clusterId: dev.clusterId }]));
-    expect(view.container.textContent).toContain('$0.0416');
+    // Costs round to cents unless exact precision is turned on.
+    expect(view.container.textContent).toContain('$0.04 USD/hour');
   });
 
   it('hands the panel’s object and desired replicas to the actions menu', async () => {
