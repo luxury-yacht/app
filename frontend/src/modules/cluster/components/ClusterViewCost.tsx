@@ -13,7 +13,6 @@ import {
   type CostDisplayPrecision,
   setCostAllocation,
 } from '@core/settings/appPreferences';
-import { describePricingIssue } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -48,6 +47,7 @@ import {
   isCostReportLoading,
   readyCostReport,
   unpricedNodeCount,
+  unpricedNodesReason,
 } from './clusterCostPresentation';
 import { useClusterCostReport } from './useClusterCostReport';
 
@@ -234,15 +234,6 @@ function useCostColumns({
   return { columns, openCostObject };
 }
 
-function CostFact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="cost-totals__fact">
-      <dt className="cost-totals__label">{label}</dt>
-      <dd className="cost-totals__amounts">{children}</dd>
-    </div>
-  );
-}
-
 /** A footer amount in every period, matching the table's cost columns. */
 function CostAmounts({
   label,
@@ -254,16 +245,19 @@ function CostAmounts({
   precision: CostDisplayPrecision;
 }) {
   return (
-    <CostFact label={label}>
-      {COST_PERIODS.map(({ unit, hours }) => (
-        <span key={unit} className="cost-totals__amount">
-          <span className="cost-totals__value" data-cost-period={unit}>
-            {formatPeriodCost(hourlyUSD, hours, precision)}
+    <div className="cost-totals__fact">
+      <dt className="cost-totals__label">{label}</dt>
+      <dd className="cost-totals__amounts">
+        {COST_PERIODS.map(({ unit, hours }) => (
+          <span key={unit} className="cost-totals__amount">
+            <span className="cost-totals__value" data-cost-period={unit}>
+              {formatPeriodCost(hourlyUSD, hours, precision)}
+            </span>
+            <span>/{unit}</span>
           </span>
-          <span>/ {unit}</span>
-        </span>
-      ))}
-    </CostFact>
+        ))}
+      </dd>
+    </div>
   );
 }
 
@@ -287,7 +281,7 @@ function CostTotals({
   // Only capacity-based allocation leaves cost unallocated worth showing: the
   // capacity no pod requested. Request-based allocation charges every
   // occupied node in full, leaving just empty nodes.
-  const unrequestedHourlyUSD =
+  const unallocatedHourlyUSD =
     config.allocated && allocation === 'capacity' ? report.capacityBased.idleHourlyUSD : null;
   const unpriced = unpricedNodeCount(report);
   const updateFailure = costUpdateFailure(state);
@@ -295,17 +289,12 @@ function CostTotals({
     <div className="cost-totals">
       <dl className="cost-totals__facts">
         <CostAmounts label="Total" hourlyUSD={totalHourlyUSD} precision={precision} />
-        {unrequestedHourlyUSD === null ? null : (
-          <CostAmounts label="Unrequested" hourlyUSD={unrequestedHourlyUSD} precision={precision} />
+        {unallocatedHourlyUSD === null ? null : (
+          <CostAmounts label="Unallocated" hourlyUSD={unallocatedHourlyUSD} precision={precision} />
         )}
-        <CostFact label="Nodes priced">
-          <span className="cost-totals__value">
-            {report.pricedNodes} of {report.totalNodes}
-          </span>
-        </CostFact>
       </dl>
       {unpriced > 0 ? (
-        <StatusChip variant="warning" tooltip={describePricingIssue(report.pricingIssue)}>
+        <StatusChip variant="warning" tooltip={unpricedNodesReason(report)}>
           {unpriced === 1 ? '1 node not priced' : `${unpriced} nodes not priced`}
         </StatusChip>
       ) : null}
@@ -383,8 +372,8 @@ function ClusterCostTable({
     columns,
     keyExtractor: costRowKey,
     persistenceOverride: persistence,
-    defaultSortKey: 'cost',
-    defaultSortDirection: 'desc',
+    defaultSortKey: 'name',
+    defaultSortDirection: 'asc',
     diagnosticsLabel: config.label,
     filterAccessors: { getKind: costRowKind, getSearchText: costRowSearchText },
     availableKinds,

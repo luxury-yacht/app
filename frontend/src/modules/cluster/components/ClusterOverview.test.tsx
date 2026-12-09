@@ -16,6 +16,7 @@
  * (test-utils/appState).
  */
 
+import { describePricingIssue } from '@core/settings/costDisplay';
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { getTabbableElements } from '@shared/components/modals/getTabbableElements';
 import { act } from 'react';
@@ -140,7 +141,7 @@ const costRow = (
 /**
  * A priced cluster's report as backend/cluster_cost_report.go builds it:
  * $10/hour across two nodes, $1 of it on an empty node under request-based
- * allocation and $3 unrequested under capacity-based allocation.
+ * allocation and $3 unallocated under capacity-based allocation.
  */
 const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
   const namespace = (name: string, hourlyUSD: number) =>
@@ -432,7 +433,7 @@ describe('ClusterOverview', () => {
     await view.goTo({ clusterView: 'overview' });
 
     expect(statValueFor('per hour')).toBe('$10.00');
-    expect(statValueFor('unrequested per hour')).toBe('$3.00');
+    expect(statValueFor('unallocated per hour')).toBe('$3.00');
     expect(costByKind()).toEqual(['$7.00', '$0.00', '$0.00', '$0.00', '$0.00', '$0.00']);
     expect(topNamespaces()).toEqual(['$4.00web', '$3.00apps']);
   });
@@ -453,8 +454,10 @@ describe('ClusterOverview', () => {
     );
     view = await app.mountApp();
 
-    expect(costCard()?.querySelector('.metrics-warning-banner')?.textContent).toBe(
-      '1 of 2 nodes priced'
+    const banner = costCard()?.querySelector('.metrics-warning-banner');
+    expect(banner?.textContent).toBe('1 of 2 nodes priced');
+    expect(banner?.getAttribute('title')).toBe(
+      describePricingIssue(backend.CostPricingIssue.CostPricingIssueRateMissing)
     );
 
     await view.selectCluster(prod);

@@ -32,11 +32,9 @@
 .cost-totals__amount {
   display: inline-flex;
   align-items: baseline;
-  gap: 0.2em;
 }
 
 .cost-totals__value {
   color: var(--color-text);
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

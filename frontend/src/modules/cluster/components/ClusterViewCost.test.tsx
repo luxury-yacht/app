@@ -1,6 +1,7 @@
 import { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
+import { describePricingIssue } from '@core/settings/costDisplay';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
@@ -34,6 +35,33 @@ const periodCosts = (view: MountedApp) =>
     (column) =>
       view.container.querySelector(`.gridtable-row [data-column="${column}"]`)?.textContent
   );
+/** The tooltip a footer chip shows on hover. */
+const chipTooltip = async (view: MountedApp, label: string) => {
+  const chip = requireValue(
+    Array.from(view.container.querySelectorAll('.cost-totals .status-chip')).find(
+      (element) => element.textContent === label
+    ),
+    `${label} chip`
+  );
+  // Only the tooltip's delays: faking animation frames strands jsdom's frame loop.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+    const text = document.body.querySelector('.tooltip')?.textContent;
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      vi.advanceTimersByTime(250);
+    });
+    return text;
+  } finally {
+    vi.useRealTimers();
+  }
+};
 const toolbarButton = (view: MountedApp, label: string) =>
   requireValue(
     view.container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`),
@@ -453,17 +481,59 @@ it('totals every row of a view beside its page controls for the chosen allocatio
   expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
   // Request-based allocation charges every occupied node in full, so there is
   // no unallocated figure to show.
-  expect(footerAmounts(view, 'Unrequested')).toEqual([]);
+  expect(footerAmounts(view, 'Unallocated')).toEqual([]);
   expect(costTotals(view)).not.toContain('Idle');
 
   await act(async () => toolbarButton(view, 'Allocation').click());
   await app.settle();
   expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
-  expect(footerAmounts(view, 'Unrequested')).toEqual([
+  expect(footerAmounts(view, 'Unallocated')).toEqual([
     'hour $18.00',
     'day $432.00',
     'month $13,140.00',
   ]);
+});
+
+it('lists each Cost view by name until the user sorts it', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  const row = (kind: string, name: string, hourlyUSD: number) => ({
+    ref: { clusterId: cluster.clusterId, group: '', version: 'v1', kind, name },
+    hourlyUSD,
+  });
+  // The backend sends rows most expensive first.
+  const breakdown = {
+    idleHourlyUSD: 0,
+    namespaces: [
+      row('Namespace', 'zeta', 5),
+      row('Namespace', 'mid', 3),
+      row('Namespace', 'alpha', 1),
+    ],
+    workloads: [],
+    pods: [],
+  };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 2,
+    pricedNodes: 2,
+    totalHourlyUSD: 9,
+    nodes: [row('Node', 'worker-b', 6), row('Node', 'worker-a', 3)],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const view = await app.mountApp();
+  const names = () =>
+    Array.from(view.container.querySelectorAll('.gridtable-row [data-column="name"]')).map(
+      (cell) => cell.textContent
+    );
+
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(names()).toEqual(['alpha', 'mid', 'zeta']);
+  await view.goTo({ clusterView: 'cost-nodes' });
+  expect(names()).toEqual(['worker-a', 'worker-b']);
 });
 
 it('keeps missing prices distinct from zero and lets the operator retry', async () => {
@@ -509,9 +579,28 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
   await act(async () => refreshButton(view).click());
   await app.settle();
   expect(costTotals(view)).toContain('$0.00');
-  // One of the two nodes has no price; it is reported, never counted as $0.
-  expect(costTotals(view)).toContain('1 node not priced');
+  // One of the two nodes has no price; it is reported, never counted as $0,
+  // and the warning names the failed lookup.
+  expect(await chipTooltip(view, '1 node not priced')).toBe(
+    describePricingIssue(backend.CostPricingIssue.CostPricingIssueRateMissing)
+  );
+  // Coverage is shown only when it is partial.
+  expect(costTotals(view)).not.toContain('Nodes priced');
   expect(view.container.querySelector('.gridtable-row')).toBeNull();
+
+  // A node the provider cannot price (Windows, not on AWS, unlabelled) has no
+  // lookup to blame.
+  app.backend.answer('GetClusterCostReport', () => ({
+    ...report,
+    status: Status.ClusterCostReportStatusReady,
+    pricedNodes: 1,
+    pricingIssue: undefined,
+  }));
+  await act(async () => refreshButton(view).click());
+  await app.settle();
+  const reason = await chipTooltip(view, '1 node not priced');
+  expect(reason).toBeTruthy();
+  expect(reason).not.toBe(describePricingIssue(undefined));
 });
 
 it('discards a cluster-wide report when the workspace narrows that cluster’s namespace scope', async () => {

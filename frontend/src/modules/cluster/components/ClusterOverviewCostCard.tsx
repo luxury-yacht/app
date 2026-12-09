@@ -4,7 +4,6 @@
  * allocation chosen in the Cost views. Shown only while the cluster has prices.
  */
 
-import { describePricingIssue } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
 import { WorkloadUsageBreakdown } from './ClusterOverviewView';
 import {
@@ -13,6 +12,7 @@ import {
   HOURS_PER_MONTH,
   readyCostReport,
   unpricedNodeCount,
+  unpricedNodesReason,
 } from './clusterCostPresentation';
 import { useClusterCostReport } from './useClusterCostReport';
 
@@ -42,7 +42,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
       <div className="overview-section-header">
         <h2>Compute Cost</h2>
         {unpriced > 0 ? (
-          <div className="metrics-warning-banner" title={describePricingIssue(report.pricingIssue)}>
+          <div className="metrics-warning-banner" title={unpricedNodesReason(report)}>
             <span className="metrics-warning-banner__dot" />
             <span className="metrics-warning-banner__text">
               {report.pricedNodes} of {report.totalNodes} nodes priced

@@ -55,9 +55,9 @@ export const costRows = (
  * full price to its pods, so only nodes without pods are idle; capacity-based
  * allocation leaves the capacity no pod requested.
  */
-export const idleCost = (report: backend.ClusterCostReport, allocation: CostAllocation) =>
+const idleCost = (report: backend.ClusterCostReport, allocation: CostAllocation) =>
   allocation === 'capacity'
-    ? { name: 'unrequested', hourlyUSD: report.capacityBased.idleHourlyUSD }
+    ? { name: 'unallocated', hourlyUSD: report.capacityBased.idleHourlyUSD }
     : { name: 'idle', hourlyUSD: report.requestBased.idleHourlyUSD };
 
 // The workload kinds the Overview colors; anything else (bare pods, owners
@@ -95,6 +95,16 @@ export function costOverview(report: backend.ClusterCostReport, allocation: Cost
 
 export const unpricedNodeCount = (report: backend.ClusterCostReport) =>
   Math.max(0, report.totalNodes - report.pricedNodes);
+
+/**
+ * Why some nodes have no price: the price lookup that failed, or else a node
+ * the provider cannot price at all (backend/resources/nodes/pricing.go), which
+ * records no issue.
+ */
+export const unpricedNodesReason = ({ pricingIssue }: backend.ClusterCostReport) =>
+  pricingIssue
+    ? describePricingIssue(pricingIssue)
+    : 'Only Linux EC2 and EKS Fargate nodes with region and instance-type labels can be priced.';
 
 /** The report on screen, if it has prices to show. */
 export const readyCostReport = (state: ClusterCostReportState) =>
