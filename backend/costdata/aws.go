@@ -3,6 +3,7 @@ package costdata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -15,7 +16,45 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/pricing"
 	"github.com/aws/aws-sdk-go-v2/service/pricing/types"
+	"github.com/aws/smithy-go"
 )
+
+// Pricing failures wrap one of these so callers can tell the user what to fix;
+// the wrapped cause keeps the AWS detail for the application log.
+var (
+	// ErrCredentials means the provider's configuration or credentials could
+	// not be loaded, or AWS rejected them.
+	ErrCredentials = errors.New("AWS credentials are unavailable")
+	// ErrAccessDenied means AWS authenticated the provider but denied the
+	// pricing request.
+	ErrAccessDenied = errors.New("AWS denied the pricing request")
+	// ErrRateMissing means the price list returned no single usable hourly rate.
+	ErrRateMissing = errors.New("AWS price list has no usable on-demand rate")
+)
+
+// credentialErrorCodes are the AWS JSON-protocol codes for rejected credentials.
+var credentialErrorCodes = []string{
+	"UnrecognizedClientException", "InvalidSignatureException", "IncompleteSignature",
+	"ExpiredTokenException", "InvalidClientTokenId", "SignatureDoesNotMatch",
+}
+
+// classifyPricingRequestError marks an AWS API error that the provider's
+// credentials or permissions caused. Other errors (network, throttling, service
+// failures) pass through unchanged.
+func classifyPricingRequestError(err error) error {
+	var apiErr smithy.APIError
+	if !errors.As(err, &apiErr) {
+		return err
+	}
+	switch {
+	case apiErr.ErrorCode() == "AccessDeniedException":
+		return fmt.Errorf("%w: %w", ErrAccessDenied, err)
+	case slices.Contains(credentialErrorCodes, apiErr.ErrorCode()):
+		return fmt.Errorf("%w: %w", ErrCredentials, err)
+	default:
+		return err
+	}
+}
 
 type AWSAccessKey struct {
 	AccessKeyID     string `json:"accessKeyId"`
@@ -24,6 +63,8 @@ type AWSAccessKey struct {
 }
 
 type AWSAuthentication struct {
+	// Name is the saved provider's display name, for logs.
+	Name      string
 	Profile   string
 	AccessKey *AWSAccessKey
 }
@@ -49,7 +90,16 @@ func NewAWSPriceLookup(ctx context.Context, auth AWSAuthentication) (*AWSPriceLo
 	}
 	cfg, err := config.LoadDefaultConfig(ctx, options...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrCredentials, err)
+	}
+	// Retrieve once up front so an expired SSO session or a profile without
+	// credentials reports as a credential failure. The config's credentials
+	// cache keeps the result for the pricing requests.
+	if cfg.Credentials == nil {
+		return nil, fmt.Errorf("%w: the provider has no credentials", ErrCredentials)
+	}
+	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCredentials, err)
 	}
 	return &AWSPriceLookup{client: pricing.NewFromConfig(cfg)}, nil
 }
@@ -86,7 +136,7 @@ func (lookup *AWSPriceLookup) queryProducts(ctx context.Context, service string,
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {
-			return nil, err
+			return nil, classifyPricingRequestError(err)
 		}
 		products = append(products, page.PriceList...)
 	}
@@ -115,11 +165,11 @@ func hourlyPriceFromProducts(products []string) (float64, error) {
 		rates = append(rates, matches...)
 	}
 	if len(rates) == 0 {
-		return 0, fmt.Errorf("on-demand price is missing")
+		return 0, fmt.Errorf("%w: no hourly rate was returned", ErrRateMissing)
 	}
 	for _, rate := range rates[1:] {
 		if rate != rates[0] {
-			return 0, fmt.Errorf("price list returned conflicting on-demand rates")
+			return 0, fmt.Errorf("%w: the price list returned conflicting rates", ErrRateMissing)
 		}
 	}
 	return rates[0], nil
@@ -141,7 +191,7 @@ func ec2HourlyRates(product string) ([]float64, error) {
 		} `json:"terms"`
 	}
 	if err := json.Unmarshal([]byte(product), &entry); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrRateMissing, err)
 	}
 	var hourly []float64
 	for _, term := range entry.Terms.OnDemand {
@@ -166,7 +216,7 @@ func (p priceDimension) isHourly() bool {
 func (p priceDimension) hourlyUSD() (float64, error) {
 	price, err := strconv.ParseFloat(p.PricePerUnit["USD"], 64)
 	if err != nil || price < 0 || math.IsNaN(price) || math.IsInf(price, 0) {
-		return 0, fmt.Errorf("price list returned an invalid hourly USD rate")
+		return 0, fmt.Errorf("%w: the price list returned an invalid hourly USD rate", ErrRateMissing)
 	}
 	return price, nil
 }

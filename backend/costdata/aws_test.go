@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,7 +76,34 @@ func TestEC2ListPriceLooksUpRegionalHourlyOnDemandCompute(t *testing.T) {
 func TestEC2ListPriceReportsMissingRate(t *testing.T) {
 	query := func(context.Context, map[string]string) ([]string, error) { return nil, nil }
 	_, err := ec2ListPrice(t.Context(), query, "us-west-2", "t3.medium")
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrRateMissing)
+}
+
+func TestPricingFailuresSayWhetherCredentialsOrPermissionsFailed(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.Header().Set("X-Amzn-ErrorType", "AccessDeniedException")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"AccessDeniedException","message":"not authorized to perform: pricing:GetProducts"}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("AWS_ENDPOINT_URL_PRICING", server.URL)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	_, err := AWSOnDemandEC2Price(ctx, AWSAuthentication{Name: "missing", Profile: "missing"}, "us-east-1", "c6a.large")
+	require.ErrorIs(t, err, ErrCredentials)
+	require.Zero(t, requests.Load(), "a provider without credentials must not reach AWS")
+
+	key := &AWSAccessKey{AccessKeyID: "TESTKEY", SecretAccessKey: "fixture-secret"}
+	_, err = AWSOnDemandEC2Price(ctx, AWSAuthentication{Name: "billing", AccessKey: key}, "us-east-1", "c6a.large")
+	require.ErrorIs(t, err, ErrAccessDenied)
+	require.ErrorContains(t, err, "pricing:GetProducts")
+	require.NotErrorIs(t, err, ErrCredentials)
 }
 
 func TestStaticAccessKeySignsFargatePricingWithSessionToken(t *testing.T) {

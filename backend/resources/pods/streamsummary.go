@@ -47,9 +47,10 @@ func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners R
 type ReplicaSetOwnerLookup func(namespace, name string) (metav1.OwnerReference, bool)
 
 // CostWorkloadRef identifies the controller to which the pod's compute cost is
-// attributed. A ReplicaSet contributes to its Deployment when that owner is known.
-func CostWorkloadRef(clusterID string, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup) *resourcemodel.ResourceRef {
-	owner := resolvePodOwner(pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), nil)
+// attributed. A ReplicaSet contributes to its Deployment and a Job to its
+// CronJob when that owner is known, as in the pod rows.
+func CostWorkloadRef(clusterID string, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwners JobControllerOwnerLookup) *resourcemodel.ResourceRef {
+	owner := resolvePodOwner(pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwners)
 	gv, err := schema.ParseGroupVersion(owner.apiVersion)
 	if err != nil {
 		return nil

@@ -66,6 +66,7 @@ type PreferencesCommands interface {
 	RemoveAWSProfile(string) error
 	SetZoomLevel(int) error
 	SetClusterAWSProfile(string, string) error
+	UnassignAWSProfile(string) error
 	UpdateAppPreferences(UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error)
 	UpdateTheme(UpdateThemeRequest) error
 	ValidateThemeClusterPattern(string) ThemeClusterPatternValidationResult
@@ -386,6 +387,10 @@ func (s *DesktopService) RemoveAWSProfile(name string) error {
 
 func (s *DesktopService) SetClusterAWSProfile(clusterID, profile string) error {
 	return s.preferences.SetClusterAWSProfile(clusterID, profile)
+}
+
+func (s *DesktopService) UnassignAWSProfile(name string) error {
+	return s.preferences.UnassignAWSProfile(name)
 }
 
 func (s *DesktopService) GetNodeCostEstimate(ctx context.Context, ref resourcemodel.ResourceRef) (NodeCostEstimate, error) {

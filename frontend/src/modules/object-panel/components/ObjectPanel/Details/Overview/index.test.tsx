@@ -10,6 +10,7 @@
  * given.
  */
 
+import { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
@@ -94,7 +95,15 @@ describe('an opened panel’s Overview', () => {
     app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
     let pricingAvailable = false;
     app.backend.answer('GetNodeCostEstimate', () =>
-      pricingAvailable ? { status: 'estimated', hourlyUSD: 0.0416 } : { status: 'unavailable' }
+      pricingAvailable
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusUnavailable,
+            issue: backend.CostPricingIssue.CostPricingIssueCredentials,
+          }
     );
 
     await openPanel(node);
@@ -105,7 +114,8 @@ describe('an opened panel’s Overview', () => {
       ),
       'price retry control'
     );
-    expect(retry.closest('.overview-item')?.textContent).toContain('Unavailable');
+    // The operator learns the provider's credentials are what to fix.
+    expect(retry.closest('.overview-item')?.textContent).toContain('credentials');
     pricingAvailable = true;
     await act(async () => retry.click());
     await app.settle();

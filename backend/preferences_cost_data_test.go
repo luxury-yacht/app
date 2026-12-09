@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/costdata"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 )
@@ -47,7 +48,7 @@ func TestAWSAccessKeyProfilesAreResolvedFromTheCredentialStore(t *testing.T) {
 	require.NotContains(t, string(data), input.SessionToken)
 	settings, err := p.GetAWSProfileSettings("config:sandbox")
 	require.NoError(t, err)
-	require.Equal(t, []AWSProfileEntry{{Name: "billing", Assigned: true, AccessKey: true}}, settings.Profiles)
+	require.Equal(t, []AWSProfileEntry{{Name: "billing", AssignedClusterIDs: []string{"config:sandbox"}, AccessKey: true}}, settings.Profiles)
 	auth, err := p.resolveAWSAuth("config:sandbox")
 	require.NoError(t, err)
 	require.NotNil(t, auth.AccessKey)
@@ -82,28 +83,38 @@ func TestAWSProviderSettingsStayConsistentWhenCredentialStoreIsUnavailable(t *te
 	settings, err := p.GetAWSProfileSettings("config:sandbox")
 	require.NoError(t, err)
 	require.Equal(t, []AWSProfileEntry{{Name: "billing", AccessKey: true}}, settings.Profiles)
-	_, err = p.resolveAWSAuth("config:sandbox")
-	require.Error(t, err)
+	auth, err := p.resolveAWSAuth("config:sandbox")
+	require.ErrorIs(t, err, costdata.ErrCredentials)
+	require.Equal(t, "billing", auth.Name)
 }
 
-func TestLegacyAWSProfileAssignmentsJoinTheLibraryInDeterministicOrder(t *testing.T) {
+func TestAWSProviderAssignmentsAreListedAndCanBeClearedEverywhere(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
-	settingsPath, err := preferences.getSettingsFilePath()
+	p := newSettingsEffectsTestFixture(t).Preferences
+	require.NoError(t, p.AddAWSProfile("billing"))
+	require.NoError(t, p.AddAWSProfile("backup"))
+	// A context removed from the kubeconfig keeps its cluster settings section.
+	require.NoError(t, p.SetClusterAWSProfile("config:removed", "billing"))
+	require.NoError(t, p.SetClusterAWSProfile("config:prod", "billing"))
+	require.NoError(t, p.SetClusterAWSProfile("config:dev", "backup"))
+	_, err := p.saveClusterAllowedNamespaces("config:prod", []string{"apps"})
 	require.NoError(t, err)
-	writeTestFileWithParents(t, settingsPath, []byte(`{"clusters":{"config:z":{"awsProfile":"team-z"},"config:a":{"awsProfile":"team-a"}}}`), 0o644)
+	settings, err := p.GetAWSProfileSettings("config:dev")
+	require.NoError(t, err)
+	require.Equal(t, []AWSProfileEntry{
+		{Name: "billing", AssignedClusterIDs: []string{"config:prod", "config:removed"}},
+		{Name: "backup", AssignedClusterIDs: []string{"config:dev"}},
+	}, settings.Profiles)
+	require.ErrorContains(t, p.RemoveAWSProfile("billing"), "config:removed")
 
-	settings, err := preferences.GetAWSProfileSettings("config:z")
-	require.NoError(t, err)
-	require.Equal(t, "team-z", settings.AssignedProfile)
-	require.Equal(t, []AWSProfileEntry{{Name: "team-a", Assigned: true}, {Name: "team-z", Assigned: true}}, settings.Profiles)
-	fallback, err := preferences.resolveAWSAuth("config:new")
-	require.NoError(t, err)
-	require.Equal(t, "team-a", fallback.Profile)
-
-	require.NoError(t, preferences.SetClusterAWSProfile("config:z", ""))
-	settings, err = preferences.GetAWSProfileSettings("config:z")
+	require.Error(t, p.UnassignAWSProfile("unsaved"))
+	require.NoError(t, p.UnassignAWSProfile("billing"))
+	require.NoError(t, p.RemoveAWSProfile("billing"))
+	settings, err = p.GetAWSProfileSettings("config:prod")
 	require.NoError(t, err)
 	require.Empty(t, settings.AssignedProfile)
-	require.Equal(t, []AWSProfileEntry{{Name: "team-a", Assigned: true}, {Name: "team-z"}}, settings.Profiles)
+	require.Equal(t, []AWSProfileEntry{{Name: "backup", AssignedClusterIDs: []string{"config:dev"}}}, settings.Profiles)
+	namespaces, err := p.clusterAllowedNamespaces("config:prod")
+	require.NoError(t, err)
+	require.Equal(t, []string{"apps"}, namespaces)
 }

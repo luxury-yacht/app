@@ -10,9 +10,11 @@ import (
 )
 
 type AWSProfileEntry struct {
-	Name      string `json:"name"`
-	Assigned  bool   `json:"assigned"`
-	AccessKey bool   `json:"accessKey"`
+	Name string `json:"name"`
+	// AssignedClusterIDs lists every cluster explicitly assigned to the
+	// provider, including clusters whose kubeconfig context no longer exists.
+	AssignedClusterIDs []string `json:"assignedClusterIds"`
+	AccessKey          bool     `json:"accessKey"`
 }
 
 type AWSProfileSettings struct {
@@ -27,15 +29,24 @@ func (p *PreferencesService) GetAWSProfileSettings(clusterID string) (AWSProfile
 	if err != nil {
 		return AWSProfileSettings{}, err
 	}
-	assigned := make(map[string]bool)
-	for _, cluster := range settings.Clusters {
-		assigned[cluster.AWSProfile] = true
-	}
 	profiles := make([]AWSProfileEntry, 0, len(settings.AWSProfiles))
 	for _, name := range settings.AWSProfiles {
-		profiles = append(profiles, AWSProfileEntry{Name: name, Assigned: assigned[name], AccessKey: settings.AWSKeyIDs[name] != ""})
+		profiles = append(profiles, AWSProfileEntry{
+			Name: name, AssignedClusterIDs: settings.clustersAssignedTo(name), AccessKey: settings.AWSKeyIDs[name] != "",
+		})
 	}
 	return AWSProfileSettings{Profiles: profiles, AssignedProfile: settings.Clusters[clusterID].AWSProfile}, nil
+}
+
+// clustersAssignedTo returns, in ID order, the clusters assigned to a provider.
+func (settings *settingsFile) clustersAssignedTo(name string) []string {
+	var clusterIDs []string
+	for _, id := range slices.Sorted(maps.Keys(settings.Clusters)) {
+		if settings.Clusters[id].AWSProfile == name {
+			clusterIDs = append(clusterIDs, id)
+		}
+	}
+	return clusterIDs
 }
 
 func (p *PreferencesService) AddAWSProfile(name string) error {
@@ -45,7 +56,7 @@ func (p *PreferencesService) AddAWSProfile(name string) error {
 	}
 	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
 		if slices.Contains(settings.AWSProfiles, name) {
-			return fmt.Errorf("AWS profile %q is already saved", name)
+			return fmt.Errorf("AWS provider %q is already saved", name)
 		}
 		settings.AWSProfiles = append(settings.AWSProfiles, name)
 		return nil
@@ -63,10 +74,8 @@ func (p *PreferencesService) RemoveAWSProfile(name string) error {
 	if index < 0 {
 		return fmt.Errorf("AWS provider %q is not saved", name)
 	}
-	for _, cluster := range settings.Clusters {
-		if cluster.AWSProfile == name {
-			return fmt.Errorf("AWS provider %q is assigned to a cluster", name)
-		}
+	if assigned := settings.clustersAssignedTo(name); len(assigned) != 0 {
+		return fmt.Errorf("AWS provider %q is assigned to %s", name, strings.Join(assigned, ", "))
 	}
 	if settings.AWSKeyIDs[name] != "" {
 		return p.removeAWSAccessKeyLocked(settings, name, index)
@@ -81,11 +90,28 @@ func (p *PreferencesService) SetClusterAWSProfile(clusterID, name string) error 
 	}
 	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
 		if name != "" && !slices.Contains(settings.AWSProfiles, name) {
-			return fmt.Errorf("AWS profile %q is not saved", name)
+			return fmt.Errorf("AWS provider %q is not saved", name)
 		}
 		section := settings.Clusters[clusterID]
 		section.AWSProfile = name
 		settings.setClusterSection(clusterID, section)
+		return nil
+	})
+}
+
+// UnassignAWSProfile returns every cluster assigned to the provider to
+// Automatic, including clusters that can no longer be opened, so the provider
+// can be removed.
+func (p *PreferencesService) UnassignAWSProfile(name string) error {
+	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
+		if !slices.Contains(settings.AWSProfiles, name) {
+			return fmt.Errorf("AWS provider %q is not saved", name)
+		}
+		for _, clusterID := range settings.clustersAssignedTo(name) {
+			section := settings.Clusters[clusterID]
+			section.AWSProfile = ""
+			settings.setClusterSection(clusterID, section)
+		}
 		return nil
 	})
 }
@@ -119,24 +145,8 @@ func (p *PreferencesService) resolveAWSAuth(clusterID string) (costdata.AWSAuthe
 	return p.authForAWSProfile(settings, settings.AWSProfiles[0])
 }
 
-func normalizeAWSProfileSettings(settings *settingsFile) {
-	names := slices.Clone(settings.AWSProfiles)
-	// Older settings stored profile names only on clusters. Retain those
-	// assignments and add their names in cluster ID order for a stable default.
-	for _, id := range slices.Sorted(maps.Keys(settings.Clusters)) {
-		cluster := settings.Clusters[id]
-		name := strings.TrimSpace(cluster.AWSProfile)
-		if name != cluster.AWSProfile {
-			cluster.AWSProfile = name
-			settings.Clusters[id] = cluster
-		}
-		if name != "" {
-			names = append(names, name)
-		}
-	}
-	settings.AWSProfiles = uniqueAWSProfileNames(names)
-}
-
+// uniqueAWSProfileNames repairs a hand-edited provider library: names are
+// trimmed, blank entries dropped, and duplicates removed.
 func uniqueAWSProfileNames(names []string) []string {
 	var profiles []string
 	seen := make(map[string]bool, len(names))

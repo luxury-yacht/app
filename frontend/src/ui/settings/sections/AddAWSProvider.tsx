@@ -116,7 +116,7 @@ export function AddAWSProvider({
         />
         {!keyAuth && (
           <button type="submit" className="button generic" disabled={!canAdd}>
-            Add profile
+            Add provider
           </button>
         )}
       </SettingRow>
@@ -129,7 +129,7 @@ export function AddAWSProvider({
             disabled={disabled}
           />
           <button type="submit" className="button generic" disabled={!canAdd}>
-            Add profile
+            Add provider
           </button>
         </>
       ) : null}

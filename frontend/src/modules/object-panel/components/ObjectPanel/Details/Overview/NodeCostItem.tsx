@@ -1,37 +1,70 @@
-import type { backend } from '@core/backend-api/models';
+import { backend } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
 import type { CostDisplayPrecision } from '@core/settings/appPreferences';
 import { onAWSProvidersChanged } from '@core/settings/awsProfiles';
-import { formatCostUSD } from '@core/settings/costDisplay';
+import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
+import { assertNever } from '@shared/utils/assertNever';
 import { useEffect, useState } from 'react';
 import { OverviewItem } from './shared/OverviewItem';
+
+// The panel's view of a price read: before it settles, paused, or the backend's estimate.
+type EstimateState =
+  | { status: 'idle' | 'loading' | 'paused' | 'failed' }
+  | { status: 'read'; estimate: backend.NodeCostEstimate };
+
+const EstimateStatus = backend.NodeCostEstimateStatus;
 
 function estimateLabel(
   estimate: backend.NodeCostEstimate,
   precision: CostDisplayPrecision
 ): string | null {
   switch (estimate.status) {
-    case 'estimated':
+    case EstimateStatus.NodeCostEstimateStatusEstimated:
       return typeof estimate.hourlyUSD === 'number'
         ? `${formatCostUSD(estimate.hourlyUSD, precision)} USD/hour`
         : 'Unavailable';
-    case 'unconfigured':
-      return 'Add an AWS profile in Settings → Cost Data.';
-    case 'loading':
-      return 'Loading…';
-    case 'unavailable':
-      return 'Unavailable';
-    default:
+    case EstimateStatus.NodeCostEstimateStatusUnconfigured:
+      return 'Add an AWS provider in Settings → Cost Data.';
+    case EstimateStatus.NodeCostEstimateStatusUnavailable:
+      return estimate.issue
+        ? `Unavailable. ${describePricingIssue(estimate.issue)}`
+        : 'Unavailable';
+    case EstimateStatus.NodeCostEstimateStatusUnsupported:
+    case EstimateStatus.$zero:
       return null;
+    default:
+      return assertNever(estimate.status, 'node cost estimate status');
   }
 }
+
+function stateLabel(state: EstimateState, precision: CostDisplayPrecision): string | null {
+  switch (state.status) {
+    case 'loading':
+      return 'Loading…';
+    case 'failed':
+      return 'Unavailable';
+    case 'read':
+      return estimateLabel(state.estimate, precision);
+    case 'idle':
+    case 'paused':
+      return null;
+    default:
+      return assertNever(state, 'node cost estimate state');
+  }
+}
+
+const canRetryEstimate = (state: EstimateState) =>
+  state.status === 'paused' ||
+  state.status === 'failed' ||
+  (state.status === 'read' &&
+    state.estimate.status === EstimateStatus.NodeCostEstimateStatusUnavailable);
 
 export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
   const { clusterId, group, version, kind, namespace, name } = target;
   const precision = usePreference('costDisplayPrecision');
-  const [estimate, setEstimate] = useState<backend.NodeCostEstimate>({ status: 'idle' });
+  const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
   const [request, setRequest] = useState<{ reason: 'startup' | 'user' }>({ reason: 'startup' });
 
   useEffect(
@@ -52,12 +85,14 @@ export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
     })
       .then((result) => {
         if (current) {
-          setEstimate(result.data ?? { status: 'paused' });
+          setEstimate(
+            result.data ? { status: 'read', estimate: result.data } : { status: 'paused' }
+          );
         }
       })
       .catch(() => {
         if (current) {
-          setEstimate({ status: 'unavailable' });
+          setEstimate({ status: 'failed' });
         }
       });
     return () => {
@@ -65,8 +100,8 @@ export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
     };
   }, [clusterId, group, version, kind, namespace, name, request]);
 
-  const label = estimateLabel(estimate, precision);
-  const canRetry = estimate.status === 'paused' || estimate.status === 'unavailable';
+  const label = stateLabel(estimate, precision);
+  const canRetry = canRetryEstimate(estimate);
   if (!label && !canRetry) {
     return null;
   }

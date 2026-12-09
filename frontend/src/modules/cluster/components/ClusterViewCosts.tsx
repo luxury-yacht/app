@@ -1,12 +1,13 @@
-import type { backend } from '@core/backend-api/models';
+import { backend } from '@core/backend-api/models';
 import { useClusterWorkspaceSnapshot } from '@core/cluster-workspace/useClusterWorkspace';
 import {
+  type ClusterCostReportState,
   getClusterCostReportState,
   loadClusterCostReport,
   subscribeClusterCostReport,
 } from '@core/data-access/clusterCostReports';
 import type { CostDisplayPrecision } from '@core/settings/appPreferences';
-import { formatCostUSD } from '@core/settings/costDisplay';
+import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -19,6 +20,7 @@ import { createTextColumn } from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { TABLE_PAGE_SIZE_OPTIONS } from '@shared/components/tables/pageSizeOptions';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
+import { assertNever } from '@shared/utils/assertNever';
 import {
   buildRequiredCanonicalObjectRowKey,
   buildRequiredObjectReference,
@@ -68,16 +70,57 @@ const detailColumns: GridColumnDefinition<backend.ClusterCostRow>[] = [
 ];
 const costRowKey = ({ ref }: backend.ClusterCostRow) => buildRequiredCanonicalObjectRowKey(ref);
 
-const priceMessages: Record<string, string> = {
-  idle: 'Calculating compute costs…',
-  loading: 'Calculating compute costs…',
-  paused: 'Automatic refresh is paused.',
-  unconfigured: 'Add an AWS provider in Settings → Cost Data.',
-  scoped: 'Cluster-wide pod visibility is required to allocate node costs.',
-  empty: 'No nodes are available to price.',
-  unsupported: 'No Linux EC2 or EKS Fargate nodes were found.',
-  unavailable: 'Compute pricing is unavailable for this cluster.',
-};
+const Status = backend.ClusterCostReportStatus;
+
+function reportStatusMessage({ status, pricingIssue }: backend.ClusterCostReport): string {
+  switch (status) {
+    case Status.ClusterCostReportStatusUnconfigured:
+      return 'Add an AWS provider in Settings → Cost Data.';
+    case Status.ClusterCostReportStatusScoped:
+      return 'Cluster-wide pod visibility is required to allocate node costs.';
+    case Status.ClusterCostReportStatusEmpty:
+      return 'No nodes are available to price.';
+    case Status.ClusterCostReportStatusUnsupported:
+      return 'No Linux EC2 or EKS Fargate nodes were found.';
+    // A ready report shows its breakdown instead of a message.
+    case Status.ClusterCostReportStatusReady:
+    case Status.ClusterCostReportStatusUnavailable:
+    case Status.$zero:
+      return describePricingIssue(pricingIssue);
+    default:
+      return assertNever(status, 'cost report status');
+  }
+}
+
+function CostStatusMessage({ state }: { state: ClusterCostReportState }) {
+  switch (state.status) {
+    case 'idle':
+    case 'loading':
+      return 'Calculating compute costs…';
+    case 'paused':
+      return 'Automatic refresh is paused.';
+    case 'unavailable':
+      return describePricingIssue(state.issue);
+    case 'error':
+      return <ErrorSurface kind="operational" error={state.error} />;
+    case 'loaded':
+      return reportStatusMessage(state.report);
+    default:
+      return assertNever(state, 'cost report state');
+  }
+}
+
+// Explains why the report on screen is the previous one.
+function updateFailureMessage(state: ClusterCostReportState): string | null {
+  switch (state.status) {
+    case 'unavailable':
+      return `Could not update estimates. ${describePricingIssue(state.issue)} Showing the previous report.`;
+    case 'error':
+      return 'Could not update estimates. Showing the previous report.';
+    default:
+      return null;
+  }
+}
 
 function useClusterCostReport(clusterId: string, scopeRevision: number) {
   const subscribe = useCallback(
@@ -90,7 +133,8 @@ function useClusterCostReport(clusterId: string, scopeRevision: number) {
   );
   const state = useSyncExternalStore(subscribe, snapshot);
   useEffect(() => {
-    const reason = snapshot().report?.status === 'ready' ? 'foreground' : 'startup';
+    const reason =
+      snapshot().report?.status === Status.ClusterCostReportStatusReady ? 'foreground' : 'startup';
     void loadClusterCostReport(clusterId, scopeRevision, reason);
   }, [clusterId, scopeRevision, snapshot]);
   return { state, refresh: () => void loadClusterCostReport(clusterId, scopeRevision, 'user') };
@@ -173,8 +217,16 @@ function CostBreakdown({
           </dd>
         </div>
       </dl>
+      {report.pricingIssue ? (
+        <p className="cluster-costs-pricing-issue">
+          Some nodes are not priced. {describePricingIssue(report.pricingIssue)}
+        </p>
+      ) : null}
       {report.ownerResolutionLimited ? (
-        <p>Some workload totals use ReplicaSets because their Deployment owners are unavailable.</p>
+        <p>
+          Some workload totals use ReplicaSets or Jobs because their Deployment or CronJob owners
+          are unavailable.
+        </p>
       ) : null}
       <div className="cluster-costs-controls">
         <div className="cluster-costs-choice">
@@ -227,10 +279,10 @@ function ClusterCosts({ clusterId, scopeRevision }: { clusterId: string; scopeRe
   const { state, refresh } = useClusterCostReport(clusterId, scopeRevision);
   const [algorithm, setAlgorithm] = useState<Algorithm>('requestBased');
   const [group, setGroup] = useState<Group>('namespaces');
-  const status = state.status === 'loaded' ? state.report.status : state.status;
-  const report = state.report?.status === 'ready' ? state.report : undefined;
-  const isLoading = status === 'idle' || status === 'loading';
-  const showPrevious = status === 'unavailable' || status === 'error';
+  const report =
+    state.report?.status === Status.ClusterCostReportStatusReady ? state.report : undefined;
+  const isLoading = state.status === 'idle' || state.status === 'loading';
+  const updateFailure = updateFailureMessage(state);
   return (
     <section className="cluster-costs" aria-label="Cluster compute costs">
       <div className="cluster-costs-controls">
@@ -239,9 +291,7 @@ function ClusterCosts({ clusterId, scopeRevision }: { clusterId: string; scopeRe
           Refresh estimates
         </button>
         {report && isLoading ? <span role="status">Updating estimates…</span> : null}
-        {report && showPrevious ? (
-          <span role="status">Could not update estimates. Showing the previous report.</span>
-        ) : null}
+        {report && updateFailure ? <span role="status">{updateFailure}</span> : null}
       </div>
       {report ? (
         <CostBreakdown
@@ -253,11 +303,7 @@ function ClusterCosts({ clusterId, scopeRevision }: { clusterId: string; scopeRe
         />
       ) : (
         <div role="status">
-          {state.status === 'error' ? (
-            <ErrorSurface kind="operational" error={state.error} />
-          ) : (
-            priceMessages[status]
-          )}
+          <CostStatusMessage state={state} />
         </div>
       )}
     </section>

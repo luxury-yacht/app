@@ -131,13 +131,15 @@ func (p *PreferencesService) resetAWSAccessKeysLocked() error {
 func (p *PreferencesService) authForAWSProfile(settings *settingsFile, name string) (costdata.AWSAuthentication, error) {
 	id := settings.AWSKeyIDs[name]
 	if id == "" {
-		return costdata.AWSAuthentication{Profile: name}, nil
+		return costdata.AWSAuthentication{Name: name, Profile: name}, nil
 	}
 	key, err := p.awsAccessKeys.get(id)
 	if err != nil {
-		return costdata.AWSAuthentication{}, err
+		// The provider exists but its credentials cannot be read; callers
+		// explain this as a credential problem rather than a request failure.
+		return costdata.AWSAuthentication{Name: name}, fmt.Errorf("%w: %w", costdata.ErrCredentials, err)
 	}
-	return costdata.AWSAuthentication{AccessKey: &costdata.AWSAccessKey{
+	return costdata.AWSAuthentication{Name: name, AccessKey: &costdata.AWSAccessKey{
 		AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken,
 	}}, nil
 }

@@ -79,6 +79,11 @@ causes Kubernetes API work. Mechanics and transport live in
   acquire/release only the changed clusters.
 - A lease is consumer demand. An open background workspace is not demand for
   expensive producers that only feed visible data.
+- The cluster cost report store holds a `nodes` query lease for the active
+  cluster while that cluster's report is ready or empty, including after Costs
+  closes, so a later visit knows whether nodes or pods changed. It releases the
+  lease when the report stops qualifying, the active cluster changes, or the
+  report is invalidated. Changes recalculate at most once a minute.
 - Scoped leases declare `query` or `snapshot` demand with independent reference
   counts over one shared live source (subscription, readiness, permission,
   stream health, source clocks, fallback polling). Query demand owns the

@@ -5,6 +5,7 @@ import {
   onAWSProvidersChanged,
   removeAWSProfile,
   setClusterAWSProfile,
+  unassignAWSProfile,
 } from '@core/settings/awsProfiles';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
@@ -19,10 +20,14 @@ const COST_PRECISION_OPTIONS = [
   { value: 'exact', label: 'Exact' },
 ] as const;
 
+const assignedClusters = (profile: backend.AWSProfileEntry): string[] =>
+  profile.assignedClusterIds ?? [];
+
+// Names every assigned cluster, including ones whose context no longer exists.
 const describeAWSProfile = (profile: backend.AWSProfileEntry): string =>
   [
     profile.accessKey ? 'Access key' : 'AWS profile',
-    profile.assigned ? 'Assigned to a cluster' : '',
+    assignedClusters(profile).length ? `Assigned to ${assignedClusters(profile).join(', ')}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -99,11 +104,22 @@ function AWSProfiles({ clusterId, clusterName }: { clusterId: string; clusterNam
       <AddAWSProvider disabled={disabled} profiles={profiles} save={save} />
       {profiles.map((profile) => (
         <SettingRow key={profile.name} title={profile.name} help={describeAWSProfile(profile)}>
+          {assignedClusters(profile).length ? (
+            <button
+              type="button"
+              className="button generic"
+              aria-label={`Unassign AWS provider ${profile.name}`}
+              disabled={disabled}
+              onClick={() => void save(() => unassignAWSProfile(profile.name))}
+            >
+              Unassign
+            </button>
+          ) : null}
           <button
             type="button"
             className="button generic"
-            aria-label={`Remove AWS profile ${profile.name}`}
-            disabled={disabled || profile.assigned}
+            aria-label={`Remove AWS provider ${profile.name}`}
+            disabled={disabled || assignedClusters(profile).length > 0}
             onClick={() => void save(() => removeAWSProfile(profile.name))}
           >
             Remove
@@ -112,11 +128,11 @@ function AWSProfiles({ clusterId, clusterName }: { clusterId: string; clusterNam
       ))}
       {clusterId ? (
         <SettingRow
-          title="Cluster AWS profile"
-          help={`Choose a profile for ${clusterName}. Automatic uses the first saved AWS profile.`}
+          title="Cluster AWS provider"
+          help={`Choose a provider for ${clusterName}. Automatic uses the first saved provider.`}
         >
           <Dropdown
-            ariaLabel="Cluster AWS profile"
+            ariaLabel="Cluster AWS provider"
             options={options}
             value={settings?.assignedProfile ?? ''}
             disabled={disabled || profiles.length === 0}
@@ -128,14 +144,14 @@ function AWSProfiles({ clusterId, clusterName }: { clusterId: string; clusterNam
           />
         </SettingRow>
       ) : (
-        <p>Open a cluster to assign its AWS profile.</p>
+        <p>Open a cluster to assign its AWS provider.</p>
       )}
       {readFailure ? (
         <div role="alert">
           <ErrorSurface
             kind="operational"
             error={readFailure.error}
-            customMessage="Could not load AWS profiles."
+            customMessage="Could not load AWS providers."
           />
           <button className="button generic" type="button" onClick={reload}>
             Retry
@@ -147,7 +163,7 @@ function AWSProfiles({ clusterId, clusterName }: { clusterId: string; clusterNam
           <ErrorSurface
             kind="operational"
             error={saveFailure.error}
-            customMessage="Could not update AWS profiles."
+            customMessage="Could not update AWS providers."
           />
         </p>
       ) : null}

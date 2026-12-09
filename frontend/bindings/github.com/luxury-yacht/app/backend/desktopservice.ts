@@ -611,6 +611,10 @@ export function SubmitNamedWorkspaceCapture(window: string, id: string, view: pa
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SubmitNamedWorkspaceCapture", window, id, view, failure);
 }
 
+export function UnassignAWSProfile(name: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.UnassignAWSProfile", name);
+}
+
 export function UpdateAppPreferences(request: $models.UpdateAppPreferencesRequest): $CancellablePromise<$models.UpdateAppPreferencesResponse | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.UpdateAppPreferences", request);
 }

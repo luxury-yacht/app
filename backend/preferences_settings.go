@@ -261,7 +261,7 @@ func normalizeSettingsFile(settings *settingsFile) *settingsFile {
 		settings.Preferences.Themes,
 		defaultThemeFromPreferences(settings.Preferences),
 	)
-	normalizeAWSProfileSettings(settings)
+	settings.AWSProfiles = uniqueAWSProfileNames(settings.AWSProfiles)
 
 	return settings
 }

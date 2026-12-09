@@ -137,7 +137,12 @@ export interface AWSAccessKey {
 
 export interface AWSProfileEntry {
     "name": string;
-    "assigned": boolean;
+
+    /**
+     * AssignedClusterIDs lists every cluster explicitly assigned to the
+     * provider, including clusters whose kubeconfig context no longer exists.
+     */
+    "assignedClusterIds": string[] | null;
     "accessKey": boolean;
 }
 
@@ -268,16 +273,45 @@ export interface ClusterCostBreakdown {
 }
 
 export interface ClusterCostReport {
-    "status": string;
+    "status": ClusterCostReportStatus;
     "clusterId": string;
     "totalHourlyUSD": number;
     "pricedNodes": number;
     "totalNodes": number;
     "ownerResolutionLimited": boolean;
+
+    /**
+     * PricingIssue explains the first AWS pricing failure, for an unavailable
+     * report or one with unpriced nodes.
+     */
+    "pricingIssue"?: CostPricingIssue;
     "nodes": ClusterCostRow[] | null;
     "requestBased": ClusterCostBreakdown;
     "capacityBased": ClusterCostBreakdown;
 }
+
+/**
+ * ClusterCostReportStatus says whether a cluster cost report has allocations
+ * or why it has none.
+ */
+export enum ClusterCostReportStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ClusterCostReportStatusReady = "ready",
+
+    /**
+     * ClusterCostReportStatusScoped: the user's namespace scope hides pods
+     * that share the nodes, so allocation would be misleading.
+     */
+    ClusterCostReportStatusScoped = "scoped",
+    ClusterCostReportStatusEmpty = "empty",
+    ClusterCostReportStatusUnsupported = "unsupported",
+    ClusterCostReportStatusUnconfigured = "unconfigured",
+    ClusterCostReportStatusUnavailable = "unavailable",
+};
 
 export interface ClusterCostRow {
     "ref": resourcemodel$0.ResourceRef;
@@ -461,6 +495,39 @@ export interface ContainerPortInfo {
     "name"?: string;
     "protocol"?: string;
 }
+
+/**
+ * CostPricingIssue says why AWS pricing failed, so the UI can say what to fix.
+ * The application log keeps the AWS detail.
+ */
+export enum CostPricingIssue {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * CostPricingIssueCredentials: the provider's AWS configuration or
+     * credentials could not be loaded, or AWS rejected them.
+     */
+    CostPricingIssueCredentials = "credentials",
+
+    /**
+     * CostPricingIssueAccessDenied: AWS denied pricing:GetProducts.
+     */
+    CostPricingIssueAccessDenied = "access-denied",
+
+    /**
+     * CostPricingIssueRateMissing: the price list had no usable on-demand rate.
+     */
+    CostPricingIssueRateMissing = "rate-missing",
+
+    /**
+     * CostPricingIssueRequestFailed: network, throttling, timeout, or an AWS
+     * service failure.
+     */
+    CostPricingIssueRequestFailed = "request-failed",
+};
 
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated
@@ -819,9 +886,25 @@ export interface LogEntry {
 }
 
 export interface NodeCostEstimate {
-    "status": string;
+    "status": NodeCostEstimateStatus;
     "hourlyUSD"?: number | null;
+    "issue"?: CostPricingIssue;
 }
+
+/**
+ * NodeCostEstimateStatus is the outcome of a node's hourly price lookup.
+ */
+export enum NodeCostEstimateStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    NodeCostEstimateStatusEstimated = "estimated",
+    NodeCostEstimateStatusUnsupported = "unsupported",
+    NodeCostEstimateStatusUnconfigured = "unconfigured",
+    NodeCostEstimateStatusUnavailable = "unavailable",
+};
 
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated

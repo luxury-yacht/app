@@ -76,7 +76,7 @@ describe('SettingsModal', () => {
     let saved = false;
     app.backend.answer('GetAWSProfileSettings', () => ({
       assignedProfile: '',
-      profiles: saved ? [{ name: 'billing', assigned: false, accessKey: true }] : [],
+      profiles: saved ? [{ name: 'billing', assignedClusterIds: [], accessKey: true }] : [],
     }));
     app.backend.answer('AddAWSAccessKeyProfile', () => {
       saved = true;
@@ -117,7 +117,7 @@ describe('SettingsModal', () => {
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
     }
-    await act(async () => button('Add profile').click());
+    await act(async () => button('Add provider').click());
     await app.settle();
     expect(app.backend.calls('AddAWSAccessKeyProfile')).toEqual([
       [
@@ -133,7 +133,7 @@ describe('SettingsModal', () => {
     expect(field('Session token').value).toBe('');
   });
 
-  it('adds reusable AWS profiles, assigns one, and clears the assignment to use automatic selection', async () => {
+  it('adds reusable AWS providers, assigns one, and clears the assignment to use automatic selection', async () => {
     const clusterId = view.owners().kubeconfig.selectedClusterId;
     const savedProfiles: string[] = [];
     let assignedProfile = '';
@@ -141,7 +141,7 @@ describe('SettingsModal', () => {
       assignedProfile,
       profiles: savedProfiles.map((name) => ({
         name,
-        assigned: name === assignedProfile,
+        assignedClusterIds: name === assignedProfile ? [clusterId] : [],
         accessKey: false,
       })),
     }));
@@ -164,9 +164,9 @@ describe('SettingsModal', () => {
     );
     const add = requireValue(
       Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
-        (button) => button.textContent === 'Add profile'
+        (button) => button.textContent === 'Add provider'
       ),
-      'add profile button'
+      'add provider button'
     );
     for (const name of ['z-pricing', 'a-pricing']) {
       await act(async () => {
@@ -182,7 +182,7 @@ describe('SettingsModal', () => {
     expect(app.backend.calls('AddAWSProfile')).toEqual([['z-pricing'], ['a-pricing']]);
     const assignment = () =>
       requireValue(
-        document.querySelector<HTMLButtonElement>('button[aria-label="Cluster AWS profile"]'),
+        document.querySelector<HTMLButtonElement>('button[aria-label="Cluster AWS provider"]'),
         'profile assignment'
       );
     const choose = async (label: string) => {
@@ -199,7 +199,7 @@ describe('SettingsModal', () => {
     const remove = () =>
       requireValue(
         document.querySelector<HTMLButtonElement>(
-          'button[aria-label="Remove AWS profile a-pricing"]'
+          'button[aria-label="Remove AWS provider a-pricing"]'
         ),
         'remove profile'
       );
@@ -207,6 +207,8 @@ describe('SettingsModal', () => {
     await choose('a-pricing');
     expect(app.backend.calls('SetClusterAWSProfile')).toEqual([[clusterId, 'a-pricing']]);
     expect(remove().disabled).toBe(true);
+    // The provider lists the cluster that keeps it from being removed.
+    expect(remove().closest('.settings-row')?.textContent).toContain(clusterId);
     await press('Escape');
     await app.settle();
     await openSettings();
@@ -219,6 +221,35 @@ describe('SettingsModal', () => {
     await act(async () => remove().click());
     await app.settle();
     expect(app.backend.calls('RemoveAWSProfile')).toEqual([['a-pricing']]);
+  });
+
+  it('clears every assignment of a provider, including clusters that cannot be opened, so it can be removed', async () => {
+    let assignedClusterIds = ['config:removed', 'config:staging'];
+    app.backend.answer('GetAWSProfileSettings', () => ({
+      assignedProfile: '',
+      profiles: [{ name: 'billing', assignedClusterIds, accessKey: false }],
+    }));
+    app.backend.answer('UnassignAWSProfile', () => {
+      assignedClusterIds = [];
+    });
+    await act(async () => category('Cost Data').click());
+    await app.settle();
+    const control = (label: string) =>
+      requireValue(
+        document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`),
+        label
+      );
+    const row = () => control('Remove AWS provider billing').closest('.settings-row');
+    expect(control('Remove AWS provider billing').disabled).toBe(true);
+    expect(row()?.textContent).toContain('config:removed');
+    expect(row()?.textContent).toContain('config:staging');
+
+    await act(async () => control('Unassign AWS provider billing').click());
+    await app.settle();
+    expect(app.backend.calls('UnassignAWSProfile')).toEqual([['billing']]);
+    expect(control('Remove AWS provider billing').disabled).toBe(false);
+    expect(row()?.textContent).not.toContain('config:removed');
+    expect(document.querySelector('button[aria-label="Unassign AWS provider billing"]')).toBeNull();
   });
 
   it('keeps the categories at one Tab stop and moves their focus with the arrow keys', async () => {

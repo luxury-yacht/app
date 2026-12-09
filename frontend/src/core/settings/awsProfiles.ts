@@ -3,6 +3,7 @@ import {
   AddAWSProfile,
   RemoveAWSProfile,
   SetClusterAWSProfile,
+  UnassignAWSProfile,
 } from '@core/backend-api';
 import type { backend } from '@core/backend-api/models';
 import { emitBroadcastEvent, onBroadcastEvent } from '@core/desktop-runtime';
@@ -44,4 +45,10 @@ export async function removeAWSProfile(name: string): Promise<void> {
 export async function setClusterAWSProfile(clusterId: string, name: string): Promise<void> {
   await SetClusterAWSProfile(clusterId, name);
   await broadcastAWSProvidersChanged(clusterId);
+}
+
+/** Returns every cluster assigned to the provider to Automatic. */
+export async function unassignAWSProfile(name: string): Promise<void> {
+  await UnassignAWSProfile(name);
+  await broadcastAWSProvidersChanged();
 }

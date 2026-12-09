@@ -140,6 +140,7 @@ export {
   StartShellSession,
   StopPortForward,
   SubmitNamedWorkspaceCapture,
+  UnassignAWSProfile,
   UpdateAppPreferences,
   UpdateFavorite,
   UpdateTheme,

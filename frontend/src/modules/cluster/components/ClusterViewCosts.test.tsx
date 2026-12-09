@@ -1,4 +1,4 @@
-import type { backend } from '@core/backend-api/models';
+import { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
@@ -7,6 +7,7 @@ import { installAppStateHarness } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
+const Status = backend.ClusterCostReportStatus;
 
 afterEach(() => vi.useRealTimers());
 
@@ -28,7 +29,7 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
   const breakdown = { idleHourlyUSD: 0, namespaces: [namespace], workloads: [], pods: [] };
   const original: backend.ClusterCostReport = {
     clusterId: cluster.clusterId,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     ownerResolutionLimited: false,
     totalNodes: 1,
     pricedNodes: 1,
@@ -89,7 +90,10 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
   expect(rowPrice()).toBe('$3.00');
 
   await view.goTo({ clusterView: 'namespaces' });
-  app.backend.answer('GetClusterCostReport', () => ({ ...original, status: 'scoped' }));
+  app.backend.answer('GetClusterCostReport', () => ({
+    ...original,
+    status: Status.ClusterCostReportStatusScoped,
+  }));
   await act(async () => app.events.emit('cluster:scope:changed', { clusterId: cluster.clusterId }));
   await view.goTo({ clusterView: 'costs' });
   await act(async () => settleOldScope(original));
@@ -97,14 +101,14 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
   expect(summary()).toBeUndefined();
 });
 
-it('recalculates for node and scheduled pod object signals and ignores metrics', async () => {
+it('coalesces node and scheduled pod signals into one recalculation a minute after the last check', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
   const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
   app.backend.answer('GetClusterCostReport', () => ({
     clusterId: cluster.clusterId,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     ownerResolutionLimited: false,
     totalNodes: 1,
     pricedNodes: 1,
@@ -117,7 +121,8 @@ it('recalculates for node and scheduled pod object signals and ignores metrics',
   await view.goTo({ clusterView: 'costs' });
   const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
   expect(app.streams.active()).toContain(`nodes ${scope}`);
-  const reads = app.backend.calls('GetClusterCostReport').length;
+  const reads = () => app.backend.calls('GetClusterCostReport').length;
+  const initialReads = reads();
   const ring = async (clock: 'object' | 'metric', version: string) => {
     await act(async () => app.streams.ring('nodes', scope, clock, version));
     await act(async () => {
@@ -125,24 +130,60 @@ it('recalculates for node and scheduled pod object signals and ignores metrics',
     });
     await app.settle();
   };
+  const elapse = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+    await app.settle();
+  };
 
   vi.useFakeTimers();
   await ring('metric', 'metrics-1');
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
   await ring('object', 'scheduled-pod-change');
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  await ring('object', 'node-change');
+  // Pod churn must not rebuild the report on every change.
+  expect(reads()).toBe(initialReads);
+  await elapse(60_000);
+  expect(reads()).toBe(initialReads + 1);
+  await elapse(60_000);
+  expect(reads()).toBe(initialReads + 1);
 
   await view.goTo({ clusterView: 'namespaces' });
   expect(app.streams.active()).toContain(`nodes ${scope}`);
-  await ring('object', 'node-change');
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  await ring('object', 'change-while-away');
+  await elapse(60_000);
+  expect(reads()).toBe(initialReads + 1);
   await view.goTo({ clusterView: 'costs' });
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 2);
+  expect(reads()).toBe(initialReads + 2);
 
-  await act(async () => vi.advanceTimersByTimeAsync(15 * 60_000 - 1));
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 2);
-  await act(async () => vi.advanceTimersByTimeAsync(1));
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 3);
+  await elapse(15 * 60_000 - 1);
+  expect(reads()).toBe(initialReads + 2);
+  await elapse(1);
+  expect(reads()).toBe(initialReads + 3);
+});
+
+it('does not watch cluster changes when no node can be priced', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'gke' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusUnsupported,
+    ownerResolutionLimited: false,
+    totalNodes: 3,
+    pricedNodes: 0,
+    totalHourlyUSD: 0,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'costs' });
+  expect(app.backend.calls('GetClusterCostReport')).not.toHaveLength(0);
+  expect(app.streams.active()).not.toContain(
+    `nodes ${buildClusterRefreshScope('nodes', cluster.clusterId)}`
+  );
 });
 
 it('changes displayed precision from Cost Data settings using the loaded report', async () => {
@@ -162,7 +203,7 @@ it('changes displayed precision from Cost Data settings using the loaded report'
   const breakdown = { idleHourlyUSD: 0, namespaces: [namespace], workloads: [], pods: [] };
   app.backend.answer('GetClusterCostReport', () => ({
     clusterId: cluster.clusterId,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     ownerResolutionLimited: false,
     pricedNodes: 1,
     totalNodes: 1,
@@ -283,7 +324,7 @@ it('switches allocation modes on the same cluster price report', async () => {
   };
   app.backend.answer('GetClusterCostReport', () => ({
     clusterId: cluster.clusterId,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     ownerResolutionLimited: false,
     pricedNodes: 1,
     totalNodes: 1,
@@ -382,7 +423,8 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
   const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
   const report: backend.ClusterCostReport = {
     clusterId: cluster.clusterId,
-    status: 'unavailable',
+    status: Status.ClusterCostReportStatusUnavailable,
+    pricingIssue: backend.CostPricingIssue.CostPricingIssueAccessDenied,
     ownerResolutionLimited: false,
     totalNodes: 2,
     pricedNodes: 0,
@@ -407,18 +449,23 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
 
   await act(async () => resolveFirstRead(report));
   await app.settle();
-  expect(costs.querySelector('[role="status"]')).not.toBeNull();
+  // The reason names the permission the provider is missing.
+  expect(costs.querySelector('[role="status"]')?.textContent).toContain('pricing:GetProducts');
   expect(costs.querySelector('.cluster-costs-summary')).toBeNull();
   expect(refresh.disabled).toBe(false);
 
   app.backend.answer('GetClusterCostReport', () => ({
     ...report,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     pricedNodes: 1,
+    pricingIssue: backend.CostPricingIssue.CostPricingIssueRateMissing,
   }));
   await act(async () => refresh.click());
   await app.settle();
   expect(costs.querySelector('.cluster-costs-summary')?.textContent).toContain('$0.00');
+  expect(costs.querySelector('.cluster-costs-pricing-issue')?.textContent).toContain(
+    'on-demand rate'
+  );
   expect(costs.querySelector('.gridtable-row')).toBeNull();
 });
 
@@ -429,7 +476,7 @@ it('discards a cluster-wide report when the workspace narrows that cluster’s n
   const breakdown = { idleHourlyUSD: 2, namespaces: [], workloads: [], pods: [] };
   let report: backend.ClusterCostReport = {
     clusterId: cluster.clusterId,
-    status: 'ready',
+    status: Status.ClusterCostReportStatusReady,
     ownerResolutionLimited: false,
     totalNodes: 1,
     pricedNodes: 1,
@@ -443,7 +490,7 @@ it('discards a cluster-wide report when the workspace narrows that cluster’s n
   await view.goTo({ clusterView: 'costs' });
   expect(view.container.querySelector('.cluster-costs-summary')?.textContent).toContain('$2.00');
 
-  report = { ...report, status: 'scoped' };
+  report = { ...report, status: Status.ClusterCostReportStatusScoped };
   await act(async () => app.events.emit('cluster:scope:changed', { clusterId: cluster.clusterId }));
   await app.settle();
   expect(view.container.querySelector('.cluster-costs-summary')).toBeNull();

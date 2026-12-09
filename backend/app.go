@@ -172,8 +172,11 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		nodeMaintenanceStore:         nodeMaintenanceStore,
 		operations:                   operations,
 	})
-	nodeCosts := newNodeCostService(preferences.resolveAWSAuth, resources.nodeForPricing,
-		preferences.clusterAllowedNamespaces, resources.readClusterCostInputs)
+	nodeCosts := newNodeCostService(nodeCostSources{
+		resolveProfile: preferences.resolveAWSAuth, readNode: resources.nodeForPricing,
+		readCostScope: preferences.clusterAllowedNamespaces,
+		readCostNodes: resources.readClusterCostNodes, readCostPods: resources.readClusterCostPods,
+	}, appLogs.Logger())
 	refresh := newRefreshCoordinator(RefreshCoordinatorDependencies{
 		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace,
 		Attention: attention, Logger: appLogs.Logger(),

@@ -1,4 +1,4 @@
-import type { backend } from '@core/backend-api/models';
+import { backend } from '@core/backend-api/models';
 import { clusterWorkspaceStore } from '@core/cluster-workspace/clusterWorkspaceStore';
 import { type AppEvents, eventBus } from '@core/events';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
@@ -10,21 +10,30 @@ import { acquireRefreshDomainLease, releaseRefreshDomainLease, requestData } fro
 import { readClusterCostReport } from './readers';
 import type { DataRequestReason } from './types';
 
-type CostReportState =
-  | { status: 'idle' | 'loading' | 'paused' | 'unavailable'; report?: backend.ClusterCostReport }
+// `report` on a state other than loaded is the last ready report, kept on screen.
+export type ClusterCostReportState =
+  | { status: 'idle' | 'loading' | 'paused'; report?: backend.ClusterCostReport }
+  | {
+      status: 'unavailable';
+      issue?: backend.CostPricingIssue;
+      report?: backend.ClusterCostReport;
+    }
   | { status: 'loaded'; report: backend.ClusterCostReport }
   | { status: 'error'; error: unknown; report?: backend.ClusterCostReport };
 
 interface CostReportEntry {
   scopeRevision: number;
-  state: CostReportState;
+  state: ClusterCostReportState;
   inputsChanged: boolean;
   checkedAt?: number;
   fallbackTimer?: ReturnType<typeof setTimeout>;
 }
 
 const COST_REPORT_MAX_AGE_MS = 15 * 60_000;
-const emptyState: CostReportState = { status: 'idle' };
+// Pod churn on a busy cluster must not rebuild the report on every change.
+const COST_REPORT_MIN_INTERVAL_MS = 60_000;
+const ReportStatus = backend.ClusterCostReportStatus;
+const emptyState: ClusterCostReportState = { status: 'idle' };
 const reports = new Map<string, CostReportEntry>();
 const listeners = new Map<string, Set<() => void>>();
 let inputWatch: { clusterId: string; scope: string; objectClock?: string } | undefined;
@@ -56,14 +65,17 @@ function reconcileCostInputWatch() {
   const { visibleClusterId } = clusterWorkspaceStore.getSnapshot();
   const status = reports.get(visibleClusterId)?.state.report?.status;
   // The Nodes object clock also advances when the pod store changes a scheduled pod.
-  const canWatch = status === 'ready' || status === 'empty' || status === 'unsupported';
+  // Only a priced or empty cluster changes its report when nodes or pods change.
+  const canWatch =
+    status === ReportStatus.ClusterCostReportStatusReady ||
+    status === ReportStatus.ClusterCostReportStatusEmpty;
   watchCostInputs(canWatch ? visibleClusterId : undefined);
 }
 
 export function getClusterCostReportState(
   clusterId: string,
   scopeRevision: number
-): CostReportState {
+): ClusterCostReportState {
   const entry = reports.get(clusterId);
   return entry?.scopeRevision === scopeRevision ? entry.state : emptyState;
 }
@@ -98,25 +110,32 @@ function cancelFallback(entry: CostReportEntry) {
 
 const canRefreshAutomatically = () => !document.hidden && getPreference('autoRefreshEnabled');
 
-function scheduleFallback(
-  clusterId: string,
-  entry: CostReportEntry,
-  delay = COST_REPORT_MAX_AGE_MS
-) {
+function scheduleFallback(clusterId: string, entry: CostReportEntry, delay: number) {
   cancelFallback(entry);
   if (listeners.has(clusterId) && canRefreshAutomatically()) {
     entry.fallbackTimer = setTimeout(() => {
-      void loadClusterCostReport(clusterId, entry.scopeRevision, 'background');
+      const reason = entry.inputsChanged ? 'stream-signal' : 'background';
+      void loadClusterCostReport(clusterId, entry.scopeRevision, reason);
     }, delay);
   }
 }
 
+// freshFor is how long a loaded report holds off automatic reads: the maximum
+// age, or the minimum interval once its cluster's nodes or pods changed.
 function freshFor(entry: CostReportEntry | undefined): number {
-  if (entry?.state.status !== 'loaded' || entry.inputsChanged || entry.checkedAt === undefined) {
+  if (entry?.state.status !== 'loaded' || entry.checkedAt === undefined) {
     return 0;
   }
   const age = Math.max(0, Date.now() - entry.checkedAt);
-  return Math.max(0, COST_REPORT_MAX_AGE_MS - age);
+  const interval = entry.inputsChanged ? COST_REPORT_MIN_INTERVAL_MS : COST_REPORT_MAX_AGE_MS;
+  return Math.max(0, interval - age);
+}
+
+// changeDelay holds a recalculation for changed nodes or pods until a minute
+// after the last check, whatever that check returned.
+function changeDelay(entry: CostReportEntry): number {
+  const age = entry.checkedAt === undefined ? Infinity : Math.max(0, Date.now() - entry.checkedAt);
+  return Math.max(0, COST_REPORT_MIN_INTERVAL_MS - age);
 }
 
 function handleCostInputSignal({ domain, scope }: AppEvents['refresh:stream-signal']) {
@@ -130,11 +149,13 @@ function handleCostInputSignal({ domain, scope }: AppEvents['refresh:stream-sign
   }
   watch.objectClock = objectClock;
   const entry = reports.get(watch.clusterId);
-  if (entry) {
-    entry.inputsChanged = true;
-    if (listeners.has(watch.clusterId) && canRefreshAutomatically()) {
-      void loadClusterCostReport(watch.clusterId, entry.scopeRevision, 'stream-signal');
-    }
+  if (!entry) {
+    return;
+  }
+  entry.inputsChanged = true;
+  // A read in flight schedules the recalculation when it settles.
+  if (entry.state.status !== 'loading') {
+    scheduleFallback(watch.clusterId, entry, changeDelay(entry));
   }
 }
 
@@ -152,7 +173,7 @@ async function readReport(
   clusterId: string,
   reason: DataRequestReason,
   retained?: backend.ClusterCostReport
-): Promise<CostReportState> {
+): Promise<ClusterCostReportState> {
   try {
     const { data } = await requestData({
       resource: 'cluster-cost-report',
@@ -166,8 +187,8 @@ async function readReport(
     if (data.clusterId !== clusterId) {
       throw new Error('The cost report belongs to a different cluster.');
     }
-    return data.status === 'unavailable'
-      ? { status: 'unavailable', report: retained }
+    return data.status === ReportStatus.ClusterCostReportStatusUnavailable
+      ? { status: 'unavailable', issue: data.pricingIssue, report: retained }
       : { status: 'loaded', report: data };
   } catch (error) {
     const code = errorStatusOf(error)?.code;
@@ -194,7 +215,8 @@ export async function loadClusterCostReport(
     cancelFallback(currentEntry);
   }
   const report = previous?.state.report;
-  const retained = report?.status === 'ready' ? report : undefined;
+  const retained =
+    report?.status === ReportStatus.ClusterCostReportStatusReady ? report : undefined;
   const entry: CostReportEntry = {
     scopeRevision,
     inputsChanged: false,
@@ -210,11 +232,11 @@ export async function loadClusterCostReport(
   entry.state = state;
   entry.checkedAt = Date.now();
   publish(clusterId);
-  if (entry.inputsChanged && listeners.has(clusterId) && canRefreshAutomatically()) {
-    void loadClusterCostReport(clusterId, scopeRevision, 'stream-signal');
-  } else {
-    scheduleFallback(clusterId, entry);
-  }
+  scheduleFallback(
+    clusterId,
+    entry,
+    entry.inputsChanged ? changeDelay(entry) : COST_REPORT_MAX_AGE_MS
+  );
 }
 
 function invalidateCostReports(clusterId = '', reconcile = false) {
