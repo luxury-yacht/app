@@ -334,7 +334,7 @@ export function CostProviders() {
 
   return (
     <SettingRow
-      title="Authentication Providers"
+      title="Providers"
       help={
         <>
           Cost calculation requires authentication to your cloud provider to fetch pricing data.
