@@ -66,10 +66,24 @@ interface GroupedViewDefinition<Scope extends SidebarGroupScope>
   readonly sidebarLabel?: string;
 }
 
+// The cluster sidebar's headed sections, in order. Overview leads the first.
+export const CLUSTER_SIDEBAR_SECTIONS = [
+  { id: 'insights', label: 'Insights' },
+  { id: 'cluster', label: 'Cluster' },
+] as const;
+
+export type ClusterSidebarSectionId = (typeof CLUSTER_SIDEBAR_SECTIONS)[number]['id'];
+
+interface ClusterViewDefinition extends GroupedViewDefinition<'cluster'> {
+  // Every view in a sidebar group shares the group's section.
+  readonly sidebarSection: ClusterSidebarSectionId;
+}
+
 export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'insights',
     id: 'attention',
     label: 'Attention',
     description: 'Review cluster objects that currently need operator attention',
@@ -78,6 +92,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'insights',
     id: 'api-resources',
     // CustomResourceDefinitions are listed here, as the custom kinds they define.
     listDomain: 'cluster-api-resources',
@@ -88,14 +103,16 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
-    id: 'browse',
-    label: 'Browse',
-    description: 'Inspect the inventory of all catalogued Kubernetes objects',
-    keywords: ['browse', 'inventory', 'cluster', 'catalog', 'objects'],
+    sidebarSection: 'insights',
+    id: 'identities',
+    label: 'Identities',
+    description: 'View users and groups referenced by RBAC bindings',
+    keywords: ['identities', 'users', 'groups', 'access', 'subjects'],
   },
   {
     scope: 'cluster',
     sidebarGroup: 'cost',
+    sidebarSection: 'insights',
     id: 'cost-nodes',
     label: 'Node Cost',
     sidebarLabel: 'Nodes',
@@ -105,6 +122,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'cost',
+    sidebarSection: 'insights',
     id: 'cost-namespaces',
     label: 'Namespace Cost',
     sidebarLabel: 'Namespaces',
@@ -114,6 +132,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'cost',
+    sidebarSection: 'insights',
     id: 'cost-workloads',
     label: 'Workload Cost',
     sidebarLabel: 'Workloads',
@@ -123,6 +142,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'cost',
+    sidebarSection: 'insights',
     id: 'cost-pods',
     label: 'Pod Cost',
     sidebarLabel: 'Pods',
@@ -132,6 +152,16 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'cluster',
+    id: 'browse',
+    label: 'Browse',
+    description: 'Inspect the inventory of all catalogued Kubernetes objects',
+    keywords: ['browse', 'inventory', 'cluster', 'catalog', 'objects'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'primary',
+    sidebarSection: 'cluster',
     id: 'events',
     listDomain: 'cluster-events',
     label: 'Events',
@@ -140,15 +170,8 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'primary',
-    id: 'identities',
-    label: 'Identities',
-    description: 'View users and groups referenced by RBAC bindings',
-    keywords: ['identities', 'users', 'groups', 'access', 'subjects'],
-  },
-  {
-    scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'config',
     listDomain: 'cluster-config',
     label: 'Config',
@@ -158,6 +181,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'namespaces',
     listDomain: 'namespaces',
     label: 'Namespaces',
@@ -167,6 +191,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'nodes',
     listDomain: 'nodes',
     label: 'Nodes',
@@ -176,6 +201,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'rbac',
     listDomain: 'cluster-rbac',
     label: 'RBAC',
@@ -185,6 +211,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'storage',
     listDomain: 'cluster-storage',
     label: 'Storage',
@@ -194,6 +221,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'custom',
     label: 'Custom Resources',
     description: 'View cluster-scoped custom resources',
@@ -202,6 +230,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'cert-manager',
     resourceFamily: 'cert-manager',
     label: 'Cert Manager',
@@ -211,6 +240,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'external-secrets',
     resourceFamily: 'external-secrets',
     label: 'External Secrets',
@@ -220,6 +250,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'karpenter',
     resourceFamily: 'karpenter',
     label: 'Karpenter',
@@ -233,7 +264,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
       'nodeoverlays',
     ],
   },
-] as const satisfies readonly GroupedViewDefinition<'cluster'>[];
+] as const satisfies readonly ClusterViewDefinition[];
 
 export const NAMESPACE_VIEW_DESCRIPTORS = [
   {

@@ -198,28 +198,28 @@ describe('Sidebar', () => {
     serveCluster(dev);
     view = await app.mountApp();
 
-    const clusterItems = requireValue(
-      sidebar().querySelector<HTMLElement>('.cluster-items'),
-      'expected the cluster entries'
-    );
-    // A group sits where its first view falls in the cluster view order.
+    // Each section lists its entries; a group sits where its first view falls.
     expect(
-      Array.from(
-        clusterItems.querySelectorAll<HTMLElement>(
-          ':scope > button, :scope > .sidebar-view-group > button'
-        ),
-        describeTarget
-      )
+      Array.from(sidebar().querySelectorAll<HTMLElement>('.sidebar-section'))
+        .filter((section) => section.querySelector('.cluster-items'))
+        .map((section) => ({
+          heading: section.querySelector('h3')?.textContent,
+          entries: Array.from(
+            section.querySelectorAll<HTMLElement>(
+              '.cluster-items > button, .cluster-items > .sidebar-view-group > button'
+            ),
+            describeTarget
+          ),
+        }))
     ).toEqual([
-      'overview:',
-      'attention',
-      'api-resources',
-      'browse',
-      'cluster-toggle:cost',
-      'events',
-      'identities',
-      'cluster-toggle:resources',
-      'cluster-toggle:extensions',
+      {
+        heading: 'Insights',
+        entries: ['overview:', 'attention', 'api-resources', 'identities', 'cluster-toggle:cost'],
+      },
+      {
+        heading: 'Cluster',
+        entries: ['browse', 'events', 'cluster-toggle:resources', 'cluster-toggle:extensions'],
+      },
     ]);
     expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
       'page'
@@ -506,7 +506,7 @@ describe('Sidebar', () => {
     expect(expanded(cost)).toBe(false);
     expect(clusterView('cost-nodes')).toBeNull();
 
-    await focus(requireValue(clusterView('browse'), 'expected Browse'));
+    await focus(requireValue(clusterView('identities'), 'expected Identities'));
     await press('ArrowDown');
     expect(document.activeElement).toBe(cost);
     await press('Enter');

@@ -70,12 +70,15 @@ same slot.
 
 | Scope | Direct links | Resources (in order) | Extensions |
 | --- | --- | --- | --- |
-| Cluster | Overview, Attention, API Resources, Browse, Events, Identities | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
+| Cluster: Insights | Overview, Attention, API Resources, Identities | — | — |
+| Cluster: Cluster | Browse, Events | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
 | Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Helm, Prometheus Operator |
 
-- The cluster scope also has a Cost group (Nodes, Namespaces, Workloads, Pods)
-  between Browse and Events. A group renders where its first member sits in
-  descriptor order. Grouped views may set a short `sidebarLabel`; the command
+- The cluster scope has two headed sections, Insights then Cluster, listed in
+  `CLUSTER_SIDEBAR_SECTIONS`; every cluster descriptor names its
+  `sidebarSection`, and Overview and Attention lead the first section.
+- Insights ends with a Cost group (Nodes, Namespaces, Workloads, Pods). A group
+  renders where its first member sits in descriptor order. Grouped views may set a short `sidebarLabel`; the command
   palette, header, and favorites keep the full `label` (Node Cost, Namespace
   Cost, …) so names stay unique outside the group.
 - Identities is an observed-subject view, not a resource category, so it stays

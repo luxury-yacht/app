@@ -33,6 +33,7 @@ import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChi
 import { useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import {
+  CLUSTER_SIDEBAR_SECTIONS,
   CLUSTER_VIEW_DESCRIPTORS,
   GLOBAL_VIEW_DESCRIPTORS,
   type NamespaceViewDescriptor,
@@ -649,76 +650,96 @@ interface ClusterSidebarSectionProps extends ClusterViewControls {
   onAttentionSelect: (view: ClusterViewType) => void;
 }
 
-const ClusterSidebarSection = (props: ClusterSidebarSectionProps) => {
+// Overview and Attention lead the first cluster section.
+const ClusterLeadEntries = (props: ClusterSidebarSectionProps) => (
+  <>
+    <button
+      type="button"
+      className={props.buildSidebarItemClassName(['sidebar-item'], { kind: 'overview' })}
+      onClick={props.onOverviewSelect}
+      data-sidebar-focusable="true"
+      data-sidebar-target-kind="overview"
+      tabIndex={-1}
+      aria-current={props.isTargetSelected({ kind: 'overview' }) ? 'page' : undefined}
+    >
+      <ClusterOverviewIcon width={14} height={14} />
+      <span>Overview</span>
+    </button>
+    {props.attentionView ? (
+      <button
+        type="button"
+        className={props.buildSidebarItemClassName(['sidebar-item'], {
+          kind: 'cluster-view',
+          view: props.attentionView.id,
+        })}
+        onClick={() => props.onAttentionSelect(props.attentionView?.id ?? 'attention')}
+        data-sidebar-focusable="true"
+        data-sidebar-target-kind="cluster-view"
+        data-sidebar-target-view={props.attentionView.id}
+        tabIndex={-1}
+        aria-label={props.attentionAriaLabel}
+        aria-current={
+          props.isTargetSelected({ kind: 'cluster-view', view: props.attentionView.id })
+            ? 'page'
+            : undefined
+        }
+      >
+        <WarningIcon width={14} height={14} />
+        <span className="sidebar-attention-label">{props.attentionView.label}</span>
+        <SidebarAttentionBadges counts={props.attentionCounts} />
+      </button>
+    ) : null}
+  </>
+);
+
+const ClusterSectionViews = ({ views, ...props }: ClusterSidebarSectionProps) => (
+  <>
+    {layoutSidebarViews(views, SIDEBAR_VIEW_GROUPS.cluster).map((entry) =>
+      entry.group ? (
+        <SidebarViewGroup
+          key={entry.group.id}
+          label={entry.group.label}
+          target={{ kind: 'cluster-toggle', id: entry.group.id }}
+          regionId={`${props.elementIdPrefix}-sidebar-cluster-${entry.group.id}-views`}
+          buildSidebarItemClassName={props.buildSidebarItemClassName}
+        >
+          {entry.views.map((view) => (
+            <ClusterSidebarView key={view.id} view={view} indented {...props} />
+          ))}
+        </SidebarViewGroup>
+      ) : (
+        <ClusterSidebarView
+          key={entry.view.id}
+          view={entry.view}
+          buildSidebarItemClassName={props.buildSidebarItemClassName}
+          isTargetSelected={props.isTargetSelected}
+          onSelect={props.onSelect}
+        />
+      )
+    )}
+  </>
+);
+
+const ClusterSidebarSections = (props: ClusterSidebarSectionProps) => {
   const selectedView = props.views.find((view) =>
     props.isTargetSelected({ kind: 'cluster-view', view: view.id })
   );
   useRevealSelectedSidebarGroup('cluster', selectedView);
   return (
-    <div className="sidebar-section" hidden={props.hidden}>
-      <h3>Cluster</h3>
-      <div className="cluster-items">
-        <button
-          type="button"
-          className={props.buildSidebarItemClassName(['sidebar-item'], { kind: 'overview' })}
-          onClick={props.onOverviewSelect}
-          data-sidebar-focusable="true"
-          data-sidebar-target-kind="overview"
-          tabIndex={-1}
-          aria-current={props.isTargetSelected({ kind: 'overview' }) ? 'page' : undefined}
-        >
-          <ClusterOverviewIcon width={14} height={14} />
-          <span>Overview</span>
-        </button>
-        {props.attentionView ? (
-          <button
-            type="button"
-            className={props.buildSidebarItemClassName(['sidebar-item'], {
-              kind: 'cluster-view',
-              view: props.attentionView.id,
-            })}
-            onClick={() => props.onAttentionSelect(props.attentionView?.id ?? 'attention')}
-            data-sidebar-focusable="true"
-            data-sidebar-target-kind="cluster-view"
-            data-sidebar-target-view={props.attentionView.id}
-            tabIndex={-1}
-            aria-label={props.attentionAriaLabel}
-            aria-current={
-              props.isTargetSelected({ kind: 'cluster-view', view: props.attentionView.id })
-                ? 'page'
-                : undefined
-            }
-          >
-            <WarningIcon width={14} height={14} />
-            <span className="sidebar-attention-label">{props.attentionView.label}</span>
-            <SidebarAttentionBadges counts={props.attentionCounts} />
-          </button>
-        ) : null}
-        {layoutSidebarViews(props.views, SIDEBAR_VIEW_GROUPS.cluster).map((entry) =>
-          entry.group ? (
-            <SidebarViewGroup
-              key={entry.group.id}
-              label={entry.group.label}
-              target={{ kind: 'cluster-toggle', id: entry.group.id }}
-              regionId={`${props.elementIdPrefix}-sidebar-cluster-${entry.group.id}-views`}
-              buildSidebarItemClassName={props.buildSidebarItemClassName}
-            >
-              {entry.views.map((view) => (
-                <ClusterSidebarView key={view.id} view={view} indented {...props} />
-              ))}
-            </SidebarViewGroup>
-          ) : (
-            <ClusterSidebarView
-              key={entry.view.id}
-              view={entry.view}
-              buildSidebarItemClassName={props.buildSidebarItemClassName}
-              isTargetSelected={props.isTargetSelected}
-              onSelect={props.onSelect}
+    <>
+      {CLUSTER_SIDEBAR_SECTIONS.map((section, index) => (
+        <div key={section.id} className="sidebar-section" hidden={props.hidden}>
+          <h3>{section.label}</h3>
+          <div className="cluster-items">
+            {index === 0 ? <ClusterLeadEntries {...props} /> : null}
+            <ClusterSectionViews
+              {...props}
+              views={props.views.filter((view) => view.sidebarSection === section.id)}
             />
-          )
-        )}
-      </div>
-    </div>
+          </div>
+        </div>
+      ))}
+    </>
   );
 };
 
@@ -1131,7 +1152,7 @@ function Sidebar() {
             />
           }
           clusterSection={
-            <ClusterSidebarSection
+            <ClusterSidebarSections
               hidden={viewState.viewType === 'global'}
               elementIdPrefix={elementIdPrefix}
               attentionView={attentionView}
