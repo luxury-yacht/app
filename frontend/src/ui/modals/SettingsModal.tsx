@@ -30,6 +30,7 @@ import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
 import { useModalPresence } from '@shared/components/modals/useModalPresence';
 import AdvancedSection from '@ui/settings/sections/AdvancedSection';
 import AppearanceSection from '@ui/settings/sections/AppearanceSection';
+import CostDataSection from '@ui/settings/sections/CostDataSection';
 import DataManagementSection from '@ui/settings/sections/DataManagementSection';
 import DisplaySection from '@ui/settings/sections/DisplaySection';
 import KubeconfigsSection from '@ui/settings/sections/KubeconfigsSection';
@@ -64,6 +65,7 @@ const TABS: TabDefinition[] = [
   { id: 'display', label: 'Display', icon: DisplayIcon },
   { id: 'object-panel', label: 'Object Panel', icon: FloatPanelIcon },
   { id: 'logs', label: 'Logs', icon: LogsIcon },
+  { id: 'cost-data', label: 'Cost Data', icon: CategoryIcon },
   { id: 'data-management', label: 'Data Management', icon: CategoryIcon },
   { id: 'advanced', label: 'Advanced', icon: AdvancedIcon },
 ];
@@ -187,6 +189,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
           {activeTab === 'display' && <DisplaySection />}
           {activeTab === 'object-panel' && <ObjectPanelSection />}
           {activeTab === 'logs' && <LogsSection />}
+          {activeTab === 'cost-data' && <CostDataSection />}
           {activeTab === 'data-management' && <DataManagementSection />}
           {activeTab === 'advanced' && <AdvancedSection />}
         </div>

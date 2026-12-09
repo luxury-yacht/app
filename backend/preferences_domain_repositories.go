@@ -86,14 +86,7 @@ func (p *PreferencesService) saveClusterAllowedNamespaces(clusterID string, name
 		return previous, nil
 	}
 	section.AllowedNamespaces = append([]string(nil), namespaces...)
-	if clusterSettingsSectionEmpty(section) {
-		delete(settings.Clusters, clusterID)
-	} else {
-		if settings.Clusters == nil {
-			settings.Clusters = make(map[string]settingsClusterSection)
-		}
-		settings.Clusters[clusterID] = section
-	}
+	settings.setClusterSection(clusterID, section)
 	if err := p.saveSettingsFile(settings); err != nil {
 		return nil, err
 	}

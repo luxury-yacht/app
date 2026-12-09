@@ -72,6 +72,155 @@ beforeEach(async () => {
 });
 
 describe('SettingsModal', () => {
+  it('creates an access-key provider and clears credential inputs after saving', async () => {
+    let saved = false;
+    app.backend.answer('GetAWSProfileSettings', () => ({
+      assignedProfile: '',
+      profiles: saved ? [{ name: 'billing', assigned: false, accessKey: true }] : [],
+    }));
+    app.backend.answer('AddAWSAccessKeyProfile', () => {
+      saved = true;
+    });
+    await act(async () => category('Cost Data').click());
+    await app.settle();
+    const section = requireValue(
+      document.querySelector('.settings-modal-content'),
+      'settings section'
+    );
+    const button = (label: string) =>
+      requireValue(
+        [...section.querySelectorAll<HTMLButtonElement>('button')].find(
+          (element) => element.textContent?.trim() === label
+        ),
+        label
+      );
+    await act(async () => button('Access key').click());
+    const field = (label: string) =>
+      requireValue(
+        [...section.querySelectorAll<HTMLLabelElement>('label')].find(
+          (element) => element.textContent === label
+        )?.control,
+        label
+      ) as HTMLInputElement;
+    for (const [label, value] of [
+      ['Provider name', 'billing'],
+      ['Access key ID', 'fixture-id'],
+      ['Secret access key', 'fixture-secret'],
+      ['Session token', 'fixture-token'],
+    ]) {
+      await act(async () => {
+        const input = field(label);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          input,
+          value
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    await act(async () => button('Add profile').click());
+    await app.settle();
+    expect(app.backend.calls('AddAWSAccessKeyProfile')).toEqual([
+      [
+        {
+          name: 'billing',
+          accessKeyId: 'fixture-id',
+          secretAccessKey: 'fixture-secret',
+          sessionToken: 'fixture-token',
+        },
+      ],
+    ]);
+    expect(field('Secret access key').value).toBe('');
+    expect(field('Session token').value).toBe('');
+  });
+
+  it('adds reusable AWS profiles, assigns one, and clears the assignment to use automatic selection', async () => {
+    const clusterId = view.owners().kubeconfig.selectedClusterId;
+    const savedProfiles: string[] = [];
+    let assignedProfile = '';
+    app.backend.answer('GetAWSProfileSettings', () => ({
+      assignedProfile,
+      profiles: savedProfiles.map((name) => ({
+        name,
+        assigned: name === assignedProfile,
+        accessKey: false,
+      })),
+    }));
+    app.backend.answer('AddAWSProfile', (profile) => {
+      savedProfiles.push(String(profile).trim());
+    });
+    app.backend.answer('SetClusterAWSProfile', (_clusterId, profile) => {
+      assignedProfile = String(profile);
+    });
+    app.backend.answer('RemoveAWSProfile', (profile) => {
+      savedProfiles.splice(savedProfiles.indexOf(String(profile)), 1);
+    });
+    await act(async () => category('Cost Data').click());
+    await app.settle();
+    const input = requireValue(
+      Array.from(document.querySelectorAll<HTMLLabelElement>('label')).find(
+        (label) => label.textContent === 'AWS profile name'
+      )?.control,
+      'AWS profile input'
+    );
+    const add = requireValue(
+      Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent === 'Add profile'
+      ),
+      'add profile button'
+    );
+    for (const name of ['z-pricing', 'a-pricing']) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          input,
+          name
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => add.click());
+      await app.settle();
+    }
+    expect(app.backend.calls('AddAWSProfile')).toEqual([['z-pricing'], ['a-pricing']]);
+    const assignment = () =>
+      requireValue(
+        document.querySelector<HTMLButtonElement>('button[aria-label="Cluster AWS profile"]'),
+        'profile assignment'
+      );
+    const choose = async (label: string) => {
+      await act(async () => assignment().click());
+      const option = requireValue(
+        Array.from(document.querySelectorAll<HTMLElement>('.dropdown-option')).find(
+          (item) => item.textContent?.trim() === label
+        ),
+        'profile option'
+      );
+      await act(async () => option.click());
+      await app.settle();
+    };
+    const remove = () =>
+      requireValue(
+        document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Remove AWS profile a-pricing"]'
+        ),
+        'remove profile'
+      );
+    expect(assignment().textContent).toContain('Automatic · z-pricing');
+    await choose('a-pricing');
+    expect(app.backend.calls('SetClusterAWSProfile')).toEqual([[clusterId, 'a-pricing']]);
+    expect(remove().disabled).toBe(true);
+    await press('Escape');
+    await app.settle();
+    await openSettings();
+    expect(assignment().textContent).toContain('a-pricing');
+    await choose('Automatic · z-pricing');
+    expect(app.backend.calls('SetClusterAWSProfile')).toEqual([
+      [clusterId, 'a-pricing'],
+      [clusterId, ''],
+    ]);
+    await act(async () => remove().click());
+    await app.settle();
+    expect(app.backend.calls('RemoveAWSProfile')).toEqual([['a-pricing']]);
+  });
+
   it('keeps the categories at one Tab stop and moves their focus with the arrow keys', async () => {
     expect(document.activeElement).toBe(closeButton());
     expect(categoryTabStops()).toEqual([category('Appearance')]);

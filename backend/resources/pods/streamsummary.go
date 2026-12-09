@@ -17,9 +17,11 @@ import (
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // JobControllerOwnerLookup resolves a directly owning Job to its controlling
@@ -43,6 +45,21 @@ func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners R
 // whether the ReplicaSet is known. A known ReplicaSet with no controller
 // returns a zero reference.
 type ReplicaSetOwnerLookup func(namespace, name string) (metav1.OwnerReference, bool)
+
+// CostWorkloadRef identifies the controller to which the pod's compute cost is
+// attributed. A ReplicaSet contributes to its Deployment when that owner is known.
+func CostWorkloadRef(clusterID string, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup) *resourcemodel.ResourceRef {
+	owner := resolvePodOwner(pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), nil)
+	gv, err := schema.ParseGroupVersion(owner.apiVersion)
+	if err != nil {
+		return nil
+	}
+	ref := resourcemodel.ResourceRef{ClusterID: clusterID, Group: gv.Group, Version: gv.Version, Kind: owner.kind, Namespace: pod.Namespace, Name: owner.name}
+	if resourcemodel.ValidateResourceRef(ref) != nil {
+		return nil
+	}
+	return &ref
+}
 
 // BuildStreamSummaryFromRSMap builds the pod row with a pre-built ReplicaSet->
 // Deployment owner map (the full-snapshot path shares one map across all pods).

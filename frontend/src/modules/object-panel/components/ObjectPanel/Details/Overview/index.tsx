@@ -143,6 +143,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
           onOpenDrain,
           clusterId,
           clusterName,
+          objectRef: objectData ?? undefined,
         })
       : null;
     if (descriptorOverview) {

@@ -16,7 +16,9 @@ import {
   FetchNodeLogs,
   FindCatalogObjectByUID,
   FindCatalogObjectMatch,
+  GetClusterCostReport,
   GetContainerLogsScopeContainers,
+  GetNodeCostEstimate,
   GetObjectYAMLByGVK,
   GetPanelMetricSeries,
   GetPodContainers,
@@ -85,6 +87,11 @@ export const readPanelMetricSeries = (clusterId: string, panelId: string, afterT
 
 export const readPodContainers = (target: ObjectReadTarget) =>
   GetPodContainers(resourceRefForTarget(target));
+
+export const readNodeCostEstimate = (target: ObjectReadTarget) =>
+  GetNodeCostEstimate(resourceRefForTarget(target));
+
+export const readClusterCostReport = (clusterId: string) => GetClusterCostReport(clusterId);
 
 /**
  * One folder of a container, as `ls` and `stat` inside it report it; an empty

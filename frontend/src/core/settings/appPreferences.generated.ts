@@ -51,6 +51,7 @@ export interface AppPreferences {
   objPanelLogsTargetGlobalLimit: number;
   gridTablePersistenceMode: 'shared' | 'namespaced';
   defaultTablePageSize: 25 | 50 | 100 | 250 | 500 | 1000;
+  costDisplayPrecision: 'rounded' | 'exact';
   defaultObjectPanelPosition: 'right' | 'bottom' | 'floating';
   objectPanelDockedRightWidth: number;
   objectPanelDockedBottomHeight: number;
@@ -83,6 +84,7 @@ export const APP_PREFERENCE_KEYS = [
   "objPanelLogsTargetGlobalLimit",
   "gridTablePersistenceMode",
   "defaultTablePageSize",
+  "costDisplayPrecision",
   "defaultObjectPanelPosition",
   "objectPanelDockedRightWidth",
   "objectPanelDockedBottomHeight",
@@ -112,6 +114,7 @@ export const APP_PREFERENCE_SPECS = {
   objPanelLogsTargetGlobalLimit: {"key":"objPanelLogsTargetGlobalLimit","type":"integer","defaultValue":200,"min":1,"max":1000,"nonPositive":"default"},
   gridTablePersistenceMode: {"key":"gridTablePersistenceMode","type":"enum","defaultValue":"shared","enumOptions":["shared","namespaced"]},
   defaultTablePageSize: {"key":"defaultTablePageSize","type":"integer","defaultValue":50,"intOptions":[25,50,100,250,500,1000]},
+  costDisplayPrecision: {"key":"costDisplayPrecision","type":"enum","defaultValue":"exact","enumOptions":["rounded","exact"]},
   defaultObjectPanelPosition: {"key":"defaultObjectPanelPosition","type":"enum","defaultValue":"right","enumOptions":["right","bottom","floating"]},
   objectPanelDockedRightWidth: {"key":"objectPanelDockedRightWidth","type":"integer","defaultValue":600,"min":500,"max":9999,"nonPositive":"default"},
   objectPanelDockedBottomHeight: {"key":"objectPanelDockedBottomHeight","type":"integer","defaultValue":600,"min":200,"max":9999,"nonPositive":"default"},

@@ -42,6 +42,7 @@ export type { AppPreferenceKey, AppPreferences } from './appPreferences.generate
 
 export type AppearanceMode = AppPreferences['appearanceMode'];
 export type GridTablePersistenceMode = AppPreferences['gridTablePersistenceMode'];
+export type CostDisplayPrecision = AppPreferences['costDisplayPrecision'];
 export type ObjectPanelPosition = AppPreferences['defaultObjectPanelPosition'];
 export type SidebarGroupScope = Extract<ViewScope, 'cluster' | 'namespace'>;
 
@@ -739,6 +740,13 @@ export const setDefaultTablePageSize = (size: number): void => {
   commitPreferenceMutation(
     'Failed to persist default table page size:',
     singlePreferenceMutation('defaultTablePageSize', normalized)
+  );
+};
+
+export const setCostDisplayPrecision = (precision: CostDisplayPrecision): void => {
+  commitPreferenceMutation(
+    'Failed to persist cost display precision:',
+    singlePreferenceMutation('costDisplayPrecision', precision)
   );
 };
 

@@ -128,6 +128,11 @@ export interface AppSettings {
     "defaultTablePageSize": number;
 
     /**
+     * "rounded" or "exact"
+     */
+    "costDisplayPrecision": string;
+
+    /**
      * "right", "bottom", or "floating"
      */
     "defaultObjectPanelPosition": string;

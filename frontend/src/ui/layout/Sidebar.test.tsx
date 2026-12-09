@@ -204,7 +204,15 @@ describe('Sidebar', () => {
     );
     expect(
       Array.from(clusterItems.querySelectorAll<HTMLElement>(':scope > button'), describeTarget)
-    ).toEqual(['overview:', 'attention', 'api-resources', 'browse', 'events', 'identities']);
+    ).toEqual([
+      'overview:',
+      'attention',
+      'api-resources',
+      'browse',
+      'costs',
+      'events',
+      'identities',
+    ]);
     expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
       'page'
     );

@@ -119,6 +119,8 @@ var appPreferenceTable = []preferenceDescriptor{
 		func(s *AppSettings) *string { return &s.GridTablePersistenceMode }),
 	bindPreference(preferenceschema.KeyDefaultTablePageSize, "Default table page size changed to", nil,
 		func(s *AppSettings) *int { return &s.DefaultTablePageSize }),
+	bindPreference(preferenceschema.KeyCostDisplayPrecision, "Cost display precision changed to", nil,
+		func(s *AppSettings) *string { return &s.CostDisplayPrecision }),
 	bindPreference(preferenceschema.KeyDefaultObjectPanelPosition, "Default object panel position changed to", nil,
 		func(s *AppSettings) *string { return &s.DefaultObjectPanelPosition }),
 	bindPreference(preferenceschema.KeyObjectPanelDockedRightWidth, "", nil,

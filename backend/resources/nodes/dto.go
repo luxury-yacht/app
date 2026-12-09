@@ -13,7 +13,8 @@ import restypes "github.com/luxury-yacht/app/backend/resources/types"
 
 // NodeDetails represents comprehensive node information for the object panel.
 type NodeDetails struct {
-	Name string `json:"name"`
+	EC2PricingEligible bool   `json:"ec2PricingEligible,omitempty"`
+	Name               string `json:"name"`
 	restypes.StatusProjection
 	Unschedulable     bool                     `json:"unschedulable"`
 	Roles             string                   `json:"roles"`

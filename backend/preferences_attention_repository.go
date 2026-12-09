@@ -31,14 +31,7 @@ func (p *PreferencesService) updateClusterAttentionRules(
 		rulesCopy := cloneClusterAttentionIgnoreRules(rules)
 		section.Attention = &rulesCopy
 	}
-	if settings.Clusters == nil {
-		settings.Clusters = make(map[string]settingsClusterSection)
-	}
-	if clusterSettingsSectionEmpty(section) {
-		delete(settings.Clusters, clusterID)
-	} else {
-		settings.Clusters[clusterID] = section
-	}
+	settings.setClusterSection(clusterID, section)
 	if err := p.saveSettingsFile(settings); err != nil {
 		return snapshot.AttentionIgnoreRules{}, err
 	}

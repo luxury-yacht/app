@@ -39,6 +39,20 @@ effects. App-state reads use `appStateAccess`
   the frontend contract (`go generate ./backend`) when the schema changes;
   freshness tests fail otherwise.
 
+Cost Data keeps an ordered list of AWS providers in local settings. Each explicit
+assignment is keyed by `clusterId` alongside namespace scope and attention
+rules. Automatic uses the first saved provider for an eligible AWS node.
+Unassign a provider from its clusters before removing it. Named profiles resolve
+through the AWS SDK. For access-key providers, settings keep the name and an
+opaque record ID. The system credential store holds the access key ID, secret,
+and optional session token. Removing a provider or resetting settings deletes
+its credential record. Settings import preserves the local provider library and
+its assignments.
+
+Cost precision is a display preference. Exact is the default and displays up to
+six decimal places. Rounded displays cents. Both format the same underlying
+cost estimates in the Costs view and Node Overview.
+
 ## Frontend metadata and rollback
 
 - Hydrate with `readAppSettings` via `appStateAccess`; mutate through the

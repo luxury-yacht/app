@@ -1,0 +1,56 @@
+# cost data
+
+- Only support AWS to start with, but build it with the ability to supporting others (GCP, Azure, etc.) in the future
+- Add a Cost Data section in Settings that allows the user to enter multiple authentication providers, and assign them to specific clusters.
+  - If no cluster assignment is provided by the user, attempt to use the first available auth provider that matches the cluster type
+- For AWS, the user will need the option to either enter a access key pair, or specify an SSO profile for authentication to be able to pull cost data for nodes. Are there any other AWS authentication methods we should also support?
+- Refer to the existing app in /Users/john/git/johnjeffers/kcogs that already does this. Follow how it does cost breakdowns and which cost algorithms it supports. If you think your ideas are better than what the existing kcogs app does, discuss this with me to see if I agree.
+
+## First slice
+
+The [backend calculator](../../backend/costdata/allocation.go) accepts priced nodes and scheduled pods for one cluster. It reports hourly USD by node, cluster, namespace, workload, and pod, with a separate idle total. The input contract leaves AWS lookup and Kubernetes collection to their respective data sources.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| Request-based allocation is the default, splits a node's price by CPU and memory requests, and reports empty nodes as idle. | Passed | `TestRequestBasedAllocationRollsUpPodCostsAndKeepsEmptyNodesIdle` and `TestRequestBasedAllocationWithoutBothResourceRequests` |
+| Capacity-based allocation charges against allocatable resources, reports idle capacity, and applies full-cost billing for Fargate inputs. | Passed | `TestCapacityBasedAllocationChargesOnlyReservedCapacity` |
+| Allocation rejects mismatched cluster identities, incomplete references, duplicate inputs, and invalid numeric data. | Passed | `TestCalculateRejectsWrongClusterAndIncompleteObjectIdentity` and `TestCalculateRejectsInputsThatWouldProduceMisleadingTotals` |
+| A known zero price remains distinguishable from a missing price. | Passed | `TestCalculateDistinguishesAnUnpricedNodeFromAKnownZeroPrice` |
+
+The calculator tests supply node prices and scheduled pod data directly and run the real calculator.
+
+## AWS node prices
+
+Node Overview requests an estimate only for eligible Linux EC2 nodes. The backend resolves the node in the panel's cluster, then loads the applicable AWS profile and queries the AWS Price List API. Pricing runs separately from the object-details refresh, so a failed request can show **Unavailable** alongside the node's Kubernetes details. The rate is the public on-demand Linux shared-tenancy compute price in USD per hour.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| Settings saves and reloads the profile name for the active cluster without changing its namespace scope. | Passed | Settings modal harness over the Wails test boundary, `TestAWSProfileEditsPreserveTheClustersNamespaceScope`, and native Settings on `fusionauth-sandbox` |
+| The same node name in two clusters uses each cluster's own explicit assignment. An empty profile library, no cluster access, or an unsupported node means no AWS request. | Passed | `TestNodeCostUsesOnlyTheNodesClusterProfile` and `TestNodeEstimateRequiresAReadableEC2Node` use real settings and the resource gateway with Kubernetes test clients. The tests replace the external price lookup. |
+| A named profile signs the regional EC2 list-price query. Node Details displays the rate and lets the user retry a failed lookup. | Passed | `TestAWSOnDemandEC2PriceSignsPagedQueriesWithTheNamedProfile` uses the AWS SDK with a local API fixture. The Object Panel harness exercises retry over the Wails test boundary. Native Node Details on `fusionauth-sandbox` showed $0.0765 USD/hour, showed Unavailable after assigning a missing profile, and recovered after restoring the valid profile. The original empty assignment was restored after the check. |
+
+## Reusable AWS profiles
+
+Settings keeps profile names in the order they were added. A cluster can use a saved profile explicitly or use Automatic, which selects the first saved AWS profile for eligible EC2 nodes. A failed lookup for the selected profile shows **Unavailable**. Removing an unassigned profile updates the automatic selection. Existing explicit assignments are preserved and populate the library in cluster ID order on load.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| The selected cluster can use any saved profile or Automatic. Assigned profiles cannot be removed. | Passed | Settings modal harness exercises creation, assignment, reopen, and removal over the Wails test boundary. |
+| An explicit assignment wins over Automatic. Removing the first profile promotes the next one, and an empty library leaves the estimate unconfigured. | Passed | `TestNodeCostUsesOnlyTheNodesClusterProfile` uses persisted settings, the resource gateway with test Kubernetes clients, and a test price lookup. |
+| Existing cluster assignments survive the upgrade and become reusable names. | Passed | `TestLegacyAWSProfileAssignmentsJoinTheLibraryInDeterministicOrder` starts with the previous settings format. |
+| Changing the selection refreshes open estimates for the selected cluster. | Passed | On `fusionauth-sandbox`, explicitly selecting a temporary missing profile showed **Unavailable** in the open Node Details panel. Selecting Automatic restored the $0.0765 USD/hour estimate in that panel. Settings disabled removal while the temporary profile was assigned. The original assignment was restored and the temporary profile was removed. |
+
+## Access keys and live reports
+
+Cost Data accepts named AWS profiles and access-key providers with an optional session token. Both share the same saved order and per-cluster assignments. Local settings store a display name and a credential-store record ID. Removing an access-key provider or resetting settings removes the associated credential-store record.
+
+The cluster **Costs** view builds an on-demand report from cluster-wide node and running pod reads. Both allocation modes use the same price snapshot. The report lists node, namespace, workload, and pod costs alongside idle compute and the number of nodes priced. Its table presents one ordered report with shared local pagination and no bulk operations. Clusters restricted to specific namespaces get an explicit unavailable state so hidden pods cannot inflate the visible workloads' shares. EKS Fargate estimates use regional vCPU and memory rates and the pod's provisioned size when reported.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| Access keys and optional session tokens stay in the OS credential store and can be assigned and removed. | Passed | The Settings harness verifies the form over the Wails test boundary. `TestAWSAccessKeyProfilesAreResolvedFromTheCredentialStore` exercises assignment, removal and reset using the keyring library's in-memory provider. `TestStaticAccessKeySignsFargatePricingWithSessionToken` verifies AWS SDK signing against a local HTTP fixture. In the native app, adding a temporary access-key provider created a macOS Keychain entry and cleared the form. Settings contained no key, secret, or token. Removing the provider removed the Keychain entry. The sandbox kept using its assigned profile. |
+| Both algorithms calculate a live report from the same cluster data and prices. | Passed | `TestClusterCostReportAllocatesLiveNodeRatesInBothModes` uses `ResourceGateway` with test Kubernetes clients and fixture prices. `TestFargateCostUsesBilledSizeWithoutAllocatingIdleCapacity` verifies billed resources. The Costs view harness checks algorithm selection, refresh, unpriced and empty results, and navigation over the Wails test boundary. The native report on `fusionauth-sandbox` priced three nodes at $0.2125 per hour under both algorithms, showed $0.161987 per hour idle with capacity-based allocation, populated all four groups, and opened a Node Details panel from the table. |
+| A request cannot bypass cluster or namespace access constraints. | Passed | `TestClusterCostReportDoesNotReadOutsideUserNamespaceScope` exercises the report's namespace gate. Resource Gateway tests and the report integration test exercise the selected cluster's resource permission path. The Costs view harness emits the workspace scope change and verifies that it discards the old cluster-wide report. |
+| The table leaves the breakdown and allocation controls visible and clickable. | Passed | A native check reproduced the grid intercepting pointer input at both control positions. With the grid confined below the report controls, a 993-pixel-wide native window let the user select all four breakdowns and both allocation modes. The Costs view harness verifies the selected state and row changes from the same report. |
+| The table shows hourly, daily, and monthly estimates, and the precision choice persists. | Passed | The Costs view harness checks both allocation modes and verifies that changing precision formats the loaded report. The backend test covers the default for older settings and reloads a saved choice. A native `fusionauth-sandbox` check displayed one node at $0.0765/hour, $1.836/day, and $55.845/month. Turning on Rounded displayed $0.08, $1.84, and $55.85, updated Node Details and the summary, and saved the choice in the isolated settings file. |
+| Returning to Costs shows the retained report while a fresh request runs. | Passed | The Costs view harness holds a reconciliation open to verify that two revisits reuse the previous rows and share one request. The harness also changes namespace scope while an old request is pending and verifies that the old reply cannot return to the table. In the native app on `fusionauth-sandbox`, the first frame on return showed all five rows and the $0.2125/hour total while reconciliation was running. Manual refresh kept those rows visible. |

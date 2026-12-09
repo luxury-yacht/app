@@ -128,6 +128,24 @@ import * as types$0 from "./resources/types/models.js";
 // @ts-ignore: Unused imports
 import * as updateidentity$0 from "../internal/updateidentity/models.js";
 
+export interface AWSAccessKey {
+    "name": string;
+    "accessKeyId": string;
+    "secretAccessKey": string;
+    "sessionToken"?: string;
+}
+
+export interface AWSProfileEntry {
+    "name": string;
+    "assigned": boolean;
+    "accessKey": boolean;
+}
+
+export interface AWSProfileSettings {
+    "profiles": AWSProfileEntry[] | null;
+    "assignedProfile": string;
+}
+
 /**
  * AppInfo contains application version information
  */
@@ -240,6 +258,30 @@ export interface ClusterAuthProgressEvent {
     "execCommand": string;
     "secondsUntilRetry": number;
     "errorClass": string;
+}
+
+export interface ClusterCostBreakdown {
+    "idleHourlyUSD": number;
+    "namespaces": ClusterCostRow[] | null;
+    "workloads": ClusterCostRow[] | null;
+    "pods": ClusterCostRow[] | null;
+}
+
+export interface ClusterCostReport {
+    "status": string;
+    "clusterId": string;
+    "totalHourlyUSD": number;
+    "pricedNodes": number;
+    "totalNodes": number;
+    "ownerResolutionLimited": boolean;
+    "nodes": ClusterCostRow[] | null;
+    "requestBased": ClusterCostBreakdown;
+    "capacityBased": ClusterCostBreakdown;
+}
+
+export interface ClusterCostRow {
+    "ref": resourcemodel$0.ResourceRef;
+    "hourlyUSD": number;
 }
 
 export interface ClusterHealthEvent {
@@ -774,6 +816,11 @@ export interface LogEntry {
     "clusterId"?: string;
     "clusterName"?: string;
     "operationId"?: string;
+}
+
+export interface NodeCostEstimate {
+    "status": string;
+    "hourlyUSD"?: number | null;
 }
 
 /**

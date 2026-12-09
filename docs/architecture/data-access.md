@@ -61,12 +61,13 @@ Composition and dependency directions are owned by
 | --- | ---: | --- |
 | `FavoritesService` | 5 | Favorites persistence |
 | `UIStateStore` | 7 | Grid and cluster-tab UI persistence |
-| `PreferencesService` | 13 | Settings, themes, zoom, and kubeconfig search-path reads |
+| `PreferencesService` | 17 | Settings, themes, zoom, kubeconfig search-path reads, AWS providers, and cluster provider assignments |
 | `DataManagementCoordinator` | 5 | Import, export, and factory reset |
 | `ClusterAttentionService` | 6 | Attention ignore and restore rules |
 | `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
 | `ClusterRuntimeManager` | 3 | Kubeconfig inventory, client diagnostics, and auth retry |
 | `ResourceGateway` | 19 | Resource reads, permissions, YAML, logs, explain, and object actions |
+| `NodeCostService` | 2 | Public AWS compute estimates for a node or cluster-wide report |
 | `OperationsCoordinator` | 10 | Shell, port-forward, drain, and live-operation lifecycle |
 | `UpdateCoordinator` | 6 | Update checks, download, skip, and restart |
 | `AppLogService` | 5 | Process log reads, writes, and clear |
@@ -88,6 +89,34 @@ Composition and dependency directions are owned by
   preferences. It reads the shared `ContainerLogsSelectionPolicy` and
   `PermissionFetchPolicy`, which successful settings operations push into.
 - Cache-invalidation rules: [refresh-system.md](refresh-system.md#snapshot-caches).
+
+### Compute cost estimates
+
+Node Overview requests estimates through `dataAccess` after the node details mark
+the node eligible. `NodeCostService` uses the complete panel reference to read
+the node through `ResourceGateway`, including its permission check, then resolves
+the explicit assignment or first saved AWS provider through `PreferencesService`.
+Provider changes notify open estimates after the new settings are saved.
+Assignment changes notify estimates in the affected cluster, and library changes
+notify all estimates. The estimate has its own request deadline and
+failure state. Kubernetes details stay available when AWS pricing is unavailable.
+
+The Costs view requests reports through `dataAccess`. The window retains each
+open cluster's last successful report for its current namespace scope revision.
+On return, Costs renders that report immediately and reconciles in the
+background. Revisits share an in-flight read, and an explicit refresh leaves
+the previous report visible while it runs. Provider, permission, and namespace
+scope changes invalidate affected reports. Closing a cluster drops its report.
+A reply from an invalidated request cannot restore the old report.
+
+The read is scoped to `clusterId` in data-access diagnostics. The backend checks
+the user's namespace scope before reading anything from the cluster.
+`ResourceGateway` requires cluster-wide node and pod list permission, and uses
+ReplicaSet list permission when available to resolve Deployment owners.
+Kubernetes reads and AWS pricing share a 30-second deadline. The report
+calculates both allocation modes from the same inputs so changing the algorithm
+or breakdown only changes the local table. The table projects hourly USD over
+24 hours for a day and 730 hours for a month.
 
 ### Generated binding anchor
 

@@ -87,6 +87,14 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    id: 'costs',
+    label: 'Costs',
+    description: 'Estimate compute costs by node, namespace, workload, and pod',
+    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'primary',
     id: 'events',
     listDomain: 'cluster-events',
     label: 'Events',

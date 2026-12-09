@@ -37,6 +37,7 @@ type ApplicationRuntime struct {
 	DataManagement        *DataManagementCoordinator
 	Attention             *ClusterAttentionService
 	Resources             *ResourceGateway
+	NodeCosts             *NodeCostService
 	Operations            *OperationsCoordinator
 	Updates               *UpdateCoordinator
 }
@@ -171,6 +172,8 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		nodeMaintenanceStore:         nodeMaintenanceStore,
 		operations:                   operations,
 	})
+	nodeCosts := newNodeCostService(preferences.resolveAWSAuth, resources.nodeForPricing,
+		preferences.clusterAllowedNamespaces, resources.readClusterCostInputs)
 	refresh := newRefreshCoordinator(RefreshCoordinatorDependencies{
 		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace,
 		Attention: attention, Logger: appLogs.Logger(),
@@ -224,6 +227,6 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		PermissionFetchPolicy: permissionFetchPolicy, NodeMaintenance: nodeMaintenanceStore,
 		PanelMetrics:   NewPanelMetricsService(workspace.PanelWorkspaceDirectory()),
 		DataManagement: dataManagement,
-		Attention:      attention, Resources: resources, Operations: operations, Updates: updates,
+		Attention:      attention, Resources: resources, NodeCosts: nodeCosts, Operations: operations, Updates: updates,
 	}
 }

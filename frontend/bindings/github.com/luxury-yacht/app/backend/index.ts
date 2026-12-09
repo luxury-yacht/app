@@ -18,6 +18,9 @@ export {
 } from "./models.js";
 
 export type {
+    AWSAccessKey,
+    AWSProfileEntry,
+    AWSProfileSettings,
     AppInfo,
     AppLogsAddedEvent,
     AppSettings,
@@ -25,6 +28,9 @@ export type {
     CatalogQueryCSVExport,
     ClusterAuthEvent,
     ClusterAuthProgressEvent,
+    ClusterCostBreakdown,
+    ClusterCostReport,
+    ClusterCostRow,
     ClusterHealthEvent,
     ClusterLifecycleEvent,
     ClusterPermissionsChangedEvent,
@@ -57,6 +63,7 @@ export type {
     KubernetesAPIClientDiagnostics,
     LocalDirectoryListing,
     LogEntry,
+    NodeCostEstimate,
     NodeLogDiscoveryResponse,
     NodeLogFetchRequest,
     NodeLogFetchResponse,

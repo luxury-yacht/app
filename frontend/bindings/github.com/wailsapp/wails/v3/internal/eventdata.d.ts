@@ -77,6 +77,7 @@ declare module "@wailsio/runtime" {
             "runtime-operations:list": backend$0.RuntimeOperation[] | null;
             "save-workspace": void;
             "settings:appearance-mode-changed": backend$0.AppearanceModeChangedEvent;
+            "settings:aws-providers-changed": string;
             "settings:preferences-changed": void;
             "toggle-app-logs-panel": void;
             "toggle-diagnostics": void;

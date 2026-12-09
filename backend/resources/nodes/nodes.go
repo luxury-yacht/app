@@ -566,20 +566,21 @@ func addCPUAndMemory(resources corev1.ResourceList, cpuTotal, memoryTotal *int64
 
 func newNodeDetails(node *corev1.Node, model resourcemodel.ResourceModel, pods nodePodProjection) *NodeDetails {
 	return &NodeDetails{
-		Name:             node.Name,
-		StatusProjection: restypes.NewStatusProjection(model.Status),
-		Unschedulable:    node.Spec.Unschedulable,
-		Architecture:     node.Status.NodeInfo.Architecture,
-		OS:               node.Status.NodeInfo.OperatingSystem,
-		OSImage:          node.Status.NodeInfo.OSImage,
-		KernelVersion:    node.Status.NodeInfo.KernelVersion,
-		ContainerRuntime: node.Status.NodeInfo.ContainerRuntimeVersion,
-		KubeletVersion:   node.Status.NodeInfo.KubeletVersion,
-		Labels:           node.Labels,
-		Annotations:      node.Annotations,
-		PodsList:         pods.podsList,
-		PodsCount:        len(pods.podsList),
-		Restarts:         pods.restarts,
+		EC2PricingEligible: SupportsEC2ListPrice(node),
+		Name:               node.Name,
+		StatusProjection:   restypes.NewStatusProjection(model.Status),
+		Unschedulable:      node.Spec.Unschedulable,
+		Architecture:       node.Status.NodeInfo.Architecture,
+		OS:                 node.Status.NodeInfo.OperatingSystem,
+		OSImage:            node.Status.NodeInfo.OSImage,
+		KernelVersion:      node.Status.NodeInfo.KernelVersion,
+		ContainerRuntime:   node.Status.NodeInfo.ContainerRuntimeVersion,
+		KubeletVersion:     node.Status.NodeInfo.KubeletVersion,
+		Labels:             node.Labels,
+		Annotations:        node.Annotations,
+		PodsList:           pods.podsList,
+		PodsCount:          len(pods.podsList),
+		Restarts:           pods.restarts,
 	}
 }
 

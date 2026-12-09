@@ -89,6 +89,7 @@ type PreferencesService struct {
 	shell                 preferencesWindowShell
 	logger                *Logger
 	loadSnapshot          func() (*AppSettings, error)
+	awsAccessKeys         awsAccessKeyStore
 }
 
 func NewPreferencesService(
@@ -97,7 +98,7 @@ func NewPreferencesService(
 	logger *Logger,
 	publishers ...preferencesPublisher,
 ) *PreferencesService {
-	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger}
+	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger, awsAccessKeys: keyringAWSAccessKeys{}}
 	for _, publisher := range publishers {
 		publisher.publishPreferences(preferences)
 	}
@@ -220,7 +221,11 @@ func (p *PreferencesService) Reset() error {
 			p.loadMu.Unlock()
 			p.settingsMu.Lock()
 			var errs []error
-			errs = appendPathRemovalError(errs, p.getSettingsFilePath, removeFileIfExists)
+			if err := p.resetAWSAccessKeysLocked(); err != nil {
+				errs = append(errs, err)
+			} else {
+				errs = appendPathRemovalError(errs, p.getSettingsFilePath, removeFileIfExists)
+			}
 			p.appSettings = nil
 			p.windowSettings = nil
 			p.kubeconfigSearchPaths = nil

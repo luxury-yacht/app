@@ -92,6 +92,14 @@ export function AcknowledgeWorkspaceWindowClose(callerWindowName: string): $Canc
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.AcknowledgeWorkspaceWindowClose", callerWindowName);
 }
 
+export function AddAWSAccessKeyProfile(key: $models.AWSAccessKey): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.AddAWSAccessKeyProfile", key);
+}
+
+export function AddAWSProfile(name: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.AddAWSProfile", name);
+}
+
 export function AddFavorite(favorite: $models.Favorite): $CancellablePromise<$models.Favorite> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.AddFavorite", favorite);
 }
@@ -244,6 +252,10 @@ export function FindCatalogObjectMatch(target: resourcemodel$0.ResourceRef): $Ca
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.FindCatalogObjectMatch", target);
 }
 
+export function GetAWSProfileSettings(clusterID: string): $CancellablePromise<$models.AWSProfileSettings> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetAWSProfileSettings", clusterID);
+}
+
 export function GetAppInfo(): $CancellablePromise<$models.AppInfo | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetAppInfo");
 }
@@ -262,6 +274,10 @@ export function GetAppSettings(): $CancellablePromise<$models.AppSettings | null
 
 export function GetClusterAllowedNamespaces(clusterID: string): $CancellablePromise<string[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterAllowedNamespaces", clusterID);
+}
+
+export function GetClusterCostReport(clusterID: string): $CancellablePromise<$models.ClusterCostReport> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterCostReport", clusterID);
 }
 
 export function GetClusterTabOrder(): $CancellablePromise<string[] | null> {
@@ -302,6 +318,10 @@ export function GetKubernetesAPIClientDiagnostics(): $CancellablePromise<$models
 
 export function GetNativeWindowDescriptor(windowName: string): $CancellablePromise<panelwindow$0.NativeDescriptor> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetNativeWindowDescriptor", windowName);
+}
+
+export function GetNodeCostEstimate(ref: resourcemodel$0.ResourceRef): $CancellablePromise<$models.NodeCostEstimate> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetNodeCostEstimate", ref);
 }
 
 export function GetObjectYAMLByGVK(target: resourcemodel$0.ResourceRef): $CancellablePromise<string> {
@@ -443,6 +463,10 @@ export function QueryPermissions(queries: capabilities$0.PermissionQuery[] | nul
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.QueryPermissions", queries);
 }
 
+export function RemoveAWSProfile(name: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RemoveAWSProfile", name);
+}
+
 export function RemoveApplicationUpdateSkip(): $CancellablePromise<$models.UpdateInfo | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RemoveApplicationUpdateSkip");
 }
@@ -521,6 +545,10 @@ export function SendShellInput(sessionID: string, data: string): $CancellablePro
 
 export function SetAppLogsPanelVisible(visible: boolean): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetAppLogsPanelVisible", visible);
+}
+
+export function SetClusterAWSProfile(clusterID: string, profile: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetClusterAWSProfile", clusterID, profile);
 }
 
 export function SetClusterAllowedNamespaces(clusterID: string, namespaces: string[] | null): $CancellablePromise<string[] | null> {

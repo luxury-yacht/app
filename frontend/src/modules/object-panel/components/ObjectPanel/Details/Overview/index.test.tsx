@@ -10,6 +10,8 @@
  * given.
  */
 
+import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
+import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -75,6 +77,44 @@ beforeEach(() => {
 });
 
 describe('an opened panel’s Overview', () => {
+  it('shows the hourly estimate resolved for the node in this panel', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, ec2PricingEligible: true });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let pricingAvailable = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      pricingAvailable ? { status: 'estimated', hourlyUSD: 0.0416 } : { status: 'unavailable' }
+    );
+
+    await openPanel(node);
+
+    const retry = requireValue(
+      Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent === 'Retry price'
+      ),
+      'price retry control'
+    );
+    expect(retry.closest('.overview-item')?.textContent).toContain('Unavailable');
+    pricingAvailable = true;
+    await act(async () => retry.click());
+    await app.settle();
+    const requests = app.backend.calls('GetNodeCostEstimate');
+    expect(requests).not.toHaveLength(0);
+    expect(requests).toEqual(requests.map(() => [{ ...target, clusterId: dev.clusterId }]));
+    expect(view.container.textContent).toContain('$0.0416');
+  });
+
   it('hands the panel’s object and desired replicas to the actions menu', async () => {
     const deployment = servePanel(workload('Deployment', 'demo'), 'deployment', {
       name: 'demo',

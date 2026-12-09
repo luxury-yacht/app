@@ -52,15 +52,20 @@ type NamedWorkspaceCommands interface {
 
 // PreferencesCommands is the frontend command surface owned by PreferencesService.
 type PreferencesCommands interface {
+	AddAWSAccessKeyProfile(AWSAccessKey) error
+	AddAWSProfile(string) error
 	CreateTheme(Theme) error
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
+	GetAWSProfileSettings(string) (AWSProfileSettings, error)
 	GetKubeconfigSearchPaths() ([]string, error)
 	GetThemes() ([]Theme, error)
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
 	ReorderThemes([]string) error
+	RemoveAWSProfile(string) error
 	SetZoomLevel(int) error
+	SetClusterAWSProfile(string, string) error
 	UpdateAppPreferences(UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error)
 	UpdateTheme(UpdateThemeRequest) error
 	ValidateThemeClusterPattern(string) ThemeClusterPatternValidationResult
@@ -198,6 +203,11 @@ type PanelMetricsCommands interface {
 	GetPanelMetricSeries(string, string, int64) (*panelmetrics.Series, error)
 }
 
+type NodeCostCommands interface {
+	GetClusterCostReport(context.Context, string) (ClusterCostReport, error)
+	GetNodeCostEstimate(context.Context, resourcemodel.ResourceRef) (NodeCostEstimate, error)
+}
+
 // DesktopServiceLifecycle owns Wails service startup and shutdown.
 type DesktopServiceLifecycle interface {
 	ServiceStartup(context.Context, application.ServiceOptions) error
@@ -218,6 +228,7 @@ type DesktopServiceDependencies struct {
 	Workspace       WorkspaceCommands
 	ClusterRuntime  ClusterRuntimeCommands
 	Resources       ResourceCommands
+	NodeCosts       NodeCostCommands
 	Operations      OperationsCommands
 	Updates         UpdateCommands
 	Logs            AppLogCommands
@@ -242,6 +253,7 @@ type DesktopService struct {
 	workspace       WorkspaceCommands
 	clusterRuntime  ClusterRuntimeCommands
 	resources       ResourceCommands
+	nodeCosts       NodeCostCommands
 	operations      OperationsCommands
 	updates         UpdateCommands
 	logs            AppLogCommands
@@ -264,6 +276,7 @@ func NewDesktopService(dependencies DesktopServiceDependencies) *DesktopService 
 		workspace:       dependencies.Workspace,
 		clusterRuntime:  dependencies.ClusterRuntime,
 		resources:       dependencies.Resources,
+		nodeCosts:       dependencies.NodeCosts,
 		operations:      dependencies.Operations,
 		updates:         dependencies.Updates,
 		logs:            dependencies.Logs,
@@ -353,6 +366,34 @@ func (s *DesktopService) DeleteTheme(id string) error {
 
 func (s *DesktopService) GetAppSettings() (*AppSettings, error) {
 	return s.preferences.GetAppSettings()
+}
+
+func (s *DesktopService) GetAWSProfileSettings(clusterID string) (AWSProfileSettings, error) {
+	return s.preferences.GetAWSProfileSettings(clusterID)
+}
+
+func (s *DesktopService) AddAWSProfile(name string) error {
+	return s.preferences.AddAWSProfile(name)
+}
+
+func (s *DesktopService) AddAWSAccessKeyProfile(key AWSAccessKey) error {
+	return s.preferences.AddAWSAccessKeyProfile(key)
+}
+
+func (s *DesktopService) RemoveAWSProfile(name string) error {
+	return s.preferences.RemoveAWSProfile(name)
+}
+
+func (s *DesktopService) SetClusterAWSProfile(clusterID, profile string) error {
+	return s.preferences.SetClusterAWSProfile(clusterID, profile)
+}
+
+func (s *DesktopService) GetNodeCostEstimate(ctx context.Context, ref resourcemodel.ResourceRef) (NodeCostEstimate, error) {
+	return s.nodeCosts.GetNodeCostEstimate(ctx, ref)
+}
+
+func (s *DesktopService) GetClusterCostReport(ctx context.Context, clusterID string) (ClusterCostReport, error) {
+	return s.nodeCosts.GetClusterCostReport(ctx, clusterID)
 }
 
 func (s *DesktopService) GetKubeconfigSearchPaths() ([]string, error) {

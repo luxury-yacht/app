@@ -15,6 +15,7 @@ const VIEW_IDS = new Set<string>([
   'cluster-attention',
   'cluster-identities',
   'cluster-api-resources',
+  'cluster-costs',
   'cluster-namespaces',
   'cluster-rbac',
   'cluster-storage',

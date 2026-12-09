@@ -8,6 +8,7 @@
 import ClusterViewApiResources from '@modules/cluster/components/ClusterViewApiResources';
 import ClusterViewAttention from '@modules/cluster/components/ClusterViewAttention';
 import ClusterViewConfig from '@modules/cluster/components/ClusterViewConfig';
+import ClusterViewCosts from '@modules/cluster/components/ClusterViewCosts';
 import ClusterViewCustom, {
   ClusterViewCertManager,
   ClusterViewExternalSecrets,
@@ -76,6 +77,8 @@ function ClusterResourcesViews({
         return <ClusterViewNamespaces />;
       case 'nodes':
         return <ClusterViewNodes error={nodesError} />;
+      case 'costs':
+        return <ClusterViewCosts />;
       case 'config':
         return <ClusterViewConfig error={configError} />;
       case 'cert-manager':

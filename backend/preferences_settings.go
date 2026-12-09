@@ -32,6 +32,8 @@ type settingsFile struct {
 	UI            settingsUI                        `json:"ui"`
 	Attention     *settingsGlobalAttentionRules     `json:"attention,omitempty"`
 	Clusters      map[string]settingsClusterSection `json:"clusters,omitempty"`
+	AWSProfiles   []string                          `json:"awsProfiles,omitempty"`
+	AWSKeyIDs     map[string]string                 `json:"awsKeyIds,omitempty"`
 }
 
 type settingsTelemetry struct {
@@ -60,6 +62,18 @@ type settingsClusterSection struct {
 	// data path runs cluster-wide.
 	AllowedNamespaces []string                       `json:"allowedNamespaces,omitempty"`
 	Attention         *settingsClusterAttentionRules `json:"attention,omitempty"`
+	AWSProfile        string                         `json:"awsProfile,omitempty"`
+}
+
+func (settings *settingsFile) setClusterSection(clusterID string, section settingsClusterSection) {
+	if clusterSettingsSectionEmpty(section) {
+		delete(settings.Clusters, clusterID)
+		return
+	}
+	if settings.Clusters == nil {
+		settings.Clusters = make(map[string]settingsClusterSection)
+	}
+	settings.Clusters[clusterID] = section
 }
 
 // settingsPreferences captures user-configurable preferences.
@@ -78,6 +92,7 @@ type settingsPreferences struct {
 	ObjPanelLogs                       *settingsObjPanelLogs  `json:"objPanelLogs,omitempty"`
 	GridTablePersistenceMode           string                 `json:"gridTablePersistenceMode"`
 	DefaultTablePageSize               int                    `json:"defaultTablePageSize"`
+	CostDisplayPrecision               string                 `json:"costDisplayPrecision"`
 	DefaultObjectPanelPosition         string                 `json:"defaultObjectPanelPosition"`
 	ObjectPanelDockedRightWidth        int                    `json:"objectPanelDockedRightWidth"`
 	ObjectPanelDockedBottomHeight      int                    `json:"objectPanelDockedBottomHeight"`
@@ -246,6 +261,7 @@ func normalizeSettingsFile(settings *settingsFile) *settingsFile {
 		settings.Preferences.Themes,
 		defaultThemeFromPreferences(settings.Preferences),
 	)
+	normalizeAWSProfileSettings(settings)
 
 	return settings
 }
@@ -281,6 +297,7 @@ func completePreferences(preferences *settingsPreferences) {
 	fillNil(&preferences.ObjPanelLogs, defaults.ObjPanelLogs)
 	fillEmpty(&preferences.AppearanceMode, defaults.AppearanceMode)
 	fillEmpty(&preferences.GridTablePersistenceMode, defaults.GridTablePersistenceMode)
+	fillEmpty(&preferences.CostDisplayPrecision, defaults.CostDisplayPrecision)
 	fillEmpty(&preferences.DefaultObjectPanelPosition, defaults.DefaultObjectPanelPosition)
 }
 
@@ -328,6 +345,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.ObjPanelLogsAPITimestampUseLocalTimeZone = preferences.ObjPanelLogs.UseLocalTimeZone
 	settings.GridTablePersistenceMode = preferences.GridTablePersistenceMode
 	settings.DefaultTablePageSize = preferences.DefaultTablePageSize
+	settings.CostDisplayPrecision = preferences.CostDisplayPrecision
 	settings.DefaultObjectPanelPosition = preferences.DefaultObjectPanelPosition
 	settings.ObjectPanelDockedRightWidth = preferences.ObjectPanelDockedRightWidth
 	settings.ObjectPanelDockedBottomHeight = preferences.ObjectPanelDockedBottomHeight
@@ -365,6 +383,7 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	}
 	preferences.GridTablePersistenceMode = settings.GridTablePersistenceMode
 	preferences.DefaultTablePageSize = settings.DefaultTablePageSize
+	preferences.CostDisplayPrecision = settings.CostDisplayPrecision
 	preferences.DefaultObjectPanelPosition = settings.DefaultObjectPanelPosition
 	preferences.ObjectPanelDockedRightWidth = settings.ObjectPanelDockedRightWidth
 	preferences.ObjectPanelDockedBottomHeight = settings.ObjectPanelDockedBottomHeight
