@@ -16,3 +16,6 @@
 ### Changed
 
 ### Fixed
+
+- Scrollbars sit on their scroll area's edge and follow the pointer when the
+  app zoom is not 100%.

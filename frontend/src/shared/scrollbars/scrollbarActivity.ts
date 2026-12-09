@@ -1,3 +1,4 @@
+import { getAppZoomFactor, readAppContentRect } from '@shared/utils/appZoom';
 import {
   readScrollbarActiveTimeoutMs,
   readScrollbarFadeDurationMs,
@@ -112,13 +113,13 @@ const canScrollAxis = (element: HTMLElement, axis: 'horizontal' | 'vertical'): b
 
 // Overlays are absolutely positioned from the owner's padding edge, inside its border.
 // Measuring from the border box would push them past the owner's content and make the
-// owner itself scrollable.
+// owner itself scrollable. Rects arrive in the zoomed body's CSS pixels (readAppContentRect).
 const toOverlayCoordinateRect = (rect: DOMRect, container: HTMLElement): DOMRect => {
   if (container === document.body) {
     return rect;
   }
 
-  const containerRect = container.getBoundingClientRect();
+  const containerRect = readAppContentRect(container);
   const left = rect.left - containerRect.left - container.clientLeft + container.scrollLeft;
   const top = rect.top - containerRect.top - container.clientTop + container.scrollTop;
   const width = rect.width;
@@ -135,9 +136,11 @@ const applyOverlayClip = (element: HTMLElement, rect: DOMRect, clipRect: DOMRect
 };
 
 const getOverflowClipRect = (element: HTMLElement): DOMRect => {
-  const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
-  const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
-  const elementRect = element.getBoundingClientRect();
+  const zoom = getAppZoomFactor();
+  // The root element is not zoomed, so its size is in viewport pixels.
+  const viewportWidth = (document.documentElement.clientWidth || window.innerWidth) / zoom;
+  const viewportHeight = (document.documentElement.clientHeight || window.innerHeight) / zoom;
+  const elementRect = readAppContentRect(element, zoom);
   let top = Math.max(elementRect.top, 0);
   let right = Math.min(elementRect.right, viewportWidth);
   let bottom = Math.min(elementRect.bottom, viewportHeight);
@@ -154,7 +157,7 @@ const getOverflowClipRect = (element: HTMLElement): DOMRect => {
     if (!clipsX && !clipsY) {
       continue;
     }
-    const ancestorRect = ancestor.getBoundingClientRect();
+    const ancestorRect = readAppContentRect(ancestor, zoom);
     if (clipsX) {
       left = Math.max(left, ancestorRect.left);
       right = Math.min(right, ancestorRect.right);
@@ -361,7 +364,7 @@ const readOverlayTrackRect = (element: HTMLElement, container: HTMLElement): DOM
         width: element.clientWidth,
         height: element.clientHeight,
       })
-    : toOverlayCoordinateRect(element.getBoundingClientRect(), container);
+    : toOverlayCoordinateRect(readAppContentRect(element), container);
 
 const readOverlayGeometryContext = (
   element: HTMLElement,
@@ -654,27 +657,25 @@ const collectOverlayHoverCandidates = (clientX: number, clientY: number): HTMLEl
   return candidates;
 };
 
+// x and y are the pointer position in the zoomed body's CSS pixels, like the hover zone.
 const resolveOverlayHover = (
   element: HTMLElement,
-  clientX: number,
-  clientY: number,
+  x: number,
+  y: number,
   hoverZoneSize: number
 ): OverlayHoverState | null => {
-  const rect = element.getBoundingClientRect();
-  const isInside =
-    clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+  const rect = readAppContentRect(element);
+  const isInside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   if (!isInside) {
     return null;
   }
   const hasVerticalScrollbar = canScrollAxis(element, 'vertical');
   const hasHorizontalScrollbar = canScrollAxis(element, 'horizontal');
-  let vertical =
-    hasVerticalScrollbar && clientX >= rect.right - hoverZoneSize && clientX <= rect.right;
-  const horizontal =
-    hasHorizontalScrollbar && clientY >= rect.bottom - hoverZoneSize && clientY <= rect.bottom;
+  let vertical = hasVerticalScrollbar && x >= rect.right - hoverZoneSize && x <= rect.right;
+  const horizontal = hasHorizontalScrollbar && y >= rect.bottom - hoverZoneSize && y <= rect.bottom;
   if (vertical && horizontal) {
-    const distanceToRight = rect.right - clientX;
-    const distanceToBottom = rect.bottom - clientY;
+    const distanceToRight = rect.right - x;
+    const distanceToBottom = rect.bottom - y;
     vertical = distanceToRight <= distanceToBottom;
   }
   return { horizontal: horizontal && !vertical, vertical };
@@ -685,8 +686,9 @@ const updateOverlayHoverAtPoint = (clientX: number, clientY: number): void => {
     return;
   }
   const hoverZoneSize = readScrollbarNumberToken('--scrollbar-hover-zone-size', 16);
+  const zoom = getAppZoomFactor();
   for (const element of collectOverlayHoverCandidates(clientX, clientY)) {
-    const hover = resolveOverlayHover(element, clientX, clientY, hoverZoneSize);
+    const hover = resolveOverlayHover(element, clientX / zoom, clientY / zoom, hoverZoneSize);
     if (hover && (hover.vertical || hover.horizontal)) {
       setOverlayHoverState(element, hover);
       clearOverlayHoverStates(element);
@@ -744,6 +746,12 @@ const getWheelDeltaPixels = (event: WheelEvent, element: HTMLElement) => {
   return { x: event.deltaX, y: event.deltaY };
 };
 
+// Pointer coordinates are viewport pixels; overlay geometry is in the zoomed body's CSS pixels.
+const readPointerPosition = (
+  axis: 'horizontal' | 'vertical',
+  event: Pick<PointerEvent, 'clientX' | 'clientY'>
+): number => (axis === 'vertical' ? event.clientY : event.clientX) / getAppZoomFactor();
+
 function pageOverlayScrollbar(
   event: PointerEvent,
   element: HTMLElement,
@@ -765,8 +773,7 @@ function pageOverlayScrollbar(
     readScrollbarNumberToken('--scrollbar-min-thumb-size', 32)
   );
   const thumbStart = (vertical ? rect.top : rect.left) + thumbInset + offset;
-  const pointerPosition = vertical ? event.clientY : event.clientX;
-  const delta = (pointerPosition < thumbStart ? -1 : 1) * viewportSize;
+  const delta = (readPointerPosition(axis, event) < thumbStart ? -1 : 1) * viewportSize;
   scrollByPixels(element, vertical ? 0 : delta, vertical ? delta : 0);
 
   updateOverlayScrollbarGeometry(element);
@@ -805,7 +812,7 @@ function startOverlayScrollbarDrag(
     axis,
     element,
     maxScroll,
-    startPointerPosition: axis === 'vertical' ? event.clientY : event.clientX,
+    startPointerPosition: readPointerPosition(axis, event),
     startScrollPosition: axis === 'vertical' ? element.scrollTop : element.scrollLeft,
     trackSize,
     thumbSize,
@@ -1125,8 +1132,7 @@ export const initializeScrollbarActivityTracking = (): void => {
         updateOverlayHoverFromPointer(event);
         return;
       }
-      const pointerPosition = activeDrag.axis === 'vertical' ? event.clientY : event.clientX;
-      const delta = pointerPosition - activeDrag.startPointerPosition;
+      const delta = readPointerPosition(activeDrag.axis, event) - activeDrag.startPointerPosition;
       const maxThumbTravel = Math.max(1, activeDrag.trackSize - activeDrag.thumbSize);
       const nextScroll =
         activeDrag.startScrollPosition + (delta / maxThumbTravel) * activeDrag.maxScroll;

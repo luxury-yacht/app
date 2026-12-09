@@ -129,6 +129,11 @@ close sequences: [dockable-panels.md](../frontend/dockable-panels.md).
 - Zoom scales the body (including portals), never the root viewport, and
   compensates body height: Wails compares root client size with viewport mouse
   coordinates to exclude scrollbars, which breaks at 200% if the root scales.
+  So `getBoundingClientRect()`, pointer `clientX`/`clientY`, and root client
+  size stay in viewport pixels while body content lays out in CSS pixels the
+  zoom scales: convert with `getAppZoomFactor()` or `readAppContentRect()`
+  (`shared/utils/appZoom.ts`) before positioning body content or mixing them
+  with `clientWidth`, `scrollTop`, or CSS tokens (overlay scrollbars included).
 - Linux draws a theme-aware inset outline at the header boundary (Wails removes
   GTK decorations and has no shadow option). Linux panel windows clear the
   framework's initial internal-name title. Known gap: pinned Wails GTK
