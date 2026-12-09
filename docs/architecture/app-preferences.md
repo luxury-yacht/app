@@ -53,7 +53,10 @@ its assignments.
 
 Cost precision is a display preference. Exact is the default and displays up to
 six decimal places. Rounded displays cents. Both format the same underlying
-cost estimates in the Costs view and Node Overview.
+cost estimates in the Cost views, the Overview Compute Cost card, and Node
+Overview. Cost allocation (`requests` by default, or `capacity`) is the Cost
+views' toolbar choice; it is shared by the allocated views and the Overview
+card, persisted, and not logged.
 
 ## Frontend metadata and rollback
 

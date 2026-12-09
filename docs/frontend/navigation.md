@@ -73,6 +73,11 @@ same slot.
 | Cluster | Overview, Attention, API Resources, Browse, Events, Identities | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
 | Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Helm, Prometheus Operator |
 
+- The cluster scope also has a Cost group (Nodes, Namespaces, Workloads, Pods)
+  between Browse and Events. A group renders where its first member sits in
+  descriptor order. Grouped views may set a short `sidebarLabel`; the command
+  palette, header, and favorites keep the full `label` (Node Cost, Namespace
+  Cost, …) so names stay unique outside the group.
 - Identities is an observed-subject view, not a resource category, so it stays
   outside Resources ([cluster identities](../architecture/cluster-identities.md)).
 - Workloads stays the default namespace view inside Resources; the default
@@ -85,9 +90,10 @@ same slot.
   stable view IDs nor route-update ordering before entering the Cluster view.
 - Both scopes use `SIDEBAR_VIEW_GROUPS` and the shared `SidebarViewGroup`
   renderer with compact rows and no separators. Resources starts expanded so
-  the default namespace view is visible; Extensions starts collapsed.
-- Disclosure state uses four persisted app preferences (Resources and
-  Extensions × Cluster and Namespace) and the existing keyboard navigation
+  the default namespace view is visible; Extensions and Cost start collapsed.
+- Disclosure state uses five persisted app preferences (Resources and
+  Extensions × Cluster and Namespace, plus the cluster-only Cost group), each
+  read by its own group, and the existing keyboard navigation
   surface; target parsing accepts only registered group IDs. Namespace group
   disclosure is shared across namespaces and clusters and survives collapsing
   the parent namespace; keyboard targets carry the namespace key and group ID.

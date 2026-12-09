@@ -59,3 +59,14 @@ The cluster **Costs** view builds an on-demand report from cluster-wide node and
 | Pods are listed only after a node can be priced and the provider opens its price lookup. | Not run | `TestClusterCostReportReadsPodsOnlyForAPricedAWSCluster` counts pod list actions on the Kubernetes test client. Not yet run. |
 | A pricing failure says whether credentials, permissions, a missing rate, or the request failed, and the AWS detail is logged once. | Not run | `TestPricingFailuresSayWhetherCredentialsOrPermissionsFailed` uses a local AWS API fixture. `TestNodeEstimateExplainsCredentialAndPricingFailures` and `TestClusterCostReportExplainsAndLogsPricingFailuresOnce` check the issue and the single log entry. The Costs view and Object Panel harnesses check the displayed reason. Not yet run. |
 | Jobs owned by a CronJob contribute to the CronJob's workload total. | Not run | `TestClusterCostReportAllocatesLiveNodeRatesInBothModes` includes a CronJob-owned Job. Not yet run. |
+
+## Cost sidebar group and Overview card
+
+The single Costs view is replaced by a collapsed-by-default **Cost** sidebar group with Nodes, Namespaces, Workloads, and Pods views. Each is a standard resource table with its own filter bar, Hourly, Daily, and Monthly cost columns, and its totals on the left of the table footer. The allocation choice is a shared preference. The Cluster Overview adds a Compute Cost card while the cluster has prices. Native evidence in the sections above was gathered on the replaced Costs view; the harness checks above now run in `ClusterViewCost.test.tsx`.
+
+| Acceptance criterion | Status | Evidence |
+|---|---|---|
+| The Cost group opens from the keyboard to its four views and persists its disclosure. | Passed | `Sidebar.test.tsx` over the Wails test boundary. Native window not checked. |
+| Each view shows its breakdown with hourly, daily, and monthly costs; the allocation choice carries across views and opens objects from Kind and Name. | Passed | `ClusterViewCost.test.tsx`. Native window not checked. |
+| Footer totals cover every row of the view, beside the page controls, and missing prices stay distinct from zero. | Passed | `ClusterViewCost.test.tsx`. Totals cover all rows, not the filtered rows. Native window not checked. |
+| Overview shows the compute cost for the chosen allocation, warns about unpriced nodes, shows no card without prices, and reads nothing before the data services start. | Passed | `ClusterOverview.test.tsx`. Native window not checked. |

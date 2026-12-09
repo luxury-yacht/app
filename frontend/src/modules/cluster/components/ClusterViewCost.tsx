@@ -56,7 +56,7 @@ type CostRow = backend.ClusterCostRow;
 
 interface CostViewConfig {
   /** GridTable persistence id. */
-  tableId: string;
+  viewId: string;
   label: string;
   /** Node prices do not depend on how they are allocated to pods. */
   allocated: boolean;
@@ -66,28 +66,28 @@ interface CostViewConfig {
 
 const COST_VIEWS: Record<CostBreakdown, CostViewConfig> = {
   nodes: {
-    tableId: 'cluster-cost-nodes',
+    viewId: 'cluster-cost-nodes',
     label: 'Node Cost',
     allocated: false,
     namespaced: false,
     kindFilter: false,
   },
   namespaces: {
-    tableId: 'cluster-cost-namespaces',
+    viewId: 'cluster-cost-namespaces',
     label: 'Namespace Cost',
     allocated: true,
     namespaced: false,
     kindFilter: false,
   },
   workloads: {
-    tableId: 'cluster-cost-workloads',
+    viewId: 'cluster-cost-workloads',
     label: 'Workload Cost',
     allocated: true,
     namespaced: true,
     kindFilter: true,
   },
   pods: {
-    tableId: 'cluster-cost-pods',
+    viewId: 'cluster-cost-pods',
     label: 'Pod Cost',
     allocated: true,
     namespaced: true,
@@ -329,14 +329,14 @@ function ClusterCostTable({ breakdown, clusterId }: { breakdown: CostBreakdown; 
     [config.kindFilter, rows]
   );
   const persistence = useGridTablePersistence({
-    viewId: config.tableId,
+    viewId: config.viewId,
     clusterIdentity: clusterId,
     isNamespaceScoped: false,
     columns,
     pageSizeOptions: TABLE_PAGE_SIZE_OPTIONS,
   });
   const { gridTableProps, favModal } = useClusterResourceGridTable({
-    viewId: config.tableId,
+    viewId: config.viewId,
     tableMode: 'Local Complete',
     supportsCustomMetadataColumns: false,
     data: rows,
@@ -365,7 +365,7 @@ function ClusterCostTable({ breakdown, clusterId }: { breakdown: CostBreakdown; 
       diagnosticsMode="local"
       favModal={favModal}
       localPagination={{
-        idPrefix: `${config.tableId}:${clusterId}`,
+        idPrefix: `${config.viewId}:${clusterId}`,
         pageSize: persistence.pageSize ?? preferredPageSize,
         pageSizeOptions: TABLE_PAGE_SIZE_OPTIONS,
         onPageSizeChange: persistence.setPageSize,

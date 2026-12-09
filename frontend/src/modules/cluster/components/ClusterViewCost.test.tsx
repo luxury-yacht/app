@@ -18,6 +18,15 @@ type MountedApp = Awaited<ReturnType<typeof app.mountApp>>;
 /** The footer facts a Cost view shows for its report, or undefined without one. */
 const costTotals = (view: MountedApp) =>
   view.container.querySelector('[aria-label="Cost totals"]')?.textContent;
+/** The hourly, daily, and monthly amounts of the footer fact labelled `label`. */
+const footerAmounts = (view: MountedApp, label: string) => {
+  const fact = Array.from(
+    view.container.querySelectorAll('[aria-label="Cost totals"] [role="group"]')
+  ).find((group) => group.getAttribute('aria-label') === label);
+  return Array.from(fact?.querySelectorAll('[data-cost-period]') ?? []).map(
+    (amount) => `${amount.getAttribute('data-cost-period')} ${amount.textContent}`
+  );
+};
 const firstRowCost = (view: MountedApp) =>
   view.container.querySelector('.gridtable-row [data-column="cost"]')?.textContent;
 /** The first row's hourly, daily, and monthly cost cells. */
@@ -441,13 +450,26 @@ it('totals every row of a view beside its page controls for the chosen allocatio
   );
   expect(footer.querySelector('[aria-label="Cost totals"]')).not.toBeNull();
   expect(footer.querySelector('.table-pagination-controls')).not.toBeNull();
-  // The page shows 25 rows; the total covers all 30.
-  expect(costTotals(view)).toContain('$30.00');
+  // The page shows 25 rows; the total covers all 30, in every period.
+  expect(footerAmounts(view, 'Total')).toEqual([
+    'hour $30.00',
+    'day $720.00',
+    'month $21,900.00',
+  ]);
+  expect(footerAmounts(view, 'Idle (empty nodes)')).toEqual([
+    'hour $0.00',
+    'day $0.00',
+    'month $0.00',
+  ]);
 
   await act(async () => toolbarButton(view, 'Allocation').click());
   await app.settle();
-  expect(costTotals(view)).toContain('$12.00');
-  expect(costTotals(view)).toContain('$18.00');
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
+  expect(footerAmounts(view, 'Unrequested')).toEqual([
+    'hour $18.00',
+    'day $432.00',
+    'month $13,140.00',
+  ]);
 });
 
 it('keeps missing prices distinct from zero and lets the operator retry', async () => {

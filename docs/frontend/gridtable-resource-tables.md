@@ -21,6 +21,9 @@ live in [large data](../architecture/large-data.md#table-modes).
   filter, sort, scope, or page size changes (committing page one, so returning
   to an earlier filter or sort cannot restore its old page) and clamps when the
   filtered result shrinks.
+- A view's own footer facts (the Cost views' totals) go in `footerSummary`,
+  which sits on the left of the footer so pagination keeps the right. A
+  summary shows the footer even when there is nothing to page.
 - Rows-per-page is persisted table state under the same cluster/view/namespace
   key as sort, filters, widths, and visibility, validated against the table's
   supported page-size options.

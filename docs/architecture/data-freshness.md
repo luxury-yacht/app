@@ -79,9 +79,14 @@ causes Kubernetes API work. Mechanics and transport live in
   acquire/release only the changed clusters.
 - A lease is consumer demand. An open background workspace is not demand for
   expensive producers that only feed visible data.
+- The Cost views and the Cluster Overview's Compute Cost card read the cluster
+  cost report through one store, so they share its reuse window. Overview
+  reads it only once the cluster's data services start. Because the backend
+  lists nodes before it can tell a cluster has no provider, each Overview
+  visit costs a node LIST at most every 15 minutes, also without a provider.
 - The cluster cost report store holds a `nodes` query lease for the active
-  cluster while that cluster's report is ready or empty, including after Costs
-  closes, so a later visit knows whether nodes or pods changed. It releases the
+  cluster while that cluster's report is ready or empty, including after the
+  Cost views close, so a later visit knows whether nodes or pods changed. It releases the
   lease when the report stops qualifying, the active cluster changes, or the
   report is invalidated. Changes recalculate at most once a minute.
 - Scoped leases declare `query` or `snapshot` demand with independent reference

@@ -23,9 +23,9 @@ export const HOURS_PER_MONTH = 730;
 
 /** Each period a cost is shown for, as a column key and the hours it spans. */
 export const COST_PERIODS = [
-  { key: 'cost', header: 'USD/hour', hours: 1 },
-  { key: 'dailyCost', header: 'USD/day', hours: 24 },
-  { key: 'monthlyCost', header: 'USD/month', hours: HOURS_PER_MONTH },
+  { key: 'cost', header: 'Hourly', hours: 1 },
+  { key: 'dailyCost', header: 'Daily', hours: 24 },
+  { key: 'monthlyCost', header: 'Monthly', hours: HOURS_PER_MONTH },
 ] as const;
 
 /** An hourly run-rate projected over `hours`. */
