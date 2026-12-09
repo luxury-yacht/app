@@ -11,7 +11,9 @@ export {
     ClusterCostReportStatus,
     ClusterHealthState,
     ClusterLifecycleState,
+    CostCloud,
     CostPricingIssue,
+    CostProviderMethod,
     FileTransferDirection,
     FileTransferStatus,
     KubeconfigDiscoveryState,
@@ -21,9 +23,6 @@ export {
 } from "./models.js";
 
 export type {
-    AWSAccessKey,
-    AWSProfileEntry,
-    AWSProfileSettings,
     AppInfo,
     AppLogsAddedEvent,
     AppSettings,
@@ -48,6 +47,10 @@ export type {
     ContainerLogsFetchRequest,
     ContainerLogsFetchResponse,
     ContainerPortInfo,
+    CostCloudMethods,
+    CostProvider,
+    CostProviderAccessKey,
+    CostProviderSettings,
     CustomResourceDefinitionDetails,
     DataManagementResult,
     DebugContainerResponse,
@@ -90,6 +93,7 @@ export type {
     RevisionEntry,
     RuntimeOperation,
     RuntimeOperationTargetRef,
+    SaveCostProviderRequest,
     SelectionDiagnostics,
     ShellOutputEvent,
     ShellSession,

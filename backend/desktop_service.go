@@ -52,21 +52,19 @@ type NamedWorkspaceCommands interface {
 
 // PreferencesCommands is the frontend command surface owned by PreferencesService.
 type PreferencesCommands interface {
-	AddAWSAccessKeyProfile(AWSAccessKey) error
-	AddAWSProfile(string) error
 	CreateTheme(Theme) error
+	DeleteCostProvider(string) error
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
-	GetAWSProfileSettings(string) (AWSProfileSettings, error)
+	GetCostProviders() (CostProviderSettings, error)
 	GetKubeconfigSearchPaths() ([]string, error)
 	GetThemes() ([]Theme, error)
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
+	ReorderCostProviders([]string) error
 	ReorderThemes([]string) error
-	RemoveAWSProfile(string) error
+	SaveCostProvider(SaveCostProviderRequest) error
 	SetZoomLevel(int) error
-	SetClusterAWSProfile(string, string) error
-	UnassignAWSProfile(string) error
 	UpdateAppPreferences(UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error)
 	UpdateTheme(UpdateThemeRequest) error
 	ValidateThemeClusterPattern(string) ThemeClusterPatternValidationResult
@@ -369,28 +367,20 @@ func (s *DesktopService) GetAppSettings() (*AppSettings, error) {
 	return s.preferences.GetAppSettings()
 }
 
-func (s *DesktopService) GetAWSProfileSettings(clusterID string) (AWSProfileSettings, error) {
-	return s.preferences.GetAWSProfileSettings(clusterID)
+func (s *DesktopService) GetCostProviders() (CostProviderSettings, error) {
+	return s.preferences.GetCostProviders()
 }
 
-func (s *DesktopService) AddAWSProfile(name string) error {
-	return s.preferences.AddAWSProfile(name)
+func (s *DesktopService) SaveCostProvider(request SaveCostProviderRequest) error {
+	return s.preferences.SaveCostProvider(request)
 }
 
-func (s *DesktopService) AddAWSAccessKeyProfile(key AWSAccessKey) error {
-	return s.preferences.AddAWSAccessKeyProfile(key)
+func (s *DesktopService) DeleteCostProvider(id string) error {
+	return s.preferences.DeleteCostProvider(id)
 }
 
-func (s *DesktopService) RemoveAWSProfile(name string) error {
-	return s.preferences.RemoveAWSProfile(name)
-}
-
-func (s *DesktopService) SetClusterAWSProfile(clusterID, profile string) error {
-	return s.preferences.SetClusterAWSProfile(clusterID, profile)
-}
-
-func (s *DesktopService) UnassignAWSProfile(name string) error {
-	return s.preferences.UnassignAWSProfile(name)
+func (s *DesktopService) ReorderCostProviders(ids []string) error {
+	return s.preferences.ReorderCostProviders(ids)
 }
 
 func (s *DesktopService) GetNodeCostEstimate(ctx context.Context, ref resourcemodel.ResourceRef) (NodeCostEstimate, error) {

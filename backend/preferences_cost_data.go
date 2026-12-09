@@ -1,134 +1,367 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/luxury-yacht/app/backend/costdata"
 )
 
-type AWSProfileEntry struct {
-	Name string `json:"name"`
-	// AssignedClusterIDs lists every cluster explicitly assigned to the
+// CostCloud is a cloud whose prices a cost provider reads.
+type CostCloud string
+
+const CostCloudAWS CostCloud = "aws"
+
+// CostProviderMethod is how a cost provider signs in to its cloud.
+type CostProviderMethod string
+
+const (
+	// CostProviderMethodAWSProfile uses a named profile from the AWS configuration.
+	CostProviderMethodAWSProfile CostProviderMethod = "aws-profile"
+	// CostProviderMethodAWSAccessKey uses an access key kept in the system
+	// credential store.
+	CostProviderMethodAWSAccessKey CostProviderMethod = "aws-access-key"
+)
+
+// CostCloudMethods is a supported cloud and its sign-in methods.
+type CostCloudMethods struct {
+	Cloud   CostCloud            `json:"cloud"`
+	Methods []CostProviderMethod `json:"methods"`
+}
+
+// costProviderClouds lists, in display order, the clouds providers can price.
+var costProviderClouds = []CostCloudMethods{{
+	Cloud:   CostCloudAWS,
+	Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey},
+}}
+
+// settingsCostProvider is a saved provider. An access-key provider's key lives
+// in the credential store under the provider's ID, never in settings.json.
+type settingsCostProvider struct {
+	ID     string             `json:"id"`
+	Name   string             `json:"name"`
+	Cloud  CostCloud          `json:"cloud"`
+	Method CostProviderMethod `json:"method"`
+	// Profile is the AWS profile name of an AWS-profile provider.
+	Profile string `json:"profile,omitempty"`
+}
+
+func (provider settingsCostProvider) usesAccessKey() bool {
+	return provider.Method == CostProviderMethodAWSAccessKey
+}
+
+// CostProvider is a saved provider as Settings lists it.
+type CostProvider struct {
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Cloud   CostCloud          `json:"cloud"`
+	Method  CostProviderMethod `json:"method"`
+	Profile string             `json:"profile,omitempty"`
+	// ClusterIDs lists, in ID order, the clusters that always use this
 	// provider, including clusters whose kubeconfig context no longer exists.
-	AssignedClusterIDs []string `json:"assignedClusterIds"`
-	AccessKey          bool     `json:"accessKey"`
+	ClusterIDs []string `json:"clusterIds"`
 }
 
-type AWSProfileSettings struct {
-	Profiles        []AWSProfileEntry `json:"profiles"`
-	AssignedProfile string            `json:"assignedProfile"`
+// CostProviderSettings is the saved provider list, in matching order, and
+// the clouds a provider can be added for.
+type CostProviderSettings struct {
+	Providers []CostProvider     `json:"providers"`
+	Clouds    []CostCloudMethods `json:"clouds"`
 }
 
-func (p *PreferencesService) GetAWSProfileSettings(clusterID string) (AWSProfileSettings, error) {
+type CostProviderAccessKey struct {
+	AccessKeyID     string `json:"accessKeyId"`
+	SecretAccessKey string `json:"secretAccessKey"`
+	SessionToken    string `json:"sessionToken,omitempty"`
+}
+
+type SaveCostProviderRequest struct {
+	// ID names the provider to edit; empty adds a provider at the end.
+	ID      string             `json:"id"`
+	Name    string             `json:"name"`
+	Cloud   CostCloud          `json:"cloud"`
+	Method  CostProviderMethod `json:"method"`
+	Profile string             `json:"profile,omitempty"`
+	// AccessKey replaces the stored access key. An edit that keeps the
+	// access-key method may omit it to keep the stored key.
+	AccessKey *CostProviderAccessKey `json:"accessKey,omitempty"`
+	// ClusterIDs are the clusters that always use this provider. A listed
+	// cluster leaves any other provider it was assigned to.
+	ClusterIDs []string `json:"clusterIds"`
+}
+
+func (p *PreferencesService) GetCostProviders() (CostProviderSettings, error) {
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
 	settings, err := p.loadSettingsFile()
 	if err != nil {
-		return AWSProfileSettings{}, err
+		return CostProviderSettings{}, err
 	}
-	profiles := make([]AWSProfileEntry, 0, len(settings.AWSProfiles))
-	for _, name := range settings.AWSProfiles {
-		profiles = append(profiles, AWSProfileEntry{
-			Name: name, AssignedClusterIDs: settings.clustersAssignedTo(name), AccessKey: settings.AWSKeyIDs[name] != "",
+	providers := make([]CostProvider, 0, len(settings.CostProviders))
+	for _, provider := range settings.CostProviders {
+		providers = append(providers, CostProvider{
+			ID: provider.ID, Name: provider.Name, Cloud: provider.Cloud, Method: provider.Method,
+			Profile: provider.Profile, ClusterIDs: settings.clustersAssignedTo(provider.ID),
 		})
 	}
-	return AWSProfileSettings{Profiles: profiles, AssignedProfile: settings.Clusters[clusterID].AWSProfile}, nil
+	return CostProviderSettings{Providers: providers, Clouds: costProviderClouds}, nil
+}
+
+// SaveCostProvider adds a provider or edits one, and makes exactly the
+// requested clusters use it.
+func (p *PreferencesService) SaveCostProvider(request SaveCostProviderRequest) error {
+	next, err := validCostProvider(request)
+	if err != nil {
+		return err
+	}
+	clusterIDs, err := costProviderClusterIDs(request.ClusterIDs)
+	if err != nil {
+		return err
+	}
+	p.settingsMu.Lock()
+	defer p.settingsMu.Unlock()
+	settings, err := p.loadSettingsFile()
+	if err != nil {
+		return err
+	}
+	index, previous, err := settings.costProviderToSave(request.ID, next.Name)
+	if err != nil {
+		return err
+	}
+	next.ID = previous.ID
+	if next.ID == "" {
+		next.ID = uuid.NewString()
+	}
+	undo, err := p.stageCostProviderKey(previous, next, request.AccessKey)
+	if err != nil {
+		return err
+	}
+	if index < 0 {
+		settings.CostProviders = append(settings.CostProviders, next)
+	} else {
+		settings.CostProviders[index] = next
+	}
+	settings.assignCostProviderClusters(next.ID, clusterIDs)
+	return p.saveOrUndo(settings, undo)
+}
+
+func (p *PreferencesService) DeleteCostProvider(id string) error {
+	p.settingsMu.Lock()
+	defer p.settingsMu.Unlock()
+	settings, err := p.loadSettingsFile()
+	if err != nil {
+		return err
+	}
+	index := settings.costProviderIndex(id)
+	if index < 0 {
+		return fmt.Errorf("cost provider %q is not saved", id)
+	}
+	undo, err := p.stageCostProviderKey(settings.CostProviders[index], settingsCostProvider{}, nil)
+	if err != nil {
+		return err
+	}
+	settings.assignCostProviderClusters(id, nil)
+	settings.CostProviders = slices.Delete(settings.CostProviders, index, index+1)
+	return p.saveOrUndo(settings, undo)
+}
+
+// ReorderCostProviders sets the order automatic matching searches.
+func (p *PreferencesService) ReorderCostProviders(ids []string) error {
+	p.settingsMu.Lock()
+	defer p.settingsMu.Unlock()
+	settings, err := p.loadSettingsFile()
+	if err != nil {
+		return err
+	}
+	current := make([]string, 0, len(settings.CostProviders))
+	for _, provider := range settings.CostProviders {
+		current = append(current, provider.ID)
+	}
+	if !equalStringSets(ids, current) {
+		return fmt.Errorf("the provider order must list every saved provider once")
+	}
+	reordered := make([]settingsCostProvider, 0, len(ids))
+	for _, id := range ids {
+		reordered = append(reordered, settings.CostProviders[settings.costProviderIndex(id)])
+	}
+	settings.CostProviders = reordered
+	return p.saveSettingsFile(settings)
+}
+
+func validCostProvider(request SaveCostProviderRequest) (settingsCostProvider, error) {
+	provider := settingsCostProvider{Name: strings.TrimSpace(request.Name), Cloud: request.Cloud, Method: request.Method}
+	if provider.Name == "" {
+		return provider, fmt.Errorf("a provider name is required")
+	}
+	cloud := slices.IndexFunc(costProviderClouds, func(c CostCloudMethods) bool { return c.Cloud == request.Cloud })
+	if cloud < 0 || !slices.Contains(costProviderClouds[cloud].Methods, request.Method) {
+		return provider, fmt.Errorf("cloud %q has no sign-in method %q", request.Cloud, request.Method)
+	}
+	if request.Method == CostProviderMethodAWSProfile {
+		provider.Profile = strings.TrimSpace(request.Profile)
+		if provider.Profile == "" {
+			return provider, fmt.Errorf("an AWS profile name is required")
+		}
+	}
+	return provider, nil
+}
+
+func costProviderClusterIDs(clusterIDs []string) ([]string, error) {
+	trimmed := make([]string, 0, len(clusterIDs))
+	for _, id := range clusterIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil, fmt.Errorf("cluster ID is required")
+		}
+		if !slices.Contains(trimmed, id) {
+			trimmed = append(trimmed, id)
+		}
+	}
+	return trimmed, nil
+}
+
+// costProviderToSave finds the provider an edit replaces (index -1 adds one)
+// and rejects a name another provider already uses.
+func (settings *settingsFile) costProviderToSave(id, name string) (int, settingsCostProvider, error) {
+	index := -1
+	if id != "" {
+		if index = settings.costProviderIndex(id); index < 0 {
+			return index, settingsCostProvider{}, fmt.Errorf("cost provider %q is not saved", id)
+		}
+	}
+	for i, provider := range settings.CostProviders {
+		if i != index && provider.Name == name {
+			return index, settingsCostProvider{}, fmt.Errorf("cost provider %q is already saved", name)
+		}
+	}
+	if index < 0 {
+		return index, settingsCostProvider{}, nil
+	}
+	return index, settings.CostProviders[index], nil
+}
+
+func (settings *settingsFile) costProviderIndex(id string) int {
+	return slices.IndexFunc(settings.CostProviders, func(provider settingsCostProvider) bool { return provider.ID == id })
 }
 
 // clustersAssignedTo returns, in ID order, the clusters assigned to a provider.
-func (settings *settingsFile) clustersAssignedTo(name string) []string {
-	var clusterIDs []string
+func (settings *settingsFile) clustersAssignedTo(providerID string) []string {
+	clusterIDs := []string{}
 	for _, id := range slices.Sorted(maps.Keys(settings.Clusters)) {
-		if settings.Clusters[id].AWSProfile == name {
+		if settings.Clusters[id].CostProvider == providerID {
 			clusterIDs = append(clusterIDs, id)
 		}
 	}
 	return clusterIDs
 }
 
-func (p *PreferencesService) AddAWSProfile(name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return fmt.Errorf("AWS profile name is required")
-	}
-	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
-		if slices.Contains(settings.AWSProfiles, name) {
-			return fmt.Errorf("AWS provider %q is already saved", name)
+// assignCostProviderClusters makes exactly clusterIDs use the provider; each
+// cluster section keeps its other settings.
+func (settings *settingsFile) assignCostProviderClusters(providerID string, clusterIDs []string) {
+	for _, id := range settings.clustersAssignedTo(providerID) {
+		if !slices.Contains(clusterIDs, id) {
+			section := settings.Clusters[id]
+			section.CostProvider = ""
+			settings.setClusterSection(id, section)
 		}
-		settings.AWSProfiles = append(settings.AWSProfiles, name)
-		return nil
-	})
+	}
+	for _, id := range clusterIDs {
+		section := settings.Clusters[id]
+		section.CostProvider = providerID
+		settings.setClusterSection(id, section)
+	}
 }
 
-func (p *PreferencesService) RemoveAWSProfile(name string) error {
-	p.settingsMu.Lock()
-	defer p.settingsMu.Unlock()
-	settings, err := p.loadSettingsFile()
-	if err != nil {
-		return err
+// costProviderFor picks the provider that prices a cluster's nodes on a
+// cloud. The cluster's explicit provider always wins, even when it belongs to
+// another cloud; otherwise the first saved provider for the cloud is used.
+func (settings *settingsFile) costProviderFor(clusterID string, cloud CostCloud) (settingsCostProvider, bool) {
+	if index := settings.costProviderIndex(settings.Clusters[clusterID].CostProvider); index >= 0 {
+		provider := settings.CostProviders[index]
+		return provider, provider.Cloud == cloud
 	}
-	index := slices.Index(settings.AWSProfiles, name)
+	index := slices.IndexFunc(settings.CostProviders, func(provider settingsCostProvider) bool { return provider.Cloud == cloud })
 	if index < 0 {
-		return fmt.Errorf("AWS provider %q is not saved", name)
+		return settingsCostProvider{}, false
 	}
-	if assigned := settings.clustersAssignedTo(name); len(assigned) != 0 {
-		return fmt.Errorf("AWS provider %q is assigned to %s", name, strings.Join(assigned, ", "))
-	}
-	if settings.AWSKeyIDs[name] != "" {
-		return p.removeAWSAccessKeyLocked(settings, name, index)
-	}
-	settings.AWSProfiles = slices.Delete(settings.AWSProfiles, index, index+1)
-	return p.saveSettingsFile(settings)
+	return settings.CostProviders[index], true
 }
 
-func (p *PreferencesService) SetClusterAWSProfile(clusterID, name string) error {
-	if strings.TrimSpace(clusterID) == "" {
-		return fmt.Errorf("cluster ID is required")
-	}
-	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
-		if name != "" && !slices.Contains(settings.AWSProfiles, name) {
-			return fmt.Errorf("AWS provider %q is not saved", name)
+// stageCostProviderKey applies the credential-store change an edit or delete
+// needs and returns how to undo it if settings cannot be saved.
+func (p *PreferencesService) stageCostProviderKey(previous, next settingsCostProvider, key *CostProviderAccessKey) (func() error, error) {
+	switch {
+	case next.usesAccessKey() && key != nil:
+		return p.replaceCostProviderKey(previous, next.ID, *key)
+	case next.usesAccessKey():
+		if !previous.usesAccessKey() {
+			return nil, fmt.Errorf("an access key ID and secret access key are required")
 		}
-		section := settings.Clusters[clusterID]
-		section.AWSProfile = name
-		settings.setClusterSection(clusterID, section)
+		return func() error { return nil }, nil
+	case previous.usesAccessKey():
+		return p.removeCostProviderKey(previous.ID)
+	default:
+		return func() error { return nil }, nil
+	}
+}
+
+func (p *PreferencesService) replaceCostProviderKey(previous settingsCostProvider, id string, key CostProviderAccessKey) (func() error, error) {
+	key = CostProviderAccessKey{
+		AccessKeyID:     strings.TrimSpace(key.AccessKeyID),
+		SecretAccessKey: strings.TrimSpace(key.SecretAccessKey),
+		SessionToken:    strings.TrimSpace(key.SessionToken),
+	}
+	if key.AccessKeyID == "" || key.SecretAccessKey == "" {
+		return nil, fmt.Errorf("an access key ID and secret access key are required")
+	}
+	restore := func() error { return p.awsAccessKeys.delete(id) }
+	if previous.usesAccessKey() {
+		old, err := p.awsAccessKeys.get(id)
+		if err != nil && !errors.Is(err, errAWSAccessKeyMissing) {
+			return nil, err
+		}
+		if err == nil {
+			restore = func() error { return p.awsAccessKeys.set(id, old) }
+		}
+	}
+	if err := p.awsAccessKeys.set(id, key); err != nil {
+		return nil, err
+	}
+	return restore, nil
+}
+
+func (p *PreferencesService) removeCostProviderKey(id string) (func() error, error) {
+	old, err := p.awsAccessKeys.get(id)
+	if err != nil && !errors.Is(err, errAWSAccessKeyMissing) {
+		return nil, err
+	}
+	hadKey := err == nil
+	if err := p.awsAccessKeys.delete(id); err != nil {
+		return nil, err
+	}
+	return func() error {
+		if hadKey {
+			return p.awsAccessKeys.set(id, old)
+		}
 		return nil
-	})
+	}, nil
 }
 
-// UnassignAWSProfile returns every cluster assigned to the provider to
-// Automatic, including clusters that can no longer be opened, so the provider
-// can be removed.
-func (p *PreferencesService) UnassignAWSProfile(name string) error {
-	return p.updateAWSProfileSettings(func(settings *settingsFile) error {
-		if !slices.Contains(settings.AWSProfiles, name) {
-			return fmt.Errorf("AWS provider %q is not saved", name)
-		}
-		for _, clusterID := range settings.clustersAssignedTo(name) {
-			section := settings.Clusters[clusterID]
-			section.AWSProfile = ""
-			settings.setClusterSection(clusterID, section)
-		}
-		return nil
-	})
-}
-
-func (p *PreferencesService) updateAWSProfileSettings(update func(*settingsFile) error) error {
-	p.settingsMu.Lock()
-	defer p.settingsMu.Unlock()
-	settings, err := p.loadSettingsFile()
-	if err != nil {
-		return err
+// saveOrUndo saves settings, undoing a staged credential-store change if the
+// save fails.
+func (p *PreferencesService) saveOrUndo(settings *settingsFile, undo func() error) error {
+	if err := p.saveSettingsFile(settings); err != nil {
+		return errors.Join(err, undo())
 	}
-	if err := update(settings); err != nil {
-		return err
-	}
-	return p.saveSettingsFile(settings)
+	return nil
 }
 
+// resolveAWSAuth returns the credentials that price a cluster's AWS nodes; a
+// cluster with no matching provider gets unconfigured credentials.
 func (p *PreferencesService) resolveAWSAuth(clusterID string) (costdata.AWSAuthentication, error) {
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
@@ -136,26 +369,26 @@ func (p *PreferencesService) resolveAWSAuth(clusterID string) (costdata.AWSAuthe
 	if err != nil {
 		return costdata.AWSAuthentication{}, err
 	}
-	if name := settings.Clusters[clusterID].AWSProfile; name != "" {
-		return p.authForAWSProfile(settings, name)
-	}
-	if len(settings.AWSProfiles) == 0 {
+	provider, ok := settings.costProviderFor(clusterID, CostCloudAWS)
+	if !ok {
 		return costdata.AWSAuthentication{}, nil
 	}
-	return p.authForAWSProfile(settings, settings.AWSProfiles[0])
+	return p.awsAuthentication(provider)
 }
 
-// uniqueAWSProfileNames repairs a hand-edited provider library: names are
-// trimmed, blank entries dropped, and duplicates removed.
-func uniqueAWSProfileNames(names []string) []string {
-	var profiles []string
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name != "" && !seen[name] {
-			seen[name] = true
-			profiles = append(profiles, name)
+// normalizeCostProviders repairs a hand-edited provider list: names are
+// trimmed, and entries without an ID or name, or repeating one, are dropped.
+func normalizeCostProviders(providers []settingsCostProvider) []settingsCostProvider {
+	var kept []settingsCostProvider
+	ids := make(map[string]bool, len(providers))
+	names := make(map[string]bool, len(providers))
+	for _, provider := range providers {
+		provider.Name = strings.TrimSpace(provider.Name)
+		if provider.ID == "" || provider.Name == "" || ids[provider.ID] || names[provider.Name] {
+			continue
 		}
+		ids[provider.ID], names[provider.Name] = true, true
+		kept = append(kept, provider)
 	}
-	return profiles
+	return kept
 }

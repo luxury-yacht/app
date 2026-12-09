@@ -288,7 +288,6 @@ it('rounds every period to cents until exact precision is turned on, using the l
     requestBased: breakdown,
     capacityBased: breakdown,
   }));
-  app.backend.answer('GetAWSProfileSettings', () => ({ assignedProfile: '', profiles: [] }));
   answerPreferenceUpdates();
   const view = await app.mountApp();
   await view.goTo({ clusterView: 'cost-namespaces' });
@@ -322,10 +321,8 @@ it('rounds every period to cents until exact precision is turned on, using the l
   expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
 
-  await act(async () => app.events.emit('settings:aws-providers-changed', 'another:cluster'));
-  await app.settle();
-  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
-  await act(async () => app.events.emit('settings:aws-providers-changed', cluster.clusterId));
+  // Any provider change can change which provider prices this cluster.
+  await act(async () => app.events.emit('settings:cost-providers-changed', undefined));
   await app.settle();
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 });

@@ -20,7 +20,7 @@ const (
 	kubeconfigAvailableChangedEventName = "kubeconfig:available-changed"
 	appearanceModeChangedEventName      = "settings:appearance-mode-changed"
 	preferencesChangedEventName         = "settings:preferences-changed"
-	awsProvidersChangedEventName        = "settings:aws-providers-changed"
+	costProvidersChangedEventName       = "settings:cost-providers-changed"
 	favoritesLibraryChangedEventName    = "favorites:library-changed"
 )
 
@@ -85,7 +85,7 @@ func init() {
 	application.RegisterEvent[application.Void](kubeconfigAvailableChangedEventName)
 	application.RegisterEvent[AppearanceModeChangedEvent](appearanceModeChangedEventName)
 	application.RegisterEvent[application.Void](preferencesChangedEventName)
-	application.RegisterEvent[string](awsProvidersChangedEventName)
+	application.RegisterEvent[application.Void](costProvidersChangedEventName)
 	application.RegisterEvent[application.Void](favoritesLibraryChangedEventName)
 
 	application.RegisterEvent[application.Void]("debug:open-inspector")

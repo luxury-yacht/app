@@ -597,49 +597,49 @@
 }
 
 /* ==========================================================================
-   Saved Themes list
+   Ordered lists (saved themes, cost providers)
    ========================================================================== */
 
-.themes-section {
+.settings-list-section {
   width: 100%;
 }
 
-.themes-help-list {
+.settings-help-list {
   padding: 1rem;
   margin: 0;
 }
 
-.themes-table {
+.settings-list {
   display: flex;
   flex-direction: column;
   width: 100%;
   gap: var(--spacing-sm);
 }
 
-.themes-table-row {
+.settings-list-row {
   display: grid;
   grid-template-columns: 0.75rem minmax(0, 1fr) 2rem 2rem;
   gap: 0.25rem;
 }
 
-/* The theme the color controls edit. */
-.themes-table-row--selected {
+/* The row being edited, such as the theme the color controls edit. */
+.settings-list-row--selected {
   border-color: var(--color-accent);
 }
 
-.themes-table-row--dimmed {
+.settings-list-row--dimmed {
   opacity: 0.4;
 }
 
-.themes-table-row--dragging {
+.settings-list-row--dragging {
   opacity: 0.4;
 }
 
-.themes-table-row--drop-target {
+.settings-list-row--drop-target {
   box-shadow: inset 0 2px 0 0 var(--color-accent);
 }
 
-.themes-drag-handle {
+.settings-list-drag-handle {
   border: 0;
   background: transparent;
   padding: 0;
@@ -651,7 +651,7 @@
   line-height: 1;
 }
 
-.themes-drag-handle:hover {
+.settings-list-drag-handle:hover {
   color: var(--color-text-secondary);
 }
 
@@ -697,8 +697,7 @@
   min-width: 0;
 }
 
-.theme-name-input,
-.theme-pattern-input {
+.settings-list-input {
   font-size: var(--font-size-mono);
   font-family: var(--font-family-mono);
   color: var(--color-text);
@@ -710,7 +709,7 @@
   box-sizing: border-box;
 }
 
-.theme-pattern-input[aria-invalid="true"] {
+.settings-list-input[aria-invalid="true"] {
   border-color: var(--color-error-text);
   outline: 1px solid var(--color-error-text);
 }
@@ -722,7 +721,7 @@
   line-height: 1.25;
 }
 
-.theme-action-button {
+.settings-list-action {
   background: transparent;
   border: none;
   border-radius: var(--border-radius-sm);
@@ -739,35 +738,93 @@
     background-color var(--transition-fast);
 }
 
-.theme-action-button:disabled {
+.settings-list-action:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
-.theme-action-button:hover:not(:disabled) {
+.settings-list-action:hover:not(:disabled) {
   color: var(--color-text);
   background: var(--color-bg-tertiary, var(--color-bg-secondary));
 }
 
-/* The edited theme's pencil, pressed like an active choice button. */
-.theme-action-button--active,
-.theme-action-button--active:hover:not(:disabled) {
+/* The edited row's pencil, pressed like an active choice button. */
+.settings-list-action--active,
+.settings-list-action--active:hover:not(:disabled) {
   color: var(--color-text-inverse);
   background: var(--color-accent);
 }
 
-.theme-action-delete:hover {
+.settings-list-action--delete:hover {
   color: var(--color-error);
   background: rgba(248, 113, 113, 0.1);
 }
 
-/* Inline + icon next to the button label */
-.themes-drag-handle--placeholder {
+.settings-list-drag-handle--placeholder {
   pointer-events: none;
 }
 
-.themes-loading {
+.settings-list-loading {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   padding: 0.75rem;
+}
+
+/* ==========================================================================
+   Cost providers
+   ========================================================================== */
+
+.cost-provider-summary {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.8fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.cost-provider-name,
+.cost-provider-detail,
+.cost-provider-clusters {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cost-provider-name {
+  font-size: var(--font-size-mono);
+  font-family: var(--font-family-mono);
+  color: var(--color-text);
+}
+
+.cost-provider-detail {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+/* The clusters that always use the provider. */
+.cost-provider-clusters {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-tertiary);
+  text-align: right;
+}
+
+/* The row editor's label and control pairs. */
+.cost-provider-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+
+/* The editor is several lines tall; its Save and Cancel stay at the top. */
+.settings-list-row:has(.cost-provider-fields) {
+  align-items: start;
+}
+
+.settings-list-row:has(.cost-provider-fields) .settings-list-action {
+  height: 1.5rem;
 }

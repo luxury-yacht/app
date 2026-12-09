@@ -3,6 +3,7 @@ package backend
 import (
 	"errors"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/costdata"
@@ -27,94 +28,184 @@ func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 	require.True(t, preferences.appSettings.UseExactCostPrecision)
 }
 
-func TestAWSAccessKeyProfilesAreResolvedFromTheCredentialStore(t *testing.T) {
+// awsProfileProvider saves an AWS-profile provider and returns its ID.
+func awsProfileProvider(t *testing.T, p *PreferencesService, name, profile string, clusterIDs ...string) string {
+	t.Helper()
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: name, Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: profile, ClusterIDs: clusterIDs,
+	}))
+	providers, err := p.GetCostProviders()
+	require.NoError(t, err)
+	index := slices.IndexFunc(providers.Providers, func(provider CostProvider) bool { return provider.Name == name })
+	require.GreaterOrEqual(t, index, 0)
+	return providers.Providers[index].ID
+}
+
+func resolvedAWSProfile(t *testing.T, p *PreferencesService, clusterID string) string {
+	t.Helper()
+	auth, err := p.resolveAWSAuth(clusterID)
+	require.NoError(t, err)
+	return auth.Profile
+}
+
+func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T) {
+	setTestConfigEnv(t)
+	p := newSettingsEffectsTestFixture(t).Preferences
+	require.Empty(t, resolvedAWSProfile(t, p, "config:dev"), "no provider leaves the cluster unconfigured")
+
+	billing := awsProfileProvider(t, p, "billing", "billing-sso")
+	// A context removed from the kubeconfig keeps its assignment.
+	prod := awsProfileProvider(t, p, "prod", "prod-sso", "config:prod", "config:removed")
+	_, err := p.saveClusterAllowedNamespaces("config:prod", []string{"apps"})
+	require.NoError(t, err)
+	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:dev"))
+	require.Equal(t, "prod-sso", resolvedAWSProfile(t, p, "config:prod"), "an explicit cluster beats list order")
+
+	require.NoError(t, p.ReorderCostProviders([]string{prod, billing}))
+	require.Equal(t, "prod-sso", resolvedAWSProfile(t, p, "config:dev"))
+
+	// Assigning a cluster to one provider takes it from the other.
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		ID: billing, Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile,
+		Profile: "billing-sso", ClusterIDs: []string{"config:prod"},
+	}))
+	providers, err := p.GetCostProviders()
+	require.NoError(t, err)
+	require.Equal(t, []CostProvider{
+		{ID: prod, Name: "prod", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "prod-sso", ClusterIDs: []string{"config:removed"}},
+		{ID: billing, Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "billing-sso", ClusterIDs: []string{"config:prod"}},
+	}, providers.Providers)
+	require.Equal(t, []CostCloudMethods{{
+		Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey},
+	}}, providers.Clouds)
+	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:prod"))
+
+	// Deleting a provider returns its clusters to automatic matching.
+	require.NoError(t, p.DeleteCostProvider(billing))
+	require.Equal(t, "prod-sso", resolvedAWSProfile(t, p, "config:prod"))
+	namespaces, err := p.clusterAllowedNamespaces("config:prod")
+	require.NoError(t, err)
+	require.Equal(t, []string{"apps"}, namespaces)
+	require.NoError(t, p.DeleteCostProvider(prod))
+	require.Empty(t, resolvedAWSProfile(t, p, "config:removed"))
+	stored, err := p.loadSettingsFile()
+	require.NoError(t, err)
+	require.NotContains(t, stored.Clusters, "config:removed", "an emptied cluster section is dropped")
+}
+
+func TestCostProviderEditsAreValidated(t *testing.T) {
+	setTestConfigEnv(t)
+	p := newSettingsEffectsTestFixture(t).Preferences
+	billing := awsProfileProvider(t, p, "billing", "billing-sso")
+	other := awsProfileProvider(t, p, "other", "other-sso")
+	valid := SaveCostProviderRequest{Name: "new", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "p"}
+	for name, change := range map[string]func(*SaveCostProviderRequest){
+		"blank name":         func(r *SaveCostProviderRequest) { r.Name = " " },
+		"duplicate name":     func(r *SaveCostProviderRequest) { r.Name = "billing" },
+		"unknown cloud":      func(r *SaveCostProviderRequest) { r.Cloud = "moon" },
+		"method of no cloud": func(r *SaveCostProviderRequest) { r.Method = "password" },
+		"blank profile":      func(r *SaveCostProviderRequest) { r.Profile = " " },
+		"unsaved provider":   func(r *SaveCostProviderRequest) { r.ID = "missing" },
+		"blank cluster":      func(r *SaveCostProviderRequest) { r.ClusterIDs = []string{" "} },
+		"access key, no key": func(r *SaveCostProviderRequest) { r.Method = CostProviderMethodAWSAccessKey },
+		"access key, no secret": func(r *SaveCostProviderRequest) {
+			r.Method = CostProviderMethodAWSAccessKey
+			r.AccessKey = &CostProviderAccessKey{AccessKeyID: "AKIATESTONLY"}
+		},
+	} {
+		request := valid
+		change(&request)
+		require.Error(t, p.SaveCostProvider(request), name)
+	}
+	require.Error(t, p.ReorderCostProviders([]string{billing}), "the order must list every provider")
+	require.Error(t, p.ReorderCostProviders([]string{billing, billing}))
+	require.Error(t, p.DeleteCostProvider("missing"))
+	providers, err := p.GetCostProviders()
+	require.NoError(t, err)
+	require.Equal(t, []string{billing, other}, []string{providers.Providers[0].ID, providers.Providers[1].ID})
+	require.Len(t, providers.Providers, 2)
+}
+
+func TestCostProviderAccessKeysLiveOnlyInTheCredentialStore(t *testing.T) {
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
 	p := newSettingsEffectsTestFixture(t).Preferences
-	input := AWSAccessKey{Name: "billing", AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret", SessionToken: "fixture-token"}
-	require.NoError(t, p.AddAWSAccessKeyProfile(input))
-	stored, err := p.loadSettingsFile()
+	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret", SessionToken: "fixture-token"}
+	request := SaveCostProviderRequest{
+		Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
+		ClusterIDs: []string{"config:sandbox"},
+	}
+	require.NoError(t, p.SaveCostProvider(request))
+	providers, err := p.GetCostProviders()
 	require.NoError(t, err)
-	firstID := stored.AWSKeyIDs[input.Name]
-	require.NotEmpty(t, firstID)
-	require.NoError(t, p.SetClusterAWSProfile("config:sandbox", "billing"))
+	id := providers.Providers[0].ID
 	settingsFile, err := p.getSettingsFilePath()
 	require.NoError(t, err)
 	data, err := os.ReadFile(settingsFile)
 	require.NoError(t, err)
-	require.NotContains(t, string(data), input.AccessKeyID)
-	require.NotContains(t, string(data), input.SecretAccessKey)
-	require.NotContains(t, string(data), input.SessionToken)
-	settings, err := p.GetAWSProfileSettings("config:sandbox")
-	require.NoError(t, err)
-	require.Equal(t, []AWSProfileEntry{{Name: "billing", AssignedClusterIDs: []string{"config:sandbox"}, AccessKey: true}}, settings.Profiles)
+	for _, secret := range []string{key.AccessKeyID, key.SecretAccessKey, key.SessionToken} {
+		require.NotContains(t, string(data), secret)
+	}
 	auth, err := p.resolveAWSAuth("config:sandbox")
 	require.NoError(t, err)
-	require.NotNil(t, auth.AccessKey)
-	require.Equal(t, input.SessionToken, auth.AccessKey.SessionToken)
-	require.Error(t, p.RemoveAWSProfile("billing"))
-	require.NoError(t, p.SetClusterAWSProfile("config:sandbox", ""))
-	require.NoError(t, p.RemoveAWSProfile("billing"))
-	_, err = p.awsAccessKeys.get(firstID)
-	require.ErrorIs(t, err, errAWSAccessKeyMissing)
-	require.NoError(t, p.AddAWSAccessKeyProfile(input))
-	stored, err = p.loadSettingsFile()
+	require.Equal(t, "billing", auth.Name)
+	require.Equal(t, &costdata.AWSAccessKey{AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken}, auth.AccessKey)
+
+	// An edit without a key keeps the stored one.
+	request.ID, request.Name, request.AccessKey = id, "billing-renamed", nil
+	require.NoError(t, p.SaveCostProvider(request))
+	auth, err = p.resolveAWSAuth("config:sandbox")
 	require.NoError(t, err)
-	secondID := stored.AWSKeyIDs[input.Name]
-	require.NotEmpty(t, secondID)
+	require.Equal(t, "billing-renamed", auth.Name)
+	require.Equal(t, key.SecretAccessKey, auth.AccessKey.SecretAccessKey)
+
+	// Switching to a profile removes the stored key.
+	request.Method, request.Profile = CostProviderMethodAWSProfile, "billing-sso"
+	require.NoError(t, p.SaveCostProvider(request))
+	_, err = p.awsAccessKeys.get(id)
+	require.ErrorIs(t, err, errAWSAccessKeyMissing)
+	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:sandbox"))
+
+	// Switching back needs a key again.
+	request.Method = CostProviderMethodAWSAccessKey
+	require.Error(t, p.SaveCostProvider(request))
+	request.AccessKey = &key
+	require.NoError(t, p.SaveCostProvider(request))
+	require.NoError(t, p.DeleteCostProvider(id))
+	_, err = p.awsAccessKeys.get(id)
+	require.ErrorIs(t, err, errAWSAccessKeyMissing)
+
+	request.ID = ""
+	require.NoError(t, p.SaveCostProvider(request))
+	providers, err = p.GetCostProviders()
+	require.NoError(t, err)
 	require.NoError(t, p.Reset())
-	_, err = p.awsAccessKeys.get(secondID)
+	_, err = p.awsAccessKeys.get(providers.Providers[0].ID)
 	require.ErrorIs(t, err, errAWSAccessKeyMissing)
 	require.NoFileExists(t, settingsFile)
 }
 
-func TestAWSProviderSettingsStayConsistentWhenCredentialStoreIsUnavailable(t *testing.T) {
+func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testing.T) {
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
 	p := newSettingsEffectsTestFixture(t).Preferences
-	input := AWSAccessKey{Name: "billing", AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
-	require.NoError(t, p.AddAWSAccessKeyProfile(input))
-	keyring.MockInitWithError(errors.New("store unavailable"))
-	require.Error(t, p.RemoveAWSProfile(input.Name))
-	input.Name = "backup"
-	require.Error(t, p.AddAWSAccessKeyProfile(input))
-	settings, err := p.GetAWSProfileSettings("config:sandbox")
+	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
+	}))
+	before, err := p.GetCostProviders()
 	require.NoError(t, err)
-	require.Equal(t, []AWSProfileEntry{{Name: "billing", AccessKey: true}}, settings.Profiles)
+	keyring.MockInitWithError(errors.New("store unavailable"))
+	require.Error(t, p.DeleteCostProvider(before.Providers[0].ID))
+	require.Error(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: "backup", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
+	}))
+	after, err := p.GetCostProviders()
+	require.NoError(t, err)
+	require.Equal(t, before, after)
 	auth, err := p.resolveAWSAuth("config:sandbox")
 	require.ErrorIs(t, err, costdata.ErrCredentials)
 	require.Equal(t, "billing", auth.Name)
-}
-
-func TestAWSProviderAssignmentsAreListedAndCanBeClearedEverywhere(t *testing.T) {
-	setTestConfigEnv(t)
-	p := newSettingsEffectsTestFixture(t).Preferences
-	require.NoError(t, p.AddAWSProfile("billing"))
-	require.NoError(t, p.AddAWSProfile("backup"))
-	// A context removed from the kubeconfig keeps its cluster settings section.
-	require.NoError(t, p.SetClusterAWSProfile("config:removed", "billing"))
-	require.NoError(t, p.SetClusterAWSProfile("config:prod", "billing"))
-	require.NoError(t, p.SetClusterAWSProfile("config:dev", "backup"))
-	_, err := p.saveClusterAllowedNamespaces("config:prod", []string{"apps"})
-	require.NoError(t, err)
-	settings, err := p.GetAWSProfileSettings("config:dev")
-	require.NoError(t, err)
-	require.Equal(t, []AWSProfileEntry{
-		{Name: "billing", AssignedClusterIDs: []string{"config:prod", "config:removed"}},
-		{Name: "backup", AssignedClusterIDs: []string{"config:dev"}},
-	}, settings.Profiles)
-	require.ErrorContains(t, p.RemoveAWSProfile("billing"), "config:removed")
-
-	require.Error(t, p.UnassignAWSProfile("unsaved"))
-	require.NoError(t, p.UnassignAWSProfile("billing"))
-	require.NoError(t, p.RemoveAWSProfile("billing"))
-	settings, err = p.GetAWSProfileSettings("config:prod")
-	require.NoError(t, err)
-	require.Empty(t, settings.AssignedProfile)
-	require.Equal(t, []AWSProfileEntry{{Name: "backup", AssignedClusterIDs: []string{"config:dev"}}}, settings.Profiles)
-	namespaces, err := p.clusterAllowedNamespaces("config:prod")
-	require.NoError(t, err)
-	require.Equal(t, []string{"apps"}, namespaces)
 }

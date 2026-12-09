@@ -1,7 +1,7 @@
 import { backend } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
-import { onAWSProvidersChanged } from '@core/settings/awsProfiles';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
+import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { usePreference } from '@core/settings/usePreference';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import { assertNever } from '@shared/utils/assertNever';
@@ -15,10 +15,7 @@ type EstimateState =
 
 const EstimateStatus = backend.NodeCostEstimateStatus;
 
-function estimateLabel(
-  estimate: backend.NodeCostEstimate,
-  exact: boolean
-): string | null {
+function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): string | null {
   switch (estimate.status) {
     case EstimateStatus.NodeCostEstimateStatusEstimated:
       return typeof estimate.hourlyUSD === 'number'
@@ -66,10 +63,7 @@ export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
   const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
   const [request, setRequest] = useState<{ reason: 'startup' | 'user' }>({ reason: 'startup' });
 
-  useEffect(
-    () => onAWSProvidersChanged(clusterId, () => setRequest({ reason: 'startup' })),
-    [clusterId]
-  );
+  useEffect(() => onCostProvidersChanged(() => setRequest({ reason: 'startup' })), []);
 
   useEffect(() => {
     let current = true;

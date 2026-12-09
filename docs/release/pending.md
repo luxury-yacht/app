@@ -4,6 +4,9 @@
   - Cost sidebar group with Nodes, Namespaces, Workloads, and Pods views, each
     with hourly, daily, and monthly costs and its totals in the table footer.
   - Compute Cost card on the Cluster Overview for clusters with prices.
+  - Settings → Cost Data lists cost providers (AWS profiles or access keys) in
+    a draggable list. A provider assigned to a cluster is always used for it;
+    other clusters use the first provider for their cloud.
 
 ### Changed
 

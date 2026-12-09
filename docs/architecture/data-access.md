@@ -61,7 +61,7 @@ Composition and dependency directions are owned by
 | --- | ---: | --- |
 | `FavoritesService` | 5 | Favorites persistence |
 | `UIStateStore` | 7 | Grid and cluster-tab UI persistence |
-| `PreferencesService` | 17 | Settings, themes, zoom, kubeconfig search-path reads, AWS providers, and cluster provider assignments |
+| `PreferencesService` | 16 | Settings, themes, zoom, kubeconfig search-path reads, cost providers, and cluster provider assignments |
 | `DataManagementCoordinator` | 5 | Import, export, and factory reset |
 | `ClusterAttentionService` | 6 | Attention ignore and restore rules |
 | `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
@@ -95,10 +95,10 @@ Composition and dependency directions are owned by
 Node Overview requests estimates through `dataAccess` after the node details mark
 the node eligible. `NodeCostService` uses the complete panel reference to read
 the node through `ResourceGateway`, including its permission check, then resolves
-the explicit assignment or first saved AWS provider through `PreferencesService`.
-Provider changes notify open estimates after the new settings are saved.
-Assignment changes notify estimates in the affected cluster, and library changes
-notify all estimates. The estimate has its own request deadline and
+the cluster's explicit provider, or the first saved AWS provider, through
+`PreferencesService`. Any provider change can change which provider a cluster
+uses, so every change notifies all open estimates and cost reports after the
+new settings are saved. The estimate has its own request deadline and
 failure state. Kubernetes details stay available when AWS pricing is unavailable.
 An unavailable estimate or report carries a typed pricing issue: credentials,
 access denied, missing rate, or request failed. The UI names what to fix, and

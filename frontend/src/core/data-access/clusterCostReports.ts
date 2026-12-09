@@ -4,7 +4,7 @@ import { type AppEvents, eventBus } from '@core/events';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { getScopedDomainState } from '@core/refresh/store';
 import { getPreference, subscribePreference } from '@core/settings/appPreferences';
-import { onAWSProvidersChanged } from '@core/settings/awsProfiles';
+import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { errorStatusOf } from '@/utils/errorStatus';
 import { acquireRefreshDomainLease, releaseRefreshDomainLease, requestData } from './dataAccess';
 import { readClusterCostReport } from './readers';
@@ -262,7 +262,7 @@ export function attachClusterCostReportLifecycle(): () => void {
       handleAutoRefresh(getPreference('autoRefreshEnabled'))
     ),
     eventBus.on('refresh:stream-signal', handleCostInputSignal),
-    onAWSProvidersChanged('', (clusterId) => invalidateCostReports(clusterId, true)),
+    onCostProvidersChanged(() => invalidateCostReports('', true)),
     eventBus.on('cluster:scope-changed', ({ clusterId }) => invalidateCostReports(clusterId)),
     eventBus.on('cluster:permissions-changed', ({ clusterId }) =>
       invalidateCostReports(clusterId, true)

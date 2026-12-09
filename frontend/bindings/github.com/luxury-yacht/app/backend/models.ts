@@ -128,29 +128,6 @@ import * as types$0 from "./resources/types/models.js";
 // @ts-ignore: Unused imports
 import * as updateidentity$0 from "../internal/updateidentity/models.js";
 
-export interface AWSAccessKey {
-    "name": string;
-    "accessKeyId": string;
-    "secretAccessKey": string;
-    "sessionToken"?: string;
-}
-
-export interface AWSProfileEntry {
-    "name": string;
-
-    /**
-     * AssignedClusterIDs lists every cluster explicitly assigned to the
-     * provider, including clusters whose kubeconfig context no longer exists.
-     */
-    "assignedClusterIds": string[] | null;
-    "accessKey": boolean;
-}
-
-export interface AWSProfileSettings {
-    "profiles": AWSProfileEntry[] | null;
-    "assignedProfile": string;
-}
-
 /**
  * AppInfo contains application version information
  */
@@ -497,6 +474,26 @@ export interface ContainerPortInfo {
 }
 
 /**
+ * CostCloud is a cloud whose prices a cost provider reads.
+ */
+export enum CostCloud {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    CostCloudAWS = "aws",
+};
+
+/**
+ * CostCloudMethods is a supported cloud and its sign-in methods.
+ */
+export interface CostCloudMethods {
+    "cloud": CostCloud;
+    "methods": CostProviderMethod[] | null;
+}
+
+/**
  * CostPricingIssue says why AWS pricing failed, so the UI can say what to fix.
  * The application log keeps the AWS detail.
  */
@@ -528,6 +525,59 @@ export enum CostPricingIssue {
      */
     CostPricingIssueRequestFailed = "request-failed",
 };
+
+/**
+ * CostProvider is a saved provider as Settings lists it.
+ */
+export interface CostProvider {
+    "id": string;
+    "name": string;
+    "cloud": CostCloud;
+    "method": CostProviderMethod;
+    "profile"?: string;
+
+    /**
+     * ClusterIDs lists, in ID order, the clusters that always use this
+     * provider, including clusters whose kubeconfig context no longer exists.
+     */
+    "clusterIds": string[] | null;
+}
+
+export interface CostProviderAccessKey {
+    "accessKeyId": string;
+    "secretAccessKey": string;
+    "sessionToken"?: string;
+}
+
+/**
+ * CostProviderMethod is how a cost provider signs in to its cloud.
+ */
+export enum CostProviderMethod {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * CostProviderMethodAWSProfile uses a named profile from the AWS configuration.
+     */
+    CostProviderMethodAWSProfile = "aws-profile",
+
+    /**
+     * CostProviderMethodAWSAccessKey uses an access key kept in the system
+     * credential store.
+     */
+    CostProviderMethodAWSAccessKey = "aws-access-key",
+};
+
+/**
+ * CostProviderSettings is the saved provider list, in matching order, and
+ * the clouds a provider can be added for.
+ */
+export interface CostProviderSettings {
+    "providers": CostProvider[] | null;
+    "clouds": CostCloudMethods[] | null;
+}
 
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated
@@ -1233,6 +1283,29 @@ export enum RuntimeOperationType {
      */
     RuntimeOperationFileTransfer = "file-transfer",
 };
+
+export interface SaveCostProviderRequest {
+    /**
+     * ID names the provider to edit; empty adds a provider at the end.
+     */
+    "id": string;
+    "name": string;
+    "cloud": CostCloud;
+    "method": CostProviderMethod;
+    "profile"?: string;
+
+    /**
+     * AccessKey replaces the stored access key. An edit that keeps the
+     * access-key method may omit it to keep the stored key.
+     */
+    "accessKey"?: CostProviderAccessKey | null;
+
+    /**
+     * ClusterIDs are the clusters that always use this provider. A listed
+     * cluster leaves any other provider it was assigned to.
+     */
+    "clusterIds": string[] | null;
+}
 
 /**
  * SelectionDiagnostics summarizes cluster selection mutation performance.

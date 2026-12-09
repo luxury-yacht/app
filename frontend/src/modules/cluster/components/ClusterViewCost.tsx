@@ -8,10 +8,7 @@
 import './ClusterViewCost.css';
 import type { backend } from '@core/backend-api/models';
 import type { ClusterCostReportState } from '@core/data-access/clusterCostReports';
-import {
-  type CostAllocation,
-  setCostAllocation,
-} from '@core/settings/appPreferences';
+import { type CostAllocation, setCostAllocation } from '@core/settings/appPreferences';
 import { usePreference } from '@core/settings/usePreference';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';

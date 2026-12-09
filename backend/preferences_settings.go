@@ -32,8 +32,7 @@ type settingsFile struct {
 	UI            settingsUI                        `json:"ui"`
 	Attention     *settingsGlobalAttentionRules     `json:"attention,omitempty"`
 	Clusters      map[string]settingsClusterSection `json:"clusters,omitempty"`
-	AWSProfiles   []string                          `json:"awsProfiles,omitempty"`
-	AWSKeyIDs     map[string]string                 `json:"awsKeyIds,omitempty"`
+	CostProviders []settingsCostProvider            `json:"costProviders,omitempty"`
 }
 
 type settingsTelemetry struct {
@@ -62,7 +61,8 @@ type settingsClusterSection struct {
 	// data path runs cluster-wide.
 	AllowedNamespaces []string                       `json:"allowedNamespaces,omitempty"`
 	Attention         *settingsClusterAttentionRules `json:"attention,omitempty"`
-	AWSProfile        string                         `json:"awsProfile,omitempty"`
+	// CostProvider is the ID of the cost provider this cluster always uses.
+	CostProvider string `json:"costProvider,omitempty"`
 }
 
 func (settings *settingsFile) setClusterSection(clusterID string, section settingsClusterSection) {
@@ -263,7 +263,7 @@ func normalizeSettingsFile(settings *settingsFile) *settingsFile {
 		settings.Preferences.Themes,
 		defaultThemeFromPreferences(settings.Preferences),
 	)
-	settings.AWSProfiles = uniqueAWSProfileNames(settings.AWSProfiles)
+	settings.CostProviders = normalizeCostProviders(settings.CostProviders)
 
 	return settings
 }

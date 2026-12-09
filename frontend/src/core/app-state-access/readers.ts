@@ -3,7 +3,7 @@ import {
   GetAppLogs,
   GetAppLogsSince,
   GetAppSettings,
-  GetAWSProfileSettings,
+  GetCostProviders,
   GetKubeconfigSearchPaths,
   GetKubeconfigs,
   GetPanelWorkspace,
@@ -20,7 +20,7 @@ export const readKubeconfigs = () => GetKubeconfigs();
 export const readPanelWorkspace = (windowName: string, clusterId: string) =>
   GetPanelWorkspace(windowName, clusterId);
 export const readAppSettings = () => GetAppSettings();
-export const readAWSProfileSettings = (clusterId: string) => GetAWSProfileSettings(clusterId);
+export const readCostProviders = () => GetCostProviders();
 export const readThemes = async () => (await GetThemes()) ?? [];
 export const readZoomLevel = () => GetZoomLevel();
 export const readKubeconfigSearchPaths = async () => (await GetKubeconfigSearchPaths()) ?? [];

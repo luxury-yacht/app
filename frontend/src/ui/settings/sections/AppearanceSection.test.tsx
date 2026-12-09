@@ -18,7 +18,7 @@
  * cancel without saving, show an invalid pattern inline, and a new theme
  * copies the edited theme's colors. Runs inside the production shell with the
  * real preference, window-theme, and appearance owners over the faked backend
- * (test-utils/appState). reorderThemeByOffset is tested directly.
+ * (test-utils/appState).
  */
 
 import type { types } from '@core/backend-api/models';
@@ -28,7 +28,7 @@ import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/h
 import { controlName } from '@/test-utils/controlName';
 import { requireValue } from '@/test-utils/requireValue';
 import { themeFixture } from '@/test-utils/themeFixture';
-import AppearanceSection, { reorderThemeByOffset } from './AppearanceSection';
+import AppearanceSection from './AppearanceSection';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -102,7 +102,7 @@ const buttonWithText = (text: string) =>
 /** The saved theme row showing `name`, or editing it in the name field. */
 const themeRow = (name: string) =>
   requireValue(
-    Array.from(view.container.querySelectorAll<HTMLElement>('.themes-table-row')).find(
+    Array.from(view.container.querySelectorAll<HTMLElement>('.settings-list-row')).find(
       (row) =>
         row.querySelector('.theme-name')?.textContent === name ||
         row.querySelector<HTMLInputElement>('.theme-name-input')?.value === name
@@ -701,7 +701,7 @@ describe('AppearanceSection', () => {
       );
 
     const order = () =>
-      Array.from(view.container.querySelectorAll('.themes-table-row .theme-name')).map(
+      Array.from(view.container.querySelectorAll('.settings-list-row .theme-name')).map(
         (name) => name.textContent
       );
 
@@ -803,16 +803,5 @@ describe('AppearanceSection', () => {
 
     expect(view.container.textContent).not.toContain('missing closing bracket');
     expect(patternInput.hasAttribute('aria-invalid')).toBe(false);
-  });
-});
-
-describe('reorderThemeByOffset', () => {
-  it('moves custom themes while keeping the default theme last', () => {
-    const ids = ['one', 'two', 'default'];
-    expect(reorderThemeByOffset(ids, 'one', 1)).toEqual(['two', 'one', 'default']);
-    expect(reorderThemeByOffset(ids, 'two', -1)).toEqual(['two', 'one', 'default']);
-    expect(reorderThemeByOffset(ids, 'one', -1)).toBeNull();
-    expect(reorderThemeByOffset(ids, 'two', 1)).toBeNull();
-    expect(reorderThemeByOffset(ids, 'default', -1)).toBeNull();
   });
 });

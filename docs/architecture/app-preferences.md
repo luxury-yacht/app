@@ -39,17 +39,25 @@ effects. App-state reads use `appStateAccess`
   the frontend contract (`go generate ./backend`) when the schema changes;
   freshness tests fail otherwise.
 
-Cost Data keeps an ordered list of AWS providers in local settings. Each explicit
-assignment is keyed by `clusterId` alongside namespace scope and attention
-rules. Automatic uses the first saved provider for an eligible AWS node.
-Each provider lists the cluster IDs assigned to it, including contexts no longer
-in a kubeconfig. Unassign returns all of them to Automatic; a provider must have
-no assignments before it can be removed. Named profiles resolve
-through the AWS SDK. For access-key providers, settings keep the name and an
-opaque record ID. The system credential store holds the access key ID, secret,
-and optional session token. Removing a provider or resetting settings deletes
-its credential record. Settings import preserves the local provider library and
-its assignments.
+Cost Data keeps one ordered list of cost providers in local settings for every
+cloud (AWS today). A provider has a stable ID, a name, a cloud, and a sign-in
+method; the backend lists each cloud's methods, so the frontend keeps only
+their labels. A cluster's explicit provider is stored by provider ID in its
+`clusterId` section alongside namespace scope and attention rules. To price a
+cluster's nodes on a cloud (known from the nodes' provider IDs), the backend
+uses the cluster's explicit provider, even one for another cloud, which leaves
+the cluster with none; otherwise the first provider for that cloud in list
+order; otherwise none, and the cost views ask the user to add one. Each
+provider lists every cluster assigned to it, including contexts no longer in a
+kubeconfig. Saving a provider sets exactly its clusters, taking any of them from
+another provider; deleting one returns its clusters to automatic matching.
+Named AWS profiles resolve through the AWS SDK. An access-key provider's key ID,
+secret, and optional session token live in the system credential store under
+the provider ID; an edit with no key keeps the stored one. Switching to another
+method, deleting the provider, or resetting settings deletes its credential
+record. Any provider change broadcasts `settings:cost-providers-changed`, and
+every window reloads every cluster's cost data. Settings import preserves the
+local providers and their assignments.
 
 Use exact precision (`useExactCostPrecision`) is a display preference, off by
 default: costs round to cents, and turning it on shows up to six decimal

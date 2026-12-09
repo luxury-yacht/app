@@ -18,12 +18,8 @@ import (
 func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 	setTestConfigEnv(t)
 	preferences := newSettingsEffectsTestFixture(t).Preferences
-	require.NoError(t, preferences.AddAWSProfile("sandbox-blue"))
-	require.NoError(t, preferences.AddAWSProfile("sandbox-green"))
-	err := preferences.SetClusterAWSProfile("config:blue", "sandbox-blue")
-	require.NoError(t, err)
-	err = preferences.SetClusterAWSProfile("config:green", "sandbox-green")
-	require.NoError(t, err)
+	blue := awsProfileProvider(t, preferences, "blue", "sandbox-blue", "config:blue")
+	green := awsProfileProvider(t, preferences, "green", "sandbox-green", "config:green")
 	node := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Labels: map[string]string{
 			corev1.LabelTopologyRegion: "us-east-1", corev1.LabelInstanceTypeStable: "m7i.large",
@@ -62,21 +58,21 @@ func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 	require.Equal(t, CostPricingIssueRequestFailed, result.Issue)
 	require.Nil(t, result.HourlyUSD)
 
-	err = preferences.SetClusterAWSProfile("config:green", "")
-	require.NoError(t, err)
+	// Unassigned, the cluster uses the first AWS provider.
+	require.NoError(t, preferences.SaveCostProvider(SaveCostProviderRequest{
+		ID: green, Name: "green", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "sandbox-green",
+	}))
 	result, err = service.GetNodeCostEstimate(t.Context(), target)
 	require.NoError(t, err)
 	require.Equal(t, NodeCostEstimateStatusEstimated, result.Status)
 	require.Equal(t, []string{"sandbox-blue", "sandbox-green", "sandbox-blue"}, profiles)
 
-	require.Error(t, preferences.RemoveAWSProfile("sandbox-blue"))
-	require.NoError(t, preferences.SetClusterAWSProfile("config:blue", ""))
-	require.NoError(t, preferences.RemoveAWSProfile("sandbox-blue"))
+	require.NoError(t, preferences.DeleteCostProvider(blue))
 	result, err = service.GetNodeCostEstimate(t.Context(), target)
 	require.NoError(t, err)
 	require.Equal(t, NodeCostEstimateStatusUnavailable, result.Status)
 	require.Equal(t, "sandbox-green", profiles[len(profiles)-1])
-	require.NoError(t, preferences.RemoveAWSProfile("sandbox-green"))
+	require.NoError(t, preferences.DeleteCostProvider(green))
 	result, err = service.GetNodeCostEstimate(t.Context(), target)
 	require.NoError(t, err)
 	require.Equal(t, NodeCostEstimateStatusUnconfigured, result.Status)
@@ -149,25 +145,4 @@ func TestNodeEstimateExplainsCredentialAndPricingFailures(t *testing.T) {
 	}
 	require.Len(t, messages, 2, "each provider failure is logged once per session")
 	require.Contains(t, messages[1], "no hourly rate for c6a.large")
-}
-
-func TestAWSProfileEditsPreserveTheClustersNamespaceScope(t *testing.T) {
-	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
-	const clusterID = "config:pricing"
-	_, err := preferences.saveClusterAllowedNamespaces(clusterID, []string{"apps"})
-	require.NoError(t, err)
-	require.Error(t, preferences.SetClusterAWSProfile("", "sandbox"))
-	require.Error(t, preferences.SetClusterAWSProfile(clusterID, "unsaved"))
-	require.NoError(t, preferences.AddAWSProfile(" sandbox "))
-	require.NoError(t, preferences.SetClusterAWSProfile(clusterID, "sandbox"))
-	_, err = preferences.saveClusterAllowedNamespaces(clusterID, []string{"jobs"})
-	require.NoError(t, err)
-	settings, err := preferences.GetAWSProfileSettings(clusterID)
-	require.NoError(t, err)
-	require.Equal(t, "sandbox", settings.AssignedProfile)
-	require.NoError(t, preferences.SetClusterAWSProfile(clusterID, ""))
-	namespaces, err := preferences.clusterAllowedNamespaces(clusterID)
-	require.NoError(t, err)
-	require.Equal(t, []string{"jobs"}, namespaces)
 }

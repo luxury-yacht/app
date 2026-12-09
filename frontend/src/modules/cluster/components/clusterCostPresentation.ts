@@ -29,11 +29,8 @@ export const COST_PERIODS = [
 ] as const;
 
 /** An hourly run-rate projected over `hours`. */
-export const formatPeriodCost = (
-  hourlyUSD: number,
-  hours: number,
-  exact: boolean
-) => formatCostUSD(hourlyUSD * hours, exact);
+export const formatPeriodCost = (hourlyUSD: number, hours: number, exact: boolean) =>
+  formatCostUSD(hourlyUSD * hours, exact);
 
 /** A row's part of the cluster's priced compute, or a dash when nothing is priced. */
 export const formatCostShare = (hourlyUSD: number, totalHourlyUSD: number) =>
