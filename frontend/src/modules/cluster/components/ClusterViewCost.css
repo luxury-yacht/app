@@ -1,18 +1,38 @@
 /* Cost view totals in the table footer, in the pagination footer's text style. */
-.cost-totals {
+.cost-totals,
+.cost-totals__facts {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-md);
+}
+
+.cost-totals {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   line-height: 1.2;
   white-space: nowrap;
 }
 
-.cost-totals__fact {
+.cost-totals__facts {
+  margin: 0;
+}
+
+.cost-totals__fact,
+.cost-totals__amounts {
   display: inline-flex;
   align-items: baseline;
   gap: var(--spacing-xs);
+  margin: 0;
+}
+
+.cost-totals__amounts {
+  gap: var(--spacing-sm);
+}
+
+.cost-totals__amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2em;
 }
 
 .cost-totals__value {

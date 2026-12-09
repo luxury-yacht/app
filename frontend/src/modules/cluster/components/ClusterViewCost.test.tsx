@@ -16,14 +16,13 @@ afterEach(() => vi.useRealTimers());
 type MountedApp = Awaited<ReturnType<typeof app.mountApp>>;
 
 /** The footer facts a Cost view shows for its report, or undefined without one. */
-const costTotals = (view: MountedApp) =>
-  view.container.querySelector('[aria-label="Cost totals"]')?.textContent;
+const costTotals = (view: MountedApp) => view.container.querySelector('.cost-totals')?.textContent;
 /** The hourly, daily, and monthly amounts of the footer fact labelled `label`. */
 const footerAmounts = (view: MountedApp, label: string) => {
-  const fact = Array.from(
-    view.container.querySelectorAll('[aria-label="Cost totals"] [role="group"]')
-  ).find((group) => group.getAttribute('aria-label') === label);
-  return Array.from(fact?.querySelectorAll('[data-cost-period]') ?? []).map(
+  const term = Array.from(view.container.querySelectorAll('.cost-totals dt')).find(
+    (element) => element.textContent === label
+  );
+  return Array.from(term?.nextElementSibling?.querySelectorAll('[data-cost-period]') ?? []).map(
     (amount) => `${amount.getAttribute('data-cost-period')} ${amount.textContent}`
   );
 };
@@ -448,19 +447,14 @@ it('totals every row of a view beside its page controls for the chosen allocatio
     view.container.querySelector<HTMLElement>('.gridtable-pagination'),
     'table footer'
   );
-  expect(footer.querySelector('[aria-label="Cost totals"]')).not.toBeNull();
+  expect(footer.querySelector('.cost-totals')).not.toBeNull();
   expect(footer.querySelector('.table-pagination-controls')).not.toBeNull();
   // The page shows 25 rows; the total covers all 30, in every period.
-  expect(footerAmounts(view, 'Total')).toEqual([
-    'hour $30.00',
-    'day $720.00',
-    'month $21,900.00',
-  ]);
-  expect(footerAmounts(view, 'Idle (empty nodes)')).toEqual([
-    'hour $0.00',
-    'day $0.00',
-    'month $0.00',
-  ]);
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
+  // Request-based allocation charges every occupied node in full, so there is
+  // no unallocated figure to show.
+  expect(footerAmounts(view, 'Unrequested')).toEqual([]);
+  expect(costTotals(view)).not.toContain('Idle');
 
   await act(async () => toolbarButton(view, 'Allocation').click());
   await app.settle();
@@ -524,7 +518,17 @@ it('discards a cluster-wide report when the workspace narrows that cluster’s n
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
-  const breakdown = { idleHourlyUSD: 2, namespaces: [], workloads: [], pods: [] };
+  const apps = {
+    ref: {
+      clusterId: cluster.clusterId,
+      group: '',
+      version: 'v1',
+      kind: 'Namespace',
+      name: 'apps',
+    },
+    hourlyUSD: 2,
+  };
+  const breakdown = { idleHourlyUSD: 0, namespaces: [apps], workloads: [], pods: [] };
   let report: backend.ClusterCostReport = {
     clusterId: cluster.clusterId,
     status: Status.ClusterCostReportStatusReady,

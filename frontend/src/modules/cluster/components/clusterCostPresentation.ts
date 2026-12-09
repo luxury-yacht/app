@@ -21,11 +21,11 @@ export const COST_ALLOCATIONS = [
 
 export const HOURS_PER_MONTH = 730;
 
-/** Each period a cost is shown for, as a column key and the hours it spans. */
+/** Each period a cost is shown for: its column key and header, unit, and hours. */
 export const COST_PERIODS = [
-  { key: 'cost', header: 'Hourly', hours: 1 },
-  { key: 'dailyCost', header: 'Daily', hours: 24 },
-  { key: 'monthlyCost', header: 'Monthly', hours: HOURS_PER_MONTH },
+  { key: 'cost', header: 'Hourly', unit: 'hour', hours: 1 },
+  { key: 'dailyCost', header: 'Daily', unit: 'day', hours: 24 },
+  { key: 'monthlyCost', header: 'Monthly', unit: 'month', hours: HOURS_PER_MONTH },
 ] as const;
 
 /** An hourly run-rate projected over `hours`. */
@@ -48,8 +48,7 @@ export const costRows = (
   breakdown: CostBreakdown,
   allocation: CostAllocation
 ): backend.ClusterCostRow[] =>
-  (breakdown === 'nodes' ? report.nodes : allocationBreakdown(report, allocation)[breakdown]) ??
-  [];
+  (breakdown === 'nodes' ? report.nodes : allocationBreakdown(report, allocation)[breakdown]) ?? [];
 
 /**
  * Cost no pod is charged for. Request-based allocation charges each node's
@@ -58,8 +57,8 @@ export const costRows = (
  */
 export const idleCost = (report: backend.ClusterCostReport, allocation: CostAllocation) =>
   allocation === 'capacity'
-    ? { name: 'unrequested', label: 'Unrequested', hourlyUSD: report.capacityBased.idleHourlyUSD }
-    : { name: 'idle', label: 'Idle (empty nodes)', hourlyUSD: report.requestBased.idleHourlyUSD };
+    ? { name: 'unrequested', hourlyUSD: report.capacityBased.idleHourlyUSD }
+    : { name: 'idle', hourlyUSD: report.requestBased.idleHourlyUSD };
 
 // The workload kinds the Overview colors; anything else (bare pods, owners
 // that could not be resolved, other controllers) is "other".

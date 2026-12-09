@@ -191,9 +191,10 @@ const costCard = () =>
 
 /** Each cost figure the card shows for a workload kind. */
 const costByKind = () =>
-  ['deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'other'].map((key) =>
-    byTestId(`cluster-workload-usage-cost-${key}`)?.querySelector('.metric-legend__count')
-      ?.textContent
+  ['deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'other'].map(
+    (key) =>
+      byTestId(`cluster-workload-usage-cost-${key}`)?.querySelector('.metric-legend__count')
+        ?.textContent
   );
 
 /** The namespaces the card lists, with their cost, highest first. */
@@ -413,7 +414,13 @@ describe('ClusterOverview', () => {
     expect(statValueFor('per month')).toBe('$7,300.00');
     expect(statValueFor('idle per hour')).toBe('$1.00');
     expect(costByKind()).toEqual(['$4.00', '$2.00', '$1.00', '$0.00', '$1.00', '$1.00']);
-    expect(topNamespaces()).toEqual(['$5.00apps', '$2.00web', '$1.00data', '$0.60ops', '$0.30misc']);
+    expect(topNamespaces()).toEqual([
+      '$5.00apps',
+      '$2.00web',
+      '$1.00data',
+      '$0.60ops',
+      '$0.30misc',
+    ]);
     // Every node is priced: no warning.
     expect(costCard()?.querySelector('.metrics-warning-banner')).toBeNull();
 
@@ -439,7 +446,10 @@ describe('ClusterOverview', () => {
             pricedNodes: 1,
             pricingIssue: backend.CostPricingIssue.CostPricingIssueRateMissing,
           }
-        : { ...pricedCostReport(prod), status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured }
+        : {
+            ...pricedCostReport(prod),
+            status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured,
+          }
     );
     view = await app.mountApp();
 

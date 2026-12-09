@@ -6,6 +6,7 @@
 
 import { describePricingIssue } from '@core/settings/costDisplay';
 import { usePreference } from '@core/settings/usePreference';
+import { WorkloadUsageBreakdown } from './ClusterOverviewView';
 import {
   costOverview,
   formatPeriodCost,
@@ -13,7 +14,6 @@ import {
   readyCostReport,
   unpricedNodeCount,
 } from './clusterCostPresentation';
-import { WorkloadUsageBreakdown } from './ClusterOverviewView';
 import { useClusterCostReport } from './useClusterCostReport';
 
 function CostStat({ count, label }: { count: string; label: string }) {
@@ -42,10 +42,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
       <div className="overview-section-header">
         <h2>Compute Cost</h2>
         {unpriced > 0 ? (
-          <div
-            className="metrics-warning-banner"
-            title={describePricingIssue(report.pricingIssue)}
-          >
+          <div className="metrics-warning-banner" title={describePricingIssue(report.pricingIssue)}>
             <span className="metrics-warning-banner__dot" />
             <span className="metrics-warning-banner__text">
               {report.pricedNodes} of {report.totalNodes} nodes priced
@@ -82,7 +79,11 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
       <div className="metric-legend">
         <div className="metric-legend__items">
           {topNamespaces.map(({ ref, hourlyUSD }) => (
-            <div key={ref.name} className="metric-legend__item" data-testid="cluster-cost-namespace">
+            <div
+              key={ref.name}
+              className="metric-legend__item"
+              data-testid="cluster-cost-namespace"
+            >
               <span className="metric-legend__count">{hourly(hourlyUSD)}</span>
               <span className="metric-legend__label">{ref.name}</span>
             </div>

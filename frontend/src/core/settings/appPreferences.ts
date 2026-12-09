@@ -65,7 +65,6 @@ const sidebarGroupPreferenceKeys: {
   },
 };
 
-
 export interface HydratedAppPreferences extends AppPreferences {
   anonymizedId: string;
 }
@@ -605,9 +604,12 @@ export const sidebarGroupPreferenceKey = <Scope extends SidebarGroupScope>(
   scope: Scope,
   group: SidebarViewGroupId<Scope>
 ): SidebarGroupPreferenceKey =>
-  (sidebarGroupPreferenceKeys[scope] as Record<SidebarViewGroupId<Scope>, SidebarGroupPreferenceKey>)[
-    group
-  ];
+  (
+    sidebarGroupPreferenceKeys[scope] as Record<
+      SidebarViewGroupId<Scope>,
+      SidebarGroupPreferenceKey
+    >
+  )[group];
 
 export const getSidebarGroupExpanded = <Scope extends SidebarGroupScope>(
   scope: Scope,

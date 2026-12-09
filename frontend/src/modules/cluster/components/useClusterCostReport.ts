@@ -24,7 +24,8 @@ export function useClusterCostReport(clusterId: string) {
   );
   const state = useSyncExternalStore(subscribe, snapshot);
   useEffect(() => {
-    const ready = snapshot().report?.status === backend.ClusterCostReportStatus.ClusterCostReportStatusReady;
+    const ready =
+      snapshot().report?.status === backend.ClusterCostReportStatus.ClusterCostReportStatusReady;
     void loadClusterCostReport(clusterId, scopeRevision, ready ? 'foreground' : 'startup');
   }, [clusterId, scopeRevision, snapshot]);
   const refresh = useCallback(

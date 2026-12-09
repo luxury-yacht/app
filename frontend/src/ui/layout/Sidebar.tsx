@@ -128,7 +128,8 @@ const getNamespaceViews = (scope: string, views: ReturnType<typeof useAvailableN
   scope === ALL_NAMESPACES_SCOPE ? views.filter((view) => view.supportsAllNamespaces) : views;
 
 type SidebarViewLayout<View, Group> = Array<
-  { readonly view: View; readonly group?: undefined } | { readonly group: Group; readonly views: View[] }
+  | { readonly view: View; readonly group?: undefined }
+  | { readonly group: Group; readonly views: View[] }
 >;
 
 // Lays views out in descriptor order, drawing each group where its first view falls.

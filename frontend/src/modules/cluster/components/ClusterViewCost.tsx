@@ -45,7 +45,6 @@ import {
   costUpdateFailure,
   formatCostShare,
   formatPeriodCost,
-  idleCost,
   isCostReportLoading,
   readyCostReport,
   unpricedNodeCount,
@@ -235,12 +234,36 @@ function useCostColumns({
   return { columns, openCostObject };
 }
 
-function CostFact({ label, value }: { label: string; value: string }) {
+function CostFact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <span className="cost-totals__fact">
-      <span className="cost-totals__label">{label}</span>
-      <span className="cost-totals__value">{value}</span>
-    </span>
+    <div className="cost-totals__fact">
+      <dt className="cost-totals__label">{label}</dt>
+      <dd className="cost-totals__amounts">{children}</dd>
+    </div>
+  );
+}
+
+/** A footer amount in every period, matching the table's cost columns. */
+function CostAmounts({
+  label,
+  hourlyUSD,
+  precision,
+}: {
+  label: string;
+  hourlyUSD: number;
+  precision: CostDisplayPrecision;
+}) {
+  return (
+    <CostFact label={label}>
+      {COST_PERIODS.map(({ unit, hours }) => (
+        <span key={unit} className="cost-totals__amount">
+          <span className="cost-totals__value" data-cost-period={unit}>
+            {formatPeriodCost(hourlyUSD, hours, precision)}
+          </span>
+          <span>/ {unit}</span>
+        </span>
+      ))}
+    </CostFact>
   );
 }
 
@@ -260,16 +283,27 @@ function CostTotals({
   allocation: CostAllocation;
   precision: CostDisplayPrecision;
 }) {
-  const hourly = (hourlyUSD: number) => `${formatPeriodCost(hourlyUSD, 1, precision)} / hour`;
   const totalHourlyUSD = rows.reduce((sum, row) => sum + row.hourlyUSD, 0);
-  const idle = config.allocated ? idleCost(report, allocation) : null;
+  // Only capacity-based allocation leaves cost unallocated worth showing: the
+  // capacity no pod requested. Request-based allocation charges every
+  // occupied node in full, leaving just empty nodes.
+  const unrequestedHourlyUSD =
+    config.allocated && allocation === 'capacity' ? report.capacityBased.idleHourlyUSD : null;
   const unpriced = unpricedNodeCount(report);
   const updateFailure = costUpdateFailure(state);
   return (
-    <div className="cost-totals" role="group" aria-label="Cost totals">
-      <CostFact label="Total" value={hourly(totalHourlyUSD)} />
-      {idle ? <CostFact label={idle.label} value={hourly(idle.hourlyUSD)} /> : null}
-      <CostFact label="Nodes priced" value={`${report.pricedNodes} of ${report.totalNodes}`} />
+    <div className="cost-totals">
+      <dl className="cost-totals__facts">
+        <CostAmounts label="Total" hourlyUSD={totalHourlyUSD} precision={precision} />
+        {unrequestedHourlyUSD === null ? null : (
+          <CostAmounts label="Unrequested" hourlyUSD={unrequestedHourlyUSD} precision={precision} />
+        )}
+        <CostFact label="Nodes priced">
+          <span className="cost-totals__value">
+            {report.pricedNodes} of {report.totalNodes}
+          </span>
+        </CostFact>
+      </dl>
       {unpriced > 0 ? (
         <StatusChip variant="warning" tooltip={describePricingIssue(report.pricingIssue)}>
           {unpriced === 1 ? '1 node not priced' : `${unpriced} nodes not priced`}
@@ -305,7 +339,13 @@ function costEmptyMessage(state: ClusterCostReportState, hasReport: boolean): Re
   );
 }
 
-function ClusterCostTable({ breakdown, clusterId }: { breakdown: CostBreakdown; clusterId: string }) {
+function ClusterCostTable({
+  breakdown,
+  clusterId,
+}: {
+  breakdown: CostBreakdown;
+  clusterId: string;
+}) {
   const config = COST_VIEWS[breakdown];
   const { state, refresh } = useClusterCostReport(clusterId);
   const allocation = usePreference('costAllocation');

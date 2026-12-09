@@ -858,7 +858,9 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   display: none;
 }
 
-/* A view's own footer facts sit on the left; pagination keeps the right. */
+/* A view's own footer facts sit on the left; pagination keeps the right.
+   Without pagination the footer keeps its usual height: that of the
+   page-size dropdown, a 1.5rem line plus its 1px border. */
 .gridtable-footer-summary {
   display: flex;
   flex: 0 0 auto;
@@ -866,6 +868,7 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   gap: var(--grid-spacing-md);
   margin-right: auto;
   min-width: 0;
+  min-height: calc(1.5rem + 2px);
   white-space: nowrap;
 }
 
