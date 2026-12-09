@@ -904,6 +904,9 @@ export const WarningTriangleIcon: React.FC<IconProps> = ({
   </svg>
 );
 
+const WARNING_TRIANGLE_PATH =
+  'M9.138 3.707c1.228-2.276 4.494-2.276 5.721 0l6.743 12.502c1.168 2.165-.4 4.792-2.86 4.793H5.255c-2.46 0-4.028-2.628-2.86-4.793zm4.4.712c-.66-1.225-2.419-1.225-3.08 0L3.715 16.921a1.75 1.75 0 0 0 1.54 2.581h13.487a1.75 1.75 0 0 0 1.54-2.581zM12 15a1 1 0 1 1 0 2a1 1 0 0 1 0-2m0-7.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 12 7.5';
+
 export const WarningIcon: React.FC<IconProps> = ({
   width = 24,
   height = 24,
@@ -920,7 +923,31 @@ export const WarningIcon: React.FC<IconProps> = ({
     aria-hidden="true"
     focusable="false"
   >
-    <path d="M9.138 3.707c1.228-2.276 4.494-2.276 5.721 0l6.743 12.502c1.168 2.165-.4 4.792-2.86 4.793H5.255c-2.46 0-4.028-2.628-2.86-4.793zm4.4.712c-.66-1.225-2.419-1.225-3.08 0L3.715 16.921a1.75 1.75 0 0 0 1.54 2.581h13.487a1.75 1.75 0 0 0 1.54-2.581zM12 15a1 1 0 1 1 0 2a1 1 0 0 1 0-2m0-7.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 12 7.5" />
+    <path d={WARNING_TRIANGLE_PATH} />
+  </svg>
+);
+
+/**
+ * Attention view: the warning triangle with a 0.5 outline, so its 1.5-unit
+ * lines reach the 2-unit weight of the other sidebar icons.
+ */
+export const AttentionIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    width={width}
+    height={height}
+    viewBox="0 0 24 24"
+    fill={fill}
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d={WARNING_TRIANGLE_PATH} stroke={fill} strokeWidth={0.5} strokeLinejoin="round" />
   </svg>
 );
 

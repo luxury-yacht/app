@@ -1,9 +1,9 @@
 import {
   ApiResourcesIcon,
+  AttentionIcon,
   CategoryIcon,
   type IconProps,
   IdentitiesIcon,
-  WarningIcon,
 } from '@shared/components/icons/SharedIcons';
 import type React from 'react';
 import type { ClusterViewType } from './types';
@@ -11,7 +11,7 @@ import type { ClusterViewType } from './types';
 // Views without an entry use the generic category icon. The sidebar and the
 // command palette both read this map, so a view looks the same in each.
 const CLUSTER_VIEW_ICONS: Partial<Record<ClusterViewType, React.FC<IconProps>>> = {
-  attention: WarningIcon,
+  attention: AttentionIcon,
   'api-resources': ApiResourcesIcon,
   identities: IdentitiesIcon,
 };
