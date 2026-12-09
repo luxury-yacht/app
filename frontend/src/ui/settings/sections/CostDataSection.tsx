@@ -26,19 +26,9 @@ export default function CostDataSection() {
         title="Separate idle costs"
         help={
           <>
-            How the node price is divided among its pods. Idle cost is the part of a node that no
-            pod requested.
-            <ul className="settings-help-list">
-              <li>
-                Off (the default) splits the entire node price by the CPU and memory its pods
-                request, so each node&apos;s idle cost is shared among its pods. This is useful for
-                determining chargeback for pods based on the total cost to provision the node.
-              </li>
-              <li>
-                On charges pods only for the part of the node they request, and shows the rest as
-                idle. This is useful for finding waste or overhead.
-              </li>
-            </ul>
+            When disabled, the total cost of a node is divided among its pods based on their
+            resource allocation, and idle (unallocated) cost is included in this split. Enabling
+            this option separates idle costs from pod costs.
           </>
         }
       >
