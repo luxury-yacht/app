@@ -333,17 +333,6 @@
   opacity: 0.55;
 }
 
-.metric-legend__item--clickable {
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.metric-legend__item--clickable:focus-visible {
-  outline: none;
-}
-
 .metric-legend__dot {
   width: 8px;
   height: 8px;

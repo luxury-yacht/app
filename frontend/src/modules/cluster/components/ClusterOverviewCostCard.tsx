@@ -62,8 +62,8 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
           </div>
         ) : null}
       </div>
-      <div className="cost-summary__columns">
-        <section className="cost-summary__column">
+      <div className="overview-columns cost-summary__columns">
+        <section className="overview-columns__column">
           <dl className="cost-summary__figures">
             {COST_PERIODS.map(({ key, unit, hours }) => (
               <div key={key} className="metric-stat cost-summary__figure">
@@ -82,7 +82,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
             </div>
           </dl>
         </section>
-        <section className="cost-summary__column">
+        <section className="overview-columns__column">
           <div className="metric-header">
             <h3 id={kindsHeadingId}>By workload kind</h3>
             <div className="metric-legend__total">per hour</div>
@@ -103,7 +103,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
             ]}
           />
         </section>
-        <section className="cost-summary__column">
+        <section className="overview-columns__column">
           <div className="metric-header">
             <h3 id={namespacesHeadingId}>Highest-cost namespaces</h3>
             <div className="metric-legend__total">per hour</div>

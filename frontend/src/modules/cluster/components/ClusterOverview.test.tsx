@@ -199,15 +199,19 @@ const costFigure = (label: string) => {
   return amount ? Array.from(amount.children, (part) => part.textContent) : [];
 };
 
+/** The Overview's ranked list named `name`. */
+const rankingList = (name: string) =>
+  Array.from(view.container.querySelectorAll('ol')).find(
+    (element) =>
+      document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === name
+  );
+
 /**
  * The Overview's ranked list named `name`: each row's label, figure, and share
  * of the whole, in the order shown. Bars and color dots are decorative.
  */
 const ranking = (name: string) => {
-  const list = Array.from(view.container.querySelectorAll('ol')).find(
-    (element) =>
-      document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === name
-  );
+  const list = rankingList(name);
   return Array.from(list?.children ?? [], (row) =>
     Array.from(row.children)
       .filter((part) => part.getAttribute('aria-hidden') !== 'true')
@@ -284,6 +288,31 @@ describe('ClusterOverview', () => {
     // Every source was readable: no card explains a restriction.
     expect(view.container.querySelector('[data-testid$="-permission-note"]')).toBeNull();
     expect(view.container.querySelector('[data-testid$="-permission-chip"]')).toBeNull();
+  });
+
+  it('ranks each workload kind’s CPU and memory use, with its share of workload use', async () => {
+    serveOverview(dev, {
+      workloadResourceUsage: {
+        deployments: { cpuUsageMilli: 1500, memoryUsageBytes: GIB },
+        statefulSets: { cpuUsageMilli: 250, memoryUsageBytes: 2 * GIB },
+        daemonSets: { cpuUsageMilli: 500, memoryUsageBytes: GIB / 2 },
+        jobs: { cpuUsageMilli: 0, memoryUsageBytes: GIB / 2 },
+      },
+    });
+    view = await app.mountApp();
+
+    expect(ranking('CPU')).toEqual([
+      ['deployments', '1.50', '66.7%'],
+      ['daemonsets', '500m', '22.2%'],
+      ['statefulsets', '250m', '11.1%'],
+      ['jobs', '0', '0.0%'],
+    ]);
+    expect(ranking('Memory')).toEqual([
+      ['statefulsets', '2.0Gi', '50.0%'],
+      ['deployments', '1.0Gi', '25.0%'],
+      ['daemonsets', '512Mi', '12.5%'],
+      ['jobs', '512Mi', '12.5%'],
+    ]);
   });
 
   it('does not read the overview before the cluster’s data services start', async () => {
@@ -591,7 +620,7 @@ describe('ClusterOverview', () => {
     expect(podsQuery.scope).not.toContain('facet.');
   });
 
-  it('opens Nodes from the not-ready and cordoned node signals only', async () => {
+  it('shows node health as rows and opens Nodes from the not-ready and cordoned rows only', async () => {
     serveOverview(dev, { totalNodes: 5, readyNodes: 3, notReadyNodes: 2, cordonedNodes: 1 });
     app.serveTable(dev, 'nodes');
     // The Nodes view reads the cluster's drain jobs
@@ -603,12 +632,21 @@ describe('ClusterOverview', () => {
     );
     view = await app.mountApp();
 
-    expect(byTestId('cluster-node-health-ready')?.tagName).not.toBe('BUTTON');
-    await click(byTestId('cluster-node-health-notReady'), 'the not-ready node signal');
+    expect(ranking('Node Health')).toEqual([
+      ['ready', '3', '60.0%'],
+      ['not ready', '2', '40.0%'],
+      ['cordoned', '1', '20.0%'],
+    ]);
+    const nodeHealthButton = (label: string) =>
+      Array.from(rankingList('Node Health')?.querySelectorAll('button') ?? []).find(
+        (button) => button.textContent === label
+      );
+    expect(nodeHealthButton('ready')).toBeUndefined();
+    await click(nodeHealthButton('not ready'), 'the not-ready node row');
     expect(view.owners().viewState?.activeClusterTab).toBe('nodes');
 
     await view.goTo({ clusterView: 'overview' });
-    await click(byTestId('cluster-node-health-cordoned'), 'the cordoned node signal');
+    await click(nodeHealthButton('cordoned'), 'the cordoned node row');
     expect(view.owners().viewState?.viewType).toBe('cluster');
     expect(view.owners().viewState?.activeClusterTab).toBe('nodes');
   });

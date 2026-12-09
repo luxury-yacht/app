@@ -308,16 +308,8 @@ export const buildWorkloadUsagePresentation = (
     buildWorkloadUsageSource(usage, 'daemonset', 'daemonsets', 'daemonset', 'daemonSets'),
     buildWorkloadUsageSource(usage, 'job', 'jobs', 'job', 'jobs'),
   ];
-  const cpuItems = sources.map((item) => ({
-    ...item,
-    usage: formatCpuValue(item.cpuUsage),
-    value: item.cpuUsage,
-  }));
-  const memoryItems = sources.map((item) => ({
-    ...item,
-    usage: formatMemoryValue(item.memoryUsage),
-    value: item.memoryUsage,
-  }));
+  const cpuItems = sources.map((item) => ({ ...item, value: item.cpuUsage }));
+  const memoryItems = sources.map((item) => ({ ...item, value: item.memoryUsage }));
 
   return {
     cpuItems,

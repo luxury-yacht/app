@@ -11,6 +11,10 @@ const DASH = '—';
 export const formatShare = (value: number, total: number) =>
   total > 0 ? `${((value / total) * 100).toFixed(1)}%` : DASH;
 
+/** The rows, largest value first; ties keep their given order. */
+export const largestFirst = <Row extends { value: number }>(rows: Row[]) =>
+  [...rows].sort((a, b) => b.value - a.value);
+
 export interface RankedBreakdownRow {
   key: string;
   label: string;
@@ -19,6 +23,45 @@ export interface RankedBreakdownRow {
   variant?: string;
   /** The color dot before the label (a `metric-legend__dot--` modifier). */
   dot?: string;
+  /** Makes the label a button that opens what the row counts. */
+  onSelect?: () => void;
+}
+
+/** A row's color dot and label, the label a button when the row opens something. */
+function RowLabel({
+  label,
+  dot,
+  onSelect,
+}: Pick<RankedBreakdownRow, 'label' | 'dot' | 'onSelect'>) {
+  return (
+    <span className="ranked-breakdown__label" title={label}>
+      {dot ? (
+        <span className={`metric-legend__dot metric-legend__dot--${dot}`} aria-hidden="true" />
+      ) : null}
+      {onSelect ? (
+        <button type="button" className="ranked-breakdown__link" onClick={onSelect}>
+          {label}
+        </button>
+      ) : (
+        label
+      )}
+    </span>
+  );
+}
+
+/** A row's bar, `width` percent filled; an empty cell when the row has no bar color. */
+function RowBar({ variant, width }: { variant?: string; width: number }) {
+  if (!variant) {
+    return <span aria-hidden="true" />;
+  }
+  return (
+    <span className="stacked-bar ranked-breakdown__bar" aria-hidden="true">
+      <span
+        className={`stacked-bar__segment stacked-bar__segment--${variant}`}
+        style={{ width: `${width}%` }}
+      />
+    </span>
+  );
 }
 
 /**
@@ -44,30 +87,13 @@ export function RankedBreakdown({
   const barWidth = (value: number) => (pending || largest <= 0 ? 0 : (value / largest) * 100);
   return (
     <ol className="ranked-breakdown" aria-labelledby={labelledBy}>
-      {rows.map(({ key, label, value, variant, dot }) => (
+      {rows.map(({ key, label, value, variant, dot, onSelect }) => (
         <li
           key={key}
           className={`ranked-breakdown__row${!pending && value === 0 ? ' ranked-breakdown__row--empty' : ''}`}
         >
-          <span className="ranked-breakdown__label" title={label}>
-            {dot ? (
-              <span
-                className={`metric-legend__dot metric-legend__dot--${dot}`}
-                aria-hidden="true"
-              />
-            ) : null}
-            {label}
-          </span>
-          {variant ? (
-            <span className="stacked-bar ranked-breakdown__bar" aria-hidden="true">
-              <span
-                className={`stacked-bar__segment stacked-bar__segment--${variant}`}
-                style={{ width: `${barWidth(value)}%` }}
-              />
-            </span>
-          ) : (
-            <span aria-hidden="true" />
-          )}
+          <RowLabel label={label} dot={dot} onSelect={onSelect} />
+          <RowBar variant={variant} width={barWidth(value)} />
           <span className="ranked-breakdown__value">{pending ? DASH : formatValue(value)}</span>
           <span className="ranked-breakdown__share">
             {pending ? DASH : formatShare(value, total)}

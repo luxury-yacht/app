@@ -17,8 +17,11 @@
 
 ### Changed
 
-- The Cluster Overview's Workloads card ranks workload types by count, each
-  with a bar and its share of all workloads.
+- Cluster Overview
+  - Resource Utilization and Latest Warning Events span the full width, with
+    CPU and Memory side by side.
+  - CPU and memory use by workload kind, workload types, and node health
+    show a bar and share for each row; workload rows rank largest first.
 
 ### Fixed
 

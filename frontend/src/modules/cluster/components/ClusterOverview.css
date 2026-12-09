@@ -206,23 +206,6 @@
   color: var(--color-text-tertiary);
 }
 
-.cluster-overview__node-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--color-object-panel-link);
-  cursor: pointer;
-}
-
-.cluster-overview__node-link:hover {
-  text-decoration: underline;
-}
-
-.cluster-overview__node-link:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 .recent-events__empty {
   color: var(--color-text-secondary);
   font-size: 0.85rem;
@@ -439,16 +422,6 @@
 
 .metric-legend__dot--other {
   background: var(--color-text-tertiary);
-}
-
-.stacked-bar--workload-usage {
-  height: 4px;
-}
-
-.resource-utilization-divider {
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--color-border);
 }
 
 .metric-stats {
@@ -723,22 +696,35 @@
   background: var(--color-text-secondary);
 }
 
-/* The card spans the Overview, whose width follows the sidebar as well as the
-   window, so the card lays out by its own width (see the container query
-   below) rather than by the window-width breakpoint. */
+/* The full-width cards span the Overview, whose width follows the sidebar as
+   well as the window, so they lay out by their own width (see the container
+   query below) rather than by the window-width breakpoint. */
+.resource-usage,
 .cost-summary {
   container-type: inline-size;
 }
 
-.cost-summary__columns {
+/* Side-by-side sections of a full-width card, split by a rule. */
+.overview-columns {
   display: grid;
-  grid-template-columns: minmax(11rem, 0.7fr) minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.25rem 1.5rem;
 }
 
-.cost-summary__column + .cost-summary__column {
+.overview-columns__column {
+  min-width: 0;
+}
+
+.overview-columns__column + .overview-columns__column {
   padding-left: 1.5rem;
   border-left: 1px solid var(--color-border);
+}
+
+.resource-usage__columns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.cost-summary__columns {
+  grid-template-columns: minmax(11rem, 0.7fr) minmax(0, 1fr) minmax(0, 1fr);
 }
 
 /* The run rate: a column of headline stats like the other cards'. Each is a
@@ -821,18 +807,37 @@
   opacity: 0.55;
 }
 
+/* A row label that opens what the row counts, such as Nodes. */
+.ranked-breakdown__link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-object-panel-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ranked-breakdown__link:hover {
+  text-decoration: underline;
+}
+
+.ranked-breakdown__link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 .cost-summary__figure .ranked-breakdown__share {
   font-size: 0.75rem;
 }
 
-/* Too narrow for three columns: they stack, and the run rate becomes a row of
-   stats, as in the other cards. */
-@container (max-width: 960px) {
-  .cost-summary__columns {
+/* Too narrow for side-by-side sections: they stack, and the Cost card's run
+   rate becomes a row of stats, as in the other cards. */
+@container (max-width: 860px) {
+  .overview-columns {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .cost-summary__column + .cost-summary__column {
+  .overview-columns__column + .overview-columns__column {
     padding: 1.25rem 0 0;
     border-top: 1px solid var(--color-border);
     border-left: 0;
@@ -850,28 +855,10 @@
     grid-template-columns: 1fr 1fr;
   }
 
-  .resource-usage {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .recent-events {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .nodes-summary {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .workloads-summary {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
+  /* Nodes and Workloads share a row; the other cards span it. */
+  .resource-usage,
+  .recent-events,
   .cost-summary {
     grid-column: 1 / -1;
-    grid-row: 3;
   }
 }
