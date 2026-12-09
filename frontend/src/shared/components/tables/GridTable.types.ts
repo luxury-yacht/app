@@ -300,11 +300,16 @@ export interface GridTableProps<T> {
   columnOrder?: string[] | null;
   onColumnOrderChange?: (order: string[]) => void;
   enableColumnVisibilityMenu?: boolean;
-  emptyMessage?: string;
+  emptyMessage?: React.ReactNode;
   /** Optional view-specific copy and action shown only when active filters produce no rows. */
   filteredEmptyState?: GridTableFilteredEmptyState;
   /** Rendered in the table's pagination footer (e.g. cursor pagination controls). */
   paginationControls?: React.ReactNode;
+  /**
+   * The view's own facts (such as totals), shown at the start of the footer so
+   * they sit apart from the pagination controls on the right.
+   */
+  footerSummary?: React.ReactNode;
   /** Client-side pagination applied after local table filters and sorting. */
   localPagination?: GridTableLocalPaginationConfig;
   /** Ctrl+ArrowLeft (Command+ArrowLeft on macOS) pages back while the table has focus. */

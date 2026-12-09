@@ -37,7 +37,7 @@ interface ResourceInventoryTableProps<T>
   gridTableProps: Partial<GridTableProps<T>> & Pick<GridTableProps<T>, 'keyExtractor'>;
   spinnerMessage: string;
   /** Shown only when the render state reports a settled-empty result. */
-  emptyMessage?: string;
+  emptyMessage?: React.ReactNode;
   /**
    * Overlay message shown while refreshing with rows already visible (driven by
    * the controller's refresh overlay). When omitted, the refresh shows a
@@ -57,8 +57,8 @@ interface ResourceInventoryTableProps<T>
 // the shared "Insufficient permissions" message in place.
 function emptyMessageFor<T>(
   render: ResourceInventoryRenderState<T>,
-  emptyMessage: string | undefined
-): string | undefined {
+  emptyMessage: React.ReactNode
+): React.ReactNode {
   if (render.isEmpty) {
     return emptyMessage;
   }

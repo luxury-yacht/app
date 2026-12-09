@@ -39,6 +39,7 @@ type WindowSettings struct {
 type AppSettings struct {
 	SidebarClusterResourcesExpanded          bool     `json:"sidebarClusterResourcesExpanded"`
 	SidebarClusterExtensionsExpanded         bool     `json:"sidebarClusterExtensionsExpanded"`
+	SidebarClusterCostExpanded               bool     `json:"sidebarClusterCostExpanded"`
 	SidebarNamespaceResourcesExpanded        bool     `json:"sidebarNamespaceResourcesExpanded"`
 	SidebarNamespaceExtensionsExpanded       bool     `json:"sidebarNamespaceExtensionsExpanded"`
 	AnonymizedID                             string   `json:"anonymizedId"`                             // Random local installation identifier used for pseudonymous telemetry
@@ -61,6 +62,7 @@ type AppSettings struct {
 	GridTablePersistenceMode                 string   `json:"gridTablePersistenceMode"`                 // "shared" or "namespaced"
 	DefaultTablePageSize                     int      `json:"defaultTablePageSize"`                     // Default rows per page for tables without a persisted page size
 	CostDisplayPrecision                     string   `json:"costDisplayPrecision"`                     // "rounded" or "exact"
+	CostAllocation                           string   `json:"costAllocation"`                           // "requests" or "capacity"
 	DefaultObjectPanelPosition               string   `json:"defaultObjectPanelPosition"`               // "right", "bottom", or "floating"
 	ObjectPanelDockedRightWidth              int      `json:"objectPanelDockedRightWidth"`              // Default width when docked right (px)
 	ObjectPanelDockedBottomHeight            int      `json:"objectPanelDockedBottomHeight"`            // Default height when docked bottom (px)

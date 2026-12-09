@@ -2,14 +2,44 @@ import { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
 const Status = backend.ClusterCostReportStatus;
 
+// The Cost group starts closed; open it so navigation can reach its views.
+beforeEach(() => app.preferences({ sidebarClusterCostExpanded: true }));
 afterEach(() => vi.useRealTimers());
+
+type MountedApp = Awaited<ReturnType<typeof app.mountApp>>;
+
+/** The footer facts a Cost view shows for its report, or undefined without one. */
+const costTotals = (view: MountedApp) =>
+  view.container.querySelector('[aria-label="Cost totals"]')?.textContent;
+const firstRowCost = (view: MountedApp) =>
+  view.container.querySelector('.gridtable-row [data-column="cost"]')?.textContent;
+/** The first row's hourly, daily, and monthly cost cells. */
+const periodCosts = (view: MountedApp) =>
+  ['cost', 'dailyCost', 'monthlyCost'].map(
+    (column) =>
+      view.container.querySelector(`.gridtable-row [data-column="${column}"]`)?.textContent
+  );
+const toolbarButton = (view: MountedApp, label: string) =>
+  requireValue(
+    view.container.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`),
+    `${label} toolbar button`
+  );
+const refreshButton = (view: MountedApp) => toolbarButton(view, 'Recalculate estimates');
+
+/** Saves preference changes the way the backend does, so the store keeps them. */
+const answerPreferenceUpdates = () =>
+  app.backend.answer('UpdateAppPreferences', (request) => {
+    const changes = request.changes ?? [];
+    app.preferences(Object.fromEntries(changes.map(({ key, value }) => [key, value])));
+    return { settings: null, changedKeys: changes.map(({ key }) => key) };
+  });
 
 it('reuses a recent report and reconciles a stale report without clearing its rows', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -40,10 +70,9 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
   };
   app.backend.answer('GetClusterCostReport', () => original);
   const view = await app.mountApp();
-  const summary = () => view.container.querySelector('.cluster-costs-summary dd')?.textContent;
-  const rowPrice = () =>
-    view.container.querySelector('.gridtable-row [data-column="cost"]')?.textContent;
-  await view.goTo({ clusterView: 'costs' });
+  const summary = () => costTotals(view);
+  const rowPrice = () => firstRowCost(view);
+  await view.goTo({ clusterView: 'cost-namespaces' });
   expect(summary()).toContain('$2.00');
 
   let settleReport!: (report: backend.ClusterCostReport) => void;
@@ -53,18 +82,18 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
   const reads = app.backend.calls('GetClusterCostReport').length;
   app.backend.answer('GetClusterCostReport', () => pending);
   await view.goTo({ clusterView: 'namespaces' });
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   expect(rowPrice()).toBe('$2.00');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
 
   await view.goTo({ clusterView: 'namespaces' });
   vi.setSystemTime(Date.now() + 15 * 60_000);
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   expect(rowPrice()).toBe('$2.00');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 
   await view.goTo({ clusterView: 'namespaces' });
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   expect(summary()).toContain('$2.00');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
   await act(async () =>
@@ -82,11 +111,7 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
     settleOldScope = resolve;
   });
   app.backend.answer('GetClusterCostReport', () => oldScopeRead);
-  const refresh = requireValue(
-    view.container.querySelector<HTMLButtonElement>('.cluster-costs button'),
-    'refresh estimates'
-  );
-  await act(async () => refresh.click());
+  await act(async () => refreshButton(view).click());
   expect(rowPrice()).toBe('$3.00');
 
   await view.goTo({ clusterView: 'namespaces' });
@@ -95,7 +120,7 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
     status: Status.ClusterCostReportStatusScoped,
   }));
   await act(async () => app.events.emit('cluster:scope:changed', { clusterId: cluster.clusterId }));
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   await act(async () => settleOldScope(original));
   await app.settle();
   expect(summary()).toBeUndefined();
@@ -118,7 +143,7 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
     capacityBased: breakdown,
   }));
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
   expect(app.streams.active()).toContain(`nodes ${scope}`);
   const reads = () => app.backend.calls('GetClusterCostReport').length;
@@ -153,7 +178,7 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
   await ring('object', 'change-while-away');
   await elapse(60_000);
   expect(reads()).toBe(initialReads + 1);
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   expect(reads()).toBe(initialReads + 2);
 
   await elapse(15 * 60_000 - 1);
@@ -179,14 +204,14 @@ it('does not watch cluster changes when no node can be priced', async () => {
     capacityBased: breakdown,
   }));
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-nodes' });
   expect(app.backend.calls('GetClusterCostReport')).not.toHaveLength(0);
   expect(app.streams.active()).not.toContain(
     `nodes ${buildClusterRefreshScope('nodes', cluster.clusterId)}`
   );
 });
 
-it('changes displayed precision from Cost Data settings using the loaded report', async () => {
+it('changes displayed precision of every period using the loaded report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -213,19 +238,10 @@ it('changes displayed precision from Cost Data settings using the loaded report'
     capacityBased: breakdown,
   }));
   app.backend.answer('GetAWSProfileSettings', () => ({ assignedProfile: '', profiles: [] }));
-  app.backend.answer('UpdateAppPreferences', (request) => {
-    const changedKeys = (request.changes ?? []).map(({ key }) => key);
-    const precision = request.changes?.find(({ key }) => key === 'costDisplayPrecision')?.value;
-    if (precision === 'exact' || precision === 'rounded') {
-      app.preferences({ costDisplayPrecision: precision });
-    }
-    return { settings: null, changedKeys };
-  });
+  answerPreferenceUpdates();
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
-  const hourlyCell = () =>
-    view.container.querySelector('.gridtable-row [data-column="cost"]')?.textContent;
-  expect(hourlyCell()).toBe('$0.0765');
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(firstRowCost(view)).toBe('$0.0765');
   const reads = app.backend.calls('GetClusterCostReport').length;
 
   await act(async () => app.events.emit('open-settings'));
@@ -250,16 +266,11 @@ it('changes displayed precision from Cost Data settings using the loaded report'
   expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
     { changes: [{ key: 'costDisplayPrecision', value: 'rounded' }] },
   ]);
-  expect(hourlyCell()).toBe('$0.08');
-  expect(
-    view.container.querySelector('.gridtable-row [data-column="dailyCost"]')?.textContent
-  ).toBe('$1.84');
-  expect(
-    view.container.querySelector('.gridtable-row [data-column="monthlyCost"]')?.textContent
-  ).toBe('$55.85');
+  expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
+
   await act(async () => choice('Exact').click());
   await app.settle();
-  expect(hourlyCell()).toBe('$0.0765');
+  expect(firstRowCost(view)).toBe('$0.0765');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
 
   await act(async () => app.events.emit('settings:aws-providers-changed', 'another:cluster'));
@@ -270,7 +281,7 @@ it('changes displayed precision from Cost Data settings using the loaded report'
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 });
 
-it('switches allocation modes on the same cluster price report', async () => {
+it('keeps the chosen allocation across the Cost views of one cluster price report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -304,6 +315,7 @@ it('switches allocation modes on the same cluster price report', async () => {
     details: { name: worker.ref.name },
   } as never);
   app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+  answerPreferenceUpdates();
   const ns = {
     ref: {
       clusterId: cluster.clusterId,
@@ -339,69 +351,35 @@ it('switches allocation modes on the same cluster price report', async () => {
     },
   }));
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
+  await view.goTo({ clusterView: 'cost-namespaces' });
   const costRow = () =>
-    requireValue(view.container.querySelector('.gridtable-row'), 'namespace cost row');
-  const cost = (column: string) =>
-    costRow().querySelector(`[data-column="${column}"]`)?.textContent;
-  expect([cost('cost'), cost('dailyCost'), cost('monthlyCost')]).toEqual([
-    '$2.00',
-    '$48.00',
-    '$1,460.00',
-  ]);
+    requireValue(view.container.querySelector('.gridtable-row'), 'first cost row');
+  expect(periodCosts(view)).toEqual(['$2.00', '$48.00', '$1,460.00']);
   const initialReads = app.backend.calls('GetClusterCostReport').length;
-  const capacityBased = requireValue(
-    [
-      ...view.container.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Allocation algorithm"] button'
-      ),
-    ].find((button) => button.textContent === 'Capacity-based'),
-    'capacity allocation'
-  );
-  await act(async () => capacityBased.click());
+
+  await act(async () => toolbarButton(view, 'Allocation').click());
   await app.settle();
-  expect([cost('cost'), cost('dailyCost'), cost('monthlyCost')]).toEqual([
-    '$1.00',
-    '$24.00',
-    '$730.00',
+  expect(periodCosts(view)).toEqual(['$1.00', '$24.00', '$730.00']);
+  expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
+    { changes: [{ key: 'costAllocation', value: 'capacity' }] },
   ]);
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(initialReads);
-  const refresh = requireValue(
-    [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (button) => button.textContent === 'Refresh estimates'
-    ),
-    'refresh control'
-  );
-  await act(async () => refresh.click());
+
+  await act(async () => refreshButton(view).click());
   await app.settle();
   expect(costRow().textContent).toContain('$1.00');
   const requests = app.backend.calls('GetClusterCostReport');
   expect(requests).not.toHaveLength(0);
   expect(requests).toEqual(requests.map(() => [cluster.clusterId]));
 
-  const breakdownButtons = [
-    ...view.container.querySelectorAll<HTMLButtonElement>('[aria-label="Cost breakdown"] button'),
-  ];
-  expect(breakdownButtons.map((button) => button.textContent)).toEqual([
-    'Namespaces',
-    'Workloads',
-    'Pods',
-    'Nodes',
-  ]);
-  expect(breakdownButtons[0].getAttribute('aria-pressed')).toBe('true');
-  for (const [choice, rowName] of [
-    ['Workloads', 'web'],
-    ['Pods', 'web-123'],
-    ['Nodes', 'worker'],
-  ]) {
-    const button = requireValue(
-      breakdownButtons.find((item) => item.textContent === choice),
-      choice
-    );
-    await act(async () => button.click());
-    expect(breakdownButtons.filter((item) => item.getAttribute('aria-pressed') === 'true')).toEqual(
-      [button]
-    );
+  // The request-based breakdown has no workloads or pods, so these rows prove
+  // each view reads the capacity-based breakdown chosen on another view.
+  for (const [clusterView, rowName] of [
+    ['cost-workloads', 'web'],
+    ['cost-pods', 'web-123'],
+    ['cost-nodes', 'worker'],
+  ] as const) {
+    await view.goTo({ clusterView });
     expect(costRow().querySelector('.object-panel-link')?.textContent).toBe(rowName);
   }
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(requests.length);
@@ -414,6 +392,62 @@ it('switches allocation modes on the same cluster price report', async () => {
   expect(
     document.querySelector('.object-panel-dockable .object-panel-header')?.textContent
   ).toContain('worker');
+});
+
+it('totals every row of a view beside its page controls for the chosen allocation', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.preferences({ defaultTablePageSize: 25 });
+  answerPreferenceUpdates();
+  const namespaceRow = (index: number, hourlyUSD: number) => ({
+    ref: {
+      clusterId: cluster.clusterId,
+      group: '',
+      version: 'v1',
+      kind: 'Namespace',
+      name: `team-${String(index).padStart(2, '0')}`,
+    },
+    hourlyUSD,
+  });
+  const indexes = Array.from({ length: 30 }, (_, index) => index);
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    pricedNodes: 3,
+    totalNodes: 3,
+    totalHourlyUSD: 30,
+    nodes: [],
+    requestBased: {
+      idleHourlyUSD: 0,
+      namespaces: indexes.map((index) => namespaceRow(index, 1)),
+      workloads: [],
+      pods: [],
+    },
+    capacityBased: {
+      idleHourlyUSD: 18,
+      namespaces: indexes.map((index) => namespaceRow(index, 0.4)),
+      workloads: [],
+      pods: [],
+    },
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+
+  const footer = requireValue(
+    view.container.querySelector<HTMLElement>('.gridtable-pagination'),
+    'table footer'
+  );
+  expect(footer.querySelector('[aria-label="Cost totals"]')).not.toBeNull();
+  expect(footer.querySelector('.table-pagination-controls')).not.toBeNull();
+  // The page shows 25 rows; the total covers all 30.
+  expect(costTotals(view)).toContain('$30.00');
+
+  await act(async () => toolbarButton(view, 'Allocation').click());
+  await app.settle();
+  expect(costTotals(view)).toContain('$12.00');
+  expect(costTotals(view)).toContain('$18.00');
 });
 
 it('keeps missing prices distinct from zero and lets the operator retry', async () => {
@@ -439,20 +473,16 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
   });
   app.backend.answer('GetClusterCostReport', () => firstRead);
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
-  const costs = requireValue(
-    view.container.querySelector('[aria-label="Cluster compute costs"]'),
-    'costs view'
-  );
-  const refresh = requireValue(costs.querySelector('button'), 'refresh estimates button');
-  expect(refresh.disabled).toBe(true);
+  await view.goTo({ clusterView: 'cost-namespaces' });
 
   await act(async () => resolveFirstRead(report));
   await app.settle();
   // The reason names the permission the provider is missing.
-  expect(costs.querySelector('[role="status"]')?.textContent).toContain('pricing:GetProducts');
-  expect(costs.querySelector('.cluster-costs-summary')).toBeNull();
-  expect(refresh.disabled).toBe(false);
+  expect(view.container.querySelector('.gridtable-empty')?.textContent).toContain(
+    'pricing:GetProducts'
+  );
+  expect(costTotals(view)).toBeUndefined();
+  expect(refreshButton(view).disabled).toBe(false);
 
   app.backend.answer('GetClusterCostReport', () => ({
     ...report,
@@ -460,13 +490,12 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
     pricedNodes: 1,
     pricingIssue: backend.CostPricingIssue.CostPricingIssueRateMissing,
   }));
-  await act(async () => refresh.click());
+  await act(async () => refreshButton(view).click());
   await app.settle();
-  expect(costs.querySelector('.cluster-costs-summary')?.textContent).toContain('$0.00');
-  expect(costs.querySelector('.cluster-costs-pricing-issue')?.textContent).toContain(
-    'on-demand rate'
-  );
-  expect(costs.querySelector('.gridtable-row')).toBeNull();
+  expect(costTotals(view)).toContain('$0.00');
+  // One of the two nodes has no price; it is reported, never counted as $0.
+  expect(costTotals(view)).toContain('1 node not priced');
+  expect(view.container.querySelector('.gridtable-row')).toBeNull();
 });
 
 it('discards a cluster-wide report when the workspace narrows that cluster’s namespace scope', async () => {
@@ -487,12 +516,12 @@ it('discards a cluster-wide report when the workspace narrows that cluster’s n
   };
   app.backend.answer('GetClusterCostReport', () => report);
   const view = await app.mountApp();
-  await view.goTo({ clusterView: 'costs' });
-  expect(view.container.querySelector('.cluster-costs-summary')?.textContent).toContain('$2.00');
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(costTotals(view)).toContain('$2.00');
 
   report = { ...report, status: Status.ClusterCostReportStatusScoped };
   await act(async () => app.events.emit('cluster:scope:changed', { clusterId: cluster.clusterId }));
   await app.settle();
-  expect(view.container.querySelector('.cluster-costs-summary')).toBeNull();
-  expect(view.container.querySelector('.cluster-costs [role="status"]')).not.toBeNull();
+  expect(costTotals(view)).toBeUndefined();
+  expect(view.container.querySelector('.gridtable-empty')).not.toBeNull();
 });

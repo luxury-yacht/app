@@ -76,6 +76,8 @@ var appPreferenceTable = []preferenceDescriptor{
 		func(s *AppSettings) *bool { return &s.SidebarClusterResourcesExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarClusterExtensionsExpanded, "", nil,
 		func(s *AppSettings) *bool { return &s.SidebarClusterExtensionsExpanded })),
+	unloggedPreference(bindPreference(preferenceschema.KeySidebarClusterCostExpanded, "", nil,
+		func(s *AppSettings) *bool { return &s.SidebarClusterCostExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarNamespaceResourcesExpanded, "", nil,
 		func(s *AppSettings) *bool { return &s.SidebarNamespaceResourcesExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarNamespaceExtensionsExpanded, "", nil,
@@ -121,6 +123,9 @@ var appPreferenceTable = []preferenceDescriptor{
 		func(s *AppSettings) *int { return &s.DefaultTablePageSize }),
 	bindPreference(preferenceschema.KeyCostDisplayPrecision, "Cost display precision changed to", nil,
 		func(s *AppSettings) *string { return &s.CostDisplayPrecision }),
+	// The Cost views' allocation choice is a toolbar toggle, so it is not logged.
+	unloggedPreference(bindPreference(preferenceschema.KeyCostAllocation, "", nil,
+		func(s *AppSettings) *string { return &s.CostAllocation })),
 	bindPreference(preferenceschema.KeyDefaultObjectPanelPosition, "Default object panel position changed to", nil,
 		func(s *AppSettings) *string { return &s.DefaultObjectPanelPosition }),
 	bindPreference(preferenceschema.KeyObjectPanelDockedRightWidth, "", nil,

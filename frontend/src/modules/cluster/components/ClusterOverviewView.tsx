@@ -103,6 +103,8 @@ export interface ClusterOverviewViewProps {
   nodes: NodePresentation;
   workloads: WorkloadPresentation;
   recentEvents: RecentEventsPresentation;
+  /** The Compute Cost card, when the cluster's prices are ready. */
+  costCard?: React.ReactNode;
 }
 
 const percentClassName = (baseClass: string, value: number): string =>
@@ -152,7 +154,7 @@ const ResourceUtilizationTooltip = ({
   </div>
 );
 
-const WorkloadUsageBreakdown = ({
+export const WorkloadUsageBreakdown = ({
   testKey,
   total,
   items,
@@ -946,6 +948,7 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
   nodes,
   workloads,
   recentEvents,
+  costCard,
 }) => (
   <div className="cluster-overview selectable">
     <ClusterOverviewHeader
@@ -983,6 +986,7 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
         showSkeleton={showSkeleton}
         presentation={workloads}
       />
+      {costCard}
     </div>
   </div>
 );

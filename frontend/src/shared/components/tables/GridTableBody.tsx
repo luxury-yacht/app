@@ -35,7 +35,7 @@ interface GridTableBodyProps<T> {
   hoverState: HoverState;
   tableData: T[];
   keyExtractor: (item: T, index: number) => string;
-  emptyMessage: string;
+  emptyMessage: React.ReactNode;
   filteredEmptyState?: GridTableFilteredEmptyState;
   shouldVirtualize: boolean;
   virtualRows: T[];
@@ -70,7 +70,7 @@ function GridTableEmptyRow({
   hasActiveFilters,
   onClearFilters,
 }: Readonly<{
-  emptyMessage: string;
+  emptyMessage: React.ReactNode;
   filteredEmptyState?: GridTableFilteredEmptyState;
   hasActiveFilters: boolean;
   onClearFilters: () => void;

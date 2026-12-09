@@ -57,6 +57,7 @@ var hexColor = regexp.MustCompile(HexColorPattern)
 const (
 	KeySidebarClusterResourcesExpanded          = "sidebarClusterResourcesExpanded"
 	KeySidebarClusterExtensionsExpanded         = "sidebarClusterExtensionsExpanded"
+	KeySidebarClusterCostExpanded               = "sidebarClusterCostExpanded"
 	KeySidebarNamespaceResourcesExpanded        = "sidebarNamespaceResourcesExpanded"
 	KeySidebarNamespaceExtensionsExpanded       = "sidebarNamespaceExtensionsExpanded"
 	KeyAppearanceMode                           = "appearanceMode"
@@ -77,6 +78,7 @@ const (
 	KeyGridTablePersistenceMode                 = "gridTablePersistenceMode"
 	KeyDefaultTablePageSize                     = "defaultTablePageSize"
 	KeyCostDisplayPrecision                     = "costDisplayPrecision"
+	KeyCostAllocation                           = "costAllocation"
 	KeyDefaultObjectPanelPosition               = "defaultObjectPanelPosition"
 	KeyObjectPanelDockedRightWidth              = "objectPanelDockedRightWidth"
 	KeyObjectPanelDockedBottomHeight            = "objectPanelDockedBottomHeight"
@@ -205,6 +207,7 @@ func color(key string) Preference {
 var preferences = []Preference{
 	flag(KeySidebarClusterResourcesExpanded, true),
 	flag(KeySidebarClusterExtensionsExpanded, false),
+	flag(KeySidebarClusterCostExpanded, false),
 	flag(KeySidebarNamespaceResourcesExpanded, true),
 	flag(KeySidebarNamespaceExtensionsExpanded, false),
 	choice(KeyAppearanceMode, "system", "appearance mode", []string{"light", "dark", "system"}),
@@ -225,6 +228,7 @@ var preferences = []Preference{
 	choice(KeyGridTablePersistenceMode, "shared", "grid table persistence mode", []string{"shared", "namespaced"}),
 	{Key: KeyDefaultTablePageSize, Type: Integer, Default: DefaultTablePageSize, IntOptions: TablePageSizeOptions()},
 	choice(KeyCostDisplayPrecision, "exact", "cost display precision", []string{"rounded", "exact"}),
+	choice(KeyCostAllocation, "requests", "cost allocation", []string{"requests", "capacity"}),
 	choice(KeyDefaultObjectPanelPosition, DefaultObjectPanelPosition, "default object panel position", []string{"right", "bottom", "floating"}),
 	ranged(KeyObjectPanelDockedRightWidth, DefaultObjectPanelDockedRightWidth, MinObjectPanelDockedRightWidth, MaxObjectPanelLayoutValue, NonPositiveDefault),
 	ranged(KeyObjectPanelDockedBottomHeight, DefaultObjectPanelDockedBottomHeight, MinObjectPanelDockedBottomHeight, MaxObjectPanelLayoutValue, NonPositiveDefault),

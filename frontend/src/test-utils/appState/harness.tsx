@@ -759,6 +759,21 @@ const answerBootRpcs = (session: Session): void => {
     isBeta: false,
   }));
   rpc.answer('GetZoomLevel', () => ZOOM_LEVEL.defaultValue);
+  // Cluster Overview reads the cost report; a fresh install has no AWS provider.
+  rpc.answer('GetClusterCostReport', (clusterId) => {
+    const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+    return {
+      clusterId,
+      status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured,
+      ownerResolutionLimited: false,
+      totalNodes: 0,
+      pricedNodes: 0,
+      totalHourlyUSD: 0,
+      nodes: [],
+      requestBased: breakdown,
+      capacityBased: breakdown,
+    };
+  });
   rpc.answer('ListRuntimeOperations', () => []);
   rpc.answer('ListShellSessions', () => []);
   rpc.answer('ListPortForwards', () => []);

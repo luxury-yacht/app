@@ -41,12 +41,17 @@ import {
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { AttentionSeverity } from '@/core/refresh/types';
+import {
+  getSidebarGroupExpanded,
+  setSidebarGroupExpanded,
+  sidebarGroupPreferenceKey,
+} from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
 import type { ClusterViewType, GlobalViewType, NamespaceViewType } from '@/types/navigation/views';
 import { isMacPlatform } from '@/utils/platform';
 import { NamespaceScopeAddRow, useNamespaceScope } from './NamespaceScopeEditor';
 import { type SidebarCursorTarget, useSidebarKeyboardControls } from './SidebarKeys';
-import { useSidebarGroupExpansion } from './useSidebarGroupExpansion';
+import { useRevealSelectedSidebarGroup } from './useRevealSelectedSidebarGroup';
 
 // A namespace row's sidebar identity (expansion state, DOM ids), keyed by
 // cluster; the namespace is a selection value, not a refresh scope.
@@ -121,6 +126,33 @@ interface SidebarNamespaceRowProps {
 
 const getNamespaceViews = (scope: string, views: ReturnType<typeof useAvailableNamespaceViews>) =>
   scope === ALL_NAMESPACES_SCOPE ? views.filter((view) => view.supportsAllNamespaces) : views;
+
+type SidebarViewLayout<View, Group> = Array<
+  { readonly view: View; readonly group?: undefined } | { readonly group: Group; readonly views: View[] }
+>;
+
+// Lays views out in descriptor order, drawing each group where its first view falls.
+const layoutSidebarViews = <
+  View extends { readonly sidebarGroup: string },
+  Group extends { readonly id: string },
+>(
+  views: readonly View[],
+  groups: readonly Group[]
+): SidebarViewLayout<View, Group> => {
+  const layout: SidebarViewLayout<View, Group> = [];
+  for (const view of views) {
+    const group = groups.find((candidate) => candidate.id === view.sidebarGroup);
+    if (!group) {
+      layout.push({ view });
+    } else if (!layout.some((entry) => entry.group === group)) {
+      layout.push({ group, views: views.filter((item) => item.sidebarGroup === group.id) });
+    }
+  }
+  return layout;
+};
+
+const sidebarViewLabel = (view: { readonly label: string; readonly sidebarLabel?: string }) =>
+  view.sidebarLabel ?? view.label;
 
 const getNamespaceStatusTitle = (status: NamespaceRow['scopeStatus']) =>
   status === 'not-found'
@@ -233,7 +265,7 @@ const SidebarNamespaceView = ({
       aria-current={controls.isTargetSelected(target) ? 'page' : undefined}
     >
       <CategoryIcon width={14} height={14} />
-      <span>{view.label}</span>
+      <span>{sidebarViewLabel(view)}</span>
     </button>
   );
 };
@@ -256,7 +288,7 @@ const SidebarNamespaceViews = ({
   const selectedView = views.find((view) =>
     isTargetSelected({ kind: 'namespace-view', namespace: namespaceKey, view: view.id })
   );
-  const { isGroupExpanded, toggleGroup } = useSidebarGroupExpansion('namespace', selectedView);
+  useRevealSelectedSidebarGroup('namespace', selectedView);
 
   useEffect(() => {
     if (!isExpanded) {
@@ -290,28 +322,23 @@ const SidebarNamespaceViews = ({
   };
   return (
     <div ref={expandedViewsRef} className="sidebar-views" id={namespaceViewsId}>
-      {views
-        .filter((view) => view.sidebarGroup === 'primary')
-        .map((view) => (
-          <SidebarNamespaceView key={view.id} view={view} {...controls} />
-        ))}
-      {SIDEBAR_VIEW_GROUPS.map((group) => (
-        <SidebarViewGroup
-          key={group.id}
-          label={group.label}
-          target={{ kind: 'namespace-group-toggle', namespace: namespaceKey, id: group.id }}
-          regionId={`${namespaceViewsId}-${group.id}`}
-          expanded={isGroupExpanded(group.id)}
-          onToggle={() => toggleGroup(group.id)}
-          buildSidebarItemClassName={buildSidebarItemClassName}
-        >
-          {views
-            .filter((view) => view.sidebarGroup === group.id)
-            .map((view) => (
+      {layoutSidebarViews(views, SIDEBAR_VIEW_GROUPS.namespace).map((entry) =>
+        entry.group ? (
+          <SidebarViewGroup
+            key={entry.group.id}
+            label={entry.group.label}
+            target={{ kind: 'namespace-group-toggle', namespace: namespaceKey, id: entry.group.id }}
+            regionId={`${namespaceViewsId}-${entry.group.id}`}
+            buildSidebarItemClassName={buildSidebarItemClassName}
+          >
+            {entry.views.map((view) => (
               <SidebarNamespaceView key={view.id} view={view} {...controls} />
             ))}
-        </SidebarViewGroup>
-      ))}
+          </SidebarViewGroup>
+        ) : (
+          <SidebarNamespaceView key={entry.view.id} view={entry.view} {...controls} />
+        )
+      )}
     </div>
   );
 };
@@ -538,27 +565,46 @@ const ClusterSidebarView = ({
     }
   >
     <CategoryIcon width={14} height={14} />
-    <span>{view.label}</span>
+    <span>{sidebarViewLabel(view)}</span>
   </button>
 );
+
+type SidebarGroupTarget = Extract<
+  SidebarCursorTarget,
+  { kind: 'cluster-toggle' | 'namespace-group-toggle' }
+>;
+
+const sidebarGroupKey = (target: SidebarGroupTarget) =>
+  target.kind === 'cluster-toggle'
+    ? sidebarGroupPreferenceKey('cluster', target.id)
+    : sidebarGroupPreferenceKey('namespace', target.id);
+
+const toggleSidebarGroup = (target: SidebarGroupTarget) => {
+  if (target.kind === 'cluster-toggle') {
+    setSidebarGroupExpanded('cluster', target.id, !getSidebarGroupExpanded('cluster', target.id));
+  } else {
+    setSidebarGroupExpanded(
+      'namespace',
+      target.id,
+      !getSidebarGroupExpanded('namespace', target.id)
+    );
+  }
+};
 
 const SidebarViewGroup = ({
   label,
   target,
   regionId,
-  expanded,
-  onToggle,
   buildSidebarItemClassName,
   children,
 }: Readonly<{
   label: string;
-  target: Extract<SidebarCursorTarget, { kind: 'cluster-toggle' | 'namespace-group-toggle' }>;
+  target: SidebarGroupTarget;
   regionId: string;
-  expanded: boolean;
-  onToggle: () => void;
   buildSidebarItemClassName: SidebarKeyboardControls['buildSidebarItemClassName'];
   children: React.ReactNode;
 }>) => {
+  const expanded = usePreference(sidebarGroupKey(target));
   const namespaced = target.kind === 'namespace-group-toggle';
   return (
     <div className="sidebar-view-group">
@@ -570,7 +616,7 @@ const SidebarViewGroup = ({
             : ['sidebar-item', 'header', 'clickable'],
           target
         )}
-        onClick={onToggle}
+        onClick={() => toggleSidebarGroup(target)}
         data-sidebar-focusable="true"
         data-sidebar-target-kind={target.kind}
         data-sidebar-target-id={target.id}
@@ -606,7 +652,7 @@ const ClusterSidebarSection = (props: ClusterSidebarSectionProps) => {
   const selectedView = props.views.find((view) =>
     props.isTargetSelected({ kind: 'cluster-view', view: view.id })
   );
-  const { isGroupExpanded, toggleGroup } = useSidebarGroupExpansion('cluster', selectedView);
+  useRevealSelectedSidebarGroup('cluster', selectedView);
   return (
     <div className="sidebar-section" hidden={props.hidden}>
       <h3>Cluster</h3>
@@ -647,34 +693,29 @@ const ClusterSidebarSection = (props: ClusterSidebarSectionProps) => {
             <SidebarAttentionBadges counts={props.attentionCounts} />
           </button>
         ) : null}
-        {props.views
-          .filter((view) => view.sidebarGroup === 'primary')
-          .map((view) => (
+        {layoutSidebarViews(props.views, SIDEBAR_VIEW_GROUPS.cluster).map((entry) =>
+          entry.group ? (
+            <SidebarViewGroup
+              key={entry.group.id}
+              label={entry.group.label}
+              target={{ kind: 'cluster-toggle', id: entry.group.id }}
+              regionId={`${props.elementIdPrefix}-sidebar-cluster-${entry.group.id}-views`}
+              buildSidebarItemClassName={props.buildSidebarItemClassName}
+            >
+              {entry.views.map((view) => (
+                <ClusterSidebarView key={view.id} view={view} indented {...props} />
+              ))}
+            </SidebarViewGroup>
+          ) : (
             <ClusterSidebarView
-              key={view.id}
-              view={view}
+              key={entry.view.id}
+              view={entry.view}
               buildSidebarItemClassName={props.buildSidebarItemClassName}
               isTargetSelected={props.isTargetSelected}
               onSelect={props.onSelect}
             />
-          ))}
-        {SIDEBAR_VIEW_GROUPS.map((group) => (
-          <SidebarViewGroup
-            key={group.id}
-            label={group.label}
-            target={{ kind: 'cluster-toggle', id: group.id }}
-            regionId={`${props.elementIdPrefix}-sidebar-cluster-${group.id}-views`}
-            expanded={isGroupExpanded(group.id)}
-            onToggle={() => toggleGroup(group.id)}
-            buildSidebarItemClassName={props.buildSidebarItemClassName}
-          >
-            {props.views
-              .filter((view) => view.sidebarGroup === group.id)
-              .map((view) => (
-                <ClusterSidebarView key={view.id} view={view} indented {...props} />
-              ))}
-          </SidebarViewGroup>
-        ))}
+          )
+        )}
       </div>
     </div>
   );

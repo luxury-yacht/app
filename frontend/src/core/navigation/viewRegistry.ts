@@ -45,16 +45,25 @@ export const GLOBAL_VIEW_DESCRIPTORS = [
   },
 ] as const satisfies readonly ViewDescriptor<'global', string>[];
 
-export const SIDEBAR_VIEW_GROUPS = [
-  { id: 'resources', label: 'Resources' },
-  { id: 'extensions', label: 'Extensions' },
-] as const;
+const RESOURCES_GROUP = { id: 'resources', label: 'Resources' } as const;
+const EXTENSIONS_GROUP = { id: 'extensions', label: 'Extensions' } as const;
 
-export type SidebarViewGroupId = (typeof SIDEBAR_VIEW_GROUPS)[number]['id'];
+// Each scope's sidebar groups. The sidebar draws a group where its first view
+// falls in the scope's descriptor order.
+export const SIDEBAR_VIEW_GROUPS = {
+  cluster: [{ id: 'cost', label: 'Cost' }, RESOURCES_GROUP, EXTENSIONS_GROUP],
+  namespace: [RESOURCES_GROUP, EXTENSIONS_GROUP],
+} as const;
 
-interface GroupedViewDefinition<Scope extends 'cluster' | 'namespace'>
+export type SidebarGroupScope = keyof typeof SIDEBAR_VIEW_GROUPS;
+export type SidebarViewGroupId<Scope extends SidebarGroupScope = SidebarGroupScope> =
+  (typeof SIDEBAR_VIEW_GROUPS)[Scope][number]['id'];
+
+interface GroupedViewDefinition<Scope extends SidebarGroupScope>
   extends ViewDescriptor<Scope, string> {
-  readonly sidebarGroup: 'primary' | SidebarViewGroupId;
+  readonly sidebarGroup: 'primary' | SidebarViewGroupId<Scope>;
+  /** A shorter name for the sidebar, where the view's group already says what it is. */
+  readonly sidebarLabel?: string;
 }
 
 export const CLUSTER_VIEW_DESCRIPTORS = [
@@ -86,11 +95,39 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'primary',
-    id: 'costs',
-    label: 'Costs',
-    description: 'Estimate compute costs by node, namespace, workload, and pod',
-    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation'],
+    sidebarGroup: 'cost',
+    id: 'cost-nodes',
+    label: 'Node Cost',
+    sidebarLabel: 'Nodes',
+    description: 'Estimate the compute cost of each priced node',
+    keywords: ['cost', 'pricing', 'aws', 'compute', 'nodes'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    id: 'cost-namespaces',
+    label: 'Namespace Cost',
+    sidebarLabel: 'Namespaces',
+    description: 'Estimate compute cost by namespace',
+    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'namespaces'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    id: 'cost-workloads',
+    label: 'Workload Cost',
+    sidebarLabel: 'Workloads',
+    description: 'Estimate compute cost by workload',
+    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'workloads'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    id: 'cost-pods',
+    label: 'Pod Cost',
+    sidebarLabel: 'Pods',
+    description: 'Estimate compute cost by pod',
+    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'pods'],
   },
   {
     scope: 'cluster',

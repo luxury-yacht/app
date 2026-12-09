@@ -42,6 +42,26 @@
       "repaired": false
     },
     {
+      "key": "sidebarClusterCostExpanded",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": "x",
+      "repaired": false
+    },
+    {
       "key": "sidebarNamespaceResourcesExpanded",
       "input": null,
       "repaired": true
@@ -770,6 +790,36 @@
       "key": "costDisplayPrecision",
       "input": 7,
       "repaired": "exact"
+    },
+    {
+      "key": "costAllocation",
+      "input": null,
+      "repaired": "requests"
+    },
+    {
+      "key": "costAllocation",
+      "input": "requests",
+      "repaired": "requests"
+    },
+    {
+      "key": "costAllocation",
+      "input": "capacity",
+      "repaired": "capacity"
+    },
+    {
+      "key": "costAllocation",
+      "input": "unknown-option",
+      "repaired": "requests"
+    },
+    {
+      "key": "costAllocation",
+      "input": "",
+      "repaired": "requests"
+    },
+    {
+      "key": "costAllocation",
+      "input": 7,
+      "repaired": "requests"
     },
     {
       "key": "defaultObjectPanelPosition",

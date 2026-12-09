@@ -858,6 +858,17 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   display: none;
 }
 
+/* A view's own footer facts sit on the left; pagination keeps the right. */
+.gridtable-footer-summary {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--grid-spacing-md);
+  margin-right: auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
 .content-body .gridtable-pagination {
   margin-right: var(--dock-right-offset, 0px);
   margin-bottom: var(--dock-bottom-offset, 0px);

@@ -28,6 +28,7 @@ import { useViewState } from '@/core/contexts/ViewStateContext';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { clusterOverviewResourceMetrics } from '@/core/resource-metrics';
 import { useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
+import { ClusterOverviewCostCard } from './ClusterOverviewCostCard';
 import { ClusterOverviewView, type OverviewPodStatusItem } from './ClusterOverviewView';
 import {
   buildOverviewDisplayState,
@@ -454,6 +455,12 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
           void handleRecentEventOpen(event);
         },
       }}
+      costCard={
+        // Like the overview itself, no cost read before the data services start.
+        canActivateOverviewRefresh && selectedClusterId ? (
+          <ClusterOverviewCostCard key={selectedClusterId} clusterId={selectedClusterId} />
+        ) : null
+      }
     />
   );
 };

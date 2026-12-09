@@ -11,7 +11,8 @@
  * zero. Its pod and node cards navigate to the matching Attention findings,
  * the All Namespaces Pods view, or the Nodes view; its latest warning events
  * open their object on the Events tab and form one keyboard stop whose focus
- * survives refreshes. Runs in the full app over a faked backend
+ * survives refreshes. A priced cluster also gets a Compute Cost card for the
+ * chosen allocation. Runs in the full app over a faked backend
  * (test-utils/appState).
  */
 
@@ -125,6 +126,82 @@ const click = async (element: Element | null | undefined, what: string) => {
 
 const overviewReads = () => app.snapshots.reads('cluster-overview').map((read) => read.scope);
 
+const costReads = () => app.backend.calls('GetClusterCostReport').map(([clusterId]) => clusterId);
+
+const costRow = (
+  cluster: TestCluster,
+  ref: { group?: string; kind: string; namespace?: string; name: string },
+  hourlyUSD: number
+): backend.ClusterCostRow => ({
+  ref: { clusterId: cluster.clusterId, group: '', version: 'v1', ...ref },
+  hourlyUSD,
+});
+
+/**
+ * A priced cluster's report as backend/cluster_cost_report.go builds it:
+ * $10/hour across two nodes, $1 of it on an empty node under request-based
+ * allocation and $3 unrequested under capacity-based allocation.
+ */
+const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
+  const namespace = (name: string, hourlyUSD: number) =>
+    costRow(cluster, { kind: 'Namespace', name }, hourlyUSD);
+  const workload = (group: string, kind: string, name: string, hourlyUSD: number) =>
+    costRow(cluster, { group, kind, namespace: 'apps', name }, hourlyUSD);
+  return {
+    clusterId: cluster.clusterId,
+    status: backend.ClusterCostReportStatus.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 2,
+    pricedNodes: 2,
+    totalHourlyUSD: 10,
+    nodes: [],
+    requestBased: {
+      idleHourlyUSD: 1,
+      namespaces: [
+        namespace('apps', 5),
+        namespace('web', 2),
+        namespace('data', 1),
+        namespace('ops', 0.6),
+        namespace('misc', 0.3),
+        namespace('tiny', 0.1),
+      ],
+      workloads: [
+        workload('apps', 'Deployment', 'web', 4),
+        workload('apps', 'StatefulSet', 'db', 2),
+        workload('apps', 'DaemonSet', 'agent', 1),
+        workload('batch', 'CronJob', 'nightly', 1),
+        // Bare pods and unresolved owners have no kind of their own in the card.
+        workload('', 'Pod', 'debug', 0.5),
+        workload('apps', 'ReplicaSet', 'orphan', 0.5),
+      ],
+      pods: [],
+    },
+    capacityBased: {
+      idleHourlyUSD: 3,
+      namespaces: [namespace('web', 4), namespace('apps', 3)],
+      workloads: [workload('apps', 'Deployment', 'web', 7)],
+      pods: [],
+    },
+  };
+};
+
+/** The Compute Cost card, or null when the Overview has none. */
+const costCard = () =>
+  view.container.querySelector<HTMLElement>('[data-testid="cluster-cost-summary"]');
+
+/** Each cost figure the card shows for a workload kind. */
+const costByKind = () =>
+  ['deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'other'].map((key) =>
+    byTestId(`cluster-workload-usage-cost-${key}`)?.querySelector('.metric-legend__count')
+      ?.textContent
+  );
+
+/** The namespaces the card lists, with their cost, highest first. */
+const topNamespaces = () =>
+  Array.from(costCard()?.querySelectorAll('[data-testid="cluster-cost-namespace"]') ?? []).map(
+    (row) => row.textContent
+  );
+
 beforeEach(() => {
   dev = openCluster('dev');
 });
@@ -190,6 +267,7 @@ describe('ClusterOverview', () => {
     await view.selectCluster(connecting);
 
     expect(overviewReads()).not.toContain(overviewScope(connecting));
+    expect(costReads()).not.toContain(connecting.clusterId);
     expect(statValueFor('total')).toBe('—');
     expect(text()).not.toContain('Failed to load Cluster Overview data');
   });
@@ -318,6 +396,61 @@ describe('ClusterOverview', () => {
       'Insufficient permissions for Metrics API'
     );
     expect(text()).not.toContain('Collecting metrics');
+  });
+
+  it('shows a priced cluster’s compute cost for the allocation chosen in the Cost views', async () => {
+    app.preferences({ sidebarClusterCostExpanded: true });
+    app.backend.answer('GetClusterCostReport', () => pricedCostReport(dev));
+    app.backend.answer('UpdateAppPreferences', (request) => {
+      const changes = request.changes ?? [];
+      app.preferences(Object.fromEntries(changes.map(({ key, value }) => [key, value])));
+      return { settings: null, changedKeys: changes.map(({ key }) => key) };
+    });
+    view = await app.mountApp();
+
+    expect(costReads()).toEqual([dev.clusterId]);
+    expect(statValueFor('per hour')).toBe('$10.00');
+    expect(statValueFor('per month')).toBe('$7,300.00');
+    expect(statValueFor('idle per hour')).toBe('$1.00');
+    expect(costByKind()).toEqual(['$4.00', '$2.00', '$1.00', '$0.00', '$1.00', '$1.00']);
+    expect(topNamespaces()).toEqual(['$5.00apps', '$2.00web', '$1.00data', '$0.60ops', '$0.30misc']);
+    // Every node is priced: no warning.
+    expect(costCard()?.querySelector('.metrics-warning-banner')).toBeNull();
+
+    await view.goTo({ clusterView: 'cost-namespaces' });
+    await click(
+      view.container.querySelector('button[aria-label^="Allocation"]'),
+      'the Allocation button'
+    );
+    await view.goTo({ clusterView: 'overview' });
+
+    expect(statValueFor('per hour')).toBe('$10.00');
+    expect(statValueFor('unrequested per hour')).toBe('$3.00');
+    expect(costByKind()).toEqual(['$7.00', '$0.00', '$0.00', '$0.00', '$0.00', '$0.00']);
+    expect(topNamespaces()).toEqual(['$4.00web', '$3.00apps']);
+  });
+
+  it('warns when some nodes are not priced and has no card without prices', async () => {
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      clusterId === dev.clusterId
+        ? {
+            ...pricedCostReport(dev),
+            pricedNodes: 1,
+            pricingIssue: backend.CostPricingIssue.CostPricingIssueRateMissing,
+          }
+        : { ...pricedCostReport(prod), status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured }
+    );
+    view = await app.mountApp();
+
+    expect(costCard()?.querySelector('.metrics-warning-banner')?.textContent).toBe(
+      '1 of 2 nodes priced'
+    );
+
+    await view.selectCluster(prod);
+
+    expect(costReads()).toContain(prod.clusterId);
+    expect(costCard()).toBeNull();
   });
 
   it('expands and collapses the utilization legend', async () => {

@@ -29,6 +29,7 @@ export interface AppPreferenceChange {
 export interface AppSettings {
     "sidebarClusterResourcesExpanded": boolean;
     "sidebarClusterExtensionsExpanded": boolean;
+    "sidebarClusterCostExpanded": boolean;
     "sidebarNamespaceResourcesExpanded": boolean;
     "sidebarNamespaceExtensionsExpanded": boolean;
 
@@ -131,6 +132,11 @@ export interface AppSettings {
      * "rounded" or "exact"
      */
     "costDisplayPrecision": string;
+
+    /**
+     * "requests" or "capacity"
+     */
+    "costAllocation": string;
 
     /**
      * "right", "bottom", or "floating"

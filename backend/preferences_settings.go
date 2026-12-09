@@ -80,6 +80,7 @@ func (settings *settingsFile) setClusterSection(clusterID string, section settin
 type settingsPreferences struct {
 	SidebarClusterResourcesExpanded    *bool                  `json:"sidebarClusterResourcesExpanded,omitempty"`
 	SidebarClusterExtensionsExpanded   bool                   `json:"sidebarClusterExtensionsExpanded"`
+	SidebarClusterCostExpanded         bool                   `json:"sidebarClusterCostExpanded"`
 	SidebarNamespaceResourcesExpanded  *bool                  `json:"sidebarNamespaceResourcesExpanded,omitempty"`
 	SidebarNamespaceExtensionsExpanded bool                   `json:"sidebarNamespaceExtensionsExpanded"`
 	AppearanceMode                     string                 `json:"appearanceMode"`
@@ -93,6 +94,7 @@ type settingsPreferences struct {
 	GridTablePersistenceMode           string                 `json:"gridTablePersistenceMode"`
 	DefaultTablePageSize               int                    `json:"defaultTablePageSize"`
 	CostDisplayPrecision               string                 `json:"costDisplayPrecision"`
+	CostAllocation                     string                 `json:"costAllocation"`
 	DefaultObjectPanelPosition         string                 `json:"defaultObjectPanelPosition"`
 	ObjectPanelDockedRightWidth        int                    `json:"objectPanelDockedRightWidth"`
 	ObjectPanelDockedBottomHeight      int                    `json:"objectPanelDockedBottomHeight"`
@@ -298,6 +300,7 @@ func completePreferences(preferences *settingsPreferences) {
 	fillEmpty(&preferences.AppearanceMode, defaults.AppearanceMode)
 	fillEmpty(&preferences.GridTablePersistenceMode, defaults.GridTablePersistenceMode)
 	fillEmpty(&preferences.CostDisplayPrecision, defaults.CostDisplayPrecision)
+	fillEmpty(&preferences.CostAllocation, defaults.CostAllocation)
 	fillEmpty(&preferences.DefaultObjectPanelPosition, defaults.DefaultObjectPanelPosition)
 }
 
@@ -326,6 +329,7 @@ func repairPreferencesFile(preferences *settingsPreferences) {
 func readAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
 	settings.SidebarClusterResourcesExpanded = *preferences.SidebarClusterResourcesExpanded
 	settings.SidebarClusterExtensionsExpanded = preferences.SidebarClusterExtensionsExpanded
+	settings.SidebarClusterCostExpanded = preferences.SidebarClusterCostExpanded
 	settings.SidebarNamespaceResourcesExpanded = *preferences.SidebarNamespaceResourcesExpanded
 	settings.SidebarNamespaceExtensionsExpanded = preferences.SidebarNamespaceExtensionsExpanded
 	settings.AppearanceMode = preferences.AppearanceMode
@@ -346,6 +350,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.GridTablePersistenceMode = preferences.GridTablePersistenceMode
 	settings.DefaultTablePageSize = preferences.DefaultTablePageSize
 	settings.CostDisplayPrecision = preferences.CostDisplayPrecision
+	settings.CostAllocation = preferences.CostAllocation
 	settings.DefaultObjectPanelPosition = preferences.DefaultObjectPanelPosition
 	settings.ObjectPanelDockedRightWidth = preferences.ObjectPanelDockedRightWidth
 	settings.ObjectPanelDockedBottomHeight = preferences.ObjectPanelDockedBottomHeight
@@ -358,6 +363,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
 	preferences.SidebarClusterResourcesExpanded = boolPtr(settings.SidebarClusterResourcesExpanded)
 	preferences.SidebarClusterExtensionsExpanded = settings.SidebarClusterExtensionsExpanded
+	preferences.SidebarClusterCostExpanded = settings.SidebarClusterCostExpanded
 	preferences.SidebarNamespaceResourcesExpanded = boolPtr(settings.SidebarNamespaceResourcesExpanded)
 	preferences.SidebarNamespaceExtensionsExpanded = settings.SidebarNamespaceExtensionsExpanded
 	preferences.AppearanceMode = settings.AppearanceMode
@@ -384,6 +390,7 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	preferences.GridTablePersistenceMode = settings.GridTablePersistenceMode
 	preferences.DefaultTablePageSize = settings.DefaultTablePageSize
 	preferences.CostDisplayPrecision = settings.CostDisplayPrecision
+	preferences.CostAllocation = settings.CostAllocation
 	preferences.DefaultObjectPanelPosition = settings.DefaultObjectPanelPosition
 	preferences.ObjectPanelDockedRightWidth = settings.ObjectPanelDockedRightWidth
 	preferences.ObjectPanelDockedBottomHeight = settings.ObjectPanelDockedBottomHeight

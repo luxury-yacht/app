@@ -433,6 +433,14 @@
   background: var(--workload-cronjob);
 }
 
+.stacked-bar__segment--other {
+  background: var(--color-text-tertiary);
+}
+
+.metric-legend__dot--other {
+  background: var(--color-text-tertiary);
+}
+
 .stacked-bar--workload-usage {
   height: 4px;
 }
@@ -719,5 +727,10 @@
   .workloads-summary {
     grid-column: 2;
     grid-row: 2;
+  }
+
+  .cost-summary {
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 }

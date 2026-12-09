@@ -202,16 +202,24 @@ describe('Sidebar', () => {
       sidebar().querySelector<HTMLElement>('.cluster-items'),
       'expected the cluster entries'
     );
+    // A group sits where its first view falls in the cluster view order.
     expect(
-      Array.from(clusterItems.querySelectorAll<HTMLElement>(':scope > button'), describeTarget)
+      Array.from(
+        clusterItems.querySelectorAll<HTMLElement>(
+          ':scope > button, :scope > .sidebar-view-group > button'
+        ),
+        describeTarget
+      )
     ).toEqual([
       'overview:',
       'attention',
       'api-resources',
       'browse',
-      'costs',
+      'cluster-toggle:cost',
       'events',
       'identities',
+      'cluster-toggle:resources',
+      'cluster-toggle:extensions',
     ]);
     expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
       'page'
@@ -240,6 +248,8 @@ describe('Sidebar', () => {
     expect(expanded(namespaceGroup('default', 'resources'))).toBe(true);
     expect(namespaceView('default', 'workloads')).not.toBeNull();
     expect(expanded(namespaceGroup('default', 'extensions'))).toBe(false);
+    // Cost is a cluster group; namespaces never offer it.
+    expect(namespaceEntry('namespace-group-toggle', 'default', dev, { id: 'cost' })).toBeNull();
     expect(
       Array.from(sidebar().querySelectorAll('[data-sidebar-target-kind]')).every(
         (item) => item.tagName === 'BUTTON'
@@ -487,6 +497,29 @@ describe('Sidebar', () => {
       { key: 'sidebarClusterExtensionsExpanded', value: true },
       { key: 'sidebarClusterResourcesExpanded', value: true },
     ]);
+  });
+
+  it('opens the closed Cost group from the keyboard to its four views and persists the disclosure', async () => {
+    serveCluster(dev);
+    view = await app.mountApp();
+    const cost = clusterGroup('cost');
+    expect(expanded(cost)).toBe(false);
+    expect(clusterView('cost-nodes')).toBeNull();
+
+    await focus(requireValue(clusterView('browse'), 'expected Browse'));
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(cost);
+    await press('Enter');
+
+    expect(expanded(cost)).toBe(true);
+    expect(
+      ['cost-nodes', 'cost-namespaces', 'cost-workloads', 'cost-pods'].map(
+        (id) => clusterView(id)?.textContent
+      )
+    ).toEqual(['Nodes', 'Namespaces', 'Workloads', 'Pods']);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(clusterView('cost-nodes'));
+    expect(persistedDisclosures()).toEqual([{ key: 'sidebarClusterCostExpanded', value: true }]);
   });
 
   it('shares namespace group disclosure across namespaces and clusters, apart from the cluster groups', async () => {
