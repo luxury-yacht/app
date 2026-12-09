@@ -51,7 +51,7 @@ export const ClusterSelectionOverlay = ({
           Go to{' '}
           <button
             type="button"
-            className="no-active-clusters-settings-link"
+            className="settings-section-link"
             onClick={onOpenKubeconfigSettings}
           >
             Settings -&gt; Kubeconfigs

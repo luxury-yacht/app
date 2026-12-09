@@ -613,6 +613,38 @@ it('lists each Cost view by name until the user sorts it', async () => {
   expect(names()).toEqual(['worker-a', 'worker-b']);
 });
 
+it('opens Cost Data settings from the message for a cluster no provider covers', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusUnconfigured,
+    ownerResolutionLimited: false,
+    totalNodes: 2,
+    pricedNodes: 0,
+    totalHourlyUSD: 0,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+
+  const link = requireValue(
+    view.container.querySelector<HTMLButtonElement>('.gridtable-empty button'),
+    'Cost Data settings link'
+  );
+  expect(link.textContent).toBe('Settings → Cost Data');
+  await act(async () => link.click());
+  await app.settle();
+  // Settings otherwise opens on its last section, Appearance by default.
+  expect(document.querySelector('.settings-modal-content .settings-panel-title')?.textContent).toBe(
+    'Cost Data'
+  );
+});
+
 it('keeps missing prices distinct from zero and lets the operator retry', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);

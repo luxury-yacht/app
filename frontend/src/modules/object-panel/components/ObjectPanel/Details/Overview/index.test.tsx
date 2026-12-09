@@ -126,6 +126,40 @@ describe('an opened panel’s Overview', () => {
     expect(view.container.textContent).toContain('$0.04 USD/hour');
   });
 
+  it('opens Cost Data settings from a node no provider covers', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, ec2PricingEligible: true });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    app.backend.answer('GetNodeCostEstimate', () => ({
+      status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusUnconfigured,
+    }));
+
+    await openPanel(node);
+
+    const link = requireValue(
+      Array.from(view.container.querySelectorAll<HTMLButtonElement>('.overview-item button')).find(
+        (button) => button.textContent === 'Settings → Cost Data'
+      ),
+      'Cost Data settings link'
+    );
+    await act(async () => link.click());
+    await app.settle();
+    expect(
+      document.querySelector('.settings-modal-content .settings-panel-title')?.textContent
+    ).toBe('Cost Data');
+  });
+
   it('hands the panel’s object and desired replicas to the actions menu', async () => {
     const deployment = servePanel(workload('Deployment', 'demo'), 'deployment', {
       name: 'demo',

@@ -28,6 +28,7 @@ import {
   buildRequiredCanonicalObjectRowKey,
   buildRequiredObjectReference,
 } from '@shared/utils/objectIdentity';
+import { AddCostProviderMessage } from '@ui/settings/AddCostProviderMessage';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import {
@@ -39,6 +40,7 @@ import {
   formatCostShare,
   formatPeriodCost,
   isCostReportLoading,
+  needsCostProvider,
   readyCostReport,
   unpricedNodeCount,
   unpricedNodesReason,
@@ -277,11 +279,13 @@ function costEmptyMessage(state: ClusterCostReportState, hasReport: boolean): Re
   if (hasReport) {
     return 'No priced resources in this breakdown.';
   }
-  return state.status === 'error' ? (
-    <ErrorSurface kind="operational" error={state.error} />
-  ) : (
-    costStateMessage(state)
-  );
+  if (state.status === 'error') {
+    return <ErrorSurface kind="operational" error={state.error} />;
+  }
+  if (needsCostProvider(state)) {
+    return <AddCostProviderMessage />;
+  }
+  return costStateMessage(state);
 }
 
 function ClusterCostTable({

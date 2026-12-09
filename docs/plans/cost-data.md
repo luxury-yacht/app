@@ -42,6 +42,7 @@ Settings keeps one ordered list of cost providers for every cloud; AWS is the on
 | Grouping by cloud keeps the backend's single list: a group's first provider is the cloud's automatic choice, and reordering one cloud leaves the others' positions alone. | Passed | `CostProviders.test.ts` with interleaved clouds. |
 | The cards and editor fit the Settings column in dark and light, with long cluster names and many picked clusters. | Passed outside the app | The component's harness DOM, rendered by WebKit (Quick Look) with the built CSS at the Settings column width. Not seen in the native window. |
 | Any provider change reloads every cluster's cost data. | Passed | The Cost view harness emits `settings:cost-providers-changed` and counts the report read. |
+| Where no provider covers a cluster, the Cost views and Node Overview link Settings → Cost Data, which opens Settings on that section; a detached panel window, which has no Settings, shows the name as text. | Passed | `ClusterViewCost.test.tsx` and the Node Overview harness click the link and see Settings open on Cost Data; `SettingsSectionLink.test.tsx` covers the panel window. Native window not checked. |
 
 ## Access keys and live reports
 

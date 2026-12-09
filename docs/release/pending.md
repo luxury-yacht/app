@@ -10,6 +10,8 @@
   - Settings → Cost Data lists cost providers (AWS profiles or access keys)
     grouped by cloud. A provider assigned to a cluster is always used for it;
     other clusters use their cloud's default, the first in its group.
+  - Where no provider covers a cluster, the Cost views and Node Overview link
+    to Settings → Cost Data.
 
 ### Changed
 

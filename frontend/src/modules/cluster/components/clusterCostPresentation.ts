@@ -102,10 +102,15 @@ export const readyCostReport = (state: ClusterCostReportState) =>
 export const isCostReportLoading = (state: ClusterCostReportState) =>
   state.status === 'idle' || state.status === 'loading';
 
-function reportStatusMessage({ status, pricingIssue }: backend.ClusterCostReport): string {
+/** Whether no provider covers the cluster, so the view links to the Cost Data settings. */
+export const needsCostProvider = (state: ClusterCostReportState) =>
+  state.status === 'loaded' && state.report.status === Status.ClusterCostReportStatusUnconfigured;
+
+function reportStatusMessage({ status, pricingIssue }: backend.ClusterCostReport): string | null {
   switch (status) {
+    // The caller shows a link to the Cost Data settings.
     case Status.ClusterCostReportStatusUnconfigured:
-      return 'Add an AWS provider in Settings → Cost Data.';
+      return null;
     case Status.ClusterCostReportStatusScoped:
       return 'Cluster-wide pod visibility is required to allocate node costs.';
     case Status.ClusterCostReportStatusEmpty:

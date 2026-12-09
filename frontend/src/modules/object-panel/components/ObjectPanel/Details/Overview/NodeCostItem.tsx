@@ -5,7 +5,8 @@ import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { usePreference } from '@core/settings/usePreference';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import { assertNever } from '@shared/utils/assertNever';
-import { useEffect, useState } from 'react';
+import { AddCostProviderMessage } from '@ui/settings/AddCostProviderMessage';
+import { type ReactNode, useEffect, useState } from 'react';
 import { OverviewItem } from './shared/OverviewItem';
 
 // The panel's view of a price read: before it settles, paused, or the backend's estimate.
@@ -15,14 +16,14 @@ type EstimateState =
 
 const EstimateStatus = backend.NodeCostEstimateStatus;
 
-function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): string | null {
+function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): ReactNode {
   switch (estimate.status) {
     case EstimateStatus.NodeCostEstimateStatusEstimated:
       return typeof estimate.hourlyUSD === 'number'
         ? `${formatCostUSD(estimate.hourlyUSD, exact)} USD/hour`
         : 'Unavailable';
     case EstimateStatus.NodeCostEstimateStatusUnconfigured:
-      return 'Add an AWS provider in Settings → Cost Data.';
+      return <AddCostProviderMessage />;
     case EstimateStatus.NodeCostEstimateStatusUnavailable:
       return estimate.issue
         ? `Unavailable. ${describePricingIssue(estimate.issue)}`
@@ -35,7 +36,7 @@ function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): stri
   }
 }
 
-function stateLabel(state: EstimateState, exact: boolean): string | null {
+function stateLabel(state: EstimateState, exact: boolean): ReactNode {
   switch (state.status) {
     case 'loading':
       return 'Loading…';
