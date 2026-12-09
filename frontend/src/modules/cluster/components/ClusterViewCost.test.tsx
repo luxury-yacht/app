@@ -27,6 +27,21 @@ const footerAmounts = (view: MountedApp, label: string) => {
     (amount) => `${amount.getAttribute('data-cost-period')} ${amount.textContent}`
   );
 };
+/** Types `text` into the table's search filter. */
+const filterRows = async (view: MountedApp, text: string) => {
+  const search = requireValue(
+    view.container.querySelector<HTMLInputElement>('[data-gridtable-filter-role="search"] input'),
+    'search box'
+  );
+  await act(async () => {
+    search.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, text);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await app.settle();
+};
+const renderedRowCount = (view: MountedApp) =>
+  view.container.querySelectorAll('.gridtable-row').length;
 const firstRowCost = (view: MountedApp) =>
   view.container.querySelector('.gridtable-row [data-column="cost"]')?.textContent;
 /** The first row's hourly, daily, and monthly cost cells. */
@@ -491,6 +506,58 @@ it('totals every row of a view beside its page controls for the chosen allocatio
     'hour $18.00',
     'day $432.00',
     'month $13,140.00',
+  ]);
+});
+
+it('totals only the rows the filters keep, across every page', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.preferences({ defaultTablePageSize: 25 });
+  answerPreferenceUpdates();
+  const namespaceRow = (name: string, hourlyUSD: number) => ({
+    ref: { clusterId: cluster.clusterId, group: '', version: 'v1', kind: 'Namespace', name },
+    hourlyUSD,
+  });
+  // 30 team namespaces fill more than one page; 5 ops namespaces never match "team".
+  const rows = (team: number, ops: number) => [
+    ...Array.from({ length: 30 }, (_, index) =>
+      namespaceRow(`team-${String(index).padStart(2, '0')}`, team)
+    ),
+    ...Array.from({ length: 5 }, (_, index) => namespaceRow(`ops-${index}`, ops)),
+  ];
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    pricedNodes: 3,
+    totalNodes: 3,
+    totalHourlyUSD: 40,
+    nodes: [],
+    requestBased: { idleHourlyUSD: 0, namespaces: rows(1, 2), workloads: [], pods: [] },
+    capacityBased: { idleHourlyUSD: 25.5, namespaces: rows(0.4, 0.5), workloads: [], pods: [] },
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $40.00', 'day $960.00', 'month $29,200.00']);
+
+  await filterRows(view, 'team');
+  // The page shows 25 of the 30 matching rows; the total covers all 30.
+  expect(renderedRowCount(view)).toBe(25);
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $30.00', 'day $720.00', 'month $21,900.00']);
+
+  // Unallocated capacity belongs to no row, so a filtered total leaves it out.
+  await act(async () => toolbarButton(view, 'Allocation').click());
+  await app.settle();
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $12.00', 'day $288.00', 'month $8,760.00']);
+  expect(footerAmounts(view, 'Unallocated')).toEqual([]);
+
+  await filterRows(view, '');
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $14.50', 'day $348.00', 'month $10,585.00']);
+  expect(footerAmounts(view, 'Unallocated')).toEqual([
+    'hour $25.50',
+    'day $612.00',
+    'month $18,615.00',
   ]);
 });
 

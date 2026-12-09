@@ -68,5 +68,5 @@ The single Costs view is replaced by a collapsed-by-default **Cost** sidebar gro
 |---|---|---|
 | The Cost group opens from the keyboard to its four views and persists its disclosure. | Passed | `Sidebar.test.tsx` over the Wails test boundary. Native window not checked. |
 | Each view shows its breakdown with hourly, daily, and monthly costs; the allocation choice carries across views and opens objects from Kind and Name. | Passed | `ClusterViewCost.test.tsx`. Native window not checked. |
-| Footer totals cover every row of the view, beside the page controls, and missing prices stay distinct from zero. | Passed | `ClusterViewCost.test.tsx`. Totals cover all rows, not the filtered rows. Native window not checked. |
+| Footer totals cover every row the filters keep (all pages), beside the page controls, and missing prices stay distinct from zero. Unallocated shows only while no row is filtered out. | Passed | `ClusterViewCost.test.tsx`. Native window not checked. |
 | Overview shows the compute cost for the chosen allocation, warns about unpriced nodes, shows no card without prices, and reads nothing before the data services start. | Passed | `ClusterOverview.test.tsx`. Native window not checked. |

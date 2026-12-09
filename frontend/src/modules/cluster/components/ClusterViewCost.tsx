@@ -267,22 +267,29 @@ function CostTotals({
   report,
   state,
   rows,
+  filtered,
   allocation,
   precision,
 }: {
   config: CostViewConfig;
   report: backend.ClusterCostReport;
   state: ClusterCostReportState;
-  rows: CostRow[];
+  /** The rows the table's filters keep. */
+  rows: readonly CostRow[];
+  /** Whether the filters hide any of the report's rows. */
+  filtered: boolean;
   allocation: CostAllocation;
   precision: CostDisplayPrecision;
 }) {
   const totalHourlyUSD = rows.reduce((sum, row) => sum + row.hourlyUSD, 0);
   // Only capacity-based allocation leaves cost unallocated worth showing: the
   // capacity no pod requested. Request-based allocation charges every
-  // occupied node in full, leaving just empty nodes.
+  // occupied node in full, leaving just empty nodes. That cost belongs to no
+  // row, so a filtered total leaves it out.
   const unallocatedHourlyUSD =
-    config.allocated && allocation === 'capacity' ? report.capacityBased.idleHourlyUSD : null;
+    config.allocated && allocation === 'capacity' && !filtered
+      ? report.capacityBased.idleHourlyUSD
+      : null;
   const unpriced = unpricedNodeCount(report);
   const updateFailure = costUpdateFailure(state);
   return (
@@ -400,16 +407,19 @@ function ClusterCostTable({
         onPageSizeChange: persistence.setPageSize,
       }}
       footerSummary={
-        report ? (
-          <CostTotals
-            config={config}
-            report={report}
-            state={state}
-            rows={rows}
-            allocation={allocation}
-            precision={precision}
-          />
-        ) : null
+        report
+          ? (filteredRows) => (
+              <CostTotals
+                config={config}
+                report={report}
+                state={state}
+                rows={filteredRows}
+                filtered={filteredRows.length < rows.length}
+                allocation={allocation}
+                precision={precision}
+              />
+            )
+          : undefined
       }
       onRowClick={openCostObject}
     />
