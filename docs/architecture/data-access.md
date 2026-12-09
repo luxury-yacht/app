@@ -103,11 +103,16 @@ failure state. Kubernetes details stay available when AWS pricing is unavailable
 
 The Costs view requests reports through `dataAccess`. The window retains each
 open cluster's last successful report for its current namespace scope revision.
-On return, Costs renders that report immediately and reconciles in the
-background. Revisits share an in-flight read, and an explicit refresh leaves
-the previous report visible while it runs. Provider, permission, and namespace
-scope changes invalidate affected reports. Closing a cluster drops its report.
-A reply from an invalidated request cannot restore the old report.
+Costs reuses a report younger than 15 minutes without another read unless its
+inputs have changed. The active cluster shares the Nodes domain's object change
+signal once it has a report. That signal covers both Node objects and scheduled
+pods. Metric signals leave the report alone. If Costs is closed, a change marks
+the cached report for its next visit. While Costs is visible and auto-refresh is
+enabled, a 15-minute fallback reconciles quiet clusters. The previous report
+stays visible during refresh, and revisits share an in-flight read. An explicit
+refresh bypasses the age check. Provider, permission, and namespace scope changes
+invalidate affected reports. Closing a cluster drops its report. A reply from
+an invalidated request cannot restore the old report.
 
 The read is scoped to `clusterId` in data-access diagnostics. The backend checks
 the user's namespace scope before reading anything from the cluster.

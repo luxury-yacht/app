@@ -2,13 +2,16 @@ import type { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
 
-it('shows the same cluster’s retained report while a revisit reconciles it', async () => {
+afterEach(() => vi.useRealTimers());
+
+it('reuses a recent report and reconciles a stale report without clearing its rows', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -51,6 +54,12 @@ it('shows the same cluster’s retained report while a revisit reconciles it', a
   await view.goTo({ clusterView: 'namespaces' });
   await view.goTo({ clusterView: 'costs' });
   expect(rowPrice()).toBe('$2.00');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+
+  await view.goTo({ clusterView: 'namespaces' });
+  vi.setSystemTime(Date.now() + 15 * 60_000);
+  await view.goTo({ clusterView: 'costs' });
+  expect(rowPrice()).toBe('$2.00');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
 
   await view.goTo({ clusterView: 'namespaces' });
@@ -86,6 +95,54 @@ it('shows the same cluster’s retained report while a revisit reconciles it', a
   await act(async () => settleOldScope(original));
   await app.settle();
   expect(summary()).toBeUndefined();
+});
+
+it('recalculates for node and scheduled pod object signals and ignores metrics', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: 'ready',
+    ownerResolutionLimited: false,
+    totalNodes: 1,
+    pricedNodes: 1,
+    totalHourlyUSD: 2,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'costs' });
+  const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
+  expect(app.streams.active()).toContain(`nodes ${scope}`);
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  const ring = async (clock: 'object' | 'metric', version: string) => {
+    await act(async () => app.streams.ring('nodes', scope, clock, version));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    await app.settle();
+  };
+
+  vi.useFakeTimers();
+  await ring('metric', 'metrics-1');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  await ring('object', 'scheduled-pod-change');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+
+  await view.goTo({ clusterView: 'namespaces' });
+  expect(app.streams.active()).toContain(`nodes ${scope}`);
+  await ring('object', 'node-change');
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  await view.goTo({ clusterView: 'costs' });
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 2);
+
+  await act(async () => vi.advanceTimersByTimeAsync(15 * 60_000 - 1));
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 2);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 3);
 });
 
 it('changes displayed precision from Cost Data settings using the loaded report', async () => {
