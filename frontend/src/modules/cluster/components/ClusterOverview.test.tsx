@@ -192,14 +192,11 @@ const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
 const costCard = () =>
   view.container.querySelector<HTMLElement>('[data-testid="cluster-cost-summary"]');
 
-/** The amount the card's run rate gives for `label` (per hour, per day, ...), with any share. */
-const costFigure = (label: string) => {
-  const term = Array.from(costCard()?.querySelectorAll('dt') ?? []).find(
+/** The amount the card's run rate gives for `label` (per hour, idle per day, ...), if shown. */
+const costFigure = (label: string) =>
+  Array.from(costCard()?.querySelectorAll('dt') ?? []).find(
     (element) => element.textContent === label
-  );
-  const amount = term?.nextElementSibling;
-  return amount ? Array.from(amount.children, (part) => part.textContent) : [];
-};
+  )?.nextElementSibling?.textContent;
 
 /** The Overview's ranked list named `name`: its labelling headings' text, joined. */
 const rankingList = (name: string) =>
@@ -463,7 +460,7 @@ describe('ClusterOverview', () => {
     expect(text()).not.toContain('Collecting metrics');
   });
 
-  it('shows a priced cluster’s compute cost, with idle cost shared or separate as set in Settings', async () => {
+  it('shows a priced cluster’s compute cost, and idle cost only when Settings keeps it separate', async () => {
     app.preferences({ sidebarClusterCostExpanded: true });
     app.backend.answer('GetClusterCostReport', () => pricedCostReport(dev));
     app.backend.answer('UpdateAppPreferences', (request) => {
@@ -474,19 +471,19 @@ describe('ClusterOverview', () => {
     view = await app.mountApp();
 
     expect(costReads()).toEqual([dev.clusterId]);
-    expect(costFigure('per hour')).toEqual(['$10.00']);
-    expect(costFigure('per day')).toEqual(['$240.00']);
-    expect(costFigure('per month')).toEqual(['$7,300.00']);
-    expect(costFigure('idle per hour')).toEqual(['$1.00', '10.0%']);
-    // Highest cost first; a kind without cost is left out, and idle closes the
-    // list so the rows add up to the cluster's cost.
+    expect(costFigure('per hour')).toBe('$10.00');
+    expect(costFigure('per day')).toBe('$240.00');
+    expect(costFigure('per month')).toBe('$7,300.00');
+    // Shared idle cost is only empty nodes, so the card shows no idle cost,
+    // as the Cost views do.
+    expect(costFigure('idle per hour')).toBeUndefined();
+    // Highest cost first; a kind without cost is left out.
     expect(ranking('Cost By Kind')).toEqual([
       ['deployments', '$4.00', '40.0%'],
       ['statefulsets', '$2.00', '20.0%'],
       ['daemonsets', '$1.00', '10.0%'],
       ['cronjobs', '$1.00', '10.0%'],
       ['other', '$1.00', '10.0%'],
-      ['idle', '$1.00', '10.0%'],
     ]);
     // The five highest-cost namespaces, then the rest together.
     expect(ranking('Highest-cost namespaces')).toEqual([
@@ -518,8 +515,12 @@ describe('ClusterOverview', () => {
       'the Close Settings button'
     );
 
-    expect(costFigure('per hour')).toEqual(['$10.00']);
-    expect(costFigure('idle per hour')).toEqual(['$3.00', '30.0%']);
+    expect(costFigure('per hour')).toBe('$10.00');
+    // Separate idle cost has its own run rate, and closes the list so the rows
+    // add up to the cluster's cost.
+    expect(costFigure('idle per hour')).toBe('$3.00');
+    expect(costFigure('idle per day')).toBe('$72.00');
+    expect(costFigure('idle per month')).toBe('$2,190.00');
     expect(ranking('Cost By Kind')).toEqual([
       ['deployments', '$7.00', '70.0%'],
       ['idle', '$3.00', '30.0%'],
@@ -546,7 +547,7 @@ describe('ClusterOverview', () => {
     await act(async () => activation());
     await app.settle();
     expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
-    expect(costFigure('per hour')).toEqual(['$20.00']);
+    expect(costFigure('per hour')).toBe('$20.00');
   });
 
   it('keeps a refresh pressed during a cluster’s first activation, with auto-refresh paused', async () => {
@@ -570,7 +571,7 @@ describe('ClusterOverview', () => {
     await act(async () => activation());
     await app.settle();
     expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
-    expect(costFigure('per hour')).toEqual(['$10.00']);
+    expect(costFigure('per hour')).toBe('$10.00');
   });
 
   it('recalculates the visible cluster’s cost when the user refreshes', async () => {
@@ -580,7 +581,7 @@ describe('ClusterOverview', () => {
       totalHourlyUSD: hourly,
     }));
     view = await app.mountApp();
-    expect(costFigure('per hour')).toEqual(['$10.00']);
+    expect(costFigure('per hour')).toBe('$10.00');
 
     hourly = 12;
     await act(async () => {
@@ -590,7 +591,7 @@ describe('ClusterOverview', () => {
     });
     await app.settle();
     expect(costReads()).toEqual([dev.clusterId, dev.clusterId]);
-    expect(costFigure('per hour')).toEqual(['$12.00']);
+    expect(costFigure('per hour')).toBe('$12.00');
   });
 
   it('warns when some nodes are not priced and has no card without prices', async () => {

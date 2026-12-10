@@ -25,7 +25,16 @@ const footerAmounts = (view: MountedApp, label: string) => {
   const term = Array.from(view.container.querySelectorAll('.cost-totals dt')).find(
     (element) => element.textContent === label
   );
-  return Array.from(term?.nextElementSibling?.querySelectorAll('[data-cost-period]') ?? []).map(
+  // The term's descriptions are the dd elements that follow it, up to the next term.
+  const amounts: Element[] = [];
+  for (
+    let next = term?.nextElementSibling;
+    next?.tagName === 'DD';
+    next = next.nextElementSibling
+  ) {
+    amounts.push(...next.querySelectorAll('[data-cost-period]'));
+  }
+  return amounts.map(
     (amount) => `${amount.getAttribute('data-cost-period')} ${amount.textContent}`
   );
 };

@@ -203,19 +203,17 @@ function CostAmounts({
   exact: boolean;
 }>) {
   return (
-    <div className="cost-totals__fact">
+    <>
       <dt className="cost-totals__label">{label}</dt>
-      <dd className="cost-totals__amounts">
-        {COST_PERIODS.map(({ unit, hours }) => (
-          <span key={unit} className="cost-totals__amount">
-            <span className="cost-totals__value" data-cost-period={unit}>
-              {formatPeriodCost(hourlyUSD, hours, exact)}
-            </span>
-            <span>/{unit}</span>
+      {COST_PERIODS.map(({ unit, hours }) => (
+        <dd key={unit} className="cost-totals__amount">
+          <span className="cost-totals__value" data-cost-period={unit}>
+            {formatPeriodCost(hourlyUSD, hours, exact)}
           </span>
-        ))}
-      </dd>
-    </div>
+          <span>/{unit}</span>
+        </dd>
+      ))}
+    </>
   );
 }
 

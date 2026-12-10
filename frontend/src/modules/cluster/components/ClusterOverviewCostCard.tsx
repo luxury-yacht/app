@@ -1,7 +1,8 @@
 /**
- * The Cluster Overview's Cost card: the cluster's run-rate and idle
- * cost, then the cost of each workload kind and of the highest-cost
- * namespaces, following Separate idle costs in Settings → Cost Data. Shown
+ * The Cluster Overview's Cost card: the cluster's run-rate, then the cost of
+ * each workload kind and of the highest-cost namespaces, following Separate
+ * idle costs in Settings → Cost Data. Idle cost shows only when it is kept
+ * separate: shared, it is just empty nodes, as the Cost views treat it. Shown
  * only while the cluster has prices.
  */
 
@@ -15,7 +16,7 @@ import {
   unpricedNodeCount,
   unpricedNodesReason,
 } from './clusterCostPresentation';
-import { formatShare, RankedBreakdown, type RankedBreakdownRow } from './RankedBreakdown';
+import { RankedBreakdown, type RankedBreakdownRow } from './RankedBreakdown';
 import { useClusterCostReport } from './useClusterCostReport';
 
 export function ClusterOverviewCostCard({ clusterId }: Readonly<{ clusterId: string }>) {
@@ -63,23 +64,24 @@ export function ClusterOverviewCostCard({ clusterId }: Readonly<{ clusterId: str
           </div>
         ) : null}
       </div>
-      <dl className="metric-stats cost-summary__figures">
+      {/* One column per period, so idle cost sits under its run rate however the
+          periods wrap. */}
+      <div className="metric-stats cost-summary__figures">
         {COST_PERIODS.map(({ key, unit, hours }) => (
-          <div key={key} className="metric-stat cost-summary__figure">
+          <dl key={key} className="cost-summary__period">
             <dt className="metric-stat__label">per {unit}</dt>
-            <dd className="metric-stat__count">
-              <span>{formatPeriodCost(total, hours, exact)}</span>
-            </dd>
-          </div>
+            <dd className="metric-stat__count">{formatPeriodCost(total, hours, exact)}</dd>
+            {separateIdle ? (
+              <>
+                <dt className="metric-stat__label">idle per {unit}</dt>
+                <dd className="metric-stat__count">
+                  {formatPeriodCost(idleHourlyUSD, hours, exact)}
+                </dd>
+              </>
+            ) : null}
+          </dl>
         ))}
-        <div className="metric-stat cost-summary__figure">
-          <dt className="metric-stat__label">idle per hour</dt>
-          <dd className="metric-stat__count">
-            <span>{hourly(idleHourlyUSD)}</span>
-            <span className="ranked-breakdown__share">{formatShare(idleHourlyUSD, total)}</span>
-          </dd>
-        </div>
-      </dl>
+      </div>
       <div className="overview-columns cost-summary__columns">
         <section className="overview-columns__column">
           <div className="metric-header">
@@ -98,7 +100,17 @@ export function ClusterOverviewCostCard({ clusterId }: Readonly<{ clusterId: str
                 variant: key,
                 dot: key,
               })),
-              { key: 'idle', label: 'idle', value: idleHourlyUSD, variant: 'idle', dot: 'idle' },
+              ...(separateIdle
+                ? [
+                    {
+                      key: 'idle',
+                      label: 'idle',
+                      value: idleHourlyUSD,
+                      variant: 'idle',
+                      dot: 'idle',
+                    },
+                  ]
+                : []),
             ]}
           />
         </section>

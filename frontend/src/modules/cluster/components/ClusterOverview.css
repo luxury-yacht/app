@@ -723,20 +723,34 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
-/* The run rate: a row of headline stats above the graphs at every width, like
-   the other cards' stat rows. Each is a dt/dd pair, shown value first. */
-.cost-summary__figures {
-  margin: 0;
-}
+/* The run rate: headline stats above the graphs at every width, like the other
+   cards' stat rows. Each period is a column, its idle cost under its run rate,
+   and the columns wrap like any stat row.
 
-.cost-summary__figure {
-  flex-direction: row-reverse;
-}
-
-.cost-summary__figure dd {
-  display: inline-flex;
+   Within a period, each dt/dd pair is a row shown amount first: the amounts
+   are right-aligned in the first column, so their decimal points line up, and
+   the labels follow in the second. Dense placement puts each dd beside the dt
+   before it. The pairs are plain cells, not a subgrid: WebKit keeps a
+   subgrid's flex-item container at its old width when the amounts lengthen
+   (exact precision), so the next period overlaps it. */
+.cost-summary__period {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  grid-auto-flow: row dense;
+  align-content: start;
   align-items: baseline;
-  gap: 0.4rem;
+  gap: 0.5rem 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.cost-summary__period dt {
+  grid-column: 2;
+}
+
+.cost-summary__period dd {
+  grid-column: 1;
+  justify-self: end;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -816,10 +830,6 @@
 .ranked-breakdown__link:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
-}
-
-.cost-summary__figure .ranked-breakdown__share {
-  font-size: 0.75rem;
 }
 
 /* Too narrow for side-by-side sections: they stack. */
