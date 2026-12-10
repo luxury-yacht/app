@@ -19,8 +19,12 @@ import (
 )
 
 type ClusterCostRow struct {
-	Ref       resourcemodel.ResourceRef `json:"ref"`
-	HourlyUSD float64                   `json:"hourlyUSD"`
+	Ref resourcemodel.ResourceRef `json:"ref"`
+	// Namespace is the namespace whose pods the row prices; empty for nodes.
+	// A cluster-scoped owner, such as a Node controlling mirror pods, has a
+	// row in each namespace its pods run in.
+	Namespace string  `json:"namespace"`
+	HourlyUSD float64 `json:"hourlyUSD"`
 }
 
 type ClusterCostBreakdown struct {
@@ -344,22 +348,16 @@ func fargateNodeRate(ctx context.Context, region string, billed map[string]costd
 
 func projectCostBreakdown(data costdata.Breakdown) ClusterCostBreakdown {
 	breakdown := ClusterCostBreakdown{IdleHourlyUSD: data.IdleHourlyCostUSD}
-	// A cluster-scoped owner (a Node controlling mirror pods) can have pods in
-	// several namespaces; its row sums them.
-	workloads := make(map[resourcemodel.ResourceRef]float64)
 	for ns, totals := range data.Namespaces {
 		breakdown.Namespaces = append(breakdown.Namespaces, ClusterCostRow{
-			Ref: resourcemodel.ResourceRef{ClusterID: data.ClusterID, Version: "v1", Kind: "Namespace", Name: ns}, HourlyUSD: totals.HourlyCostUSD,
+			Ref: resourcemodel.ResourceRef{ClusterID: data.ClusterID, Version: "v1", Kind: "Namespace", Name: ns}, Namespace: ns, HourlyUSD: totals.HourlyCostUSD,
 		})
 		for ref, workload := range totals.Workloads {
-			workloads[ref] += workload.HourlyCostUSD
+			breakdown.Workloads = append(breakdown.Workloads, ClusterCostRow{Ref: ref, Namespace: ns, HourlyUSD: workload.HourlyCostUSD})
 			for ref, price := range workload.Pods {
-				breakdown.Pods = append(breakdown.Pods, ClusterCostRow{Ref: ref, HourlyUSD: price})
+				breakdown.Pods = append(breakdown.Pods, ClusterCostRow{Ref: ref, Namespace: ns, HourlyUSD: price})
 			}
 		}
-	}
-	for ref, hourlyUSD := range workloads {
-		breakdown.Workloads = append(breakdown.Workloads, ClusterCostRow{Ref: ref, HourlyUSD: hourlyUSD})
 	}
 	sortClusterCostRows(breakdown.Namespaces)
 	sortClusterCostRows(breakdown.Workloads)
@@ -369,6 +367,6 @@ func projectCostBreakdown(data costdata.Breakdown) ClusterCostBreakdown {
 
 func sortClusterCostRows(rows []ClusterCostRow) {
 	slices.SortFunc(rows, func(a, b ClusterCostRow) int {
-		return cmp.Or(cmp.Compare(b.HourlyUSD, a.HourlyUSD), cmp.Compare(a.Ref.Namespace, b.Ref.Namespace), cmp.Compare(a.Ref.Name, b.Ref.Name), cmp.Compare(a.Ref.Group, b.Ref.Group), cmp.Compare(a.Ref.Version, b.Ref.Version), cmp.Compare(a.Ref.Kind, b.Ref.Kind))
+		return cmp.Or(cmp.Compare(b.HourlyUSD, a.HourlyUSD), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Ref.Name, b.Ref.Name), cmp.Compare(a.Ref.Group, b.Ref.Group), cmp.Compare(a.Ref.Version, b.Ref.Version), cmp.Compare(a.Ref.Kind, b.Ref.Kind))
 	})
 }

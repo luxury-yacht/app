@@ -292,6 +292,13 @@ export enum ClusterCostReportStatus {
 
 export interface ClusterCostRow {
     "ref": resourcemodel$0.ResourceRef;
+
+    /**
+     * Namespace is the namespace whose pods the row prices; empty for nodes.
+     * A cluster-scoped owner, such as a Node controlling mirror pods, has a
+     * row in each namespace its pods run in.
+     */
+    "namespace": string;
     "hourlyUSD": number;
 }
 

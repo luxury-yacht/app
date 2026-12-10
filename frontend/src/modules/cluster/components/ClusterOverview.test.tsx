@@ -135,6 +135,8 @@ const costRow = (
   hourlyUSD: number
 ): backend.ClusterCostRow => ({
   ref: { clusterId: cluster.clusterId, group: '', version: 'v1', ...ref },
+  // The namespace whose pods the row prices: a namespace row prices its own.
+  namespace: ref.namespace ?? (ref.kind === 'Namespace' ? ref.name : ''),
   hourlyUSD,
 });
 
@@ -545,6 +547,30 @@ describe('ClusterOverview', () => {
     await app.settle();
     expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
     expect(costFigure('per hour')).toEqual(['$20.00']);
+  });
+
+  it('keeps a refresh pressed during a cluster’s first activation, with auto-refresh paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      pricedCostReport(clusterId === prod.clusterId ? prod : dev)
+    );
+    view = await app.mountApp();
+    const activation = app.backend.hold('ApplyClusterWorkspace');
+    await view.selectCluster(prod);
+
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true })
+      );
+    });
+    await app.settle();
+    expect(costReads()).not.toContain(prod.clusterId);
+
+    await act(async () => activation());
+    await app.settle();
+    expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
+    expect(costFigure('per hour')).toEqual(['$10.00']);
   });
 
   it('recalculates the visible cluster’s cost when the user refreshes', async () => {

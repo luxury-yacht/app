@@ -42,6 +42,9 @@ let inputWatch: { clusterId: string; scope: string; objectClock?: string } | und
 // domain reads: a cluster still activating answers ClusterNotReady.
 const heldReads = new Map<string, { scopeRevision: number; reason: DataRequestReason }>();
 const CLUSTER_NOT_READY = 'cluster-not-ready';
+// How many ClusterNotReady replies in a row reached a cluster that already serves.
+const notReadyRetries = new Map<string, number>();
+const NOT_READY_RETRY_MAX_MS = 60_000;
 
 const nodesLease = (scope: string) =>
   ({ domain: 'nodes', scope, demand: 'query', preserveState: true }) as const;
@@ -164,25 +167,60 @@ function handleCostInputSignal({ domain, scope }: AppEvents['refresh:stream-sign
   }
 }
 
-// A held user read keeps its intent, so it still bypasses the reuse window.
+// The namespace scope the workspace shows for a cluster, as useClusterCostReport reads it.
+const currentScopeRevision = (clusterId: string) =>
+  clusterWorkspaceStore.getSnapshot().clusters.get(clusterId)?.scopeRevision ?? 0;
+
+// A held user read keeps its intent, so it still bypasses the reuse window and
+// runs while auto-refresh is paused.
 function holdUntilServiceable(clusterId: string, scopeRevision: number, reason: DataRequestReason) {
   const held = heldReads.get(clusterId);
-  heldReads.set(clusterId, { scopeRevision, reason: held?.reason === 'user' ? 'user' : reason });
+  const keepsUser = held?.scopeRevision === scopeRevision && held.reason === 'user';
+  heldReads.set(clusterId, { scopeRevision, reason: keepsUser ? 'user' : reason });
+}
+
+// A read that runs replaces the one held for its cluster, and keeps its user intent.
+function takeHeldRead(clusterId: string, reason: DataRequestReason): DataRequestReason {
+  const held = heldReads.get(clusterId);
+  heldReads.delete(clusterId);
+  return held?.reason === 'user' ? 'user' : reason;
 }
 
 function replayHeldRead(clusterId: string) {
   const held = heldReads.get(clusterId);
   heldReads.delete(clusterId);
-  if (held && listeners.has(clusterId)) {
+  // A read for a scope the workspace has since replaced would overwrite its report.
+  if (held && listeners.has(clusterId) && held.scopeRevision === currentScopeRevision(clusterId)) {
     void loadClusterCostReport(clusterId, held.scopeRevision, held.reason);
   }
 }
 
-// Manual refresh (Cmd+R, the command palette) recalculates the report on screen.
+// Warm-up, not failure: keep the last report and read again once the cluster
+// serves. A cluster that became serviceable while the reply was in flight has
+// no transition left to wait for, so the read retries on a backoff instead,
+// 1 s doubling to a minute, as a failed refresh read does.
+function holdNotReadyRead(
+  clusterId: string,
+  entry: CostReportEntry,
+  reason: DataRequestReason,
+  retained?: backend.ClusterCostReport
+) {
+  entry.state = { status: 'idle', report: retained };
+  publish(clusterId);
+  holdUntilServiceable(clusterId, entry.scopeRevision, reason);
+  if (clusterReadiness.isServiceable(clusterId)) {
+    const attempt = notReadyRetries.get(clusterId) ?? 0;
+    notReadyRetries.set(clusterId, attempt + 1);
+    const delay = Math.min(1_000 * 2 ** attempt, NOT_READY_RETRY_MAX_MS);
+    entry.fallbackTimer = setTimeout(() => replayHeldRead(clusterId), delay);
+  }
+}
+
+// Manual refresh (Cmd+R, the command palette) recalculates the report on screen,
+// or upgrades the read held for it.
 function handleManualRefresh({ clusterId, isManual }: AppEvents['refresh:start']) {
-  const entry = reports.get(clusterId);
-  if (isManual && entry && listeners.has(clusterId)) {
-    void loadClusterCostReport(clusterId, entry.scopeRevision, 'user');
+  if (isManual && listeners.has(clusterId)) {
+    void loadClusterCostReport(clusterId, currentScopeRevision(clusterId), 'user');
   }
 }
 
@@ -236,13 +274,14 @@ export async function loadClusterCostReport(
     holdUntilServiceable(clusterId, scopeRevision, reason);
     return;
   }
+  const intent = takeHeldRead(clusterId, reason);
   const currentEntry = reports.get(clusterId);
   const previous = currentEntry?.scopeRevision === scopeRevision ? currentEntry : undefined;
   if (previous?.state.status === 'loading') {
     return;
   }
   const remaining = freshFor(previous);
-  if (previous && reason !== 'user' && remaining > 0) {
+  if (previous && intent !== 'user' && remaining > 0) {
     scheduleFallback(clusterId, previous, remaining);
     return;
   }
@@ -259,18 +298,16 @@ export async function loadClusterCostReport(
   };
   reports.set(clusterId, entry);
   publish(clusterId);
-  const state = await readReport(clusterId, reason, retained);
+  const state = await readReport(clusterId, intent, retained);
   // A scope, credential, or permission change can retire this request before it resolves.
   if (reports.get(clusterId) !== entry) {
     return;
   }
   if (state === CLUSTER_NOT_READY) {
-    // Warm-up, not failure: keep the last report and read again once it serves.
-    entry.state = { status: 'idle', report: retained };
-    publish(clusterId);
-    holdUntilServiceable(clusterId, scopeRevision, reason);
+    holdNotReadyRead(clusterId, entry, intent, retained);
     return;
   }
+  notReadyRetries.delete(clusterId);
   entry.state = state;
   entry.checkedAt = Date.now();
   publish(clusterId);
@@ -292,6 +329,21 @@ function invalidateCostReports(clusterId = '', reconcile = false) {
     if (reconcile && entry && listeners.has(id)) {
       void loadClusterCostReport(id, entry.scopeRevision, 'startup');
     }
+  }
+  // Reconciling keeps held reads: each is still the read its cluster's current
+  // scope needs. A scope change, a closed cluster, or a kubeconfig change ends them.
+  if (!reconcile) {
+    forgetHeldReads(clusterId);
+  }
+}
+
+function forgetHeldReads(clusterId = '') {
+  if (clusterId) {
+    heldReads.delete(clusterId);
+    notReadyRetries.delete(clusterId);
+  } else {
+    heldReads.clear();
+    notReadyRetries.clear();
   }
 }
 
@@ -321,6 +373,6 @@ export function attachClusterCostReportLifecycle(): () => void {
     watchCostInputs();
     reports.forEach(cancelFallback);
     reports.clear();
-    heldReads.clear();
+    forgetHeldReads();
   };
 }

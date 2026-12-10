@@ -4,7 +4,7 @@ import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { describePricingIssue } from '@core/settings/costDisplay';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { installAppStateHarness } from '@/test-utils/appState/harness';
+import { installAppStateHarness, type TestCluster } from '@/test-utils/appState/harness';
 import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
@@ -110,6 +110,43 @@ const separateIdleCosts = async () => {
   await app.settle();
 };
 
+/** A ready report pricing the `apps` namespace at `hourlyUSD`. */
+const appsReport = (cluster: TestCluster, hourlyUSD: number): backend.ClusterCostReport => {
+  const breakdown = {
+    idleHourlyUSD: 0,
+    namespaces: [
+      {
+        ref: {
+          clusterId: cluster.clusterId,
+          group: '',
+          version: 'v1',
+          kind: 'Namespace',
+          name: 'apps',
+        },
+        namespace: 'apps',
+        hourlyUSD,
+      },
+    ],
+    workloads: [],
+    pods: [],
+  };
+  return {
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 1,
+    pricedNodes: 1,
+    totalHourlyUSD: hourlyUSD,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  };
+};
+const notReady = () => {
+  throw bindingRejection(makeErrorStatus('ClusterNotReady', 'cluster dev not active'));
+};
+const Lifecycle = backend.ClusterLifecycleState;
+
 /** Saves preference changes the way the backend does, so the store keeps them. */
 const answerPreferenceUpdates = () =>
   app.backend.answer('UpdateAppPreferences', (request) => {
@@ -131,6 +168,7 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
       kind: 'Namespace',
       name: 'apps',
     },
+    namespace: 'apps',
     hourlyUSD: 2,
   };
   const breakdown = { idleHourlyUSD: 0, namespaces: [namespace], workloads: [], pods: [] };
@@ -300,6 +338,7 @@ it('rounds every period to cents until exact precision is turned on, using the l
       kind: 'Namespace',
       name: 'apps',
     },
+    namespace: 'apps',
     hourlyUSD: 0.0765,
   };
   const breakdown = { idleHourlyUSD: 0, namespaces: [namespace], workloads: [], pods: [] };
@@ -366,6 +405,7 @@ it('applies Separate idle costs from Settings across the Cost views of one clust
       namespace: '',
       name: 'worker',
     },
+    namespace: '',
     hourlyUSD: 2,
   };
   const clusterIdentity = { clusterId: cluster.clusterId, clusterName: cluster.clusterName };
@@ -396,14 +436,17 @@ it('applies Separate idle costs from Settings across the Cost views of one clust
       kind: 'Namespace',
       name: 'apps',
     },
+    namespace: 'apps',
     hourlyUSD: 2,
   };
   const workload = {
     ref: { ...ns.ref, group: 'apps', kind: 'Deployment', namespace: 'apps', name: 'web' },
+    namespace: 'apps',
     hourlyUSD: 1,
   };
   const pod = {
     ref: { ...ns.ref, kind: 'Pod', namespace: 'apps', name: 'web-123' },
+    namespace: 'apps',
     hourlyUSD: 1,
   };
   app.backend.answer('GetClusterCostReport', () => ({
@@ -481,6 +524,7 @@ it('totals every row of a view beside its page controls, with idle cost shared o
       kind: 'Namespace',
       name: `team-${String(index).padStart(2, '0')}`,
     },
+    namespace: `team-${String(index).padStart(2, '0')}`,
     hourlyUSD,
   });
   const indexes = Array.from({ length: 30 }, (_, index) => index);
@@ -533,6 +577,7 @@ it('totals only the rows the filters keep, across every page', async () => {
   answerPreferenceUpdates();
   const namespaceRow = (name: string, hourlyUSD: number) => ({
     ref: { clusterId: cluster.clusterId, group: '', version: 'v1', kind: 'Namespace', name },
+    namespace: name,
     hourlyUSD,
   });
   // 30 team namespaces fill more than one page; 5 ops namespaces never match "team".
@@ -572,12 +617,67 @@ it('totals only the rows the filters keep, across every page', async () => {
   expect(footerAmounts(view, 'Idle')).toEqual(['hour $25.50', 'day $612.00', 'month $18,615.00']);
 });
 
+it('keeps a cluster-scoped owner’s cost under each namespace its pods run in', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps', 'kube-system']);
+  app.startScreen(cluster);
+  const row = (
+    ref: { group: string; kind: string; namespace?: string; name: string },
+    namespace: string,
+    hourlyUSD: number
+  ) => ({ ref: { clusterId: cluster.clusterId, version: 'v1', ...ref }, namespace, hourlyUSD });
+  // A Node controls its mirror pods, so its rows keep a cluster-scoped Node reference.
+  const node = { group: '', kind: 'Node', name: 'worker' };
+  const breakdown = {
+    idleHourlyUSD: 0,
+    namespaces: [],
+    workloads: [
+      row({ group: 'apps', kind: 'Deployment', namespace: 'apps', name: 'web' }, 'apps', 1),
+      row(node, 'kube-system', 0.5),
+      row(node, 'apps', 0.25),
+    ],
+    pods: [],
+  };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 1,
+    pricedNodes: 1,
+    totalHourlyUSD: 1.75,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-workloads' });
+  expect(renderedRowCount(view)).toBe(3);
+
+  const namespaceFilter = requireValue(
+    view.container.querySelector<HTMLButtonElement>(
+      '[data-gridtable-filter-role="namespace"] button.dropdown-trigger'
+    ),
+    'Namespace filter'
+  );
+  await act(async () => namespaceFilter.click());
+  await act(async () =>
+    requireValue(
+      document.body.querySelector<HTMLButtonElement>('button[aria-label="Select only apps"]'),
+      'the apps option’s Only action'
+    ).click()
+  );
+  await app.settle();
+  expect(renderedRowCount(view)).toBe(2);
+  expect(footerAmounts(view, 'Total')).toEqual(['hour $1.25', 'day $30.00', 'month $912.50']);
+});
+
 it('lists each Cost view by name until the user sorts it', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
   const row = (kind: string, name: string, hourlyUSD: number) => ({
     ref: { clusterId: cluster.clusterId, group: '', version: 'v1', kind, name },
+    namespace: kind === 'Namespace' ? name : '',
     hourlyUSD,
   });
   // The backend sends rows most expensive first.
@@ -717,51 +817,68 @@ it('treats a not-ready answer as warm-up and reads again once the cluster serves
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
-  app.backend.answer('GetClusterCostReport', () => {
-    throw bindingRejection(makeErrorStatus('ClusterNotReady', 'cluster dev not active'));
-  });
+  app.backend.answer('GetClusterCostReport', notReady);
   const view = await app.mountApp();
   await view.goTo({ clusterView: 'cost-namespaces' });
   expect(view.container.textContent).toContain('Calculating compute costs…');
   expect(view.container.textContent).not.toContain('cluster dev not active');
 
-  const breakdown = {
-    idleHourlyUSD: 0,
-    namespaces: [
-      {
-        ref: {
-          clusterId: cluster.clusterId,
-          group: '',
-          version: 'v1',
-          kind: 'Namespace',
-          name: 'apps',
-        },
-        hourlyUSD: 2,
-      },
-    ],
-    workloads: [],
-    pods: [],
-  };
-  app.backend.answer('GetClusterCostReport', () => ({
-    clusterId: cluster.clusterId,
-    status: Status.ClusterCostReportStatusReady,
-    ownerResolutionLimited: false,
-    totalNodes: 1,
-    pricedNodes: 1,
-    totalHourlyUSD: 2,
-    nodes: [],
-    requestBased: breakdown,
-    capacityBased: breakdown,
-  }));
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
   const reads = app.backend.calls('GetClusterCostReport').length;
-  await app.setClusterState(cluster, {
-    lifecycle: backend.ClusterLifecycleState.ClusterStateConnecting,
-  });
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateConnecting });
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
-  await app.setClusterState(cluster, {
-    lifecycle: backend.ClusterLifecycleState.ClusterStateReady,
-  });
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateReady });
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(costTotals(view)).toContain('$2.00');
+});
+
+it('retries a not-ready answer that arrives after its cluster already serves again', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(costTotals(view)).toContain('$2.00');
+
+  // A recalculation is in flight while the cluster reconnects; its
+  // ClusterNotReady reply lands after the cluster serves again.
+  app.backend.answer('GetClusterCostReport', notReady);
+  const reply = app.backend.hold('GetClusterCostReport');
+  await act(async () => refreshButton(view).click());
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateConnecting });
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateReady });
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 3));
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => reply());
+  await app.settle();
+  expect(costTotals(view)).toContain('$2.00');
+  expect(view.container.textContent).not.toContain('cluster dev not active');
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_000);
+  });
+  await app.settle();
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(costTotals(view)).toContain('$3.00');
+});
+
+it('drops a held read when the workspace replaces the cluster’s namespace scope', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', notReady);
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  await act(async () => app.events.emit('cluster:scope:changed', { clusterId: cluster.clusterId }));
+  await app.settle();
+  expect(costTotals(view)).toContain('$2.00');
+
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateConnecting });
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateReady });
   expect(costTotals(view)).toContain('$2.00');
 });
 
@@ -777,6 +894,7 @@ it('discards a cluster-wide report when the workspace narrows that cluster’s n
       kind: 'Namespace',
       name: 'apps',
     },
+    namespace: 'apps',
     hourlyUSD: 2,
   };
   const breakdown = { idleHourlyUSD: 0, namespaces: [apps], workloads: [], pods: [] };

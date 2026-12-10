@@ -91,9 +91,13 @@ const COST_VIEWS: Record<CostBreakdown, CostViewConfig> = {
 };
 
 const NO_ROWS: CostRow[] = [];
-const costRowKey = ({ ref }: CostRow) => buildRequiredCanonicalObjectRowKey(ref);
+// A cluster-scoped owner (a Node controlling mirror pods) has a row in each
+// namespace its pods run in, so a row is its object and the namespace it prices.
+const costRowKey = ({ ref, namespace }: CostRow) =>
+  `${buildRequiredCanonicalObjectRowKey(ref)}|${namespace}`;
 const costRowKind = ({ ref }: CostRow) => ref.kind;
-const costRowSearchText = ({ ref }: CostRow) => [ref.name ?? '', ref.namespace ?? ''];
+const costRowNamespace = ({ namespace }: CostRow) => namespace;
+const costRowSearchText = ({ ref, namespace }: CostRow) => [ref.name ?? '', namespace];
 
 function useCostViewActions({
   refreshing,
@@ -160,7 +164,7 @@ function useCostColumns({
         isInteractive: () => true,
       }),
       ...(config.namespaced
-        ? [cf.createTextColumn<CostRow>('namespace', 'Namespace', ({ ref }) => ref.namespace)]
+        ? [cf.createTextColumn<CostRow>('namespace', 'Namespace', costRowNamespace)]
         : []),
       ...COST_PERIODS.map(({ key, header, hours }) =>
         cf.createTextColumn<CostRow>(
@@ -336,7 +340,11 @@ function ClusterCostTable({
     defaultSortKey: 'name',
     defaultSortDirection: 'asc',
     diagnosticsLabel: config.label,
-    filterAccessors: { getKind: costRowKind, getSearchText: costRowSearchText },
+    filterAccessors: {
+      getKind: costRowKind,
+      getNamespace: costRowNamespace,
+      getSearchText: costRowSearchText,
+    },
     availableKinds,
     showKindDropdown: config.kindFilter,
     showNamespaceFilters: config.namespaced,

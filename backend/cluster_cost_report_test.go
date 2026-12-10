@@ -201,9 +201,9 @@ func TestClusterCostReportDoesNotReadOutsideUserNamespaceScope(t *testing.T) {
 	require.Equal(t, ClusterCostReportStatusScoped, report.Status)
 }
 
-// A mirror pod's controller is its Node, which is cluster-scoped: the workload
-// row must be a Node reference navigation can open, while each pod's cost
-// still counts toward its own namespace.
+// A mirror pod's controller is its Node, which is cluster-scoped: each workload
+// row is a Node reference navigation can open, and names the namespace whose
+// pods it prices, so filtering a namespace keeps that namespace's share.
 func TestClusterCostReportScopesWorkloadOwnersFromTheCatalog(t *testing.T) {
 	apiServer := runningCostPod("kube-apiserver-worker", "worker", controllerRef("v1", "Node", "worker"), "1", "2Gi")
 	apiServer.Namespace = "kube-system"
@@ -215,7 +215,10 @@ func TestClusterCostReportScopesWorkloadOwnersFromTheCatalog(t *testing.T) {
 	require.Equal(t, ClusterCostReportStatusReady, report.Status)
 	nodeRef := resourcemodel.ResourceRef{ClusterID: "config:aws", Version: "v1", Kind: "Node", Name: "worker"}
 	// Capacity-based charges each pod its share of the node's 2 CPU / 4Gi.
-	require.Equal(t, []ClusterCostRow{{Ref: nodeRef, HourlyUSD: 0.75}}, report.CapacityBased.Workloads)
+	require.Equal(t, []ClusterCostRow{
+		{Ref: nodeRef, Namespace: "kube-system", HourlyUSD: 0.5},
+		{Ref: nodeRef, Namespace: "apps", HourlyUSD: 0.25},
+	}, report.CapacityBased.Workloads)
 	namespaces := map[string]float64{}
 	for _, row := range report.CapacityBased.Namespaces {
 		namespaces[row.Ref.Name] = row.HourlyUSD
