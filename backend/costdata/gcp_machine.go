@@ -69,9 +69,9 @@ var gcpMachineMemoryGiB = map[string]float64{
 // gcpSharedCoreCharges are the shared-core types: E2's bill a fraction of a
 // vCPU, and N1's f1-micro and g1-small bill one instance each.
 var gcpSharedCoreCharges = map[string][]gcpCharge{
-	"e2-micro":  {{resource: "E2 Core", quantity: 0.25}, {resource: "E2 Ram", quantity: 1}},
-	"e2-small":  {{resource: "E2 Core", quantity: 0.5}, {resource: "E2 Ram", quantity: 2}},
-	"e2-medium": {{resource: "E2 Core", quantity: 1}, {resource: "E2 Ram", quantity: 4}},
+	"e2-micro":  gcpVMCharges("E2", 0.25, 1),
+	"e2-small":  gcpVMCharges("E2", 0.5, 2),
+	"e2-medium": gcpVMCharges("E2", 1, 4),
 	"f1-micro":  {{resource: "Micro with burstable CPU", quantity: 1}},
 	"g1-small":  {{resource: "Small with 1 VCPU", quantity: 1}},
 }
@@ -108,7 +108,7 @@ func gcpPredefinedCharges(machineType, seriesName, class, vcpuCount string) ([]g
 	if !listed {
 		memory = perVCPU * vcpus
 	}
-	return []gcpCharge{{resource: series.resource + " Core", quantity: vcpus}, {resource: series.resource + " Ram", quantity: memory}}, nil
+	return gcpVMCharges(series.resource, vcpus, memory), nil
 }
 
 // gcpCustomCharges bills a custom type's memory up to its series' maximum per
@@ -128,11 +128,17 @@ func gcpCustomCharges(machineType, seriesName, vcpuCount, megabytes string, exte
 	if series.extendedFrom > 0 {
 		base = min(memory, series.extendedFrom*vcpus)
 	}
-	charges := []gcpCharge{{resource: series.custom + " Core", quantity: vcpus}, {resource: series.custom + " Ram", quantity: base}}
+	charges := gcpVMCharges(series.custom, vcpus, base)
 	if memory > base {
 		charges = append(charges, gcpCharge{resource: series.custom + " Extended Ram", quantity: memory - base})
 	}
 	return charges, nil
+}
+
+// gcpVMCharges bills vCPUs and GiB of memory at a resource's Core and Ram
+// rates, the names the catalog's SKU descriptions give them.
+func gcpVMCharges(resource string, vcpus, memoryGiB float64) []gcpCharge {
+	return []gcpCharge{{resource: resource + " Core", quantity: vcpus}, {resource: resource + " Ram", quantity: memoryGiB}}
 }
 
 // gcpCount reads a positive count from a machine type name.
