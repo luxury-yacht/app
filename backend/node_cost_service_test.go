@@ -184,7 +184,7 @@ func TestNodeEstimateExplainsCredentialAndPricingFailures(t *testing.T) {
 	client := cgofake.NewClientset(ec2CostNode("worker"))
 	allowSelfSubjectAccessReviews(client)
 	fixture.setCluster("config:prod", &clusterClients{client: client})
-	resolveErr := fmt.Errorf("%w: %w", costdata.ErrCredentials, errAWSAccessKeyMissing)
+	resolveErr := fmt.Errorf("%w: %w", costdata.ErrCredentials, errCostProviderKeyMissing)
 	service := newNodeCostService(nodeCostSources{
 		resolveProvider: func(string, CostCloud) (costPricingProvider, error) {
 			return costPricingProvider{Name: "billing", Cloud: CostCloudAWS, AWS: costdata.AWSAuthentication{Profile: "billing"}}, resolveErr

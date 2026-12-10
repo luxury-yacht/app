@@ -3,9 +3,9 @@
  *
  * A cost provider's row editor: its name, cloud, kind of credentials and
  * their fields, and the clusters that always use it. The backend lists
- * each cloud's methods; an edit leaves a saved access key alone unless a new
- * one is typed. Azure's public prices need no credentials, so that method has
- * no fields.
+ * each cloud's methods; an edit leaves a saved access key or API key alone
+ * unless a new one is typed. Azure's public prices need no credentials, so
+ * that method has no fields.
  */
 
 import { backend } from '@core/backend-api/models';
@@ -28,11 +28,13 @@ import { handleRowEditorKeyDown } from './SettingsReorderList';
 const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
 const ACCESS_KEY = backend.CostProviderMethod.CostProviderMethodAWSAccessKey;
 const PUBLIC = backend.CostProviderMethod.CostProviderMethodAzurePublic;
+const API_KEY = backend.CostProviderMethod.CostProviderMethodGCPAPIKey;
 
 // The generated enums include an empty value the backend never saves.
 export const CLOUD_LABELS: Record<backend.CostCloud, string> = {
   [backend.CostCloud.CostCloudAWS]: 'AWS',
   [backend.CostCloud.CostCloudAzure]: 'Azure',
+  [backend.CostCloud.CostCloudGCP]: 'GCP',
   [backend.CostCloud.$zero]: '',
 };
 
@@ -40,6 +42,7 @@ export const METHOD_LABELS: Record<backend.CostProviderMethod, string> = {
   [PROFILE]: 'AWS profile',
   [ACCESS_KEY]: 'Access key',
   [PUBLIC]: 'Public',
+  [API_KEY]: 'API key',
   [backend.CostProviderMethod.$zero]: '',
 };
 
@@ -54,6 +57,7 @@ interface ProviderDraft {
   method: backend.CostProviderMethod;
   profile: string;
   accessKey: backend.CostProviderAccessKey;
+  apiKey: string;
   clusterIds: string[];
 }
 
@@ -77,6 +81,7 @@ const draftFor = (
         method: provider.method,
         profile: provider.profile ?? '',
         accessKey: EMPTY_KEY,
+        apiKey: '',
         clusterIds: provider.clusterIds ?? [],
       }
     : {
@@ -85,15 +90,21 @@ const draftFor = (
         method: clouds[0]?.methods?.[0] ?? PROFILE,
         profile: '',
         accessKey: EMPTY_KEY,
+        apiKey: '',
         clusterIds: [],
       };
 
-const keyTyped = ({ accessKey }: ProviderDraft) =>
-  Boolean(accessKey.accessKeyId || accessKey.secretAccessKey || accessKey.sessionToken);
+// Whether the draft types a key for its method.
+const keyTyped = ({ method, accessKey, apiKey }: ProviderDraft) =>
+  method === API_KEY
+    ? Boolean(apiKey)
+    : Boolean(accessKey.accessKeyId || accessKey.secretAccessKey || accessKey.sessionToken);
 
-// An edit of an access-key provider with no key typed keeps the saved key.
+// An edit that keeps a key-storing method and types no key keeps the saved key.
 const keepsSavedKey = (provider: backend.CostProvider | undefined, draft: ProviderDraft) =>
-  provider?.method === ACCESS_KEY && draft.method === ACCESS_KEY && !keyTyped(draft);
+  provider?.method === draft.method &&
+  (draft.method === ACCESS_KEY || draft.method === API_KEY) &&
+  !keyTyped(draft);
 
 const methodReady = (provider: backend.CostProvider | undefined, draft: ProviderDraft) => {
   switch (draft.method) {
@@ -104,6 +115,8 @@ const methodReady = (provider: backend.CostProvider | undefined, draft: Provider
         keepsSavedKey(provider, draft) ||
         Boolean(draft.accessKey.accessKeyId.trim() && draft.accessKey.secretAccessKey.trim())
       );
+    case API_KEY:
+      return keepsSavedKey(provider, draft) || Boolean(draft.apiKey.trim());
     case PUBLIC:
       return true;
     case backend.CostProviderMethod.$zero:
@@ -123,6 +136,7 @@ const requestFor = (
   method: draft.method,
   profile: draft.method === PROFILE ? draft.profile.trim() : '',
   ...(draft.method === ACCESS_KEY && keyTyped(draft) ? { accessKey: draft.accessKey } : {}),
+  ...(draft.method === API_KEY && keyTyped(draft) ? { apiKey: draft.apiKey } : {}),
   clusterIds: draft.clusterIds,
 });
 
@@ -221,6 +235,19 @@ function MethodFields({
           onKeyDown={onKeyDown}
         />
       ));
+    case API_KEY:
+      return (
+        <TextField
+          id={`${idPrefix}-api-key`}
+          label="API key"
+          secret
+          value={draft.apiKey}
+          // Left empty, an edited provider keeps its saved key.
+          placeholder={keepsKey ? 'Saved' : undefined}
+          onChange={(apiKey) => setDraft((current) => ({ ...current, apiKey }))}
+          onKeyDown={onKeyDown}
+        />
+      );
     case PUBLIC:
     case backend.CostProviderMethod.$zero:
       return null;
@@ -298,7 +325,7 @@ export function CostProviderEditor({
           idPrefix={idPrefix}
           draft={draft}
           setDraft={setDraft}
-          keepsKey={provider?.method === ACCESS_KEY}
+          keepsKey={provider?.method === draft.method}
           onKeyDown={onKeyDown}
         />
         <span>Clusters</span>

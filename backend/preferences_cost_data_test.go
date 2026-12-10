@@ -100,6 +100,7 @@ func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T
 	require.Equal(t, []CostCloudMethods{
 		{Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey}},
 		{Cloud: CostCloudAzure, Methods: []CostProviderMethod{CostProviderMethodAzurePublic}},
+		{Cloud: CostCloudGCP, Methods: []CostProviderMethod{CostProviderMethodGCPAPIKey}},
 	}, providers.Clouds)
 	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:prod"))
 
@@ -134,6 +135,17 @@ func TestCostProviderEditsAreValidated(t *testing.T) {
 		"access key, no secret": func(r *SaveCostProviderRequest) {
 			r.Method = CostProviderMethodAWSAccessKey
 			r.AccessKey = &CostProviderAccessKey{AccessKeyID: "AKIATESTONLY"}
+		},
+		"API key, no key": func(r *SaveCostProviderRequest) {
+			r.Cloud, r.Method = CostCloudGCP, CostProviderMethodGCPAPIKey
+		},
+		"API key, blank": func(r *SaveCostProviderRequest) {
+			blank := " "
+			r.Cloud, r.Method, r.APIKey = CostCloudGCP, CostProviderMethodGCPAPIKey, &blank
+		},
+		"API key for a profile": func(r *SaveCostProviderRequest) {
+			apiKey := "fixture-api-key"
+			r.APIKey = &apiKey
 		},
 	} {
 		request := valid
@@ -186,8 +198,8 @@ func TestCostProviderAccessKeysLiveOnlyInTheCredentialStore(t *testing.T) {
 	// Switching to a profile removes the stored key.
 	request.Method, request.Profile = CostProviderMethodAWSProfile, "billing-sso"
 	require.NoError(t, p.SaveCostProvider(request))
-	_, err = p.awsAccessKeys.get(id)
-	require.ErrorIs(t, err, errAWSAccessKeyMissing)
+	_, err = p.costProviderKeys.get(id)
+	require.ErrorIs(t, err, errCostProviderKeyMissing)
 	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:sandbox"))
 
 	// Switching back needs a key again.
@@ -196,17 +208,73 @@ func TestCostProviderAccessKeysLiveOnlyInTheCredentialStore(t *testing.T) {
 	request.AccessKey = &key
 	require.NoError(t, p.SaveCostProvider(request))
 	require.NoError(t, p.DeleteCostProvider(id))
-	_, err = p.awsAccessKeys.get(id)
-	require.ErrorIs(t, err, errAWSAccessKeyMissing)
+	_, err = p.costProviderKeys.get(id)
+	require.ErrorIs(t, err, errCostProviderKeyMissing)
 
 	request.ID = ""
 	require.NoError(t, p.SaveCostProvider(request))
 	providers, err = p.GetCostProviders()
 	require.NoError(t, err)
 	require.NoError(t, p.Reset())
-	_, err = p.awsAccessKeys.get(providers.Providers[0].ID)
-	require.ErrorIs(t, err, errAWSAccessKeyMissing)
+	_, err = p.costProviderKeys.get(providers.Providers[0].ID)
+	require.ErrorIs(t, err, errCostProviderKeyMissing)
 	require.NoFileExists(t, settingsFile)
+}
+
+// A GCP provider's API key lives only in the credential store, survives
+// edits that type no new key, and replaces an AWS access key when a
+// provider moves to GCP.
+func TestGCPProviderAPIKeyLivesOnlyInTheCredentialStore(t *testing.T) {
+	setTestConfigEnv(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	p := newSettingsEffectsTestFixture(t).Preferences
+	apiKey := "AIza-fixture-api-key"
+	request := SaveCostProviderRequest{
+		Name: "pricing", Cloud: CostCloudGCP, Method: CostProviderMethodGCPAPIKey, APIKey: &apiKey,
+		ClusterIDs: []string{"config:gke"},
+	}
+	require.NoError(t, p.SaveCostProvider(request))
+	providers, err := p.GetCostProviders()
+	require.NoError(t, err)
+	id := providers.Providers[0].ID
+	settingsFile, err := p.getSettingsFilePath()
+	require.NoError(t, err)
+	data, err := os.ReadFile(settingsFile)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), apiKey)
+	provider, err := p.resolveCostProvider("config:gke", CostCloudGCP)
+	require.NoError(t, err)
+	require.Equal(t, "pricing", provider.Name)
+	require.Equal(t, costdata.GCPAuthentication{APIKey: apiKey}, provider.GCP)
+
+	// An edit without a key keeps the stored one.
+	request.ID, request.Name, request.APIKey = id, "pricing-renamed", nil
+	require.NoError(t, p.SaveCostProvider(request))
+	provider, err = p.resolveCostProvider("config:gke", CostCloudGCP)
+	require.NoError(t, err)
+	require.Equal(t, "pricing-renamed", provider.Name)
+	require.Equal(t, apiKey, provider.GCP.APIKey)
+
+	// An AWS access-key provider moved to GCP needs an API key, which
+	// replaces its access key.
+	accessKey := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
+	moved := SaveCostProviderRequest{Name: "moved", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &accessKey}
+	require.NoError(t, p.SaveCostProvider(moved))
+	providers, err = p.GetCostProviders()
+	require.NoError(t, err)
+	moved.ID, moved.Cloud, moved.Method, moved.AccessKey = providers.Providers[1].ID, CostCloudGCP, CostProviderMethodGCPAPIKey, nil
+	require.Error(t, p.SaveCostProvider(moved), "a provider moved to GCP needs an API key")
+	movedKey := "AIza-moved-key"
+	moved.APIKey = &movedKey
+	require.NoError(t, p.SaveCostProvider(moved))
+	stored, err := p.costProviderKeys.get(moved.ID)
+	require.NoError(t, err)
+	require.Equal(t, costProviderKey{APIKey: movedKey}, stored)
+
+	require.NoError(t, p.DeleteCostProvider(id))
+	_, err = p.costProviderKeys.get(id)
+	require.ErrorIs(t, err, errCostProviderKeyMissing)
 }
 
 func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testing.T) {
@@ -236,7 +304,7 @@ func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testi
 // failingKeyDeletes is the credential store, except that removing one
 // provider's key fails.
 type failingKeyDeletes struct {
-	awsAccessKeyStore
+	costProviderKeyStore
 	failID string
 }
 
@@ -244,7 +312,7 @@ func (s failingKeyDeletes) delete(id string) error {
 	if id == s.failID {
 		return errors.New("credential store busy")
 	}
-	return s.awsAccessKeyStore.delete(id)
+	return s.costProviderKeyStore.delete(id)
 }
 
 // Factory Reset keeps saved providers and their keys together: when it can't
@@ -256,29 +324,35 @@ func TestResetRestoresProviderKeysWhenItCannotFinish(t *testing.T) {
 	t.Cleanup(keyring.MockInit)
 	p := newSettingsEffectsTestFixture(t).Preferences
 	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
-	for _, name := range []string{"billing", "backup"} {
-		require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
-			Name: name, Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
-		}))
-	}
+	apiKey := "AIza-fixture-api-key"
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
+	}))
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: "backup", Cloud: CostCloudGCP, Method: CostProviderMethodGCPAPIKey, APIKey: &apiKey,
+	}))
 	providers, err := p.GetCostProviders()
 	require.NoError(t, err)
 	require.Len(t, providers.Providers, 2)
 	settingsPath, err := p.getSettingsFilePath()
 	require.NoError(t, err)
+	savedKeys := map[string]costProviderKey{
+		providers.Providers[0].ID: {AccessKey: &key},
+		providers.Providers[1].ID: {APIKey: apiKey},
+	}
 	requireSavedKeys := func() {
 		t.Helper()
 		for _, provider := range providers.Providers {
-			stored, err := p.awsAccessKeys.get(provider.ID)
+			stored, err := p.costProviderKeys.get(provider.ID)
 			require.NoError(t, err, provider.Name)
-			require.Equal(t, key, stored)
+			require.Equal(t, savedKeys[provider.ID], stored)
 		}
 	}
 
-	store := p.awsAccessKeys
-	p.awsAccessKeys = failingKeyDeletes{awsAccessKeyStore: store, failID: providers.Providers[1].ID}
+	store := p.costProviderKeys
+	p.costProviderKeys = failingKeyDeletes{costProviderKeyStore: store, failID: providers.Providers[1].ID}
 	require.Error(t, p.Reset())
-	p.awsAccessKeys = store
+	p.costProviderKeys = store
 	require.FileExists(t, settingsPath)
 	requireSavedKeys()
 
@@ -293,7 +367,7 @@ func TestResetRestoresProviderKeysWhenItCannotFinish(t *testing.T) {
 	require.NoError(t, p.Reset())
 	require.NoFileExists(t, settingsPath)
 	for _, provider := range providers.Providers {
-		_, err := p.awsAccessKeys.get(provider.ID)
-		require.ErrorIs(t, err, errAWSAccessKeyMissing)
+		_, err := p.costProviderKeys.get(provider.ID)
+		require.ErrorIs(t, err, errCostProviderKeyMissing)
 	}
 }

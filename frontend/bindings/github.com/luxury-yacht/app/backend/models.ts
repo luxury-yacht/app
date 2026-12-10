@@ -491,6 +491,7 @@ export enum CostCloud {
 
     CostCloudAWS = "aws",
     CostCloudAzure = "azure",
+    CostCloudGCP = "gcp",
 };
 
 /**
@@ -583,6 +584,12 @@ export enum CostProviderMethod {
      * need no credentials.
      */
     CostProviderMethodAzurePublic = "azure-public",
+
+    /**
+     * CostProviderMethodGCPAPIKey reads GCP's public prices with an API key
+     * kept in the system credential store.
+     */
+    CostProviderMethodGCPAPIKey = "gcp-api-key",
 };
 
 /**
@@ -1314,6 +1321,12 @@ export interface SaveCostProviderRequest {
      * access-key method may omit it to keep the stored key.
      */
     "accessKey"?: CostProviderAccessKey | null;
+
+    /**
+     * APIKey replaces the stored GCP API key. An edit that keeps the API-key
+     * method may omit it to keep the stored key.
+     */
+    "apiKey"?: string | null;
 
     /**
      * ClusterIDs are the clusters that always use this provider. A listed

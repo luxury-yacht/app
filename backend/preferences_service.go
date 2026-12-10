@@ -88,7 +88,7 @@ type PreferencesService struct {
 	shell                 preferencesWindowShell
 	logger                *Logger
 	loadSnapshot          func() (*AppSettings, error)
-	awsAccessKeys         awsAccessKeyStore
+	costProviderKeys      costProviderKeyStore
 }
 
 func NewPreferencesService(
@@ -97,7 +97,7 @@ func NewPreferencesService(
 	logger *Logger,
 	publishers ...preferencesPublisher,
 ) *PreferencesService {
-	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger, awsAccessKeys: keyringAWSAccessKeys{}}
+	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger, costProviderKeys: keyringCostProviderKeys{}}
 	for _, publisher := range publishers {
 		publisher.publishPreferences(preferences)
 	}

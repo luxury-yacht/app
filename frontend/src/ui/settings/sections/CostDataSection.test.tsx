@@ -27,6 +27,8 @@ const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
 const ACCESS_KEY = backend.CostProviderMethod.CostProviderMethodAWSAccessKey;
 const AZURE = backend.CostCloud.CostCloudAzure;
 const PUBLIC = backend.CostProviderMethod.CostProviderMethodAzurePublic;
+const GCP = backend.CostCloud.CostCloudGCP;
+const API_KEY = backend.CostProviderMethod.CostProviderMethodGCPAPIKey;
 
 const setInputValue = (input: HTMLInputElement, value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
@@ -137,10 +139,11 @@ beforeEach(async () => {
     clouds: [
       { cloud: AWS, methods: [PROFILE, ACCESS_KEY] },
       { cloud: AZURE, methods: [PUBLIC] },
+      { cloud: GCP, methods: [API_KEY] },
     ],
   }));
   app.backend.answer('SaveCostProvider', (request) => {
-    const { accessKey: _accessKey, ...fields } = request;
+    const { accessKey: _accessKey, apiKey: _apiKey, ...fields } = request;
     const saved = { ...fields, id: request.id || `id-${request.name}` };
     const index = providers.findIndex((provider) => provider.id === saved.id);
     providers.splice(index < 0 ? providers.length : index, index < 0 ? 0 : 1, saved);
@@ -229,6 +232,46 @@ describe('CostDataSection providers', () => {
     expect(group.textContent).toContain('public');
     expect(providerRow('public').textContent).toContain('Public');
     expect(defaultNames()).toEqual(['public']);
+  });
+
+  it('adds a GCP provider with a masked API key, and keeps the saved key when an edit types none', async () => {
+    await click(buttonWithText('Add provider'));
+    await chooseOption('Cloud', 'GCP');
+    expect(editorFields()).toEqual(['Name', 'API key']);
+    expect(field('API key').type).toBe('password');
+    await fill({ Name: 'pricing', 'API key': 'AIza-fixture-api-key' });
+    await click(labeled('Save provider'));
+    expect(savedRequests()).toEqual([
+      {
+        id: '',
+        name: 'pricing',
+        cloud: GCP,
+        method: API_KEY,
+        profile: '',
+        apiKey: 'AIza-fixture-api-key',
+        clusterIds: [],
+      },
+    ]);
+    expect(labeled('GCP providers').textContent).toContain('pricing');
+    expect(providerRow('pricing').textContent).toContain('API key');
+
+    await click(
+      requireValue(
+        providerRow('pricing').querySelector<HTMLButtonElement>('[aria-label="Edit provider"]'),
+        'expected the edit button'
+      )
+    );
+    expect(field('API key').value).toBe('');
+    await fill({ Name: 'pricing-renamed' });
+    await click(labeled('Save provider'));
+    expect(savedRequests()[1]).toEqual({
+      id: 'id-pricing',
+      name: 'pricing-renamed',
+      cloud: GCP,
+      method: API_KEY,
+      profile: '',
+      clusterIds: [],
+    });
   });
 
   it('edits a provider without resending its saved access key, and cancels without saving', async () => {

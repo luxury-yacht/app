@@ -17,6 +17,7 @@ type CostCloud string
 const (
 	CostCloudAWS   CostCloud = "aws"
 	CostCloudAzure CostCloud = "azure"
+	CostCloudGCP   CostCloud = "gcp"
 )
 
 // CostProviderMethod is how a cost provider signs in to its cloud.
@@ -31,6 +32,9 @@ const (
 	// CostProviderMethodAzurePublic reads Azure's public retail prices, which
 	// need no credentials.
 	CostProviderMethodAzurePublic CostProviderMethod = "azure-public"
+	// CostProviderMethodGCPAPIKey reads GCP's public prices with an API key
+	// kept in the system credential store.
+	CostProviderMethodGCPAPIKey CostProviderMethod = "gcp-api-key"
 )
 
 // CostCloudMethods is a supported cloud and its sign-in methods.
@@ -43,6 +47,7 @@ type CostCloudMethods struct {
 var costProviderClouds = []CostCloudMethods{
 	{Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey}},
 	{Cloud: CostCloudAzure, Methods: []CostProviderMethod{CostProviderMethodAzurePublic}},
+	{Cloud: CostCloudGCP, Methods: []CostProviderMethod{CostProviderMethodGCPAPIKey}},
 }
 
 // settingsCostProvider is a saved provider. An access-key provider's key lives
@@ -56,8 +61,9 @@ type settingsCostProvider struct {
 	Profile string `json:"profile,omitempty"`
 }
 
-func (provider settingsCostProvider) usesAccessKey() bool {
-	return provider.Method == CostProviderMethodAWSAccessKey
+// storesKey reports whether the provider keeps a key in the credential store.
+func (provider settingsCostProvider) storesKey() bool {
+	return provider.Method == CostProviderMethodAWSAccessKey || provider.Method == CostProviderMethodGCPAPIKey
 }
 
 // CostProvider is a saved provider as Settings lists it.
@@ -95,6 +101,9 @@ type SaveCostProviderRequest struct {
 	// AccessKey replaces the stored access key. An edit that keeps the
 	// access-key method may omit it to keep the stored key.
 	AccessKey *CostProviderAccessKey `json:"accessKey,omitempty"`
+	// APIKey replaces the stored GCP API key. An edit that keeps the API-key
+	// method may omit it to keep the stored key.
+	APIKey *string `json:"apiKey,omitempty"`
 	// ClusterIDs are the clusters that always use this provider. A listed
 	// cluster leaves any other provider it was assigned to.
 	ClusterIDs []string `json:"clusterIds"`
@@ -124,6 +133,10 @@ func (p *PreferencesService) SaveCostProvider(request SaveCostProviderRequest) e
 	if err != nil {
 		return err
 	}
+	key, err := typedCostProviderKey(request)
+	if err != nil {
+		return err
+	}
 	clusterIDs, err := costProviderClusterIDs(request.ClusterIDs)
 	if err != nil {
 		return err
@@ -142,7 +155,7 @@ func (p *PreferencesService) SaveCostProvider(request SaveCostProviderRequest) e
 	if next.ID == "" {
 		next.ID = uuid.NewString()
 	}
-	undo, err := p.stageCostProviderKey(previous, next, request.AccessKey)
+	undo, err := p.stageCostProviderKey(previous, next, key)
 	if err != nil {
 		return err
 	}
@@ -297,66 +310,6 @@ func (settings *settingsFile) costProviderFor(clusterID string, cloud CostCloud)
 	return settings.CostProviders[index], true
 }
 
-// stageCostProviderKey applies the credential-store change an edit or delete
-// needs and returns how to undo it if settings cannot be saved.
-func (p *PreferencesService) stageCostProviderKey(previous, next settingsCostProvider, key *CostProviderAccessKey) (func() error, error) {
-	switch {
-	case next.usesAccessKey() && key != nil:
-		return p.replaceCostProviderKey(previous, next.ID, *key)
-	case next.usesAccessKey():
-		if !previous.usesAccessKey() {
-			return nil, fmt.Errorf("an access key ID and secret access key are required")
-		}
-		return func() error { return nil }, nil
-	case previous.usesAccessKey():
-		return p.removeCostProviderKey(previous.ID)
-	default:
-		return func() error { return nil }, nil
-	}
-}
-
-func (p *PreferencesService) replaceCostProviderKey(previous settingsCostProvider, id string, key CostProviderAccessKey) (func() error, error) {
-	key = CostProviderAccessKey{
-		AccessKeyID:     strings.TrimSpace(key.AccessKeyID),
-		SecretAccessKey: strings.TrimSpace(key.SecretAccessKey),
-		SessionToken:    strings.TrimSpace(key.SessionToken),
-	}
-	if key.AccessKeyID == "" || key.SecretAccessKey == "" {
-		return nil, fmt.Errorf("an access key ID and secret access key are required")
-	}
-	restore := func() error { return p.awsAccessKeys.delete(id) }
-	if previous.usesAccessKey() {
-		old, err := p.awsAccessKeys.get(id)
-		if err != nil && !errors.Is(err, errAWSAccessKeyMissing) {
-			return nil, err
-		}
-		if err == nil {
-			restore = func() error { return p.awsAccessKeys.set(id, old) }
-		}
-	}
-	if err := p.awsAccessKeys.set(id, key); err != nil {
-		return nil, err
-	}
-	return restore, nil
-}
-
-func (p *PreferencesService) removeCostProviderKey(id string) (func() error, error) {
-	old, err := p.awsAccessKeys.get(id)
-	if err != nil && !errors.Is(err, errAWSAccessKeyMissing) {
-		return nil, err
-	}
-	hadKey := err == nil
-	if err := p.awsAccessKeys.delete(id); err != nil {
-		return nil, err
-	}
-	return func() error {
-		if hadKey {
-			return p.awsAccessKeys.set(id, old)
-		}
-		return nil
-	}, nil
-}
-
 // saveOrUndo saves settings, undoing a staged credential-store change if the
 // save fails.
 func (p *PreferencesService) saveOrUndo(settings *settingsFile, undo func() error) error {
@@ -372,9 +325,10 @@ type costPricingProvider struct {
 	// Name is the provider's display name, for logs.
 	Name  string
 	Cloud CostCloud
-	// AWS signs an AWS provider's price requests; an Azure provider reads
-	// public prices and has none.
+	// AWS signs an AWS provider's price requests, and GCP carries a GCP
+	// provider's API key; an Azure provider reads public prices and has none.
 	AWS costdata.AWSAuthentication
+	GCP costdata.GCPAuthentication
 }
 
 func (provider costPricingProvider) configured() bool {
