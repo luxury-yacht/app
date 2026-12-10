@@ -822,7 +822,7 @@ func TestReleasePublishingJobsUseCanonicalMiseToolchain(t *testing.T) {
 	require.NotContains(t, workflow, "setup-node:")
 	require.NotContains(t, workflow, "install-wails:")
 
-	require.Contains(t, setupAction, "uses: jdx/mise-action@v4")
+	require.Contains(t, setupAction, "uses: jdx/mise-action@v5")
 	require.NotContains(t, setupAction, "install_args:")
 	require.NotContains(t, setupAction, "setup-node:")
 	require.NotContains(t, setupAction, "install-wails:")

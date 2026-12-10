@@ -4,7 +4,7 @@ inputs:
   install-linux-deps:
     description: Whether to install Linux build dependencies.
     required: false
-    default: 'false'
+    default: "false"
 runs:
   using: composite
   steps:
@@ -21,4 +21,4 @@ runs:
         sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev rpm
 
     - name: Setup Mise toolchain
-      uses: jdx/mise-action@v4
+      uses: jdx/mise-action@v5
