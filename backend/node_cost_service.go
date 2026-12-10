@@ -37,7 +37,7 @@ const (
 	CostPricingIssueCredentials CostPricingIssue = "credentials"
 	// CostPricingIssueAccessDenied: AWS denied pricing:GetProducts.
 	CostPricingIssueAccessDenied CostPricingIssue = "access-denied"
-	// CostPricingIssueRateMissing: the price list had no usable on-demand rate.
+	// CostPricingIssueRateMissing: the price list had no usable rate.
 	CostPricingIssueRateMissing CostPricingIssue = "rate-missing"
 	// CostPricingIssueRequestFailed: network, throttling, timeout, or a cloud
 	// pricing service failure.
@@ -118,15 +118,15 @@ func (s *NodeCostService) estimateVMNode(ctx context.Context, clusterID string, 
 	if !provider.configured() {
 		return NodeCostEstimate{Status: NodeCostEstimateStatusUnconfigured}, nil
 	}
-	region, instance := node.Labels[corev1.LabelTopologyRegion], node.Labels[corev1.LabelInstanceTypeStable]
-	if region == "" || instance == "" {
+	vm := nodeVM(node)
+	if vm.Region == "" || vm.InstanceType == "" {
 		return NodeCostEstimate{Status: NodeCostEstimateStatusUnavailable}, nil
 	}
 	rates, err := s.openComputeRates(ctx, provider)
 	if err != nil {
 		return s.unavailableEstimate(clusterID, provider, err), nil
 	}
-	rate, err := rates.VM(ctx, region, instance)
+	rate, err := rates.VM(ctx, vm)
 	if err != nil {
 		return s.unavailableEstimate(clusterID, provider, err), nil
 	}

@@ -13,9 +13,10 @@ import restypes "github.com/luxury-yacht/app/backend/resources/types"
 
 // NodeDetails represents comprehensive node information for the object panel.
 type NodeDetails struct {
-	// ListPriceEligible marks a node a public on-demand VM list price covers.
-	ListPriceEligible bool   `json:"listPriceEligible,omitempty"`
-	Name              string `json:"name"`
+	// ListPriceCapacity is how the node's VM is bought when a public VM list
+	// price covers it; empty when none does.
+	ListPriceCapacity ListPriceCapacity `json:"listPriceCapacity,omitempty"`
+	Name              string            `json:"name"`
 	restypes.StatusProjection
 	Unschedulable     bool                     `json:"unschedulable"`
 	Roles             string                   `json:"roles"`

@@ -566,7 +566,7 @@ func addCPUAndMemory(resources corev1.ResourceList, cpuTotal, memoryTotal *int64
 
 func newNodeDetails(node *corev1.Node, model resourcemodel.ResourceModel, pods nodePodProjection) *NodeDetails {
 	return &NodeDetails{
-		ListPriceEligible: ListPriceCloud(node) != "",
+		ListPriceCapacity: NodeListPriceCapacity(node),
 		Name:              node.Name,
 		StatusProjection:  restypes.NewStatusProjection(model.Status),
 		Unschedulable:     node.Spec.Unschedulable,

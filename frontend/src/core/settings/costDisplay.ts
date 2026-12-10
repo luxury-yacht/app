@@ -26,9 +26,9 @@ export function describePricingIssue(issue: backend.CostPricingIssue | undefined
     case Issue.CostPricingIssueCredentials:
       return "AWS could not use the provider's credentials. Check the provider in Settings → Cost Data.";
     case Issue.CostPricingIssueAccessDenied:
-      return 'The AWS provider is not allowed to call pricing:GetProducts.';
+      return 'The AWS provider is not allowed to read prices (pricing:GetProducts, and ec2:DescribeSpotPriceHistory for Spot nodes).';
     case Issue.CostPricingIssueRateMissing:
-      return 'The price list had no usable on-demand rate for some capacity.';
+      return 'The price list had no usable rate for some capacity.';
     case Issue.CostPricingIssueRequestFailed:
     case Issue.$zero:
     case undefined:

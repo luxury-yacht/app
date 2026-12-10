@@ -21,33 +21,33 @@ import (
 
 type fixtureComputeRates struct{}
 
-func (fixtureComputeRates) VM(context.Context, string, string) (float64, error) { return 1, nil }
+func (fixtureComputeRates) VM(context.Context, costdata.VM) (float64, error) { return 1, nil }
 func (fixtureComputeRates) Fargate(context.Context, string) (costdata.FargateRates, error) {
 	return costdata.FargateRates{CPU: 1, Memory: 2}, nil
 }
 
 type failingComputeRates struct{ err error }
 
-func (rates failingComputeRates) VM(context.Context, string, string) (float64, error) {
+func (rates failingComputeRates) VM(context.Context, costdata.VM) (float64, error) {
 	return 0, rates.err
 }
 func (rates failingComputeRates) Fargate(context.Context, string) (costdata.FargateRates, error) {
 	return costdata.FargateRates{}, rates.err
 }
 
-// vmRateFunc prices on-demand VMs with a function.
-type vmRateFunc func(region, instanceType string) (float64, error)
+// vmRateFunc prices VMs with a function.
+type vmRateFunc func(vm costdata.VM) (float64, error)
 
-func (price vmRateFunc) VM(_ context.Context, region, instanceType string) (float64, error) {
-	return price(region, instanceType)
+func (price vmRateFunc) VM(_ context.Context, vm costdata.VM) (float64, error) {
+	return price(vm)
 }
 
 // pricedBy opens each provider's price lookup as one function of the
-// provider, region, and instance type.
-func pricedBy(price func(provider costPricingProvider, region, instanceType string) (float64, error)) func(context.Context, costPricingProvider) (computeRates, error) {
+// provider and the VM.
+func pricedBy(price func(provider costPricingProvider, vm costdata.VM) (float64, error)) func(context.Context, costPricingProvider) (computeRates, error) {
 	return func(_ context.Context, provider costPricingProvider) (computeRates, error) {
-		return vmRateFunc(func(region, instanceType string) (float64, error) {
-			return price(provider, region, instanceType)
+		return vmRateFunc(func(vm costdata.VM) (float64, error) {
+			return price(provider, vm)
 		}), nil
 	}
 }
@@ -204,7 +204,7 @@ func TestClusterCostReportExplainsAndLogsPricingFailuresOnce(t *testing.T) {
 }
 
 // An AKS cluster is priced only by an Azure provider, which reads public
-// prices with no credentials; Spot capacity stays unpriced.
+// prices with no credentials; Spot capacity is charged the Spot rate.
 func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	setTestConfigEnv(t)
 	preferences := newSettingsEffectsTestFixture(t).Preferences
@@ -219,8 +219,11 @@ func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 		readCostPods:    fixture.gateway.readClusterCostPods,
 	}, nil)
 	var priced []string
-	service.openComputeRates = pricedBy(func(provider costPricingProvider, region, size string) (float64, error) {
-		priced = append(priced, fmt.Sprintf("%s/%s %s %s", provider.Cloud, provider.Name, region, size))
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, vm costdata.VM) (float64, error) {
+		priced = append(priced, fmt.Sprintf("%s/%s %s %s spot=%t", provider.Cloud, provider.Name, vm.Region, vm.InstanceType, vm.Spot))
+		if vm.Spot {
+			return 0.038554, nil
+		}
 		return 0.192, nil
 	})
 
@@ -238,9 +241,38 @@ func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusReady, report.Status)
 	require.Equal(t, 2, report.TotalNodes)
-	require.Equal(t, 1, report.PricedNodes, "Spot capacity stays unpriced")
-	require.Equal(t, 0.192, report.TotalHourlyUSD)
-	require.Equal(t, []string{"azure/public eastus Standard_D4s_v3"}, priced)
+	require.Equal(t, 2, report.PricedNodes)
+	require.InDelta(t, 0.192+0.038554, report.TotalHourlyUSD, 1e-9)
+	require.ElementsMatch(t, []string{
+		"azure/public eastus Standard_D4s_v3 spot=false",
+		"azure/public eastus Standard_D4s_v3 spot=true",
+	}, priced)
+}
+
+// A Spot EC2 node is charged its availability zone's Spot rate, never the
+// on-demand rate of its instance type.
+func TestClusterCostReportChargesSpotEC2NodesTheirZonesSpotRate(t *testing.T) {
+	spot := ec2CostNode("spot")
+	spot.Labels["karpenter.sh/capacity-type"] = "spot"
+	spot.Labels[corev1.LabelTopologyZone] = "us-east-1b"
+	service, _ := costReportService(t, ec2CostNode("worker"), spot)
+	var priced []costdata.VM
+	service.openComputeRates = pricedBy(func(_ costPricingProvider, vm costdata.VM) (float64, error) {
+		priced = append(priced, vm)
+		if vm.Spot {
+			return 0.25, nil
+		}
+		return 1, nil
+	})
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.Equal(t, 2, report.PricedNodes)
+	require.Equal(t, 1.25, report.TotalHourlyUSD)
+	require.ElementsMatch(t, []costdata.VM{
+		{Region: "us-east-1", InstanceType: "c6a.large"},
+		{Region: "us-east-1", Zone: "us-east-1b", InstanceType: "c6a.large", Spot: true},
+	}, priced)
 }
 
 // Each provider opens its own cloud's price lookup: an Azure provider reads

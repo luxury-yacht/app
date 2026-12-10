@@ -102,7 +102,7 @@ export const unpricedNodeCount = (report: backend.ClusterCostReport) =>
 export const unpricedNodesReason = ({ pricingIssue }: backend.ClusterCostReport) =>
   pricingIssue
     ? describePricingIssue(pricingIssue)
-    : 'Only Linux EC2, EKS Fargate, and on-demand Azure VM nodes with region and instance-type labels can be priced.';
+    : 'Only Linux EC2, EKS Fargate, and Azure VM nodes with region and instance-type labels can be priced; EC2 Spot nodes also need a zone label.';
 
 /** The report on screen, if it has prices to show. */
 export const readyCostReport = (state: ClusterCostReportState) =>
@@ -125,7 +125,7 @@ function reportStatusMessage({ status, pricingIssue }: backend.ClusterCostReport
     case Status.ClusterCostReportStatusEmpty:
       return 'No nodes are available to price.';
     case Status.ClusterCostReportStatusUnsupported:
-      return 'No Linux EC2, EKS Fargate, or on-demand Azure VM nodes were found.';
+      return 'No Linux EC2, EKS Fargate, or Azure VM nodes were found.';
     // A ready report shows its rows instead of a message.
     case Status.ClusterCostReportStatusReady:
     case Status.ClusterCostReportStatusUnavailable:

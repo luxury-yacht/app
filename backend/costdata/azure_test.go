@@ -52,10 +52,11 @@ func azureRetailServer(t *testing.T, pages ...[]map[string]any) (*httptest.Serve
 	return server, &filters
 }
 
-func TestAzureVMPriceIsTheLinuxPayAsYouGoRateAcrossPages(t *testing.T) {
+func TestAzureVMPriceIsTheLinuxRateForTheCapacityAcrossPages(t *testing.T) {
 	server, filters := azureRetailServer(t,
 		[]map[string]any{
 			azureRetailRow("Virtual Machines DSv3 Series Windows", "D4s v3", 0.376),
+			azureRetailRow("Virtual Machines DSv3 Series Windows", "D4s v3 Spot", 0.075501),
 			azureRetailRow("Virtual Machines DSv3 Series", "D4s v3 Spot", 0.038554),
 		},
 		[]map[string]any{
@@ -67,13 +68,18 @@ func TestAzureVMPriceIsTheLinuxPayAsYouGoRateAcrossPages(t *testing.T) {
 	)
 	lookup := NewAzurePriceLookup(server.Client(), server.URL+"/api/retail/prices")
 
-	price, err := lookup.VM(t.Context(), "eastus", "Standard_D4s_v3")
+	price, err := lookup.VM(t.Context(), VM{Region: "eastus", InstanceType: "Standard_D4s_v3"})
 	require.NoError(t, err)
 	require.Equal(t, 0.192, price)
 	require.Len(t, *filters, 2, "the second page must be read")
 	require.Equal(t,
 		"serviceName eq 'Virtual Machines' and priceType eq 'Consumption' and armRegionName eq 'eastus' and armSkuName eq 'Standard_D4s_v3'",
 		(*filters)[0])
+
+	// Spot capacity is the Linux Spot row of the same size and region.
+	price, err = lookup.VM(t.Context(), VM{Region: "eastus", InstanceType: "Standard_D4s_v3", Spot: true})
+	require.NoError(t, err)
+	require.Equal(t, 0.038554, price)
 }
 
 func TestAzureVMPriceNeedsOneLinuxPayAsYouGoRate(t *testing.T) {
@@ -91,7 +97,7 @@ func TestAzureVMPriceNeedsOneLinuxPayAsYouGoRate(t *testing.T) {
 		},
 	} {
 		server, _ := azureRetailServer(t, rows)
-		_, err := NewAzurePriceLookup(server.Client(), server.URL+"/api/retail/prices").VM(t.Context(), "eastus", "Standard_D4s_v3")
+		_, err := NewAzurePriceLookup(server.Client(), server.URL+"/api/retail/prices").VM(t.Context(), VM{Region: "eastus", InstanceType: "Standard_D4s_v3"})
 		require.ErrorIs(t, err, ErrRateMissing, name)
 	}
 }
@@ -108,7 +114,7 @@ func TestAzureVMPriceFollowsNoPageLinkOffTheEndpoint(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := NewAzurePriceLookup(server.Client(), server.URL+"/api/retail/prices").VM(t.Context(), "eastus", "Standard_D4s_v3")
+	_, err := NewAzurePriceLookup(server.Client(), server.URL+"/api/retail/prices").VM(t.Context(), VM{Region: "eastus", InstanceType: "Standard_D4s_v3"})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrRateMissing, "a bad page link is a failed request, not a missing rate")
 	require.Zero(t, elsewhere.Load())
@@ -117,7 +123,7 @@ func TestAzureVMPriceFollowsNoPageLinkOffTheEndpoint(t *testing.T) {
 		http.Error(w, "busy", http.StatusTooManyRequests)
 	}))
 	t.Cleanup(failing.Close)
-	_, err = NewAzurePriceLookup(failing.Client(), failing.URL+"/api/retail/prices").VM(t.Context(), "eastus", "Standard_D4s_v3")
+	_, err = NewAzurePriceLookup(failing.Client(), failing.URL+"/api/retail/prices").VM(t.Context(), VM{Region: "eastus", InstanceType: "Standard_D4s_v3"})
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrRateMissing)
 }

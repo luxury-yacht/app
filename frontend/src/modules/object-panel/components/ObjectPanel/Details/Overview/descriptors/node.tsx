@@ -139,10 +139,14 @@ export const nodeDescriptor: OverviewDescriptor<NodeDetails> = {
       { field: 'roles', label: 'Roles', hidden: (d) => !d.roles, render: renderRoles },
       {
         kind: 'widget',
-        consumes: ['listPriceEligible'],
+        consumes: ['listPriceCapacity'],
         render: (d, { objectRef }) =>
-          d.listPriceEligible && objectRef ? (
-            <NodeCostItem key={objectPanelId(objectRef)} target={objectRef} />
+          d.listPriceCapacity && objectRef ? (
+            <NodeCostItem
+              key={objectPanelId(objectRef)}
+              target={objectRef}
+              capacity={d.listPriceCapacity}
+            />
           ) : null,
       },
 

@@ -1,4 +1,4 @@
-import { backend } from '@core/backend-api/models';
+import { backend, nodes } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { onCostProvidersChanged } from '@core/settings/costProviders';
@@ -16,11 +16,24 @@ type EstimateState =
 
 const EstimateStatus = backend.NodeCostEstimateStatus;
 
-function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): ReactNode {
+// How a list-priced node's VM is bought; a node no list price covers has no price item.
+type PricedCapacity = Exclude<nodes.ListPriceCapacity, nodes.ListPriceCapacity.$zero>;
+
+// The capacity a price is for, named after it.
+const CAPACITY_LABELS: Record<PricedCapacity, string> = {
+  [nodes.ListPriceCapacity.ListPriceOnDemand]: 'On-Demand',
+  [nodes.ListPriceCapacity.ListPriceSpot]: 'Spot',
+};
+
+function estimateLabel(
+  estimate: backend.NodeCostEstimate,
+  exact: boolean,
+  capacity: PricedCapacity
+): ReactNode {
   switch (estimate.status) {
     case EstimateStatus.NodeCostEstimateStatusEstimated:
       return typeof estimate.hourlyUSD === 'number'
-        ? `${formatCostUSD(estimate.hourlyUSD, exact)} USD/hour`
+        ? `${formatCostUSD(estimate.hourlyUSD, exact)} USD/hour (${CAPACITY_LABELS[capacity]})`
         : 'Unavailable';
     case EstimateStatus.NodeCostEstimateStatusUnconfigured:
       return <AddCostProviderMessage />;
@@ -36,14 +49,14 @@ function estimateLabel(estimate: backend.NodeCostEstimate, exact: boolean): Reac
   }
 }
 
-function stateLabel(state: EstimateState, exact: boolean): ReactNode {
+function stateLabel(state: EstimateState, exact: boolean, capacity: PricedCapacity): ReactNode {
   switch (state.status) {
     case 'loading':
       return 'Loading…';
     case 'failed':
       return 'Unavailable';
     case 'read':
-      return estimateLabel(state.estimate, exact);
+      return estimateLabel(state.estimate, exact, capacity);
     case 'idle':
     case 'paused':
       return null;
@@ -58,7 +71,14 @@ const canRetryEstimate = (state: EstimateState) =>
   (state.status === 'read' &&
     state.estimate.status === EstimateStatus.NodeCostEstimateStatusUnavailable);
 
-export function NodeCostItem({ target }: Readonly<{ target: ObjectPanelRef }>) {
+export function NodeCostItem({
+  target,
+  capacity,
+}: Readonly<{
+  target: ObjectPanelRef;
+  /** How the node's VM is bought, which decides the rate it is estimated at. */
+  capacity: PricedCapacity;
+}>) {
   const { clusterId, group, version, kind, namespace, name } = target;
   const exact = usePreference('useExactCostPrecision');
   const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
@@ -94,14 +114,14 @@ export function NodeCostItem({ target }: Readonly<{ target: ObjectPanelRef }>) {
     };
   }, [clusterId, group, version, kind, namespace, name, request]);
 
-  const label = stateLabel(estimate, exact);
+  const label = stateLabel(estimate, exact, capacity);
   const canRetry = canRetryEstimate(estimate);
   if (!label && !canRetry) {
     return null;
   }
   return (
     <OverviewItem
-      label="On-demand estimate"
+      label="Cost"
       value={
         <span className="node-overview-price">
           {label && <output>{label}</output>}

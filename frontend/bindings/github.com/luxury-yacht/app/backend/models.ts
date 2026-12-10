@@ -524,7 +524,7 @@ export enum CostPricingIssue {
     CostPricingIssueAccessDenied = "access-denied",
 
     /**
-     * CostPricingIssueRateMissing: the price list had no usable on-demand rate.
+     * CostPricingIssueRateMissing: the price list had no usable rate.
      */
     CostPricingIssueRateMissing = "rate-missing",
 

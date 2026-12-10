@@ -83,9 +83,9 @@ type clusterPricing struct {
 	rates    computeRates
 }
 
-// computeRates prices one cloud's on-demand Linux VMs.
+// computeRates prices one cloud's Linux VMs, on demand or Spot.
 type computeRates interface {
-	VM(ctx context.Context, region, instanceType string) (float64, error)
+	VM(ctx context.Context, vm costdata.VM) (float64, error)
 }
 
 // fargateRates prices EKS Fargate capacity; only the AWS lookup has it.
@@ -307,10 +307,6 @@ func costNodeRef(clusterID, name string) resourcemodel.ResourceRef {
 	return resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Node", Name: name}
 }
 
-type computePriceKey struct {
-	region, instance string
-}
-
 type cachedComputeRate[T any] struct {
 	rate T
 	err  error
@@ -324,7 +320,7 @@ func isFargateNode(node *corev1.Node) bool {
 // type. It returns the first lookup failure alongside the nodes it could
 // price.
 func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, source []corev1.Node, billed map[string]costdata.Resources, provider computeRates) ([]costdata.PricedNode, error) {
-	vms := make(map[computePriceKey]cachedComputeRate[float64])
+	vms := make(map[costdata.VM]cachedComputeRate[float64])
 	fargate := make(map[string]cachedComputeRate[costdata.FargateRates])
 	fargateProvider, _ := provider.(fargateRates)
 	priced := make([]costdata.PricedNode, 0, len(source))
@@ -341,7 +337,7 @@ func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, s
 			price.BillFullCostToPods = true
 			price.HourlyCostUSD, ok, err = fargateNodeRate(ctx, region, billed, node.Name, fargate, fargateProvider)
 		case nodes.ListPriceCloud(node) != "":
-			price.HourlyCostUSD, ok, err = vmNodeRate(ctx, computePriceKey{region, node.Labels[corev1.LabelInstanceTypeStable]}, vms, provider)
+			price.HourlyCostUSD, ok, err = vmNodeRate(ctx, nodeVM(node), vms, provider)
 		}
 		if ok {
 			priced = append(priced, price)
@@ -353,15 +349,25 @@ func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, s
 	return priced, firstErr
 }
 
-func vmNodeRate(ctx context.Context, key computePriceKey, prices map[computePriceKey]cachedComputeRate[float64], provider computeRates) (float64, bool, error) {
-	if key.instance == "" {
+// nodeVM describes the VM a list-priced node runs on.
+func nodeVM(node *corev1.Node) costdata.VM {
+	return costdata.VM{
+		Region:       node.Labels[corev1.LabelTopologyRegion],
+		Zone:         node.Labels[corev1.LabelTopologyZone],
+		InstanceType: node.Labels[corev1.LabelInstanceTypeStable],
+		Spot:         nodes.NodeListPriceCapacity(node) == nodes.ListPriceSpot,
+	}
+}
+
+func vmNodeRate(ctx context.Context, vm costdata.VM, prices map[costdata.VM]cachedComputeRate[float64], provider computeRates) (float64, bool, error) {
+	if vm.InstanceType == "" {
 		return 0, false, nil
 	}
-	price, seen := prices[key]
+	price, seen := prices[vm]
 	if !seen {
-		rate, err := provider.VM(ctx, key.region, key.instance)
+		rate, err := provider.VM(ctx, vm)
 		price = cachedComputeRate[float64]{rate, err}
-		prices[key] = price
+		prices[vm] = price
 	}
 	return price.rate, price.err == nil, price.err
 }

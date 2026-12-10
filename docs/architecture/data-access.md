@@ -100,6 +100,10 @@ cloud, through `PreferencesService`. Any provider change can change which provid
 uses, so every change notifies all open estimates and cost reports after the
 new settings are saved. The estimate has its own request deadline and
 failure state. Kubernetes details stay available when pricing is unavailable.
+A node labelled Spot (by Karpenter, an EKS managed node group, or an AKS node
+pool) is estimated at its cloud's current Spot price: AWS sets it per
+availability zone and serves it from EC2, which needs
+`ec2:DescribeSpotPriceHistory`; Azure lists it beside the pay-as-you-go rate.
 An unavailable estimate or report carries a typed pricing issue: credentials,
 access denied, missing rate, or request failed. The UI names what to fix, and
 `NodeCostService` writes the cloud's detail to the application log once per cluster,

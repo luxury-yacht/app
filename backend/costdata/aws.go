@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -29,14 +31,19 @@ var (
 	// pricing request.
 	ErrAccessDenied = errors.New("AWS denied the pricing request")
 	// ErrRateMissing means the price list returned no single usable hourly rate.
-	ErrRateMissing = errors.New("the price list has no usable on-demand rate")
+	ErrRateMissing = errors.New("the price list has no usable rate")
 )
 
-// credentialErrorCodes are the AWS JSON-protocol codes for rejected credentials.
+// credentialErrorCodes are the AWS codes for rejected credentials: the Price
+// List API's JSON-protocol codes, and EC2's AuthFailure.
 var credentialErrorCodes = []string{
 	"UnrecognizedClientException", "InvalidSignatureException", "IncompleteSignature",
-	"ExpiredTokenException", "InvalidClientTokenId", "SignatureDoesNotMatch",
+	"ExpiredTokenException", "InvalidClientTokenId", "SignatureDoesNotMatch", "AuthFailure",
 }
+
+// accessDeniedErrorCodes are the Price List API's and EC2's codes for a
+// request the credentials may not make.
+var accessDeniedErrorCodes = []string{"AccessDeniedException", "UnauthorizedOperation"}
 
 // classifyPricingRequestError marks an AWS API error that the provider's
 // credentials or permissions caused. Other errors (network, throttling, service
@@ -47,7 +54,7 @@ func classifyPricingRequestError(err error) error {
 		return err
 	}
 	switch {
-	case apiErr.ErrorCode() == "AccessDeniedException":
+	case slices.Contains(accessDeniedErrorCodes, apiErr.ErrorCode()):
 		return fmt.Errorf("%w: %w", ErrAccessDenied, err)
 	case slices.Contains(credentialErrorCodes, apiErr.ErrorCode()):
 		return fmt.Errorf("%w: %w", ErrCredentials, err)
@@ -69,6 +76,14 @@ type AWSAuthentication struct {
 
 type AWSPriceLookup struct {
 	client *pricing.Client
+	// credentials sign EC2 Spot price requests.
+	credentials aws.CredentialsProvider
+	// httpClient sends EC2 Spot price requests: the config's client when the
+	// profile sets one (a CA bundle, say), so they go out like the Price List
+	// API's.
+	httpClient aws.HTTPClient
+	// ec2Endpoint is the EC2 endpoint of a region.
+	ec2Endpoint func(region string) string
 }
 
 func NewAWSPriceLookup(ctx context.Context, auth AWSAuthentication) (*AWSPriceLookup, error) {
@@ -95,14 +110,27 @@ func NewAWSPriceLookup(ctx context.Context, auth AWSAuthentication) (*AWSPriceLo
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCredentials, err)
 	}
-	return &AWSPriceLookup{client: pricing.NewFromConfig(cfg)}, nil
+	httpClient := cfg.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	return &AWSPriceLookup{
+		client:      pricing.NewFromConfig(cfg),
+		credentials: cfg.Credentials,
+		httpClient:  httpClient,
+		ec2Endpoint: ec2Endpoint,
+	}, nil
 }
 
-// VM returns the public Linux shared-tenancy EC2 compute rate in USD per hour.
-func (lookup *AWSPriceLookup) VM(ctx context.Context, region, instanceType string) (float64, error) {
+// VM returns the Linux shared-tenancy EC2 rate in USD per hour: the public
+// on-demand list price, or the current Spot price in the VM's zone.
+func (lookup *AWSPriceLookup) VM(ctx context.Context, vm VM) (float64, error) {
+	if vm.Spot {
+		return lookup.spotPrice(ctx, vm)
+	}
 	return ec2ListPrice(ctx, func(ctx context.Context, filters map[string]string) ([]string, error) {
 		return lookup.queryProducts(ctx, "AmazonEC2", filters, "")
-	}, region, instanceType)
+	}, vm.Region, vm.InstanceType)
 }
 
 func (lookup *AWSPriceLookup) queryProducts(ctx context.Context, service string, filters map[string]string, usageContains string) ([]string, error) {

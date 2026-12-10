@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,74 @@ func awsVMPrice(ctx context.Context, auth AWSAuthentication, region, instanceTyp
 	if err != nil {
 		return 0, err
 	}
-	return lookup.VM(ctx, region, instanceType)
+	return lookup.VM(ctx, VM{Region: region, InstanceType: instanceType})
+}
+
+// TestAWSSpotPriceIsTheZonesCurrentLinuxPrice asks the node's own region for
+// the current Linux Spot price in its availability zone, signed with the
+// provider's temporary credentials.
+func TestAWSSpotPriceIsTheZonesCurrentLinuxPrice(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+	var forms []url.Values
+	var formsMu sync.Mutex
+	denied := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := r.ParseForm()
+		formsMu.Lock()
+		forms = append(forms, r.PostForm)
+		formsMu.Unlock()
+		if err != nil || r.Method != http.MethodPost ||
+			!strings.Contains(r.Header.Get("Authorization"), "Credential=TESTKEY/") ||
+			!strings.Contains(r.Header.Get("Authorization"), "/us-west-2/ec2/aws4_request") ||
+			!strings.Contains(r.Header.Get("Authorization"), "x-amz-security-token") ||
+			r.Header.Get("X-Amz-Security-Token") != "fixture-session" {
+			http.Error(w, "unsigned, wrong region, or no session token", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "text/xml")
+		if denied {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<Response><Errors><Error><Code>UnauthorizedOperation</Code><Message>You are not authorized to perform: ec2:DescribeSpotPriceHistory</Message></Error></Errors><RequestID>r</RequestID></Response>`))
+			return
+		}
+		_, _ = w.Write([]byte(`<DescribeSpotPriceHistoryResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><spotPriceHistorySet>` +
+			`<item><availabilityZone>us-west-2a</availabilityZone><instanceType>m5.large</instanceType><productDescription>Linux/UNIX</productDescription><spotPrice>0.041000</spotPrice><timestamp>2026-12-09T08:00:00.000Z</timestamp></item>` +
+			`<item><availabilityZone>us-west-2a</availabilityZone><instanceType>m5.large</instanceType><productDescription>Linux/UNIX</productDescription><spotPrice>0.035400</spotPrice><timestamp>2026-12-10T07:00:00.000Z</timestamp></item>` +
+			`</spotPriceHistorySet><nextToken/></DescribeSpotPriceHistoryResponse>`))
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	lookup, err := NewAWSPriceLookup(ctx, AWSAuthentication{AccessKey: &AWSAccessKey{
+		AccessKeyID: "TESTKEY", SecretAccessKey: "fixture-secret", SessionToken: "fixture-session",
+	}})
+	require.NoError(t, err)
+	lookup.ec2Endpoint = func(string) string { return server.URL }
+
+	price, err := lookup.VM(ctx, VM{Region: "us-west-2", Zone: "us-west-2a", InstanceType: "m5.large", Spot: true})
+	require.NoError(t, err)
+	require.Equal(t, 0.0354, price, "the latest price change is the current price")
+	require.Len(t, forms, 1)
+	require.Equal(t, "DescribeSpotPriceHistory", forms[0].Get("Action"))
+	require.Equal(t, "us-west-2a", forms[0].Get("AvailabilityZone"))
+	require.Equal(t, "m5.large", forms[0].Get("InstanceType.1"))
+	require.Equal(t, "Linux/UNIX", forms[0].Get("ProductDescription.1"))
+
+	_, err = lookup.VM(ctx, VM{Region: "us-west-2", InstanceType: "m5.large", Spot: true})
+	require.ErrorIs(t, err, ErrRateMissing, "a Spot node without a zone has no Spot price")
+	require.Len(t, forms, 1, "no request is made without a zone")
+
+	// The region label names the endpoint's host, so a label that is not a
+	// host label must not send the signed request anywhere.
+	_, err = lookup.VM(ctx, VM{Region: "evil.example/x", Zone: "us-west-2a", InstanceType: "m5.large", Spot: true})
+	require.ErrorIs(t, err, ErrRateMissing)
+	require.Len(t, forms, 1, "no request is made for a region that is not a host label")
+
+	denied = true
+	_, err = lookup.VM(ctx, VM{Region: "us-west-2", Zone: "us-west-2a", InstanceType: "m5.large", Spot: true})
+	require.ErrorIs(t, err, ErrAccessDenied)
+	require.ErrorContains(t, err, "ec2:DescribeSpotPriceHistory")
 }
 
 func TestAWSOnDemandEC2PriceSignsPagedQueriesWithTheNamedProfile(t *testing.T) {

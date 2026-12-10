@@ -6,6 +6,20 @@
 import * as types$0 from "../types/models.js";
 
 /**
+ * ListPriceCapacity is how a list-priced node's VM is bought, which decides
+ * its rate.
+ */
+export enum ListPriceCapacity {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ListPriceOnDemand = "on-demand",
+    ListPriceSpot = "spot",
+};
+
+/**
  * NodeCondition represents a node condition.
  */
 export interface NodeCondition {
@@ -20,9 +34,10 @@ export interface NodeCondition {
  */
 export interface NodeDetails {
     /**
-     * ListPriceEligible marks a node a public on-demand VM list price covers.
+     * ListPriceCapacity is how the node's VM is bought when a public VM list
+     * price covers it; empty when none does.
      */
-    "listPriceEligible"?: boolean;
+    "listPriceCapacity"?: ListPriceCapacity;
     "name": string;
     "status": string;
     "statusState"?: string;

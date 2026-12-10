@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -20,9 +19,6 @@ const azureRetailPricesAPIVersion = "2023-01-01-preview"
 // azureExcludedProducts are products whose rows share VM size names with
 // pay-as-you-go VMs but bill other capacity.
 var azureExcludedProducts = []string{"Windows", "Cloud Services", "CloudServices", "Dedicated Host", "DedicatedHost"}
-
-// azureExcludedSKUs are discounted, evictable capacity.
-var azureExcludedSKUs = []string{"Spot", "Low Priority"}
 
 // AzurePriceLookup reads Azure's public retail prices.
 type AzurePriceLookup struct {
@@ -52,18 +48,19 @@ type azureRetailPrice struct {
 	UnitOfMeasure string  `json:"unitOfMeasure"`
 }
 
-// linuxPayAsYouGo reports whether the row is the Linux pay-as-you-go hourly
-// USD rate of the VM size in the region.
-func (price azureRetailPrice) linuxPayAsYouGo(region, size string) bool {
+// linuxRate reports whether the row is the Linux hourly USD rate of the VM's
+// size and region at its capacity: pay-as-you-go, or Spot. Low Priority is
+// the older Batch capacity, not Spot.
+func (price azureRetailPrice) linuxRate(vm VM) bool {
 	return price.Type == "Consumption" && price.UnitOfMeasure == "1 Hour" && price.CurrencyCode == "USD" &&
-		strings.EqualFold(price.ArmRegionName, region) && strings.EqualFold(price.ArmSkuName, size) &&
+		strings.EqualFold(price.ArmRegionName, vm.Region) && strings.EqualFold(price.ArmSkuName, vm.InstanceType) &&
 		!slices.ContainsFunc(azureExcludedProducts, func(product string) bool { return strings.Contains(price.ProductName, product) }) &&
-		!slices.ContainsFunc(azureExcludedSKUs, func(sku string) bool { return strings.Contains(price.SkuName, sku) })
+		!strings.Contains(price.SkuName, "Low Priority") && strings.Contains(price.SkuName, "Spot") == vm.Spot
 }
 
-// VM returns the public Linux pay-as-you-go rate of an Azure VM size in a
-// region, in USD per hour.
-func (lookup *AzurePriceLookup) VM(ctx context.Context, region, size string) (float64, error) {
+// VM returns the public Linux rate of an Azure VM size in a region, in USD
+// per hour: pay-as-you-go, or the current Spot price for Spot capacity.
+func (lookup *AzurePriceLookup) VM(ctx context.Context, vm VM) (float64, error) {
 	endpoint, err := url.Parse(lookup.endpoint)
 	if err != nil {
 		return 0, err
@@ -72,7 +69,7 @@ func (lookup *AzurePriceLookup) VM(ctx context.Context, region, size string) (fl
 	query.Set("api-version", azureRetailPricesAPIVersion)
 	query.Set("$filter", fmt.Sprintf(
 		"serviceName eq 'Virtual Machines' and priceType eq 'Consumption' and armRegionName eq '%s' and armSkuName eq '%s'",
-		odataString(region), odataString(size)))
+		odataString(vm.Region), odataString(vm.InstanceType)))
 	page := *endpoint
 	page.RawQuery = query.Encode()
 	var rates []float64
@@ -82,7 +79,7 @@ func (lookup *AzurePriceLookup) VM(ctx context.Context, region, size string) (fl
 			return 0, err
 		}
 		for _, price := range result.Items {
-			if price.linuxPayAsYouGo(region, size) {
+			if price.linuxRate(vm) {
 				rates = append(rates, price.RetailPrice)
 			}
 		}
@@ -145,20 +142,4 @@ func urlPort(u *url.URL) string {
 // odataString escapes a value for an OData string literal.
 func odataString(value string) string {
 	return strings.ReplaceAll(value, "'", "''")
-}
-
-// singleHourlyRate is the one rate the rows agree on.
-func singleHourlyRate(rates []float64) (float64, error) {
-	if len(rates) == 0 {
-		return 0, fmt.Errorf("%w: no hourly rate was returned", ErrRateMissing)
-	}
-	for _, rate := range rates {
-		if rate != rates[0] {
-			return 0, fmt.Errorf("%w: the price list returned conflicting rates", ErrRateMissing)
-		}
-		if rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
-			return 0, fmt.Errorf("%w: the price list returned an invalid hourly USD rate", ErrRateMissing)
-		}
-	}
-	return rates[0], nil
 }

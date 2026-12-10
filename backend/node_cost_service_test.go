@@ -34,10 +34,9 @@ func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 	}
 	var profiles []string
 	service := newNodeCostService(nodeCostSources{resolveProvider: preferences.resolveCostProvider, readNode: fixture.gateway.nodeForPricing}, nil)
-	service.openComputeRates = pricedBy(func(provider costPricingProvider, region, instance string) (float64, error) {
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, vm costdata.VM) (float64, error) {
 		profiles = append(profiles, provider.AWS.Profile)
-		require.Equal(t, "us-east-1", region)
-		require.Equal(t, "m7i.large", instance)
+		require.Equal(t, costdata.VM{Region: "us-east-1", InstanceType: "m7i.large"}, vm)
 		if provider.AWS.Profile == "sandbox-green" {
 			return 0, errors.New("credentials expired")
 		}
@@ -99,7 +98,7 @@ func TestNodeCostTrimsTheClusterIDForTheProviderLookup(t *testing.T) {
 	fixture.setCluster("config:green", &clusterClients{client: client})
 	var profiles []string
 	service := newNodeCostService(nodeCostSources{resolveProvider: preferences.resolveCostProvider, readNode: fixture.gateway.nodeForPricing}, nil)
-	service.openComputeRates = pricedBy(func(provider costPricingProvider, _, _ string) (float64, error) {
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, _ costdata.VM) (float64, error) {
 		profiles = append(profiles, provider.AWS.Profile)
 		return 0.10, nil
 	})
@@ -111,8 +110,8 @@ func TestNodeCostTrimsTheClusterIDForTheProviderLookup(t *testing.T) {
 }
 
 // A node estimate uses the provider for the node's own cloud: an AKS VM is
-// priced by an Azure provider, never by an AWS one, and Spot capacity is not
-// estimated at the on-demand rate.
+// priced by an Azure provider, never by an AWS one, and Spot capacity is
+// estimated at the Spot rate.
 func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	setTestConfigEnv(t)
 	preferences := newSettingsEffectsTestFixture(t).Preferences
@@ -122,10 +121,13 @@ func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	fixture.setCluster("config:aks", &clusterClients{client: client})
 	service := newNodeCostService(nodeCostSources{resolveProvider: preferences.resolveCostProvider, readNode: fixture.gateway.nodeForPricing}, nil)
 	var clouds []CostCloud
-	service.openComputeRates = pricedBy(func(provider costPricingProvider, region, size string) (float64, error) {
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, vm costdata.VM) (float64, error) {
 		clouds = append(clouds, provider.Cloud)
-		require.Equal(t, "eastus", region)
-		require.Equal(t, "Standard_D4s_v3", size)
+		require.Equal(t, "eastus", vm.Region)
+		require.Equal(t, "Standard_D4s_v3", vm.InstanceType)
+		if vm.Spot {
+			return 0.038554, nil
+		}
 		return 0.192, nil
 	})
 	target := resourcemodel.ResourceRef{ClusterID: "config:aks", Version: "v1", Kind: "Node", Name: "aks-1"}
@@ -144,8 +146,9 @@ func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	target.Name = "aks-spot"
 	estimate, err = service.GetNodeCostEstimate(t.Context(), target)
 	require.NoError(t, err)
-	require.Equal(t, NodeCostEstimateStatusUnsupported, estimate.Status)
-	require.Equal(t, []CostCloud{CostCloudAzure}, clouds)
+	require.Equal(t, NodeCostEstimateStatusEstimated, estimate.Status)
+	require.Equal(t, 0.038554, *estimate.HourlyUSD)
+	require.Equal(t, []CostCloud{CostCloudAzure, CostCloudAzure}, clouds)
 }
 
 func TestNodeEstimateRequiresAReadableEC2Node(t *testing.T) {
@@ -198,7 +201,7 @@ func TestNodeEstimateExplainsCredentialAndPricingFailures(t *testing.T) {
 	require.ErrorContains(t, err, "settings file is unreadable")
 
 	resolveErr = nil
-	service.openComputeRates = pricedBy(func(costPricingProvider, string, string) (float64, error) {
+	service.openComputeRates = pricedBy(func(costPricingProvider, costdata.VM) (float64, error) {
 		return 0, fmt.Errorf("%w: no hourly rate for c6a.large", costdata.ErrRateMissing)
 	})
 	for range 2 {

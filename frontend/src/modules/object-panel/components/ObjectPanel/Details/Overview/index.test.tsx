@@ -91,7 +91,7 @@ describe('an opened panel’s Overview', () => {
       { ...cluster, drains: [] }
     );
     const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
-    const node = servePanel(target, 'node', { name: target.name, listPriceEligible: true });
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
     app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
     let pricingAvailable = false;
     app.backend.answer('GetNodeCostEstimate', () =>
@@ -139,7 +139,7 @@ describe('an opened panel’s Overview', () => {
       { ...cluster, drains: [] }
     );
     const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
-    const node = servePanel(target, 'node', { name: target.name, listPriceEligible: true });
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
     app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
     app.backend.answer('GetNodeCostEstimate', () => ({
       status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusUnconfigured,
