@@ -100,11 +100,8 @@ cloud, through `PreferencesService`. Any provider change can change which provid
 uses, so every change notifies all open estimates and cost reports after the
 new settings are saved. The estimate has its own request deadline and
 failure state. Kubernetes details stay available when pricing is unavailable.
-A node labelled Spot (by Karpenter, an EKS managed node group, an AKS node
-pool, or GKE) is estimated at its cloud's current Spot price: AWS sets it per
-availability zone and serves it from EC2, which needs
-`ec2:DescribeSpotPriceHistory`; Azure lists it beside the pay-as-you-go rate;
-GCP lists Spot vCPU and memory rates beside the on-demand ones.
+Which nodes each cloud prices, and at which rate (including Spot), is owned by
+[cost-data](cost-data.md).
 An unavailable estimate or report carries a typed pricing issue: credentials,
 access denied, missing rate, or request failed. The UI names what to fix, and
 `NodeCostService` writes the cloud's detail to the application log once per cluster,
@@ -133,10 +130,8 @@ its price lookup, so unsupported, unconfigured, and credential-failure reports
 never read pods. `ResourceGateway` requires cluster-wide node and pod list
 permission. It uses ReplicaSet and Job list permission when available to
 attribute pods to Deployments and CronJobs.
-Kubernetes reads and pricing requests share a 30-second deadline. The GCP
-catalog cannot be filtered, so its read (the whole Compute Engine price list)
-is shared per API key, runs up to two minutes past that deadline, and is kept
-for six hours; a stale catalog answers while a newer one is read. The report
+Kubernetes reads and pricing requests share a 30-second deadline; the shared
+GCP catalog read may outlive it ([cost-data](cost-data.md#node-prices)). The report
 calculates both allocation modes from the same inputs so changing the algorithm
 or breakdown only changes the local table. The table projects hourly USD over
 24 hours for a day and 730 hours for a month.
