@@ -183,9 +183,10 @@
 
 .workload-breakdown,
 .node-health,
+.resource-usage__kinds,
 .cost-summary__columns {
   margin-top: 1.5rem;
-  padding-top: 1.5rem;
+  padding-top: 1rem;
   border-top: 1px solid var(--color-border);
 }
 
@@ -305,23 +306,13 @@
   background: var(--pod-phase-failing);
 }
 
-/* The four pod states, then the two signals past the column rule, on one line
-   at every width: the card is not a size container, so the full-width cards'
-   stacking query never applies to it. The signals' third of the line holds
-   two tiles, one tile gap, and the rule's padding (also one gap), so all six
-   tiles come out the same width. */
-.pod-status-groups {
-  grid-template-columns: minmax(0, 1fr) calc(100% / 3);
-}
-
+/* The four pod states, then the two signals, on one line at every width: the
+   card is not a size container, so the full-width cards' stacking query never
+   applies to it. */
 .pod-status-cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1.5rem;
-}
-
-.pod-status-cards--signals {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .pod-status-card {
@@ -705,14 +696,21 @@
   container-type: inline-size;
 }
 
-/* Side-by-side sections of a full-width card, split by a rule. */
+/* Side-by-side sections of a full-width card, split by a rule. The rule is
+   padded on both sides instead of following a column gap, so between two equal
+   sections it sits on the card's midline, in line with the centre of the gap
+   between the half-width cards. */
 .overview-columns {
   display: grid;
-  gap: 1.25rem 1.5rem;
+  row-gap: 1.25rem;
 }
 
 .overview-columns__column {
   min-width: 0;
+}
+
+.overview-columns__column:not(:last-child) {
+  padding-right: 1.5rem;
 }
 
 .overview-columns__column + .overview-columns__column {
@@ -828,6 +826,10 @@
 @container (max-width: 700px) {
   .overview-columns {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overview-columns__column:not(:last-child) {
+    padding-right: 0;
   }
 
   .overview-columns__column + .overview-columns__column {

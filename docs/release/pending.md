@@ -22,8 +22,9 @@
     CPU and Memory side by side.
   - Pod Status has its own full-width card at the top, separate from
     Workloads, with the pod states and signals on one line.
-  - CPU and memory use by workload kind, workload types, and node health
-    show a bar and share for each row; workload rows rank largest first.
+  - CPU use, memory use, and workloads break down under a By Kind heading,
+    and these and node health show a bar and share for each row; kind rows
+    rank largest first.
 
 ### Fixed
 

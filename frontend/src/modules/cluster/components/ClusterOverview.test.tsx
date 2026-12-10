@@ -199,11 +199,14 @@ const costFigure = (label: string) => {
   return amount ? Array.from(amount.children, (part) => part.textContent) : [];
 };
 
-/** The Overview's ranked list named `name`. */
+/** The Overview's ranked list named `name`: its labelling headings' text, joined. */
 const rankingList = (name: string) =>
   Array.from(view.container.querySelectorAll('ol')).find(
     (element) =>
-      document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === name
+      (element.getAttribute('aria-labelledby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(' ') === name
   );
 
 /**
@@ -257,7 +260,7 @@ describe('ClusterOverview', () => {
 
     expect(statValueFor('total')).toBe('—');
     expect(statValueFor('namespaces')).toBe('—');
-    expect(ranking('By Type')).toEqual([
+    expect(ranking('Workloads By Kind')).toEqual([
       ['deployments', '—', '—'],
       ['statefulsets', '—', '—'],
       ['daemonsets', '—', '—'],
@@ -279,7 +282,7 @@ describe('ClusterOverview', () => {
       )
     ).toEqual(['40', '1', '1', '2', '7', '9']);
     // Workload types rank by count, each with its share of all workloads.
-    expect(ranking('By Type')).toEqual([
+    expect(ranking('Workloads By Kind')).toEqual([
       ['deployments', '6', '54.5%'],
       ['daemonsets', '3', '27.3%'],
       ['statefulsets', '2', '18.2%'],
@@ -301,13 +304,13 @@ describe('ClusterOverview', () => {
     });
     view = await app.mountApp();
 
-    expect(ranking('CPU')).toEqual([
+    expect(ranking('CPU By Kind')).toEqual([
       ['deployments', '1.50', '66.7%'],
       ['daemonsets', '500m', '22.2%'],
       ['statefulsets', '250m', '11.1%'],
       ['jobs', '0', '0.0%'],
     ]);
-    expect(ranking('Memory')).toEqual([
+    expect(ranking('Memory By Kind')).toEqual([
       ['statefulsets', '2.0Gi', '50.0%'],
       ['deployments', '1.0Gi', '25.0%'],
       ['daemonsets', '512Mi', '12.5%'],
@@ -475,7 +478,7 @@ describe('ClusterOverview', () => {
     expect(costFigure('idle per hour')).toEqual(['$1.00', '10.0%']);
     // Highest cost first; a kind without cost is left out, and idle closes the
     // list so the rows add up to the cluster's cost.
-    expect(ranking('By workload kind')).toEqual([
+    expect(ranking('Cost By Kind')).toEqual([
       ['deployments', '$4.00', '40.0%'],
       ['statefulsets', '$2.00', '20.0%'],
       ['daemonsets', '$1.00', '10.0%'],
@@ -515,7 +518,7 @@ describe('ClusterOverview', () => {
 
     expect(costFigure('per hour')).toEqual(['$10.00']);
     expect(costFigure('idle per hour')).toEqual(['$3.00', '30.0%']);
-    expect(ranking('By workload kind')).toEqual([
+    expect(ranking('Cost By Kind')).toEqual([
       ['deployments', '$7.00', '70.0%'],
       ['idle', '$3.00', '30.0%'],
     ]);

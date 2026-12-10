@@ -287,8 +287,6 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
       variant: 'terminating',
       filter: 'terminating' as const,
     },
-  ];
-  const podSignalItems = [
     {
       key: 'restarted',
       label: 'restarts',
@@ -449,7 +447,6 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
         podsUnavailable,
         restrictions: podStatusRestrictions,
         podStatusItems,
-        podSignalItems,
         onPodStatusNavigate: (item: OverviewPodStatusItem) =>
           handlePodStatusNavigate(item.filter, item.value),
       }}

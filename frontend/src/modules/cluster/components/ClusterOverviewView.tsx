@@ -85,7 +85,6 @@ interface PodStatusPresentation {
   podsUnavailable: boolean;
   restrictions: OverviewRestriction[];
   podStatusItems: OverviewPodStatusItem[];
-  podSignalItems: OverviewPodStatusItem[];
   onPodStatusNavigate: (item: OverviewPodStatusItem) => void;
 }
 
@@ -237,6 +236,7 @@ const ResourceUtilizationColumn = ({
   showSkeleton: boolean;
 }) => {
   const headingId = useId();
+  const kindsHeadingId = useId();
   return (
     <section className="overview-columns__column">
       <ResourceUtilizationGroup
@@ -248,13 +248,18 @@ const ResourceUtilizationColumn = ({
         nodesUnavailable={nodesUnavailable}
         showSkeleton={showSkeleton}
       />
-      <RankedBreakdown
-        labelledBy={headingId}
-        rows={largestFirst(usageItems.map((item) => ({ ...item, dot: item.variant })))}
-        total={usageTotal}
-        formatValue={type === 'cpu' ? formatCpuValue : formatMemoryValue}
-        pending={showSkeleton}
-      />
+      <div className="resource-usage__kinds">
+        <div className="metric-header">
+          <h4 id={kindsHeadingId}>By Kind</h4>
+        </div>
+        <RankedBreakdown
+          labelledBy={`${headingId} ${kindsHeadingId}`}
+          rows={largestFirst(usageItems.map((item) => ({ ...item, dot: item.variant })))}
+          total={usageTotal}
+          formatValue={type === 'cpu' ? formatCpuValue : formatMemoryValue}
+          pending={showSkeleton}
+        />
+      </div>
     </section>
   );
 };
@@ -489,12 +494,17 @@ const NodesSummaryCard = ({
   </div>
 );
 
-/** Workload types ranked by count, ties in the given order, each with its share. */
-const WorkloadTypeBreakdown = ({
+/**
+ * Workload kinds ranked by count, ties in the given order, each with its share.
+ * The list is named by the card's heading and its own.
+ */
+const WorkloadKindBreakdown = ({
+  cardHeadingId,
   items,
   total,
   showSkeleton,
 }: {
+  cardHeadingId: string;
   items: OverviewMetricItem[];
   total: number;
   showSkeleton: boolean;
@@ -504,14 +514,14 @@ const WorkloadTypeBreakdown = ({
   return (
     <div className="workload-breakdown">
       <div className="metric-header">
-        <h3 id={headingId}>By Type</h3>
+        <h3 id={headingId}>By Kind</h3>
         <div className="metric-legend__total">
           <span className="metric-legend__total-value">{showSkeleton ? DASH : String(total)}</span>
           <span className="metric-legend__total-label"> total</span>
         </div>
       </div>
       <RankedBreakdown
-        labelledBy={headingId}
+        labelledBy={`${cardHeadingId} ${headingId}`}
         rows={rows}
         total={total}
         formatValue={String}
@@ -561,7 +571,7 @@ const PodStatusCard = ({
   );
 };
 
-/** Pod states, then pod signals past a separator; a tile with pods opens the matching pods. */
+/** Pod states, then pod signals, on one line; a tile with pods opens the matching pods. */
 const PodStatusSummaryCard = ({
   overview,
   showSkeleton,
@@ -579,33 +589,16 @@ const PodStatusSummaryCard = ({
       </span>
     </div>
     <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
-    <div className="overview-columns pod-status-groups">
-      <section className="overview-columns__column" aria-label="Pod states">
-        <div className="pod-status-cards">
-          {presentation.podStatusItems.map((item) => (
-            <PodStatusCard
-              key={item.key}
-              item={item}
-              showSkeleton={showSkeleton}
-              podsUnavailable={presentation.podsUnavailable}
-              onNavigate={presentation.onPodStatusNavigate}
-            />
-          ))}
-        </div>
-      </section>
-      <section className="overview-columns__column" aria-label="Pod signals">
-        <div className="pod-status-cards pod-status-cards--signals">
-          {presentation.podSignalItems.map((item) => (
-            <PodStatusCard
-              key={item.key}
-              item={item}
-              showSkeleton={showSkeleton}
-              podsUnavailable={presentation.podsUnavailable}
-              onNavigate={presentation.onPodStatusNavigate}
-            />
-          ))}
-        </div>
-      </section>
+    <div className="pod-status-cards">
+      {presentation.podStatusItems.map((item) => (
+        <PodStatusCard
+          key={item.key}
+          item={item}
+          showSkeleton={showSkeleton}
+          podsUnavailable={presentation.podsUnavailable}
+          onNavigate={presentation.onPodStatusNavigate}
+        />
+      ))}
     </div>
   </div>
 );
@@ -618,38 +611,42 @@ const WorkloadsSummaryCard = ({
   overview: ClusterOverviewPayload;
   showSkeleton: boolean;
   presentation: WorkloadPresentation;
-}) => (
-  <div className="overview-section workloads-summary">
-    <h2>Workloads</h2>
-    <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
-    <div className="metric-stats">
-      <div className="metric-stat" data-testid="cluster-workloads-namespaces">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.namespacesUnavailable ? DASH : overview.totalNamespaces}
-        </span>
-        <span className="metric-stat__label">namespaces</span>
+}) => {
+  const headingId = useId();
+  return (
+    <div className="overview-section workloads-summary">
+      <h2 id={headingId}>Workloads</h2>
+      <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
+      <div className="metric-stats">
+        <div className="metric-stat" data-testid="cluster-workloads-namespaces">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.namespacesUnavailable ? DASH : overview.totalNamespaces}
+          </span>
+          <span className="metric-stat__label">namespaces</span>
+        </div>
+        <div className="metric-stat" data-testid="cluster-workloads-pods">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
+          </span>
+          <span className="metric-stat__label">pods</span>
+        </div>
+        <div className="metric-stat" data-testid="cluster-workloads-containers">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalContainers}
+          </span>
+          <span className="metric-stat__label">containers</span>
+        </div>
       </div>
-      <div className="metric-stat" data-testid="cluster-workloads-pods">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
-        </span>
-        <span className="metric-stat__label">pods</span>
-      </div>
-      <div className="metric-stat" data-testid="cluster-workloads-containers">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalContainers}
-        </span>
-        <span className="metric-stat__label">containers</span>
-      </div>
-    </div>
 
-    <WorkloadTypeBreakdown
-      items={presentation.workloadItems}
-      total={presentation.workloadTotal}
-      showSkeleton={showSkeleton}
-    />
-  </div>
-);
+      <WorkloadKindBreakdown
+        cardHeadingId={headingId}
+        items={presentation.workloadItems}
+        total={presentation.workloadTotal}
+        showSkeleton={showSkeleton}
+      />
+    </div>
+  );
+};
 
 const RecentEventRow = ({
   event,

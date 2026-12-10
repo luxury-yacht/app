@@ -293,7 +293,8 @@
   margin-bottom: 0.25rem;
 }
 
-.metric-header h3 {
+.metric-header h3,
+.metric-header h4 {
   margin: 0;
   font-size: 0.75rem;
   font-weight: 600;

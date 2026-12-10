@@ -22,6 +22,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   const { state } = useClusterCostReport(clusterId);
   const separateIdle = usePreference('separateIdleCost');
   const exact = usePreference('useExactCostPrecision');
+  const headingId = useId();
   const kindsHeadingId = useId();
   const namespacesHeadingId = useId();
   const report = readyCostReport(state);
@@ -52,7 +53,7 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
   return (
     <div className="overview-section cost-summary" data-testid="cluster-cost-summary">
       <div className="overview-section-header">
-        <h2>Cost</h2>
+        <h2 id={headingId}>Cost</h2>
         {unpriced > 0 ? (
           <div className="metrics-warning-banner" title={unpricedNodesReason(report)}>
             <span className="metrics-warning-banner__dot" />
@@ -82,11 +83,11 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
       <div className="overview-columns cost-summary__columns">
         <section className="overview-columns__column">
           <div className="metric-header">
-            <h3 id={kindsHeadingId}>By workload kind</h3>
+            <h3 id={kindsHeadingId}>By Kind</h3>
             <div className="metric-legend__total">per hour</div>
           </div>
           <RankedBreakdown
-            labelledBy={kindsHeadingId}
+            labelledBy={`${headingId} ${kindsHeadingId}`}
             total={total}
             formatValue={hourly}
             rows={[
