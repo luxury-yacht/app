@@ -1,10 +1,15 @@
 import { act } from 'react';
 
-/** Hides or shows the window, as the operating system does. */
-export async function setWindowHidden(hidden: boolean) {
+/**
+ * Hides or shows the window, as the operating system does. The callback
+ * returns a promise so act settles the work the event starts, as the harness's
+ * applyInAct does.
+ */
+export function setWindowHidden(hidden: boolean): Promise<void> {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-  await act(async () => {
+  return act(() => {
     document.dispatchEvent(new Event('visibilitychange'));
+    return Promise.resolve();
   });
 }
 

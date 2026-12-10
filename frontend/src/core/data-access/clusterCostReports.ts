@@ -281,7 +281,7 @@ function handleManualRefresh({ clusterId, isManual }: AppEvents['refresh:start']
 
 // Showing the window replays the automatic reads it held for clusters that serve.
 function handleWindowShown() {
-  for (const clusterId of [...heldReads.keys()]) {
+  for (const clusterId of heldReads.keys()) {
     if (clusterReadiness.isServiceable(clusterId)) {
       replayHeldRead(clusterId);
     }
