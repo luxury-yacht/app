@@ -153,13 +153,8 @@ func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID st
 	if clusterID == "" {
 		return report, fmt.Errorf("cluster ID is required")
 	}
-	scope, err := s.readCostScope(clusterID)
-	if err != nil {
-		return report, err
-	}
-	if len(scope) != 0 {
-		report.Status = ClusterCostReportStatusScoped
-		return report, nil
+	if scoped, err := s.costScoped(clusterID); err != nil || scoped {
+		return scopedCostReport(report, scoped), err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -177,11 +172,30 @@ func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID st
 	if err != nil || !ready {
 		return report, err
 	}
+	// A namespace scope saved while the price list loaded must not see a
+	// cluster-wide pod list.
+	if scoped, err := s.costScoped(clusterID); err != nil || scoped {
+		return scopedCostReport(ClusterCostReport{ClusterID: clusterID}, scoped), err
+	}
 	pods, err := s.readCostPods(ctx, clusterID)
 	if err != nil {
 		return report, err
 	}
 	return s.priceClusterCostReport(ctx, report, clusterNodes, pods, pricing)
+}
+
+// costScoped reports whether the user limited the cluster to a namespace
+// scope, which keeps the report from reading across every namespace.
+func (s *NodeCostService) costScoped(clusterID string) (bool, error) {
+	scope, err := s.readCostScope(clusterID)
+	return len(scope) != 0, err
+}
+
+func scopedCostReport(report ClusterCostReport, scoped bool) ClusterCostReport {
+	if scoped {
+		report.Status = ClusterCostReportStatusScoped
+	}
+	return report
 }
 
 // costNodeCoverage picks the cloud that prices the cluster: the first cloud,
@@ -232,14 +246,21 @@ func (s *NodeCostService) openClusterPricing(ctx context.Context, report *Cluste
 	return clusterPricing{provider: provider, rates: rates}, true, nil
 }
 
+// priceListWait is the part of the report's deadline it waits on a whole
+// price list, so a list that loads late still leaves the pod reads most of it.
+const priceListWait = 10 * time.Second
+
 // loadPriceList reads a whole price list before the report lists pods, so a
-// list still loading or refused costs no Kubernetes reads. Lookups that price
-// each VM on its own have nothing to load.
+// list still loading or refused costs no Kubernetes reads. A list still
+// loading when the wait ends makes the report pending. Lookups that price each
+// VM on its own have nothing to load.
 func loadPriceList(ctx context.Context, rates computeRates) error {
 	loader, ok := rates.(priceListLoader)
 	if !ok {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, priceListWait)
+	defer cancel()
 	return loader.LoadPrices(ctx)
 }
 

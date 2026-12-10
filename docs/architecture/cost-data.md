@@ -29,7 +29,9 @@ and [data-freshness](data-freshness.md).
   provider for another cloud leaves the cluster unconfigured.
 - The report reads pods only after a node can be priced and the provider's
   price lookup opens, so unsupported, unconfigured, and credential-failure
-  reports never list pods.
+  reports never list pods. A cluster with a namespace scope is never read
+  cluster-wide: the report checks the scope first and again just before it
+  lists pods, so a scope saved while it waited on prices still applies.
 - A missing price stays distinct from a known zero price through allocation,
   totals, and display.
 - The calculator rejects inputs for another cluster, incomplete object
@@ -91,8 +93,10 @@ deadline ends while a read runs reports the prices as still loading
 (`ErrPricesLoading`): the report and Node Overview show them as loading and read
 again on a backoff, and each later read waits on the same download. The report
 loads the catalog before it lists pods (`LoadPrices`), so a catalog still
-loading or refused costs no Kubernetes reads. The key is sent only in the
-`X-Goog-Api-Key` header.
+loading or refused costs no Kubernetes reads. It waits on the catalog for at
+most 10 s of its 30 s deadline, so a catalog that loads late leaves the pod
+reads their time; one still loading then makes the report pending. The key is
+sent only in the `X-Goog-Api-Key` header.
 
 ## Spot nodes
 

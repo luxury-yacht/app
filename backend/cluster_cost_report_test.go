@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/costdata"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
@@ -250,10 +251,19 @@ func TestClusterCostReportIsPendingWhileThePriceListLoads(t *testing.T) {
 
 // wholePriceList is a lookup that reads its cloud's whole price list before it
 // can price any VM, as the GCP catalog does.
-type wholePriceList struct{ loadErr error }
+type wholePriceList struct {
+	loadErr error
+	// onLoad runs while the list loads, with the wait's context.
+	onLoad func(ctx context.Context)
+}
 
 func (wholePriceList) VM(context.Context, costdata.VM) (float64, error) { return 1, nil }
-func (list wholePriceList) LoadPrices(context.Context) error            { return list.loadErr }
+func (list wholePriceList) LoadPrices(ctx context.Context) error {
+	if list.onLoad != nil {
+		list.onLoad(ctx)
+	}
+	return list.loadErr
+}
 
 // A cloud whose whole price list must load first answers before the report
 // lists the cluster's pods: a list still loading or refused for the key costs
@@ -289,6 +299,41 @@ func TestClusterCostReportReadsAWholePriceListBeforeListingPods(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusReady, report.Status)
 	require.True(t, listedPods(client))
+}
+
+// The report waits on a whole price list for only part of its deadline: a
+// list that loads at the very end of that wait still leaves the pod reads most
+// of the report's time, and one still loading makes the report pending.
+func TestClusterCostReportLeavesPodReadsTimeAfterAPriceListLoads(t *testing.T) {
+	service, _ := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	var loadEnds, podReadEnds time.Time
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
+		return wholePriceList{onLoad: func(ctx context.Context) { loadEnds, _ = ctx.Deadline() }}, nil
+	}
+	readPods := service.readCostPods
+	service.readCostPods = func(ctx context.Context, clusterID string) (clusterCostPods, error) {
+		podReadEnds, _ = ctx.Deadline()
+		return readPods(ctx, clusterID)
+	}
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.GreaterOrEqual(t, podReadEnds.Sub(loadEnds), 15*time.Second)
+}
+
+// A namespace scope saved while the report waited on its price list keeps the
+// report from listing pods across every namespace.
+func TestClusterCostReportRechecksTheNamespaceScopeBeforeListingPods(t *testing.T) {
+	service, client := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	var scope []string
+	service.readCostScope = func(string) ([]string, error) { return scope, nil }
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
+		return wholePriceList{onLoad: func(context.Context) { scope = []string{"apps"} }}, nil
+	}
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusScoped, report.Status)
+	require.False(t, listedPods(client), "a scoped cluster must not list pods across every namespace")
 }
 
 // Only AWS Spot prices vary by availability zone, so identical nodes spread
