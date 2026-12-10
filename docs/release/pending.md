@@ -13,6 +13,7 @@
     prices come from Microsoft's public price list and need no credentials.
   - Spot nodes on AWS and Azure are priced at their current Spot price
     rather than the on-demand rate.
+  - Node Overview shows a node's hourly cost, marked On-Demand or Spot.
   - Settings → Cost Data lists cost providers (AWS profiles or access keys,
     and Azure's public prices) grouped by cloud. A provider assigned to a cluster is always used for it;
     other clusters use their cloud's default, the first in its group.
