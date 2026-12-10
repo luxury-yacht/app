@@ -79,6 +79,11 @@ interface WorkloadPresentation {
   restrictions: OverviewRestriction[];
   workloadItems: OverviewMetricItem[];
   workloadTotal: number;
+}
+
+interface PodStatusPresentation {
+  podsUnavailable: boolean;
+  restrictions: OverviewRestriction[];
   podStatusItems: OverviewPodStatusItem[];
   podSignalItems: OverviewPodStatusItem[];
   onPodStatusNavigate: (item: OverviewPodStatusItem) => void;
@@ -99,6 +104,7 @@ export interface ClusterOverviewViewProps {
   resources: ResourceUtilizationPresentation;
   nodes: NodePresentation;
   workloads: WorkloadPresentation;
+  podStatus: PodStatusPresentation;
   recentEvents: RecentEventsPresentation;
   /** The Cost card, when the cluster's prices are ready. */
   costCard?: React.ReactNode;
@@ -555,27 +561,26 @@ const PodStatusCard = ({
   );
 };
 
-const PodStatusSection = ({
+/** Pod states, then pod signals past a separator; a tile with pods opens the matching pods. */
+const PodStatusSummaryCard = ({
   overview,
   showSkeleton,
   presentation,
 }: {
   overview: ClusterOverviewPayload;
   showSkeleton: boolean;
-  presentation: WorkloadPresentation;
+  presentation: PodStatusPresentation;
 }) => (
-  <div className="pod-status">
-    <div className="pod-status-groups">
-      <div className="pod-status-group">
-        <div className="metric-header">
-          <h3>Pod Status</h3>
-          <div className="metric-legend__total">
-            <span className="metric-legend__total-value">
-              {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
-            </span>
-            <span className="metric-legend__total-label"> total</span>
-          </div>
-        </div>
+  <div className="overview-section pod-status-summary">
+    <div className="section-header">
+      <h2>Pod Status</h2>
+      <span className="section-header__count">
+        {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods} total
+      </span>
+    </div>
+    <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
+    <div className="overview-columns pod-status-groups">
+      <section className="overview-columns__column" aria-label="Pod states">
         <div className="pod-status-cards">
           {presentation.podStatusItems.map((item) => (
             <PodStatusCard
@@ -587,11 +592,8 @@ const PodStatusSection = ({
             />
           ))}
         </div>
-      </div>
-      <div className="pod-status-group">
-        <div className="metric-header">
-          <h3>Pod Signals</h3>
-        </div>
+      </section>
+      <section className="overview-columns__column" aria-label="Pod signals">
         <div className="pod-status-cards pod-status-cards--signals">
           {presentation.podSignalItems.map((item) => (
             <PodStatusCard
@@ -603,7 +605,7 @@ const PodStatusSection = ({
             />
           ))}
         </div>
-      </div>
+      </section>
     </div>
   </div>
 );
@@ -646,7 +648,6 @@ const WorkloadsSummaryCard = ({
       total={presentation.workloadTotal}
       showSkeleton={showSkeleton}
     />
-    <PodStatusSection overview={overview} showSkeleton={showSkeleton} presentation={presentation} />
   </div>
 );
 
@@ -856,6 +857,7 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
   resources,
   nodes,
   workloads,
+  podStatus,
   recentEvents,
   costCard,
 }) => (
@@ -882,6 +884,11 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
     ) : null}
 
     <div className="overview-grid">
+      <PodStatusSummaryCard
+        overview={overview}
+        showSkeleton={showSkeleton}
+        presentation={podStatus}
+      />
       <ResourceUtilizationCard
         overview={overview}
         showSkeleton={showSkeleton}

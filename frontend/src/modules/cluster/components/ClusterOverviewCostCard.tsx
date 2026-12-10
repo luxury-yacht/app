@@ -62,26 +62,24 @@ export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
           </div>
         ) : null}
       </div>
+      <dl className="metric-stats cost-summary__figures">
+        {COST_PERIODS.map(({ key, unit, hours }) => (
+          <div key={key} className="metric-stat cost-summary__figure">
+            <dt className="metric-stat__label">per {unit}</dt>
+            <dd className="metric-stat__count">
+              <span>{formatPeriodCost(total, hours, exact)}</span>
+            </dd>
+          </div>
+        ))}
+        <div className="metric-stat cost-summary__figure">
+          <dt className="metric-stat__label">idle per hour</dt>
+          <dd className="metric-stat__count">
+            <span>{hourly(idleHourlyUSD)}</span>
+            <span className="ranked-breakdown__share">{formatShare(idleHourlyUSD, total)}</span>
+          </dd>
+        </div>
+      </dl>
       <div className="overview-columns cost-summary__columns">
-        <section className="overview-columns__column">
-          <dl className="cost-summary__figures">
-            {COST_PERIODS.map(({ key, unit, hours }) => (
-              <div key={key} className="metric-stat cost-summary__figure">
-                <dt className="metric-stat__label">per {unit}</dt>
-                <dd className="metric-stat__count">
-                  <span>{formatPeriodCost(total, hours, exact)}</span>
-                </dd>
-              </div>
-            ))}
-            <div className="metric-stat cost-summary__figure">
-              <dt className="metric-stat__label">idle per hour</dt>
-              <dd className="metric-stat__count">
-                <span>{hourly(idleHourlyUSD)}</span>
-                <span className="ranked-breakdown__share">{formatShare(idleHourlyUSD, total)}</span>
-              </dd>
-            </div>
-          </dl>
-        </section>
         <section className="overview-columns__column">
           <div className="metric-header">
             <h3 id={kindsHeadingId}>By workload kind</h3>

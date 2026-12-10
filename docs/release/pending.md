@@ -20,6 +20,8 @@
 - Cluster Overview
   - Resource Utilization and Latest Warning Events span the full width, with
     CPU and Memory side by side.
+  - Pod Status has its own full-width card at the top, separate from
+    Workloads, with the pod states and signals on one line.
   - CPU and memory use by workload kind, workload types, and node health
     show a bar and share for each row; workload rows rank largest first.
 

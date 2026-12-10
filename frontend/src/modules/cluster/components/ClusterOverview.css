@@ -181,9 +181,9 @@
   -webkit-user-select: none;
 }
 
-.pod-status,
 .workload-breakdown,
-.node-health {
+.node-health,
+.cost-summary__columns {
   margin-top: 1.5rem;
   padding-top: 1.5rem;
   border-top: 1px solid var(--color-border);
@@ -305,22 +305,23 @@
   background: var(--pod-phase-failing);
 }
 
+/* The four pod states, then the two signals past the column rule, on one line
+   at every width: the card is not a size container, so the full-width cards'
+   stacking query never applies to it. The signals' third of the line holds
+   two tiles, one tile gap, and the rule's padding (also one gap), so all six
+   tiles come out the same width. */
 .pod-status-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.pod-status-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) calc(100% / 3);
 }
 
 .pod-status-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1.5rem;
+}
+
+.pod-status-cards--signals {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .pod-status-card {
@@ -557,8 +558,8 @@
 
 /* Collapsible legend explaining the utilization bar vocabulary. Swatches
    reuse the ResourceBar theme variables so they can never drift from the
-   bar's actual rendering. Divider matches the card's other sub-sections
-   (.pod-status / .node-health) so the row reads as part of the card. */
+   bar's actual rendering. Divider matches the cards' other sub-sections
+   (.node-health / .workload-breakdown) so the row reads as part of the card. */
 .utilization-legend {
   margin-top: 1.5rem;
   padding-top: 1rem;
@@ -719,21 +720,14 @@
   border-left: 1px solid var(--color-border);
 }
 
-.resource-usage__columns {
+.resource-usage__columns,
+.cost-summary__columns {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
-.cost-summary__columns {
-  grid-template-columns: minmax(11rem, 0.7fr) minmax(0, 1fr) minmax(0, 1fr);
-}
-
-/* The run rate: a column of headline stats like the other cards'. Each is a
-   dt/dd pair, shown value first. */
+/* The run rate: a row of headline stats above the graphs at every width, like
+   the other cards' stat rows. Each is a dt/dd pair, shown value first. */
 .cost-summary__figures {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.5rem;
   margin: 0;
 }
 
@@ -830,9 +824,8 @@
   font-size: 0.75rem;
 }
 
-/* Too narrow for side-by-side sections: they stack, and the Cost card's run
-   rate becomes a row of stats, as in the other cards. */
-@container (max-width: 860px) {
+/* Too narrow for side-by-side sections: they stack. */
+@container (max-width: 700px) {
   .overview-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -841,12 +834,6 @@
     padding: 1.25rem 0 0;
     border-top: 1px solid var(--color-border);
     border-left: 0;
-  }
-
-  .cost-summary__figures {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.5rem 1.5rem;
   }
 }
 
@@ -857,6 +844,7 @@
 
   /* Nodes and Workloads share a row; the other cards span it. */
   .resource-usage,
+  .pod-status-summary,
   .recent-events,
   .cost-summary {
     grid-column: 1 / -1;

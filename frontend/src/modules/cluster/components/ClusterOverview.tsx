@@ -353,6 +353,7 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
     utilization: utilizationRestrictions,
     nodes: nodesRestrictions,
     workloads: workloadsRestrictions,
+    podStatus: podStatusRestrictions,
   } = buildOverviewRestrictions({
     showSkeleton,
     nodesUnavailable,
@@ -443,6 +444,10 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
         restrictions: workloadsRestrictions,
         workloadItems,
         workloadTotal,
+      }}
+      podStatus={{
+        podsUnavailable,
+        restrictions: podStatusRestrictions,
         podStatusItems,
         podSignalItems,
         onPodStatusNavigate: (item: OverviewPodStatusItem) =>

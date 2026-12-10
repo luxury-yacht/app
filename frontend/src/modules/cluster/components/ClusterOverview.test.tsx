@@ -429,6 +429,7 @@ describe('ClusterOverview', () => {
     expect(byTestId('utilization-requests-permission-chip')?.textContent).toContain('list, watch');
     expect(byTestId('workloads-pods-permission-note')?.textContent).toContain('list, watch');
     expect(byTestId('workloads-namespaces-permission-note')?.textContent).toContain('list');
+    expect(byTestId('pod-status-permission-note')?.textContent).toContain('list, watch');
     expect(byTestId('cluster-nodes-permission-note')).toBeNull();
     expect(statValueFor('total')).toBe('2');
     expect(text()).toContain('400m of 2 cores');

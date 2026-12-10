@@ -94,6 +94,7 @@ describe('clusterOverviewModel', () => {
     ]);
     expect(restrictions.nodes.map(({ key }) => key)).toEqual(['nodes']);
     expect(restrictions.workloads.map(({ key }) => key)).toEqual(['pods', 'namespaces']);
+    expect(restrictions.podStatus.map(({ key }) => key)).toEqual(['pod-status']);
   });
 
   it('formats utilization summaries with and without known node capacity', () => {
