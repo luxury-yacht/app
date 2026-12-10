@@ -168,6 +168,10 @@ export function CreateTheme(theme: $models.Theme): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.CreateTheme", theme);
 }
 
+export function DeleteCostProvider(id: string): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteCostProvider", id);
+}
+
 export function DeleteFavorite(id: string): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteFavorite", id);
 }
@@ -264,6 +268,10 @@ export function GetClusterAllowedNamespaces(clusterID: string): $CancellableProm
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterAllowedNamespaces", clusterID);
 }
 
+export function GetClusterCostReport(clusterID: string): $CancellablePromise<$models.ClusterCostReport> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterCostReport", clusterID);
+}
+
 export function GetClusterTabOrder(): $CancellablePromise<string[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterTabOrder");
 }
@@ -274,6 +282,10 @@ export function GetClusterWorkspaceStateForWindow(windowID: string): $Cancellabl
 
 export function GetContainerLogsScopeContainers(clusterID: string, scope: string): $CancellablePromise<$models.PodContainer[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetContainerLogsScopeContainers", clusterID, scope);
+}
+
+export function GetCostProviders(): $CancellablePromise<$models.CostProviderSettings> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetCostProviders");
 }
 
 export function GetFavoriteClusters(): $CancellablePromise<string[] | null> {
@@ -302,6 +314,10 @@ export function GetKubernetesAPIClientDiagnostics(): $CancellablePromise<$models
 
 export function GetNativeWindowDescriptor(windowName: string): $CancellablePromise<panelwindow$0.NativeDescriptor> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetNativeWindowDescriptor", windowName);
+}
+
+export function GetNodeCostEstimate(ref: resourcemodel$0.ResourceRef): $CancellablePromise<$models.NodeCostEstimate> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetNodeCostEstimate", ref);
 }
 
 export function GetObjectYAMLByGVK(target: resourcemodel$0.ResourceRef): $CancellablePromise<string> {
@@ -451,6 +467,10 @@ export function RenameNamedWorkspace(window: string, name: string, newName: stri
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RenameNamedWorkspace", window, name, newName, revision);
 }
 
+export function ReorderCostProviders(ids: string[] | null): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ReorderCostProviders", ids);
+}
+
 export function ReorderThemes(ids: string[] | null): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ReorderThemes", ids);
 }
@@ -501,6 +521,10 @@ export function RetryClusterAuth(clusterID: string): $CancellablePromise<void> {
 
 export function RunObjectAction(request: $models.ObjectActionRequest): $CancellablePromise<$models.ObjectActionResponse> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.RunObjectAction", request);
+}
+
+export function SaveCostProvider(request: $models.SaveCostProviderRequest): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SaveCostProvider", request);
 }
 
 export function SaveCsvFile(defaultFilename: string, content: string): $CancellablePromise<$models.CatalogQueryCSVExport> {

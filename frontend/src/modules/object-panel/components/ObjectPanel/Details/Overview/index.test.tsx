@@ -10,8 +10,11 @@
  * given.
  */
 
+import { backend } from '@core/backend-api/models';
+import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
+import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -19,6 +22,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
+import { restoreWindowVisibility, setWindowHidden } from '@/test-utils/windowVisibility';
 
 const captured = vi.hoisted(() => ({
   actionsMenu: [] as Array<Record<string, unknown>>,
@@ -75,6 +79,190 @@ beforeEach(() => {
 });
 
 describe('an opened panel’s Overview', () => {
+  it('shows the hourly estimate resolved for the node in this panel', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let pricingAvailable = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      pricingAvailable
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusUnavailable,
+            issue: backend.CostPricingIssue.CostPricingIssueCredentials,
+          }
+    );
+
+    await openPanel(node);
+
+    const retry = requireValue(
+      Array.from(view.container.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent === 'Retry price'
+      ),
+      'price retry control'
+    );
+    // The operator learns the provider's credentials are what to fix.
+    expect(retry.closest('.overview-item')?.textContent).toContain('credentials');
+    pricingAvailable = true;
+    await act(async () => retry.click());
+    await app.settle();
+    const requests = app.backend.calls('GetNodeCostEstimate');
+    expect(requests).not.toHaveLength(0);
+    expect(requests).toEqual(requests.map(() => [{ ...target, clusterId: dev.clusterId }]));
+    // Costs round to cents unless exact precision is turned on.
+    expect(view.container.textContent).toContain('$0.04 USD/hour');
+  });
+
+  it('keeps reading the estimate while the node’s price list loads', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let loaded = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      loaded
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : { status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusPending }
+    );
+    const reply = app.backend.hold('GetNodeCostEstimate');
+    await openPanel(node);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => reply());
+    await app.settle();
+    const cost = requireValue(
+      Array.from(view.container.querySelectorAll('.overview-item')).find((item) =>
+        item.textContent?.startsWith('Cost')
+      ),
+      'cost item'
+    );
+    expect(cost.textContent).toContain('Loading…');
+    expect(cost.querySelector('button')).toBeNull();
+
+    loaded = true;
+    const reads = app.backend.calls('GetNodeCostEstimate').length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads + 1);
+    expect(view.container.textContent).toContain('$0.04 USD/hour (On-Demand)');
+  });
+
+  it('waits for a hidden window to show before reading a loading price again', async () => {
+    onTestFinished(restoreWindowVisibility);
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let loaded = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      loaded
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : { status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusPending }
+    );
+    const reply = app.backend.hold('GetNodeCostEstimate');
+    await openPanel(node);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => reply());
+    await app.settle();
+    const cost = requireValue(
+      Array.from(view.container.querySelectorAll('.overview-item')).find((item) =>
+        item.textContent?.startsWith('Cost')
+      ),
+      'cost item'
+    );
+    expect(cost.textContent).toContain('Loading…');
+    expect(cost.querySelector('button')).toBeNull();
+
+    loaded = true;
+    const reads = app.backend.calls('GetNodeCostEstimate').length;
+    await setWindowHidden(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads);
+
+    await setWindowHidden(false);
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads + 1);
+    expect(view.container.textContent).toContain('$0.04 USD/hour (On-Demand)');
+  });
+
+  it('opens Cost Data settings from a node no provider covers', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    app.backend.answer('GetNodeCostEstimate', () => ({
+      status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusUnconfigured,
+    }));
+
+    await openPanel(node);
+
+    const link = requireValue(
+      Array.from(view.container.querySelectorAll<HTMLButtonElement>('.overview-item button')).find(
+        (button) => button.textContent === 'Settings → Cost Data'
+      ),
+      'Cost Data settings link'
+    );
+    await act(async () => link.click());
+    await app.settle();
+    expect(
+      document.querySelector('.settings-modal-content .settings-panel-title')?.textContent
+    ).toBe('Cost Data');
+  });
+
   it('hands the panel’s object and desired replicas to the actions menu', async () => {
     const deployment = servePanel(workload('Deployment', 'demo'), 'deployment', {
       name: 'demo',

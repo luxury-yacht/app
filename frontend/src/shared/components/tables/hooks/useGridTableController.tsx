@@ -142,6 +142,8 @@ export interface GridTableControllerResult<T> {
 
   // Filtered data
   tableData: T[];
+  /** Every row the filters keep, before local pagination. */
+  filteredData: T[];
   filtersNode: ReactNode;
   paginationControls: ReactNode;
 
@@ -728,6 +730,7 @@ export function useGridTableController<T>({
     tableRef,
     headerInnerRef,
     tableData,
+    filteredData,
     filtersNode,
     paginationControls,
     focusedRowKey,

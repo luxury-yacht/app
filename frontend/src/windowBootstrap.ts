@@ -69,6 +69,13 @@ export const prepareWindow = async (
   }
   initializeScrollbarActivityTracking();
 
+  if (descriptor.role !== 'panel') {
+    const { attachClusterCostReportLifecycle } = await import(
+      '@/core/data-access/clusterCostReports'
+    );
+    preparation.disposers.push(attachClusterCostReportLifecycle());
+  }
+
   preparation.disposers.push(
     onBroadcastEvent('settings:preferences-changed', () => {
       // The saved themes may have changed too; the window matches its theme again.

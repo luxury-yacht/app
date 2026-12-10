@@ -9,10 +9,12 @@
  */
 
 import type { nodes } from '@core/backend-api/models';
+import { objectPanelId } from '@modules/object-panel/objectPanelRef';
 import { DrainIcon } from '@shared/components/icons/SharedIcons';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import type React from 'react';
+import { NodeCostItem } from '../NodeCostItem';
 import type { OverviewContext, OverviewDescriptor } from '../schema';
 import '../shared/OverviewBlocks.css';
 import '../NodeOverview.css';
@@ -135,6 +137,18 @@ export const nodeDescriptor: OverviewDescriptor<NodeDetails> = {
       },
 
       { field: 'roles', label: 'Roles', hidden: (d) => !d.roles, render: renderRoles },
+      {
+        kind: 'widget',
+        consumes: ['listPriceCapacity'],
+        render: (d, { objectRef }) =>
+          d.listPriceCapacity && objectRef ? (
+            <NodeCostItem
+              key={objectPanelId(objectRef)}
+              target={objectRef}
+              capacity={d.listPriceCapacity}
+            />
+          ) : null,
+      },
 
       // Network information.
       { field: 'internalIP', label: 'Internal IP', hidden: (d) => !d.internalIP },

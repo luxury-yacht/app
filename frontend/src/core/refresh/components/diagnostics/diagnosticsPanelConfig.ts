@@ -52,6 +52,10 @@ const OVERVIEW_FEATURES = [PERMISSION_FEATURES.clusterOverview] as const;
 
 const CLUSTER_FEATURE_MAP: Record<ClusterViewType, readonly PermissionFeatureKey[]> = {
   attention: [],
+  'cost-nodes': [],
+  'cost-namespaces': [],
+  'cost-workloads': [],
+  'cost-pods': [],
   // Custom kinds open, edit, and delete their CustomResourceDefinition.
   'api-resources': [PERMISSION_FEATURES.clusterCRDs],
   identities: [PERMISSION_FEATURES.clusterIdentities],

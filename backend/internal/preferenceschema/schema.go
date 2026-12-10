@@ -57,6 +57,7 @@ var hexColor = regexp.MustCompile(HexColorPattern)
 const (
 	KeySidebarClusterResourcesExpanded          = "sidebarClusterResourcesExpanded"
 	KeySidebarClusterExtensionsExpanded         = "sidebarClusterExtensionsExpanded"
+	KeySidebarClusterCostExpanded               = "sidebarClusterCostExpanded"
 	KeySidebarNamespaceResourcesExpanded        = "sidebarNamespaceResourcesExpanded"
 	KeySidebarNamespaceExtensionsExpanded       = "sidebarNamespaceExtensionsExpanded"
 	KeyAppearanceMode                           = "appearanceMode"
@@ -76,6 +77,8 @@ const (
 	KeyObjPanelLogsTargetGlobalLimit            = "objPanelLogsTargetGlobalLimit"
 	KeyGridTablePersistenceMode                 = "gridTablePersistenceMode"
 	KeyDefaultTablePageSize                     = "defaultTablePageSize"
+	KeyUseExactCostPrecision                    = "useExactCostPrecision"
+	KeySeparateIdleCost                         = "separateIdleCost"
 	KeyDefaultObjectPanelPosition               = "defaultObjectPanelPosition"
 	KeyObjectPanelDockedRightWidth              = "objectPanelDockedRightWidth"
 	KeyObjectPanelDockedBottomHeight            = "objectPanelDockedBottomHeight"
@@ -204,6 +207,7 @@ func color(key string) Preference {
 var preferences = []Preference{
 	flag(KeySidebarClusterResourcesExpanded, true),
 	flag(KeySidebarClusterExtensionsExpanded, false),
+	flag(KeySidebarClusterCostExpanded, false),
 	flag(KeySidebarNamespaceResourcesExpanded, true),
 	flag(KeySidebarNamespaceExtensionsExpanded, false),
 	choice(KeyAppearanceMode, "system", "appearance mode", []string{"light", "dark", "system"}),
@@ -223,6 +227,10 @@ var preferences = []Preference{
 	ranged(KeyObjPanelLogsTargetGlobalLimit, DefaultObjPanelLogsTargetGlobalLimit, MinObjPanelLogsTargetGlobalLimit, MaxObjPanelLogsTargetGlobalLimit, NonPositiveDefault),
 	choice(KeyGridTablePersistenceMode, "shared", "grid table persistence mode", []string{"shared", "namespaced"}),
 	{Key: KeyDefaultTablePageSize, Type: Integer, Default: DefaultTablePageSize, IntOptions: TablePageSizeOptions()},
+	flag(KeyUseExactCostPrecision, false),
+	// Idle cost is the node capacity no pod requested: shared among each node's
+	// pods unless this keeps it separate.
+	flag(KeySeparateIdleCost, false),
 	choice(KeyDefaultObjectPanelPosition, DefaultObjectPanelPosition, "default object panel position", []string{"right", "bottom", "floating"}),
 	ranged(KeyObjectPanelDockedRightWidth, DefaultObjectPanelDockedRightWidth, MinObjectPanelDockedRightWidth, MaxObjectPanelLayoutValue, NonPositiveDefault),
 	ranged(KeyObjectPanelDockedBottomHeight, DefaultObjectPanelDockedBottomHeight, MinObjectPanelDockedBottomHeight, MaxObjectPanelLayoutValue, NonPositiveDefault),

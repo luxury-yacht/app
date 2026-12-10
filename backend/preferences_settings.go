@@ -32,6 +32,7 @@ type settingsFile struct {
 	UI            settingsUI                        `json:"ui"`
 	Attention     *settingsGlobalAttentionRules     `json:"attention,omitempty"`
 	Clusters      map[string]settingsClusterSection `json:"clusters,omitempty"`
+	CostProviders []settingsCostProvider            `json:"costProviders,omitempty"`
 }
 
 type settingsTelemetry struct {
@@ -60,12 +61,26 @@ type settingsClusterSection struct {
 	// data path runs cluster-wide.
 	AllowedNamespaces []string                       `json:"allowedNamespaces,omitempty"`
 	Attention         *settingsClusterAttentionRules `json:"attention,omitempty"`
+	// CostProvider is the ID of the cost provider this cluster always uses.
+	CostProvider string `json:"costProvider,omitempty"`
+}
+
+func (settings *settingsFile) setClusterSection(clusterID string, section settingsClusterSection) {
+	if clusterSettingsSectionEmpty(section) {
+		delete(settings.Clusters, clusterID)
+		return
+	}
+	if settings.Clusters == nil {
+		settings.Clusters = make(map[string]settingsClusterSection)
+	}
+	settings.Clusters[clusterID] = section
 }
 
 // settingsPreferences captures user-configurable preferences.
 type settingsPreferences struct {
 	SidebarClusterResourcesExpanded    *bool                  `json:"sidebarClusterResourcesExpanded,omitempty"`
 	SidebarClusterExtensionsExpanded   bool                   `json:"sidebarClusterExtensionsExpanded"`
+	SidebarClusterCostExpanded         bool                   `json:"sidebarClusterCostExpanded"`
 	SidebarNamespaceResourcesExpanded  *bool                  `json:"sidebarNamespaceResourcesExpanded,omitempty"`
 	SidebarNamespaceExtensionsExpanded bool                   `json:"sidebarNamespaceExtensionsExpanded"`
 	AppearanceMode                     string                 `json:"appearanceMode"`
@@ -78,6 +93,8 @@ type settingsPreferences struct {
 	ObjPanelLogs                       *settingsObjPanelLogs  `json:"objPanelLogs,omitempty"`
 	GridTablePersistenceMode           string                 `json:"gridTablePersistenceMode"`
 	DefaultTablePageSize               int                    `json:"defaultTablePageSize"`
+	UseExactCostPrecision              bool                   `json:"useExactCostPrecision"`
+	SeparateIdleCost                   bool                   `json:"separateIdleCost"`
 	DefaultObjectPanelPosition         string                 `json:"defaultObjectPanelPosition"`
 	ObjectPanelDockedRightWidth        int                    `json:"objectPanelDockedRightWidth"`
 	ObjectPanelDockedBottomHeight      int                    `json:"objectPanelDockedBottomHeight"`
@@ -246,6 +263,7 @@ func normalizeSettingsFile(settings *settingsFile) *settingsFile {
 		settings.Preferences.Themes,
 		defaultThemeFromPreferences(settings.Preferences),
 	)
+	settings.CostProviders = normalizeCostProviders(settings.CostProviders)
 
 	return settings
 }
@@ -309,6 +327,7 @@ func repairPreferencesFile(preferences *settingsPreferences) {
 func readAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
 	settings.SidebarClusterResourcesExpanded = *preferences.SidebarClusterResourcesExpanded
 	settings.SidebarClusterExtensionsExpanded = preferences.SidebarClusterExtensionsExpanded
+	settings.SidebarClusterCostExpanded = preferences.SidebarClusterCostExpanded
 	settings.SidebarNamespaceResourcesExpanded = *preferences.SidebarNamespaceResourcesExpanded
 	settings.SidebarNamespaceExtensionsExpanded = preferences.SidebarNamespaceExtensionsExpanded
 	settings.AppearanceMode = preferences.AppearanceMode
@@ -328,6 +347,8 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.ObjPanelLogsAPITimestampUseLocalTimeZone = preferences.ObjPanelLogs.UseLocalTimeZone
 	settings.GridTablePersistenceMode = preferences.GridTablePersistenceMode
 	settings.DefaultTablePageSize = preferences.DefaultTablePageSize
+	settings.UseExactCostPrecision = preferences.UseExactCostPrecision
+	settings.SeparateIdleCost = preferences.SeparateIdleCost
 	settings.DefaultObjectPanelPosition = preferences.DefaultObjectPanelPosition
 	settings.ObjectPanelDockedRightWidth = preferences.ObjectPanelDockedRightWidth
 	settings.ObjectPanelDockedBottomHeight = preferences.ObjectPanelDockedBottomHeight
@@ -340,6 +361,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
 	preferences.SidebarClusterResourcesExpanded = boolPtr(settings.SidebarClusterResourcesExpanded)
 	preferences.SidebarClusterExtensionsExpanded = settings.SidebarClusterExtensionsExpanded
+	preferences.SidebarClusterCostExpanded = settings.SidebarClusterCostExpanded
 	preferences.SidebarNamespaceResourcesExpanded = boolPtr(settings.SidebarNamespaceResourcesExpanded)
 	preferences.SidebarNamespaceExtensionsExpanded = settings.SidebarNamespaceExtensionsExpanded
 	preferences.AppearanceMode = settings.AppearanceMode
@@ -365,6 +387,8 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 	}
 	preferences.GridTablePersistenceMode = settings.GridTablePersistenceMode
 	preferences.DefaultTablePageSize = settings.DefaultTablePageSize
+	preferences.UseExactCostPrecision = settings.UseExactCostPrecision
+	preferences.SeparateIdleCost = settings.SeparateIdleCost
 	preferences.DefaultObjectPanelPosition = settings.DefaultObjectPanelPosition
 	preferences.ObjectPanelDockedRightWidth = settings.ObjectPanelDockedRightWidth
 	preferences.ObjectPanelDockedBottomHeight = settings.ObjectPanelDockedBottomHeight
@@ -650,17 +674,6 @@ func (p *PreferencesService) saveAppSettings() error {
 	settings.Kubeconfig.Selected = append([]string(nil), p.appSettings.SelectedKubeconfigs...)
 
 	return p.saveSettingsFile(settings)
-}
-
-func appendPathRemovalError(errs []error, resolve func() (string, error), remove func(string) error) []error {
-	path, err := resolve()
-	if err == nil {
-		err = remove(path)
-	}
-	if err != nil {
-		return append(errs, err)
-	}
-	return errs
 }
 
 // removeFileIfExists ignores missing files so reset can be re-run safely.

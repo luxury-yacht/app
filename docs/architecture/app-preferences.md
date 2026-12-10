@@ -39,6 +39,48 @@ effects. App-state reads use `appStateAccess`
   the frontend contract (`go generate ./backend`) when the schema changes;
   freshness tests fail otherwise.
 
+Cost Data keeps one ordered list of cost providers in local settings for every
+cloud (AWS, Azure, and GCP). A provider has a stable ID, a name, a cloud, and a
+credentials method; the backend lists each cloud's methods, so the frontend
+keeps only their labels. A cluster's explicit provider is stored by provider ID in its
+`clusterId` section alongside namespace scope and attention rules. To price a
+cluster's nodes on a cloud (known from the nodes' provider IDs), the backend
+uses the cluster's explicit provider, even one for another cloud, which leaves
+the cluster with none; otherwise the first provider for that cloud in list
+order; otherwise none, and the cost views ask the user to add one. Settings
+shows the one list grouped by cloud, marks each group's first provider as that
+cloud's Default, and reorders a provider only within its cloud, so other
+clouds keep their positions. Each provider lists every cluster assigned to it, including contexts no longer in a
+kubeconfig. Saving a provider sets exactly its clusters, taking any of them from
+another provider; deleting one returns its clusters to automatic matching.
+An Azure provider's only method reads Microsoft's public retail price list,
+so it stores no credentials. Named AWS profiles resolve through the AWS SDK. An
+AWS access-key provider's key ID, secret, and optional session token, or a GCP
+provider's API key, live in the system credential store
+(`com.luxury-yacht.cost-data`) under the provider ID; an edit that keeps the
+method and types no key keeps the stored one. Switching to another
+method, deleting the provider, or resetting settings deletes its credential
+record. Factory Reset removes every provider's key, then the settings file; if
+either step fails it puts the removed keys back, so the settings it leaves never
+name a deleted key. Any provider change broadcasts `settings:cost-providers-changed`, and
+every window reloads every cluster's cost data. Settings import preserves the
+local providers and their assignments.
+
+Use exact precision (`useExactCostPrecision`) is a display preference, off by
+default: costs round to cents, and turning it on shows up to six decimal
+places. Both format the same underlying cost estimates in the Cost views, the
+Overview Cost card, and Node Overview.
+
+Idle cost is the node capacity no pod requested. Separate idle costs
+(`separateIdleCost`) is off by default: each node's price is split by its
+pods' requests, so its idle capacity is shared among them. Turned on, pods
+are charged for the part of the node they request and the rest shows as idle.
+The backend computes both breakdowns (`requestBased` and `capacityBased` in
+the cost report), and the toggle picks one. It is set in Settings → Cost
+Data, not in the views, applies to the allocated views (Namespaces,
+Workloads, Pods) and the Overview card, and a change is logged like other
+Settings.
+
 ## Frontend metadata and rollback
 
 - Hydrate with `readAppSettings` via `appStateAccess`; mutate through the

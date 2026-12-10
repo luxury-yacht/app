@@ -839,14 +839,16 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   position: relative;
 }
 
-/* Pagination footer */
+/* Pagination footer. A footer summary too wide to share its line moves the
+   pagination below it. */
 .gridtable-pagination {
   display: flex;
   flex: 0 0 auto;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--grid-spacing-md);
+  gap: var(--grid-spacing-xs) var(--grid-spacing-md);
   min-height: 1rem;
   padding: 0.25rem var(--grid-spacing-cell-x);
   border-top: 1px solid var(--grid-border-color);
@@ -856,6 +858,27 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
 
 .gridtable-pagination:empty {
   display: none;
+}
+
+/* A view's own footer facts sit on the left and take the room pagination
+   leaves, wrapping their parts onto more lines before pagination moves
+   below them. Without pagination the footer keeps its usual height: that of
+   the page-size dropdown, a 1.5rem line plus its 1px border. */
+.gridtable-footer-summary {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--grid-spacing-md);
+  min-width: min-content;
+  min-height: calc(1.5rem + 2px);
+  white-space: nowrap;
+}
+
+/* Beside a summary, pagination keeps its own width instead of spilling over
+   the summary. */
+.gridtable-footer-summary + .table-pagination-controls {
+  flex: 0 0 auto;
+  width: auto;
 }
 
 .content-body .gridtable-pagination {

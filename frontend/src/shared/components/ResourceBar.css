@@ -293,7 +293,8 @@
   margin-bottom: 0.25rem;
 }
 
-.metric-header h3 {
+.metric-header h3,
+.metric-header h4 {
   margin: 0;
   font-size: 0.75rem;
   font-weight: 600;
@@ -331,17 +332,6 @@
 
 .metric-legend__item[aria-disabled="true"] {
   opacity: 0.55;
-}
-
-.metric-legend__item--clickable {
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
-.metric-legend__item--clickable:focus-visible {
-  outline: none;
 }
 
 .metric-legend__dot {

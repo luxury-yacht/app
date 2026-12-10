@@ -32,6 +32,7 @@ export interface ThemeFieldSpec<K extends ThemeFieldKey = ThemeFieldKey>
 export interface AppPreferences {
   sidebarClusterResourcesExpanded: boolean;
   sidebarClusterExtensionsExpanded: boolean;
+  sidebarClusterCostExpanded: boolean;
   sidebarNamespaceResourcesExpanded: boolean;
   sidebarNamespaceExtensionsExpanded: boolean;
   appearanceMode: 'light' | 'dark' | 'system';
@@ -51,6 +52,8 @@ export interface AppPreferences {
   objPanelLogsTargetGlobalLimit: number;
   gridTablePersistenceMode: 'shared' | 'namespaced';
   defaultTablePageSize: 25 | 50 | 100 | 250 | 500 | 1000;
+  useExactCostPrecision: boolean;
+  separateIdleCost: boolean;
   defaultObjectPanelPosition: 'right' | 'bottom' | 'floating';
   objectPanelDockedRightWidth: number;
   objectPanelDockedBottomHeight: number;
@@ -64,6 +67,7 @@ export type AppPreferenceKey = keyof AppPreferences;
 export const APP_PREFERENCE_KEYS = [
   "sidebarClusterResourcesExpanded",
   "sidebarClusterExtensionsExpanded",
+  "sidebarClusterCostExpanded",
   "sidebarNamespaceResourcesExpanded",
   "sidebarNamespaceExtensionsExpanded",
   "appearanceMode",
@@ -83,6 +87,8 @@ export const APP_PREFERENCE_KEYS = [
   "objPanelLogsTargetGlobalLimit",
   "gridTablePersistenceMode",
   "defaultTablePageSize",
+  "useExactCostPrecision",
+  "separateIdleCost",
   "defaultObjectPanelPosition",
   "objectPanelDockedRightWidth",
   "objectPanelDockedBottomHeight",
@@ -93,6 +99,7 @@ export const APP_PREFERENCE_KEYS = [
 export const APP_PREFERENCE_SPECS = {
   sidebarClusterResourcesExpanded: {"key":"sidebarClusterResourcesExpanded","type":"boolean","defaultValue":true},
   sidebarClusterExtensionsExpanded: {"key":"sidebarClusterExtensionsExpanded","type":"boolean","defaultValue":false},
+  sidebarClusterCostExpanded: {"key":"sidebarClusterCostExpanded","type":"boolean","defaultValue":false},
   sidebarNamespaceResourcesExpanded: {"key":"sidebarNamespaceResourcesExpanded","type":"boolean","defaultValue":true},
   sidebarNamespaceExtensionsExpanded: {"key":"sidebarNamespaceExtensionsExpanded","type":"boolean","defaultValue":false},
   appearanceMode: {"key":"appearanceMode","type":"enum","defaultValue":"system","enumOptions":["light","dark","system"]},
@@ -112,6 +119,8 @@ export const APP_PREFERENCE_SPECS = {
   objPanelLogsTargetGlobalLimit: {"key":"objPanelLogsTargetGlobalLimit","type":"integer","defaultValue":200,"min":1,"max":1000,"nonPositive":"default"},
   gridTablePersistenceMode: {"key":"gridTablePersistenceMode","type":"enum","defaultValue":"shared","enumOptions":["shared","namespaced"]},
   defaultTablePageSize: {"key":"defaultTablePageSize","type":"integer","defaultValue":50,"intOptions":[25,50,100,250,500,1000]},
+  useExactCostPrecision: {"key":"useExactCostPrecision","type":"boolean","defaultValue":false},
+  separateIdleCost: {"key":"separateIdleCost","type":"boolean","defaultValue":false},
   defaultObjectPanelPosition: {"key":"defaultObjectPanelPosition","type":"enum","defaultValue":"right","enumOptions":["right","bottom","floating"]},
   objectPanelDockedRightWidth: {"key":"objectPanelDockedRightWidth","type":"integer","defaultValue":600,"min":500,"max":9999,"nonPositive":"default"},
   objectPanelDockedBottomHeight: {"key":"objectPanelDockedBottomHeight","type":"integer","defaultValue":600,"min":200,"max":9999,"nonPositive":"default"},

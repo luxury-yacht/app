@@ -33,9 +33,7 @@ it('explains when no configured kubeconfig search paths exist', () => {
     'Go to Settings -> Kubeconfigs to modify the list of search paths.'
   );
 
-  const settingsLink = container.querySelector<HTMLButtonElement>(
-    '.no-active-clusters-settings-link'
-  );
+  const settingsLink = container.querySelector<HTMLButtonElement>('.settings-section-link');
   expect(settingsLink?.textContent).toBe('Settings -> Kubeconfigs');
   act(() => settingsLink?.click());
   expect(onOpenKubeconfigSettings).toHaveBeenCalledOnce();
@@ -73,9 +71,7 @@ it('explains when configured search paths contain no kubeconfigs', () => {
     'Go to Settings -> Kubeconfigs to modify the list of search paths.'
   );
 
-  const settingsLink = container.querySelector<HTMLButtonElement>(
-    '.no-active-clusters-settings-link'
-  );
+  const settingsLink = container.querySelector<HTMLButtonElement>('.settings-section-link');
   expect(settingsLink?.textContent).toBe('Settings -> Kubeconfigs');
   act(() => settingsLink?.click());
   expect(onOpenKubeconfigSettings).toHaveBeenCalledOnce();

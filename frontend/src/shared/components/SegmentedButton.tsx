@@ -39,6 +39,7 @@ function SegmentedButton<T = string>({
         <button
           key={String(option.value)}
           className={`segmented-button__option ${value === option.value ? 'segmented-button__option--active' : ''}`}
+          aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           title={option.title}
           type="button"

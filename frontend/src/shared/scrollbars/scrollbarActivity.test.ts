@@ -48,6 +48,25 @@ const createScrollableElement = () => {
   return element;
 };
 
+// At app zoom, getBoundingClientRect reports viewport pixels: the CSS geometry times the zoom.
+const setViewportRect = (
+  element: HTMLElement,
+  { left, top, width, height }: { left: number; top: number; width: number; height: number }
+) => {
+  element.getBoundingClientRect = () =>
+    ({
+      bottom: top + height,
+      height,
+      left,
+      right: left + width,
+      top,
+      width,
+      x: left,
+      y: top,
+      toJSON: () => undefined,
+    }) as DOMRect;
+};
+
 const dispatchWheel = (target: Element, deltaY = 24) => {
   target.dispatchEvent(
     new WheelEvent('wheel', {
@@ -912,5 +931,96 @@ describe('scrollbar activity tracking', () => {
       element.style.getPropertyValue('--scrollbar-thumb-current-opacity')
     );
     expect(opacity).toBeGreaterThan(0);
+  });
+
+  // ZoomContext zooms <body>, so overlays inside it are laid out in CSS pixels that the zoom
+  // scales, while element rects and pointer coordinates arrive in viewport pixels.
+  describe('at app zoom', () => {
+    const setAppZoomFactor = (factor: number) => {
+      document.documentElement.style.setProperty('--app-zoom-factor', String(factor));
+    };
+
+    it('places body overlay scrollbars on the zoomed element edge', () => {
+      setAppZoomFactor(2);
+      const element = createScrollableElement();
+      setViewportRect(element, { left: 200, top: 100, width: 200, height: 200 });
+
+      dispatchWheel(element);
+
+      const gutter = document.body.querySelector<HTMLElement>(
+        '.scrollbar-overlay-gutter--vertical'
+      );
+      const thumb = document.body.querySelector<HTMLElement>('.scrollbar-overlay-thumb--vertical');
+      expect(gutter?.style.left).toBe('195px');
+      expect(gutter?.style.top).toBe('50px');
+      expect(gutter?.style.height).toBe('100px');
+      expect(thumb?.style.left).toBe('196px');
+      expect(thumb?.style.top).toBe('51px');
+    });
+
+    it('places panel-owned overlay scrollbars on the zoomed element edge', () => {
+      setAppZoomFactor(2);
+      const panel = document.createElement('div');
+      panel.className = 'dockable-panel';
+      setViewportRect(panel, { left: 100, top: 50, width: 400, height: 400 });
+      document.body.appendChild(panel);
+      const element = createScrollableElement();
+      setViewportRect(element, { left: 300, top: 150, width: 200, height: 200 });
+      panel.appendChild(element);
+
+      dispatchWheel(element);
+
+      const thumb = panel.querySelector<HTMLElement>('.scrollbar-overlay-thumb--vertical');
+      expect(thumb?.style.left).toBe('196px');
+      expect(thumb?.style.top).toBe('51px');
+    });
+
+    it('keeps a zoomed scrollbar hovered while the pointer is over its expanded gutter', () => {
+      setAppZoomFactor(2);
+      const element = createScrollableElement();
+      setViewportRect(element, { left: 0, top: 0, width: 200, height: 200 });
+      vi.spyOn(document, 'elementsFromPoint').mockReturnValue([element]);
+
+      // 12.5 CSS px from the right edge: inside the 15px hovered gutter (5px × hover scale 3).
+      dispatchPointerMove(175, 100);
+
+      expect(
+        document.body
+          .querySelector('.scrollbar-overlay-thumb--vertical')
+          ?.classList.contains('scrollbar-overlay-thumb--hovered')
+      ).toBe(true);
+    });
+
+    it('pages toward the side of the zoomed thumb that was clicked', () => {
+      setAppZoomFactor(0.5);
+      const element = createScrollableElement();
+      setViewportRect(element, { left: 0, top: 0, width: 50, height: 50 });
+      element.scrollTop = 200;
+      dispatchWheel(element);
+      const gutter = document.body.querySelector('.scrollbar-overlay-gutter--vertical');
+
+      // The thumb spans CSS 34–66 (viewport 17–33); viewport 12 is above it.
+      dispatchPointerDown(requireValue(gutter, 'expected the vertical gutter'), 49, 12);
+
+      expect(element.scrollTop).toBe(100);
+    });
+
+    it('keeps the zoomed thumb under the pointer while dragging', () => {
+      setAppZoomFactor(2);
+      const element = createScrollableElement();
+      setViewportRect(element, { left: 0, top: 0, width: 200, height: 200 });
+      dispatchWheel(element);
+      const thumb = requireValue(
+        document.body.querySelector<HTMLElement>('.scrollbar-overlay-thumb--vertical'),
+        'expected the vertical thumb'
+      );
+      thumb.setPointerCapture = vi.fn();
+
+      // The 32px thumb travels 66 CSS px (132 viewport px) across the 98px track.
+      dispatchPointerDown(thumb, 196, 10);
+      dispatchPointerMove(196, 142);
+
+      expect(element.scrollTop).toBe(400);
+    });
   });
 });

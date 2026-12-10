@@ -28,8 +28,6 @@ import Tooltip from '@shared/components/Tooltip';
 import { errorHandler } from '@utils/errorHandler';
 import {
   type Dispatch,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type Ref,
   type SetStateAction,
   useEffect,
@@ -56,6 +54,14 @@ import { setWindowThemePreview } from '@/core/settings/windowTheme';
 import { changeAppearanceMode } from '@/utils/appearanceMode';
 import AppearanceColorControl from './AppearanceColorControl';
 import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
+import {
+  handleRowEditorKeyDown,
+  type ListReorder,
+  listRowClassName,
+  ReorderHandle,
+  SettingsList,
+  useListReorder,
+} from './SettingsReorderList';
 import { type ChangeThemeFields, SAVE_DELAY_MS, ThemeTintControls } from './ThemeTintControls';
 import { useThemeAutosave } from './useThemeAutosave';
 import { useThemes } from './useThemes';
@@ -65,44 +71,6 @@ const DEFAULT_THEME_ID = 'default';
 /** The built-in accent and link colors an empty theme field leaves in place. */
 const BUILT_IN_ACCENT: Record<ThemeMode, string> = { light: '#326ce5', dark: '#f59e0b' };
 const BUILT_IN_LINK: Record<ThemeMode, string> = { light: '#525252', dark: '#aaaaaa' };
-
-export function reorderThemeByOffset(
-  ids: string[],
-  themeId: string,
-  offset: -1 | 1
-): string[] | null {
-  const fromIndex = ids.indexOf(themeId);
-  const defaultIndex = ids.indexOf(DEFAULT_THEME_ID);
-  const lastCustomIndex = defaultIndex === -1 ? ids.length - 1 : defaultIndex - 1;
-  const toIndex = fromIndex + offset;
-  if (themeId === DEFAULT_THEME_ID || fromIndex < 0 || toIndex < 0 || toIndex > lastCustomIndex) {
-    return null;
-  }
-  const reordered = [...ids];
-  reordered.splice(fromIndex, 1);
-  reordered.splice(toIndex, 0, themeId);
-  return reordered;
-}
-
-// The order after dropping `themeId` on `targetId`; null when nothing moves or
-// the default theme would move.
-const moveThemeTo = (ids: string[], themeId: string, targetId: string): string[] | null => {
-  const fromIndex = ids.indexOf(themeId);
-  const toIndex = ids.indexOf(targetId);
-  if (
-    themeId === targetId ||
-    themeId === DEFAULT_THEME_ID ||
-    targetId === DEFAULT_THEME_ID ||
-    fromIndex < 0 ||
-    toIndex < 0
-  ) {
-    return null;
-  }
-  const reordered = [...ids];
-  reordered.splice(fromIndex, 1);
-  reordered.splice(toIndex, 0, themeId);
-  return reordered;
-};
 
 const isDefaultTheme = (theme: types.Theme) => theme.id === DEFAULT_THEME_ID;
 
@@ -404,106 +372,6 @@ function useThemeNameEditor(
   };
 }
 
-interface ThemeDrag {
-  draggingThemeId: string | null;
-  dropTargetThemeId: string | null;
-  setDraggingThemeId: (id: string | null) => void;
-  setDropTargetThemeId: Dispatch<SetStateAction<string | null>>;
-  drop: (targetId: string) => void;
-  keyboardReorder: (themeId: string, offset: -1 | 1) => void;
-}
-
-/** Reorders saved themes by drag and drop or the arrow keys; the default theme stays last. */
-function useThemeDrag(
-  themes: readonly types.Theme[],
-  reorderThemeEntries: (ids: string[]) => Promise<void>
-): ThemeDrag {
-  const [draggingThemeId, setDraggingThemeId] = useState<string | null>(null);
-  const [dropTargetThemeId, setDropTargetThemeId] = useState<string | null>(null);
-  const ids = themes.map((theme) => theme.id);
-  const reorder = (reordered: string[] | null) => {
-    if (reordered) {
-      reorderThemeEntries(reordered).catch((error: unknown) =>
-        errorHandler.handle(error, { action: 'reorderThemes' })
-      );
-    }
-  };
-  return {
-    draggingThemeId,
-    dropTargetThemeId,
-    setDraggingThemeId,
-    setDropTargetThemeId,
-    drop: (targetId) => {
-      setDraggingThemeId(null);
-      setDropTargetThemeId(null);
-      reorder(draggingThemeId ? moveThemeTo(ids, draggingThemeId, targetId) : null);
-    },
-    keyboardReorder: (themeId, offset) => reorder(reorderThemeByOffset(ids, themeId, offset)),
-  };
-}
-
-const handleThemeEditorKeyDown = (
-  event: ReactKeyboardEvent<HTMLInputElement>,
-  onSave: () => void,
-  onCancel: () => void
-) => {
-  if (event.key === 'Enter') {
-    onSave();
-    return;
-  }
-  if (event.key === 'Escape') {
-    onCancel();
-    return;
-  }
-  event.stopPropagation();
-};
-
-const ThemeDragHandle = ({ theme, drag }: { theme: types.Theme; drag: ThemeDrag }) => {
-  if (isDefaultTheme(theme)) {
-    return <span className="themes-drag-handle themes-drag-handle--placeholder" />;
-  }
-  return (
-    <button
-      type="button"
-      className="themes-drag-handle"
-      draggable
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = 'move';
-        drag.setDraggingThemeId(theme.id);
-      }}
-      onDragEnd={() => {
-        drag.setDraggingThemeId(null);
-        drag.setDropTargetThemeId(null);
-      }}
-      onDragOver={(event) => {
-        if (!drag.draggingThemeId) {
-          return;
-        }
-        event.preventDefault();
-        drag.setDropTargetThemeId(theme.id);
-      }}
-      onDragLeave={() => {
-        drag.setDropTargetThemeId((current) => (current === theme.id ? null : current));
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        drag.drop(theme.id);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
-          return;
-        }
-        event.preventDefault();
-        drag.keyboardReorder(theme.id, event.key === 'ArrowUp' ? -1 : 1);
-      }}
-      aria-label={`Reorder ${theme.name}. Use Up and Down Arrow keys.`}
-      title="Drag or use Up and Down Arrow keys to reorder"
-    >
-      &#x283F;
-    </button>
-  );
-};
-
 type ThemeEditorProps = ThemeEditorFields & {
   onSave: () => void;
   errorId: string;
@@ -515,17 +383,17 @@ const ThemeEditor = (props: ThemeEditorProps) => {
     <div className="theme-fields">
       <input
         ref={props.nameInputRef}
-        className="theme-name-input"
+        className="settings-list-input theme-name-input"
         value={props.themeDraft.name}
         onChange={(event) =>
           props.setThemeDraft((draft) => ({ ...draft, name: event.target.value }))
         }
         placeholder="Name"
         aria-label="Theme name"
-        onKeyDown={(event) => handleThemeEditorKeyDown(event, props.onSave, props.onCancel)}
+        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave, props.onCancel)}
       />
       <input
-        className="theme-pattern-input"
+        className="settings-list-input theme-pattern-input"
         value={props.themeDraft.clusterPattern}
         onChange={(event) => {
           props.setThemePatternError(null);
@@ -538,7 +406,7 @@ const ThemeEditor = (props: ThemeEditorProps) => {
         aria-label="Cluster name pattern"
         aria-invalid={props.themePatternError ? 'true' : undefined}
         aria-describedby={props.themePatternError ? props.errorId : undefined}
-        onKeyDown={(event) => handleThemeEditorKeyDown(event, props.onSave, props.onCancel)}
+        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave, props.onCancel)}
       />
       {props.themePatternError ? (
         <div id={props.errorId} className="theme-pattern-error">
@@ -557,30 +425,9 @@ interface ThemeRowProps {
   /** This window uses this theme. */
   isOwn: boolean;
   nameEditor: ThemeNameEditor;
-  drag: ThemeDrag;
+  drag: ListReorder;
   onDelete: (themeId: string) => void;
 }
-
-const buildThemeRowClassName = ({
-  theme,
-  isEdited,
-  nameEditor,
-  drag,
-}: Pick<ThemeRowProps, 'theme' | 'isEdited' | 'nameEditor' | 'drag'>) =>
-  [
-    'setting-item setting-item-surface themes-table-row',
-    isEdited && 'themes-table-row--selected',
-    theme.id === drag.draggingThemeId && 'themes-table-row--dragging',
-    theme.id === drag.dropTargetThemeId &&
-      theme.id !== drag.draggingThemeId &&
-      !isDefaultTheme(theme) &&
-      'themes-table-row--drop-target',
-    nameEditor.renamingThemeId &&
-      nameEditor.renamingThemeId !== theme.id &&
-      'themes-table-row--dimmed',
-  ]
-    .filter(Boolean)
-    .join(' ');
 
 const ThemeRowFields = ({
   elementIdPrefix,
@@ -618,7 +465,7 @@ const ThemeRowActions = ({
       <>
         <button
           type="button"
-          className="theme-action-button"
+          className="settings-list-action"
           onClick={nameEditor.saveRename}
           disabled={
             themeDraft.name === theme.name && themeDraft.clusterPattern === theme.clusterPattern
@@ -630,7 +477,7 @@ const ThemeRowActions = ({
         </button>
         <button
           type="button"
-          className="theme-action-button"
+          className="settings-list-action"
           onClick={onCancel}
           aria-label="Cancel"
           title="Cancel name and pattern changes"
@@ -644,7 +491,7 @@ const ThemeRowActions = ({
     <>
       <button
         type="button"
-        className={`theme-action-button${isEdited ? ' theme-action-button--active' : ''}`}
+        className={`settings-list-action${isEdited ? ' settings-list-action--active' : ''}`}
         onClick={() => nameEditor.edit(theme)}
         aria-label="Edit theme"
         title="Edit theme"
@@ -652,11 +499,11 @@ const ThemeRowActions = ({
         <EditIcon width={16} height={16} />
       </button>
       {isDefaultTheme(theme) ? (
-        <span className="theme-action-spacer" />
+        <span className="settings-list-action-spacer" />
       ) : (
         <button
           type="button"
-          className="theme-action-button theme-action-delete"
+          className="settings-list-action settings-list-action--delete"
           onClick={() => onDelete(theme.id)}
           aria-label="Delete theme"
           title="Delete theme"
@@ -669,19 +516,20 @@ const ThemeRowActions = ({
 };
 
 const ThemeRow = (props: ThemeRowProps) => (
-  <div className={buildThemeRowClassName(props)} aria-current={props.isEdited ? 'true' : undefined}>
-    <ThemeDragHandle theme={props.theme} drag={props.drag} />
+  <div
+    className={listRowClassName(props.theme.id, props.drag, {
+      selected: props.isEdited,
+      dimmed: Boolean(
+        props.nameEditor.renamingThemeId && props.nameEditor.renamingThemeId !== props.theme.id
+      ),
+    })}
+    aria-current={props.isEdited ? 'true' : undefined}
+  >
+    <ReorderHandle id={props.theme.id} name={props.theme.name} reorder={props.drag} />
     <ThemeRowFields {...props} />
     <ThemeRowActions {...props} />
   </div>
 );
-
-const ThemesTable = ({ loading, children }: { loading: boolean; children: ReactNode }) => {
-  if (loading) {
-    return <div className="themes-loading">Loading themes...</div>;
-  }
-  return <div className="themes-table">{children}</div>;
-};
 
 function SavedThemes({
   themes,
@@ -698,7 +546,15 @@ function SavedThemes({
 }>) {
   const elementIdPrefix = useId();
   const nameEditor = useThemeNameEditor(editor, validateThemePattern);
-  const drag = useThemeDrag(themes, reorderThemeEntries);
+  const drag = useListReorder(
+    themes.map((theme) => theme.id),
+    (ids) => {
+      reorderThemeEntries(ids).catch((error: unknown) =>
+        errorHandler.handle(error, { action: 'reorderThemes' })
+      );
+    },
+    DEFAULT_THEME_ID
+  );
   const [deleteConfirmThemeId, setDeleteConfirmThemeId] = useState<string | null>(null);
   const [deletingTheme, setDeletingTheme] = useState(false);
   const newThemeNameInputRef = useRef<HTMLInputElement>(null);
@@ -733,7 +589,7 @@ function SavedThemes({
       help={
         <>
           Themes can be automatically applied to clusters whose name matches the pattern.
-          <ul className="themes-help-list">
+          <ul className="settings-help-list">
             <li>
               Patterns support wildcards and ranges such as <code>*</code>, <code>?</code>, and{' '}
               <code>[a-z]</code>
@@ -745,8 +601,8 @@ function SavedThemes({
         </>
       }
     >
-      <div className="themes-section">
-        <ThemesTable loading={loading}>
+      <div className="settings-list-section">
+        <SettingsList loading={loading} loadingText="Loading themes...">
           {themes.map((theme) => (
             <ThemeRow
               key={theme.id}
@@ -760,8 +616,8 @@ function SavedThemes({
             />
           ))}
           {nameEditor.creatingTheme ? (
-            <div className="setting-item setting-item-surface themes-table-row themes-table-row--new">
-              <span className="themes-drag-handle themes-drag-handle--placeholder"></span>
+            <div className="setting-item setting-item-surface settings-list-row settings-list-row--new">
+              <span className="settings-list-drag-handle settings-list-drag-handle--placeholder" />
               <ThemeEditor
                 {...nameEditor.fields}
                 nameInputRef={newThemeNameInputRef}
@@ -770,7 +626,7 @@ function SavedThemes({
               />
               <button
                 type="button"
-                className="theme-action-button"
+                className="settings-list-action"
                 onClick={nameEditor.saveNew}
                 aria-label="Save new theme"
                 title="Save new theme"
@@ -779,7 +635,7 @@ function SavedThemes({
               </button>
               <button
                 type="button"
-                className="theme-action-button"
+                className="settings-list-action"
                 onClick={nameEditor.fields.onCancel}
                 aria-label="Cancel"
                 title="Cancel"
@@ -790,14 +646,14 @@ function SavedThemes({
           ) : (
             <button
               type="button"
-              className="button generic settings-add-button themes-save-new-row"
+              className="button generic settings-add-button"
               onClick={nameEditor.startNew}
             >
               <PlusIcon width={12} height={12} />
               Save new theme
             </button>
           )}
-        </ThemesTable>
+        </SettingsList>
       </div>
 
       <ConfirmationModal

@@ -198,13 +198,29 @@ describe('Sidebar', () => {
     serveCluster(dev);
     view = await app.mountApp();
 
-    const clusterItems = requireValue(
-      sidebar().querySelector<HTMLElement>('.cluster-items'),
-      'expected the cluster entries'
-    );
+    // Each section lists its entries; a group sits where its first view falls.
     expect(
-      Array.from(clusterItems.querySelectorAll<HTMLElement>(':scope > button'), describeTarget)
-    ).toEqual(['overview:', 'attention', 'api-resources', 'browse', 'events', 'identities']);
+      Array.from(sidebar().querySelectorAll<HTMLElement>('.sidebar-section'))
+        .filter((section) => section.querySelector('.cluster-items'))
+        .map((section) => ({
+          heading: section.querySelector('h3')?.textContent,
+          entries: Array.from(
+            section.querySelectorAll<HTMLElement>(
+              '.cluster-items > button, .cluster-items > .sidebar-view-group > button'
+            ),
+            describeTarget
+          ),
+        }))
+    ).toEqual([
+      {
+        heading: 'Insights',
+        entries: ['overview:', 'attention', 'api-resources', 'identities', 'cluster-toggle:cost'],
+      },
+      {
+        heading: 'Cluster',
+        entries: ['browse', 'events', 'cluster-toggle:resources', 'cluster-toggle:extensions'],
+      },
+    ]);
     expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
       'page'
     );
@@ -232,6 +248,8 @@ describe('Sidebar', () => {
     expect(expanded(namespaceGroup('default', 'resources'))).toBe(true);
     expect(namespaceView('default', 'workloads')).not.toBeNull();
     expect(expanded(namespaceGroup('default', 'extensions'))).toBe(false);
+    // Cost is a cluster group; namespaces never offer it.
+    expect(namespaceEntry('namespace-group-toggle', 'default', dev, { id: 'cost' })).toBeNull();
     expect(
       Array.from(sidebar().querySelectorAll('[data-sidebar-target-kind]')).every(
         (item) => item.tagName === 'BUTTON'
@@ -481,6 +499,29 @@ describe('Sidebar', () => {
     ]);
   });
 
+  it('opens the closed Cost group from the keyboard to its four views and persists the disclosure', async () => {
+    serveCluster(dev);
+    view = await app.mountApp();
+    const cost = clusterGroup('cost');
+    expect(expanded(cost)).toBe(false);
+    expect(clusterView('cost-nodes')).toBeNull();
+
+    await focus(requireValue(clusterView('identities'), 'expected Identities'));
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(cost);
+    await press('Enter');
+
+    expect(expanded(cost)).toBe(true);
+    expect(
+      ['cost-nodes', 'cost-namespaces', 'cost-workloads', 'cost-pods'].map(
+        (id) => clusterView(id)?.textContent
+      )
+    ).toEqual(['Nodes', 'Namespaces', 'Workloads', 'Pods']);
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(clusterView('cost-nodes'));
+    expect(persistedDisclosures()).toEqual([{ key: 'sidebarClusterCostExpanded', value: true }]);
+  });
+
   it('shares namespace group disclosure across namespaces and clusters, apart from the cluster groups', async () => {
     app.preferences({ exclusiveNamespaces: false });
     const staging = app.cluster({ name: 'dev', context: 'staging' });
@@ -521,7 +562,7 @@ describe('Sidebar', () => {
     expect(viewState().activeClusterTab).toBe('config');
   });
 
-  it('scrolls the whole expanded namespace group into view, after toggling and after its animation', async () => {
+  it('scrolls the whole expanded namespace group into view in the sidebar, clear of the pinned heading', async () => {
     // A kubeconfig context name may contain quotes; the group is still found.
     const quoted = app.cluster({ name: 'dev', context: 'team"b' });
     serveCluster(dev);
@@ -532,7 +573,11 @@ describe('Sidebar', () => {
     vi.useFakeTimers();
 
     await act(async () => toggle.click());
-    const list = requireValue(toggle.closest<HTMLElement>('.namespace-items'), 'expected the list');
+    // The whole sidebar scrolls as one list, so it is the scroll owner.
+    const list = requireValue(
+      toggle.closest<HTMLElement>('.sidebar-scroll'),
+      'expected the sidebar scroller'
+    );
     const group = requireValue(
       toggle.closest<HTMLElement>('.sidebar-namespace-group'),
       'expected the namespace group'
@@ -558,6 +603,18 @@ describe('Sidebar', () => {
     await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
     expect(scrollGroup).not.toHaveBeenCalled();
     groupBottom = 900;
+    await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
+    expect(scrollGroup).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
+
+    // A group whose top sits under the pinned Namespaces heading is not fully in view.
+    scrollGroup.mockClear();
+    groupBottom = 700;
+    const heading = requireValue(
+      group.closest('.sidebar-section')?.querySelector<HTMLElement>('h3'),
+      'expected the Namespaces heading'
+    );
+    heading.getBoundingClientRect = () => DOMRect.fromRect({ y: 200, height: 28 });
+    group.getBoundingClientRect = () => DOMRect.fromRect({ y: 210, height: groupBottom - 210 });
     await act(async () => views.dispatchEvent(new Event('animationend', { bubbles: true })));
     expect(scrollGroup).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' });
   });

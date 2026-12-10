@@ -178,6 +178,7 @@ export interface OverviewRestrictions {
   utilization: OverviewRestriction[];
   nodes: OverviewRestriction[];
   workloads: OverviewRestriction[];
+  podStatus: OverviewRestriction[];
 }
 
 export const buildOverviewRestrictions = ({
@@ -193,7 +194,12 @@ export const buildOverviewRestrictions = ({
   namespacesUnavailable: boolean;
   metricsInfo: ClusterOverviewMetrics | null;
 }): OverviewRestrictions => {
-  const restrictions: OverviewRestrictions = { utilization: [], nodes: [], workloads: [] };
+  const restrictions: OverviewRestrictions = {
+    utilization: [],
+    nodes: [],
+    workloads: [],
+    podStatus: [],
+  };
   if (showSkeleton) {
     return restrictions;
   }
@@ -226,6 +232,13 @@ export const buildOverviewRestrictions = ({
       detail:
         'Your account has insufficient access to pod data. Requires Pod permissions: list, watch.',
       testId: 'workloads-pods-permission-note',
+    });
+    restrictions.podStatus.push({
+      key: 'pod-status',
+      headline: 'Pod status unavailable',
+      detail:
+        'Your account has insufficient access to pod data. Requires Pod permissions: list, watch.',
+      testId: 'pod-status-permission-note',
     });
   }
   if (namespacesUnavailable) {
@@ -308,16 +321,8 @@ export const buildWorkloadUsagePresentation = (
     buildWorkloadUsageSource(usage, 'daemonset', 'daemonsets', 'daemonset', 'daemonSets'),
     buildWorkloadUsageSource(usage, 'job', 'jobs', 'job', 'jobs'),
   ];
-  const cpuItems = sources.map((item) => ({
-    ...item,
-    usage: formatCpuValue(item.cpuUsage),
-    value: item.cpuUsage,
-  }));
-  const memoryItems = sources.map((item) => ({
-    ...item,
-    usage: formatMemoryValue(item.memoryUsage),
-    value: item.memoryUsage,
-  }));
+  const cpuItems = sources.map((item) => ({ ...item, value: item.cpuUsage }));
+  const memoryItems = sources.map((item) => ({ ...item, value: item.memoryUsage }));
 
   return {
     cpuItems,

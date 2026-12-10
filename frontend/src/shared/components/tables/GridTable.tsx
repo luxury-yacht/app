@@ -47,6 +47,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     useShortNames = false,
     emptyMessage = 'No data available',
     filteredEmptyState,
+    renderFooterSummary,
     showTrailingColumnBoundary = true,
     keyExtractor,
   } = props;
@@ -57,6 +58,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     tableRef,
     headerInnerRef,
     tableData,
+    filteredData,
     filtersNode,
     handleWrapperFocus,
     handleWrapperBlur,
@@ -139,9 +141,16 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     />
   );
 
-  const footerNode = paginationControls ? (
-    <div className="gridtable-pagination">{paginationControls}</div>
-  ) : null;
+  const footerSummaryNode = renderFooterSummary?.(filteredData);
+  const footerNode =
+    paginationControls || footerSummaryNode ? (
+      <div className="gridtable-pagination">
+        {footerSummaryNode ? (
+          <div className="gridtable-footer-summary">{footerSummaryNode}</div>
+        ) : null}
+        {paginationControls}
+      </div>
+    ) : null;
 
   const loadingOverlayNode = showLoadingOverlay ? (
     <div className="gridtable-loading-overlay" role="status" aria-live="polite">

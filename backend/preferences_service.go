@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 
@@ -89,6 +88,7 @@ type PreferencesService struct {
 	shell                 preferencesWindowShell
 	logger                *Logger
 	loadSnapshot          func() (*AppSettings, error)
+	costProviderKeys      costProviderKeyStore
 }
 
 func NewPreferencesService(
@@ -97,7 +97,7 @@ func NewPreferencesService(
 	logger *Logger,
 	publishers ...preferencesPublisher,
 ) *PreferencesService {
-	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger}
+	preferences := &PreferencesService{shell: shell, effects: effects, logger: logger, costProviderKeys: keyringCostProviderKeys{}}
 	for _, publisher := range publishers {
 		publisher.publishPreferences(preferences)
 	}
@@ -219,8 +219,7 @@ func (p *PreferencesService) Reset() error {
 			p.resetDone = make(chan struct{})
 			p.loadMu.Unlock()
 			p.settingsMu.Lock()
-			var errs []error
-			errs = appendPathRemovalError(errs, p.getSettingsFilePath, removeFileIfExists)
+			err := p.resetStoredSettingsLocked(func() error { return removeResolvedFile(p.getSettingsFilePath) })
 			p.appSettings = nil
 			p.windowSettings = nil
 			p.kubeconfigSearchPaths = nil
@@ -231,7 +230,7 @@ func (p *PreferencesService) Reset() error {
 			close(p.resetDone)
 			p.resetDone = nil
 			p.loadMu.Unlock()
-			return errors.Join(errs...)
+			return err
 		}
 		done := attempt.done
 		p.loadMu.Unlock()

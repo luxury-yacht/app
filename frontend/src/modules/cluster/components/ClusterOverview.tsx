@@ -28,6 +28,7 @@ import { useViewState } from '@/core/contexts/ViewStateContext';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { clusterOverviewResourceMetrics } from '@/core/resource-metrics';
 import { useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
+import { ClusterOverviewCostCard } from './ClusterOverviewCostCard';
 import { ClusterOverviewView, type OverviewPodStatusItem } from './ClusterOverviewView';
 import {
   buildOverviewDisplayState,
@@ -286,8 +287,6 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
       variant: 'terminating',
       filter: 'terminating' as const,
     },
-  ];
-  const podSignalItems = [
     {
       key: 'restarted',
       label: 'restarts',
@@ -352,6 +351,7 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
     utilization: utilizationRestrictions,
     nodes: nodesRestrictions,
     workloads: workloadsRestrictions,
+    podStatus: podStatusRestrictions,
   } = buildOverviewRestrictions({
     showSkeleton,
     nodesUnavailable,
@@ -442,8 +442,11 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
         restrictions: workloadsRestrictions,
         workloadItems,
         workloadTotal,
+      }}
+      podStatus={{
+        podsUnavailable,
+        restrictions: podStatusRestrictions,
         podStatusItems,
-        podSignalItems,
         onPodStatusNavigate: (item: OverviewPodStatusItem) =>
           handlePodStatusNavigate(item.filter, item.value),
       }}
@@ -454,6 +457,12 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
           void handleRecentEventOpen(event);
         },
       }}
+      costCard={
+        // Like the overview itself, no cost read before the data services start.
+        canActivateOverviewRefresh && selectedClusterId ? (
+          <ClusterOverviewCostCard key={selectedClusterId} clusterId={selectedClusterId} />
+        ) : null
+      }
     />
   );
 };

@@ -61,12 +61,13 @@ Composition and dependency directions are owned by
 | --- | ---: | --- |
 | `FavoritesService` | 5 | Favorites persistence |
 | `UIStateStore` | 7 | Grid and cluster-tab UI persistence |
-| `PreferencesService` | 13 | Settings, themes, zoom, and kubeconfig search-path reads |
+| `PreferencesService` | 16 | Settings, themes, zoom, kubeconfig search-path reads, cost providers, and cluster provider assignments |
 | `DataManagementCoordinator` | 5 | Import, export, and factory reset |
 | `ClusterAttentionService` | 6 | Attention ignore and restore rules |
 | `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
 | `ClusterRuntimeManager` | 3 | Kubeconfig inventory, client diagnostics, and auth retry |
 | `ResourceGateway` | 19 | Resource reads, permissions, YAML, logs, explain, and object actions |
+| `NodeCostService` | 2 | Public AWS and Azure compute estimates for a node or cluster-wide report |
 | `OperationsCoordinator` | 10 | Shell, port-forward, drain, and live-operation lifecycle |
 | `UpdateCoordinator` | 6 | Update checks, download, skip, and restart |
 | `AppLogService` | 5 | Process log reads, writes, and clear |
@@ -88,6 +89,52 @@ Composition and dependency directions are owned by
   preferences. It reads the shared `ContainerLogsSelectionPolicy` and
   `PermissionFetchPolicy`, which successful settings operations push into.
 - Cache-invalidation rules: [refresh-system.md](refresh-system.md#snapshot-caches).
+
+### Compute cost estimates
+
+Node Overview requests estimates through `dataAccess` after the node details mark
+the node eligible. `NodeCostService` uses the complete panel reference to read
+the node through `ResourceGateway`, including its permission check, then resolves
+the cluster's explicit provider, or the first saved provider for the node's
+cloud, through `PreferencesService`. Any provider change can change which provider a cluster
+uses, so every change notifies all open estimates and cost reports after the
+new settings are saved. The estimate has its own request deadline and
+failure state. Kubernetes details stay available when pricing is unavailable.
+Which nodes each cloud prices, and at which rate (including Spot), is owned by
+[cost-data](cost-data.md).
+An unavailable estimate or report carries a typed pricing issue: credentials,
+access denied, missing rate, or request failed. The UI names what to fix, and
+`NodeCostService` writes the cloud's detail to the application log once per cluster,
+provider, and issue for the session.
+
+The Costs view requests reports through `dataAccess`. The window retains each
+open cluster's last successful report for its current namespace scope revision.
+Costs reuses a report younger than 15 minutes without another read unless its
+inputs have changed. The active cluster shares the Nodes domain's object change
+signal once it has a ready or empty report. That signal covers both Node objects
+and scheduled pods. Metric signals leave the report alone. A change recalculates
+the report at most once a minute after the last check, so pod churn coalesces
+into one read. If Costs is closed, a change marks the cached report for its next
+visit, and the Nodes lease stays held until the active cluster's report stops
+qualifying or the cluster changes. While Costs is visible and auto-refresh is
+enabled, a 15-minute fallback reconciles quiet clusters. The previous report
+stays visible during refresh, and revisits share an in-flight read. An explicit
+refresh bypasses the age check and the minute interval. Provider, permission, and namespace scope changes
+invalidate affected reports. Closing a cluster drops its report. A reply from
+an invalidated request cannot restore the old report.
+
+The read is scoped to `clusterId` in data-access diagnostics. The backend checks
+the user's namespace scope before reading anything from the cluster. It lists
+nodes first and lists pods only when a node can be priced and a provider opens
+its price lookup, so unsupported, unconfigured, and credential-failure reports
+never read pods. `ResourceGateway` requires cluster-wide node and pod list
+permission. It uses ReplicaSet and Job list permission when available to
+attribute pods to Deployments and CronJobs.
+Kubernetes reads and pricing requests share a 30-second deadline; the shared
+GCP catalog read may outlive it ([cost-data](cost-data.md#node-prices)). The report
+calculates both allocation modes from the same inputs so changing the algorithm
+or breakdown only changes the local table. The table projects hourly USD over
+24 hours for a day and 730 hours for a month.
 
 ### Generated binding anchor
 

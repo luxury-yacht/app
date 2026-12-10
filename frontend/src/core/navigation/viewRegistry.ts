@@ -45,22 +45,45 @@ export const GLOBAL_VIEW_DESCRIPTORS = [
   },
 ] as const satisfies readonly ViewDescriptor<'global', string>[];
 
-export const SIDEBAR_VIEW_GROUPS = [
-  { id: 'resources', label: 'Resources' },
-  { id: 'extensions', label: 'Extensions' },
+const RESOURCES_GROUP = { id: 'resources', label: 'Resources' } as const;
+const EXTENSIONS_GROUP = { id: 'extensions', label: 'Extensions' } as const;
+
+// Each scope's sidebar groups. The sidebar draws a group where its first view
+// falls in the scope's descriptor order.
+export const SIDEBAR_VIEW_GROUPS = {
+  cluster: [{ id: 'cost', label: 'Cost' }, RESOURCES_GROUP, EXTENSIONS_GROUP],
+  namespace: [RESOURCES_GROUP, EXTENSIONS_GROUP],
+} as const;
+
+export type SidebarGroupScope = keyof typeof SIDEBAR_VIEW_GROUPS;
+export type SidebarViewGroupId<Scope extends SidebarGroupScope = SidebarGroupScope> =
+  (typeof SIDEBAR_VIEW_GROUPS)[Scope][number]['id'];
+
+interface GroupedViewDefinition<Scope extends SidebarGroupScope>
+  extends ViewDescriptor<Scope, string> {
+  readonly sidebarGroup: 'primary' | SidebarViewGroupId<Scope>;
+  /** A shorter name for the sidebar, where the view's group already says what it is. */
+  readonly sidebarLabel?: string;
+}
+
+// The cluster sidebar's headed sections, in order. Overview leads the first.
+export const CLUSTER_SIDEBAR_SECTIONS = [
+  { id: 'insights', label: 'Insights' },
+  { id: 'cluster', label: 'Cluster' },
 ] as const;
 
-export type SidebarViewGroupId = (typeof SIDEBAR_VIEW_GROUPS)[number]['id'];
+export type ClusterSidebarSectionId = (typeof CLUSTER_SIDEBAR_SECTIONS)[number]['id'];
 
-interface GroupedViewDefinition<Scope extends 'cluster' | 'namespace'>
-  extends ViewDescriptor<Scope, string> {
-  readonly sidebarGroup: 'primary' | SidebarViewGroupId;
+interface ClusterViewDefinition extends GroupedViewDefinition<'cluster'> {
+  // Every view in a sidebar group shares the group's section.
+  readonly sidebarSection: ClusterSidebarSectionId;
 }
 
 export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'insights',
     id: 'attention',
     label: 'Attention',
     description: 'Review cluster objects that currently need operator attention',
@@ -69,6 +92,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'insights',
     id: 'api-resources',
     // CustomResourceDefinitions are listed here, as the custom kinds they define.
     listDomain: 'cluster-api-resources',
@@ -79,6 +103,56 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'insights',
+    id: 'identities',
+    label: 'Identities',
+    description: 'View users and groups referenced by RBAC bindings',
+    keywords: ['identities', 'users', 'groups', 'access', 'subjects'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    sidebarSection: 'insights',
+    id: 'cost-nodes',
+    label: 'Node Cost',
+    sidebarLabel: 'Nodes',
+    description: 'Estimate the compute cost of each priced node',
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'nodes'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    sidebarSection: 'insights',
+    id: 'cost-namespaces',
+    label: 'Namespace Cost',
+    sidebarLabel: 'Namespaces',
+    description: 'Estimate compute cost by namespace',
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'namespaces'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    sidebarSection: 'insights',
+    id: 'cost-workloads',
+    label: 'Workload Cost',
+    sidebarLabel: 'Workloads',
+    description: 'Estimate compute cost by workload',
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'workloads'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'cost',
+    sidebarSection: 'insights',
+    id: 'cost-pods',
+    label: 'Pod Cost',
+    sidebarLabel: 'Pods',
+    description: 'Estimate compute cost by pod',
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'pods'],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'primary',
+    sidebarSection: 'cluster',
     id: 'browse',
     label: 'Browse',
     description: 'Inspect the inventory of all catalogued Kubernetes objects',
@@ -87,6 +161,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'primary',
+    sidebarSection: 'cluster',
     id: 'events',
     listDomain: 'cluster-events',
     label: 'Events',
@@ -95,15 +170,8 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'primary',
-    id: 'identities',
-    label: 'Identities',
-    description: 'View users and groups referenced by RBAC bindings',
-    keywords: ['identities', 'users', 'groups', 'access', 'subjects'],
-  },
-  {
-    scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'config',
     listDomain: 'cluster-config',
     label: 'Config',
@@ -113,6 +181,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'namespaces',
     listDomain: 'namespaces',
     label: 'Namespaces',
@@ -122,6 +191,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'nodes',
     listDomain: 'nodes',
     label: 'Nodes',
@@ -131,6 +201,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'rbac',
     listDomain: 'cluster-rbac',
     label: 'RBAC',
@@ -140,6 +211,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'resources',
+    sidebarSection: 'cluster',
     id: 'storage',
     listDomain: 'cluster-storage',
     label: 'Storage',
@@ -149,6 +221,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'custom',
     label: 'Custom Resources',
     description: 'View cluster-scoped custom resources',
@@ -157,6 +230,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'cert-manager',
     resourceFamily: 'cert-manager',
     label: 'Cert Manager',
@@ -166,6 +240,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'external-secrets',
     resourceFamily: 'external-secrets',
     label: 'External Secrets',
@@ -175,6 +250,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   {
     scope: 'cluster',
     sidebarGroup: 'extensions',
+    sidebarSection: 'cluster',
     id: 'karpenter',
     resourceFamily: 'karpenter',
     label: 'Karpenter',
@@ -188,7 +264,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
       'nodeoverlays',
     ],
   },
-] as const satisfies readonly GroupedViewDefinition<'cluster'>[];
+] as const satisfies readonly ClusterViewDefinition[];
 
 export const NAMESPACE_VIEW_DESCRIPTORS = [
   {

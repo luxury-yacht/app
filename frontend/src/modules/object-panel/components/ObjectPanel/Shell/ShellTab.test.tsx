@@ -15,7 +15,7 @@ import { isExpectedOperationalError } from '@core/telemetry/expectedErrors';
 import { Clipboard } from '@wailsio/runtime';
 import type React from 'react';
 import { act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -1090,8 +1090,11 @@ describe('ShellTab', () => {
     expect(container().querySelector('[id$="-shell-tab-debug-toggle"]')).toBeNull();
   });
 
-  /** Gives the connected terminal 200 lines of scrollback in a 200px, 40-row view. */
-  const layOutScrollback = async () => {
+  /**
+   * Gives the connected terminal 200 lines of scrollback in a 200px, 40-row view. At app zoom
+   * its viewport rect scales while its CSS client size stays 200px.
+   */
+  const layOutScrollback = async (zoomFactor = 1) => {
     const terminal = requireValue(getLatestTerminal(), 'expected a terminal');
     terminal.buffer.active.baseY = 160;
     terminal.buffer.active.viewportY = 0;
@@ -1105,14 +1108,15 @@ describe('ShellTab', () => {
       configurable: true,
       value: 200,
     });
+    const viewportSize = 200 * zoomFactor;
     terminalElement.getBoundingClientRect = () =>
       ({
-        bottom: 200,
-        height: 200,
+        bottom: viewportSize,
+        height: viewportSize,
         left: 0,
-        right: 200,
+        right: viewportSize,
         top: 0,
-        width: 200,
+        width: viewportSize,
         x: 0,
         y: 0,
         toJSON: () => undefined,
@@ -1229,6 +1233,71 @@ describe('ShellTab', () => {
     await flush();
 
     expect(terminal.scrollToLine).toHaveBeenCalledWith(82);
+  });
+
+  it('pages and drags the shell scrollbar in step with the pointer at app zoom', async () => {
+    app.backend.answer('GetZoomLevel', () => 200);
+    onTestFinished(() => {
+      document.body.style.removeProperty('zoom');
+      document.documentElement.style.removeProperty('--app-zoom-factor');
+    });
+    await renderShellTab();
+    await clickConnectButton();
+    const terminal = await layOutScrollback(2);
+    act(() => {
+      terminal.triggerScroll(80);
+    });
+    await flush();
+
+    const scrollbar = requireValue(
+      container().querySelector<HTMLElement>('.scrollbar-virtual--vertical'),
+      'expected the scrollbar'
+    );
+    const thumb = requireValue(
+      container().querySelector<HTMLElement>('.scrollbar-virtual-thumb'),
+      'expected the scrollbar thumb'
+    );
+
+    // The 40px thumb sits at CSS 80–120, viewport 160–240; viewport 120 is above it.
+    act(() => {
+      scrollbar.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          cancelable: true,
+          clientY: 120,
+        })
+      );
+    });
+    await flush();
+
+    expect(terminal.scrollLines).toHaveBeenLastCalledWith(-40);
+
+    // Now at CSS 40–80 (viewport 80–160). Dragging 80 viewport px moves it 40 of its 160 CSS px.
+    thumb.setPointerCapture = vi.fn();
+    thumb.releasePointerCapture = vi.fn();
+    const pointerDown = new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      cancelable: true,
+      clientY: 100,
+    }) as PointerEvent;
+    Object.defineProperty(pointerDown, 'pointerId', { value: 1 });
+    act(() => {
+      thumb.dispatchEvent(pointerDown);
+    });
+    const pointerMove = new MouseEvent('pointermove', {
+      bubbles: true,
+      cancelable: true,
+      clientY: 180,
+    }) as PointerEvent;
+    Object.defineProperty(pointerMove, 'pointerId', { value: 1 });
+    act(() => {
+      thumb.dispatchEvent(pointerMove);
+    });
+    await flush();
+
+    expect(terminal.scrollToLine).toHaveBeenLastCalledWith(80);
   });
 
   it('includes debug containers in shell dropdown from backend container discovery', async () => {

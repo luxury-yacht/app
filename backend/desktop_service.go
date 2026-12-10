@@ -53,13 +53,17 @@ type NamedWorkspaceCommands interface {
 // PreferencesCommands is the frontend command surface owned by PreferencesService.
 type PreferencesCommands interface {
 	CreateTheme(Theme) error
+	DeleteCostProvider(string) error
 	DeleteTheme(string) error
 	GetAppSettings() (*AppSettings, error)
+	GetCostProviders() (CostProviderSettings, error)
 	GetKubeconfigSearchPaths() ([]string, error)
 	GetThemes() ([]Theme, error)
 	GetZoomLevel() int
 	MatchThemeForCluster(string) (*Theme, error)
+	ReorderCostProviders([]string) error
 	ReorderThemes([]string) error
+	SaveCostProvider(SaveCostProviderRequest) error
 	SetZoomLevel(int) error
 	UpdateAppPreferences(UpdateAppPreferencesRequest) (*UpdateAppPreferencesResponse, error)
 	UpdateTheme(UpdateThemeRequest) error
@@ -198,6 +202,11 @@ type PanelMetricsCommands interface {
 	GetPanelMetricSeries(string, string, int64) (*panelmetrics.Series, error)
 }
 
+type NodeCostCommands interface {
+	GetClusterCostReport(context.Context, string) (ClusterCostReport, error)
+	GetNodeCostEstimate(context.Context, resourcemodel.ResourceRef) (NodeCostEstimate, error)
+}
+
 // DesktopServiceLifecycle owns Wails service startup and shutdown.
 type DesktopServiceLifecycle interface {
 	ServiceStartup(context.Context, application.ServiceOptions) error
@@ -218,6 +227,7 @@ type DesktopServiceDependencies struct {
 	Workspace       WorkspaceCommands
 	ClusterRuntime  ClusterRuntimeCommands
 	Resources       ResourceCommands
+	NodeCosts       NodeCostCommands
 	Operations      OperationsCommands
 	Updates         UpdateCommands
 	Logs            AppLogCommands
@@ -242,6 +252,7 @@ type DesktopService struct {
 	workspace       WorkspaceCommands
 	clusterRuntime  ClusterRuntimeCommands
 	resources       ResourceCommands
+	nodeCosts       NodeCostCommands
 	operations      OperationsCommands
 	updates         UpdateCommands
 	logs            AppLogCommands
@@ -264,6 +275,7 @@ func NewDesktopService(dependencies DesktopServiceDependencies) *DesktopService 
 		workspace:       dependencies.Workspace,
 		clusterRuntime:  dependencies.ClusterRuntime,
 		resources:       dependencies.Resources,
+		nodeCosts:       dependencies.NodeCosts,
 		operations:      dependencies.Operations,
 		updates:         dependencies.Updates,
 		logs:            dependencies.Logs,
@@ -353,6 +365,30 @@ func (s *DesktopService) DeleteTheme(id string) error {
 
 func (s *DesktopService) GetAppSettings() (*AppSettings, error) {
 	return s.preferences.GetAppSettings()
+}
+
+func (s *DesktopService) GetCostProviders() (CostProviderSettings, error) {
+	return s.preferences.GetCostProviders()
+}
+
+func (s *DesktopService) SaveCostProvider(request SaveCostProviderRequest) error {
+	return s.preferences.SaveCostProvider(request)
+}
+
+func (s *DesktopService) DeleteCostProvider(id string) error {
+	return s.preferences.DeleteCostProvider(id)
+}
+
+func (s *DesktopService) ReorderCostProviders(ids []string) error {
+	return s.preferences.ReorderCostProviders(ids)
+}
+
+func (s *DesktopService) GetNodeCostEstimate(ctx context.Context, ref resourcemodel.ResourceRef) (NodeCostEstimate, error) {
+	return s.nodeCosts.GetNodeCostEstimate(ctx, ref)
+}
+
+func (s *DesktopService) GetClusterCostReport(ctx context.Context, clusterID string) (ClusterCostReport, error) {
+	return s.nodeCosts.GetClusterCostReport(ctx, clusterID)
 }
 
 func (s *DesktopService) GetKubeconfigSearchPaths() ([]string, error) {

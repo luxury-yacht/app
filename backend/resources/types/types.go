@@ -39,6 +39,7 @@ type WindowSettings struct {
 type AppSettings struct {
 	SidebarClusterResourcesExpanded          bool     `json:"sidebarClusterResourcesExpanded"`
 	SidebarClusterExtensionsExpanded         bool     `json:"sidebarClusterExtensionsExpanded"`
+	SidebarClusterCostExpanded               bool     `json:"sidebarClusterCostExpanded"`
 	SidebarNamespaceResourcesExpanded        bool     `json:"sidebarNamespaceResourcesExpanded"`
 	SidebarNamespaceExtensionsExpanded       bool     `json:"sidebarNamespaceExtensionsExpanded"`
 	AnonymizedID                             string   `json:"anonymizedId"`                             // Random local installation identifier used for pseudonymous telemetry
@@ -60,6 +61,8 @@ type AppSettings struct {
 	ObjPanelLogsAPITimestampUseLocalTimeZone bool     `json:"objPanelLogsApiTimestampUseLocalTimeZone"` // Render the Kubernetes API timestamp in the user's local timezone instead of UTC
 	GridTablePersistenceMode                 string   `json:"gridTablePersistenceMode"`                 // "shared" or "namespaced"
 	DefaultTablePageSize                     int      `json:"defaultTablePageSize"`                     // Default rows per page for tables without a persisted page size
+	UseExactCostPrecision                    bool     `json:"useExactCostPrecision"`                    // Show costs to six decimal places instead of cents
+	SeparateIdleCost                         bool     `json:"separateIdleCost"`                         // Show idle node capacity separately instead of sharing it among pods
 	DefaultObjectPanelPosition               string   `json:"defaultObjectPanelPosition"`               // "right", "bottom", or "floating"
 	ObjectPanelDockedRightWidth              int      `json:"objectPanelDockedRightWidth"`              // Default width when docked right (px)
 	ObjectPanelDockedBottomHeight            int      `json:"objectPanelDockedBottomHeight"`            // Default height when docked bottom (px)

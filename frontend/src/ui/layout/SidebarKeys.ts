@@ -24,8 +24,8 @@ export type SidebarCursorTarget =
   | { kind: 'global-view'; view: GlobalViewType }
   | { kind: 'cluster-view'; view: ClusterViewType }
   | { kind: 'namespace-view'; namespace: string; view: NamespaceViewType }
-  | { kind: 'cluster-toggle'; id: SidebarViewGroupId }
-  | { kind: 'namespace-group-toggle'; namespace: string; id: SidebarViewGroupId }
+  | { kind: 'cluster-toggle'; id: SidebarViewGroupId<'cluster'> }
+  | { kind: 'namespace-group-toggle'; namespace: string; id: SidebarViewGroupId<'namespace'> }
   | { kind: 'namespace-toggle'; namespace: string };
 
 export const targetsAreEqual = (a: SidebarCursorTarget | null, b: SidebarCursorTarget | null) => {
@@ -73,17 +73,16 @@ const describeNamespaceToggleTarget = (element: HTMLElement): SidebarCursorTarge
   return namespace ? { kind: 'namespace-toggle', namespace } : null;
 };
 
+// Accepts only the groups registered for the toggle's own scope.
 const describeGroupToggleTarget = (element: HTMLElement): SidebarCursorTarget | null => {
   const id = element.dataset.sidebarTargetId;
-  const group = SIDEBAR_VIEW_GROUPS.find((candidate) => candidate.id === id);
-  if (!group) {
-    return null;
-  }
   if (element.dataset.sidebarTargetKind === 'cluster-toggle') {
-    return { kind: 'cluster-toggle', id: group.id };
+    const group = SIDEBAR_VIEW_GROUPS.cluster.find((candidate) => candidate.id === id);
+    return group ? { kind: 'cluster-toggle', id: group.id } : null;
   }
+  const group = SIDEBAR_VIEW_GROUPS.namespace.find((candidate) => candidate.id === id);
   const namespace = element.dataset.sidebarTargetNamespace;
-  return namespace ? { kind: 'namespace-group-toggle', namespace, id: group.id } : null;
+  return group && namespace ? { kind: 'namespace-group-toggle', namespace, id: group.id } : null;
 };
 
 export const describeElementTarget = (element: HTMLElement | null): SidebarCursorTarget | null => {

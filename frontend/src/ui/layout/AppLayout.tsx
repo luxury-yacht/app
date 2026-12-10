@@ -44,7 +44,7 @@ import { NamedWorkspaceSaveDialog } from '@ui/modals/NamedWorkspaceSaveDialog';
 import type { NamespaceViewType } from '@ui/navigation/types';
 // Auth Failure Overlay
 import { AuthFailureOverlay } from '@ui/overlays/AuthFailureOverlay';
-import { setLastSettingsTab } from '@ui/settings/settingsTabPreference';
+import { useOpenSettingsSection } from '@ui/settings/SettingsSectionLink';
 import { eventBus } from '@/core/events';
 import { formatActiveViewHeaderTitle, getActiveViewTab } from '@/core/navigation/activeViewTitle';
 import { shouldShowActiveClusterAuthFailure } from '@/core/navigation/workspace';
@@ -263,10 +263,11 @@ export const AppLayout: React.FC = () => {
   const handleOpenCluster = useCallback(() => {
     eventBus.emit('command-palette:open-kubeconfigs');
   }, []);
-  const handleOpenKubeconfigSettings = useCallback(() => {
-    setLastSettingsTab('kubeconfigs');
-    viewState.setIsSettingsOpen(true);
-  }, [viewState.setIsSettingsOpen]);
+  const openSettingsSection = useOpenSettingsSection();
+  const handleOpenKubeconfigSettings = useCallback(
+    () => openSettingsSection('kubeconfigs'),
+    [openSettingsSection]
+  );
   const handleAboutClose = () => {
     viewState.setIsAboutOpen(false);
   };

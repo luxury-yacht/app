@@ -1,0 +1,39 @@
+/* Cost view totals in the table footer, in the pagination footer's text style.
+   Without room for one line, the totals and each chip move whole to the next
+   line. */
+.cost-totals {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* Total and Idle stack as rows of one grid: a term, then one description per
+   period, each amount in its own column so the rows' amounts line up. They are
+   plain cells, not subgrid rows: WebKit keeps a subgrid's flex-item container
+   at its old width when the amounts lengthen (exact precision), so the chips
+   beside it overlap it. */
+.cost-totals__facts {
+  display: inline-grid;
+  grid-template-columns: repeat(4, auto);
+  align-items: baseline;
+  gap: 0.125rem var(--spacing-sm);
+  margin: 0;
+}
+
+/* Right-aligned, so the units and decimal points of the rows line up. */
+.cost-totals__amount {
+  display: inline-flex;
+  align-items: baseline;
+  justify-self: end;
+  margin: 0;
+}
+
+.cost-totals__value {
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}

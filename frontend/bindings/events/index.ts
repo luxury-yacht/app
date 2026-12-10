@@ -319,6 +319,11 @@ export const SaveWorkspace = "save-workspace";
 export const SettingsAppearanceModeChanged = "settings:appearance-mode-changed";
 
 /**
+ * Name of the custom event "settings:cost-providers-changed".
+ */
+export const SettingsCostProvidersChanged = "settings:cost-providers-changed";
+
+/**
  * Name of the custom event "settings:preferences-changed".
  */
 export const SettingsPreferencesChanged = "settings:preferences-changed";

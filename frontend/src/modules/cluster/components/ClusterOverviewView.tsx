@@ -9,15 +9,16 @@ import {
 import Tooltip from '@shared/components/Tooltip';
 import { TABLE_NO_VALUE_TEXT } from '@shared/components/tables/tableNoValue';
 import type { ResourceCalculations } from '@shared/utils/resourceCalculations';
-import { formatMemoryValue } from '@shared/utils/resourceCalculations';
+import { formatCpuValue, formatMemoryValue } from '@shared/utils/resourceCalculations';
 import { useKeyboardSurface } from '@ui/shortcuts/surfaces';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { ClusterOverviewPayload, RecentEventEntry } from '@/core/refresh/types';
 import { clusterOverviewCpuValue, clusterOverviewMemoryValue } from '@/core/resource-metrics';
 import type { MetricsBannerInfo } from '@/shared/utils/metricsAvailability';
 import ClusterOverviewRestrictionNotice, {
   type OverviewRestriction,
 } from './ClusterOverviewRestrictionNotice';
+import { largestFirst, RankedBreakdown } from './RankedBreakdown';
 
 const DASH = '—';
 
@@ -41,10 +42,6 @@ export interface OverviewPodStatusItem extends OverviewMetricItem {
   clickable?: boolean;
 }
 
-export interface OverviewWorkloadUsageItem extends OverviewMetricItem {
-  usage: string;
-}
-
 interface OverviewStatusPresentation {
   summary?: string;
   status: string;
@@ -59,8 +56,8 @@ interface ResourceUtilizationPresentation {
   memoryMetrics: ResourceCalculations;
   cpuUsageSummary: string;
   memoryUsageSummary: string;
-  cpuWorkloadUsageItems: OverviewWorkloadUsageItem[];
-  memoryWorkloadUsageItems: OverviewWorkloadUsageItem[];
+  cpuWorkloadUsageItems: OverviewMetricItem[];
+  memoryWorkloadUsageItems: OverviewMetricItem[];
   cpuWorkloadUsageTotal: number;
   memoryWorkloadUsageTotal: number;
   legendExpanded: boolean;
@@ -82,8 +79,12 @@ interface WorkloadPresentation {
   restrictions: OverviewRestriction[];
   workloadItems: OverviewMetricItem[];
   workloadTotal: number;
+}
+
+interface PodStatusPresentation {
+  podsUnavailable: boolean;
+  restrictions: OverviewRestriction[];
   podStatusItems: OverviewPodStatusItem[];
-  podSignalItems: OverviewPodStatusItem[];
   onPodStatusNavigate: (item: OverviewPodStatusItem) => void;
 }
 
@@ -102,7 +103,10 @@ export interface ClusterOverviewViewProps {
   resources: ResourceUtilizationPresentation;
   nodes: NodePresentation;
   workloads: WorkloadPresentation;
+  podStatus: PodStatusPresentation;
   recentEvents: RecentEventsPresentation;
+  /** The Cost card, when the cluster's prices are ready. */
+  costCard?: React.ReactNode;
 }
 
 const percentClassName = (baseClass: string, value: number): string =>
@@ -152,58 +156,9 @@ const ResourceUtilizationTooltip = ({
   </div>
 );
 
-const WorkloadUsageBreakdown = ({
-  testKey,
-  total,
-  items,
-  showSkeleton,
-}: {
-  testKey: string;
-  total: number;
-  items: OverviewWorkloadUsageItem[];
-  showSkeleton: boolean;
-}) => (
-  <div className="resource-group workload-usage-breakdown">
-    <div className="stacked-bar stacked-bar--workload-usage" aria-hidden="true">
-      {!showSkeleton &&
-        items.map((item) => {
-          const width = total > 0 ? (item.value / total) * 100 : 0;
-          if (width <= 0) {
-            return null;
-          }
-          return (
-            <div
-              key={item.key}
-              className={`stacked-bar__segment stacked-bar__segment--${item.variant}`}
-              style={{ width: `${width}%` }}
-            />
-          );
-        })}
-    </div>
-    <div className="metric-legend">
-      <div className="metric-legend__items">
-        {items.map((item) => (
-          <div
-            key={item.key}
-            className="metric-legend__item"
-            aria-disabled={item.value === 0}
-            data-testid={`cluster-workload-usage-${testKey}-${item.key}`}
-          >
-            <span
-              className={`metric-legend__dot metric-legend__dot--${item.variant}`}
-              aria-hidden="true"
-            />
-            <span className="metric-legend__count">{showSkeleton ? DASH : item.usage}</span>
-            <span className="metric-legend__label">{item.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  </div>
-);
-
 const ResourceUtilizationGroup = ({
   type,
+  headingId,
   overview,
   metrics,
   usageSummary,
@@ -211,6 +166,7 @@ const ResourceUtilizationGroup = ({
   showSkeleton,
 }: {
   type: 'cpu' | 'memory';
+  headingId: string;
   overview: ClusterOverviewPayload;
   metrics: ResourceCalculations;
   usageSummary: string;
@@ -224,7 +180,7 @@ const ResourceUtilizationGroup = ({
     <div className="resource-group">
       <div className="metric-header metric-header--usage">
         <div className="metric-header__title-group">
-          <h3>{type === 'cpu' ? 'CPU' : 'Memory'}</h3>
+          <h3 id={headingId}>{type === 'cpu' ? 'CPU' : 'Memory'}</h3>
           <span className="metric-header__usage">{displayedUsageSummary}</span>
         </div>
         <div className={percentClassName('metric-header__percent', metrics.usagePercent)}>
@@ -256,6 +212,55 @@ const ResourceUtilizationGroup = ({
         </div>
       </Tooltip>
     </div>
+  );
+};
+
+/** One resource: its utilization bar, then each workload kind's use, largest first. */
+const ResourceUtilizationColumn = ({
+  type,
+  overview,
+  metrics,
+  usageSummary,
+  usageItems,
+  usageTotal,
+  nodesUnavailable,
+  showSkeleton,
+}: {
+  type: 'cpu' | 'memory';
+  overview: ClusterOverviewPayload;
+  metrics: ResourceCalculations;
+  usageSummary: string;
+  usageItems: OverviewMetricItem[];
+  usageTotal: number;
+  nodesUnavailable: boolean;
+  showSkeleton: boolean;
+}) => {
+  const headingId = useId();
+  const kindsHeadingId = useId();
+  return (
+    <section className="overview-columns__column">
+      <ResourceUtilizationGroup
+        type={type}
+        headingId={headingId}
+        overview={overview}
+        metrics={metrics}
+        usageSummary={usageSummary}
+        nodesUnavailable={nodesUnavailable}
+        showSkeleton={showSkeleton}
+      />
+      <div className="resource-usage__kinds">
+        <div className="metric-header">
+          <h4 id={kindsHeadingId}>By Kind</h4>
+        </div>
+        <RankedBreakdown
+          labelledBy={`${headingId} ${kindsHeadingId}`}
+          rows={largestFirst(usageItems.map((item) => ({ ...item, dot: item.variant })))}
+          total={usageTotal}
+          formatValue={type === 'cpu' ? formatCpuValue : formatMemoryValue}
+          pending={showSkeleton}
+        />
+      </div>
+    </section>
   );
 };
 
@@ -344,114 +349,33 @@ const ResourceUtilizationCard = ({
 
       <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
 
-      <ResourceUtilizationGroup
-        type="cpu"
-        overview={overview}
-        metrics={presentation.cpuMetrics}
-        usageSummary={presentation.cpuUsageSummary}
-        nodesUnavailable={presentation.nodesUnavailable}
-        showSkeleton={showSkeleton}
-      />
-      <WorkloadUsageBreakdown
-        testKey="cpu"
-        total={presentation.cpuWorkloadUsageTotal}
-        items={presentation.cpuWorkloadUsageItems}
-        showSkeleton={showSkeleton}
-      />
-
-      <div className="resource-utilization-divider" />
-
-      <ResourceUtilizationGroup
-        type="memory"
-        overview={overview}
-        metrics={presentation.memoryMetrics}
-        usageSummary={presentation.memoryUsageSummary}
-        nodesUnavailable={presentation.nodesUnavailable}
-        showSkeleton={showSkeleton}
-      />
-      <WorkloadUsageBreakdown
-        testKey="memory"
-        total={presentation.memoryWorkloadUsageTotal}
-        items={presentation.memoryWorkloadUsageItems}
-        showSkeleton={showSkeleton}
-      />
+      <div className="overview-columns resource-usage__columns">
+        <ResourceUtilizationColumn
+          type="cpu"
+          overview={overview}
+          metrics={presentation.cpuMetrics}
+          usageSummary={presentation.cpuUsageSummary}
+          usageItems={presentation.cpuWorkloadUsageItems}
+          usageTotal={presentation.cpuWorkloadUsageTotal}
+          nodesUnavailable={presentation.nodesUnavailable}
+          showSkeleton={showSkeleton}
+        />
+        <ResourceUtilizationColumn
+          type="memory"
+          overview={overview}
+          metrics={presentation.memoryMetrics}
+          usageSummary={presentation.memoryUsageSummary}
+          usageItems={presentation.memoryWorkloadUsageItems}
+          usageTotal={presentation.memoryWorkloadUsageTotal}
+          nodesUnavailable={presentation.nodesUnavailable}
+          showSkeleton={showSkeleton}
+        />
+      </div>
 
       <UtilizationLegend
         expanded={presentation.legendExpanded}
         onToggle={presentation.onToggleLegend}
       />
-    </div>
-  );
-};
-
-const StackedBar = ({
-  items,
-  total,
-  hidden,
-}: {
-  items: OverviewMetricItem[];
-  total: number;
-  hidden: boolean;
-}) => (
-  <div className="stacked-bar" aria-hidden="true">
-    {!hidden &&
-      items.map((item) => {
-        const width = total > 0 ? (item.value / total) * 100 : 0;
-        if (width <= 0) {
-          return null;
-        }
-        return (
-          <div
-            key={item.key}
-            className={`stacked-bar__segment stacked-bar__segment--${item.variant}`}
-            style={{ width: `${width}%` }}
-          />
-        );
-      })}
-  </div>
-);
-
-const NodeHealthLegendItem = ({
-  item,
-  showSkeleton,
-  unavailable,
-  onNavigate,
-}: {
-  item: OverviewMetricItem;
-  showSkeleton: boolean;
-  unavailable: boolean;
-  onNavigate: () => void;
-}) => {
-  const clickable = item.key !== 'ready' && item.value > 0 && !showSkeleton && !unavailable;
-  const content = (
-    <>
-      <span
-        className={`metric-legend__dot metric-legend__dot--${item.variant}`}
-        aria-hidden="true"
-      />
-      <span className="metric-legend__count">
-        {showSkeleton || unavailable ? DASH : item.value}
-      </span>
-      <span className="metric-legend__label">{item.label}</span>
-    </>
-  );
-
-  return clickable ? (
-    <button
-      type="button"
-      className="metric-legend__item metric-legend__item--clickable cluster-overview__node-link"
-      onClick={onNavigate}
-      data-testid={`cluster-node-health-${item.key}`}
-    >
-      {content}
-    </button>
-  ) : (
-    <div
-      className="metric-legend__item"
-      aria-disabled={item.value === 0}
-      data-testid={`cluster-node-health-${item.key}`}
-    >
-      {content}
     </div>
   );
 };
@@ -498,6 +422,44 @@ const ProviderNodeStats = ({
   return null;
 };
 
+/** Ready, not-ready, and cordoned nodes with their shares; the last two open Nodes. */
+const NodeHealthBreakdown = ({
+  overview,
+  showSkeleton,
+  presentation,
+}: {
+  overview: ClusterOverviewPayload;
+  showSkeleton: boolean;
+  presentation: NodePresentation;
+}) => {
+  const headingId = useId();
+  const pending = showSkeleton || presentation.unavailable;
+  const rows = [...presentation.healthItems, presentation.cordonedItem].map((item) => ({
+    ...item,
+    dot: item.variant,
+    onSelect:
+      item.key !== 'ready' && item.value > 0 && !pending ? presentation.onNavigate : undefined,
+  }));
+  return (
+    <div className="node-health">
+      <div className="metric-header">
+        <h3 id={headingId}>Node Health</h3>
+        <div className="metric-legend__total">
+          <span className="metric-legend__total-value">{pending ? DASH : overview.totalNodes}</span>
+          <span className="metric-legend__total-label"> total</span>
+        </div>
+      </div>
+      <RankedBreakdown
+        labelledBy={headingId}
+        rows={rows}
+        total={presentation.healthTotal}
+        formatValue={String}
+        pending={pending}
+      />
+    </div>
+  );
+};
+
 const NodesSummaryCard = ({
   overview,
   showSkeleton,
@@ -524,85 +486,50 @@ const NodesSummaryCard = ({
       />
     </div>
 
-    <div className="node-health">
-      <div className="metric-header">
-        <h3>Node Health</h3>
-        <div className="metric-legend__total">
-          <span className="metric-legend__total-value">
-            {showSkeleton || presentation.unavailable ? DASH : overview.totalNodes}
-          </span>
-          <span className="metric-legend__total-label"> total</span>
-        </div>
-      </div>
-      <StackedBar
-        items={presentation.healthItems}
-        total={presentation.healthTotal}
-        hidden={showSkeleton}
-      />
-      <div className="metric-legend">
-        <div className="metric-legend__items">
-          {presentation.healthItems.map((item) => (
-            <NodeHealthLegendItem
-              key={item.key}
-              item={item}
-              showSkeleton={showSkeleton}
-              unavailable={presentation.unavailable}
-              onNavigate={presentation.onNavigate}
-            />
-          ))}
-        </div>
-        <div className="metric-legend__items metric-legend__items--restarted">
-          <NodeHealthLegendItem
-            item={presentation.cordonedItem}
-            showSkeleton={showSkeleton}
-            unavailable={presentation.unavailable}
-            onNavigate={presentation.onNavigate}
-          />
-        </div>
-      </div>
-    </div>
+    <NodeHealthBreakdown
+      overview={overview}
+      showSkeleton={showSkeleton}
+      presentation={presentation}
+    />
   </div>
 );
 
-const WorkloadTypeBreakdown = ({
+/**
+ * Workload kinds ranked by count, ties in the given order, each with its share.
+ * The list is named by the card's heading and its own.
+ */
+const WorkloadKindBreakdown = ({
+  cardHeadingId,
   items,
   total,
   showSkeleton,
 }: {
+  cardHeadingId: string;
   items: OverviewMetricItem[];
   total: number;
   showSkeleton: boolean;
-}) => (
-  <div className="workload-breakdown">
-    <div className="metric-header">
-      <h3>By Type</h3>
-      <div className="metric-legend__total">
-        <span className="metric-legend__total-value">{showSkeleton ? DASH : String(total)}</span>
-        <span className="metric-legend__total-label"> total</span>
+}) => {
+  const headingId = useId();
+  const rows = largestFirst(items.map((item) => ({ ...item, dot: item.variant })));
+  return (
+    <div className="workload-breakdown">
+      <div className="metric-header">
+        <h3 id={headingId}>By Kind</h3>
+        <div className="metric-legend__total">
+          <span className="metric-legend__total-value">{showSkeleton ? DASH : String(total)}</span>
+          <span className="metric-legend__total-label"> total</span>
+        </div>
       </div>
+      <RankedBreakdown
+        labelledBy={`${cardHeadingId} ${headingId}`}
+        rows={rows}
+        total={total}
+        formatValue={String}
+        pending={showSkeleton}
+      />
     </div>
-    <StackedBar items={items} total={total} hidden={showSkeleton} />
-    <div className="metric-legend">
-      <div className="metric-legend__items">
-        {items.map((item) => (
-          <div
-            key={item.key}
-            className="metric-legend__item"
-            aria-disabled={item.value === 0}
-            data-testid={`cluster-workload-${item.key}`}
-          >
-            <span
-              className={`metric-legend__dot metric-legend__dot--${item.variant}`}
-              aria-hidden="true"
-            />
-            <span className="metric-legend__count">{showSkeleton ? DASH : item.value}</span>
-            <span className="metric-legend__label">{item.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  </div>
-);
+  );
+};
 
 const PodStatusCard = ({
   item,
@@ -644,55 +571,34 @@ const PodStatusCard = ({
   );
 };
 
-const PodStatusSection = ({
+/** Pod states, then pod signals, on one line; a tile with pods opens the matching pods. */
+const PodStatusSummaryCard = ({
   overview,
   showSkeleton,
   presentation,
 }: {
   overview: ClusterOverviewPayload;
   showSkeleton: boolean;
-  presentation: WorkloadPresentation;
+  presentation: PodStatusPresentation;
 }) => (
-  <div className="pod-status">
-    <div className="pod-status-groups">
-      <div className="pod-status-group">
-        <div className="metric-header">
-          <h3>Pod Status</h3>
-          <div className="metric-legend__total">
-            <span className="metric-legend__total-value">
-              {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
-            </span>
-            <span className="metric-legend__total-label"> total</span>
-          </div>
-        </div>
-        <div className="pod-status-cards">
-          {presentation.podStatusItems.map((item) => (
-            <PodStatusCard
-              key={item.key}
-              item={item}
-              showSkeleton={showSkeleton}
-              podsUnavailable={presentation.podsUnavailable}
-              onNavigate={presentation.onPodStatusNavigate}
-            />
-          ))}
-        </div>
-      </div>
-      <div className="pod-status-group">
-        <div className="metric-header">
-          <h3>Pod Signals</h3>
-        </div>
-        <div className="pod-status-cards pod-status-cards--signals">
-          {presentation.podSignalItems.map((item) => (
-            <PodStatusCard
-              key={item.key}
-              item={item}
-              showSkeleton={showSkeleton}
-              podsUnavailable={presentation.podsUnavailable}
-              onNavigate={presentation.onPodStatusNavigate}
-            />
-          ))}
-        </div>
-      </div>
+  <div className="overview-section pod-status-summary">
+    <div className="section-header">
+      <h2>Pod Status</h2>
+      <span className="section-header__count">
+        {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods} total
+      </span>
+    </div>
+    <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
+    <div className="pod-status-cards">
+      {presentation.podStatusItems.map((item) => (
+        <PodStatusCard
+          key={item.key}
+          item={item}
+          showSkeleton={showSkeleton}
+          podsUnavailable={presentation.podsUnavailable}
+          onNavigate={presentation.onPodStatusNavigate}
+        />
+      ))}
     </div>
   </div>
 );
@@ -705,39 +611,42 @@ const WorkloadsSummaryCard = ({
   overview: ClusterOverviewPayload;
   showSkeleton: boolean;
   presentation: WorkloadPresentation;
-}) => (
-  <div className="overview-section workloads-summary">
-    <h2>Workloads</h2>
-    <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
-    <div className="metric-stats">
-      <div className="metric-stat" data-testid="cluster-workloads-namespaces">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.namespacesUnavailable ? DASH : overview.totalNamespaces}
-        </span>
-        <span className="metric-stat__label">namespaces</span>
+}) => {
+  const headingId = useId();
+  return (
+    <div className="overview-section workloads-summary">
+      <h2 id={headingId}>Workloads</h2>
+      <ClusterOverviewRestrictionNotice restrictions={presentation.restrictions} />
+      <div className="metric-stats">
+        <div className="metric-stat" data-testid="cluster-workloads-namespaces">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.namespacesUnavailable ? DASH : overview.totalNamespaces}
+          </span>
+          <span className="metric-stat__label">namespaces</span>
+        </div>
+        <div className="metric-stat" data-testid="cluster-workloads-pods">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
+          </span>
+          <span className="metric-stat__label">pods</span>
+        </div>
+        <div className="metric-stat" data-testid="cluster-workloads-containers">
+          <span className="metric-stat__count">
+            {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalContainers}
+          </span>
+          <span className="metric-stat__label">containers</span>
+        </div>
       </div>
-      <div className="metric-stat" data-testid="cluster-workloads-pods">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalPods}
-        </span>
-        <span className="metric-stat__label">pods</span>
-      </div>
-      <div className="metric-stat" data-testid="cluster-workloads-containers">
-        <span className="metric-stat__count">
-          {showSkeleton || presentation.podsUnavailable ? DASH : overview.totalContainers}
-        </span>
-        <span className="metric-stat__label">containers</span>
-      </div>
-    </div>
 
-    <WorkloadTypeBreakdown
-      items={presentation.workloadItems}
-      total={presentation.workloadTotal}
-      showSkeleton={showSkeleton}
-    />
-    <PodStatusSection overview={overview} showSkeleton={showSkeleton} presentation={presentation} />
-  </div>
-);
+      <WorkloadKindBreakdown
+        cardHeadingId={headingId}
+        items={presentation.workloadItems}
+        total={presentation.workloadTotal}
+        showSkeleton={showSkeleton}
+      />
+    </div>
+  );
+};
 
 const RecentEventRow = ({
   event,
@@ -945,7 +854,9 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
   resources,
   nodes,
   workloads,
+  podStatus,
   recentEvents,
+  costCard,
 }) => (
   <div className="cluster-overview selectable">
     <ClusterOverviewHeader
@@ -970,6 +881,11 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
     ) : null}
 
     <div className="overview-grid">
+      <PodStatusSummaryCard
+        overview={overview}
+        showSkeleton={showSkeleton}
+        presentation={podStatus}
+      />
       <ResourceUtilizationCard
         overview={overview}
         showSkeleton={showSkeleton}
@@ -977,12 +893,13 @@ export const ClusterOverviewView: React.FC<ClusterOverviewViewProps> = ({
         presentation={resources}
       />
       <NodesSummaryCard overview={overview} showSkeleton={showSkeleton} presentation={nodes} />
-      <RecentEventsCard showSkeleton={showSkeleton} presentation={recentEvents} />
       <WorkloadsSummaryCard
         overview={overview}
         showSkeleton={showSkeleton}
         presentation={workloads}
       />
+      <RecentEventsCard showSkeleton={showSkeleton} presentation={recentEvents} />
+      {costCard}
     </div>
   </div>
 );

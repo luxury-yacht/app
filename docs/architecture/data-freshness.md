@@ -79,6 +79,30 @@ causes Kubernetes API work. Mechanics and transport live in
   acquire/release only the changed clusters.
 - A lease is consumer demand. An open background workspace is not demand for
   expensive producers that only feed visible data.
+- The Cost views and the Cluster Overview's Cost card read the cluster
+  cost report through one store, so they share its reuse window. Overview
+  reads it only once the cluster's data services start. The store holds every
+  read until its cluster is serviceable, as the orchestrator holds domain
+  reads, and a `ClusterNotReady` answer is warm-up that reads again when the
+  cluster becomes serviceable; an answer that lands after that transition
+  retries on the failed-read backoff, as does a `pending` report whose prices
+  are still loading. Retries run only while a view shows the report; a view
+  that returns reads it. An automatic retry waits while the window is hidden or
+  auto-refresh is paused, and a held automatic read waits while the window is
+  hidden even when its cluster becomes serviceable; showing the window or
+  resuming reads again. A user read's retry runs regardless. Node Overview's
+  pending-price retry follows the same window rule. A held read replays only for the
+  workspace's current namespace scope. Manual refresh (`refresh:start` names
+  its cluster) recalculates the report a view shows, or gives a held read user
+  intent so it runs while auto-refresh is paused; pressed during an automatic
+  read, it latches one trailing user read. Because the backend
+  lists nodes before it can tell a cluster has no provider, each Overview
+  visit costs a node LIST at most every 15 minutes, also without a provider.
+- The cluster cost report store holds a `nodes` query lease for the active
+  cluster while that cluster's report is ready or empty, including after the
+  Cost views close, so a later visit knows whether nodes or pods changed. It releases the
+  lease when the report stops qualifying, the active cluster changes, or the
+  report is invalidated. Changes recalculate at most once a minute.
 - Scoped leases declare `query` or `snapshot` demand with independent reference
   counts over one shared live source (subscription, readiness, permission,
   stream health, source clocks, fallback polling). Query demand owns the

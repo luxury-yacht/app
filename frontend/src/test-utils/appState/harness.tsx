@@ -759,6 +759,37 @@ const answerBootRpcs = (session: Session): void => {
     isBeta: false,
   }));
   rpc.answer('GetZoomLevel', () => ZOOM_LEVEL.defaultValue);
+  // A fresh install has no cost provider, so Cluster Overview's cost report is unconfigured.
+  rpc.answer('GetCostProviders', () => ({
+    providers: [],
+    clouds: [
+      {
+        cloud: backend.CostCloud.CostCloudAWS,
+        methods: [
+          backend.CostProviderMethod.CostProviderMethodAWSProfile,
+          backend.CostProviderMethod.CostProviderMethodAWSAccessKey,
+        ],
+      },
+      {
+        cloud: backend.CostCloud.CostCloudAzure,
+        methods: [backend.CostProviderMethod.CostProviderMethodAzurePublic],
+      },
+    ],
+  }));
+  rpc.answer('GetClusterCostReport', (clusterId) => {
+    const breakdown = { idleHourlyUSD: 0, namespaces: [], workloads: [], pods: [] };
+    return {
+      clusterId,
+      status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured,
+      ownerResolutionLimited: false,
+      totalNodes: 0,
+      pricedNodes: 0,
+      totalHourlyUSD: 0,
+      nodes: [],
+      requestBased: breakdown,
+      capacityBased: breakdown,
+    };
+  });
   rpc.answer('ListRuntimeOperations', () => []);
   rpc.answer('ListShellSessions', () => []);
   rpc.answer('ListPortForwards', () => []);

@@ -1,3 +1,4 @@
+import { getAppZoomFactor, readAppContentRect } from '@shared/utils/appZoom';
 import {
   type CSSProperties,
   type PointerEvent,
@@ -6,7 +7,6 @@ import {
   useState,
   type WheelEvent,
 } from 'react';
-
 import { readScrollbarActiveTimeoutMs, readScrollbarNumberToken } from './tokens';
 
 type ScrollbarAxis = 'horizontal' | 'vertical';
@@ -53,37 +53,32 @@ const INITIAL_STATE: VirtualScrollbarState = {
   thumbSize: 0,
 };
 
+// The track, thumb and hover zone are laid out in the zoomed body's CSS pixels, so host rects
+// and pointer coordinates (viewport pixels) are converted before they are compared.
 const getTrackSize = (axis: ScrollbarAxis, host: HTMLElement): number =>
   axis === 'vertical'
-    ? host.clientHeight || host.getBoundingClientRect().height || 0
-    : host.clientWidth || host.getBoundingClientRect().width || 0;
+    ? host.clientHeight || readAppContentRect(host).height || 0
+    : host.clientWidth || readAppContentRect(host).width || 0;
 
 const getPointerPosition = (axis: ScrollbarAxis, event: PointerCoordinates): number =>
-  axis === 'vertical' ? event.clientY : event.clientX;
+  (axis === 'vertical' ? event.clientY : event.clientX) / getAppZoomFactor();
 
 const isPointerInHoverZone = (
   axis: ScrollbarAxis,
   host: HTMLElement,
   event: PointerCoordinates
 ): boolean => {
-  const rect = host.getBoundingClientRect();
+  const zoom = getAppZoomFactor();
+  const rect = readAppContentRect(host, zoom);
+  const x = event.clientX / zoom;
+  const y = event.clientY / zoom;
   const hoverZoneSize = readScrollbarNumberToken('--scrollbar-hover-zone-size', 16, host);
 
   if (axis === 'vertical') {
-    return (
-      event.clientX >= rect.right - hoverZoneSize &&
-      event.clientX <= rect.right &&
-      event.clientY >= rect.top &&
-      event.clientY <= rect.bottom
-    );
+    return x >= rect.right - hoverZoneSize && x <= rect.right && y >= rect.top && y <= rect.bottom;
   }
 
-  return (
-    event.clientX >= rect.left &&
-    event.clientX <= rect.right &&
-    event.clientY >= rect.bottom - hoverZoneSize &&
-    event.clientY <= rect.bottom
-  );
+  return x >= rect.left && x <= rect.right && y >= rect.bottom - hoverZoneSize && y <= rect.bottom;
 };
 
 export const useVirtualScrollbar = ({
@@ -228,7 +223,7 @@ export const useVirtualScrollbar = ({
       event.preventDefault();
       event.stopPropagation();
 
-      const hostRect = host.getBoundingClientRect();
+      const hostRect = readAppContentRect(host);
       const trackStart = axis === 'vertical' ? hostRect.top : hostRect.left;
       const pointerPosition = getPointerPosition(axis, event);
       const direction = pointerPosition < trackStart + state.thumbOffset ? -1 : 1;

@@ -11,10 +11,12 @@
  * zero. Its pod and node cards navigate to the matching Attention findings,
  * the All Namespaces Pods view, or the Nodes view; its latest warning events
  * open their object on the Events tab and form one keyboard stop whose focus
- * survives refreshes. Runs in the full app over a faked backend
+ * survives refreshes. A priced cluster also gets a Cost card for the
+ * chosen allocation. Runs in the full app over a faked backend
  * (test-utils/appState).
  */
 
+import { describePricingIssue } from '@core/settings/costDisplay';
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { getTabbableElements } from '@shared/components/modals/getTabbableElements';
 import { act } from 'react';
@@ -125,6 +127,100 @@ const click = async (element: Element | null | undefined, what: string) => {
 
 const overviewReads = () => app.snapshots.reads('cluster-overview').map((read) => read.scope);
 
+const costReads = () => app.backend.calls('GetClusterCostReport').map(([clusterId]) => clusterId);
+
+const costRow = (
+  cluster: TestCluster,
+  ref: { group?: string; kind: string; namespace?: string; name: string },
+  hourlyUSD: number
+): backend.ClusterCostRow => ({
+  ref: { clusterId: cluster.clusterId, group: '', version: 'v1', ...ref },
+  // The namespace whose pods the row prices: a namespace row prices its own.
+  namespace: ref.namespace ?? (ref.kind === 'Namespace' ? ref.name : ''),
+  hourlyUSD,
+});
+
+/**
+ * A priced cluster's report as backend/cluster_cost_report.go builds it:
+ * $10/hour across two nodes: $1 idle on an empty node when idle cost is shared,
+ * and $3 idle when it is kept separate.
+ */
+const pricedCostReport = (cluster: TestCluster): backend.ClusterCostReport => {
+  const namespace = (name: string, hourlyUSD: number) =>
+    costRow(cluster, { kind: 'Namespace', name }, hourlyUSD);
+  const workload = (group: string, kind: string, name: string, hourlyUSD: number) =>
+    costRow(cluster, { group, kind, namespace: 'apps', name }, hourlyUSD);
+  return {
+    clusterId: cluster.clusterId,
+    status: backend.ClusterCostReportStatus.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 2,
+    pricedNodes: 2,
+    totalHourlyUSD: 10,
+    nodes: [],
+    requestBased: {
+      idleHourlyUSD: 1,
+      namespaces: [
+        namespace('apps', 5),
+        namespace('web', 2),
+        namespace('data', 1),
+        namespace('ops', 0.6),
+        namespace('misc', 0.3),
+        namespace('tiny', 0.1),
+      ],
+      workloads: [
+        workload('apps', 'Deployment', 'web', 4),
+        workload('apps', 'StatefulSet', 'db', 2),
+        workload('apps', 'DaemonSet', 'agent', 1),
+        workload('batch', 'CronJob', 'nightly', 1),
+        // Bare pods and unresolved owners have no kind of their own in the card.
+        workload('', 'Pod', 'debug', 0.5),
+        workload('apps', 'ReplicaSet', 'orphan', 0.5),
+      ],
+      pods: [],
+    },
+    capacityBased: {
+      idleHourlyUSD: 3,
+      namespaces: [namespace('web', 4), namespace('apps', 3)],
+      workloads: [workload('apps', 'Deployment', 'web', 7)],
+      pods: [],
+    },
+  };
+};
+
+/** The Cost card, or null when the Overview has none. */
+const costCard = () =>
+  view.container.querySelector<HTMLElement>('[data-testid="cluster-cost-summary"]');
+
+/** The amount the card's run rate gives for `label` (per hour, idle per day, ...), if shown. */
+const costFigure = (label: string) =>
+  Array.from(costCard()?.querySelectorAll('dt') ?? []).find(
+    (element) => element.textContent === label
+  )?.nextElementSibling?.textContent;
+
+/** The Overview's ranked list named `name`: its labelling headings' text, joined. */
+const rankingList = (name: string) =>
+  Array.from(view.container.querySelectorAll('ol')).find(
+    (element) =>
+      (element.getAttribute('aria-labelledby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent)
+        .join(' ') === name
+  );
+
+/**
+ * The Overview's ranked list named `name`: each row's label, figure, and share
+ * of the whole, in the order shown. Bars and color dots are decorative.
+ */
+const ranking = (name: string) => {
+  const list = rankingList(name);
+  return Array.from(list?.children ?? [], (row) =>
+    Array.from(row.children)
+      .filter((part) => part.getAttribute('aria-hidden') !== 'true')
+      .map((part) => part.textContent)
+  );
+};
+
 beforeEach(() => {
   dev = openCluster('dev');
 });
@@ -152,6 +248,10 @@ describe('ClusterOverview', () => {
       terminatingPods: 2,
       restartedPods: 7,
       notReadyPods: 9,
+      totalDeployments: 6,
+      totalStatefulSets: 2,
+      totalDaemonSets: 3,
+      totalCronJobs: 0,
     });
     app.snapshots.serve('cluster-overview', overviewScope(dev), overview);
     const release = holdOverviewReads(overview);
@@ -159,6 +259,12 @@ describe('ClusterOverview', () => {
 
     expect(statValueFor('total')).toBe('—');
     expect(statValueFor('namespaces')).toBe('—');
+    expect(ranking('Workloads By Kind')).toEqual([
+      ['deployments', '—', '—'],
+      ['statefulsets', '—', '—'],
+      ['daemonsets', '—', '—'],
+      ['cronjobs', '—', '—'],
+    ]);
 
     await release();
 
@@ -174,9 +280,41 @@ describe('ClusterOverview', () => {
         byTestId(`cluster-pod-status-${key}`)?.textContent?.replace(/\D/g, '')
       )
     ).toEqual(['40', '1', '1', '2', '7', '9']);
+    // Workload types rank by count, each with its share of all workloads.
+    expect(ranking('Workloads By Kind')).toEqual([
+      ['deployments', '6', '54.5%'],
+      ['daemonsets', '3', '27.3%'],
+      ['statefulsets', '2', '18.2%'],
+      ['cronjobs', '0', '0.0%'],
+    ]);
     // Every source was readable: no card explains a restriction.
     expect(view.container.querySelector('[data-testid$="-permission-note"]')).toBeNull();
     expect(view.container.querySelector('[data-testid$="-permission-chip"]')).toBeNull();
+  });
+
+  it('ranks each workload kind’s CPU and memory use, with its share of workload use', async () => {
+    serveOverview(dev, {
+      workloadResourceUsage: {
+        deployments: { cpuUsageMilli: 1500, memoryUsageBytes: GIB },
+        statefulSets: { cpuUsageMilli: 250, memoryUsageBytes: 2 * GIB },
+        daemonSets: { cpuUsageMilli: 500, memoryUsageBytes: GIB / 2 },
+        jobs: { cpuUsageMilli: 0, memoryUsageBytes: GIB / 2 },
+      },
+    });
+    view = await app.mountApp();
+
+    expect(ranking('CPU By Kind')).toEqual([
+      ['deployments', '1.50', '66.7%'],
+      ['daemonsets', '500m', '22.2%'],
+      ['statefulsets', '250m', '11.1%'],
+      ['jobs', '0', '0.0%'],
+    ]);
+    expect(ranking('Memory By Kind')).toEqual([
+      ['statefulsets', '2.0Gi', '50.0%'],
+      ['deployments', '1.0Gi', '25.0%'],
+      ['daemonsets', '512Mi', '12.5%'],
+      ['jobs', '512Mi', '12.5%'],
+    ]);
   });
 
   it('does not read the overview before the cluster’s data services start', async () => {
@@ -190,6 +328,7 @@ describe('ClusterOverview', () => {
     await view.selectCluster(connecting);
 
     expect(overviewReads()).not.toContain(overviewScope(connecting));
+    expect(costReads()).not.toContain(connecting.clusterId);
     expect(statValueFor('total')).toBe('—');
     expect(text()).not.toContain('Failed to load Cluster Overview data');
   });
@@ -292,6 +431,7 @@ describe('ClusterOverview', () => {
     expect(byTestId('utilization-requests-permission-chip')?.textContent).toContain('list, watch');
     expect(byTestId('workloads-pods-permission-note')?.textContent).toContain('list, watch');
     expect(byTestId('workloads-namespaces-permission-note')?.textContent).toContain('list');
+    expect(byTestId('pod-status-permission-note')?.textContent).toContain('list, watch');
     expect(byTestId('cluster-nodes-permission-note')).toBeNull();
     expect(statValueFor('total')).toBe('2');
     expect(text()).toContain('400m of 2 cores');
@@ -318,6 +458,168 @@ describe('ClusterOverview', () => {
       'Insufficient permissions for Metrics API'
     );
     expect(text()).not.toContain('Collecting metrics');
+  });
+
+  it('shows a priced cluster’s compute cost, and idle cost only when Settings keeps it separate', async () => {
+    app.preferences({ sidebarClusterCostExpanded: true });
+    app.backend.answer('GetClusterCostReport', () => pricedCostReport(dev));
+    app.backend.answer('UpdateAppPreferences', (request) => {
+      const changes = request.changes ?? [];
+      app.preferences(Object.fromEntries(changes.map(({ key, value }) => [key, value])));
+      return { settings: null, changedKeys: changes.map(({ key }) => key) };
+    });
+    view = await app.mountApp();
+
+    expect(costReads()).toEqual([dev.clusterId]);
+    expect(costFigure('per hour')).toBe('$10.00');
+    expect(costFigure('per day')).toBe('$240.00');
+    expect(costFigure('per month')).toBe('$7,300.00');
+    // Shared idle cost is only empty nodes, so the card shows no idle cost,
+    // as the Cost views do.
+    expect(costFigure('idle per hour')).toBeUndefined();
+    // Highest cost first; a kind without cost is left out.
+    expect(ranking('Cost By Kind')).toEqual([
+      ['deployments', '$4.00', '40.0%'],
+      ['statefulsets', '$2.00', '20.0%'],
+      ['daemonsets', '$1.00', '10.0%'],
+      ['cronjobs', '$1.00', '10.0%'],
+      ['other', '$1.00', '10.0%'],
+    ]);
+    // The five highest-cost namespaces, then the rest together.
+    expect(ranking('Highest-cost namespaces')).toEqual([
+      ['apps', '$5.00', '50.0%'],
+      ['web', '$2.00', '20.0%'],
+      ['data', '$1.00', '10.0%'],
+      ['ops', '$0.60', '6.0%'],
+      ['misc', '$0.30', '3.0%'],
+      ['1 more namespace', '$0.10', '1.0%'],
+    ]);
+    // Every node is priced: no warning.
+    expect(costCard()?.querySelector('.metrics-warning-banner')).toBeNull();
+
+    // The open card follows a change made in Settings → Cost Data.
+    await act(async () => app.events.emit('open-settings'));
+    await app.settle();
+    await click(
+      [...document.querySelectorAll('.modal-sidebar-item')].find(
+        (item) => item.textContent === 'Cost Data'
+      ),
+      'the Cost Data settings category'
+    );
+    await click(
+      document.querySelector('[role="switch"][aria-label="Separate idle costs"]'),
+      'the Separate idle costs switch'
+    );
+    await click(
+      document.querySelector('button[aria-label="Close Settings"]'),
+      'the Close Settings button'
+    );
+
+    expect(costFigure('per hour')).toBe('$10.00');
+    // Separate idle cost has its own run rate, and closes the list so the rows
+    // add up to the cluster's cost.
+    expect(costFigure('idle per hour')).toBe('$3.00');
+    expect(costFigure('idle per day')).toBe('$72.00');
+    expect(costFigure('idle per month')).toBe('$2,190.00');
+    expect(ranking('Cost By Kind')).toEqual([
+      ['deployments', '$7.00', '70.0%'],
+      ['idle', '$3.00', '30.0%'],
+    ]);
+    expect(ranking('Highest-cost namespaces')).toEqual([
+      ['web', '$4.00', '40.0%'],
+      ['apps', '$3.00', '30.0%'],
+    ]);
+  });
+
+  it('reads a newly selected cluster’s cost only once the backend confirms its activation', async () => {
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      clusterId === dev.clusterId
+        ? pricedCostReport(dev)
+        : { ...pricedCostReport(prod), totalHourlyUSD: 20 }
+    );
+    view = await app.mountApp();
+    const activation = app.backend.hold('ApplyClusterWorkspace');
+
+    await view.selectCluster(prod);
+    expect(costReads()).not.toContain(prod.clusterId);
+
+    await act(async () => activation());
+    await app.settle();
+    expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
+    expect(costFigure('per hour')).toBe('$20.00');
+  });
+
+  it('keeps a refresh pressed during a cluster’s first activation, with auto-refresh paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      pricedCostReport(clusterId === prod.clusterId ? prod : dev)
+    );
+    view = await app.mountApp();
+    const activation = app.backend.hold('ApplyClusterWorkspace');
+    await view.selectCluster(prod);
+
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true })
+      );
+    });
+    await app.settle();
+    expect(costReads()).not.toContain(prod.clusterId);
+
+    await act(async () => activation());
+    await app.settle();
+    expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
+    expect(costFigure('per hour')).toBe('$10.00');
+  });
+
+  it('recalculates the visible cluster’s cost when the user refreshes', async () => {
+    let hourly = 10;
+    app.backend.answer('GetClusterCostReport', () => ({
+      ...pricedCostReport(dev),
+      totalHourlyUSD: hourly,
+    }));
+    view = await app.mountApp();
+    expect(costFigure('per hour')).toBe('$10.00');
+
+    hourly = 12;
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true })
+      );
+    });
+    await app.settle();
+    expect(costReads()).toEqual([dev.clusterId, dev.clusterId]);
+    expect(costFigure('per hour')).toBe('$12.00');
+  });
+
+  it('warns when some nodes are not priced and has no card without prices', async () => {
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      clusterId === dev.clusterId
+        ? {
+            ...pricedCostReport(dev),
+            pricedNodes: 1,
+            pricingIssue: backend.CostPricingIssue.CostPricingIssueRateMissing,
+          }
+        : {
+            ...pricedCostReport(prod),
+            status: backend.ClusterCostReportStatus.ClusterCostReportStatusUnconfigured,
+          }
+    );
+    view = await app.mountApp();
+
+    const banner = costCard()?.querySelector('.metrics-warning-banner');
+    expect(banner?.textContent).toBe('1 of 2 nodes priced');
+    expect(banner?.getAttribute('title')).toBe(
+      describePricingIssue(backend.CostPricingIssue.CostPricingIssueRateMissing)
+    );
+
+    await view.selectCluster(prod);
+
+    expect(costReads()).toContain(prod.clusterId);
+    expect(costCard()).toBeNull();
   });
 
   it('expands and collapses the utilization legend', async () => {
@@ -388,7 +690,7 @@ describe('ClusterOverview', () => {
     expect(podsQuery.scope).not.toContain('facet.');
   });
 
-  it('opens Nodes from the not-ready and cordoned node signals only', async () => {
+  it('shows node health as rows and opens Nodes from the not-ready and cordoned rows only', async () => {
     serveOverview(dev, { totalNodes: 5, readyNodes: 3, notReadyNodes: 2, cordonedNodes: 1 });
     app.serveTable(dev, 'nodes');
     // The Nodes view reads the cluster's drain jobs
@@ -400,12 +702,21 @@ describe('ClusterOverview', () => {
     );
     view = await app.mountApp();
 
-    expect(byTestId('cluster-node-health-ready')?.tagName).not.toBe('BUTTON');
-    await click(byTestId('cluster-node-health-notReady'), 'the not-ready node signal');
+    expect(ranking('Node Health')).toEqual([
+      ['ready', '3', '60.0%'],
+      ['not ready', '2', '40.0%'],
+      ['cordoned', '1', '20.0%'],
+    ]);
+    const nodeHealthButton = (label: string) =>
+      Array.from(rankingList('Node Health')?.querySelectorAll('button') ?? []).find(
+        (button) => button.textContent === label
+      );
+    expect(nodeHealthButton('ready')).toBeUndefined();
+    await click(nodeHealthButton('not ready'), 'the not-ready node row');
     expect(view.owners().viewState?.activeClusterTab).toBe('nodes');
 
     await view.goTo({ clusterView: 'overview' });
-    await click(byTestId('cluster-node-health-cordoned'), 'the cordoned node signal');
+    await click(nodeHealthButton('cordoned'), 'the cordoned node row');
     expect(view.owners().viewState?.viewType).toBe('cluster');
     expect(view.owners().viewState?.activeClusterTab).toBe('nodes');
   });

@@ -181,11 +181,12 @@
   -webkit-user-select: none;
 }
 
-.pod-status,
 .workload-breakdown,
-.node-health {
+.node-health,
+.resource-usage__kinds,
+.cost-summary__columns {
   margin-top: 1.5rem;
-  padding-top: 1.5rem;
+  padding-top: 1rem;
   border-top: 1px solid var(--color-border);
 }
 
@@ -204,23 +205,6 @@
 .section-header__count {
   font-size: 0.85rem;
   color: var(--color-text-tertiary);
-}
-
-.cluster-overview__node-link {
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--color-object-panel-link);
-  cursor: pointer;
-}
-
-.cluster-overview__node-link:hover {
-  text-decoration: underline;
-}
-
-.cluster-overview__node-link:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 .recent-events__empty {
@@ -322,21 +306,12 @@
   background: var(--pod-phase-failing);
 }
 
-.pod-status-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.pod-status-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
+/* The four pod states, then the two signals, on one line at every width: the
+   card is not a size container, so the full-width cards' stacking query never
+   applies to it. */
 .pod-status-cards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1.5rem;
 }
 
@@ -433,14 +408,12 @@
   background: var(--workload-cronjob);
 }
 
-.stacked-bar--workload-usage {
-  height: 4px;
+.stacked-bar__segment--other {
+  background: var(--color-text-tertiary);
 }
 
-.resource-utilization-divider {
-  margin-top: 1.5rem;
-  padding-top: 1.5rem;
-  border-top: 1px solid var(--color-border);
+.metric-legend__dot--other {
+  background: var(--color-text-tertiary);
 }
 
 .metric-stats {
@@ -576,8 +549,8 @@
 
 /* Collapsible legend explaining the utilization bar vocabulary. Swatches
    reuse the ResourceBar theme variables so they can never drift from the
-   bar's actual rendering. Divider matches the card's other sub-sections
-   (.pod-status / .node-health) so the row reads as part of the card. */
+   bar's actual rendering. Divider matches the cards' other sub-sections
+   (.node-health / .workload-breakdown) so the row reads as part of the card. */
 .utilization-legend {
   margin-top: 1.5rem;
   padding-top: 1rem;
@@ -696,28 +669,196 @@
   margin-top: 2rem;
 }
 
+/* Cost card: the run rate, then the cost of each workload kind and of
+   the highest-cost namespaces as ranked rows. */
+.stacked-bar__segment--idle {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-text-tertiary) 0 1.5px,
+    transparent 1.5px 4px
+  );
+}
+
+.metric-legend__dot--idle {
+  border: 1.5px solid var(--color-text-tertiary);
+  box-sizing: border-box;
+}
+
+.stacked-bar__segment--namespace {
+  background: var(--color-text-secondary);
+}
+
+/* The full-width cards span the Overview, whose width follows the sidebar as
+   well as the window, so they lay out by their own width (see the container
+   query below) rather than by the window-width breakpoint. */
+.resource-usage,
+.cost-summary {
+  container-type: inline-size;
+}
+
+/* Side-by-side sections of a full-width card, split by a rule. The rule is
+   padded on both sides instead of following a column gap, so between two equal
+   sections it sits on the card's midline, in line with the centre of the gap
+   between the half-width cards. */
+.overview-columns {
+  display: grid;
+  row-gap: 1.25rem;
+}
+
+.overview-columns__column {
+  min-width: 0;
+}
+
+.overview-columns__column:not(:last-child) {
+  padding-right: 1.5rem;
+}
+
+.overview-columns__column + .overview-columns__column {
+  padding-left: 1.5rem;
+  border-left: 1px solid var(--color-border);
+}
+
+.resource-usage__columns,
+.cost-summary__columns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* The run rate: headline stats above the graphs at every width, like the other
+   cards' stat rows. Each period is a column, its idle cost under its run rate,
+   and the columns wrap like any stat row.
+
+   Within a period, each dt/dd pair is a row shown amount first: the amounts
+   are right-aligned in the first column, so their decimal points line up, and
+   the labels follow in the second. Dense placement puts each dd beside the dt
+   before it. The pairs are plain cells, not a subgrid: WebKit keeps a
+   subgrid's flex-item container at its old width when the amounts lengthen
+   (exact precision), so the next period overlaps it. */
+.cost-summary__period {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  grid-auto-flow: row dense;
+  align-content: start;
+  align-items: baseline;
+  gap: 0.5rem 0.4rem;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.cost-summary__period dt {
+  grid-column: 2;
+}
+
+.cost-summary__period dd {
+  grid-column: 1;
+  justify-self: end;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ranked-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(3rem, 1fr) auto auto;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin: 0.6rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.75rem;
+}
+
+.ranked-breakdown__row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+/* A long name stops at 12rem, with the full name in its tooltip, so the bars
+   keep their room. */
+.ranked-breakdown__label {
+  min-width: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ranked-breakdown__label .metric-legend__dot {
+  display: inline-block;
+  margin-right: 0.4rem;
+}
+
+.ranked-breakdown__bar {
+  height: 6px;
+  margin-top: 0;
+}
+
+.ranked-breakdown__value {
+  color: var(--color-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ranked-breakdown__share {
+  color: var(--color-text-tertiary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* A part with nothing in it stays listed, dimmed like an empty legend item. */
+.ranked-breakdown__row--empty {
+  opacity: 0.55;
+}
+
+/* A row label that opens what the row counts, such as Nodes. */
+.ranked-breakdown__link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-object-panel-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ranked-breakdown__link:hover {
+  text-decoration: underline;
+}
+
+.ranked-breakdown__link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Too narrow for side-by-side sections: they stack. */
+@container (max-width: 700px) {
+  .overview-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overview-columns__column:not(:last-child) {
+    padding-right: 0;
+  }
+
+  .overview-columns__column + .overview-columns__column {
+    padding: 1.25rem 0 0;
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+  }
+}
+
 @media (min-width: 1000px) {
   .overview-grid {
     grid-template-columns: 1fr 1fr;
   }
 
-  .resource-usage {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .recent-events {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .nodes-summary {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .workloads-summary {
-    grid-column: 2;
-    grid-row: 2;
+  /* Nodes and Workloads share a row; the other cards span it. */
+  .resource-usage,
+  .pod-status-summary,
+  .recent-events,
+  .cost-summary {
+    grid-column: 1 / -1;
   }
 }

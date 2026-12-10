@@ -22,7 +22,9 @@ import {
   ClusterOverviewIcon,
   ClusterResourcesIcon,
   CollapseSidebarIcon,
+  CostIcon,
   ExpandSidebarIcon,
+  type IconProps,
   NamespaceIcon,
   NamespaceOpenIcon,
   SearchIcon,
@@ -30,23 +32,31 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import LoadingSpinner from '@shared/components/LoadingSpinner';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
+import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
 import { useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import {
+  CLUSTER_SIDEBAR_SECTIONS,
   CLUSTER_VIEW_DESCRIPTORS,
   GLOBAL_VIEW_DESCRIPTORS,
   type NamespaceViewDescriptor,
   SIDEBAR_VIEW_GROUPS,
+  type SidebarViewGroupId,
 } from '@/core/navigation/viewRegistry';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { AttentionSeverity } from '@/core/refresh/types';
+import {
+  getSidebarGroupExpanded,
+  setSidebarGroupExpanded,
+  sidebarGroupPreferenceKey,
+} from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
 import type { ClusterViewType, GlobalViewType, NamespaceViewType } from '@/types/navigation/views';
 import { isMacPlatform } from '@/utils/platform';
 import { NamespaceScopeAddRow, useNamespaceScope } from './NamespaceScopeEditor';
 import { type SidebarCursorTarget, useSidebarKeyboardControls } from './SidebarKeys';
-import { useSidebarGroupExpansion } from './useSidebarGroupExpansion';
+import { useRevealSelectedSidebarGroup } from './useRevealSelectedSidebarGroup';
 
 // A namespace row's sidebar identity (expansion state, DOM ids), keyed by
 // cluster; the namespace is a selection value, not a refresh scope.
@@ -83,16 +93,19 @@ const expandSelectedNamespace = (
 const scrollExpandedNamespaceIntoView = (namespaceKey: string) => {
   const escapedKey = escapeAttributeSelectorValue(namespaceKey);
   const namespaceElement = document.querySelector(`.sidebar-item[data-namespace="${escapedKey}"]`);
-  const parentContainer = namespaceElement?.closest('.namespace-items');
+  const scroller = namespaceElement?.closest('.sidebar-scroll');
   const namespaceGroup = namespaceElement?.closest('.sidebar-namespace-group');
-  if (!namespaceElement || !parentContainer || !namespaceGroup) {
+  if (!namespaceElement || !scroller || !namespaceGroup) {
     return;
   }
 
-  const containerRect = parentContainer.getBoundingClientRect();
+  const scrollerRect = scroller.getBoundingClientRect();
+  // The section heading pins to the top of the scroller and covers what is under it.
+  const heading = namespaceGroup.closest('.sidebar-section')?.querySelector('h3');
+  const visibleTop = Math.max(scrollerRect.top, heading?.getBoundingClientRect().bottom ?? 0);
   const namespaceGroupRect = namespaceGroup.getBoundingClientRect();
   const needsScroll =
-    namespaceGroupRect.top < containerRect.top || namespaceGroupRect.bottom > containerRect.bottom;
+    namespaceGroupRect.top < visibleTop || namespaceGroupRect.bottom > scrollerRect.bottom;
   if (needsScroll) {
     namespaceGroup.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -121,6 +134,34 @@ interface SidebarNamespaceRowProps {
 
 const getNamespaceViews = (scope: string, views: ReturnType<typeof useAvailableNamespaceViews>) =>
   scope === ALL_NAMESPACES_SCOPE ? views.filter((view) => view.supportsAllNamespaces) : views;
+
+type SidebarViewLayout<View, Group> = Array<
+  | { readonly view: View; readonly group?: undefined }
+  | { readonly group: Group; readonly views: View[] }
+>;
+
+// Lays views out in descriptor order, drawing each group where its first view falls.
+const layoutSidebarViews = <
+  View extends { readonly sidebarGroup: string },
+  Group extends { readonly id: string },
+>(
+  views: readonly View[],
+  groups: readonly Group[]
+): SidebarViewLayout<View, Group> => {
+  const layout: SidebarViewLayout<View, Group> = [];
+  for (const view of views) {
+    const group = groups.find((candidate) => candidate.id === view.sidebarGroup);
+    if (!group) {
+      layout.push({ view });
+    } else if (!layout.some((entry) => entry.group === group)) {
+      layout.push({ group, views: views.filter((item) => item.sidebarGroup === group.id) });
+    }
+  }
+  return layout;
+};
+
+const sidebarViewLabel = (view: { readonly label: string; readonly sidebarLabel?: string }) =>
+  view.sidebarLabel ?? view.label;
 
 const getNamespaceStatusTitle = (status: NamespaceRow['scopeStatus']) =>
   status === 'not-found'
@@ -233,7 +274,7 @@ const SidebarNamespaceView = ({
       aria-current={controls.isTargetSelected(target) ? 'page' : undefined}
     >
       <CategoryIcon width={14} height={14} />
-      <span>{view.label}</span>
+      <span>{sidebarViewLabel(view)}</span>
     </button>
   );
 };
@@ -256,7 +297,7 @@ const SidebarNamespaceViews = ({
   const selectedView = views.find((view) =>
     isTargetSelected({ kind: 'namespace-view', namespace: namespaceKey, view: view.id })
   );
-  const { isGroupExpanded, toggleGroup } = useSidebarGroupExpansion('namespace', selectedView);
+  useRevealSelectedSidebarGroup('namespace', selectedView);
 
   useEffect(() => {
     if (!isExpanded) {
@@ -290,28 +331,23 @@ const SidebarNamespaceViews = ({
   };
   return (
     <div ref={expandedViewsRef} className="sidebar-views" id={namespaceViewsId}>
-      {views
-        .filter((view) => view.sidebarGroup === 'primary')
-        .map((view) => (
-          <SidebarNamespaceView key={view.id} view={view} {...controls} />
-        ))}
-      {SIDEBAR_VIEW_GROUPS.map((group) => (
-        <SidebarViewGroup
-          key={group.id}
-          label={group.label}
-          target={{ kind: 'namespace-group-toggle', namespace: namespaceKey, id: group.id }}
-          regionId={`${namespaceViewsId}-${group.id}`}
-          expanded={isGroupExpanded(group.id)}
-          onToggle={() => toggleGroup(group.id)}
-          buildSidebarItemClassName={buildSidebarItemClassName}
-        >
-          {views
-            .filter((view) => view.sidebarGroup === group.id)
-            .map((view) => (
+      {layoutSidebarViews(views, SIDEBAR_VIEW_GROUPS.namespace).map((entry) =>
+        entry.group ? (
+          <SidebarViewGroup
+            key={entry.group.id}
+            label={entry.group.label}
+            target={{ kind: 'namespace-group-toggle', namespace: namespaceKey, id: entry.group.id }}
+            regionId={`${namespaceViewsId}-${entry.group.id}`}
+            buildSidebarItemClassName={buildSidebarItemClassName}
+          >
+            {entry.views.map((view) => (
               <SidebarNamespaceView key={view.id} view={view} {...controls} />
             ))}
-        </SidebarViewGroup>
-      ))}
+          </SidebarViewGroup>
+        ) : (
+          <SidebarNamespaceView key={entry.view.id} view={entry.view} {...controls} />
+        )
+      )}
     </div>
   );
 };
@@ -537,29 +573,54 @@ const ClusterSidebarView = ({
       controls.isTargetSelected({ kind: 'cluster-view', view: view.id }) ? 'page' : undefined
     }
   >
-    <CategoryIcon width={14} height={14} />
-    <span>{view.label}</span>
+    <ClusterViewIcon view={view.id} size={14} />
+    <span>{sidebarViewLabel(view)}</span>
   </button>
 );
+
+type SidebarGroupTarget = Extract<
+  SidebarCursorTarget,
+  { kind: 'cluster-toggle' | 'namespace-group-toggle' }
+>;
+
+const sidebarGroupKey = (target: SidebarGroupTarget) =>
+  target.kind === 'cluster-toggle'
+    ? sidebarGroupPreferenceKey('cluster', target.id)
+    : sidebarGroupPreferenceKey('namespace', target.id);
+
+const toggleSidebarGroup = (target: SidebarGroupTarget) => {
+  if (target.kind === 'cluster-toggle') {
+    setSidebarGroupExpanded('cluster', target.id, !getSidebarGroupExpanded('cluster', target.id));
+  } else {
+    setSidebarGroupExpanded(
+      'namespace',
+      target.id,
+      !getSidebarGroupExpanded('namespace', target.id)
+    );
+  }
+};
+
+// Groups without an entry share the resource-stack icon.
+const SIDEBAR_GROUP_ICONS: Partial<Record<SidebarViewGroupId, React.FC<IconProps>>> = {
+  cost: CostIcon,
+};
 
 const SidebarViewGroup = ({
   label,
   target,
   regionId,
-  expanded,
-  onToggle,
   buildSidebarItemClassName,
   children,
 }: Readonly<{
   label: string;
-  target: Extract<SidebarCursorTarget, { kind: 'cluster-toggle' | 'namespace-group-toggle' }>;
+  target: SidebarGroupTarget;
   regionId: string;
-  expanded: boolean;
-  onToggle: () => void;
   buildSidebarItemClassName: SidebarKeyboardControls['buildSidebarItemClassName'];
   children: React.ReactNode;
 }>) => {
+  const expanded = usePreference(sidebarGroupKey(target));
   const namespaced = target.kind === 'namespace-group-toggle';
+  const GroupIcon = SIDEBAR_GROUP_ICONS[target.id] ?? ClusterResourcesIcon;
   return (
     <div className="sidebar-view-group">
       <button
@@ -570,7 +631,7 @@ const SidebarViewGroup = ({
             : ['sidebar-item', 'header', 'clickable'],
           target
         )}
-        onClick={onToggle}
+        onClick={() => toggleSidebarGroup(target)}
         data-sidebar-focusable="true"
         data-sidebar-target-kind={target.kind}
         data-sidebar-target-id={target.id}
@@ -579,7 +640,7 @@ const SidebarViewGroup = ({
         aria-expanded={expanded}
         aria-controls={regionId}
       >
-        <ClusterResourcesIcon width={14} height={14} />
+        <GroupIcon width={14} height={14} />
         <span>{label}</span>
       </button>
       {expanded ? (
@@ -602,81 +663,107 @@ interface ClusterSidebarSectionProps extends ClusterViewControls {
   onAttentionSelect: (view: ClusterViewType) => void;
 }
 
-const ClusterSidebarSection = (props: ClusterSidebarSectionProps) => {
+type ClusterLeadEntriesProps = Pick<
+  ClusterSidebarSectionProps,
+  | 'buildSidebarItemClassName'
+  | 'isTargetSelected'
+  | 'attentionView'
+  | 'attentionCounts'
+  | 'attentionAriaLabel'
+  | 'onOverviewSelect'
+  | 'onAttentionSelect'
+>;
+
+// Overview and Attention lead the first cluster section.
+const ClusterLeadEntries = (props: ClusterLeadEntriesProps) => (
+  <>
+    <button
+      type="button"
+      className={props.buildSidebarItemClassName(['sidebar-item'], { kind: 'overview' })}
+      onClick={props.onOverviewSelect}
+      data-sidebar-focusable="true"
+      data-sidebar-target-kind="overview"
+      tabIndex={-1}
+      aria-current={props.isTargetSelected({ kind: 'overview' }) ? 'page' : undefined}
+    >
+      <ClusterOverviewIcon width={14} height={14} />
+      <span>Overview</span>
+    </button>
+    {props.attentionView ? (
+      <button
+        type="button"
+        className={props.buildSidebarItemClassName(['sidebar-item'], {
+          kind: 'cluster-view',
+          view: props.attentionView.id,
+        })}
+        onClick={() => props.onAttentionSelect(props.attentionView?.id ?? 'attention')}
+        data-sidebar-focusable="true"
+        data-sidebar-target-kind="cluster-view"
+        data-sidebar-target-view={props.attentionView.id}
+        tabIndex={-1}
+        aria-label={props.attentionAriaLabel}
+        aria-current={
+          props.isTargetSelected({ kind: 'cluster-view', view: props.attentionView.id })
+            ? 'page'
+            : undefined
+        }
+      >
+        <ClusterViewIcon view={props.attentionView.id} size={14} />
+        <span className="sidebar-attention-label">{props.attentionView.label}</span>
+        <SidebarAttentionBadges counts={props.attentionCounts} />
+      </button>
+    ) : null}
+  </>
+);
+
+const ClusterSectionViews = ({ views, ...props }: ClusterSidebarSectionProps) => (
+  <>
+    {layoutSidebarViews(views, SIDEBAR_VIEW_GROUPS.cluster).map((entry) =>
+      entry.group ? (
+        <SidebarViewGroup
+          key={entry.group.id}
+          label={entry.group.label}
+          target={{ kind: 'cluster-toggle', id: entry.group.id }}
+          regionId={`${props.elementIdPrefix}-sidebar-cluster-${entry.group.id}-views`}
+          buildSidebarItemClassName={props.buildSidebarItemClassName}
+        >
+          {entry.views.map((view) => (
+            <ClusterSidebarView key={view.id} view={view} indented {...props} />
+          ))}
+        </SidebarViewGroup>
+      ) : (
+        <ClusterSidebarView
+          key={entry.view.id}
+          view={entry.view}
+          buildSidebarItemClassName={props.buildSidebarItemClassName}
+          isTargetSelected={props.isTargetSelected}
+          onSelect={props.onSelect}
+        />
+      )
+    )}
+  </>
+);
+
+const ClusterSidebarSections = (props: ClusterSidebarSectionProps) => {
   const selectedView = props.views.find((view) =>
     props.isTargetSelected({ kind: 'cluster-view', view: view.id })
   );
-  const { isGroupExpanded, toggleGroup } = useSidebarGroupExpansion('cluster', selectedView);
+  useRevealSelectedSidebarGroup('cluster', selectedView);
   return (
-    <div className="sidebar-section" hidden={props.hidden}>
-      <h3>Cluster</h3>
-      <div className="cluster-items">
-        <button
-          type="button"
-          className={props.buildSidebarItemClassName(['sidebar-item'], { kind: 'overview' })}
-          onClick={props.onOverviewSelect}
-          data-sidebar-focusable="true"
-          data-sidebar-target-kind="overview"
-          tabIndex={-1}
-          aria-current={props.isTargetSelected({ kind: 'overview' }) ? 'page' : undefined}
-        >
-          <ClusterOverviewIcon width={14} height={14} />
-          <span>Overview</span>
-        </button>
-        {props.attentionView ? (
-          <button
-            type="button"
-            className={props.buildSidebarItemClassName(['sidebar-item'], {
-              kind: 'cluster-view',
-              view: props.attentionView.id,
-            })}
-            onClick={() => props.onAttentionSelect(props.attentionView?.id ?? 'attention')}
-            data-sidebar-focusable="true"
-            data-sidebar-target-kind="cluster-view"
-            data-sidebar-target-view={props.attentionView.id}
-            tabIndex={-1}
-            aria-label={props.attentionAriaLabel}
-            aria-current={
-              props.isTargetSelected({ kind: 'cluster-view', view: props.attentionView.id })
-                ? 'page'
-                : undefined
-            }
-          >
-            <WarningIcon width={14} height={14} />
-            <span className="sidebar-attention-label">{props.attentionView.label}</span>
-            <SidebarAttentionBadges counts={props.attentionCounts} />
-          </button>
-        ) : null}
-        {props.views
-          .filter((view) => view.sidebarGroup === 'primary')
-          .map((view) => (
-            <ClusterSidebarView
-              key={view.id}
-              view={view}
-              buildSidebarItemClassName={props.buildSidebarItemClassName}
-              isTargetSelected={props.isTargetSelected}
-              onSelect={props.onSelect}
+    <>
+      {CLUSTER_SIDEBAR_SECTIONS.map((section, index) => (
+        <div key={section.id} className="sidebar-section" hidden={props.hidden}>
+          <h3>{section.label}</h3>
+          <div className="cluster-items">
+            {index === 0 ? <ClusterLeadEntries {...props} /> : null}
+            <ClusterSectionViews
+              {...props}
+              views={props.views.filter((view) => view.sidebarSection === section.id)}
             />
-          ))}
-        {SIDEBAR_VIEW_GROUPS.map((group) => (
-          <SidebarViewGroup
-            key={group.id}
-            label={group.label}
-            target={{ kind: 'cluster-toggle', id: group.id }}
-            regionId={`${props.elementIdPrefix}-sidebar-cluster-${group.id}-views`}
-            expanded={isGroupExpanded(group.id)}
-            onToggle={() => toggleGroup(group.id)}
-            buildSidebarItemClassName={props.buildSidebarItemClassName}
-          >
-            {props.views
-              .filter((view) => view.sidebarGroup === group.id)
-              .map((view) => (
-                <ClusterSidebarView key={view.id} view={view} indented {...props} />
-              ))}
-          </SidebarViewGroup>
-        ))}
-      </div>
-    </div>
+          </div>
+        </div>
+      ))}
+    </>
   );
 };
 
@@ -723,7 +810,7 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
     return <ClusterDataPausedState className="sidebar-empty-message" />;
   }
   return (
-    <div className="namespace-items">
+    <>
       {props.namespaces.map((namespace) => (
         <SidebarNamespaceRow
           availableViews={availableViews}
@@ -746,7 +833,7 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
       {props.namespaceScope.scope.length > 0 ? (
         <NamespaceScopeAddRow state={props.namespaceScope} />
       ) : null}
-    </div>
+    </>
   );
 };
 
@@ -785,11 +872,11 @@ const SidebarExpandedContent = ({
     return null;
   }
   return (
-    <>
+    <div className="sidebar-scroll">
       {globalSection}
       {clusterSection}
       {namespaceSection}
-    </>
+    </div>
   );
 };
 
@@ -1089,7 +1176,7 @@ function Sidebar() {
             />
           }
           clusterSection={
-            <ClusterSidebarSection
+            <ClusterSidebarSections
               hidden={viewState.viewType === 'global'}
               elementIdPrefix={elementIdPrefix}
               attentionView={attentionView}

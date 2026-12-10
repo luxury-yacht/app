@@ -70,9 +70,17 @@ same slot.
 
 | Scope | Direct links | Resources (in order) | Extensions |
 | --- | --- | --- | --- |
-| Cluster | Overview, Attention, API Resources, Browse, Events, Identities | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
+| Cluster: Insights | Overview, Attention, API Resources, Identities | — | — |
+| Cluster: Cluster | Browse, Events | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
 | Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Helm, Prometheus Operator |
 
+- The cluster scope has two headed sections, Insights then Cluster, listed in
+  `CLUSTER_SIDEBAR_SECTIONS`; every cluster descriptor names its
+  `sidebarSection`, and Overview and Attention lead the first section.
+- Insights ends with a Cost group (Nodes, Namespaces, Workloads, Pods). A group
+  renders where its first member sits in descriptor order. Grouped views may set a short `sidebarLabel`; the command
+  palette, header, and favorites keep the full `label` (Node Cost, Namespace
+  Cost, …) so names stay unique outside the group.
 - Identities is an observed-subject view, not a resource category, so it stays
   outside Resources ([cluster identities](../architecture/cluster-identities.md)).
 - Workloads stays the default namespace view inside Resources; the default
@@ -85,14 +93,21 @@ same slot.
   stable view IDs nor route-update ordering before entering the Cluster view.
 - Both scopes use `SIDEBAR_VIEW_GROUPS` and the shared `SidebarViewGroup`
   renderer with compact rows and no separators. Resources starts expanded so
-  the default namespace view is visible; Extensions starts collapsed.
-- Disclosure state uses four persisted app preferences (Resources and
-  Extensions × Cluster and Namespace) and the existing keyboard navigation
+  the default namespace view is visible; Extensions and Cost start collapsed.
+- Disclosure state uses five persisted app preferences (Resources and
+  Extensions × Cluster and Namespace, plus the cluster-only Cost group), each
+  read by its own group, and the existing keyboard navigation
   surface; target parsing accepts only registered group IDs. Namespace group
   disclosure is shared across namespaces and clusters and survives collapsing
   the parent namespace; keyboard targets carry the namespace key and group ID.
-  When a subgroup expands, the namespace scroll owner rechecks the whole
-  namespace group after the animation.
+  When a subgroup expands, the sidebar scroller rechecks the whole namespace
+  group after the animation, treating the pinned heading as covered space.
+- The whole sidebar is one scroller (`.sidebar-scroll`); the namespace list
+  does not scroll on its own. Each section heading is sticky and stays pinned
+  until the next section's heading pushes it out, so the gap after a section
+  lives inside it. The scroller's `scroll-padding-top` equals the heading
+  height, so focus moves and `scrollIntoView` stop below the pinned heading
+  (checked in WKWebView). Headings reserve room for the collapse button.
 - Navigating to a grouped view reveals its category and, for namespace views,
   its parent namespace, including repeated Alt-click navigation after a manual
   collapse. Both scopes share this policy and resolve the group from available

@@ -5,6 +5,7 @@ const (
 	Auth                = "Auth"
 	ContainerLogs       = "ContainerLogs"
 	ContainerLogsStream = "ContainerLogsStream"
+	CostData            = "CostData"
 	ErrorCapture        = "ErrorCapture"
 	Frontend            = "Frontend"
 	Heartbeat           = "Heartbeat"

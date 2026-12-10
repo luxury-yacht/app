@@ -242,6 +242,72 @@ export interface ClusterAuthProgressEvent {
     "errorClass": string;
 }
 
+export interface ClusterCostBreakdown {
+    "idleHourlyUSD": number;
+    "namespaces": ClusterCostRow[] | null;
+    "workloads": ClusterCostRow[] | null;
+    "pods": ClusterCostRow[] | null;
+}
+
+export interface ClusterCostReport {
+    "status": ClusterCostReportStatus;
+    "clusterId": string;
+    "totalHourlyUSD": number;
+    "pricedNodes": number;
+    "totalNodes": number;
+    "ownerResolutionLimited": boolean;
+
+    /**
+     * PricingIssue explains the first pricing failure, for an unavailable
+     * report or one with unpriced nodes.
+     */
+    "pricingIssue"?: CostPricingIssue;
+    "nodes": ClusterCostRow[] | null;
+    "requestBased": ClusterCostBreakdown;
+    "capacityBased": ClusterCostBreakdown;
+}
+
+/**
+ * ClusterCostReportStatus says whether a cluster cost report has allocations
+ * or why it has none.
+ */
+export enum ClusterCostReportStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ClusterCostReportStatusReady = "ready",
+
+    /**
+     * ClusterCostReportStatusScoped: the user's namespace scope hides pods
+     * that share the nodes, so allocation would be misleading.
+     */
+    ClusterCostReportStatusScoped = "scoped",
+    ClusterCostReportStatusEmpty = "empty",
+    ClusterCostReportStatusUnsupported = "unsupported",
+    ClusterCostReportStatusUnconfigured = "unconfigured",
+    ClusterCostReportStatusUnavailable = "unavailable",
+
+    /**
+     * ClusterCostReportStatusPending: the cloud's price list is still loading
+     * past the report's deadline; read the report again.
+     */
+    ClusterCostReportStatusPending = "pending",
+};
+
+export interface ClusterCostRow {
+    "ref": resourcemodel$0.ResourceRef;
+
+    /**
+     * Namespace is the namespace whose pods the row prices; empty for nodes.
+     * A cluster-scoped owner, such as a Node controlling mirror pods, has a
+     * row in each namespace its pods run in.
+     */
+    "namespace": string;
+    "hourlyUSD": number;
+}
+
 export interface ClusterHealthEvent {
     "clusterId": string;
     "clusterName": string;
@@ -418,6 +484,129 @@ export interface ContainerPortInfo {
     "port": number;
     "name"?: string;
     "protocol"?: string;
+}
+
+/**
+ * CostCloud is a cloud whose prices a cost provider reads.
+ */
+export enum CostCloud {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    CostCloudAWS = "aws",
+    CostCloudAzure = "azure",
+    CostCloudGCP = "gcp",
+};
+
+/**
+ * CostCloudMethods is a supported cloud and its sign-in methods.
+ */
+export interface CostCloudMethods {
+    "cloud": CostCloud;
+    "methods": CostProviderMethod[] | null;
+}
+
+/**
+ * CostPricingIssue says why pricing failed, so the UI can say what to fix.
+ * The application log keeps the cloud's detail. Azure providers do not sign
+ * in, so only AWS and GCP providers report credentials or access-denied issues.
+ */
+export enum CostPricingIssue {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * CostPricingIssueCredentials: the provider's AWS configuration or
+     * credentials could not be loaded, or the cloud rejected its AWS
+     * credentials or GCP API key.
+     */
+    CostPricingIssueCredentials = "credentials",
+
+    /**
+     * CostPricingIssueAccessDenied: AWS denied the pricing calls, or the GCP
+     * API key may not call the Cloud Billing API.
+     */
+    CostPricingIssueAccessDenied = "access-denied",
+
+    /**
+     * CostPricingIssueRateMissing: the price list had no usable rate.
+     */
+    CostPricingIssueRateMissing = "rate-missing",
+
+    /**
+     * CostPricingIssueRequestFailed: network, throttling, timeout, or a cloud
+     * pricing service failure.
+     */
+    CostPricingIssueRequestFailed = "request-failed",
+};
+
+/**
+ * CostProvider is a saved provider as Settings lists it.
+ */
+export interface CostProvider {
+    "id": string;
+    "name": string;
+    "cloud": CostCloud;
+    "method": CostProviderMethod;
+    "profile"?: string;
+
+    /**
+     * ClusterIDs lists, in ID order, the clusters that always use this
+     * provider, including clusters whose kubeconfig context no longer exists.
+     */
+    "clusterIds": string[] | null;
+}
+
+export interface CostProviderAccessKey {
+    "accessKeyId": string;
+    "secretAccessKey": string;
+    "sessionToken"?: string;
+}
+
+/**
+ * CostProviderMethod is how a cost provider signs in to its cloud.
+ */
+export enum CostProviderMethod {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * CostProviderMethodAWSProfile uses a named profile from the AWS configuration.
+     */
+    CostProviderMethodAWSProfile = "aws-profile",
+
+    /**
+     * CostProviderMethodAWSAccessKey uses an access key kept in the system
+     * credential store.
+     */
+    CostProviderMethodAWSAccessKey = "aws-access-key",
+
+    /**
+     * CostProviderMethodAzurePublic reads Azure's public retail prices, which
+     * need no credentials.
+     */
+    CostProviderMethodAzurePublic = "azure-public",
+
+    /**
+     * CostProviderMethodGCPAPIKey reads GCP's public prices with an API key
+     * kept in the system credential store.
+     */
+    CostProviderMethodGCPAPIKey = "gcp-api-key",
+};
+
+/**
+ * CostProviderSettings is the saved provider list, in matching order, and
+ * the clouds a provider can be added for.
+ */
+export interface CostProviderSettings {
+    "providers": CostProvider[] | null;
+    "clouds": CostCloudMethods[] | null;
 }
 
 /**
@@ -776,6 +965,33 @@ export interface LogEntry {
     "operationId"?: string;
 }
 
+export interface NodeCostEstimate {
+    "status": NodeCostEstimateStatus;
+    "hourlyUSD"?: number | null;
+    "issue"?: CostPricingIssue;
+}
+
+/**
+ * NodeCostEstimateStatus is the outcome of a node's hourly price lookup.
+ */
+export enum NodeCostEstimateStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    NodeCostEstimateStatusEstimated = "estimated",
+    NodeCostEstimateStatusUnsupported = "unsupported",
+    NodeCostEstimateStatusUnconfigured = "unconfigured",
+    NodeCostEstimateStatusUnavailable = "unavailable",
+
+    /**
+     * NodeCostEstimateStatusPending: the cloud's price list is still loading
+     * past the estimate's deadline; read the estimate again.
+     */
+    NodeCostEstimateStatusPending = "pending",
+};
+
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated
  * ResourceGateway.Get<Kind> methods (resource_details_generated.go) reference
@@ -1103,6 +1319,35 @@ export enum RuntimeOperationType {
      */
     RuntimeOperationFileTransfer = "file-transfer",
 };
+
+export interface SaveCostProviderRequest {
+    /**
+     * ID names the provider to edit; empty adds a provider at the end.
+     */
+    "id": string;
+    "name": string;
+    "cloud": CostCloud;
+    "method": CostProviderMethod;
+    "profile"?: string;
+
+    /**
+     * AccessKey replaces the stored access key. An edit that keeps the
+     * access-key method may omit it to keep the stored key.
+     */
+    "accessKey"?: CostProviderAccessKey | null;
+
+    /**
+     * APIKey replaces the stored GCP API key. An edit that keeps the API-key
+     * method may omit it to keep the stored key.
+     */
+    "apiKey"?: string | null;
+
+    /**
+     * ClusterIDs are the clusters that always use this provider. A listed
+     * cluster leaves any other provider it was assigned to.
+     */
+    "clusterIds": string[] | null;
+}
 
 /**
  * SelectionDiagnostics summarizes cluster selection mutation performance.

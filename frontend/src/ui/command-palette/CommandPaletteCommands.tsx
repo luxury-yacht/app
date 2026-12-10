@@ -38,12 +38,12 @@ import {
   RefreshIcon,
   ResetFiltersIcon,
   SettingsIcon,
-  WarningIcon,
   WorkspaceIcon,
 } from '@shared/components/icons/SharedIcons';
 import { clearAllGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { navigateToFavorite } from '@ui/favorites/navigateToFavorite';
 import { closeActiveClusterOrWindow } from '@ui/navigation/closeActiveClusterOrWindow';
+import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckForUpdates, OpenNamedWorkspace } from '@/core/backend-api';
 import { backend, type panelwindow } from '@/core/backend-api/models';
@@ -161,13 +161,6 @@ const buildGlobalViewCommands = (
   }));
 };
 
-const getClusterViewIcon = (viewId: ClusterViewType) =>
-  viewId === 'attention' ? (
-    <WarningIcon width={16} height={16} />
-  ) : (
-    <CategoryIcon width={16} height={16} />
-  );
-
 const buildClusterViewCommands = (
   openClusterTab: (view: ClusterViewType) => void,
   views: ReturnType<typeof useAvailableClusterViews>
@@ -175,7 +168,7 @@ const buildClusterViewCommands = (
   views.map((view) => ({
     id: `cluster-${view.id}`,
     label: `Cluster - ${view.label}`,
-    icon: getClusterViewIcon(view.id),
+    icon: <ClusterViewIcon view={view.id} size={16} />,
     description: view.description,
     category: 'Navigation',
     action: () => openClusterTab(view.id),

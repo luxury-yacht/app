@@ -111,7 +111,7 @@ function AdvancedSection() {
     <div className="settings-panel">
       <h2 className="settings-panel-title">Advanced</h2>
 
-      <div className="settings-advanced-warning">
+      <div className="settings-panel-notice">
         ⚠️ Modifying these settings could negatively impact app behavior or performance.
       </div>
 

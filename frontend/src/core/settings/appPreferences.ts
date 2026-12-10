@@ -16,7 +16,7 @@ import {
   ValidateThemeClusterPattern,
 } from '@/core/backend-api';
 import { desktopRuntimeAvailable, emitBroadcastEvent } from '@/core/desktop-runtime';
-import type { SidebarViewGroupId, ViewScope } from '@/core/navigation/viewRegistry';
+import type { SidebarGroupScope, SidebarViewGroupId } from '@/core/navigation/viewRegistry';
 import { captureBootstrapError } from '@/core/telemetry/sentry';
 import { reportOperationalError } from '@/utils/errorHandler';
 import { errorStatusOf } from '@/utils/errorStatus';
@@ -43,10 +43,17 @@ export type { AppPreferenceKey, AppPreferences } from './appPreferences.generate
 export type AppearanceMode = AppPreferences['appearanceMode'];
 export type GridTablePersistenceMode = AppPreferences['gridTablePersistenceMode'];
 export type ObjectPanelPosition = AppPreferences['defaultObjectPanelPosition'];
-export type SidebarGroupScope = Extract<ViewScope, 'cluster' | 'namespace'>;
+export type { SidebarGroupScope };
 
-const sidebarGroupPreferenceKeys = {
+type SidebarGroupPreferenceKey = Extract<AppPreferenceKey, `sidebar${string}Expanded`>;
+
+const sidebarGroupPreferenceKeys: {
+  readonly [Scope in SidebarGroupScope]: Readonly<
+    Record<SidebarViewGroupId<Scope>, SidebarGroupPreferenceKey>
+  >;
+} = {
   cluster: {
+    cost: 'sidebarClusterCostExpanded',
     resources: 'sidebarClusterResourcesExpanded',
     extensions: 'sidebarClusterExtensionsExpanded',
   },
@@ -54,7 +61,7 @@ const sidebarGroupPreferenceKeys = {
     resources: 'sidebarNamespaceResourcesExpanded',
     extensions: 'sidebarNamespaceExtensionsExpanded',
   },
-} as const satisfies Record<SidebarGroupScope, Record<SidebarViewGroupId, AppPreferenceKey>>;
+};
 
 export interface HydratedAppPreferences extends AppPreferences {
   anonymizedId: string;
@@ -591,12 +598,20 @@ export const applyBroadcastAppearanceModePreference = (mode: string): void => {
 };
 
 // The preference behind one sidebar group's disclosure in one scope.
-export const sidebarGroupPreferenceKey = (scope: SidebarGroupScope, group: SidebarViewGroupId) =>
-  sidebarGroupPreferenceKeys[scope][group];
+export const sidebarGroupPreferenceKey = <Scope extends SidebarGroupScope>(
+  scope: Scope,
+  group: SidebarViewGroupId<Scope>
+): SidebarGroupPreferenceKey =>
+  (
+    sidebarGroupPreferenceKeys[scope] as Record<
+      SidebarViewGroupId<Scope>,
+      SidebarGroupPreferenceKey
+    >
+  )[group];
 
-export const getSidebarGroupExpanded = (
-  scope: SidebarGroupScope,
-  group: SidebarViewGroupId
+export const getSidebarGroupExpanded = <Scope extends SidebarGroupScope>(
+  scope: Scope,
+  group: SidebarViewGroupId<Scope>
 ): boolean => getPreference(sidebarGroupPreferenceKey(scope, group));
 
 export interface ObjectPanelLayoutDefaults {
@@ -636,9 +651,9 @@ export const setExclusiveNamespaces = async (enabled: boolean): Promise<void> =>
   await enqueuePreferenceMutation(mutation);
 };
 
-export const setSidebarGroupExpanded = (
-  scope: SidebarGroupScope,
-  group: SidebarViewGroupId,
+export const setSidebarGroupExpanded = <Scope extends SidebarGroupScope>(
+  scope: Scope,
+  group: SidebarViewGroupId<Scope>,
   expanded: boolean
 ): void => {
   commitPreferenceMutation(
@@ -740,6 +755,14 @@ export const setDefaultTablePageSize = (size: number): void => {
     'Failed to persist default table page size:',
     singlePreferenceMutation('defaultTablePageSize', normalized)
   );
+};
+
+export const setUseExactCostPrecision = async (exact: boolean): Promise<void> => {
+  await enqueuePreferenceMutation(singlePreferenceMutation('useExactCostPrecision', exact));
+};
+
+export const setSeparateIdleCost = async (separate: boolean): Promise<void> => {
+  await enqueuePreferenceMutation(singlePreferenceMutation('separateIdleCost', separate));
 };
 
 export const setDefaultObjectPanelPosition = (position: ObjectPanelPosition): void => {

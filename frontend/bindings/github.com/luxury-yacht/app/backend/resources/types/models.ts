@@ -29,6 +29,7 @@ export interface AppPreferenceChange {
 export interface AppSettings {
     "sidebarClusterResourcesExpanded": boolean;
     "sidebarClusterExtensionsExpanded": boolean;
+    "sidebarClusterCostExpanded": boolean;
     "sidebarNamespaceResourcesExpanded": boolean;
     "sidebarNamespaceExtensionsExpanded": boolean;
 
@@ -126,6 +127,16 @@ export interface AppSettings {
      * Default rows per page for tables without a persisted page size
      */
     "defaultTablePageSize": number;
+
+    /**
+     * Show costs to six decimal places instead of cents
+     */
+    "useExactCostPrecision": boolean;
+
+    /**
+     * Show idle node capacity separately instead of sharing it among pods
+     */
+    "separateIdleCost": boolean;
 
     /**
      * "right", "bottom", or "floating"

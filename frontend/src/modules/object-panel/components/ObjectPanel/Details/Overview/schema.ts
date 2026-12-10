@@ -10,6 +10,7 @@
  * (top) and ResourceMetadata (bottom).
  */
 
+import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import type React from 'react';
 
 /** DTO keys the renderer's frame consumes directly (ResourceHeader + ResourceMetadata). */
@@ -30,6 +31,7 @@ export interface OverviewContext {
   onOpenDrain?: () => void;
   clusterId?: string;
   clusterName?: string;
+  objectRef?: ObjectPanelRef;
 }
 
 /** A label/value row, rendered via the shared OverviewItem. */

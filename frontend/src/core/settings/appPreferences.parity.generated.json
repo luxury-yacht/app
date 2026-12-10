@@ -42,6 +42,26 @@
       "repaired": false
     },
     {
+      "key": "sidebarClusterCostExpanded",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "sidebarClusterCostExpanded",
+      "input": "x",
+      "repaired": false
+    },
+    {
       "key": "sidebarNamespaceResourcesExpanded",
       "input": null,
       "repaired": true
@@ -740,6 +760,46 @@
       "key": "defaultTablePageSize",
       "input": 1001,
       "repaired": 50
+    },
+    {
+      "key": "useExactCostPrecision",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "useExactCostPrecision",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "useExactCostPrecision",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "useExactCostPrecision",
+      "input": "x",
+      "repaired": false
+    },
+    {
+      "key": "separateIdleCost",
+      "input": null,
+      "repaired": false
+    },
+    {
+      "key": "separateIdleCost",
+      "input": true,
+      "repaired": true
+    },
+    {
+      "key": "separateIdleCost",
+      "input": false,
+      "repaired": false
+    },
+    {
+      "key": "separateIdleCost",
+      "input": "x",
+      "repaired": false
     },
     {
       "key": "defaultObjectPanelPosition",

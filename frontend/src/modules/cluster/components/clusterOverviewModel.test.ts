@@ -94,6 +94,7 @@ describe('clusterOverviewModel', () => {
     ]);
     expect(restrictions.nodes.map(({ key }) => key)).toEqual(['nodes']);
     expect(restrictions.workloads.map(({ key }) => key)).toEqual(['pods', 'namespaces']);
+    expect(restrictions.podStatus.map(({ key }) => key)).toEqual(['pod-status']);
   });
 
   it('formats utilization summaries with and without known node capacity', () => {
@@ -108,7 +109,7 @@ describe('clusterOverviewModel', () => {
     ).toEqual({ cpu: '1.50 used', memory: '1.5Gi used' });
   });
 
-  it('formats raw workload usage for the legend and sums the exact values', () => {
+  it('reports each workload kind’s raw usage and sums the exact values', () => {
     const overview = overviewWithWorkloadUsage({
       deployments: { cpuUsageMilli: 500, memoryUsageBytes: GIB },
       daemonSets: { cpuUsageMilli: 250, memoryUsageBytes: 256 * MIB },
@@ -124,17 +125,17 @@ describe('clusterOverviewModel', () => {
 
     const presentation = buildWorkloadUsagePresentation(overview, emptyOverview);
 
-    expect(presentation.cpuItems.map(({ usage, value }) => ({ usage, value }))).toEqual([
-      { usage: '500m', value: 500 },
-      { usage: '1', value: 1000 },
-      { usage: '250m', value: 250 },
-      { usage: '0', value: 0 },
+    expect(presentation.cpuItems.map(({ key, value }) => [key, value])).toEqual([
+      ['deployment', 500],
+      ['statefulset', 1000],
+      ['daemonset', 250],
+      ['job', 0],
     ]);
-    expect(presentation.memoryItems.map(({ usage, value }) => ({ usage, value }))).toEqual([
-      { usage: '1.0Gi', value: GIB },
-      { usage: '512Mi', value: 512 * MIB },
-      { usage: '256Mi', value: 256 * MIB },
-      { usage: '0', value: 0 },
+    expect(presentation.memoryItems.map(({ key, value }) => [key, value])).toEqual([
+      ['deployment', GIB],
+      ['statefulset', 512 * MIB],
+      ['daemonset', 256 * MIB],
+      ['job', 0],
     ]);
     expect(presentation.cpuTotal).toBe(1750);
     expect(presentation.memoryTotal).toBe(1792 * MIB);
