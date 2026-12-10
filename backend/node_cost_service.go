@@ -24,6 +24,9 @@ const (
 	NodeCostEstimateStatusUnsupported  NodeCostEstimateStatus = "unsupported"
 	NodeCostEstimateStatusUnconfigured NodeCostEstimateStatus = "unconfigured"
 	NodeCostEstimateStatusUnavailable  NodeCostEstimateStatus = "unavailable"
+	// NodeCostEstimateStatusPending: the cloud's price list is still loading
+	// past the estimate's deadline; read the estimate again.
+	NodeCostEstimateStatusPending NodeCostEstimateStatus = "pending"
 )
 
 // CostPricingIssue says why pricing failed, so the UI can say what to fix.
@@ -129,6 +132,10 @@ func (s *NodeCostService) estimateVMNode(ctx context.Context, clusterID string, 
 		return s.unavailableEstimate(clusterID, provider, err), nil
 	}
 	rate, err := rates.VM(ctx, vm)
+	if errors.Is(err, costdata.ErrPricesLoading) {
+		// The price list read runs on; the panel reads the estimate again.
+		return NodeCostEstimate{Status: NodeCostEstimateStatusPending}, nil
+	}
 	if err != nil {
 		return s.unavailableEstimate(clusterID, provider, err), nil
 	}

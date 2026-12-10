@@ -37,7 +37,10 @@ and [data-freshness](data-freshness.md).
   misleading totals.
 - A pricing failure is a typed issue (credentials, access denied, missing rate,
   request failed); the cloud's detail is logged once per cluster, provider, and
-  issue for the session.
+  issue for the session. Prices still loading are not a failure: the report or
+  estimate is `pending`, nothing is logged, and the view reads it again.
+- A report looks up each price once per region and instance type (and zone,
+  for AWS Spot, the only zonal price), since one deadline covers every node.
 - Credentials never appear in a URL, error, or log. Paged lookups follow page
   links only on their own endpoint, and the GCP lookup refuses redirects
   because Go forwards its key header to another host.
@@ -81,8 +84,12 @@ and shared-core custom types have no price, and neither does a region with no
 rate or conflicting rates. The catalog cannot be filtered, so one read is the
 whole Compute Engine price list (about 45 MB). It is shared per API key, kept
 for six hours, and outlives the request that started it. A stale catalog
-answers while a newer one is read; a refresh refused for the key drops it, and
-any other failure retries after a minute. The key is sent only in the
+answers while a newer one is read. A failed read answers lookups for a minute
+before the catalog is read again, so a report's lookups do not each repeat it;
+a failure the key is refused for also drops a saved catalog. A lookup whose
+deadline ends while a read runs reports the prices as still loading
+(`ErrPricesLoading`): the report and Node Overview show them as loading and read
+again on a backoff, and each later read waits on the same download. The key is sent only in the
 `X-Goog-Api-Key` header.
 
 ## Spot nodes

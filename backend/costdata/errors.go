@@ -13,4 +13,8 @@ var (
 	ErrAccessDenied = errors.New("the cloud denied the pricing request")
 	// ErrRateMissing means the price list returned no single usable hourly rate.
 	ErrRateMissing = errors.New("the price list has no usable rate")
+	// ErrPricesLoading means the lookup's deadline ended while a shared price
+	// list read was still running. It is not a failure: the read continues,
+	// and a later lookup gets its result.
+	ErrPricesLoading = errors.New("the price list is still loading")
 )

@@ -126,6 +126,54 @@ describe('an opened panel’s Overview', () => {
     expect(view.container.textContent).toContain('$0.04 USD/hour');
   });
 
+  it('keeps reading the estimate while the node’s price list loads', async () => {
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let loaded = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      loaded
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : { status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusPending }
+    );
+    const reply = app.backend.hold('GetNodeCostEstimate');
+    await openPanel(node);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => reply());
+    await app.settle();
+    const cost = requireValue(
+      Array.from(view.container.querySelectorAll('.overview-item')).find((item) =>
+        item.textContent?.startsWith('Cost')
+      ),
+      'cost item'
+    );
+    expect(cost.textContent).toContain('Loading…');
+    expect(cost.querySelector('button')).toBeNull();
+
+    loaded = true;
+    const reads = app.backend.calls('GetNodeCostEstimate').length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads + 1);
+    expect(view.container.textContent).toContain('$0.04 USD/hour (On-Demand)');
+  });
+
   it('opens Cost Data settings from a node no provider covers', async () => {
     const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
     app.snapshots.serve(

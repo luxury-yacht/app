@@ -85,10 +85,14 @@ causes Kubernetes API work. Mechanics and transport live in
   read until its cluster is serviceable, as the orchestrator holds domain
   reads, and a `ClusterNotReady` answer is warm-up that reads again when the
   cluster becomes serviceable; an answer that lands after that transition
-  retries on the failed-read backoff. A held read replays only for the
+  retries on the failed-read backoff, as does a `pending` report whose prices
+  are still loading. An automatic retry waits while the window is hidden or
+  auto-refresh is paused, and showing the window or resuming reads again; a
+  user read's retry runs regardless. A held read replays only for the
   workspace's current namespace scope. Manual refresh (`refresh:start` names
   its cluster) recalculates the report a view shows, or gives a held read user
-  intent so it runs while auto-refresh is paused. Because the backend
+  intent so it runs while auto-refresh is paused; pressed during an automatic
+  read, it latches one trailing user read. Because the backend
   lists nodes before it can tell a cluster has no provider, each Overview
   visit costs a node LIST at most every 15 minutes, also without a provider.
 - The cluster cost report store holds a `nodes` query lease for the active

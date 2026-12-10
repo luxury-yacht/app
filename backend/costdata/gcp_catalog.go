@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 )
@@ -11,7 +12,8 @@ import (
 const (
 	// gcpCatalogReadTimeout bounds one whole catalog read.
 	gcpCatalogReadTimeout = 2 * time.Minute
-	// gcpCatalogRetryDelay spaces refreshes of a stale catalog after one fails.
+	// gcpCatalogRetryDelay is how long a failed read answers lookups before the
+	// catalog is read again.
 	gcpCatalogRetryDelay = time.Minute
 )
 
@@ -28,10 +30,12 @@ type GCPCatalogCache struct {
 	catalogs map[[sha256.Size]byte]*gcpCatalog
 }
 
-// gcpCatalog is one key's last good read and the read in flight.
+// gcpCatalog is one key's last good read, the last failed read until
+// retryAt, and the read in flight.
 type gcpCatalog struct {
 	rates   gcpRates
 	readAt  time.Time
+	failure error
 	retryAt time.Time
 	reading *gcpCatalogRead
 }
@@ -50,18 +54,26 @@ func NewGCPCatalogCache(maxAge time.Duration) *GCPCatalogCache {
 }
 
 // rates returns the key's saved rates, starting a refresh when they are
-// stale, or waits for the first read until ctx ends.
+// stale. Without saved rates it returns the last failure until the retry
+// delay passes, or waits for a read until ctx ends, which leaves the read
+// running and reports ErrPricesLoading.
 func (cache *GCPCatalogCache) rates(ctx context.Context, apiKey string, read func(context.Context) (gcpRates, error)) (gcpRates, error) {
 	cache.mu.Lock()
 	catalog := cache.catalogFor(apiKey)
+	now := cache.now()
+	mayRead := catalog.reading == nil && !now.Before(catalog.retryAt)
 	if catalog.rates != nil {
-		now := cache.now()
-		if catalog.reading == nil && now.Sub(catalog.readAt) >= cache.maxAge && !now.Before(catalog.retryAt) {
+		if mayRead && now.Sub(catalog.readAt) >= cache.maxAge {
 			cache.startRead(catalog, read)
 		}
 		rates := catalog.rates
 		cache.mu.Unlock()
 		return rates, nil
+	}
+	if catalog.reading == nil && !mayRead {
+		failure := catalog.failure
+		cache.mu.Unlock()
+		return nil, failure
 	}
 	if catalog.reading == nil {
 		cache.startRead(catalog, read)
@@ -72,7 +84,7 @@ func (cache *GCPCatalogCache) rates(ctx context.Context, apiKey string, read fun
 	case <-inFlight.done:
 		return inFlight.rates, inFlight.err
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, fmt.Errorf("%w: %w", ErrPricesLoading, ctx.Err())
 	}
 }
 
@@ -101,18 +113,19 @@ func (cache *GCPCatalogCache) startRead(catalog *gcpCatalog, read func(context.C
 	}()
 }
 
-// finishRead saves a good read. A read the key is refused for drops the saved
-// rates, so the next lookup reports the failure; any other failure keeps them
-// and waits before the next refresh.
+// finishRead saves a good read. A failed read is not repeated until the
+// retry delay passes, so a report's lookups do not each send the request
+// again. A failure the key is refused for also drops the saved rates, so
+// lookups report it; any other failure keeps them answering.
 func (cache *GCPCatalogCache) finishRead(catalog *gcpCatalog, read *gcpCatalogRead) {
 	catalog.reading = nil
 	now := cache.now()
-	switch {
-	case read.err == nil:
-		catalog.rates, catalog.readAt, catalog.retryAt = read.rates, now, time.Time{}
-	case errors.Is(read.err, ErrCredentials) || errors.Is(read.err, ErrAccessDenied):
+	if read.err == nil {
+		catalog.rates, catalog.readAt, catalog.failure, catalog.retryAt = read.rates, now, nil, time.Time{}
+		return
+	}
+	catalog.failure, catalog.retryAt = read.err, now.Add(gcpCatalogRetryDelay)
+	if errors.Is(read.err, ErrCredentials) || errors.Is(read.err, ErrAccessDenied) {
 		catalog.rates = nil
-	default:
-		catalog.retryAt = now.Add(gcpCatalogRetryDelay)
 	}
 }

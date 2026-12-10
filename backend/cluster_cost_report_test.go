@@ -229,6 +229,56 @@ func TestClusterCostReportExplainsAndLogsPricingFailuresOnce(t *testing.T) {
 	require.Equal(t, CostPricingIssueCredentials, report.PricingIssue)
 }
 
+// A price list still loading past the report's deadline is not a pricing
+// failure: the report is pending, so the view reads it again, and nothing is
+// logged.
+func TestClusterCostReportIsPendingWhileThePriceListLoads(t *testing.T) {
+	logger := NewLogger(100)
+	service, _ := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	service.logger = logger
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
+		return failingComputeRates{err: fmt.Errorf("%w: %w", costdata.ErrPricesLoading, context.DeadlineExceeded)}, nil
+	}
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusPending, report.Status)
+	require.Empty(t, report.PricingIssue)
+	for _, entry := range logger.GetEntries() {
+		require.NotEqual(t, logsources.CostData, entry.Source, "a loading price list is not a failure to log")
+	}
+}
+
+// Only AWS Spot prices vary by availability zone, so identical nodes spread
+// across zones share one regional lookup; a report has one deadline for all of
+// them.
+func TestClusterCostReportLooksUpARegionalRateOncePerInstanceType(t *testing.T) {
+	zoned := func(name, zone string, spot bool) *corev1.Node {
+		node := ec2CostNode(name)
+		node.Labels[corev1.LabelTopologyZone] = zone
+		if spot {
+			node.Labels["karpenter.sh/capacity-type"] = "spot"
+		}
+		return node
+	}
+	service, _ := costReportService(t,
+		zoned("a", "us-east-1a", false), zoned("b", "us-east-1b", false), zoned("c", "us-east-1c", false),
+		zoned("spot-a", "us-east-1a", true), zoned("spot-a2", "us-east-1a", true), zoned("spot-b", "us-east-1b", true),
+	)
+	var priced []costdata.VM
+	service.openComputeRates = pricedBy(func(_ costPricingProvider, vm costdata.VM) (float64, error) {
+		priced = append(priced, vm)
+		return 1, nil
+	})
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, 6, report.PricedNodes)
+	require.ElementsMatch(t, []costdata.VM{
+		{Region: "us-east-1", InstanceType: "c6a.large"},
+		{Region: "us-east-1", Zone: "us-east-1a", InstanceType: "c6a.large", Spot: true},
+		{Region: "us-east-1", Zone: "us-east-1b", InstanceType: "c6a.large", Spot: true},
+	}, priced)
+}
+
 // An AKS cluster is priced only by an Azure provider, which reads public
 // prices with no credentials; Spot capacity is charged the Spot rate.
 func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {

@@ -48,6 +48,9 @@ const (
 	ClusterCostReportStatusUnsupported  ClusterCostReportStatus = "unsupported"
 	ClusterCostReportStatusUnconfigured ClusterCostReportStatus = "unconfigured"
 	ClusterCostReportStatusUnavailable  ClusterCostReportStatus = "unavailable"
+	// ClusterCostReportStatusPending: the cloud's price list is still loading
+	// past the report's deadline; read the report again.
+	ClusterCostReportStatusPending ClusterCostReportStatus = "pending"
 )
 
 type ClusterCostReport struct {
@@ -218,6 +221,11 @@ func (s *NodeCostService) priceClusterCostReport(ctx context.Context, report Clu
 	report.OwnerResolutionLimited = pods.ownerResolutionLimited
 	scheduled, billed := costPods(report.ClusterID, pods)
 	priced, lookupErr := priceComputeNodes(ctx, report.ClusterID, pricing.provider.Cloud, clusterNodes, billed, pricing.rates)
+	if errors.Is(lookupErr, costdata.ErrPricesLoading) {
+		// The price list read runs on; the view reads the report again.
+		report.Status = ClusterCostReportStatusPending
+		return report, nil
+	}
 	report.PricedNodes = len(priced)
 	if lookupErr != nil {
 		report.PricingIssue = s.pricingFailure(report.ClusterID, pricing.provider, lookupErr)
@@ -328,15 +336,15 @@ func isFargateNode(node *corev1.Node) bool {
 	return node.Labels["eks.amazonaws.com/compute-type"] == "fargate"
 }
 
-// priceComputeNodes prices the cloud's nodes once per region and instance
-// type. It returns the first lookup failure alongside the nodes it could
-// price.
+// priceComputeNodes prices the cloud's nodes once per price key (see
+// nodeVM). It returns the nodes it could price and, when a lookup found the
+// price list still loading, that; otherwise the first lookup failure.
 func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, source []corev1.Node, billed map[string]costdata.Resources, provider computeRates) ([]costdata.PricedNode, error) {
 	vms := make(map[costdata.VM]cachedComputeRate[float64])
 	fargate := make(map[string]cachedComputeRate[costdata.FargateRates])
 	fargateProvider, _ := provider.(fargateRates)
 	priced := make([]costdata.PricedNode, 0, len(source))
-	var firstErr error
+	var firstErr, loading error
 	for i := range source {
 		node := &source[i]
 		region := node.Labels[corev1.LabelTopologyRegion]
@@ -354,21 +362,32 @@ func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, s
 		if ok {
 			priced = append(priced, price)
 		}
-		if firstErr == nil {
+		switch {
+		case errors.Is(err, costdata.ErrPricesLoading):
+			loading = err
+		case firstErr == nil:
 			firstErr = err
 		}
+	}
+	if loading != nil {
+		return priced, loading
 	}
 	return priced, firstErr
 }
 
-// nodeVM describes the VM a list-priced node runs on.
+// nodeVM describes the VM a list-priced node runs on, which is also its price
+// key. Only AWS Spot prices vary by availability zone, so every other VM
+// leaves the zone out and identical nodes in different zones share one lookup.
 func nodeVM(node *corev1.Node) costdata.VM {
-	return costdata.VM{
+	vm := costdata.VM{
 		Region:       node.Labels[corev1.LabelTopologyRegion],
-		Zone:         node.Labels[corev1.LabelTopologyZone],
 		InstanceType: node.Labels[corev1.LabelInstanceTypeStable],
 		Spot:         nodes.NodeListPriceCapacity(node) == nodes.ListPriceSpot,
 	}
+	if vm.Spot && nodes.ListPriceCloud(node) == nodes.ListPriceCloudAWS {
+		vm.Zone = node.Labels[corev1.LabelTopologyZone]
+	}
+	return vm
 }
 
 func vmNodeRate(ctx context.Context, vm costdata.VM, prices map[costdata.VM]cachedComputeRate[float64], provider computeRates) (float64, bool, error) {

@@ -6,7 +6,7 @@ import { usePreference } from '@core/settings/usePreference';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import { assertNever } from '@shared/utils/assertNever';
 import { AddCostProviderMessage } from '@ui/settings/AddCostProviderMessage';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { OverviewItem } from './shared/OverviewItem';
 
 // The panel's view of a price read: before it settles, paused, or the backend's estimate.
@@ -35,6 +35,8 @@ function estimateLabel(
       return typeof estimate.hourlyUSD === 'number'
         ? `${formatCostUSD(estimate.hourlyUSD, exact)} USD/hour (${CAPACITY_LABELS[capacity]})`
         : 'Unavailable';
+    case EstimateStatus.NodeCostEstimateStatusPending:
+      return 'Loading…';
     case EstimateStatus.NodeCostEstimateStatusUnconfigured:
       return <AddCostProviderMessage />;
     case EstimateStatus.NodeCostEstimateStatusUnavailable:
@@ -65,6 +67,30 @@ function stateLabel(state: EstimateState, exact: boolean, capacity: PricedCapaci
   }
 }
 
+const PENDING_RETRY_MAX_MS = 60_000;
+
+const isPendingEstimate = (state: EstimateState) =>
+  state.status === 'read' && state.estimate.status === EstimateStatus.NodeCostEstimateStatusPending;
+
+// The backend is still reading the cloud's price list: read the estimate
+// again on a backoff, 1 s doubling to a minute. Each read waits on that price
+// list read, so the price lands when it does.
+function useRetryWhilePending(state: EstimateState, retry: () => void) {
+  const attempts = useRef(0);
+  useEffect(() => {
+    if (!isPendingEstimate(state)) {
+      if (state.status !== 'idle' && state.status !== 'loading') {
+        attempts.current = 0;
+      }
+      return undefined;
+    }
+    const delay = Math.min(1_000 * 2 ** attempts.current, PENDING_RETRY_MAX_MS);
+    attempts.current += 1;
+    const timer = setTimeout(retry, delay);
+    return () => clearTimeout(timer);
+  }, [state, retry]);
+}
+
 const canRetryEstimate = (state: EstimateState) =>
   state.status === 'paused' ||
   state.status === 'failed' ||
@@ -85,6 +111,8 @@ export function NodeCostItem({
   const [request, setRequest] = useState<{ reason: 'startup' | 'user' }>({ reason: 'startup' });
 
   useEffect(() => onCostProvidersChanged(() => setRequest({ reason: 'startup' })), []);
+  const readAgain = useCallback(() => setRequest(({ reason }) => ({ reason })), []);
+  useRetryWhilePending(estimate, readAgain);
 
   useEffect(() => {
     let current = true;

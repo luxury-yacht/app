@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -216,6 +217,31 @@ func TestNodeEstimateRequiresAReadableEC2Node(t *testing.T) {
 	result, err := service.GetNodeCostEstimate(t.Context(), target)
 	require.NoError(t, err)
 	require.Equal(t, NodeCostEstimateStatusUnsupported, result.Status)
+}
+
+// A price list still loading past the estimate's deadline leaves the
+// estimate pending, so the panel reads it again; it is not a failure to log.
+func TestNodeEstimateIsPendingWhileThePriceListLoads(t *testing.T) {
+	logger := NewLogger(100)
+	fixture := newResourceGatewayFixture()
+	client := cgofake.NewClientset(gkeCostNode("gke-pool-1-a", false))
+	allowSelfSubjectAccessReviews(client)
+	fixture.setCluster("config:gke", &clusterClients{client: client})
+	service := newNodeCostService(nodeCostSources{
+		resolveProvider: func(string, CostCloud) (costPricingProvider, error) {
+			return costPricingProvider{Name: "pricing", Cloud: CostCloudGCP, GCP: costdata.GCPAuthentication{APIKey: "AIza-test"}}, nil
+		},
+		readNode: fixture.gateway.nodeForPricing,
+	}, logger)
+	service.openComputeRates = pricedBy(func(costPricingProvider, costdata.VM) (float64, error) {
+		return 0, fmt.Errorf("%w: %w", costdata.ErrPricesLoading, context.DeadlineExceeded)
+	})
+	estimate, err := service.GetNodeCostEstimate(t.Context(), resourcemodel.ResourceRef{ClusterID: "config:gke", Version: "v1", Kind: "Node", Name: "gke-pool-1-a"})
+	require.NoError(t, err)
+	require.Equal(t, NodeCostEstimate{Status: NodeCostEstimateStatusPending}, estimate)
+	for _, entry := range logger.GetEntries() {
+		require.NotEqual(t, logsources.CostData, entry.Source, "a loading price list is not a failure to log")
+	}
 }
 
 func TestNodeEstimateExplainsCredentialAndPricingFailures(t *testing.T) {

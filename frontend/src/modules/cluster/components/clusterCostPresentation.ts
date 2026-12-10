@@ -115,8 +115,13 @@ export const isCostReportLoading = (state: ClusterCostReportState) =>
 export const needsCostProvider = (state: ClusterCostReportState) =>
   state.status === 'loaded' && state.report.status === Status.ClusterCostReportStatusUnconfigured;
 
+const CALCULATING_MESSAGE = 'Calculating compute costs…';
+
 function reportStatusMessage({ status, pricingIssue }: backend.ClusterCostReport): string | null {
   switch (status) {
+    // The report store reads a pending report again instead of keeping it.
+    case Status.ClusterCostReportStatusPending:
+      return CALCULATING_MESSAGE;
     // The caller shows a link to the Cost Data settings.
     case Status.ClusterCostReportStatusUnconfigured:
       return null;
@@ -144,7 +149,7 @@ export function costStateMessage(state: ClusterCostReportState): string | null {
   switch (state.status) {
     case 'idle':
     case 'loading':
-      return 'Calculating compute costs…';
+      return CALCULATING_MESSAGE;
     case 'paused':
       return 'Automatic refresh is paused.';
     case 'unavailable':

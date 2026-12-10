@@ -8,7 +8,8 @@ import (
 // VM names the compute a VM rate is for.
 type VM struct {
 	Region string
-	// Zone is the availability zone; AWS prices Spot capacity per zone.
+	// Zone is the availability zone, set only for AWS Spot capacity: the one
+	// price that varies by zone.
 	Zone         string
 	InstanceType string
 	// Spot is evictable capacity, billed at its cloud's Spot rate.

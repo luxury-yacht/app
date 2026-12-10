@@ -28,6 +28,13 @@ interface CostReportEntry {
   inputsChanged: boolean;
   checkedAt?: number;
   fallbackTimer?: ReturnType<typeof setTimeout>;
+  // The timer retries a user read, which runs while the window is hidden or
+  // auto-refresh is paused, as the read itself would.
+  userRetry?: boolean;
+  // Why the read in flight runs. A user refresh during an automatic read
+  // latches one trailing user read for when it settles.
+  readIntent?: DataRequestReason;
+  trailingUserRead?: boolean;
 }
 
 const COST_REPORT_MAX_AGE_MS = 15 * 60_000;
@@ -42,9 +49,11 @@ let inputWatch: { clusterId: string; scope: string; objectClock?: string } | und
 // domain reads: a cluster still activating answers ClusterNotReady.
 const heldReads = new Map<string, { scopeRevision: number; reason: DataRequestReason }>();
 const CLUSTER_NOT_READY = 'cluster-not-ready';
-// How many ClusterNotReady replies in a row reached a cluster that already serves.
-const notReadyRetries = new Map<string, number>();
-const NOT_READY_RETRY_MAX_MS = 60_000;
+const PRICES_PENDING = 'prices-pending';
+// How many retries in a row a cluster's read has made: ClusterNotReady replies
+// from a cluster that already serves, or prices the backend is still loading.
+const readRetries = new Map<string, number>();
+const READ_RETRY_MAX_MS = 60_000;
 
 const nodesLease = (scope: string) =>
   ({ domain: 'nodes', scope, demand: 'query', preserveState: true }) as const;
@@ -114,6 +123,7 @@ function publish(clusterId: string) {
 function cancelFallback(entry: CostReportEntry) {
   clearTimeout(entry.fallbackTimer);
   entry.fallbackTimer = undefined;
+  entry.userRetry = false;
 }
 
 const canRefreshAutomatically = () => !document.hidden && getPreference('autoRefreshEnabled');
@@ -195,10 +205,29 @@ function replayHeldRead(clusterId: string) {
   }
 }
 
+// Retries a read on a backoff, 1 s doubling to a minute, as a failed refresh
+// read does. An automatic read retries only while it could run on its own,
+// with the window shown and auto-refresh on; showing the window or resuming
+// auto-refresh reads again. A user read's retry runs regardless.
+function scheduleRetry(
+  clusterId: string,
+  entry: CostReportEntry,
+  reason: DataRequestReason,
+  retry: () => void
+) {
+  cancelFallback(entry);
+  if (reason !== 'user' && !canRefreshAutomatically()) {
+    return;
+  }
+  const attempt = readRetries.get(clusterId) ?? 0;
+  readRetries.set(clusterId, attempt + 1);
+  entry.userRetry = reason === 'user';
+  entry.fallbackTimer = setTimeout(retry, Math.min(1_000 * 2 ** attempt, READ_RETRY_MAX_MS));
+}
+
 // Warm-up, not failure: keep the last report and read again once the cluster
 // serves. A cluster that became serviceable while the reply was in flight has
-// no transition left to wait for, so the read retries on a backoff instead,
-// 1 s doubling to a minute, as a failed refresh read does.
+// no transition left to wait for, so the read retries on a backoff instead.
 function holdNotReadyRead(
   clusterId: string,
   entry: CostReportEntry,
@@ -209,11 +238,25 @@ function holdNotReadyRead(
   publish(clusterId);
   holdUntilServiceable(clusterId, entry.scopeRevision, reason);
   if (clusterReadiness.isServiceable(clusterId)) {
-    const attempt = notReadyRetries.get(clusterId) ?? 0;
-    notReadyRetries.set(clusterId, attempt + 1);
-    const delay = Math.min(1_000 * 2 ** attempt, NOT_READY_RETRY_MAX_MS);
-    entry.fallbackTimer = setTimeout(() => replayHeldRead(clusterId), delay);
+    const held = heldReads.get(clusterId)?.reason ?? reason;
+    scheduleRetry(clusterId, entry, held, () => replayHeldRead(clusterId));
   }
+}
+
+// The backend's price list read outlived the report's deadline and runs on.
+// Keep the last report and read again on the backoff: each read waits on that
+// price list read, so the report lands when it does.
+function retryPendingRead(
+  clusterId: string,
+  entry: CostReportEntry,
+  reason: DataRequestReason,
+  retained?: backend.ClusterCostReport
+) {
+  entry.state = { status: 'idle', report: retained };
+  publish(clusterId);
+  scheduleRetry(clusterId, entry, reason, () => {
+    void loadClusterCostReport(clusterId, entry.scopeRevision, reason);
+  });
 }
 
 // Manual refresh (Cmd+R, the command palette) recalculates the report on screen,
@@ -228,7 +271,7 @@ function handleAutoRefresh(enabled: boolean) {
   for (const [clusterId, entry] of reports) {
     if (enabled && !document.hidden && listeners.has(clusterId)) {
       void loadClusterCostReport(clusterId, entry.scopeRevision, 'background');
-    } else {
+    } else if (!entry.userRetry) {
       cancelFallback(entry);
     }
   }
@@ -238,7 +281,7 @@ async function readReport(
   clusterId: string,
   reason: DataRequestReason,
   retained?: backend.ClusterCostReport
-): Promise<ClusterCostReportState | typeof CLUSTER_NOT_READY> {
+): Promise<ClusterCostReportState | typeof CLUSTER_NOT_READY | typeof PRICES_PENDING> {
   try {
     const { data } = await requestData({
       resource: 'cluster-cost-report',
@@ -251,6 +294,9 @@ async function readReport(
     }
     if (data.clusterId !== clusterId) {
       throw new Error('The cost report belongs to a different cluster.');
+    }
+    if (data.status === ReportStatus.ClusterCostReportStatusPending) {
+      return PRICES_PENDING;
     }
     return data.status === ReportStatus.ClusterCostReportStatusUnavailable
       ? { status: 'unavailable', issue: data.pricingIssue, report: retained }
@@ -278,6 +324,9 @@ export async function loadClusterCostReport(
   const currentEntry = reports.get(clusterId);
   const previous = currentEntry?.scopeRevision === scopeRevision ? currentEntry : undefined;
   if (previous?.state.status === 'loading') {
+    if (intent === 'user' && previous.readIntent !== 'user') {
+      previous.trailingUserRead = true;
+    }
     return;
   }
   const remaining = freshFor(previous);
@@ -294,23 +343,43 @@ export async function loadClusterCostReport(
   const entry: CostReportEntry = {
     scopeRevision,
     inputsChanged: false,
+    readIntent: intent,
     state: { status: 'loading', report: retained },
   };
   reports.set(clusterId, entry);
   publish(clusterId);
   const state = await readReport(clusterId, intent, retained);
   // A scope, credential, or permission change can retire this request before it resolves.
-  if (reports.get(clusterId) !== entry) {
-    return;
+  if (reports.get(clusterId) === entry) {
+    settleRead(clusterId, entry, state, intent, retained);
   }
+}
+
+function settleRead(
+  clusterId: string,
+  entry: CostReportEntry,
+  state: Awaited<ReturnType<typeof readReport>>,
+  intent: DataRequestReason,
+  retained?: backend.ClusterCostReport
+) {
+  // A user refresh pressed while an automatic read was in flight reads again.
+  const settledIntent = entry.trailingUserRead ? 'user' : intent;
   if (state === CLUSTER_NOT_READY) {
-    holdNotReadyRead(clusterId, entry, intent, retained);
+    holdNotReadyRead(clusterId, entry, settledIntent, retained);
     return;
   }
-  notReadyRetries.delete(clusterId);
+  if (state === PRICES_PENDING) {
+    retryPendingRead(clusterId, entry, settledIntent, retained);
+    return;
+  }
+  readRetries.delete(clusterId);
   entry.state = state;
   entry.checkedAt = Date.now();
   publish(clusterId);
+  if (entry.trailingUserRead) {
+    void loadClusterCostReport(clusterId, entry.scopeRevision, 'user');
+    return;
+  }
   scheduleFallback(
     clusterId,
     entry,
@@ -340,10 +409,10 @@ function invalidateCostReports(clusterId = '', reconcile = false) {
 function forgetHeldReads(clusterId = '') {
   if (clusterId) {
     heldReads.delete(clusterId);
-    notReadyRetries.delete(clusterId);
+    readRetries.delete(clusterId);
   } else {
     heldReads.clear();
-    notReadyRetries.clear();
+    readRetries.clear();
   }
 }
 

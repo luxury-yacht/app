@@ -304,6 +304,47 @@ func TestGCPCatalogIsReadOncePerKeyAndRefreshedBehindStaleRates(t *testing.T) {
 	require.ErrorIs(t, err, ErrAccessDenied)
 }
 
+// A failed read is not retried for a minute, even before any read has
+// succeeded: a report looks up each machine type in turn, and each lookup
+// must not send the whole catalog request again.
+func TestGCPCatalogWaitsBeforeReadingAgainAfterAFailedRead(t *testing.T) {
+	catalog := newGCPCatalogServer(t, gcpUSCentral1SKUs)
+	cache := NewGCPCatalogCache(time.Hour)
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	var clock sync.Mutex
+	cache.now = func() time.Time { clock.Lock(); defer clock.Unlock(); return now }
+	advance := func(d time.Duration) { clock.Lock(); defer clock.Unlock(); now = now.Add(d) }
+	machines := []VM{{Region: "us-central1", InstanceType: "n2-standard-4"}, {Region: "us-central1", InstanceType: "e2-micro"}}
+
+	catalog.set(func(c *gcpCatalogServer) {
+		c.failWith = googleAPIError(http.StatusServiceUnavailable, "UNAVAILABLE", "The service is currently unavailable.", "")
+	})
+	for _, vm := range machines {
+		_, err := catalog.lookup(cache).VM(t.Context(), vm)
+		require.ErrorContains(t, err, "currently unavailable")
+		require.NotErrorIs(t, err, ErrPricesLoading)
+	}
+	require.Equal(t, 1, catalog.readCount(), "a failed read is not repeated for the next machine type")
+
+	// A key the catalog refuses waits too.
+	catalog.set(func(c *gcpCatalogServer) {
+		c.failWith = googleAPIError(http.StatusBadRequest, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.", "API_KEY_INVALID")
+	})
+	advance(time.Minute)
+	for _, vm := range machines {
+		_, err := catalog.lookup(cache).VM(t.Context(), vm)
+		require.ErrorIs(t, err, ErrCredentials)
+	}
+	require.Equal(t, 2, catalog.readCount())
+
+	catalog.set(func(c *gcpCatalogServer) { c.failWith = nil })
+	advance(time.Minute)
+	rate, err := catalog.lookup(cache).VM(t.Context(), VM{Region: "us-central1", InstanceType: "f1-micro"})
+	require.NoError(t, err)
+	require.InDelta(t, 0.0076, rate, 1e-12)
+	require.Equal(t, 3, catalog.readCount())
+}
+
 // A caller's deadline (10 s for a node estimate) is shorter than a full
 // catalog read can take, so the read runs on after the caller gives up, and
 // the next lookup uses it instead of starting over.
@@ -319,6 +360,7 @@ func TestGCPCatalogReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	_, err := catalog.lookup(cache).VM(ctx, vm)
+	require.ErrorIs(t, err, ErrPricesLoading, "a read still running is pending, not a failure")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	release.Do(func() { close(hold) })

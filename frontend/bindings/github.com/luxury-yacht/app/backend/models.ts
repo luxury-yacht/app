@@ -288,6 +288,12 @@ export enum ClusterCostReportStatus {
     ClusterCostReportStatusUnsupported = "unsupported",
     ClusterCostReportStatusUnconfigured = "unconfigured",
     ClusterCostReportStatusUnavailable = "unavailable",
+
+    /**
+     * ClusterCostReportStatusPending: the cloud's price list is still loading
+     * past the report's deadline; read the report again.
+     */
+    ClusterCostReportStatusPending = "pending",
 };
 
 export interface ClusterCostRow {
@@ -978,6 +984,12 @@ export enum NodeCostEstimateStatus {
     NodeCostEstimateStatusUnsupported = "unsupported",
     NodeCostEstimateStatusUnconfigured = "unconfigured",
     NodeCostEstimateStatusUnavailable = "unavailable",
+
+    /**
+     * NodeCostEstimateStatusPending: the cloud's price list is still loading
+     * past the estimate's deadline; read the estimate again.
+     */
+    NodeCostEstimateStatusPending = "pending",
 };
 
 /**
