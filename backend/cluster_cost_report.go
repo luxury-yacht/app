@@ -57,7 +57,7 @@ type ClusterCostReport struct {
 	PricedNodes            int                     `json:"pricedNodes"`
 	TotalNodes             int                     `json:"totalNodes"`
 	OwnerResolutionLimited bool                    `json:"ownerResolutionLimited"`
-	// PricingIssue explains the first AWS pricing failure, for an unavailable
+	// PricingIssue explains the first pricing failure, for an unavailable
 	// report or one with unpriced nodes.
 	PricingIssue  CostPricingIssue     `json:"pricingIssue,omitempty"`
 	Nodes         []ClusterCostRow     `json:"nodes"`
@@ -97,6 +97,15 @@ type fargateRates interface {
 // estimate deadlines bound each lookup sooner.
 var azurePriceClient = &http.Client{Timeout: 30 * time.Second}
 
+// gcpPriceClient reads the Cloud Billing Catalog. A catalog read outlives the
+// report and estimate deadlines, so the client bounds each page instead.
+var gcpPriceClient = &http.Client{Timeout: time.Minute}
+
+// gcpComputeCatalogs keeps each GCP API key's Compute Engine rates for the
+// session. The catalog has no filter, so each read is the whole price list;
+// Google changes Spot prices at most once a day.
+var gcpComputeCatalogs = costdata.NewGCPCatalogCache(6 * time.Hour)
+
 // openComputeRates opens the price lookup of the provider's cloud.
 func openComputeRates(ctx context.Context, provider costPricingProvider) (computeRates, error) {
 	switch provider.Cloud {
@@ -104,6 +113,8 @@ func openComputeRates(ctx context.Context, provider costPricingProvider) (comput
 		return costdata.NewAWSPriceLookup(ctx, provider.AWS)
 	case CostCloudAzure:
 		return costdata.NewAzurePriceLookup(azurePriceClient, costdata.AzureRetailPricesURL), nil
+	case CostCloudGCP:
+		return costdata.NewGCPPriceLookup(gcpPriceClient, costdata.GCPComputeSKUsURL, provider.GCP, gcpComputeCatalogs), nil
 	default:
 		return nil, fmt.Errorf("cloud %q has no price lookup", provider.Cloud)
 	}
@@ -113,6 +124,7 @@ func openComputeRates(ctx context.Context, provider costPricingProvider) (comput
 var listPriceCostClouds = map[string]CostCloud{
 	nodes.ListPriceCloudAWS:   CostCloudAWS,
 	nodes.ListPriceCloudAzure: CostCloudAzure,
+	nodes.ListPriceCloudGCP:   CostCloudGCP,
 }
 
 // costNodeCloud is the cloud whose prices cover a node, or "" when none do.

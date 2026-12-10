@@ -62,35 +62,38 @@ func (keyringCostProviderKeys) delete(id string) error {
 // typedCostProviderKey is the key a save request types for the provider's
 // method; nil when it types none, which keeps a saved key of the same method.
 func typedCostProviderKey(request SaveCostProviderRequest) (*costProviderKey, error) {
-	switch request.Method {
-	case CostProviderMethodAWSAccessKey:
-		if request.AccessKey == nil {
-			return nil, nil
-		}
-		key := CostProviderAccessKey{
-			AccessKeyID:     strings.TrimSpace(request.AccessKey.AccessKeyID),
-			SecretAccessKey: strings.TrimSpace(request.AccessKey.SecretAccessKey),
-			SessionToken:    strings.TrimSpace(request.AccessKey.SessionToken),
-		}
-		if key.AccessKeyID == "" || key.SecretAccessKey == "" {
-			return nil, fmt.Errorf("an access key ID and secret access key are required")
-		}
-		return &costProviderKey{AccessKey: &key}, nil
-	case CostProviderMethodGCPAPIKey:
-		if request.APIKey == nil {
-			return nil, nil
-		}
-		apiKey := strings.TrimSpace(*request.APIKey)
-		if apiKey == "" {
-			return nil, fmt.Errorf("an API key is required")
-		}
-		return &costProviderKey{APIKey: apiKey}, nil
+	switch {
+	case request.Method == CostProviderMethodAWSAccessKey && request.AccessKey != nil:
+		return typedAccessKey(*request.AccessKey)
+	case request.Method == CostProviderMethodGCPAPIKey && request.APIKey != nil:
+		return typedAPIKey(*request.APIKey)
+	case request.Method == CostProviderMethodAWSAccessKey || request.Method == CostProviderMethodGCPAPIKey:
+		return nil, nil
+	case request.AccessKey != nil || request.APIKey != nil:
+		return nil, fmt.Errorf("sign-in method %q takes no key", request.Method)
 	default:
-		if request.AccessKey != nil || request.APIKey != nil {
-			return nil, fmt.Errorf("sign-in method %q takes no key", request.Method)
-		}
 		return nil, nil
 	}
+}
+
+func typedAccessKey(typed CostProviderAccessKey) (*costProviderKey, error) {
+	key := CostProviderAccessKey{
+		AccessKeyID:     strings.TrimSpace(typed.AccessKeyID),
+		SecretAccessKey: strings.TrimSpace(typed.SecretAccessKey),
+		SessionToken:    strings.TrimSpace(typed.SessionToken),
+	}
+	if key.AccessKeyID == "" || key.SecretAccessKey == "" {
+		return nil, fmt.Errorf("an access key ID and secret access key are required")
+	}
+	return &costProviderKey{AccessKey: &key}, nil
+}
+
+func typedAPIKey(typed string) (*costProviderKey, error) {
+	apiKey := strings.TrimSpace(typed)
+	if apiKey == "" {
+		return nil, fmt.Errorf("an API key is required")
+	}
+	return &costProviderKey{APIKey: apiKey}, nil
 }
 
 // stageCostProviderKey applies the credential-store change an edit or delete

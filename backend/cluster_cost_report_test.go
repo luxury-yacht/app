@@ -10,6 +10,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -63,6 +64,31 @@ func aksCostNode(name string, spot bool) *corev1.Node {
 		Spec:       corev1.NodeSpec{ProviderID: "azure:///subscriptions/sub/resourceGroups/mc_rg/providers/Microsoft.Compute/virtualMachineScaleSets/aks-pool-1/virtualMachines/" + name},
 		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OperatingSystem: "linux"}, Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")}},
 	}
+}
+
+// gkeCostNode is a GKE Standard VM in us-central1; spot makes it Spot
+// capacity.
+func gkeCostNode(name string, spot bool) *corev1.Node {
+	labels := map[string]string{corev1.LabelTopologyRegion: "us-central1", corev1.LabelTopologyZone: "us-central1-a", corev1.LabelInstanceTypeStable: "e2-standard-4"}
+	if spot {
+		labels["cloud.google.com/gke-spot"] = "true"
+	}
+	return &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+		Spec:       corev1.NodeSpec{ProviderID: "gce://project/us-central1-a/" + name},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OperatingSystem: "linux"}, Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("16Gi")}},
+	}
+}
+
+// gcpAPIKeyProvider saves a GCP provider whose API key lives in a mock
+// credential store.
+func gcpAPIKeyProvider(t *testing.T, p *PreferencesService, name, apiKey string, clusterIDs ...string) {
+	t.Helper()
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+		Name: name, Cloud: CostCloudGCP, Method: CostProviderMethodGCPAPIKey, APIKey: &apiKey, ClusterIDs: clusterIDs,
+	}))
 }
 
 func ec2CostNode(name string) *corev1.Node {
@@ -145,12 +171,12 @@ func TestClusterCostReportAllocatesLiveNodeRatesInBothModes(t *testing.T) {
 }
 
 func TestClusterCostReportReadsPodsOnlyForAPricedAWSCluster(t *testing.T) {
-	gke := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "gke-worker"},
-		Spec:       corev1.NodeSpec{ProviderID: "gce://project/us-central1-a/gke-worker"},
+	kind := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "kind-worker"},
+		Spec:       corev1.NodeSpec{ProviderID: "kind://docker/kind/kind-worker"},
 		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OperatingSystem: "linux"}},
 	}
-	service, client := costReportService(t, gke, runningCostPod("web-1", gke.Name, nil, "1", "1Gi"))
+	service, client := costReportService(t, kind, runningCostPod("web-1", kind.Name, nil, "1", "1Gi"))
 	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusUnsupported, report.Status)
@@ -246,6 +272,50 @@ func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"azure/public eastus Standard_D4s_v3 spot=false",
 		"azure/public eastus Standard_D4s_v3 spot=true",
+	}, priced)
+}
+
+// A GKE cluster is priced only by a GCP provider, whose API key reads the
+// public Compute Engine prices; Spot capacity is charged the Spot rate.
+func TestClusterCostReportPricesGKEVMsThroughAGCPProvider(t *testing.T) {
+	setTestConfigEnv(t)
+	preferences := newSettingsEffectsTestFixture(t).Preferences
+	clusterClient := cgofake.NewClientset(gkeCostNode("gke-pool-1-a", false), gkeCostNode("gke-spot-1-a", true), runningCostPod("web-1", "gke-pool-1-a", nil, "1", "2Gi"))
+	allowSelfSubjectAccessReviews(clusterClient)
+	fixture := newResourceGatewayFixture()
+	fixture.setCluster("config:gke", &clusterClients{client: clusterClient})
+	service := newNodeCostService(nodeCostSources{
+		resolveProvider: preferences.resolveCostProvider,
+		readCostScope:   preferences.clusterAllowedNamespaces,
+		readCostNodes:   fixture.gateway.readClusterCostNodes,
+		readCostPods:    fixture.gateway.readClusterCostPods,
+	}, nil)
+	var priced []string
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, vm costdata.VM) (float64, error) {
+		priced = append(priced, fmt.Sprintf("%s/%s key=%s %s %s spot=%t", provider.Cloud, provider.Name, provider.GCP.APIKey, vm.Region, vm.InstanceType, vm.Spot))
+		if vm.Spot {
+			return 0.080424, nil
+		}
+		return 0.13402284, nil
+	})
+
+	// An AWS provider never prices a GKE cluster, even one assigned to it.
+	awsProfileProvider(t, preferences, "billing", "billing-sso", "config:gke")
+	report, err := service.GetClusterCostReport(t.Context(), "config:gke")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusUnconfigured, report.Status)
+	require.False(t, listedPods(clusterClient), "an unconfigured cluster must not list its pods")
+
+	gcpAPIKeyProvider(t, preferences, "pricing", "AIza-test", "config:gke")
+	report, err = service.GetClusterCostReport(t.Context(), "config:gke")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.Equal(t, 2, report.TotalNodes)
+	require.Equal(t, 2, report.PricedNodes)
+	require.InDelta(t, 0.13402284+0.080424, report.TotalHourlyUSD, 1e-9)
+	require.ElementsMatch(t, []string{
+		"gcp/pricing key=AIza-test us-central1 e2-standard-4 spot=false",
+		"gcp/pricing key=AIza-test us-central1 e2-standard-4 spot=true",
 	}, priced)
 }
 

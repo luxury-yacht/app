@@ -258,7 +258,7 @@ export interface ClusterCostReport {
     "ownerResolutionLimited": boolean;
 
     /**
-     * PricingIssue explains the first AWS pricing failure, for an unavailable
+     * PricingIssue explains the first pricing failure, for an unavailable
      * report or one with unpriced nodes.
      */
     "pricingIssue"?: CostPricingIssue;
@@ -504,8 +504,8 @@ export interface CostCloudMethods {
 
 /**
  * CostPricingIssue says why pricing failed, so the UI can say what to fix.
- * The application log keeps the cloud's detail. Only AWS providers sign in,
- * so only they report credentials or access-denied issues.
+ * The application log keeps the cloud's detail. Azure providers do not sign
+ * in, so only AWS and GCP providers report credentials or access-denied issues.
  */
 export enum CostPricingIssue {
     /**
@@ -515,12 +515,14 @@ export enum CostPricingIssue {
 
     /**
      * CostPricingIssueCredentials: the provider's AWS configuration or
-     * credentials could not be loaded, or AWS rejected them.
+     * credentials could not be loaded, or the cloud rejected its AWS
+     * credentials or GCP API key.
      */
     CostPricingIssueCredentials = "credentials",
 
     /**
-     * CostPricingIssueAccessDenied: AWS denied pricing:GetProducts.
+     * CostPricingIssueAccessDenied: AWS denied the pricing calls, or the GCP
+     * API key may not call the Cloud Billing API.
      */
     CostPricingIssueAccessDenied = "access-denied",
 

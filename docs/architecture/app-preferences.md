@@ -40,7 +40,7 @@ effects. App-state reads use `appStateAccess`
   freshness tests fail otherwise.
 
 Cost Data keeps one ordered list of cost providers in local settings for every
-cloud (AWS and Azure). A provider has a stable ID, a name, a cloud, and a
+cloud (AWS, Azure, and GCP). A provider has a stable ID, a name, a cloud, and a
 credentials method; the backend lists each cloud's methods, so the frontend
 keeps only their labels. A cluster's explicit provider is stored by provider ID in its
 `clusterId` section alongside namespace scope and attention rules. To price a
@@ -54,9 +54,11 @@ clouds keep their positions. Each provider lists every cluster assigned to it, i
 kubeconfig. Saving a provider sets exactly its clusters, taking any of them from
 another provider; deleting one returns its clusters to automatic matching.
 An Azure provider's only method reads Microsoft's public retail price list,
-so it stores no credentials. Named AWS profiles resolve through the AWS SDK. An access-key provider's key ID,
-secret, and optional session token live in the system credential store under
-the provider ID; an edit with no key keeps the stored one. Switching to another
+so it stores no credentials. Named AWS profiles resolve through the AWS SDK. An
+AWS access-key provider's key ID, secret, and optional session token, or a GCP
+provider's API key, live in the system credential store
+(`com.luxury-yacht.cost-data`) under the provider ID; an edit that keeps the
+method and types no key keeps the stored one. Switching to another
 method, deleting the provider, or resetting settings deletes its credential
 record. Factory Reset removes every provider's key, then the settings file; if
 either step fails it puts the removed keys back, so the settings it leaves never

@@ -151,6 +151,46 @@ func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	require.Equal(t, []CostCloud{CostCloudAzure, CostCloudAzure}, clouds)
 }
 
+// A GKE node's estimate uses a GCP provider, never an AWS or Azure one.
+func TestNodeEstimatePricesGKEVMsThroughAGCPProvider(t *testing.T) {
+	setTestConfigEnv(t)
+	preferences := newSettingsEffectsTestFixture(t).Preferences
+	client := cgofake.NewClientset(gkeCostNode("gke-pool-1-a", false), gkeCostNode("gke-spot-1-a", true))
+	allowSelfSubjectAccessReviews(client)
+	fixture := newResourceGatewayFixture()
+	fixture.setCluster("config:gke", &clusterClients{client: client})
+	service := newNodeCostService(nodeCostSources{resolveProvider: preferences.resolveCostProvider, readNode: fixture.gateway.nodeForPricing}, nil)
+	var clouds []CostCloud
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, vm costdata.VM) (float64, error) {
+		clouds = append(clouds, provider.Cloud)
+		require.Equal(t, "us-central1", vm.Region)
+		require.Equal(t, "e2-standard-4", vm.InstanceType)
+		if vm.Spot {
+			return 0.080424, nil
+		}
+		return 0.13402284, nil
+	})
+	target := resourcemodel.ResourceRef{ClusterID: "config:gke", Version: "v1", Kind: "Node", Name: "gke-pool-1-a"}
+
+	require.NoError(t, preferences.SaveCostProvider(SaveCostProviderRequest{Name: "public", Cloud: CostCloudAzure, Method: CostProviderMethodAzurePublic}))
+	estimate, err := service.GetNodeCostEstimate(t.Context(), target)
+	require.NoError(t, err)
+	require.Equal(t, NodeCostEstimateStatusUnconfigured, estimate.Status, "an Azure provider does not price GKE VMs")
+
+	gcpAPIKeyProvider(t, preferences, "pricing", "AIza-test")
+	estimate, err = service.GetNodeCostEstimate(t.Context(), target)
+	require.NoError(t, err)
+	require.Equal(t, NodeCostEstimateStatusEstimated, estimate.Status)
+	require.Equal(t, 0.13402284, *estimate.HourlyUSD)
+
+	target.Name = "gke-spot-1-a"
+	estimate, err = service.GetNodeCostEstimate(t.Context(), target)
+	require.NoError(t, err)
+	require.Equal(t, NodeCostEstimateStatusEstimated, estimate.Status)
+	require.Equal(t, 0.080424, *estimate.HourlyUSD)
+	require.Equal(t, []CostCloud{CostCloudGCP, CostCloudGCP}, clouds)
+}
+
 func TestNodeEstimateRequiresAReadableEC2Node(t *testing.T) {
 	fixture := newResourceGatewayFixture()
 	denied := cgofake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}})

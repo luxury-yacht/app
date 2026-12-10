@@ -21,19 +21,6 @@ import (
 	"github.com/aws/smithy-go"
 )
 
-// Pricing failures wrap one of these so callers can tell the user what to fix;
-// the wrapped cause keeps the AWS detail for the application log.
-var (
-	// ErrCredentials means the provider's configuration or credentials could
-	// not be loaded, or AWS rejected them.
-	ErrCredentials = errors.New("AWS credentials are unavailable")
-	// ErrAccessDenied means AWS authenticated the provider but denied the
-	// pricing request.
-	ErrAccessDenied = errors.New("AWS denied the pricing request")
-	// ErrRateMissing means the price list returned no single usable hourly rate.
-	ErrRateMissing = errors.New("the price list has no usable rate")
-)
-
 // credentialErrorCodes are the AWS codes for rejected credentials: the Price
 // List API's JSON-protocol codes, and EC2's AuthFailure.
 var credentialErrorCodes = []string{

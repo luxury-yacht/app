@@ -27,15 +27,17 @@ const (
 )
 
 // CostPricingIssue says why pricing failed, so the UI can say what to fix.
-// The application log keeps the cloud's detail. Only AWS providers sign in,
-// so only they report credentials or access-denied issues.
+// The application log keeps the cloud's detail. Azure providers do not sign
+// in, so only AWS and GCP providers report credentials or access-denied issues.
 type CostPricingIssue string
 
 const (
 	// CostPricingIssueCredentials: the provider's AWS configuration or
-	// credentials could not be loaded, or AWS rejected them.
+	// credentials could not be loaded, or the cloud rejected its AWS
+	// credentials or GCP API key.
 	CostPricingIssueCredentials CostPricingIssue = "credentials"
-	// CostPricingIssueAccessDenied: AWS denied pricing:GetProducts.
+	// CostPricingIssueAccessDenied: AWS denied the pricing calls, or the GCP
+	// API key may not call the Cloud Billing API.
 	CostPricingIssueAccessDenied CostPricingIssue = "access-denied"
 	// CostPricingIssueRateMissing: the price list had no usable rate.
 	CostPricingIssueRateMissing CostPricingIssue = "rate-missing"

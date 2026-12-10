@@ -9,13 +9,15 @@
   - Settings → Cost Data has a Separate idle costs toggle: off shares each
     node's idle capacity among its pods, on shows it separately as Idle, in
     the Cost views and the Overview card.
-  - Prices for EC2 and EKS Fargate nodes, and for Linux AKS VMs. Azure
-    prices come from Microsoft's public price list and need no credentials.
-  - Spot nodes on AWS and Azure are priced at their current Spot price
+  - Prices for EC2 and EKS Fargate nodes, Linux AKS VMs, and GKE Standard
+    VMs. Azure prices come from Microsoft's public price list and need no
+    credentials; GCP prices come from Google's public price catalog with an
+    API key from a project that has the Cloud Billing API enabled.
+  - Spot nodes on AWS, Azure, and GCP are priced at their current Spot price
     rather than the on-demand rate.
   - Node Overview shows a node's hourly cost, marked On-Demand or Spot.
   - Settings → Cost Data lists cost providers (AWS profiles or access keys,
-    and Azure's public prices) grouped by cloud. A provider assigned to a cluster is always used for it;
+    Azure's public prices, and GCP API keys) grouped by cloud. A provider assigned to a cluster is always used for it;
     other clusters use their cloud's default, the first in its group.
   - Where no provider covers a cluster, the Cost views and Node Overview link
     to Settings → Cost Data.

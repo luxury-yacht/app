@@ -18,15 +18,16 @@ export const formatCostUSD = (amount: number, exact: boolean): string =>
 
 /**
  * Says what the operator can fix when pricing failed; the log keeps the cloud's
- * detail. Only AWS providers sign in, so only AWS reports credential issues.
+ * detail. Reports do not say which cloud failed, so the text covers both clouds
+ * whose providers sign in: AWS and GCP.
  */
 export function describePricingIssue(issue: backend.CostPricingIssue | undefined): string {
   const Issue = backend.CostPricingIssue;
   switch (issue) {
     case Issue.CostPricingIssueCredentials:
-      return "AWS could not use the provider's credentials. Check the provider in Settings → Cost Data.";
+      return "The provider's credentials could not be used. Check the provider in Settings → Cost Data.";
     case Issue.CostPricingIssueAccessDenied:
-      return 'The AWS provider is not allowed to read prices (pricing:GetProducts, and ec2:DescribeSpotPriceHistory for Spot nodes).';
+      return 'The provider is not allowed to read prices. AWS needs pricing:GetProducts, and ec2:DescribeSpotPriceHistory for Spot nodes; a GCP API key needs the Cloud Billing API enabled in its project.';
     case Issue.CostPricingIssueRateMissing:
       return 'The price list had no usable rate for some capacity.';
     case Issue.CostPricingIssueRequestFailed:
