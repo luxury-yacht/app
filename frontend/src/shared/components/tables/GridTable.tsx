@@ -47,7 +47,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     useShortNames = false,
     emptyMessage = 'No data available',
     filteredEmptyState,
-    footerSummary,
+    renderFooterSummary,
     showTrailingColumnBoundary = true,
     keyExtractor,
   } = props;
@@ -141,7 +141,7 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     />
   );
 
-  const footerSummaryNode = footerSummary?.(filteredData);
+  const footerSummaryNode = renderFooterSummary?.(filteredData);
   const footerNode =
     paginationControls || footerSummaryNode ? (
       <div className="gridtable-pagination">

@@ -193,11 +193,11 @@ function CostAmounts({
   label,
   hourlyUSD,
   exact,
-}: {
+}: Readonly<{
   label: string;
   hourlyUSD: number;
   exact: boolean;
-}) {
+}>) {
   return (
     <div className="cost-totals__fact">
       <dt className="cost-totals__label">{label}</dt>
@@ -224,7 +224,7 @@ function CostTotals({
   filtered,
   separateIdle,
   exact,
-}: {
+}: Readonly<{
   config: CostViewConfig;
   report: backend.ClusterCostReport;
   state: ClusterCostReportState;
@@ -234,7 +234,7 @@ function CostTotals({
   filtered: boolean;
   separateIdle: boolean;
   exact: boolean;
-}) {
+}>) {
   const totalHourlyUSD = rows.reduce((sum, row) => sum + row.hourlyUSD, 0);
   // Only separate idle cost is worth showing: the capacity no pod requested.
   // Sharing idle cost charges every occupied node in full, leaving just empty
@@ -291,10 +291,10 @@ function costEmptyMessage(state: ClusterCostReportState, hasReport: boolean): Re
 function ClusterCostTable({
   breakdown,
   clusterId,
-}: {
+}: Readonly<{
   breakdown: CostBreakdown;
   clusterId: string;
-}) {
+}>) {
   const config = COST_VIEWS[breakdown];
   const { state, refresh } = useClusterCostReport(clusterId);
   const separateIdle = usePreference('separateIdleCost');
@@ -312,7 +312,10 @@ function ClusterCostTable({
     refresh,
   });
   const availableKinds = useMemo(
-    () => (config.kindFilter ? [...new Set(rows.map(costRowKind))].sort() : undefined),
+    () =>
+      config.kindFilter
+        ? [...new Set(rows.map(costRowKind))].sort((a, b) => a.localeCompare(b))
+        : undefined,
     [config.kindFilter, rows]
   );
   const persistence = useGridTablePersistence({
@@ -357,20 +360,18 @@ function ClusterCostTable({
         pageSizeOptions: TABLE_PAGE_SIZE_OPTIONS,
         onPageSizeChange: persistence.setPageSize,
       }}
-      footerSummary={
-        report
-          ? (filteredRows) => (
-              <CostTotals
-                config={config}
-                report={report}
-                state={state}
-                rows={filteredRows}
-                filtered={filteredRows.length < rows.length}
-                separateIdle={separateIdle}
-                exact={exact}
-              />
-            )
-          : undefined
+      renderFooterSummary={(filteredRows) =>
+        report ? (
+          <CostTotals
+            config={config}
+            report={report}
+            state={state}
+            rows={filteredRows}
+            filtered={filteredRows.length < rows.length}
+            separateIdle={separateIdle}
+            exact={exact}
+          />
+        ) : null
       }
       onRowClick={openCostObject}
     />

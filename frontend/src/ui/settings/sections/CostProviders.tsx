@@ -140,11 +140,11 @@ function ProviderCard({
   provider,
   isDefault,
   clusterNames,
-}: {
+}: Readonly<{
   provider: backend.CostProvider;
   isDefault: boolean;
   clusterNames: Map<string, string>;
-}) {
+}>) {
   const clusters = (provider.clusterIds ?? []).map((id) => clusterNames.get(id) ?? id);
   return (
     <div className="cost-provider-card">
@@ -197,7 +197,7 @@ function ProviderRow({
   onEdit,
   onDelete,
   editor,
-}: ProviderRowProps) {
+}: Readonly<ProviderRowProps>) {
   const edited = editing.kind === 'edit' && editing.id === provider.id;
   return (
     <div

@@ -96,11 +96,11 @@ export function ReorderHandle({
   id,
   name,
   reorder,
-}: {
+}: Readonly<{
   id: string;
   name: string;
   reorder: ListReorder;
-}) {
+}>) {
   if (id === reorder.pinnedId) {
     return <span className="settings-list-drag-handle settings-list-drag-handle--placeholder" />;
   }
@@ -170,11 +170,11 @@ export function SettingsList({
   loading,
   loadingText,
   children,
-}: {
+}: Readonly<{
   loading: boolean;
   loadingText: string;
   children: ReactNode;
-}) {
+}>) {
   if (loading) {
     return <div className="settings-list-loading">{loadingText}</div>;
   }

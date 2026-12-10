@@ -274,7 +274,7 @@ export function attachClusterCostReportLifecycle(): () => void {
     detach.forEach((dispose) => {
       dispose();
     });
-    watchCostInputs(undefined);
+    watchCostInputs();
     reports.forEach(cancelFallback);
     reports.clear();
   };

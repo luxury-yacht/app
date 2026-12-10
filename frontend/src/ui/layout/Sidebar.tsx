@@ -663,8 +663,19 @@ interface ClusterSidebarSectionProps extends ClusterViewControls {
   onAttentionSelect: (view: ClusterViewType) => void;
 }
 
+type ClusterLeadEntriesProps = Pick<
+  ClusterSidebarSectionProps,
+  | 'buildSidebarItemClassName'
+  | 'isTargetSelected'
+  | 'attentionView'
+  | 'attentionCounts'
+  | 'attentionAriaLabel'
+  | 'onOverviewSelect'
+  | 'onAttentionSelect'
+>;
+
 // Overview and Attention lead the first cluster section.
-const ClusterLeadEntries = (props: ClusterSidebarSectionProps) => (
+const ClusterLeadEntries = (props: ClusterLeadEntriesProps) => (
   <>
     <button
       type="button"

@@ -18,7 +18,7 @@ import {
 import { formatShare, RankedBreakdown, type RankedBreakdownRow } from './RankedBreakdown';
 import { useClusterCostReport } from './useClusterCostReport';
 
-export function ClusterOverviewCostCard({ clusterId }: { clusterId: string }) {
+export function ClusterOverviewCostCard({ clusterId }: Readonly<{ clusterId: string }>) {
   const { state } = useClusterCostReport(clusterId);
   const separateIdle = usePreference('separateIdleCost');
   const exact = usePreference('useExactCostPrecision');

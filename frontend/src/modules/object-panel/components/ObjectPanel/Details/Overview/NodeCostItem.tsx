@@ -58,7 +58,7 @@ const canRetryEstimate = (state: EstimateState) =>
   (state.status === 'read' &&
     state.estimate.status === EstimateStatus.NodeCostEstimateStatusUnavailable);
 
-export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
+export function NodeCostItem({ target }: Readonly<{ target: ObjectPanelRef }>) {
   const { clusterId, group, version, kind, namespace, name } = target;
   const exact = usePreference('useExactCostPrecision');
   const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
@@ -104,7 +104,7 @@ export function NodeCostItem({ target }: { target: ObjectPanelRef }) {
       label="EC2 on-demand estimate"
       value={
         <span className="node-overview-price">
-          {label && <span role="status">{label}</span>}
+          {label && <output>{label}</output>}
           {canRetry ? (
             <button
               type="button"

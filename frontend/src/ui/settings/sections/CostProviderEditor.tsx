@@ -129,7 +129,7 @@ function TextField({
   secret = false,
   placeholder,
   inputRef,
-}: {
+}: Readonly<{
   id: string;
   label: string;
   value: string;
@@ -138,7 +138,7 @@ function TextField({
   secret?: boolean;
   placeholder?: string;
   inputRef?: Ref<HTMLInputElement>;
-}) {
+}>) {
   return (
     <>
       <label htmlFor={id}>{label}</label>
@@ -163,6 +163,14 @@ const ACCESS_KEY_FIELDS = [
   { key: 'sessionToken', label: 'Session token', secret: true, optional: true },
 ] as const;
 
+/** An access-key field's hint: a saved key it keeps when left empty, or that it is optional. */
+function accessKeyPlaceholder(keepsKey: boolean, optional: boolean) {
+  if (keepsKey) {
+    return 'Saved';
+  }
+  return optional ? 'Optional' : undefined;
+}
+
 /** The fields for the draft's kind of credentials. */
 function MethodFields({
   idPrefix,
@@ -170,13 +178,13 @@ function MethodFields({
   setDraft,
   keepsKey,
   onKeyDown,
-}: {
+}: Readonly<{
   idPrefix: string;
   draft: ProviderDraft;
   setDraft: SetDraft;
   keepsKey: boolean;
   onKeyDown: FieldKeyDown;
-}) {
+}>) {
   switch (draft.method) {
     case PROFILE:
       return (
@@ -197,7 +205,7 @@ function MethodFields({
           secret={secret}
           value={draft.accessKey[key] ?? ''}
           // Left empty, an edited provider keeps its saved key.
-          placeholder={keepsKey ? 'Saved' : optional ? 'Optional' : undefined}
+          placeholder={accessKeyPlaceholder(keepsKey, optional)}
           onChange={(value) =>
             setDraft((current) => ({
               ...current,
@@ -221,7 +229,7 @@ export function CostProviderEditor({
   saving,
   onSave,
   onCancel,
-}: {
+}: Readonly<{
   /** The provider being edited; none adds one. */
   provider?: backend.CostProvider;
   clouds: backend.CostCloudMethods[];
@@ -229,7 +237,7 @@ export function CostProviderEditor({
   saving: boolean;
   onSave: (request: backend.SaveCostProviderRequest) => void;
   onCancel: () => void;
-}) {
+}>) {
   const idPrefix = useId();
   const nameRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(() => draftFor(provider, clouds));

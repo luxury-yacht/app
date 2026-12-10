@@ -21,7 +21,7 @@ live in [large data](../architecture/large-data.md#table-modes).
   filter, sort, scope, or page size changes (committing page one, so returning
   to an earlier filter or sort cannot restore its old page) and clamps when the
   filtered result shrinks.
-- A view's own footer facts (the Cost views' totals) go in `footerSummary`,
+- A view's own footer facts (the Cost views' totals) go in `renderFooterSummary`,
   which sits on the left of the footer so pagination keeps the right. GridTable
   builds it from every row the filters keep, across all pages, so totals follow
   the filters. A summary shows the footer even when there is nothing to page,

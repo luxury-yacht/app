@@ -310,7 +310,7 @@ export interface GridTableProps<T> {
    * keep (all pages) and shown at the start of the footer, apart from the
    * pagination controls on the right.
    */
-  footerSummary?: (filteredRows: readonly T[]) => React.ReactNode;
+  renderFooterSummary?: (filteredRows: readonly T[]) => React.ReactNode;
   /** Client-side pagination applied after local table filters and sorting. */
   localPagination?: GridTableLocalPaginationConfig;
   /** Ctrl+ArrowLeft (Command+ArrowLeft on macOS) pages back while the table has focus. */

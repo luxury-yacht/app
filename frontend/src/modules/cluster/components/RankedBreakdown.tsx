@@ -32,7 +32,7 @@ function RowLabel({
   label,
   dot,
   onSelect,
-}: Pick<RankedBreakdownRow, 'label' | 'dot' | 'onSelect'>) {
+}: Readonly<Pick<RankedBreakdownRow, 'label' | 'dot' | 'onSelect'>>) {
   return (
     <span className="ranked-breakdown__label" title={label}>
       {dot ? (
@@ -50,7 +50,7 @@ function RowLabel({
 }
 
 /** A row's bar, `width` percent filled; an empty cell when the row has no bar color. */
-function RowBar({ variant, width }: { variant?: string; width: number }) {
+function RowBar({ variant, width }: Readonly<{ variant?: string; width: number }>) {
   if (!variant) {
     return <span aria-hidden="true" />;
   }
@@ -75,13 +75,13 @@ export function RankedBreakdown({
   total,
   formatValue,
   pending = false,
-}: {
+}: Readonly<{
   labelledBy: string;
   rows: RankedBreakdownRow[];
   total: number;
   formatValue: (value: number) => string;
   pending?: boolean;
-}) {
+}>) {
   // Bars scale to the largest row that has one.
   const largest = Math.max(0, ...rows.filter(({ variant }) => variant).map(({ value }) => value));
   const barWidth = (value: number) => (pending || largest <= 0 ? 0 : (value / largest) * 100);
