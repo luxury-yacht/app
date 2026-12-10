@@ -528,6 +528,45 @@ describe('ClusterOverview', () => {
     ]);
   });
 
+  it('reads a newly selected cluster’s cost only once the backend confirms its activation', async () => {
+    const prod = openCluster('prod');
+    app.backend.answer('GetClusterCostReport', (clusterId) =>
+      clusterId === dev.clusterId
+        ? pricedCostReport(dev)
+        : { ...pricedCostReport(prod), totalHourlyUSD: 20 }
+    );
+    view = await app.mountApp();
+    const activation = app.backend.hold('ApplyClusterWorkspace');
+
+    await view.selectCluster(prod);
+    expect(costReads()).not.toContain(prod.clusterId);
+
+    await act(async () => activation());
+    await app.settle();
+    expect(costReads().filter((clusterId) => clusterId === prod.clusterId)).toHaveLength(1);
+    expect(costFigure('per hour')).toEqual(['$20.00']);
+  });
+
+  it('recalculates the visible cluster’s cost when the user refreshes', async () => {
+    let hourly = 10;
+    app.backend.answer('GetClusterCostReport', () => ({
+      ...pricedCostReport(dev),
+      totalHourlyUSD: hourly,
+    }));
+    view = await app.mountApp();
+    expect(costFigure('per hour')).toEqual(['$10.00']);
+
+    hourly = 12;
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true })
+      );
+    });
+    await app.settle();
+    expect(costReads()).toEqual([dev.clusterId, dev.clusterId]);
+    expect(costFigure('per hour')).toEqual(['$12.00']);
+  });
+
   it('warns when some nodes are not priced and has no card without prices', async () => {
     const prod = openCluster('prod');
     app.backend.answer('GetClusterCostReport', (clusterId) =>

@@ -17,7 +17,6 @@ import (
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
-	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,20 +45,18 @@ func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners R
 // returns a zero reference.
 type ReplicaSetOwnerLookup func(namespace, name string) (metav1.OwnerReference, bool)
 
-// CostWorkloadRef identifies the controller to which the pod's compute cost is
+// CostWorkloadOwner names the controller to which the pod's compute cost is
 // attributed. A ReplicaSet contributes to its Deployment and a Job to its
-// CronJob when that owner is known, as in the pod rows.
-func CostWorkloadRef(clusterID string, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwners JobControllerOwnerLookup) *resourcemodel.ResourceRef {
+// CronJob when that owner is known, as in the pod rows. ok is false for a pod
+// without a controller. The owner's scope is the caller's to resolve: a
+// mirror pod's controller is its cluster-scoped Node.
+func CostWorkloadOwner(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwners JobControllerOwnerLookup) (gvk schema.GroupVersionKind, name string, ok bool) {
 	owner := resolvePodOwner(pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwners)
 	gv, err := schema.ParseGroupVersion(owner.apiVersion)
-	if err != nil {
-		return nil
+	if err != nil || owner.apiVersion == "" {
+		return schema.GroupVersionKind{}, "", false
 	}
-	ref := resourcemodel.ResourceRef{ClusterID: clusterID, Group: gv.Group, Version: gv.Version, Kind: owner.kind, Namespace: pod.Namespace, Name: owner.name}
-	if resourcemodel.ValidateResourceRef(ref) != nil {
-		return nil
-	}
-	return &ref
+	return gv.WithKind(owner.kind), owner.name, true
 }
 
 // BuildStreamSummaryFromRSMap builds the pod row with a pre-built ReplicaSet->

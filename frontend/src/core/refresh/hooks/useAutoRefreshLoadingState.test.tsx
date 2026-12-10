@@ -19,7 +19,7 @@ describe('useAutoRefreshLoadingState', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     const start = (isManual: boolean) =>
-      act(() => eventBus.emit('refresh:start', { name: 'test', isManual }));
+      act(() => eventBus.emit('refresh:start', { name: 'test', isManual, clusterId: 'test' }));
     const complete = (isManual: boolean) =>
       act(() => eventBus.emit('refresh:complete', { name: 'test', isManual, success: true }));
     try {

@@ -79,6 +79,38 @@ func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 	require.Len(t, profiles, 4)
 }
 
+// A node reference whose cluster ID has surrounding whitespace still names
+// that cluster, so the cluster's own provider prices the node, not the
+// cloud default.
+func TestNodeCostTrimsTheClusterIDForTheProviderLookup(t *testing.T) {
+	setTestConfigEnv(t)
+	preferences := newSettingsEffectsTestFixture(t).Preferences
+	awsProfileProvider(t, preferences, "blue", "sandbox-blue", "config:blue")
+	awsProfileProvider(t, preferences, "green", "sandbox-green", "config:green")
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "worker", Labels: map[string]string{
+			corev1.LabelTopologyRegion: "us-east-1", corev1.LabelInstanceTypeStable: "m7i.large",
+		}},
+		Spec:   corev1.NodeSpec{ProviderID: "aws:///us-east-1a/i-123"},
+		Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OperatingSystem: "linux"}},
+	}
+	client := cgofake.NewClientset(node)
+	allowSelfSubjectAccessReviews(client)
+	fixture := newResourceGatewayFixture()
+	fixture.setCluster("config:green", &clusterClients{client: client})
+	var profiles []string
+	service := newNodeCostService(nodeCostSources{resolveProfile: preferences.resolveAWSAuth, readNode: fixture.gateway.nodeForPricing}, nil)
+	service.lookupEC2 = func(_ context.Context, profile costdata.AWSAuthentication, _, _ string) (float64, error) {
+		profiles = append(profiles, profile.Profile)
+		return 0.10, nil
+	}
+	target := resourcemodel.ResourceRef{ClusterID: " config:green ", Version: "v1", Kind: "Node", Name: "worker"}
+	result, err := service.GetNodeCostEstimate(t.Context(), target)
+	require.NoError(t, err)
+	require.Equal(t, NodeCostEstimateStatusEstimated, result.Status)
+	require.Equal(t, []string{"sandbox-green"}, profiles)
+}
+
 func TestNodeEstimateRequiresAReadableEC2Node(t *testing.T) {
 	fixture := newResourceGatewayFixture()
 	denied := cgofake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}})

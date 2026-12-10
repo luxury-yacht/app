@@ -7,6 +7,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/costdata"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -198,4 +199,49 @@ func TestClusterCostReportDoesNotReadOutsideUserNamespaceScope(t *testing.T) {
 	report, err := service.GetClusterCostReport(t.Context(), "config:scoped")
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusScoped, report.Status)
+}
+
+// A mirror pod's controller is its Node, which is cluster-scoped: the workload
+// row must be a Node reference navigation can open, while each pod's cost
+// still counts toward its own namespace.
+func TestClusterCostReportScopesWorkloadOwnersFromTheCatalog(t *testing.T) {
+	apiServer := runningCostPod("kube-apiserver-worker", "worker", controllerRef("v1", "Node", "worker"), "1", "2Gi")
+	apiServer.Namespace = "kube-system"
+	agent := runningCostPod("agent-worker", "worker", controllerRef("v1", "Node", "worker"), "500m", "1Gi")
+	service, _ := costReportService(t, ec2CostNode("worker"), apiServer, agent)
+
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	nodeRef := resourcemodel.ResourceRef{ClusterID: "config:aws", Version: "v1", Kind: "Node", Name: "worker"}
+	// Capacity-based charges each pod its share of the node's 2 CPU / 4Gi.
+	require.Equal(t, []ClusterCostRow{{Ref: nodeRef, HourlyUSD: 0.75}}, report.CapacityBased.Workloads)
+	namespaces := map[string]float64{}
+	for _, row := range report.CapacityBased.Namespaces {
+		namespaces[row.Ref.Name] = row.HourlyUSD
+	}
+	require.Equal(t, map[string]float64{"kube-system": 0.5, "apps": 0.25}, namespaces)
+}
+
+// The Kubernetes client lookup trims a cluster ID, so an ID with surrounding
+// whitespace still reaches the cluster: its saved scope and provider must apply
+// to it too, or the report would list pods outside the user's scope.
+func TestClusterCostReportUsesOneTrimmedClusterIDForEveryLookup(t *testing.T) {
+	service, client := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	service.readCostScope = func(id string) ([]string, error) {
+		return map[string][]string{"config:aws": {"team-a"}}[id], nil
+	}
+	report, err := service.GetClusterCostReport(t.Context(), " config:aws ")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusScoped, report.Status)
+	require.Equal(t, "config:aws", report.ClusterID)
+	require.False(t, listedPods(client), "a scoped cluster must not list its pods")
+
+	// Unscoped, the cluster's own provider prices it (costReportService checks
+	// the provider lookup's ID).
+	service, _ = costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	report, err = service.GetClusterCostReport(t.Context(), "\tconfig:aws\n")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.Equal(t, "config:aws", report.RequestBased.Pods[0].Ref.ClusterID)
 }

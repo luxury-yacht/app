@@ -5,6 +5,7 @@ import { describePricingIssue } from '@core/settings/costDisplay';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -710,6 +711,58 @@ it('keeps missing prices distinct from zero and lets the operator retry', async 
   const reason = await chipTooltip(view, '1 node not priced');
   expect(reason).toBeTruthy();
   expect(reason).not.toBe(describePricingIssue(undefined));
+});
+
+it('treats a not-ready answer as warm-up and reads again once the cluster serves', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', () => {
+    throw bindingRejection(makeErrorStatus('ClusterNotReady', 'cluster dev not active'));
+  });
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(view.container.textContent).toContain('Calculating compute costs…');
+  expect(view.container.textContent).not.toContain('cluster dev not active');
+
+  const breakdown = {
+    idleHourlyUSD: 0,
+    namespaces: [
+      {
+        ref: {
+          clusterId: cluster.clusterId,
+          group: '',
+          version: 'v1',
+          kind: 'Namespace',
+          name: 'apps',
+        },
+        hourlyUSD: 2,
+      },
+    ],
+    workloads: [],
+    pods: [],
+  };
+  app.backend.answer('GetClusterCostReport', () => ({
+    clusterId: cluster.clusterId,
+    status: Status.ClusterCostReportStatusReady,
+    ownerResolutionLimited: false,
+    totalNodes: 1,
+    pricedNodes: 1,
+    totalHourlyUSD: 2,
+    nodes: [],
+    requestBased: breakdown,
+    capacityBased: breakdown,
+  }));
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  await app.setClusterState(cluster, {
+    lifecycle: backend.ClusterLifecycleState.ClusterStateConnecting,
+  });
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+  await app.setClusterState(cluster, {
+    lifecycle: backend.ClusterLifecycleState.ClusterStateReady,
+  });
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(costTotals(view)).toContain('$2.00');
 });
 
 it('discards a cluster-wide report when the workspace narrows that cluster’s namespace scope', async () => {

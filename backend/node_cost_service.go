@@ -76,7 +76,16 @@ func newNodeCostService(sources nodeCostSources, logger *Logger) *NodeCostServic
 	}
 }
 
+// canonicalCostClusterID is the one key every cost lookup uses. The Kubernetes
+// reads trim the cluster ID (resolveClusterDependencies), so the saved
+// namespace scope and provider lookups must use the same trimmed ID, or a
+// padded ID would miss the cluster's settings while still reading it.
+func canonicalCostClusterID(clusterID string) string {
+	return strings.TrimSpace(clusterID)
+}
+
 func (s *NodeCostService) GetNodeCostEstimate(ctx context.Context, ref resourcemodel.ResourceRef) (NodeCostEstimate, error) {
+	ref.ClusterID = canonicalCostClusterID(ref.ClusterID)
 	if err := requireTargetIdentity(ref, nodes.Identity); err != nil {
 		return NodeCostEstimate{}, err
 	}

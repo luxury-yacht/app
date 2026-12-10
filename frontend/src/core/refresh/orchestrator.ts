@@ -311,7 +311,7 @@ class RefreshOrchestrator {
   async refreshCluster(clusterId: string): Promise<void> {
     const runtime = this.clusterRuntimes.get(clusterId.trim());
     const name = `cluster:${clusterId}`;
-    eventBus.emit('refresh:start', { name, isManual: true });
+    eventBus.emit('refresh:start', { name, isManual: true, clusterId: clusterId.trim() });
     try {
       await Promise.all(
         (runtime?.getLeasedScopes() ?? [])

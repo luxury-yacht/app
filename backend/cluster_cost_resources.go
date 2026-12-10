@@ -10,6 +10,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/pager"
 )
 
@@ -46,7 +47,7 @@ func (g *ResourceGateway) readClusterCostPods(ctx context.Context, clusterID str
 	if err != nil {
 		return clusterCostPods{}, err
 	}
-	inputs := clusterCostPods{pods: pods}
+	inputs := clusterCostPods{pods: pods, ownerScope: catalogKindScope(ctx, deps.ResourceResolver)}
 	if costPodsHaveController(pods, "apps/v1", "ReplicaSet") {
 		owners, err := readCostControllerOwners[appsv1.ReplicaSet](ctx, deps, resourcePermissionCheck{Group: "apps", Version: "v1", Kind: "ReplicaSet", Verb: "list"},
 			func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
@@ -112,4 +113,21 @@ func readCostControllerOwners[T any, PT interface {
 		}
 	}
 	return owners, nil
+}
+
+// catalogKindScope reports whether a kind is namespaced, as the cluster's
+// catalog says, resolving each kind once. It holds the request's context, so
+// it serves only the report being built.
+func catalogKindScope(ctx context.Context, resolver common.ResourceResolver) func(schema.GroupVersionKind) (bool, bool) {
+	type kindScope struct{ namespaced, known bool }
+	scopes := make(map[schema.GroupVersionKind]kindScope)
+	return func(gvk schema.GroupVersionKind) (bool, bool) {
+		scope, cached := scopes[gvk]
+		if !cached && resolver != nil {
+			resolved, ok, err := resolver.ResolveResourceForGVK(ctx, gvk)
+			scope = kindScope{namespaced: resolved.Namespaced, known: ok && err == nil}
+		}
+		scopes[gvk] = scope
+		return scope.namespaced, scope.known
+	}
 }

@@ -81,7 +81,11 @@ causes Kubernetes API work. Mechanics and transport live in
   expensive producers that only feed visible data.
 - The Cost views and the Cluster Overview's Cost card read the cluster
   cost report through one store, so they share its reuse window. Overview
-  reads it only once the cluster's data services start. Because the backend
+  reads it only once the cluster's data services start. The store holds every
+  read until its cluster is serviceable, as the orchestrator holds domain
+  reads, and a `ClusterNotReady` answer is warm-up that reads again when the
+  cluster becomes serviceable. Manual refresh (`refresh:start` names its
+  cluster) recalculates the report a view shows. Because the backend
   lists nodes before it can tell a cluster has no provider, each Overview
   visit costs a node LIST at most every 15 minutes, also without a provider.
 - The cluster cost report store holds a `nodes` query lease for the active

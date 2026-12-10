@@ -57,7 +57,9 @@ Named AWS profiles resolve through the AWS SDK. An access-key provider's key ID,
 secret, and optional session token live in the system credential store under
 the provider ID; an edit with no key keeps the stored one. Switching to another
 method, deleting the provider, or resetting settings deletes its credential
-record. Any provider change broadcasts `settings:cost-providers-changed`, and
+record. Factory Reset removes every provider's key, then the settings file; if
+either step fails it puts the removed keys back, so the settings it leaves never
+name a deleted key. Any provider change broadcasts `settings:cost-providers-changed`, and
 every window reloads every cluster's cost data. Settings import preserves the
 local providers and their assignments.
 

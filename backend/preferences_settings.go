@@ -676,17 +676,6 @@ func (p *PreferencesService) saveAppSettings() error {
 	return p.saveSettingsFile(settings)
 }
 
-func appendPathRemovalError(errs []error, resolve func() (string, error), remove func(string) error) []error {
-	path, err := resolve()
-	if err == nil {
-		err = remove(path)
-	}
-	if err != nil {
-		return append(errs, err)
-	}
-	return errs
-}
-
 // removeFileIfExists ignores missing files so reset can be re-run safely.
 func removeFileIfExists(path string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

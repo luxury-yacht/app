@@ -51,19 +51,48 @@ func (keyringAWSAccessKeys) delete(id string) error {
 	return nil
 }
 
-func (p *PreferencesService) resetAWSAccessKeysLocked() error {
+// resetStoredSettingsLocked removes every saved provider's access key, then
+// the settings file. If either step fails, the keys it removed come back, so
+// the settings that remain never name deleted credentials.
+func (p *PreferencesService) resetStoredSettingsLocked(removeSettings func() error) error {
+	restoreKeys, err := p.removeAllAWSAccessKeysLocked()
+	if err != nil {
+		return err
+	}
+	if err := removeSettings(); err != nil {
+		return errors.Join(err, restoreKeys())
+	}
+	return nil
+}
+
+// removeAllAWSAccessKeysLocked removes each saved provider's access key, as a
+// provider delete stages it, and returns how to put them all back. When one
+// cannot be removed, it puts back those it already removed and fails.
+func (p *PreferencesService) removeAllAWSAccessKeysLocked() (func() error, error) {
+	var undos []func() error
+	restore := func() error {
+		var errs []error
+		for i := len(undos) - 1; i >= 0; i-- {
+			errs = append(errs, undos[i]())
+		}
+		return errors.Join(errs...)
+	}
 	settings, err := p.loadSettingsFile()
 	// Reset must still recover an unreadable settings file.
 	if err != nil {
-		return nil
+		return restore, nil
 	}
-	var failures []error
 	for _, provider := range settings.CostProviders {
-		if provider.usesAccessKey() {
-			failures = append(failures, p.awsAccessKeys.delete(provider.ID))
+		if !provider.usesAccessKey() {
+			continue
 		}
+		undo, err := p.removeCostProviderKey(provider.ID)
+		if err != nil {
+			return nil, errors.Join(err, restore())
+		}
+		undos = append(undos, undo)
 	}
-	return errors.Join(failures...)
+	return restore, nil
 }
 
 func (p *PreferencesService) awsAuthentication(provider settingsCostProvider) (costdata.AWSAuthentication, error) {

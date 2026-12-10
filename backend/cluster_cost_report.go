@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/costdata"
@@ -15,6 +14,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/nodes"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	podresource "k8s.io/component-helpers/resource"
 )
 
@@ -63,9 +63,12 @@ type ClusterCostReport struct {
 // clusterCostPods are the running pods and the owner lookups that attribute
 // them to workloads.
 type clusterCostPods struct {
-	pods                   []corev1.Pod
-	replicaSetOwner        podres.ReplicaSetOwnerLookup
-	jobOwner               podres.JobControllerOwnerLookup
+	pods            []corev1.Pod
+	replicaSetOwner podres.ReplicaSetOwnerLookup
+	jobOwner        podres.JobControllerOwnerLookup
+	// ownerScope reports whether an owner kind is namespaced, and whether the
+	// cluster knows the kind.
+	ownerScope             func(schema.GroupVersionKind) (namespaced, known bool)
 	ownerResolutionLimited bool
 }
 
@@ -87,8 +90,9 @@ func openAWSComputeRates(ctx context.Context, auth costdata.AWSAuthentication) (
 // GetClusterCostReport reads only what the report needs: nodes decide whether
 // the cluster can be priced, and pods are listed only once a provider is ready.
 func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID string) (ClusterCostReport, error) {
+	clusterID = canonicalCostClusterID(clusterID)
 	report := ClusterCostReport{ClusterID: clusterID}
-	if strings.TrimSpace(clusterID) == "" {
+	if clusterID == "" {
 		return report, fmt.Errorf("cluster ID is required")
 	}
 	scope, err := s.readCostScope(clusterID)
@@ -207,7 +211,7 @@ func costPods(clusterID string, inputs clusterCostPods) ([]costdata.ScheduledPod
 		scheduled = append(scheduled, costdata.ScheduledPod{
 			Ref:      resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: pod.Namespace, Name: pod.Name},
 			Node:     costNodeRef(clusterID, pod.Spec.NodeName),
-			Workload: podres.CostWorkloadRef(clusterID, pod, inputs.replicaSetOwner, inputs.jobOwner),
+			Workload: costWorkloadRef(clusterID, pod, inputs),
 			Requests: resources,
 		})
 		size := fargateBilledSize(pod.Annotations["CapacityProvisioned"], resources)
@@ -215,6 +219,30 @@ func costPods(clusterID string, inputs clusterCostPods) ([]costdata.ScheduledPod
 		billed[pod.Spec.NodeName] = costdata.Resources{CPUMillicores: previous.CPUMillicores + size.CPUMillicores, MemoryBytes: previous.MemoryBytes + size.MemoryBytes}
 	}
 	return scheduled, billed
+}
+
+// costWorkloadRef is the workload a pod's cost counts toward: its controller,
+// in the pod's namespace only when the owner's kind is namespaced, so a Node
+// that controls mirror pods stays cluster-scoped. nil leaves the pod as its
+// own workload: it has no controller, or the cluster doesn't know the owner's
+// kind, so no reference to it would open.
+func costWorkloadRef(clusterID string, pod *corev1.Pod, inputs clusterCostPods) *resourcemodel.ResourceRef {
+	gvk, name, ok := podres.CostWorkloadOwner(pod, inputs.replicaSetOwner, inputs.jobOwner)
+	if !ok || inputs.ownerScope == nil {
+		return nil
+	}
+	namespaced, known := inputs.ownerScope(gvk)
+	if !known {
+		return nil
+	}
+	ref := resourcemodel.ResourceRef{ClusterID: clusterID, Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind, Name: name}
+	if namespaced {
+		ref.Namespace = pod.Namespace
+	}
+	if resourcemodel.ValidateResourceRef(ref) != nil {
+		return nil
+	}
+	return &ref
 }
 
 const bytesPerGiB = 1 << 30
@@ -316,16 +344,22 @@ func fargateNodeRate(ctx context.Context, region string, billed map[string]costd
 
 func projectCostBreakdown(data costdata.Breakdown) ClusterCostBreakdown {
 	breakdown := ClusterCostBreakdown{IdleHourlyUSD: data.IdleHourlyCostUSD}
+	// A cluster-scoped owner (a Node controlling mirror pods) can have pods in
+	// several namespaces; its row sums them.
+	workloads := make(map[resourcemodel.ResourceRef]float64)
 	for ns, totals := range data.Namespaces {
 		breakdown.Namespaces = append(breakdown.Namespaces, ClusterCostRow{
 			Ref: resourcemodel.ResourceRef{ClusterID: data.ClusterID, Version: "v1", Kind: "Namespace", Name: ns}, HourlyUSD: totals.HourlyCostUSD,
 		})
 		for ref, workload := range totals.Workloads {
-			breakdown.Workloads = append(breakdown.Workloads, ClusterCostRow{Ref: ref, HourlyUSD: workload.HourlyCostUSD})
+			workloads[ref] += workload.HourlyCostUSD
 			for ref, price := range workload.Pods {
 				breakdown.Pods = append(breakdown.Pods, ClusterCostRow{Ref: ref, HourlyUSD: price})
 			}
 		}
+	}
+	for ref, hourlyUSD := range workloads {
+		breakdown.Workloads = append(breakdown.Workloads, ClusterCostRow{Ref: ref, HourlyUSD: hourlyUSD})
 	}
 	sortClusterCostRows(breakdown.Namespaces)
 	sortClusterCostRows(breakdown.Workloads)

@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 
@@ -220,12 +219,7 @@ func (p *PreferencesService) Reset() error {
 			p.resetDone = make(chan struct{})
 			p.loadMu.Unlock()
 			p.settingsMu.Lock()
-			var errs []error
-			if err := p.resetAWSAccessKeysLocked(); err != nil {
-				errs = append(errs, err)
-			} else {
-				errs = appendPathRemovalError(errs, p.getSettingsFilePath, removeFileIfExists)
-			}
+			err := p.resetStoredSettingsLocked(func() error { return removeResolvedFile(p.getSettingsFilePath) })
 			p.appSettings = nil
 			p.windowSettings = nil
 			p.kubeconfigSearchPaths = nil
@@ -236,7 +230,7 @@ func (p *PreferencesService) Reset() error {
 			close(p.resetDone)
 			p.resetDone = nil
 			p.loadMu.Unlock()
-			return errors.Join(errs...)
+			return err
 		}
 		done := attempt.done
 		p.loadMu.Unlock()

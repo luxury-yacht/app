@@ -231,3 +231,68 @@ func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testi
 	require.ErrorIs(t, err, costdata.ErrCredentials)
 	require.Equal(t, "billing", auth.Name)
 }
+
+// failingKeyDeletes is the credential store, except that removing one
+// provider's key fails.
+type failingKeyDeletes struct {
+	awsAccessKeyStore
+	failID string
+}
+
+func (s failingKeyDeletes) delete(id string) error {
+	if id == s.failID {
+		return errors.New("credential store busy")
+	}
+	return s.awsAccessKeyStore.delete(id)
+}
+
+// Factory Reset keeps saved providers and their keys together: when it can't
+// finish, the keys it already removed come back, so the retained settings
+// never name deleted credentials.
+func TestResetRestoresProviderKeysWhenItCannotFinish(t *testing.T) {
+	setTestConfigEnv(t)
+	keyring.MockInit()
+	t.Cleanup(keyring.MockInit)
+	p := newSettingsEffectsTestFixture(t).Preferences
+	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
+	for _, name := range []string{"billing", "backup"} {
+		require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
+			Name: name, Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
+		}))
+	}
+	providers, err := p.GetCostProviders()
+	require.NoError(t, err)
+	require.Len(t, providers.Providers, 2)
+	settingsPath, err := p.getSettingsFilePath()
+	require.NoError(t, err)
+	requireSavedKeys := func() {
+		t.Helper()
+		for _, provider := range providers.Providers {
+			stored, err := p.awsAccessKeys.get(provider.ID)
+			require.NoError(t, err, provider.Name)
+			require.Equal(t, key, stored)
+		}
+	}
+
+	store := p.awsAccessKeys
+	p.awsAccessKeys = failingKeyDeletes{awsAccessKeyStore: store, failID: providers.Providers[1].ID}
+	require.Error(t, p.Reset())
+	p.awsAccessKeys = store
+	require.FileExists(t, settingsPath)
+	requireSavedKeys()
+
+	// Every key removed, but settings.json stays: the keys come back too.
+	p.settingsMu.Lock()
+	err = p.resetStoredSettingsLocked(func() error { return errors.New("settings file busy") })
+	p.settingsMu.Unlock()
+	require.Error(t, err)
+	require.FileExists(t, settingsPath)
+	requireSavedKeys()
+
+	require.NoError(t, p.Reset())
+	require.NoFileExists(t, settingsPath)
+	for _, provider := range providers.Providers {
+		_, err := p.awsAccessKeys.get(provider.ID)
+		require.ErrorIs(t, err, errAWSAccessKeyMissing)
+	}
+}

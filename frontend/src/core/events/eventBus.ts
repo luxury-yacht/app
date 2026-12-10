@@ -84,7 +84,8 @@ export interface AppEvents {
   // Refresh events
   /** A cluster's refresh runtime was torn down (cluster closed/deselected). */
   'refresh:cluster-pruned': { clusterId: string };
-  'refresh:start': { name: string; isManual: boolean };
+  /** A manual refresh of `clusterId` began. */
+  'refresh:start': { name: string; isManual: boolean; clusterId: string };
   'refresh:complete': { name: string; isManual: boolean; success: boolean; error?: unknown };
   /** A stream scope got a permission-denied error frame: streaming for it is
    *  blocked (settled) until scope change / auth recovery clears the block. */
