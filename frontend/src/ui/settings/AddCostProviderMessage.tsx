@@ -4,7 +4,7 @@ import { SettingsSectionLink } from './SettingsSectionLink';
 export function AddCostProviderMessage() {
   return (
     <>
-      Add an AWS provider in{' '}
+      Add a provider for this cluster's cloud in{' '}
       <SettingsSectionLink section="cost-data">Settings → Cost Data</SettingsSectionLink>.
     </>
   );

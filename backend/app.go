@@ -173,7 +173,7 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		operations:                   operations,
 	})
 	nodeCosts := newNodeCostService(nodeCostSources{
-		resolveProfile: preferences.resolveAWSAuth, readNode: resources.nodeForPricing,
+		resolveProvider: preferences.resolveCostProvider, readNode: resources.nodeForPricing,
 		readCostScope: preferences.clusterAllowedNamespaces,
 		readCostNodes: resources.readClusterCostNodes, readCostPods: resources.readClusterCostPods,
 	}, appLogs.Logger())

@@ -14,7 +14,10 @@ import (
 // CostCloud is a cloud whose prices a cost provider reads.
 type CostCloud string
 
-const CostCloudAWS CostCloud = "aws"
+const (
+	CostCloudAWS   CostCloud = "aws"
+	CostCloudAzure CostCloud = "azure"
+)
 
 // CostProviderMethod is how a cost provider signs in to its cloud.
 type CostProviderMethod string
@@ -25,6 +28,9 @@ const (
 	// CostProviderMethodAWSAccessKey uses an access key kept in the system
 	// credential store.
 	CostProviderMethodAWSAccessKey CostProviderMethod = "aws-access-key"
+	// CostProviderMethodAzurePublic reads Azure's public retail prices, which
+	// need no credentials.
+	CostProviderMethodAzurePublic CostProviderMethod = "azure-public"
 )
 
 // CostCloudMethods is a supported cloud and its sign-in methods.
@@ -34,10 +40,10 @@ type CostCloudMethods struct {
 }
 
 // costProviderClouds lists, in display order, the clouds providers can price.
-var costProviderClouds = []CostCloudMethods{{
-	Cloud:   CostCloudAWS,
-	Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey},
-}}
+var costProviderClouds = []CostCloudMethods{
+	{Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey}},
+	{Cloud: CostCloudAzure, Methods: []CostProviderMethod{CostProviderMethodAzurePublic}},
+}
 
 // settingsCostProvider is a saved provider. An access-key provider's key lives
 // in the credential store under the provider's ID, never in settings.json.
@@ -360,20 +366,37 @@ func (p *PreferencesService) saveOrUndo(settings *settingsFile, undo func() erro
 	return nil
 }
 
-// resolveAWSAuth returns the credentials that price a cluster's AWS nodes; a
-// cluster with no matching provider gets unconfigured credentials.
-func (p *PreferencesService) resolveAWSAuth(clusterID string) (costdata.AWSAuthentication, error) {
+// costPricingProvider is the saved provider that prices a cluster's nodes on
+// one cloud. The zero value means no provider covers the cluster.
+type costPricingProvider struct {
+	// Name is the provider's display name, for logs.
+	Name  string
+	Cloud CostCloud
+	// AWS signs an AWS provider's price requests; an Azure provider reads
+	// public prices and has none.
+	AWS costdata.AWSAuthentication
+}
+
+func (provider costPricingProvider) configured() bool {
+	return provider.Cloud != ""
+}
+
+// resolveCostProvider returns the provider that prices a cluster's nodes on a
+// cloud; a cluster with no matching provider gets the zero provider. A
+// provider whose credentials cannot be read is returned with an ErrCredentials
+// error, so callers can name it.
+func (p *PreferencesService) resolveCostProvider(clusterID string, cloud CostCloud) (costPricingProvider, error) {
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
 	settings, err := p.loadSettingsFile()
 	if err != nil {
-		return costdata.AWSAuthentication{}, err
+		return costPricingProvider{}, err
 	}
-	provider, ok := settings.costProviderFor(clusterID, CostCloudAWS)
+	provider, ok := settings.costProviderFor(clusterID, cloud)
 	if !ok {
-		return costdata.AWSAuthentication{}, nil
+		return costPricingProvider{}, nil
 	}
-	return p.awsAuthentication(provider)
+	return p.pricingProvider(provider)
 }
 
 // normalizeCostProviders repairs a hand-edited provider list: names are

@@ -16,7 +16,10 @@ const exactUSD = new Intl.NumberFormat('en-US', {
 export const formatCostUSD = (amount: number, exact: boolean): string =>
   (exact ? exactUSD : roundedUSD).format(amount);
 
-/** Says what the operator can fix when AWS pricing failed; the log keeps AWS's detail. */
+/**
+ * Says what the operator can fix when pricing failed; the log keeps the cloud's
+ * detail. Only AWS providers sign in, so only AWS reports credential issues.
+ */
 export function describePricingIssue(issue: backend.CostPricingIssue | undefined): string {
   const Issue = backend.CostPricingIssue;
   switch (issue) {
@@ -25,11 +28,11 @@ export function describePricingIssue(issue: backend.CostPricingIssue | undefined
     case Issue.CostPricingIssueAccessDenied:
       return 'The AWS provider is not allowed to call pricing:GetProducts.';
     case Issue.CostPricingIssueRateMissing:
-      return 'AWS returned no usable on-demand rate for some capacity.';
+      return 'The price list had no usable on-demand rate for some capacity.';
     case Issue.CostPricingIssueRequestFailed:
     case Issue.$zero:
     case undefined:
-      return 'The AWS pricing request failed. Details are in the application logs.';
+      return 'The pricing request failed. Details are in the application logs.';
     default:
       return assertNever(issue, 'pricing issue');
   }

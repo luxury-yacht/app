@@ -23,9 +23,9 @@ export default function CostDataSection() {
     <div className="settings-panel">
       <h2 className="settings-panel-title">Cost Data</h2>
       <div className="settings-panel-notice">
-        ⚠️ Cost data reporting has some limitations. Currently, AWS is the only supported cloud
-        provider, and USD is the only supported currency. Support for other clouds and currencies
-        will be added in future releases.
+        ⚠️ Cost data reporting has some limitations. Currently, AWS and Azure are the only supported
+        cloud providers, and USD is the only supported currency. Support for other clouds and
+        currencies will be added in future releases.
       </div>
 
       <div className="settings-subgroup-label">Defaults</div>

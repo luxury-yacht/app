@@ -65,9 +65,9 @@ func awsProfileProvider(t *testing.T, p *PreferencesService, name, profile strin
 
 func resolvedAWSProfile(t *testing.T, p *PreferencesService, clusterID string) string {
 	t.Helper()
-	auth, err := p.resolveAWSAuth(clusterID)
+	provider, err := p.resolveCostProvider(clusterID, CostCloudAWS)
 	require.NoError(t, err)
-	return auth.Profile
+	return provider.AWS.Profile
 }
 
 func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T) {
@@ -97,9 +97,10 @@ func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T
 		{ID: prod, Name: "prod", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "prod-sso", ClusterIDs: []string{"config:removed"}},
 		{ID: billing, Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "billing-sso", ClusterIDs: []string{"config:prod"}},
 	}, providers.Providers)
-	require.Equal(t, []CostCloudMethods{{
-		Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey},
-	}}, providers.Clouds)
+	require.Equal(t, []CostCloudMethods{
+		{Cloud: CostCloudAWS, Methods: []CostProviderMethod{CostProviderMethodAWSProfile, CostProviderMethodAWSAccessKey}},
+		{Cloud: CostCloudAzure, Methods: []CostProviderMethod{CostProviderMethodAzurePublic}},
+	}, providers.Clouds)
 	require.Equal(t, "billing-sso", resolvedAWSProfile(t, p, "config:prod"))
 
 	// Deleting a provider returns its clusters to automatic matching.
@@ -169,18 +170,18 @@ func TestCostProviderAccessKeysLiveOnlyInTheCredentialStore(t *testing.T) {
 	for _, secret := range []string{key.AccessKeyID, key.SecretAccessKey, key.SessionToken} {
 		require.NotContains(t, string(data), secret)
 	}
-	auth, err := p.resolveAWSAuth("config:sandbox")
+	auth, err := p.resolveCostProvider("config:sandbox", CostCloudAWS)
 	require.NoError(t, err)
 	require.Equal(t, "billing", auth.Name)
-	require.Equal(t, &costdata.AWSAccessKey{AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken}, auth.AccessKey)
+	require.Equal(t, &costdata.AWSAccessKey{AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken}, auth.AWS.AccessKey)
 
 	// An edit without a key keeps the stored one.
 	request.ID, request.Name, request.AccessKey = id, "billing-renamed", nil
 	require.NoError(t, p.SaveCostProvider(request))
-	auth, err = p.resolveAWSAuth("config:sandbox")
+	auth, err = p.resolveCostProvider("config:sandbox", CostCloudAWS)
 	require.NoError(t, err)
 	require.Equal(t, "billing-renamed", auth.Name)
-	require.Equal(t, key.SecretAccessKey, auth.AccessKey.SecretAccessKey)
+	require.Equal(t, key.SecretAccessKey, auth.AWS.AccessKey.SecretAccessKey)
 
 	// Switching to a profile removes the stored key.
 	request.Method, request.Profile = CostProviderMethodAWSProfile, "billing-sso"
@@ -227,7 +228,7 @@ func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testi
 	after, err := p.GetCostProviders()
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	auth, err := p.resolveAWSAuth("config:sandbox")
+	auth, err := p.resolveCostProvider("config:sandbox", CostCloudAWS)
 	require.ErrorIs(t, err, costdata.ErrCredentials)
 	require.Equal(t, "billing", auth.Name)
 }

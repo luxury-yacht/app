@@ -67,7 +67,7 @@ Composition and dependency directions are owned by
 | `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
 | `ClusterRuntimeManager` | 3 | Kubeconfig inventory, client diagnostics, and auth retry |
 | `ResourceGateway` | 19 | Resource reads, permissions, YAML, logs, explain, and object actions |
-| `NodeCostService` | 2 | Public AWS compute estimates for a node or cluster-wide report |
+| `NodeCostService` | 2 | Public AWS and Azure compute estimates for a node or cluster-wide report |
 | `OperationsCoordinator` | 10 | Shell, port-forward, drain, and live-operation lifecycle |
 | `UpdateCoordinator` | 6 | Update checks, download, skip, and restart |
 | `AppLogService` | 5 | Process log reads, writes, and clear |
@@ -95,14 +95,14 @@ Composition and dependency directions are owned by
 Node Overview requests estimates through `dataAccess` after the node details mark
 the node eligible. `NodeCostService` uses the complete panel reference to read
 the node through `ResourceGateway`, including its permission check, then resolves
-the cluster's explicit provider, or the first saved AWS provider, through
-`PreferencesService`. Any provider change can change which provider a cluster
+the cluster's explicit provider, or the first saved provider for the node's
+cloud, through `PreferencesService`. Any provider change can change which provider a cluster
 uses, so every change notifies all open estimates and cost reports after the
 new settings are saved. The estimate has its own request deadline and
-failure state. Kubernetes details stay available when AWS pricing is unavailable.
+failure state. Kubernetes details stay available when pricing is unavailable.
 An unavailable estimate or report carries a typed pricing issue: credentials,
 access denied, missing rate, or request failed. The UI names what to fix, and
-`NodeCostService` writes the AWS detail to the application log once per cluster,
+`NodeCostService` writes the cloud's detail to the application log once per cluster,
 provider, and issue for the session.
 
 The Costs view requests reports through `dataAccess`. The window retains each

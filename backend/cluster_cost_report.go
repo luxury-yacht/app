@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"slices"
 	"time"
 
@@ -78,17 +79,48 @@ type clusterCostPods struct {
 
 // clusterPricing is the resolved provider and its open price lookup.
 type clusterPricing struct {
-	auth  costdata.AWSAuthentication
-	rates computeRates
+	provider costPricingProvider
+	rates    computeRates
 }
 
+// computeRates prices one cloud's on-demand Linux VMs.
 type computeRates interface {
-	EC2(context.Context, string, string) (float64, error)
-	Fargate(context.Context, string) (costdata.FargateRates, error)
+	VM(ctx context.Context, region, instanceType string) (float64, error)
 }
 
-func openAWSComputeRates(ctx context.Context, auth costdata.AWSAuthentication) (computeRates, error) {
-	return costdata.NewAWSPriceLookup(ctx, auth)
+// fargateRates prices EKS Fargate capacity; only the AWS lookup has it.
+type fargateRates interface {
+	Fargate(ctx context.Context, region string) (costdata.FargateRates, error)
+}
+
+// azurePriceClient reads Azure's public price list; the report and node
+// estimate deadlines bound each lookup sooner.
+var azurePriceClient = &http.Client{Timeout: 30 * time.Second}
+
+// openComputeRates opens the price lookup of the provider's cloud.
+func openComputeRates(ctx context.Context, provider costPricingProvider) (computeRates, error) {
+	switch provider.Cloud {
+	case CostCloudAWS:
+		return costdata.NewAWSPriceLookup(ctx, provider.AWS)
+	case CostCloudAzure:
+		return costdata.NewAzurePriceLookup(azurePriceClient, costdata.AzureRetailPricesURL), nil
+	default:
+		return nil, fmt.Errorf("cloud %q has no price lookup", provider.Cloud)
+	}
+}
+
+// listPriceCostClouds maps each node list-price cloud to its provider cloud.
+var listPriceCostClouds = map[string]CostCloud{
+	nodes.ListPriceCloudAWS:   CostCloudAWS,
+	nodes.ListPriceCloudAzure: CostCloudAzure,
+}
+
+// costNodeCloud is the cloud whose prices cover a node, or "" when none do.
+func costNodeCloud(node *corev1.Node) CostCloud {
+	if isFargateNode(node) {
+		return CostCloudAWS
+	}
+	return listPriceCostClouds[nodes.ListPriceCloud(node)]
 }
 
 // GetClusterCostReport reads only what the report needs: nodes decide whether
@@ -114,11 +146,12 @@ func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID st
 		return report, err
 	}
 	report.TotalNodes = len(clusterNodes)
-	if status, priceable := costNodeCoverage(clusterNodes); !priceable {
+	cloud, status := costNodeCoverage(clusterNodes)
+	if cloud == "" {
 		report.Status = status
 		return report, nil
 	}
-	pricing, ready, err := s.openClusterPricing(ctx, &report)
+	pricing, ready, err := s.openClusterPricing(ctx, &report, cloud)
 	if err != nil || !ready {
 		return report, err
 	}
@@ -129,49 +162,53 @@ func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID st
 	return s.priceClusterCostReport(ctx, report, clusterNodes, pods, pricing)
 }
 
-// costNodeCoverage reports why no node in the cluster can be priced.
-func costNodeCoverage(clusterNodes []corev1.Node) (ClusterCostReportStatus, bool) {
+// costNodeCoverage picks the cloud that prices the cluster: the first cloud,
+// in Settings order, with a node it can price. Nodes of any other cloud stay
+// unpriced. With no such node it reports why.
+func costNodeCoverage(clusterNodes []corev1.Node) (CostCloud, ClusterCostReportStatus) {
 	if len(clusterNodes) == 0 {
-		return ClusterCostReportStatusEmpty, false
+		return "", ClusterCostReportStatusEmpty
 	}
-	if !slices.ContainsFunc(clusterNodes, func(node corev1.Node) bool { return isFargateNode(&node) || nodes.SupportsEC2ListPrice(&node) }) {
-		return ClusterCostReportStatusUnsupported, false
+	for _, cloud := range costProviderClouds {
+		if slices.ContainsFunc(clusterNodes, func(node corev1.Node) bool { return costNodeCloud(&node) == cloud.Cloud }) {
+			return cloud.Cloud, ""
+		}
 	}
-	return "", true
+	return "", ClusterCostReportStatusUnsupported
 }
 
-// openClusterPricing resolves the cluster's provider and opens its price
-// lookup. When pricing cannot run it records why on the report.
-func (s *NodeCostService) openClusterPricing(ctx context.Context, report *ClusterCostReport) (clusterPricing, bool, error) {
-	auth, err := s.resolveProfile(report.ClusterID)
+// openClusterPricing resolves the cluster's provider for the cloud and opens
+// its price lookup. When pricing cannot run it records why on the report.
+func (s *NodeCostService) openClusterPricing(ctx context.Context, report *ClusterCostReport, cloud CostCloud) (clusterPricing, bool, error) {
+	provider, err := s.resolveProvider(report.ClusterID, cloud)
 	if err != nil {
 		if !errors.Is(err, costdata.ErrCredentials) {
 			return clusterPricing{}, false, err
 		}
 		report.Status = ClusterCostReportStatusUnavailable
-		report.PricingIssue = s.pricingFailure(report.ClusterID, auth, err)
+		report.PricingIssue = s.pricingFailure(report.ClusterID, provider, err)
 		return clusterPricing{}, false, nil
 	}
-	if !auth.Configured() {
+	if !provider.configured() {
 		report.Status = ClusterCostReportStatusUnconfigured
 		return clusterPricing{}, false, nil
 	}
-	rates, err := s.openComputeRates(ctx, auth)
+	rates, err := s.openComputeRates(ctx, provider)
 	if err != nil {
 		report.Status = ClusterCostReportStatusUnavailable
-		report.PricingIssue = s.pricingFailure(report.ClusterID, auth, err)
+		report.PricingIssue = s.pricingFailure(report.ClusterID, provider, err)
 		return clusterPricing{}, false, nil
 	}
-	return clusterPricing{auth: auth, rates: rates}, true, nil
+	return clusterPricing{provider: provider, rates: rates}, true, nil
 }
 
 func (s *NodeCostService) priceClusterCostReport(ctx context.Context, report ClusterCostReport, clusterNodes []corev1.Node, pods clusterCostPods, pricing clusterPricing) (ClusterCostReport, error) {
 	report.OwnerResolutionLimited = pods.ownerResolutionLimited
 	scheduled, billed := costPods(report.ClusterID, pods)
-	priced, lookupErr := priceComputeNodes(ctx, report.ClusterID, clusterNodes, billed, pricing.rates)
+	priced, lookupErr := priceComputeNodes(ctx, report.ClusterID, pricing.provider.Cloud, clusterNodes, billed, pricing.rates)
 	report.PricedNodes = len(priced)
 	if lookupErr != nil {
-		report.PricingIssue = s.pricingFailure(report.ClusterID, pricing.auth, lookupErr)
+		report.PricingIssue = s.pricingFailure(report.ClusterID, pricing.provider, lookupErr)
 	}
 	if len(priced) == 0 {
 		report.Status = ClusterCostReportStatusUnavailable
@@ -283,11 +320,13 @@ func isFargateNode(node *corev1.Node) bool {
 	return node.Labels["eks.amazonaws.com/compute-type"] == "fargate"
 }
 
-// priceComputeNodes prices each node once per region and instance type. It
-// returns the first lookup failure alongside the nodes it could price.
-func priceComputeNodes(ctx context.Context, clusterID string, source []corev1.Node, billed map[string]costdata.Resources, provider computeRates) ([]costdata.PricedNode, error) {
-	ec2 := make(map[computePriceKey]cachedComputeRate[float64])
+// priceComputeNodes prices the cloud's nodes once per region and instance
+// type. It returns the first lookup failure alongside the nodes it could
+// price.
+func priceComputeNodes(ctx context.Context, clusterID string, cloud CostCloud, source []corev1.Node, billed map[string]costdata.Resources, provider computeRates) ([]costdata.PricedNode, error) {
+	vms := make(map[computePriceKey]cachedComputeRate[float64])
 	fargate := make(map[string]cachedComputeRate[costdata.FargateRates])
+	fargateProvider, _ := provider.(fargateRates)
 	priced := make([]costdata.PricedNode, 0, len(source))
 	var firstErr error
 	for i := range source {
@@ -297,11 +336,12 @@ func priceComputeNodes(ctx context.Context, clusterID string, source []corev1.No
 		var ok bool
 		var err error
 		switch {
-		case isFargateNode(node) && region != "":
+		case region == "" || costNodeCloud(node) != cloud:
+		case isFargateNode(node) && fargateProvider != nil:
 			price.BillFullCostToPods = true
-			price.HourlyCostUSD, ok, err = fargateNodeRate(ctx, region, billed, node.Name, fargate, provider)
-		case nodes.SupportsEC2ListPrice(node) && region != "":
-			price.HourlyCostUSD, ok, err = ec2NodeRate(ctx, computePriceKey{region, node.Labels[corev1.LabelInstanceTypeStable]}, ec2, provider)
+			price.HourlyCostUSD, ok, err = fargateNodeRate(ctx, region, billed, node.Name, fargate, fargateProvider)
+		case nodes.ListPriceCloud(node) != "":
+			price.HourlyCostUSD, ok, err = vmNodeRate(ctx, computePriceKey{region, node.Labels[corev1.LabelInstanceTypeStable]}, vms, provider)
 		}
 		if ok {
 			priced = append(priced, price)
@@ -313,13 +353,13 @@ func priceComputeNodes(ctx context.Context, clusterID string, source []corev1.No
 	return priced, firstErr
 }
 
-func ec2NodeRate(ctx context.Context, key computePriceKey, prices map[computePriceKey]cachedComputeRate[float64], provider computeRates) (float64, bool, error) {
+func vmNodeRate(ctx context.Context, key computePriceKey, prices map[computePriceKey]cachedComputeRate[float64], provider computeRates) (float64, bool, error) {
 	if key.instance == "" {
 		return 0, false, nil
 	}
 	price, seen := prices[key]
 	if !seen {
-		rate, err := provider.EC2(ctx, key.region, key.instance)
+		rate, err := provider.VM(ctx, key.region, key.instance)
 		price = cachedComputeRate[float64]{rate, err}
 		prices[key] = price
 	}
@@ -328,7 +368,7 @@ func ec2NodeRate(ctx context.Context, key computePriceKey, prices map[computePri
 
 // fargateNodeRate prices a Fargate node from the size billed for its pods. A
 // node without running pods costs nothing.
-func fargateNodeRate(ctx context.Context, region string, billed map[string]costdata.Resources, nodeName string, prices map[string]cachedComputeRate[costdata.FargateRates], provider computeRates) (float64, bool, error) {
+func fargateNodeRate(ctx context.Context, region string, billed map[string]costdata.Resources, nodeName string, prices map[string]cachedComputeRate[costdata.FargateRates], provider fargateRates) (float64, bool, error) {
 	size, hasPods := billed[nodeName]
 	if !hasPods {
 		return 0, true, nil

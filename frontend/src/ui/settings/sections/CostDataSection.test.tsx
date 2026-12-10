@@ -6,7 +6,8 @@
  * an edit leaves the saved access key alone unless a new one is typed; the
  * list reorders from the keyboard (the order automatic matching searches);
  * a provider is deleted after confirmation, and a failed save keeps the
- * editor open with the reason. Runs inside the production shell over the
+ * editor open with the reason. An Azure provider reads public prices and asks
+ * for no credentials. Runs inside the production shell over the
  * faked backend (test-utils/appState).
  */
 
@@ -24,6 +25,8 @@ let providers: backend.CostProvider[];
 const AWS = backend.CostCloud.CostCloudAWS;
 const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
 const ACCESS_KEY = backend.CostProviderMethod.CostProviderMethodAWSAccessKey;
+const AZURE = backend.CostCloud.CostCloudAzure;
+const PUBLIC = backend.CostProviderMethod.CostProviderMethodAzurePublic;
 
 const setInputValue = (input: HTMLInputElement, value: string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
@@ -92,6 +95,24 @@ const defaultNames = () =>
     .filter((row) => row.querySelector('.status-chip')?.textContent === 'Default')
     .map((row) => row.querySelector('.cost-provider-name')?.textContent);
 
+const chooseOption = async (control: string, label: string) => {
+  await click(labeled(control));
+  await click(
+    requireValue(
+      [...document.querySelectorAll<HTMLElement>('.dropdown-option')].find(
+        (option) => option.textContent?.trim() === label
+      ),
+      `expected the ${label} option`
+    )
+  );
+};
+
+// The editor's labelled fields, which hold its credentials.
+const editorFields = () =>
+  [...view.container.querySelectorAll('.cost-provider-fields label')].map(
+    (label) => label.textContent
+  );
+
 const toggleCluster = async (label: string) => {
   await click(labeled('Clusters'));
   await click(
@@ -113,7 +134,10 @@ beforeEach(async () => {
   app.cluster({ name: 'staging', context: 'beta', open: false });
   app.backend.answer('GetCostProviders', () => ({
     providers: providers.map((provider) => ({ ...provider })),
-    clouds: [{ cloud: AWS, methods: [PROFILE, ACCESS_KEY] }],
+    clouds: [
+      { cloud: AWS, methods: [PROFILE, ACCESS_KEY] },
+      { cloud: AZURE, methods: [PUBLIC] },
+    ],
   }));
   app.backend.answer('SaveCostProvider', (request) => {
     const { accessKey: _accessKey, ...fields } = request;
@@ -180,6 +204,31 @@ describe('CostDataSection providers', () => {
     // A row names the clusters assigned to it by context.
     expect(providerRow('billing').textContent).toContain('alpha');
     expect(view.container.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('adds an Azure provider that reads public prices with no credentials', async () => {
+    await click(buttonWithText('Add provider'));
+    await chooseOption('Cloud', 'Azure');
+    // Public prices need no sign-in, so the editor asks only for a name.
+    expect(editorFields()).toEqual(['Name']);
+    await fill({ Name: 'public' });
+    await toggleCluster('alpha');
+    await click(labeled('Save provider'));
+
+    expect(savedRequests()).toEqual([
+      {
+        id: '',
+        name: 'public',
+        cloud: AZURE,
+        method: PUBLIC,
+        profile: '',
+        clusterIds: ['prod:alpha'],
+      },
+    ]);
+    const group = labeled('Azure providers');
+    expect(group.textContent).toContain('public');
+    expect(providerRow('public').textContent).toContain('Public');
+    expect(defaultNames()).toEqual(['public']);
   });
 
   it('edits a provider without resending its saved access key, and cancels without saving', async () => {

@@ -16,6 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// awsVMPrice opens a lookup for the provider and prices one EC2 instance
+// type, as a node estimate does.
+func awsVMPrice(ctx context.Context, auth AWSAuthentication, region, instanceType string) (float64, error) {
+	lookup, err := NewAWSPriceLookup(ctx, auth)
+	if err != nil {
+		return 0, err
+	}
+	return lookup.VM(ctx, region, instanceType)
+}
+
 func TestAWSOnDemandEC2PriceSignsPagedQueriesWithTheNamedProfile(t *testing.T) {
 	credentials := filepath.Join(t.TempDir(), "credentials")
 	require.NoError(t, os.WriteFile(credentials, []byte("[test-pricing]\naws_access_key_id = TESTPRICINGKEY\naws_secret_access_key = test-only-secret\n"), 0o600))
@@ -51,7 +61,7 @@ func TestAWSOnDemandEC2PriceSignsPagedQueriesWithTheNamedProfile(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	price, err := AWSOnDemandEC2Price(ctx, AWSAuthentication{Profile: "test-pricing"}, "us-east-1", "c6a.large")
+	price, err := awsVMPrice(ctx, AWSAuthentication{Profile: "test-pricing"}, "us-east-1", "c6a.large")
 	require.NoError(t, err)
 	require.Equal(t, 0.0416, price)
 	queriesMu.Lock()
@@ -95,12 +105,12 @@ func TestPricingFailuresSayWhetherCredentialsOrPermissionsFailed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
-	_, err := AWSOnDemandEC2Price(ctx, AWSAuthentication{Name: "missing", Profile: "missing"}, "us-east-1", "c6a.large")
+	_, err := awsVMPrice(ctx, AWSAuthentication{Profile: "missing"}, "us-east-1", "c6a.large")
 	require.ErrorIs(t, err, ErrCredentials)
 	require.Zero(t, requests.Load(), "a provider without credentials must not reach AWS")
 
 	key := &AWSAccessKey{AccessKeyID: "TESTKEY", SecretAccessKey: "fixture-secret"}
-	_, err = AWSOnDemandEC2Price(ctx, AWSAuthentication{Name: "billing", AccessKey: key}, "us-east-1", "c6a.large")
+	_, err = awsVMPrice(ctx, AWSAuthentication{AccessKey: key}, "us-east-1", "c6a.large")
 	require.ErrorIs(t, err, ErrAccessDenied)
 	require.ErrorContains(t, err, "pricing:GetProducts")
 	require.NotErrorIs(t, err, ErrCredentials)

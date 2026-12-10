@@ -29,7 +29,7 @@ var (
 	// pricing request.
 	ErrAccessDenied = errors.New("AWS denied the pricing request")
 	// ErrRateMissing means the price list returned no single usable hourly rate.
-	ErrRateMissing = errors.New("AWS price list has no usable on-demand rate")
+	ErrRateMissing = errors.New("the price list has no usable on-demand rate")
 )
 
 // credentialErrorCodes are the AWS JSON-protocol codes for rejected credentials.
@@ -63,14 +63,8 @@ type AWSAccessKey struct {
 }
 
 type AWSAuthentication struct {
-	// Name is the saved provider's display name, for logs.
-	Name      string
 	Profile   string
 	AccessKey *AWSAccessKey
-}
-
-func (auth AWSAuthentication) Configured() bool {
-	return auth.Profile != "" || auth.AccessKey != nil
 }
 
 type AWSPriceLookup struct {
@@ -104,16 +98,8 @@ func NewAWSPriceLookup(ctx context.Context, auth AWSAuthentication) (*AWSPriceLo
 	return &AWSPriceLookup{client: pricing.NewFromConfig(cfg)}, nil
 }
 
-func AWSOnDemandEC2Price(ctx context.Context, auth AWSAuthentication, region, instanceType string) (float64, error) {
-	lookup, err := NewAWSPriceLookup(ctx, auth)
-	if err != nil {
-		return 0, err
-	}
-	return lookup.EC2(ctx, region, instanceType)
-}
-
-// EC2 returns the public Linux shared-tenancy compute rate in USD per hour.
-func (lookup *AWSPriceLookup) EC2(ctx context.Context, region, instanceType string) (float64, error) {
+// VM returns the public Linux shared-tenancy EC2 compute rate in USD per hour.
+func (lookup *AWSPriceLookup) VM(ctx context.Context, region, instanceType string) (float64, error) {
 	return ec2ListPrice(ctx, func(ctx context.Context, filters map[string]string) ([]string, error) {
 		return lookup.queryProducts(ctx, "AmazonEC2", filters, "")
 	}, region, instanceType)
@@ -164,15 +150,7 @@ func hourlyPriceFromProducts(products []string) (float64, error) {
 		}
 		rates = append(rates, matches...)
 	}
-	if len(rates) == 0 {
-		return 0, fmt.Errorf("%w: no hourly rate was returned", ErrRateMissing)
-	}
-	for _, rate := range rates[1:] {
-		if rate != rates[0] {
-			return 0, fmt.Errorf("%w: the price list returned conflicting rates", ErrRateMissing)
-		}
-	}
-	return rates[0], nil
+	return singleHourlyRate(rates)
 }
 
 type priceDimension struct {

@@ -26,8 +26,9 @@ const (
 	NodeCostEstimateStatusUnavailable  NodeCostEstimateStatus = "unavailable"
 )
 
-// CostPricingIssue says why AWS pricing failed, so the UI can say what to fix.
-// The application log keeps the AWS detail.
+// CostPricingIssue says why pricing failed, so the UI can say what to fix.
+// The application log keeps the cloud's detail. Only AWS providers sign in,
+// so only they report credentials or access-denied issues.
 type CostPricingIssue string
 
 const (
@@ -38,8 +39,8 @@ const (
 	CostPricingIssueAccessDenied CostPricingIssue = "access-denied"
 	// CostPricingIssueRateMissing: the price list had no usable on-demand rate.
 	CostPricingIssueRateMissing CostPricingIssue = "rate-missing"
-	// CostPricingIssueRequestFailed: network, throttling, timeout, or an AWS
-	// service failure.
+	// CostPricingIssueRequestFailed: network, throttling, timeout, or a cloud
+	// pricing service failure.
 	CostPricingIssueRequestFailed CostPricingIssue = "request-failed"
 )
 
@@ -51,17 +52,16 @@ type NodeCostEstimate struct {
 
 // nodeCostSources are the settings and cluster reads cost estimates depend on.
 type nodeCostSources struct {
-	resolveProfile func(string) (costdata.AWSAuthentication, error)
-	readNode       func(context.Context, resourcemodel.ResourceRef) (*corev1.Node, error)
-	readCostScope  func(string) ([]string, error)
-	readCostNodes  func(context.Context, string) ([]corev1.Node, error)
-	readCostPods   func(context.Context, string) (clusterCostPods, error)
+	resolveProvider func(clusterID string, cloud CostCloud) (costPricingProvider, error)
+	readNode        func(context.Context, resourcemodel.ResourceRef) (*corev1.Node, error)
+	readCostScope   func(string) ([]string, error)
+	readCostNodes   func(context.Context, string) ([]corev1.Node, error)
+	readCostPods    func(context.Context, string) (clusterCostPods, error)
 }
 
 type NodeCostService struct {
 	nodeCostSources
-	lookupEC2        func(context.Context, costdata.AWSAuthentication, string, string) (float64, error)
-	openComputeRates func(context.Context, costdata.AWSAuthentication) (computeRates, error)
+	openComputeRates func(context.Context, costPricingProvider) (computeRates, error)
 	logger           *Logger
 	// loggedFailures keys each cluster, provider, and issue already logged.
 	loggedFailures sync.Map
@@ -70,8 +70,7 @@ type NodeCostService struct {
 func newNodeCostService(sources nodeCostSources, logger *Logger) *NodeCostService {
 	return &NodeCostService{
 		nodeCostSources:  sources,
-		lookupEC2:        costdata.AWSOnDemandEC2Price,
-		openComputeRates: openAWSComputeRates,
+		openComputeRates: openComputeRates,
 		logger:           logger,
 	}
 }
@@ -101,46 +100,51 @@ func (s *NodeCostService) GetNodeCostEstimate(ctx context.Context, ref resourcem
 	if err != nil {
 		return NodeCostEstimate{}, err
 	}
-	if !nodes.SupportsEC2ListPrice(node) {
+	cloud := listPriceCostClouds[nodes.ListPriceCloud(node)]
+	if cloud == "" {
 		return NodeCostEstimate{Status: NodeCostEstimateStatusUnsupported}, nil
 	}
-	return s.estimateEC2Node(ctx, ref.ClusterID, node)
+	return s.estimateVMNode(ctx, ref.ClusterID, cloud, node)
 }
 
-func (s *NodeCostService) estimateEC2Node(ctx context.Context, clusterID string, node *corev1.Node) (NodeCostEstimate, error) {
-	auth, err := s.resolveProfile(clusterID)
+func (s *NodeCostService) estimateVMNode(ctx context.Context, clusterID string, cloud CostCloud, node *corev1.Node) (NodeCostEstimate, error) {
+	provider, err := s.resolveProvider(clusterID, cloud)
 	if err != nil {
 		if !errors.Is(err, costdata.ErrCredentials) {
 			return NodeCostEstimate{}, err
 		}
-		return s.unavailableEstimate(clusterID, auth, err), nil
+		return s.unavailableEstimate(clusterID, provider, err), nil
 	}
-	if !auth.Configured() {
+	if !provider.configured() {
 		return NodeCostEstimate{Status: NodeCostEstimateStatusUnconfigured}, nil
 	}
 	region, instance := node.Labels[corev1.LabelTopologyRegion], node.Labels[corev1.LabelInstanceTypeStable]
 	if region == "" || instance == "" {
 		return NodeCostEstimate{Status: NodeCostEstimateStatusUnavailable}, nil
 	}
-	rate, err := s.lookupEC2(ctx, auth, region, instance)
+	rates, err := s.openComputeRates(ctx, provider)
 	if err != nil {
-		return s.unavailableEstimate(clusterID, auth, err), nil
+		return s.unavailableEstimate(clusterID, provider, err), nil
+	}
+	rate, err := rates.VM(ctx, region, instance)
+	if err != nil {
+		return s.unavailableEstimate(clusterID, provider, err), nil
 	}
 	return NodeCostEstimate{Status: NodeCostEstimateStatusEstimated, HourlyUSD: &rate}, nil
 }
 
-func (s *NodeCostService) unavailableEstimate(clusterID string, auth costdata.AWSAuthentication, err error) NodeCostEstimate {
-	return NodeCostEstimate{Status: NodeCostEstimateStatusUnavailable, Issue: s.pricingFailure(clusterID, auth, err)}
+func (s *NodeCostService) unavailableEstimate(clusterID string, provider costPricingProvider, err error) NodeCostEstimate {
+	return NodeCostEstimate{Status: NodeCostEstimateStatusUnavailable, Issue: s.pricingFailure(clusterID, provider, err)}
 }
 
-// pricingFailure classifies an AWS pricing failure and writes it to the
+// pricingFailure classifies a pricing failure and writes it to the
 // application log once per cluster, provider, and issue for the session.
-func (s *NodeCostService) pricingFailure(clusterID string, auth costdata.AWSAuthentication, err error) CostPricingIssue {
+func (s *NodeCostService) pricingFailure(clusterID string, provider costPricingProvider, err error) CostPricingIssue {
 	issue := costPricingIssue(err)
-	key := strings.Join([]string{clusterID, auth.Name, string(issue)}, "\x00")
+	key := strings.Join([]string{clusterID, provider.Name, string(issue)}, "\x00")
 	if _, logged := s.loggedFailures.LoadOrStore(key, struct{}{}); !logged {
 		s.logger.Warn(
-			fmt.Sprintf("AWS pricing with provider %q failed (%s): %v", auth.Name, issue, err),
+			fmt.Sprintf("Pricing with %s provider %q failed (%s): %v", provider.Cloud, provider.Name, issue, err),
 			logsources.CostData, clusterID,
 		)
 	}

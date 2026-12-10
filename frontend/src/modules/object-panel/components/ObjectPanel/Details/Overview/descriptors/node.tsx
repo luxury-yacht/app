@@ -139,9 +139,9 @@ export const nodeDescriptor: OverviewDescriptor<NodeDetails> = {
       { field: 'roles', label: 'Roles', hidden: (d) => !d.roles, render: renderRoles },
       {
         kind: 'widget',
-        consumes: ['ec2PricingEligible'],
+        consumes: ['listPriceEligible'],
         render: (d, { objectRef }) =>
-          d.ec2PricingEligible && objectRef ? (
+          d.listPriceEligible && objectRef ? (
             <NodeCostItem key={objectPanelId(objectRef)} target={objectRef} />
           ) : null,
       },

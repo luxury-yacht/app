@@ -117,7 +117,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
     label: 'Node Cost',
     sidebarLabel: 'Nodes',
     description: 'Estimate the compute cost of each priced node',
-    keywords: ['cost', 'pricing', 'aws', 'compute', 'nodes'],
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'nodes'],
   },
   {
     scope: 'cluster',
@@ -127,7 +127,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
     label: 'Namespace Cost',
     sidebarLabel: 'Namespaces',
     description: 'Estimate compute cost by namespace',
-    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'namespaces'],
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'namespaces'],
   },
   {
     scope: 'cluster',
@@ -137,7 +137,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
     label: 'Workload Cost',
     sidebarLabel: 'Workloads',
     description: 'Estimate compute cost by workload',
-    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'workloads'],
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'workloads'],
   },
   {
     scope: 'cluster',
@@ -147,7 +147,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
     label: 'Pod Cost',
     sidebarLabel: 'Pods',
     description: 'Estimate compute cost by pod',
-    keywords: ['cost', 'pricing', 'aws', 'compute', 'allocation', 'pods'],
+    keywords: ['cost', 'pricing', 'aws', 'azure', 'compute', 'allocation', 'pods'],
   },
   {
     scope: 'cluster',

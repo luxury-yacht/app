@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/costdata"
@@ -20,18 +21,48 @@ import (
 
 type fixtureComputeRates struct{}
 
-func (fixtureComputeRates) EC2(context.Context, string, string) (float64, error) { return 1, nil }
+func (fixtureComputeRates) VM(context.Context, string, string) (float64, error) { return 1, nil }
 func (fixtureComputeRates) Fargate(context.Context, string) (costdata.FargateRates, error) {
 	return costdata.FargateRates{CPU: 1, Memory: 2}, nil
 }
 
 type failingComputeRates struct{ err error }
 
-func (rates failingComputeRates) EC2(context.Context, string, string) (float64, error) {
+func (rates failingComputeRates) VM(context.Context, string, string) (float64, error) {
 	return 0, rates.err
 }
 func (rates failingComputeRates) Fargate(context.Context, string) (costdata.FargateRates, error) {
 	return costdata.FargateRates{}, rates.err
+}
+
+// vmRateFunc prices on-demand VMs with a function.
+type vmRateFunc func(region, instanceType string) (float64, error)
+
+func (price vmRateFunc) VM(_ context.Context, region, instanceType string) (float64, error) {
+	return price(region, instanceType)
+}
+
+// pricedBy opens each provider's price lookup as one function of the
+// provider, region, and instance type.
+func pricedBy(price func(provider costPricingProvider, region, instanceType string) (float64, error)) func(context.Context, costPricingProvider) (computeRates, error) {
+	return func(_ context.Context, provider costPricingProvider) (computeRates, error) {
+		return vmRateFunc(func(region, instanceType string) (float64, error) {
+			return price(provider, region, instanceType)
+		}), nil
+	}
+}
+
+// aksCostNode is an AKS VM in eastus; spot makes it Spot capacity.
+func aksCostNode(name string, spot bool) *corev1.Node {
+	labels := map[string]string{corev1.LabelTopologyRegion: "eastus", corev1.LabelInstanceTypeStable: "Standard_D4s_v3"}
+	if spot {
+		labels["kubernetes.azure.com/scalesetpriority"] = "spot"
+	}
+	return &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+		Spec:       corev1.NodeSpec{ProviderID: "azure:///subscriptions/sub/resourceGroups/mc_rg/providers/Microsoft.Compute/virtualMachineScaleSets/aks-pool-1/virtualMachines/" + name},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{OperatingSystem: "linux"}, Allocatable: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")}},
+	}
 }
 
 func ec2CostNode(name string) *corev1.Node {
@@ -66,15 +97,16 @@ func costReportService(t *testing.T, objects ...runtime.Object) (*NodeCostServic
 	fixture := newResourceGatewayFixture()
 	fixture.setCluster("config:aws", &clusterClients{client: clusterClient})
 	service := newNodeCostService(nodeCostSources{
-		resolveProfile: func(id string) (costdata.AWSAuthentication, error) {
+		resolveProvider: func(id string, cloud CostCloud) (costPricingProvider, error) {
 			require.Equal(t, "config:aws", id)
-			return costdata.AWSAuthentication{Name: "pricing", Profile: "pricing"}, nil
+			require.Equal(t, CostCloudAWS, cloud)
+			return costPricingProvider{Name: "pricing", Cloud: CostCloudAWS, AWS: costdata.AWSAuthentication{Profile: "pricing"}}, nil
 		},
 		readCostScope: func(string) ([]string, error) { return nil, nil },
 		readCostNodes: fixture.gateway.readClusterCostNodes,
 		readCostPods:  fixture.gateway.readClusterCostPods,
 	}, nil)
-	service.openComputeRates = func(context.Context, costdata.AWSAuthentication) (computeRates, error) {
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
 		return fixtureComputeRates{}, nil
 	}
 	return service, clusterClient
@@ -126,7 +158,7 @@ func TestClusterCostReportReadsPodsOnlyForAPricedAWSCluster(t *testing.T) {
 	require.False(t, listedPods(client), "an unsupported cluster must not list its pods")
 
 	service, client = costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
-	service.resolveProfile = func(string) (costdata.AWSAuthentication, error) { return costdata.AWSAuthentication{}, nil }
+	service.resolveProvider = func(string, CostCloud) (costPricingProvider, error) { return costPricingProvider{}, nil }
 	report, err = service.GetClusterCostReport(t.Context(), "config:aws")
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusUnconfigured, report.Status)
@@ -143,7 +175,7 @@ func TestClusterCostReportExplainsAndLogsPricingFailuresOnce(t *testing.T) {
 	logger := NewLogger(100)
 	service, _ := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
 	service.logger = logger
-	service.openComputeRates = func(context.Context, costdata.AWSAuthentication) (computeRates, error) {
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
 		return failingComputeRates{err: fmt.Errorf("%w: pricing:GetProducts is not allowed", costdata.ErrAccessDenied)}, nil
 	}
 	for range 2 {
@@ -162,13 +194,68 @@ func TestClusterCostReportExplainsAndLogsPricingFailuresOnce(t *testing.T) {
 	require.Equal(t, "config:aws", logged[0].ClusterID)
 	require.Contains(t, logged[0].Message, "pricing:GetProducts is not allowed")
 
-	service.openComputeRates = func(context.Context, costdata.AWSAuthentication) (computeRates, error) {
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
 		return nil, fmt.Errorf("%w: the SSO session has expired", costdata.ErrCredentials)
 	}
 	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
 	require.NoError(t, err)
 	require.Equal(t, ClusterCostReportStatusUnavailable, report.Status)
 	require.Equal(t, CostPricingIssueCredentials, report.PricingIssue)
+}
+
+// An AKS cluster is priced only by an Azure provider, which reads public
+// prices with no credentials; Spot capacity stays unpriced.
+func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
+	setTestConfigEnv(t)
+	preferences := newSettingsEffectsTestFixture(t).Preferences
+	clusterClient := cgofake.NewClientset(aksCostNode("aks-1", false), aksCostNode("aks-spot", true), runningCostPod("web-1", "aks-1", nil, "1", "2Gi"))
+	allowSelfSubjectAccessReviews(clusterClient)
+	fixture := newResourceGatewayFixture()
+	fixture.setCluster("config:aks", &clusterClients{client: clusterClient})
+	service := newNodeCostService(nodeCostSources{
+		resolveProvider: preferences.resolveCostProvider,
+		readCostScope:   preferences.clusterAllowedNamespaces,
+		readCostNodes:   fixture.gateway.readClusterCostNodes,
+		readCostPods:    fixture.gateway.readClusterCostPods,
+	}, nil)
+	var priced []string
+	service.openComputeRates = pricedBy(func(provider costPricingProvider, region, size string) (float64, error) {
+		priced = append(priced, fmt.Sprintf("%s/%s %s %s", provider.Cloud, provider.Name, region, size))
+		return 0.192, nil
+	})
+
+	// An AWS provider never prices an AKS cluster, even one assigned to it.
+	awsProfileProvider(t, preferences, "billing", "billing-sso", "config:aks")
+	report, err := service.GetClusterCostReport(t.Context(), "config:aks")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusUnconfigured, report.Status)
+	require.False(t, listedPods(clusterClient), "an unconfigured cluster must not list its pods")
+
+	require.NoError(t, preferences.SaveCostProvider(SaveCostProviderRequest{
+		Name: "public", Cloud: CostCloudAzure, Method: CostProviderMethodAzurePublic, ClusterIDs: []string{"config:aks"},
+	}))
+	report, err = service.GetClusterCostReport(t.Context(), "config:aks")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.Equal(t, 2, report.TotalNodes)
+	require.Equal(t, 1, report.PricedNodes, "Spot capacity stays unpriced")
+	require.Equal(t, 0.192, report.TotalHourlyUSD)
+	require.Equal(t, []string{"azure/public eastus Standard_D4s_v3"}, priced)
+}
+
+// Each provider opens its own cloud's price lookup: an Azure provider reads
+// public prices with no credentials, and an AWS provider without credentials
+// fails as a credential problem before any request.
+func TestProvidersOpenTheirOwnCloudsPriceLookup(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "credentials"))
+	rates, err := openComputeRates(t.Context(), costPricingProvider{Name: "public", Cloud: CostCloudAzure})
+	require.NoError(t, err)
+	require.NotNil(t, rates)
+	_, err = openComputeRates(t.Context(), costPricingProvider{Name: "billing", Cloud: CostCloudAWS, AWS: costdata.AWSAuthentication{Profile: "missing"}})
+	require.ErrorIs(t, err, costdata.ErrCredentials)
+	_, err = openComputeRates(t.Context(), costPricingProvider{Name: "unknown", Cloud: "moon"})
+	require.Error(t, err)
 }
 
 func TestFargateCostUsesBilledSizeWithoutAllocatingIdleCapacity(t *testing.T) {
@@ -181,7 +268,7 @@ func TestFargateCostUsesBilledSizeWithoutAllocatingIdleCapacity(t *testing.T) {
 		Spec:       corev1.PodSpec{NodeName: node.Name}, Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 	pods, billed := costPods(cluster, clusterCostPods{pods: []corev1.Pod{pod}})
-	priced, err := priceComputeNodes(t.Context(), cluster, []corev1.Node{node}, billed, fixtureComputeRates{})
+	priced, err := priceComputeNodes(t.Context(), cluster, CostCloudAWS, []corev1.Node{node}, billed, fixtureComputeRates{})
 	require.NoError(t, err)
 	require.Len(t, priced, 1)
 	report, err := allocateClusterCostReport(ClusterCostReport{ClusterID: cluster}, priced, pods)

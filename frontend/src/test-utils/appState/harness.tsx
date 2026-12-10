@@ -770,6 +770,10 @@ const answerBootRpcs = (session: Session): void => {
           backend.CostProviderMethod.CostProviderMethodAWSAccessKey,
         ],
       },
+      {
+        cloud: backend.CostCloud.CostCloudAzure,
+        methods: [backend.CostProviderMethod.CostProviderMethodAzurePublic],
+      },
     ],
   }));
   rpc.answer('GetClusterCostReport', (clusterId) => {

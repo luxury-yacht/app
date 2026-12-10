@@ -490,6 +490,7 @@ export enum CostCloud {
     $zero = "",
 
     CostCloudAWS = "aws",
+    CostCloudAzure = "azure",
 };
 
 /**
@@ -501,8 +502,9 @@ export interface CostCloudMethods {
 }
 
 /**
- * CostPricingIssue says why AWS pricing failed, so the UI can say what to fix.
- * The application log keeps the AWS detail.
+ * CostPricingIssue says why pricing failed, so the UI can say what to fix.
+ * The application log keeps the cloud's detail. Only AWS providers sign in,
+ * so only they report credentials or access-denied issues.
  */
 export enum CostPricingIssue {
     /**
@@ -527,8 +529,8 @@ export enum CostPricingIssue {
     CostPricingIssueRateMissing = "rate-missing",
 
     /**
-     * CostPricingIssueRequestFailed: network, throttling, timeout, or an AWS
-     * service failure.
+     * CostPricingIssueRequestFailed: network, throttling, timeout, or a cloud
+     * pricing service failure.
      */
     CostPricingIssueRequestFailed = "request-failed",
 };
@@ -575,6 +577,12 @@ export enum CostProviderMethod {
      * credential store.
      */
     CostProviderMethodAWSAccessKey = "aws-access-key",
+
+    /**
+     * CostProviderMethodAzurePublic reads Azure's public retail prices, which
+     * need no credentials.
+     */
+    CostProviderMethodAzurePublic = "azure-public",
 };
 
 /**

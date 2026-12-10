@@ -9,8 +9,11 @@
   - Settings → Cost Data has a Separate idle costs toggle: off shares each
     node's idle capacity among its pods, on shows it separately as Idle, in
     the Cost views and the Overview card.
-  - Settings → Cost Data lists cost providers (AWS profiles or access keys)
-    grouped by cloud. A provider assigned to a cluster is always used for it;
+  - Prices for EC2 and EKS Fargate nodes, and for on-demand Linux AKS VMs.
+    Azure prices come from Microsoft's public price list and need no
+    credentials; Azure Spot and virtual nodes stay unpriced.
+  - Settings → Cost Data lists cost providers (AWS profiles or access keys,
+    and Azure's public prices) grouped by cloud. A provider assigned to a cluster is always used for it;
     other clusters use their cloud's default, the first in its group.
   - Where no provider covers a cluster, the Cost views and Node Overview link
     to Settings → Cost Data.

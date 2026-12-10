@@ -4,7 +4,8 @@
  * A cost provider's row editor: its name, cloud, kind of credentials and
  * their fields, and the clusters that always use it. The backend lists
  * each cloud's methods; an edit leaves a saved access key alone unless a new
- * one is typed.
+ * one is typed. Azure's public prices need no credentials, so that method has
+ * no fields.
  */
 
 import { backend } from '@core/backend-api/models';
@@ -26,16 +27,19 @@ import { handleRowEditorKeyDown } from './SettingsReorderList';
 
 const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
 const ACCESS_KEY = backend.CostProviderMethod.CostProviderMethodAWSAccessKey;
+const PUBLIC = backend.CostProviderMethod.CostProviderMethodAzurePublic;
 
 // The generated enums include an empty value the backend never saves.
 export const CLOUD_LABELS: Record<backend.CostCloud, string> = {
   [backend.CostCloud.CostCloudAWS]: 'AWS',
+  [backend.CostCloud.CostCloudAzure]: 'Azure',
   [backend.CostCloud.$zero]: '',
 };
 
 export const METHOD_LABELS: Record<backend.CostProviderMethod, string> = {
   [PROFILE]: 'AWS profile',
   [ACCESS_KEY]: 'Access key',
+  [PUBLIC]: 'Public',
   [backend.CostProviderMethod.$zero]: '',
 };
 
@@ -100,6 +104,8 @@ const methodReady = (provider: backend.CostProvider | undefined, draft: Provider
         keepsSavedKey(provider, draft) ||
         Boolean(draft.accessKey.accessKeyId.trim() && draft.accessKey.secretAccessKey.trim())
       );
+    case PUBLIC:
+      return true;
     case backend.CostProviderMethod.$zero:
       return false;
     default:
@@ -215,6 +221,7 @@ function MethodFields({
           onKeyDown={onKeyDown}
         />
       ));
+    case PUBLIC:
     case backend.CostProviderMethod.$zero:
       return null;
     default:

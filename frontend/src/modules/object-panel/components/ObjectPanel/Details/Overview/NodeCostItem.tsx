@@ -101,7 +101,7 @@ export function NodeCostItem({ target }: Readonly<{ target: ObjectPanelRef }>) {
   }
   return (
     <OverviewItem
-      label="EC2 on-demand estimate"
+      label="On-demand estimate"
       value={
         <span className="node-overview-price">
           {label && <output>{label}</output>}

@@ -95,17 +95,23 @@ func (p *PreferencesService) removeAllAWSAccessKeysLocked() (func() error, error
 	return restore, nil
 }
 
-func (p *PreferencesService) awsAuthentication(provider settingsCostProvider) (costdata.AWSAuthentication, error) {
-	if !provider.usesAccessKey() {
-		return costdata.AWSAuthentication{Name: provider.Name, Profile: provider.Profile}, nil
+// pricingProvider loads what a saved provider needs to read prices: an AWS
+// profile name or access key; an Azure public provider needs nothing.
+func (p *PreferencesService) pricingProvider(provider settingsCostProvider) (costPricingProvider, error) {
+	resolved := costPricingProvider{Name: provider.Name, Cloud: provider.Cloud}
+	switch {
+	case provider.usesAccessKey():
+		key, err := p.awsAccessKeys.get(provider.ID)
+		if err != nil {
+			// The provider exists but its credentials cannot be read; callers
+			// explain this as a credential problem rather than a request failure.
+			return resolved, fmt.Errorf("%w: %w", costdata.ErrCredentials, err)
+		}
+		resolved.AWS.AccessKey = &costdata.AWSAccessKey{
+			AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken,
+		}
+	case provider.Method == CostProviderMethodAWSProfile:
+		resolved.AWS.Profile = provider.Profile
 	}
-	key, err := p.awsAccessKeys.get(provider.ID)
-	if err != nil {
-		// The provider exists but its credentials cannot be read; callers
-		// explain this as a credential problem rather than a request failure.
-		return costdata.AWSAuthentication{Name: provider.Name}, fmt.Errorf("%w: %w", costdata.ErrCredentials, err)
-	}
-	return costdata.AWSAuthentication{Name: provider.Name, AccessKey: &costdata.AWSAccessKey{
-		AccessKeyID: key.AccessKeyID, SecretAccessKey: key.SecretAccessKey, SessionToken: key.SessionToken,
-	}}, nil
+	return resolved, nil
 }

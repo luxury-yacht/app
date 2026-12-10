@@ -19,7 +19,10 @@ export interface NodeCondition {
  * NodeDetails represents comprehensive node information for the object panel.
  */
 export interface NodeDetails {
-    "ec2PricingEligible"?: boolean;
+    /**
+     * ListPriceEligible marks a node a public on-demand VM list price covers.
+     */
+    "listPriceEligible"?: boolean;
     "name": string;
     "status": string;
     "statusState"?: string;
