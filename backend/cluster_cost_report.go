@@ -91,6 +91,12 @@ type computeRates interface {
 	VM(ctx context.Context, vm costdata.VM) (float64, error)
 }
 
+// priceListLoader is a lookup that must read its cloud's whole price list
+// before it can price any VM; only the GCP lookup is one.
+type priceListLoader interface {
+	LoadPrices(ctx context.Context) error
+}
+
 // fargateRates prices EKS Fargate capacity; only the AWS lookup has it.
 type fargateRates interface {
 	Fargate(ctx context.Context, region string) (costdata.FargateRates, error)
@@ -139,7 +145,8 @@ func costNodeCloud(node *corev1.Node) CostCloud {
 }
 
 // GetClusterCostReport reads only what the report needs: nodes decide whether
-// the cluster can be priced, and pods are listed only once a provider is ready.
+// the cluster can be priced, and pods are listed only once a provider is ready
+// and any whole price list it reads has loaded.
 func (s *NodeCostService) GetClusterCostReport(ctx context.Context, clusterID string) (ClusterCostReport, error) {
 	clusterID = canonicalCostClusterID(clusterID)
 	report := ClusterCostReport{ClusterID: clusterID}
@@ -209,12 +216,31 @@ func (s *NodeCostService) openClusterPricing(ctx context.Context, report *Cluste
 		return clusterPricing{}, false, nil
 	}
 	rates, err := s.openComputeRates(ctx, provider)
-	if err != nil {
+	if err == nil {
+		err = loadPriceList(ctx, rates)
+	}
+	switch {
+	case errors.Is(err, costdata.ErrPricesLoading):
+		// The price list read runs on; the view reads the report again.
+		report.Status = ClusterCostReportStatusPending
+		return clusterPricing{}, false, nil
+	case err != nil:
 		report.Status = ClusterCostReportStatusUnavailable
 		report.PricingIssue = s.pricingFailure(report.ClusterID, provider, err)
 		return clusterPricing{}, false, nil
 	}
 	return clusterPricing{provider: provider, rates: rates}, true, nil
+}
+
+// loadPriceList reads a whole price list before the report lists pods, so a
+// list still loading or refused costs no Kubernetes reads. Lookups that price
+// each VM on its own have nothing to load.
+func loadPriceList(ctx context.Context, rates computeRates) error {
+	loader, ok := rates.(priceListLoader)
+	if !ok {
+		return nil
+	}
+	return loader.LoadPrices(ctx)
 }
 
 func (s *NodeCostService) priceClusterCostReport(ctx context.Context, report ClusterCostReport, clusterNodes []corev1.Node, pods clusterCostPods, pricing clusterPricing) (ClusterCostReport, error) {

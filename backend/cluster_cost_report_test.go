@@ -248,6 +248,49 @@ func TestClusterCostReportIsPendingWhileThePriceListLoads(t *testing.T) {
 	}
 }
 
+// wholePriceList is a lookup that reads its cloud's whole price list before it
+// can price any VM, as the GCP catalog does.
+type wholePriceList struct{ loadErr error }
+
+func (wholePriceList) VM(context.Context, costdata.VM) (float64, error) { return 1, nil }
+func (list wholePriceList) LoadPrices(context.Context) error            { return list.loadErr }
+
+// A cloud whose whole price list must load first answers before the report
+// lists the cluster's pods: a list still loading or refused for the key costs
+// no Kubernetes reads, so each pending retry stays cheap.
+func TestClusterCostReportReadsAWholePriceListBeforeListingPods(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status ClusterCostReportStatus
+		issue  CostPricingIssue
+	}{
+		{name: "loading", err: fmt.Errorf("%w: %w", costdata.ErrPricesLoading, context.DeadlineExceeded), status: ClusterCostReportStatusPending},
+		{name: "refused", err: fmt.Errorf("%w: API key not valid", costdata.ErrCredentials), status: ClusterCostReportStatusUnavailable, issue: CostPricingIssueCredentials},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service, client := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+			service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
+				return wholePriceList{loadErr: tc.err}, nil
+			}
+			report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+			require.NoError(t, err)
+			require.Equal(t, tc.status, report.Status)
+			require.Equal(t, tc.issue, report.PricingIssue)
+			require.False(t, listedPods(client), "a price list that cannot answer yet must not list pods")
+		})
+	}
+
+	service, client := costReportService(t, ec2CostNode("worker"), runningCostPod("web-1", "worker", nil, "1", "1Gi"))
+	service.openComputeRates = func(context.Context, costPricingProvider) (computeRates, error) {
+		return wholePriceList{}, nil
+	}
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	require.Equal(t, ClusterCostReportStatusReady, report.Status)
+	require.True(t, listedPods(client))
+}
+
 // Only AWS Spot prices vary by availability zone, so identical nodes spread
 // across zones share one regional lookup; a report has one deadline for all of
 // them.

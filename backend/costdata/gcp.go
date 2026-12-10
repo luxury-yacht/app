@@ -67,6 +67,14 @@ func (lookup *GCPPriceLookup) VM(ctx context.Context, vm VM) (float64, error) {
 	return rates.price(charges, vm.Region, vm.Spot)
 }
 
+// LoadPrices reads the key's whole catalog, as any VM lookup would, so a
+// caller can learn the catalog is still loading or refused before doing other
+// work for it.
+func (lookup *GCPPriceLookup) LoadPrices(ctx context.Context) error {
+	_, err := lookup.catalogs.rates(ctx, lookup.apiKey, lookup.readCatalog)
+	return err
+}
+
 // gcpRateKey names one hourly rate: a catalog resource such as "N2 Core" in a
 // region, on demand or Spot.
 type gcpRateKey struct {

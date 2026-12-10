@@ -1,5 +1,6 @@
 import { backend, nodes } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
+import { eventBus } from '@core/events';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { usePreference } from '@core/settings/usePreference';
@@ -72,10 +73,13 @@ const PENDING_RETRY_MAX_MS = 60_000;
 const isPendingEstimate = (state: EstimateState) =>
   state.status === 'read' && state.estimate.status === EstimateStatus.NodeCostEstimateStatusPending;
 
+type EstimateReason = 'startup' | 'user';
+
 // The backend is still reading the cloud's price list: read the estimate
 // again on a backoff, 1 s doubling to a minute. Each read waits on that price
-// list read, so the price lands when it does.
-function useRetryWhilePending(state: EstimateState, retry: () => void) {
+// list read, so the price lands when it does. A hidden window holds an
+// automatic read until it shows again; a user read retries regardless.
+function useRetryWhilePending(state: EstimateState, reason: EstimateReason, retry: () => void) {
   const attempts = useRef(0);
   useEffect(() => {
     if (!isPendingEstimate(state)) {
@@ -86,9 +90,22 @@ function useRetryWhilePending(state: EstimateState, retry: () => void) {
     }
     const delay = Math.min(1_000 * 2 ** attempts.current, PENDING_RETRY_MAX_MS);
     attempts.current += 1;
-    const timer = setTimeout(retry, delay);
-    return () => clearTimeout(timer);
-  }, [state, retry]);
+    let stopWaiting: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      if (reason === 'user' || !document.hidden) {
+        retry();
+        return;
+      }
+      stopWaiting = eventBus.on('app:visibility-visible', () => {
+        stopWaiting?.();
+        retry();
+      });
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      stopWaiting?.();
+    };
+  }, [state, reason, retry]);
 }
 
 const canRetryEstimate = (state: EstimateState) =>
@@ -108,11 +125,11 @@ export function NodeCostItem({
   const { clusterId, group, version, kind, namespace, name } = target;
   const exact = usePreference('useExactCostPrecision');
   const [estimate, setEstimate] = useState<EstimateState>({ status: 'idle' });
-  const [request, setRequest] = useState<{ reason: 'startup' | 'user' }>({ reason: 'startup' });
+  const [request, setRequest] = useState<{ reason: EstimateReason }>({ reason: 'startup' });
 
   useEffect(() => onCostProvidersChanged(() => setRequest({ reason: 'startup' })), []);
   const readAgain = useCallback(() => setRequest(({ reason }) => ({ reason })), []);
-  useRetryWhilePending(estimate, readAgain);
+  useRetryWhilePending(estimate, request.reason, readAgain);
 
   useEffect(() => {
     let current = true;

@@ -14,7 +14,7 @@ import { backend } from '@core/backend-api/models';
 import { makeClusterNodeSnapshotPayload } from '@core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -22,6 +22,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
+import { restoreWindowVisibility, setWindowHidden } from '@/test-utils/windowVisibility';
 
 const captured = vi.hoisted(() => ({
   actionsMenu: [] as Array<Record<string, unknown>>,
@@ -169,6 +170,60 @@ describe('an opened panel’s Overview', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads + 1);
+    expect(view.container.textContent).toContain('$0.04 USD/hour (On-Demand)');
+  });
+
+  it('waits for a hidden window to show before reading a loading price again', async () => {
+    onTestFinished(restoreWindowVisibility);
+    const cluster = { clusterId: dev.clusterId, clusterName: dev.clusterName };
+    app.snapshots.serve(
+      'nodes',
+      buildClusterRefreshScope('nodes', dev.clusterId),
+      makeClusterNodeSnapshotPayload(cluster)
+    );
+    app.snapshots.serve(
+      'object-maintenance',
+      buildClusterRefreshScope('object-maintenance', dev.clusterId),
+      { ...cluster, drains: [] }
+    );
+    const target = { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker' };
+    const node = servePanel(target, 'node', { name: target.name, listPriceCapacity: 'on-demand' });
+    app.backend.answer('DiscoverNodeLogs', () => ({ supported: false }));
+    let loaded = false;
+    app.backend.answer('GetNodeCostEstimate', () =>
+      loaded
+        ? {
+            status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusEstimated,
+            hourlyUSD: 0.0416,
+          }
+        : { status: backend.NodeCostEstimateStatus.NodeCostEstimateStatusPending }
+    );
+    const reply = app.backend.hold('GetNodeCostEstimate');
+    await openPanel(node);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => reply());
+    await app.settle();
+    const cost = requireValue(
+      Array.from(view.container.querySelectorAll('.overview-item')).find((item) =>
+        item.textContent?.startsWith('Cost')
+      ),
+      'cost item'
+    );
+    expect(cost.textContent).toContain('Loading…');
+    expect(cost.querySelector('button')).toBeNull();
+
+    loaded = true;
+    const reads = app.backend.calls('GetNodeCostEstimate').length;
+    await setWindowHidden(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    await app.settle();
+    expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads);
+
+    await setWindowHidden(false);
     await app.settle();
     expect(app.backend.calls('GetNodeCostEstimate')).toHaveLength(reads + 1);
     expect(view.container.textContent).toContain('$0.04 USD/hour (On-Demand)');

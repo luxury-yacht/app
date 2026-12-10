@@ -348,6 +348,29 @@ func TestGCPCatalogWaitsBeforeReadingAgainAfterAFailedRead(t *testing.T) {
 // A caller's deadline (10 s for a node estimate) is shorter than a full
 // catalog read can take, so the read runs on after the caller gives up, and
 // the next lookup uses it instead of starting over.
+// The cost report loads a GCP key's whole catalog before listing pods: a
+// catalog still loading is pending, and once loaded it prices every VM
+// without another read.
+func TestGCPPriceListLoadsAheadOfItsVMLookups(t *testing.T) {
+	catalog := newGCPCatalogServer(t, gcpUSCentral1SKUs)
+	hold := make(chan struct{})
+	var release sync.Once
+	t.Cleanup(func() { release.Do(func() { close(hold) }) })
+	catalog.set(func(c *gcpCatalogServer) { c.holdReads = hold })
+	cache := NewGCPCatalogCache(time.Hour)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, catalog.lookup(cache).LoadPrices(ctx), ErrPricesLoading)
+
+	release.Do(func() { close(hold) })
+	require.NoError(t, catalog.lookup(cache).LoadPrices(t.Context()))
+	rate, err := catalog.lookup(cache).VM(t.Context(), VM{Region: "us-central1", InstanceType: "f1-micro"})
+	require.NoError(t, err)
+	require.InDelta(t, 0.0076, rate, 1e-12)
+	require.Equal(t, 1, catalog.readCount())
+}
+
 func TestGCPCatalogReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	catalog := newGCPCatalogServer(t, gcpUSCentral1SKUs)
 	hold := make(chan struct{})

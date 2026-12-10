@@ -86,9 +86,12 @@ causes Kubernetes API work. Mechanics and transport live in
   reads, and a `ClusterNotReady` answer is warm-up that reads again when the
   cluster becomes serviceable; an answer that lands after that transition
   retries on the failed-read backoff, as does a `pending` report whose prices
-  are still loading. An automatic retry waits while the window is hidden or
-  auto-refresh is paused, and showing the window or resuming reads again; a
-  user read's retry runs regardless. A held read replays only for the
+  are still loading. Retries run only while a view shows the report; a view
+  that returns reads it. An automatic retry waits while the window is hidden or
+  auto-refresh is paused, and a held automatic read waits while the window is
+  hidden even when its cluster becomes serviceable; showing the window or
+  resuming reads again. A user read's retry runs regardless. Node Overview's
+  pending-price retry follows the same window rule. A held read replays only for the
   workspace's current namespace scope. Manual refresh (`refresh:start` names
   its cluster) recalculates the report a view shows, or gives a held read user
   intent so it runs while auto-refresh is paused; pressed during an automatic

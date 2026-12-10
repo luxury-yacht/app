@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { installAppStateHarness, type TestCluster } from '@/test-utils/appState/harness';
 import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
+import { restoreWindowVisibility, setWindowHidden } from '@/test-utils/windowVisibility';
 
 const app = installAppStateHarness();
 const Status = backend.ClusterCostReportStatus;
@@ -864,13 +865,6 @@ it('retries a not-ready answer that arrives after its cluster already serves aga
   expect(costTotals(view)).toContain('$3.00');
 });
 
-/** Hides or shows the window, as the operating system does. */
-const setWindowHidden = async (hidden: boolean) => {
-  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
-  await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-};
 const pressRefreshShortcut = () =>
   act(async () => {
     document.dispatchEvent(
@@ -907,11 +901,69 @@ it('shows a report still waiting on its price list as calculating, and reads it 
   expect(costTotals(view)).toContain('$2.00');
 });
 
-it('waits for a hidden window to show before retrying an automatic read', async () => {
-  onTestFinished(async () => {
-    await setWindowHidden(false);
-    Reflect.deleteProperty(document, 'hidden');
+it('stops reading a pending report once no view shows it, and reads it on return', async () => {
+  const cluster = app.cluster({ name: 'dev', context: 'gke' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  // The Nodes view the user leaves for.
+  app.serveTable(cluster, 'nodes');
+  app.snapshots.serve(
+    'object-maintenance',
+    buildClusterRefreshScope('object-maintenance', cluster.clusterId),
+    { clusterId: cluster.clusterId, clusterName: cluster.clusterName, drains: [] }
+  );
+  let loaded = false;
+  app.backend.answer('GetClusterCostReport', () =>
+    loaded
+      ? appsReport(cluster, 2)
+      : { ...appsReport(cluster, 0), status: Status.ClusterCostReportStatusPending, pricedNodes: 0 }
+  );
+  const reply = app.backend.hold('GetClusterCostReport');
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  // The user leaves the Cost views before the pending reply lands.
+  await view.goTo({ clusterView: 'nodes' });
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await act(async () => reply());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(120_000);
   });
+  await app.settle();
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+
+  loaded = true;
+  vi.useRealTimers();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(costTotals(view)).toContain('$2.00');
+});
+
+it('holds a read for a cluster that serves while the window is hidden until it shows', async () => {
+  onTestFinished(restoreWindowVisibility);
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', notReady);
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  expect(view.container.textContent).toContain('Calculating compute costs…');
+
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  const reads = app.backend.calls('GetClusterCostReport').length;
+  await setWindowHidden(true);
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateConnecting });
+  await app.setClusterState(cluster, { lifecycle: Lifecycle.ClusterStateReady });
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
+
+  await setWindowHidden(false);
+  await app.settle();
+  expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads + 1);
+  expect(costTotals(view)).toContain('$2.00');
+});
+
+it('waits for a hidden window to show before retrying an automatic read', async () => {
+  onTestFinished(restoreWindowVisibility);
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);

@@ -198,6 +198,10 @@ function takeHeldRead(clusterId: string, reason: DataRequestReason): DataRequest
 
 function replayHeldRead(clusterId: string) {
   const held = heldReads.get(clusterId);
+  // A hidden window holds an automatic read until it shows again.
+  if (!held || (held.reason !== 'user' && document.hidden)) {
+    return;
+  }
   heldReads.delete(clusterId);
   // A read for a scope the workspace has since replaced would overwrite its report.
   if (held && listeners.has(clusterId) && held.scopeRevision === currentScopeRevision(clusterId)) {
@@ -206,9 +210,10 @@ function replayHeldRead(clusterId: string) {
 }
 
 // Retries a read on a backoff, 1 s doubling to a minute, as a failed refresh
-// read does. An automatic read retries only while it could run on its own,
-// with the window shown and auto-refresh on; showing the window or resuming
-// auto-refresh reads again. A user read's retry runs regardless.
+// read does, while a view shows the report; a view that returns reads it. An
+// automatic read retries only while it could run on its own, with the window
+// shown and auto-refresh on; showing the window or resuming auto-refresh reads
+// again. A user read's retry runs regardless.
 function scheduleRetry(
   clusterId: string,
   entry: CostReportEntry,
@@ -216,13 +221,20 @@ function scheduleRetry(
   retry: () => void
 ) {
   cancelFallback(entry);
-  if (reason !== 'user' && !canRefreshAutomatically()) {
+  if (!listeners.has(clusterId) || (reason !== 'user' && !canRefreshAutomatically())) {
     return;
   }
   const attempt = readRetries.get(clusterId) ?? 0;
   readRetries.set(clusterId, attempt + 1);
   entry.userRetry = reason === 'user';
-  entry.fallbackTimer = setTimeout(retry, Math.min(1_000 * 2 ** attempt, READ_RETRY_MAX_MS));
+  entry.fallbackTimer = setTimeout(
+    () => {
+      if (listeners.has(clusterId)) {
+        retry();
+      }
+    },
+    Math.min(1_000 * 2 ** attempt, READ_RETRY_MAX_MS)
+  );
 }
 
 // Warm-up, not failure: keep the last report and read again once the cluster
@@ -265,6 +277,16 @@ function handleManualRefresh({ clusterId, isManual }: AppEvents['refresh:start']
   if (isManual && listeners.has(clusterId)) {
     void loadClusterCostReport(clusterId, currentScopeRevision(clusterId), 'user');
   }
+}
+
+// Showing the window replays the automatic reads it held for clusters that serve.
+function handleWindowShown() {
+  for (const clusterId of [...heldReads.keys()]) {
+    if (clusterReadiness.isServiceable(clusterId)) {
+      replayHeldRead(clusterId);
+    }
+  }
+  handleAutoRefresh(getPreference('autoRefreshEnabled'));
 }
 
 function handleAutoRefresh(enabled: boolean) {
@@ -421,9 +443,7 @@ export function attachClusterCostReportLifecycle(): () => void {
     clusterWorkspaceStore.subscribe(reconcileCostInputWatch),
     subscribePreference('autoRefreshEnabled', handleAutoRefresh),
     eventBus.on('app:visibility-hidden', () => handleAutoRefresh(false)),
-    eventBus.on('app:visibility-visible', () =>
-      handleAutoRefresh(getPreference('autoRefreshEnabled'))
-    ),
+    eventBus.on('app:visibility-visible', handleWindowShown),
     eventBus.on('refresh:stream-signal', handleCostInputSignal),
     eventBus.on('refresh:start', handleManualRefresh),
     clusterReadiness.onBecameServiceable(replayHeldRead),

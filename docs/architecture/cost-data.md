@@ -89,7 +89,9 @@ before the catalog is read again, so a report's lookups do not each repeat it;
 a failure the key is refused for also drops a saved catalog. A lookup whose
 deadline ends while a read runs reports the prices as still loading
 (`ErrPricesLoading`): the report and Node Overview show them as loading and read
-again on a backoff, and each later read waits on the same download. The key is sent only in the
+again on a backoff, and each later read waits on the same download. The report
+loads the catalog before it lists pods (`LoadPrices`), so a catalog still
+loading or refused costs no Kubernetes reads. The key is sent only in the
 `X-Goog-Api-Key` header.
 
 ## Spot nodes
