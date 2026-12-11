@@ -44,6 +44,10 @@ var projectPlatformManifestSpecs = []platformManifestSpec{
 		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "app.desktop"),
 	},
 	{
+		sourcePath: filepath.Join("build", "linux", "metainfo.xml"),
+		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "app.metainfo.xml"),
+	},
+	{
 		sourcePath: filepath.Join("build", "linux", "nfpm", "install-deb.json"),
 		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "install-deb.json"),
 	},
