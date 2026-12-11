@@ -6,8 +6,8 @@ before deleting this file.
 ## Goal
 
 When Attention says an Argo CD Application is out of sync or degraded, the user
-can see which objects cause it, open them, and refresh or sync the Application
-without leaving Luxury Yacht.
+can see which objects cause it, open them, refresh the Application, and open it
+in Argo CD's own UI to sync it.
 
 ## Target model
 
@@ -16,18 +16,19 @@ without leaving Luxury Yacht.
    identity resolves in this cluster.
 2. Add-on families can declare object actions in the backend, through the same
    catalog, permission, generation, and `RunObjectAction` path as built-in
-   actions. Argo CD declares Refresh, Hard Refresh, and Sync.
+   actions. Argo CD declares Refresh and Hard Refresh.
 3. Any object Argo CD tracks by annotation shows a "Managed by" link to its
    Application.
 4. An Application's Argo CD tab shows its sync history.
+5. An Application offers "Open in Argo CD", which opens it in Argo's web UI.
 
 ## Non-goals
 
 - Argo's diff (what a sync would change). It needs manifests rendered by Argo's
   repo server, which are not on the Application, so it would require Argo API
   credentials.
-- Rollback, Terminate, sync with options (prune, dry run, selected resources),
-  and ApplicationSet refresh. Revisit after Sync ships.
+- Sync, Rollback, Terminate, and ApplicationSet refresh (see "Sync dropped"
+  below). Argo's UI does these; "Open in Argo CD" takes the user there.
 - Calling Argo CD's API server. Every read and write goes through the Kubernetes
   API of the cluster the user is viewing.
 - Mapping a remote destination server to a kubeconfig context (see open
@@ -84,15 +85,12 @@ without leaving Luxury Yacht.
   `deployStartedAt`, `initiatedBy`, `source`/`sources` (same CRD).
 - Refresh: annotation `argocd.argoproj.io/refresh` = `normal` or `hard`; the
   controller removes it after refreshing (Argo docs, annotations and labels).
-- Sync without the API server: patch the Application's `operation` field
-  (`operation.initiatedBy.username`, `operation.sync.syncStrategy.hook: {}`);
-  the result appears in `status.operationState`. Argo does not copy
-  `spec.syncPolicy.syncOptions` into an operation created this way, and warns
-  that merge patches can misbehave when strategies or options change (Argo docs,
-  "Sync Applications with Kubectl").
-- Sync windows affect manual and automated syncs, with a per-window
-  `manualSync` override. The docs do not say whether a sync started through the
-  `operation` field is checked (Argo docs, sync windows).
+- Argo CD's web address: `data.url` of the `argocd-cm` ConfigMap in Argo's
+  namespace, http or https only (Argo CD v3.6.6 `util/settings/settings.go`,
+  `settingURLKey`, `ValidateExternalURL`). Argo's UI links an Application as
+  `applications/<namespace>/<name>` (`ui/src/app/applications/components/utils.tsx`,
+  `getAppUrl`), a route it serves beside `applications/<name>`
+  (`applications-container.tsx`).
 - Tracking: the `argocd.argoproj.io/tracking-id` annotation, example value
   `my-app:apps/Deployment:default/my-deployment`; label tracking uses
   `app.kubernetes.io/instance`. Docs disagree on the default method (resource
@@ -181,9 +179,6 @@ So add one data-driven slot, used only by families:
 - [x] Frontend: one iterable family-actions section in the policy and the
       Actions menu, running through `RunObjectAction` with `familyActionId` and
       the object's UID.
-- [ ] Confirmation: a declaration's confirmation text and the one confirm
-      modal it drives come with Sync, their first user (Refresh and Hard
-      Refresh need none).
 - [x] Scope: the object panel's Actions menu and custom-resource table row
       menus (hydrated rows carry availability). Batch and Browse rows, which
       carry no live object, come later if wanted.
@@ -193,28 +188,24 @@ So add one data-driven slot, used only by families:
       refuses without `patch` (typed denial), refuses when availability fails
       at run time, refuses a UID mismatch; the generated catalog stays current;
       the panel shows an available action, shows a disabled one with its
-      reason, and sends the ID and UID; denied patch shows none. Confirmation
-      tests come with Sync.
+      reason, and sends the ID and UID; denied patch shows none.
 
-### Phase 3 — Argo CD Refresh, Hard Refresh, Sync
+### Phase 3 — Argo CD Refresh and Hard Refresh
 
 - [x] Refresh and Hard Refresh (Application): merge-patch
       `metadata.annotations["argocd.argoproj.io/refresh"]` to `normal` or
       `hard`. No confirmation. Disabled with a reason while the annotation is
       already present (a refresh is pending). Built with Phase 2 as its first
       user; not yet exercised against a live Argo CD.
-- [ ] Sync (Application): merge-patch `operation` with `initiatedBy.username`,
-      `sync.syncStrategy.hook: {}`, and `sync.syncOptions` copied from
-      `spec.syncPolicy.syncOptions`, because Argo does not copy them for an
-      operation created this way. No revision (Argo uses the target revision),
-      no prune. Requires confirmation.
-- [ ] Disable Sync with a reason while `status.operationState.phase` is
-      Running or an `operation` is already set; the handler re-checks.
-- [ ] Do not enable Sync until the sync-window question below is answered.
-- [ ] Tests: exact patch bodies, including copied sync options; disabled while
-      running, both in the projection and the handler; permission denial.
-- [ ] Verify the result surfaces with no new work: the operation phase is
-      already in the facts and Attention has a sync-failed rule.
+- Sync dropped 2026-12-11 (John). A sync from outside Argo CD cannot honor
+  sync windows the way Argo's UI does: the controller enforces windows for an
+  `operation`-field sync but parks a blocked one Running ("Sync operation
+  blocked by sync window", `controller/sync.go`) and runs it when the window
+  opens, while only Argo's API server (Argo credentials) refuses outright.
+  Refusing first would mean reimplementing Argo's window rules (about 100–220
+  lines of `CanSync` logic); deleting or terminating a parked request edits
+  Argo-owned status or records a Failed sync. None was acceptable. Do not
+  re-propose Sync unless the app gains an Argo CD API connection.
 
 ### Phase 4 — "Managed by Argo CD" link
 
@@ -238,6 +229,25 @@ So add one data-driven slot, used only by families:
       (`argocd.BuildDetailFacts`, Details only; Sync History cards after
       Managed Resources.) Not yet seen against a live Argo CD.
 
+### Phase 6 — Open in Argo CD
+
+- [x] Backend: for an Application, read `argocd-cm` in its controller
+      namespace once per request (`argocd.Resolver`, which also reads the
+      cluster registrations) and build `<url>/applications/<namespace>/<name>`,
+      keeping any path in `url`. When the ConfigMap is unreadable or missing, or
+      `url` is unset or not http or https, the link is offered disabled with the
+      reason, so restricted installs degrade visibly.
+- [x] A generic family web link (`objectaction.FamilyWebLinkDefinition`,
+      `FAMILY_WEB_LINK_DEFINITIONS`) on custom-resource details and hydrated
+      rows. The object panel's Actions menu and the custom-resource row menus
+      offer it at the end of the navigation section. It opens the browser and
+      writes nothing, so it needs no `patch` permission.
+- [x] Tests: the URL with and without a path in `url` and from the
+      control-plane namespace; missing, forbidden, unset and non-http settings
+      offer it disabled; one settings read per namespace; details and hydrated
+      rows carry it; both menus open it, without patch access.
+      Not yet tried against a live Argo CD.
+
 ### Layout — Argo CD tab
 
 - [x] Argo CD objects get their own panel tab after Details (`familyTab.ts`,
@@ -250,11 +260,6 @@ So add one data-driven slot, used only by families:
 
 - Remote destinations: match `destination.server` to a kubeconfig context's
   server URL to make those links openable, or keep them display-only?
-- Sync and sync windows: confirm on a test cluster whether the controller
-  enforces windows for an `operation`-field sync. If not, should the app check
-  the AppProject's windows itself before offering Sync?
-- `initiatedBy.username`: the Kubernetes identity from SelfSubjectReview, a
-  fixed "Luxury Yacht", or both?
 - Large Applications: is a sorted list enough, or does Managed Resources need
   filtering beyond a few hundred entries?
 - ~~Apps in any namespace~~ Resolved from Argo CD's source: the app part is
@@ -268,5 +273,5 @@ So add one data-driven slot, used only by families:
   packages; complexity at or below 12; `mise exec -- wails3 task qc:prerelease`.
 - Native check against a cluster running Argo CD (ask which cluster first): an
   out-of-sync Application shows its offending resource, links open the right
-  objects, Refresh clears, Sync runs and reports through operation state, and a
+  objects, Refresh clears, Open in Argo CD opens the Application, and a
   user without `patch` on Applications sees the actions disabled with a reason.

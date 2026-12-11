@@ -358,7 +358,10 @@ explicit):
   `customresource.FamilyActions`; then regenerate object actions. Details and
   hydrated rows report each with its availability, and the panel's Actions
   menu and the table's row menu run them
-  ([object actions](permissions.md#object-actions)).
+  ([object actions](permissions.md#object-actions)). A family may also declare
+  web links to its own UI (`objectaction.FamilyWebLinkDefinition`, listed in
+  `customresource.FamilyWebLinks`), filled in on details and hydrated rows by
+  its per-request resolver.
 
 Family specifics:
 

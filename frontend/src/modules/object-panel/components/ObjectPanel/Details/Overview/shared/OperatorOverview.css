@@ -115,6 +115,11 @@
   display: contents;
 }
 
+.operator-external-link {
+  display: inline-flex;
+  align-items: center;
+}
+
 .operator-status-detail,
 .operator-secondary {
   color: var(--color-text-secondary);

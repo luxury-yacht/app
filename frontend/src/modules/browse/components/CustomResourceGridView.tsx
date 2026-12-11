@@ -210,6 +210,7 @@ export function useCustomResourceGridParts({ kindFallback }: { kindFallback?: st
           }),
           // Judged on the live object the row was hydrated from, whose UID the row carries.
           familyActions: objectFamilyActions(resource.ref.uid, resource.familyActions),
+          familyWebLinks: resource.familyWebLinks,
         });
       } catch (error) {
         errorHandler.handle(error, {

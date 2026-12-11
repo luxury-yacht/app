@@ -10,6 +10,7 @@ import {
 } from '@/core/capabilities';
 import {
   FAMILY_ACTION_DEFINITIONS,
+  FAMILY_WEB_LINK_DEFINITIONS,
   type GeneratedObjectActionDefinition,
   type GeneratedObjectActionPermission,
   type MutatingObjectActionId,
@@ -31,7 +32,7 @@ export type {
   ObjectActionPayloadField,
   ObjectActionPermissionSlot,
 };
-export { FAMILY_ACTION_DEFINITIONS, OBJECT_ACTION_IDS };
+export { FAMILY_ACTION_DEFINITIONS, FAMILY_WEB_LINK_DEFINITIONS, OBJECT_ACTION_IDS };
 
 export interface ObjectActionIdentitySource {
   clusterId?: string | null;

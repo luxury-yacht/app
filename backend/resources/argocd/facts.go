@@ -63,7 +63,7 @@ type ApplicationFacts struct {
 	ApplicationSet     *resourcemodel.ResourceLink `json:"applicationSet,omitempty"`
 	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
 	// Resources and ResourceHealthUnreported are filled for details only, by
-	// DestinationResolver.EnrichManagedResources.
+	// Resolver.EnrichManagedResources.
 	Resources                []ManagedResource `json:"resources,omitempty"`
 	ResourceHealthUnreported bool              `json:"resourceHealthUnreported,omitempty"`
 	// History is filled for details only, by BuildDetailFacts.

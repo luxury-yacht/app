@@ -153,6 +153,7 @@ export const karpenterDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'argoCD',
     // The panel's Actions menu offers them.
     'familyActions',
+    'familyWebLinks',
   ],
   schema: {
     items: [

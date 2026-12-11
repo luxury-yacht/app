@@ -28,6 +28,8 @@ type CustomResourceSummary struct {
 	Labels             map[string]string                       `json:"labels,omitempty"`
 	Annotations        map[string]string                       `json:"annotations,omitempty"`
 	FamilyActions      []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
+	// FamilyWebLinks are filled in by row hydration from the live object.
+	FamilyWebLinks []objectaction.FamilyWebLink `json:"familyWebLinks,omitempty"`
 }
 
 func (row *CustomResourceSummary) ResolveLinks(resolve func(*resourcemodel.ResourceLink) *resourcemodel.ResourceLink) {

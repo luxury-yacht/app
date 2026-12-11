@@ -15,6 +15,8 @@ interface ExternalLinkProps {
   source: string;
   className?: string;
   testId?: string;
+  /** The link's accessible name when its content is an icon. */
+  ariaLabel?: string;
   children: React.ReactNode;
 }
 
@@ -23,12 +25,14 @@ export const ExternalLink: React.FC<ExternalLinkProps> = ({
   source,
   className,
   testId,
+  ariaLabel,
   children,
 }) => (
   <a
     href={href}
     className={className}
     data-testid={testId}
+    aria-label={ariaLabel}
     onClick={(event) => {
       event.preventDefault();
       void openURL(href).catch((error) =>

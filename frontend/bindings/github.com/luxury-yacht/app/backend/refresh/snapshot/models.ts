@@ -55,6 +55,11 @@ export interface CustomResourceSummary {
     "labels"?: { [_ in string]?: string } | null;
     "annotations"?: { [_ in string]?: string } | null;
     "familyActions"?: objectaction$0.FamilyActionAvailability[] | null;
+
+    /**
+     * FamilyWebLinks are filled in by row hydration from the live object.
+     */
+    "familyWebLinks"?: objectaction$0.FamilyWebLink[] | null;
 }
 
 export interface ResourceQueryRow {

@@ -14,8 +14,9 @@
  * through the sidebar, over a faked backend (test-utils/appState).
  */
 
+import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CustomResourceSummary } from '@/core/refresh/types';
@@ -422,6 +423,29 @@ describe('NsViewCustom', () => {
         },
       ],
     ]);
+  });
+
+  it('opens an Argo CD Application in Argo CD’s web UI from its row menu', async () => {
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    const page = 'https://argo.example.com/applications/team-a/storefront';
+    const application: CustomObject = {
+      group: 'argoproj.io',
+      version: 'v1alpha1',
+      kind: 'Application',
+      resource: 'applications',
+      namespace: 'team-a',
+      name: 'storefront',
+      hydrated: { familyWebLinks: [{ id: 'argocd-open', url: page }] },
+    };
+    discoverFamilies(['argocd']);
+    serveCustomResources([application], { argocd: ['argoproj.io'] });
+    await start({ namespace: 'team-a', view: 'argocd' });
+
+    await openRowMenu(requireValue(rows()[0], 'expected the Application row'));
+    await activate(() => menuItem('Open in Argo CD').click());
+
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
+    expect(app.backend.calls('RunObjectAction')).toEqual([]);
   });
 
   it.each([

@@ -1,4 +1,6 @@
+import { FAMILY_WEB_LINK_DEFINITIONS } from '@shared/actions/objectActionContract';
 import { ExternalLink } from '@shared/components/ExternalLink';
+import { ExternalLinkIcon } from '@shared/components/icons/SharedIcons';
 import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip } from '@shared/components/StatusChip';
 import Tooltip from '@shared/components/Tooltip';
@@ -26,6 +28,7 @@ import type {
   ArgoCDSyncHistoryEntry,
   ArgoCDSyncPolicy,
   ArgoCDSyncWindow,
+  FamilyWebLink,
   ResourceLink,
 } from '@/core/refresh/types';
 import { formatFullDate } from '@/utils/ageFormatter';
@@ -92,11 +95,42 @@ function lastSync(operation?: ArgoCDOperation) {
   ) : undefined;
 }
 
+// The Application's page in Argo CD's web UI, where a sync can be started. The
+// backend builds the address from Argo's settings; without one there is no icon
+// (the Actions menu says why).
+const OPEN_IN_ARGO_CD = 'argocd-open';
+
+function ArgoCDPageLink({ links }: Readonly<{ links?: readonly FamilyWebLink[] }>) {
+  const url = links?.find((link) => link.id === OPEN_IN_ARGO_CD)?.url;
+  const definition = FAMILY_WEB_LINK_DEFINITIONS[OPEN_IN_ARGO_CD];
+  if (!url || !definition) {
+    return null;
+  }
+  return (
+    <Tooltip content={definition.label}>
+      <ExternalLink
+        href={url}
+        source="ArgoCDStatus"
+        className="object-panel-link operator-external-link"
+        ariaLabel={definition.label}
+      >
+        <ExternalLinkIcon width={14} height={14} />
+      </ExternalLink>
+    </Tooltip>
+  );
+}
+
 export function ArgoCDStatus({
   facts,
   status,
   presentation,
-}: Readonly<{ facts: ArgoCDFacts; status?: string; presentation?: string }>) {
+  webLinks,
+}: Readonly<{
+  facts: ArgoCDFacts;
+  status?: string;
+  presentation?: string;
+  webLinks?: readonly FamilyWebLink[];
+}>) {
   const application = facts.application;
   return (
     <Fields
@@ -121,11 +155,10 @@ export function ArgoCDStatus({
         [
           'Sync',
           application?.sync ? (
-            <Badge
-              key="sync"
-              value={application.sync}
-              presentation={application.syncPresentation}
-            />
+            <div key="sync" className="operator-status-line">
+              <Badge value={application.sync} presentation={application.syncPresentation} />
+              <ArgoCDPageLink links={webLinks} />
+            </div>
           ) : undefined,
         ],
         ['Last Sync', lastSync(application?.operation)],

@@ -5,7 +5,7 @@
  * tests share one policy for supported kinds, permission state, and row facts.
  */
 
-import type { FamilyActionAvailability, ResourceLink } from '@core/refresh/types';
+import type { FamilyActionAvailability, FamilyWebLink, ResourceLink } from '@core/refresh/types';
 import {
   type KindPanelLogs,
   lookupKindFacets,
@@ -15,6 +15,7 @@ import {
 import { lookupObjectActionKindCapability } from './objectActionCapabilities';
 import {
   FAMILY_ACTION_DEFINITIONS,
+  FAMILY_WEB_LINK_DEFINITIONS,
   OBJECT_ACTION_IDS,
   type ObjectActionId,
 } from './objectActionContract';
@@ -37,6 +38,17 @@ export const objectFamilyActions = (
 export interface FamilyActionItem {
   id: string;
   label: string;
+  disabledReason?: string;
+}
+
+/**
+ * A page of an add-on's own web UI the menu opens, labeled from the generated
+ * vocabulary: its address, or the reason it cannot be opened.
+ */
+export interface FamilyWebLinkItem {
+  id: string;
+  label: string;
+  url?: string;
   disabledReason?: string;
 }
 
@@ -73,8 +85,10 @@ export interface ObjectActionData {
   // For Event-specific actions - the involved object reference (e.g., "Pod/my-pod")
   involvedObject?: string;
   involvedObjectRef?: ResourceLink;
-  // Only an object panel knows its details, so only its menu offers these.
+  // The add-on actions the object's details or hydrated row offer.
   familyActions?: ObjectFamilyActions;
+  // The pages of the add-on's own web UI the object's details or hydrated row offer.
+  familyWebLinks?: readonly FamilyWebLink[];
 }
 
 export interface PermissionStatus {
@@ -153,6 +167,7 @@ export interface ObjectActionPolicy {
   viewEventsEnabled: boolean;
   viewShellEnabled: boolean;
   familyActions: FamilyActionItem[];
+  familyWebLinks: FamilyWebLinkItem[];
   deleteEnabled: boolean;
 }
 
@@ -358,6 +373,15 @@ const resolveFamilyActions = (
   });
 };
 
+// The offered web-UI pages, labeled from the generated vocabulary. Opening one
+// writes nothing, so no permission gates it; one the vocabulary does not know is
+// left out.
+const resolveFamilyWebLinks = (object: ObjectActionData): FamilyWebLinkItem[] =>
+  (object.familyWebLinks ?? []).flatMap(({ id, url, disabledReason }) => {
+    const definition = FAMILY_WEB_LINK_DEFINITIONS[id];
+    return definition ? [{ id, label: definition.label, url, disabledReason }] : [];
+  });
+
 const hasActionSection = ({
   capability,
   context,
@@ -463,6 +487,7 @@ export const resolveObjectActionPolicy = ({
     copyFilesEnabled,
     ...panelTabItemsEnabled(panelTabs, permissions),
     familyActions: resolveFamilyActions(object, handlers, permissions),
+    familyWebLinks: resolveFamilyWebLinks(object),
     deleteEnabled,
   };
 };

@@ -119,6 +119,7 @@ var contractTypes = []typeSpec{
 	{name: "LimitUsage", typeOf: typeOf[resourcemodel.LimitUsage]()},
 	{name: "CustomResourceDetails", typeOf: typeOf[customresource.Details]()},
 	{name: "FamilyActionAvailability", typeOf: typeOf[objectaction.FamilyActionAvailability]()},
+	{name: "FamilyWebLink", typeOf: typeOf[objectaction.FamilyWebLink]()},
 	{name: "RefreshManualJob", typeOf: typeOf[refresh.ManualRefreshJob]()},
 	{name: "ErrorStatus", typeOf: typeOf[errorstatus.Status]()},
 	{name: "ErrorStatusDetails", typeOf: typeOf[errorstatus.Details]()},

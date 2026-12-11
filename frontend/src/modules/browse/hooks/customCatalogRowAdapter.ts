@@ -167,5 +167,8 @@ export const normalizeHydratedCustomRow = (row: unknown): CatalogBackedCustomRes
     familyActions: optionalArray<CatalogBackedCustomResourceRow['familyActions']>(
       record.familyActions
     ),
+    familyWebLinks: optionalArray<CatalogBackedCustomResourceRow['familyWebLinks']>(
+      record.familyWebLinks
+    ),
   };
 };

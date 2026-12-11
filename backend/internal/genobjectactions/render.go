@@ -58,6 +58,10 @@ export interface GeneratedFamilyActionDefinition {
   label: string;
 }
 export const FAMILY_ACTION_DEFINITIONS: Readonly<Record<string, GeneratedFamilyActionDefinition>> = catalog.familyActions;
+
+// Pages of an add-on's own web UI, keyed by the ID object details offer them
+// under. Opening one runs no backend action.
+export const FAMILY_WEB_LINK_DEFINITIONS: Readonly<Record<string, GeneratedFamilyActionDefinition>> = catalog.familyWebLinks;
 `
 
 type generatedPermission struct {
@@ -94,6 +98,7 @@ type generatedCatalog struct {
 	NodePermissions    []map[string]generatedPermission `json:"nodePermissions"`
 	PodExecPermissions []map[string]generatedPermission `json:"podExecPermissions"`
 	FamilyActions      map[string]generatedFamilyAction `json:"familyActions"`
+	FamilyWebLinks     map[string]generatedFamilyAction `json:"familyWebLinks"`
 }
 
 func permissionValue(permission *objectaction.PermissionTemplate) *generatedPermission {
@@ -121,6 +126,7 @@ func Render() ([]byte, error) {
 	catalog := generatedCatalog{
 		IDs: make(map[string]string), Actions: make(map[string]string),
 		Definitions: make(map[string]generatedDefinition), FamilyActions: make(map[string]generatedFamilyAction),
+		FamilyWebLinks: make(map[string]generatedFamilyAction),
 	}
 	for _, definition := range objectaction.Definitions {
 		id := string(definition.ID)
@@ -145,6 +151,9 @@ func Render() ([]byte, error) {
 	catalog.PodExecPermissions = permissionEntries(objectaction.PodExecPermissions)
 	for _, definition := range customresource.FamilyActions {
 		catalog.FamilyActions[definition.ID] = generatedFamilyAction{Label: definition.Label}
+	}
+	for _, definition := range customresource.FamilyWebLinks {
+		catalog.FamilyWebLinks[definition.ID] = generatedFamilyAction{Label: definition.Label}
 	}
 	encoded, err := json.Marshal(catalog)
 	if err != nil {

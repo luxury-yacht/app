@@ -185,3 +185,37 @@ func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing
 		})
 	}
 }
+
+// An Application's details (the panel's Actions menu) and its hydrated table row
+// (the row menu) both offer its page in Argo CD's web UI, built from the address
+// in Argo CD's settings.
+func TestArgoCDApplicationsOfferTheirArgoCDPage(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"}
+	client := fake.NewClientset()
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{{GroupVersion: gvk.GroupVersion().String(), APIResources: []metav1.APIResource{{Name: "applications", Kind: "Application", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}}}}}
+	application := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": gvk.GroupVersion().String(), "kind": gvk.Kind,
+		"metadata": map[string]any{"name": "shop", "namespace": "argocd", "uid": "shop-uid", "resourceVersion": "1"},
+	}}
+	settings := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]any{"name": "argocd-cm", "namespace": "argocd"},
+		"data":     map[string]any{"url": "https://argo.example.com/"},
+	}}
+	gateway := newObjectDetailResourceGateway(map[string]*clusterClients{"a": {
+		meta: ClusterMeta{ID: "a", Name: "a"}, client: client,
+		dynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), application, settings),
+	}})
+	gateway.responseCache = newResponseCache(time.Minute, 20)
+	ctx := snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: "a"})
+	want := []objectaction.FamilyWebLink{{ID: "argocd-open", URL: "https://argo.example.com/applications/argocd/shop"}}
+
+	raw, err := gateway.objectDetailProvider().FetchObjectDetails(ctx, gvk, "argocd", "shop")
+	require.NoError(t, err)
+	require.Equal(t, want, raw.Details.(*customresource.Details).FamilyWebLinks)
+
+	rows, err := gateway.HydrateCatalogCustomRows("a", []snapshot.ResourceQueryRow{{ClusterID: "a", Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind, Resource: "applications", Namespace: "argocd", Name: "shop"}})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, want, rows[0].FamilyWebLinks)
+}

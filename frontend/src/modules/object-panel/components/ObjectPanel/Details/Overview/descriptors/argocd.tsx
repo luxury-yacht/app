@@ -25,7 +25,7 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     items: [
       {
         kind: 'widget',
-        consumes: ['argoCD', 'status', 'statusState', 'statusPresentation'],
+        consumes: ['argoCD', 'status', 'statusState', 'statusPresentation', 'familyWebLinks'],
         render: (data) => {
           if (!data.argoCD) {
             return null;
@@ -36,6 +36,7 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
                 facts={data.argoCD}
                 status={data.status}
                 presentation={data.statusPresentation}
+                webLinks={data.familyWebLinks}
               />
               {!!data.argoCD.application && <ArgoCDApplication facts={data.argoCD.application} />}
               {!!data.argoCD.applicationSet && (

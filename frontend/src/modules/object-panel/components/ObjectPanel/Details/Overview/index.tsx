@@ -67,6 +67,12 @@ const familyActionsOf = (
   return objectFamilyActions(ref?.uid, familyActions);
 };
 
+// The pages of the add-on's own web UI a custom resource's details offer.
+const familyWebLinksOf = (detail: ObjectDetail | null | undefined) =>
+  detail?.detailType === 'customresource'
+    ? (detail as ObjectDetail<'customresource'>).details.familyWebLinks
+    : undefined;
+
 // Union type using generic props for all resources
 type OverviewProps = GenericOverviewProps;
 
@@ -220,6 +226,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
       unschedulable: typeof props.unschedulable === 'boolean' ? props.unschedulable : undefined,
       portForwardAvailable: props.portForwardAvailable,
       familyActions: familyActionsOf(props.activeDetail),
+      familyWebLinks: familyWebLinksOf(props.activeDetail),
     };
   }, [
     props.activeDetail,

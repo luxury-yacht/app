@@ -5,6 +5,7 @@
  * Production callers should use useObjectActionController instead of calling this directly.
  */
 
+import { openURL } from '@core/desktop-runtime';
 import {
   OBJECT_ACTION_IDS,
   objectActionInvolvedObjectLabel,
@@ -37,6 +38,7 @@ import {
 import { YamlEditIcon } from '@shared/components/icons/YamlIcons';
 import { resourceLinkDisplayKind } from '@shared/utils/resourceLinkIdentity';
 import { eventBus } from '@/core/events';
+import { reportOperationalError } from '@/utils/errorHandler';
 
 // Action handlers
 export interface ObjectActionHandlers {
@@ -270,6 +272,24 @@ const buildGoToNamespaceItem = (
   };
 };
 
+// Pages of an add-on's own web UI open in the user's browser, leaving the app, so
+// they close the navigation section.
+const buildFamilyWebLinkItems = (policy: ObjectActionPolicy): ContextMenuItem[] =>
+  policy.familyWebLinks.map(({ id, label, url, disabledReason }) => ({
+    actionId: id,
+    label,
+    icon: <OpenIcon />,
+    onClick: url
+      ? () => {
+          void openURL(url).catch((error) =>
+            reportOperationalError(error, { source: 'ObjectActions', action: 'openFamilyWebLink' })
+          );
+        }
+      : undefined,
+    disabled: !url,
+    disabledReason,
+  }));
+
 const buildNavigationItems = ({
   object,
   context,
@@ -288,6 +308,7 @@ const buildNavigationItems = ({
     buildGoToNamespaceItem(object, handlers),
     buildDiffItem(object),
     buildInvolvedObjectItem(object, handlers),
+    ...buildFamilyWebLinkItems(policy),
   ]);
 
 const buildCronJobItems = (

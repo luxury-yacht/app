@@ -35,7 +35,8 @@ boundaries, and projection ownership follow the
   condition-dependent colors, message/reason tooltips, and original taint
   key/value/effect casing.
 - Overviews use titled repeated entries and full-width messages, and add no
-  graph topology. Operator actions are family actions: the backend declares
+  graph topology. Operator actions are family actions, and links to an
+  operator's own web UI are family web links: the backend declares
   them, and the panel's Actions menu and table row menus offer what the
   details or hydrated row report
   ([object actions](../architecture/permissions.md#object-actions)); an
@@ -135,7 +136,10 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Sources, Managed Resources, Sync History. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
-- Application layout: Health (chip, message beneath), Sync, **Last Sync** (last
+- Application layout: Health (chip, message beneath), Sync (chip, then an
+  external-link icon to the Application's Argo CD page when the details' family
+  web link has an address; none otherwise, since the Actions menu shows why),
+  **Last Sync** (last
   operation's phase chip via backend `phasePresentation`, started/finished from
   the shared local date formatter, operation message), Conditions; then rows
   for Project, Destination (name or resolved name with server beside it, else

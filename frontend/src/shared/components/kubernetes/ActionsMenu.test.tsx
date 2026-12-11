@@ -17,6 +17,7 @@
 
 import { OBJECT_ACTION_IDS } from '@shared/actions/objectActionContract';
 import { buildNodeMaintenanceAggregateScope } from '@shared/hooks/useNodeMaintenanceActions';
+import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeClusterNodeSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
@@ -511,6 +512,45 @@ describe('an add-on object’s family actions', () => {
 
     expect(menuLabels()).not.toContain('Refresh');
     expect(menuLabels()).not.toContain('Hard Refresh');
+  });
+
+  // A family may also offer a page of the add-on's own web UI. Opening it writes
+  // nothing, so it needs no patch access and never reaches RunObjectAction.
+  const argoPage = 'https://argo.example.com/applications/argocd/shop';
+  const withArgoLink = (link: { id: string; url?: string; disabledReason?: string }): Detail =>
+    objectDetailOf('customresource', {
+      kind: 'Application',
+      name: 'shop',
+      resourceFamily: 'argocd',
+      ref: { uid: 'uid-shop' },
+      familyWebLinks: [link],
+    });
+
+  it('opens the Application in Argo CD’s web UI without patch access', async () => {
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    app.denyPermissions([{ verb: 'patch', resourceKind: 'Application', namespace: 'argocd' }]);
+    await openPanel(application, withArgoLink({ id: 'argocd-open', url: argoPage }));
+    await openActions();
+
+    await click(menuItem('Open in Argo CD'));
+
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(argoPage);
+    expect(actionCalls()).toEqual([]);
+  });
+
+  it('shows why the Argo CD page cannot be opened', async () => {
+    vi.mocked(Browser.OpenURL).mockClear();
+    await openPanel(
+      application,
+      withArgoLink({ id: 'argocd-open', disabledReason: 'No web address is set.' })
+    );
+    await openActions();
+
+    const open = menuItem('Open in Argo CD');
+    expect(open.disabled).toBe(true);
+    expect(open.querySelector('.context-menu-reason')?.textContent).toBe('No web address is set.');
+    await click(open);
+    expect(vi.mocked(Browser.OpenURL)).not.toHaveBeenCalled();
   });
 });
 

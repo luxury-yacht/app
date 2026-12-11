@@ -1008,6 +1008,7 @@ export interface CustomResourceDetails {
   annotations?: Record<string, string>;
   karpenter?: KarpenterFacts;
   familyActions?: Array<FamilyActionAvailability>;
+  familyWebLinks?: Array<FamilyWebLink>;
 }
 
 export interface CustomResourceSummary {
@@ -1028,6 +1029,7 @@ export interface CustomResourceSummary {
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   familyActions?: Array<FamilyActionAvailability>;
+  familyWebLinks?: Array<FamilyWebLink>;
 }
 
 export interface DetailSegment {
@@ -1189,6 +1191,12 @@ export interface ExternalsecretsRetrySettings {
 
 export interface FamilyActionAvailability {
   id: string;
+  disabledReason?: string;
+}
+
+export interface FamilyWebLink {
+  id: string;
+  url?: string;
   disabledReason?: string;
 }
 

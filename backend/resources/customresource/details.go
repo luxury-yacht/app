@@ -31,6 +31,9 @@ type Details struct {
 	Karpenter          *karpenter.Facts               `json:"karpenter,omitempty"`
 	// FamilyActions are the actions this object's add-on family declares for it.
 	FamilyActions []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
+	// FamilyWebLinks are the pages of the add-on's own web UI this object offers,
+	// filled in by the family's per-request resolver.
+	FamilyWebLinks []objectaction.FamilyWebLink `json:"familyWebLinks,omitempty"`
 }
 
 func BuildDetails(clusterID string, object *unstructured.Unstructured, descriptor Descriptor, scope resourcemodel.ResourceScope) *Details {

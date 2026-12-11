@@ -28,7 +28,7 @@ type ManagedResource struct {
 // details; table rows never carry the list. Links open only when the
 // Application deploys to the cluster that holds it, which this app reaches at
 // apiServer, because objects in any other destination are not in this cluster.
-func (r *DestinationResolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, resolver common.ResourceResolver, apiServer string) {
+func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, resolver common.ResourceResolver, apiServer string) {
 	if facts == nil || facts.Application == nil {
 		return
 	}

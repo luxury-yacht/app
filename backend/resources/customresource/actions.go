@@ -14,6 +14,10 @@ import (
 // FamilyActions are the object actions every add-on family declares.
 var FamilyActions = slices.Concat(argocd.Actions)
 
+// FamilyWebLinks are the web-UI pages every add-on family declares; the
+// generator emits their labels.
+var FamilyWebLinks = slices.Concat(argocd.WebLinks)
+
 func declaredFor(definition objectaction.FamilyActionDefinition, family, kind string) bool {
 	return family != "" && definition.Family == family && slices.Contains(definition.Kinds, kind)
 }

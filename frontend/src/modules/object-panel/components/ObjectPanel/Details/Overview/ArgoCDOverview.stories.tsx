@@ -55,6 +55,7 @@ const base: CustomResourceDetails = {
 
 const application: CustomResourceDetails = {
   ...base,
+  familyWebLinks: [{ id: 'argocd-open', url: 'https://argo.example.com/applications/argocd/shop' }],
   argoCD: {
     application: {
       spec: {

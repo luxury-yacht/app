@@ -604,6 +604,48 @@ describe('Argo CD overview', () => {
     expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(web);
   });
 
+  // The backend builds the Application's Argo CD page from Argo's own settings; the
+  // Sync status links to it, where a sync can be started.
+  it('opens the Application in Argo CD from its Sync status', async () => {
+    const page = 'https://argo.example.com/applications/team-a/shop';
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    const syncRow = (scope: ParentNode) =>
+      requireValue(
+        [...scope.querySelectorAll('.overview-item')].find(
+          (item) => item.querySelector('.overview-label')?.textContent === 'Sync'
+        ),
+        'expected the Sync row'
+      );
+    const outOfSync: CustomResourceDetails = {
+      ...base,
+      argoCD: {
+        application: {
+          spec: { destination: {} },
+          sync: 'OutOfSync',
+          syncPresentation: 'warning',
+        },
+      },
+    };
+    const linked = await mount({
+      ...outOfSync,
+      familyWebLinks: [{ id: 'argocd-open', url: page }],
+    });
+
+    const open = requireValue(
+      syncRow(linked.overview).querySelector<HTMLAnchorElement>('a[aria-label="Open in Argo CD"]'),
+      'expected the Open in Argo CD link'
+    );
+    await act(async () => open.click());
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
+
+    // Without an address there is nothing to open here; the Actions menu says why.
+    const unlinked = await mount({
+      ...outOfSync,
+      familyWebLinks: [{ id: 'argocd-open', disabledReason: 'No web address is set.' }],
+    });
+    expect(syncRow(unlinked.overview).querySelector('a')).toBeNull();
+  });
+
   it('folds the ApplicationSet template into rows and summarises generators as cards', async () => {
     const { overview: dom, tab } = await mount({
       ...base,

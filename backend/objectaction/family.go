@@ -26,3 +26,21 @@ type FamilyActionAvailability struct {
 	ID             string `json:"id"`
 	DisabledReason string `json:"disabledReason,omitempty"`
 }
+
+// FamilyWebLinkDefinition is a page of an add-on's own web UI that a family
+// offers for some of its objects. Opening one writes nothing to the cluster, so it
+// needs no permission and never runs through RunObjectAction. The family decides
+// which objects offer it and builds the address from what the cluster holds.
+type FamilyWebLinkDefinition struct {
+	// ID is unique across families; the generator emits Label under it.
+	ID    string
+	Label string
+}
+
+// FamilyWebLink is one web page an object offers, as its details or hydrated row
+// report it: its address, or the reason it cannot be opened.
+type FamilyWebLink struct {
+	ID             string `json:"id"`
+	URL            string `json:"url,omitempty"`
+	DisabledReason string `json:"disabledReason,omitempty"`
+}

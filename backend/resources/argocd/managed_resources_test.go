@@ -59,7 +59,7 @@ func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, resolver
 	t.Helper()
 	object := resource("Application", `{"project":"default","destination":`+destination+`}`, status)
 	facts := BuildFacts("cluster-a", object)
-	destinations := NewDestinationResolver("cluster-a", client)
+	destinations := NewResolver("cluster-a", client)
 	destinations.EnrichFacts(context.Background(), object, facts)
 	destinations.EnrichManagedResources(context.Background(), object, facts, resolver, testAPIServer)
 	return facts.Application
