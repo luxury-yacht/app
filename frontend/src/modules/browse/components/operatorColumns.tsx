@@ -1,8 +1,13 @@
 import type { ResourceFamily } from '@core/navigation/resourceFamilies';
 import type { ResourceLink } from '@core/refresh/types';
-import { createTextColumn, withAutoWidthColumns } from '@shared/components/tables/columnFactories';
+import {
+  createStatusChipColumn,
+  createTextColumn,
+  withAutoWidthColumns,
+} from '@shared/components/tables/columnFactories';
 import { createDetailSegmentsColumn } from '@shared/components/tables/detailSegmentsColumn';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
+import { shortRevision } from '@shared/utils/shortRevision';
 import { formatFullDate } from '@/utils/ageFormatter';
 import type { CustomResourceGridRow, useCustomResourceGridParts } from './CustomResourceGridView';
 
@@ -29,6 +34,49 @@ function referenceColumn(
     openReference: parts.openReference,
     navigateReference: parts.navigateReference,
   });
+}
+
+// Whether Flux reconciles the object, shown like Argo CD's Auto Sync chip: green
+// while active, informational while suspended.
+const reconcileStatus = (row: CustomResourceGridRow): { value?: string; presentation?: string } => {
+  if (!row.flux) {
+    return {};
+  }
+  return row.flux.suspended ? { value: 'Suspended' } : { value: 'Active', presentation: 'ready' };
+};
+
+function fluxColumns(parts: Parts): GridColumnDefinition<CustomResourceGridRow>[] {
+  return [
+    createStatusChipColumn<CustomResourceGridRow>('reconcile', 'Reconcile', reconcileStatus, {
+      sortable: false,
+    }),
+    createTextColumn<CustomResourceGridRow>(
+      'revision',
+      'Revision',
+      (row) => (row.flux?.revision ? shortRevision(row.flux.revision) : undefined),
+      {
+        sortable: false,
+        getTitle: (row) =>
+          row.flux?.revision && shortRevision(row.flux.revision) !== row.flux.revision
+            ? row.flux.revision
+            : undefined,
+      }
+    ),
+    // Where the object comes from: the source a deployer or HelmChart reads, or the
+    // address a source fetches.
+    createDetailSegmentsColumn<CustomResourceGridRow>({
+      key: 'source',
+      header: 'Source',
+      getSegments: (row) => {
+        const link = row.flux?.source;
+        const value = link?.ref?.name ?? link?.display?.name ?? row.flux?.url;
+        return value ? [{ value, link }] : undefined;
+      },
+      openReference: parts.openReference,
+      navigateReference: parts.navigateReference,
+    }),
+    text('interval', 'Interval', (row) => row.flux?.interval),
+  ];
 }
 
 const text = (
@@ -78,6 +126,9 @@ export function operatorColumns(
         ),
         text('refreshInterval', 'Refresh', (row) => row.externalSecrets?.refreshInterval),
       ];
+      break;
+    case 'flux':
+      columns = fluxColumns(parts);
       break;
     default:
       columns = [

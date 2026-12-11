@@ -19,6 +19,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/certmanager"
 	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 	"github.com/luxury-yacht/app/backend/resources/externalsecrets"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/luxury-yacht/app/backend/resources/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -105,7 +106,7 @@ func statusPresentation(resource *unstructured.Unstructured, meta metav1.ObjectM
 
 func familyStatus(resource *unstructured.Unstructured, facts Facts) (string, string, string) {
 	for _, project := range []func(*unstructured.Unstructured) (string, string, string, bool){
-		argocd.PrimaryStatus, certmanager.PrimaryStatus, externalsecrets.PrimaryStatus, prometheus.PrimaryStatus,
+		argocd.PrimaryStatus, certmanager.PrimaryStatus, externalsecrets.PrimaryStatus, prometheus.PrimaryStatus, flux.PrimaryStatus,
 	} {
 		if state, label, presentation, ok := project(resource); ok {
 			return state, label, presentation

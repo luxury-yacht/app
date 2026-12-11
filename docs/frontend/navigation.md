@@ -72,7 +72,7 @@ same slot.
 | --- | --- | --- | --- |
 | Cluster: Insights | Overview, Attention, API Resources, Identities | — | — |
 | Cluster: Cluster | Browse, Events | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
-| Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Helm, Prometheus Operator |
+| Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Flux, Helm, Prometheus Operator |
 
 - The cluster scope has two headed sections, Insights then Cluster, listed in
   `CLUSTER_SIDEBAR_SECTIONS`; every cluster descriptor names its
@@ -158,11 +158,13 @@ resource views remain the place to browse and operate on full inventories.
     UID; includes discovered custom resources and Namespace `spec.finalizers`.
   - Objects reporting their own status: Argo CD Applications (sync, health,
     last sync operation phase, active conditions), ApplicationSets (health,
-    True conditions), and Karpenter NodePools (resources over the limit threshold)
+    True conditions), Flux objects (not ready, suspended), and Karpenter
+    NodePools (resources over the limit threshold)
     → `argocd-application-out-of-sync`, `argocd-application-degraded`,
     `argocd-application-missing`, `argocd-application-sync-failed`,
     `argocd-application-error`, `argocd-applicationset-error`,
-    `karpenter-nodepool-near-limit`. An aspect may hold several values; a rule
+    `flux-not-ready` (error: Ready=False not progressing, or Stalled; not while
+    deleting), `flux-suspended` (info), `karpenter-nodepool-near-limit`. An aspect may hold several values; a rule
     matches when any does, and each matching rule adds a cause.
     The NodePool threshold lives with the Karpenter facts, so the Karpenter
     table, NodePool details, and Attention flag the same pools.

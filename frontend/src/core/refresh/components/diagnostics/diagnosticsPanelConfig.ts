@@ -87,6 +87,7 @@ const NAMESPACE_FEATURE_MAP: Record<NamespaceViewType, readonly PermissionFeatur
   argocd: [PERMISSION_FEATURES.namespaceCustom],
   'cert-manager': [PERMISSION_FEATURES.namespaceCustom],
   'external-secrets': [PERMISSION_FEATURES.namespaceCustom],
+  flux: [PERMISSION_FEATURES.namespaceCustom],
   prometheus: [PERMISSION_FEATURES.namespaceCustom],
   helm: [PERMISSION_FEATURES.namespaceHelm],
   events: [PERMISSION_FEATURES.namespaceEvents],

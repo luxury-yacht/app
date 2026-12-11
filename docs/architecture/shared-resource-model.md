@@ -154,7 +154,13 @@ Rules:
   applied the object, but only an Application whose own list includes it
   claims it. A same-named Application that does not is never linked; an Application,
   settings or registrations the caller cannot read leave the name
-  display-only. Both writers of the cached header (the header
+  display-only. It also holds the Flux Kustomization or HelmRelease named by
+  the object's owner labels (`kustomize.toolkit.fluxcd.io/name` and
+  `/namespace`, or the `helm.toolkit.fluxcd.io` pair; both are required),
+  linked only when the catalog holds exactly one such object, reading it shows
+  no `spec.kubeConfig`, and its own `status.inventory` lists this object
+  (`flux.Credits`): a deployer in another cluster can stamp the same labels.
+  Both writers of the cached header (the header
   fetch and custom-resource details) project it through one method
   (`objectDetailProvider.headerMetadata`), so it is never cached without
   `managedBy`.

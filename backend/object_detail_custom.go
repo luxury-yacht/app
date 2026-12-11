@@ -8,6 +8,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -51,6 +52,7 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 	argo.EnrichFacts(ctx, object, details.ArgoCD)
 	catalog := p.gateway.objectCatalogServiceForCluster(clusterID)
 	argo.EnrichManagedResources(ctx, object, details.ArgoCD, catalogObjectFinder(catalog), apiServerAddress(resolved.deps))
+	flux.EnrichManagedResources(clusterID, object, details.Flux, catalogObjectFinder(catalog))
 	details.FamilyWebLinks = argo.WebLinks(ctx, object)
 	details.ResolveLinks(catalog.ResolveRelatedResourceLink)
 	return tagObjectDetail[*customresource.Details](customResourceDetailType, details, nil)
@@ -65,7 +67,7 @@ type objectLookup interface {
 // served version it lists them, only when its current publication confirms
 // them: a row kept from before a partial discovery failure, or one not yet
 // listed after the catalog starts, may name an object deleted since.
-func catalogObjectFinder(catalog objectLookup) argocd.FindObject {
+func catalogObjectFinder(catalog objectLookup) resourcemodel.ObjectFinder {
 	return func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool) {
 		lookup := catalog.LookupObject(namespace, group, kind, name)
 		return lookup.Summary.Ref, lookup.Found && lookup.Confirmed

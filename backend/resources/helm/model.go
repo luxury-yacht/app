@@ -158,7 +158,7 @@ func statusPresentation(rawStatus, description string) resourcemodel.ResourceSta
 	return resourcemodel.ResourceStatusPresentation{
 		Label:        state,
 		State:        state,
-		Presentation: presentationForState(state),
+		Presentation: resourcemodel.HelmReleaseStatusPresentation(state),
 		Reason:       "info.status",
 		Message:      description,
 		Signals:      signals,
@@ -176,17 +176,4 @@ func chartName(rel *release.Release) string {
 		return name
 	}
 	return name + "-" + version
-}
-
-func presentationForState(state string) string {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "deployed", "superseded":
-		return "ready"
-	case "pending-install", "pending-upgrade", "pending-rollback":
-		return "progressing"
-	case "failed", "uninstalled", "uninstalling":
-		return "error"
-	default:
-		return "unknown"
-	}
 }

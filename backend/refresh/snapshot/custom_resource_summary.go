@@ -15,6 +15,7 @@ type CustomResourceSummary struct {
 	Prometheus      *streamrows.PrometheusSummary      `json:"prometheus,omitempty"`
 
 	ArgoCD             *streamrows.ArgoCDSummary               `json:"argoCD,omitempty"`
+	Flux               *streamrows.FluxSummary                 `json:"flux,omitempty"`
 	Karpenter          *streamrows.KarpenterSummary            `json:"karpenter,omitempty"`
 	Ref                resourcemodel.ResourceRef               `json:"ref"`
 	CRDName            string                                  `json:"crdName,omitempty"`
@@ -42,12 +43,16 @@ func (row *CustomResourceSummary) ResolveLinks(resolve func(*resourcemodel.Resou
 	if row.ExternalSecrets != nil {
 		row.ExternalSecrets.Store = resolve(row.ExternalSecrets.Store)
 	}
+	if row.Flux != nil {
+		row.Flux.Source = resolve(row.Flux.Source)
+	}
 }
 
 func CustomResourceSummaryFromNamespace(row streamrows.NamespaceCustomSummary) CustomResourceSummary {
 	return CustomResourceSummary{
 		CertManager: row.CertManager, ExternalSecrets: row.ExternalSecrets, Prometheus: row.Prometheus,
 		ArgoCD:             row.ArgoCD,
+		Flux:               row.Flux,
 		Ref:                row.Ref,
 		CRDName:            row.CRDName,
 		Status:             row.Status,

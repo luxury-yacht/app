@@ -392,6 +392,15 @@ Family specifics:
   exactly one Application of that name is listed, its installation would
   claim the object, and its own resource list includes it (see
   shared-resource-model).
+- **Flux** (`resourceFamily=flux`, namespace and All Namespaces views): the
+  deployers (Kustomization, HelmRelease) and the sources they read
+  (GitRepository, OCIRepository, HelmRepository, HelmChart, Bucket), listed in
+  `flux.Kinds`. A deployer's managed resources (Details only) are its
+  `status.inventory`; they open on the same terms as Argo CD's (the
+  `resourcemodel.ObjectFinder` the catalog backs, confirmed rows only), and
+  never for a deployer with `spec.kubeConfig`, which applies to another cluster.
+  Every kind offers Reconcile and the one of Suspend and Resume its state allows.
+  Objects a deployer applied name it in `managedBy` (see shared-resource-model).
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

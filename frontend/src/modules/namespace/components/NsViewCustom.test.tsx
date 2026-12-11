@@ -397,6 +397,111 @@ describe('NsViewCustom', () => {
     expect(rows()).toHaveLength(3);
   });
 
+  it('lists the namespace’s Flux objects with whether Flux reconciles them, what they applied and where they read from', async () => {
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+    const gitRepository: ObjectIdentity = {
+      group: 'source.toolkit.fluxcd.io',
+      version: 'v1',
+      kind: 'GitRepository',
+      namespace: 'team-a',
+      name: 'platform',
+    };
+    const kustomization: CustomObject = {
+      group: 'kustomize.toolkit.fluxcd.io',
+      version: 'v1',
+      kind: 'Kustomization',
+      resource: 'kustomizations',
+      namespace: 'team-a',
+      name: 'apps',
+      hydrated: {
+        status: 'Ready',
+        statusPresentation: 'ready',
+        flux: {
+          suspended: false,
+          revision: `main@sha1:${commit}`,
+          interval: '10m',
+          source: {
+            ref: {
+              clusterId: dev.clusterId,
+              group: gitRepository.group,
+              version: gitRepository.version,
+              kind: gitRepository.kind,
+              resource: 'gitrepositories',
+              namespace: gitRepository.namespace,
+              name: gitRepository.name,
+            },
+          },
+        },
+      },
+    };
+    const release: CustomObject = {
+      group: 'helm.toolkit.fluxcd.io',
+      version: 'v2',
+      kind: 'HelmRelease',
+      resource: 'helmreleases',
+      namespace: 'team-a',
+      name: 'podinfo',
+      hydrated: {
+        status: 'Ready',
+        statusPresentation: 'ready',
+        flux: { suspended: true, revision: '6.7.1' },
+      },
+    };
+    const repository: CustomObject = {
+      ...kustomization,
+      group: gitRepository.group,
+      kind: 'GitRepository',
+      resource: 'gitrepositories',
+      name: 'platform',
+      hydrated: {
+        status: 'Ready',
+        statusPresentation: 'ready',
+        flux: { suspended: false, url: 'https://github.com/example/platform', interval: '1m' },
+      },
+    };
+    app.servePanel(dev, gitRepository);
+    discoverFamilies(['flux']);
+    serveCustomResources([kustomization, release, repository, rdsInstance], {
+      flux: ['kustomize.toolkit.fluxcd.io', 'helm.toolkit.fluxcd.io', 'source.toolkit.fluxcd.io'],
+    });
+    await start({ namespace: 'team-a', view: 'flux' });
+
+    expect(
+      app.snapshots
+        .reads('catalog')
+        .some(
+          (read) =>
+            read.scope.includes('resourceFamily=flux') && read.scope.includes('namespace=team-a')
+        )
+    ).toBe(true);
+    const row = (name: string) =>
+      requireValue(
+        rows().find((item) => item.querySelector('[data-column="name"]')?.textContent === name),
+        `expected the ${name} row`
+      );
+    const cell = (name: string, column: string) =>
+      row(name).querySelector<HTMLElement>(`[data-column="${column}"]`);
+    expect(rows()).toHaveLength(3);
+    // Reconcile says whether Flux acts on the object: suspended objects are left alone.
+    expect([
+      cell('apps', 'reconcile')?.textContent,
+      cell('podinfo', 'reconcile')?.textContent,
+    ]).toEqual(['Active', 'Suspended']);
+    // A commit shortens as git does, with the full revision on hover.
+    expect(cell('apps', 'revision')?.textContent).toBe('main@sha1:01234567');
+    expect(cell('apps', 'revision')?.querySelector('[title]')?.getAttribute('title')).toBe(
+      `main@sha1:${commit}`
+    );
+    expect(cell('podinfo', 'revision')?.textContent).toBe('6.7.1');
+    // A source shows where it fetches from; a deployer opens the source it reads from.
+    expect(cell('platform', 'source')?.textContent).toBe('https://github.com/example/platform');
+    expect(cell('platform', 'interval')?.textContent).toBe('1m');
+
+    await activate(() => cellButton(row('apps'), 'source').click());
+
+    expect(view.openPanels()).toEqual([inCluster(gitRepository)]);
+  });
+
   it('refreshes an Argo CD Application from its row menu, held to the row’s object', async () => {
     app.backend.answer('RunObjectAction', () => ({}) as never);
     const application: CustomObject = {

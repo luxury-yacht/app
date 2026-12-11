@@ -97,10 +97,13 @@ func attemptFamilyAction(ctx context.Context, deps common.Dependencies, client d
 }
 
 // requireFamilyActionAvailable refuses an object replaced since it was selected,
-// and an action the live object no longer offers.
+// and an action the live object no longer offers or cannot take now.
 func requireFamilyActionAvailable(target ObjectActionTargetRef, live *unstructured.Unstructured, definition objectaction.FamilyActionDefinition) error {
 	if target.UID != "" && string(live.GetUID()) != target.UID {
 		return errorstatus.Conflict(fmt.Errorf("%s %s was replaced since it was selected", target.Kind, target.Name))
+	}
+	if !customresource.FamilyActionOffered(definition, live) {
+		return errorstatus.Conflict(fmt.Errorf("%s no longer applies to %s %s", definition.Label, target.Kind, target.Name))
 	}
 	if reason := customresource.FamilyActionDisabledReason(definition, live); reason != "" {
 		return errorstatus.Conflict(fmt.Errorf("%s is unavailable for %s %s: %s", definition.Label, target.Kind, target.Name, reason))

@@ -243,6 +243,44 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   is display enrichment. The snapshot payload checksum changes the Details
   validator when a registration is renamed or access changes.
 
+## Flux
+
+| API group                     | Kinds                                                         |
+| ----------------------------- | ------------------------------------------------------------- |
+| `kustomize.toolkit.fluxcd.io` | Kustomization                                                 |
+| `helm.toolkit.fluxcd.io`      | HelmRelease                                                   |
+| `source.toolkit.fluxcd.io`    | GitRepository, OCIRepository, HelmRepository, HelmChart, Bucket |
+
+Notification and image-automation kinds and `ExternalArtifact` keep the generic
+view. The app never runs the `flux` CLI or edits what Flux deploys.
+
+- One `namespace-flux` table (namespace and All Namespaces) after the shared
+  status: Reconcile (Active, or Suspended as info), Revision (a trailing
+  40/64-character hash shortened to eight characters by `shortRevision`, the
+  full value in its title), Source (the deployer's source, a HelmChart's
+  source, else a source's URL) and Interval.
+- Status follows Flux's own reading (`flux.PrimaryStatus`): Stalled=True is an
+  error, Reconciling=True with Ready unset or Unknown is progressing, else
+  Ready.
+- Overviews: Status, Reconcile and Interval; then per kind its source and
+  depends-on links (a reference without a namespace uses the object's own;
+  never guessed), path or chart, target namespace, "Remote (kubeConfig)" for a
+  deployer that applies to another cluster, applied and attempted revisions,
+  HelmRelease failure counts and latest release, and a source's URL, ref,
+  revision and fetch time. Yes/No values share `operatorYesNo` with Argo CD.
+- Kustomizations and HelmReleases list `status.inventory` as a Managed
+  Resources section in the Details tab, grouped by kind with Argo CD's
+  grouping (`ManagedResourceGroups`). Objects in the deployer's target
+  namespace, else its own, are named alone. Flux records no status per
+  object, so rows have no chips. A row opens only when the deployer has no
+  `spec.kubeConfig` and this cluster's catalog confirms the object.
+- Every kind offers Reconcile (sets `reconcile.fluxcd.io/requestedAt` as
+  `flux reconcile` does), unavailable while suspended, for an OCI
+  HelmRepository (Flux has no reconciler for it) and while a request is
+  pending (the annotation differs from `status.lastHandledReconcileAt`). Each
+  object offers only the one of Suspend and Resume that changes
+  `spec.suspend`. Flux has no web UI, so there are no web links.
+
 ## cert-manager, External Secrets, Prometheus Operator
 
 | Family              | Namespaced kinds                                                     | Cluster kinds                             |

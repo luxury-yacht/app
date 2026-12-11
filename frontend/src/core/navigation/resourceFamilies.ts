@@ -5,12 +5,13 @@ export const RESOURCE_FAMILY_LABELS = {
   argocd: 'Argo CD',
   'cert-manager': 'cert-manager',
   'external-secrets': 'External Secrets',
+  flux: 'Flux',
   prometheus: 'Prometheus Operator',
 } as const;
 
 export type ResourceFamily = keyof typeof RESOURCE_FAMILY_LABELS;
 export type NamespaceResourceFamily = Exclude<ResourceFamily, 'karpenter'>;
-export type ClusterResourceFamily = Exclude<ResourceFamily, 'argocd' | 'prometheus'>;
+export type ClusterResourceFamily = Exclude<ResourceFamily, 'argocd' | 'flux' | 'prometheus'>;
 
 const rules: readonly {
   group?: string;

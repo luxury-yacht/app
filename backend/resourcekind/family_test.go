@@ -67,3 +67,28 @@ func TestArgoCDFamilyDoesNotIncludeOtherArgoProjects(t *testing.T) {
 		}
 	}
 }
+
+func TestFluxFamilyCoversDeployersAndSourcesOnly(t *testing.T) {
+	for _, input := range []struct{ group, kind string }{
+		{"kustomize.toolkit.fluxcd.io", "Kustomization"}, {"helm.toolkit.fluxcd.io", "HelmRelease"},
+		{"source.toolkit.fluxcd.io", "GitRepository"}, {"source.toolkit.fluxcd.io", "OCIRepository"},
+		{"source.toolkit.fluxcd.io", "HelmRepository"}, {"source.toolkit.fluxcd.io", "HelmChart"},
+		{"source.toolkit.fluxcd.io", "Bucket"},
+	} {
+		if got := FamilyForResource(input.group, input.kind, true); got != FluxFamily {
+			t.Errorf("expected Flux family for %+v, got %q", input, got)
+		}
+	}
+	for _, input := range []struct {
+		group, kind string
+		namespaced  bool
+	}{
+		{"source.toolkit.fluxcd.io", "ExternalArtifact", true}, {"image.toolkit.fluxcd.io", "ImagePolicy", true},
+		{"notification.toolkit.fluxcd.io", "Alert", true}, {"kustomize.toolkit.fluxcd.io", "Kustomization", false},
+		{"kustomize.config.k8s.io", "Kustomization", true},
+	} {
+		if got := FamilyForResource(input.group, input.kind, input.namespaced); got != "" {
+			t.Errorf("unexpected family %q for %+v", got, input)
+		}
+	}
+}

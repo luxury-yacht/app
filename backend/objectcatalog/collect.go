@@ -20,6 +20,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/apiextensions"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/luxury-yacht/app/backend/resources/karpenter"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -385,8 +386,8 @@ func catalogCRDDefinition(item metav1.Object) *apiextensions.Definition {
 }
 
 // reportedObjectStatuses reads the statuses an object reports for Attention, and whether
-// its kind reports any. Argo CD Applications and ApplicationSets and Karpenter NodePools
-// report them; they are read here because the catalog is the only source that watches
+// its kind reports any. Argo CD Applications and ApplicationSets, Flux objects and Karpenter
+// NodePools report them; they are read here because the catalog is the only source that watches
 // custom resources with their full content.
 func reportedObjectStatuses(item metav1.Object) (reportedStatusValues, bool) {
 	object, ok := item.(*unstructuredv1.Unstructured)
@@ -401,10 +402,24 @@ func reportedObjectStatuses(item metav1.Object) (reportedStatusValues, bool) {
 			ReportedStatusConditions: status.Conditions,
 		}), true
 	}
+	if status, ok := flux.ReportedAttentionStatus(object); ok {
+		return fluxReportedStatuses(status), true
+	}
 	if warnings, ok := karpenter.LimitWarnings(object); ok {
 		return newReportedStatusValues(map[string][]string{ReportedStatusLimits: warnings}), true
 	}
 	return reportedUnstructuredHealth(object)
+}
+
+func fluxReportedStatuses(status flux.AttentionStatus) reportedStatusValues {
+	statuses := map[string][]string{}
+	if status.NotReady {
+		statuses[ReportedStatusConditions] = []string{"Ready"}
+	}
+	if status.Suspended {
+		statuses[ReportedStatusReconcile] = []string{"Suspended"}
+	}
+	return newReportedStatusValues(statuses)
 }
 
 func reportedValue(value string) []string {

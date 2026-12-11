@@ -152,6 +152,7 @@ export const normalizeHydratedCustomRow = (row: unknown): CatalogBackedCustomRes
     ),
     prometheus: optionalObject<CatalogBackedCustomResourceRow['prometheus']>(record.prometheus),
     argoCD: optionalObject<CatalogBackedCustomResourceRow['argoCD']>(record.argoCD),
+    flux: optionalObject<CatalogBackedCustomResourceRow['flux']>(record.flux),
     karpenter: optionalObject<CatalogBackedCustomResourceRow['karpenter']>(record.karpenter),
     status: optionalString(record.status),
     statusState: optionalString(record.statusState),

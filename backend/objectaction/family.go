@@ -13,6 +13,12 @@ type FamilyActionDefinition struct {
 	// Family and Kinds name the objects the action is declared for.
 	Family string
 	Kinds  []string
+	// Offered reports whether the action applies to the object in its current
+	// state, as Suspend applies only to an object that is not suspended. An
+	// object lists only the actions it is offered, and the backend refuses one
+	// the live object no longer is. Nil offers the action to every object of its
+	// kinds.
+	Offered func(object *unstructured.Unstructured) bool
 	// DisabledReason says why the live object cannot take the action now, or
 	// returns "" when it can.
 	DisabledReason func(object *unstructured.Unstructured) string

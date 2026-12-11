@@ -153,7 +153,9 @@ failure behavior, and diagnostics.
   object panel's Actions menu and those tables' row menus offer them, labeled
   from the vocabulary and shown disabled with that reason; batch and Browse
   rows (which carry no live object) do not. The gate is patch on the object
-  itself, the same answer Edit YAML uses. The backend refuses an ID not
+  itself, the same answer Edit YAML uses. An action may apply only in some
+  states (`Offered`; Flux offers Suspend or Resume, never both): details and
+  rows list only offered actions. The backend refuses an ID not
   declared for the target's family and kind (`BadRequest`), then checks patch,
   reads the object, and refuses a replaced object or an action it no longer
   offers (`Conflict`) before sending the patch. The patch carries the UID and

@@ -41,6 +41,25 @@ export interface ExternalSecretsSummary {
 }
 
 /**
+ * FluxSummary holds the focused fields used by the Flux table.
+ */
+export interface FluxSummary {
+    "suspended": boolean;
+    "revision"?: string;
+    "interval"?: string;
+
+    /**
+     * Source is the source a deployer or HelmChart reads from.
+     */
+    "source"?: resourcemodel$0.ResourceLink | null;
+
+    /**
+     * URL is where a source fetches from.
+     */
+    "url"?: string;
+}
+
+/**
  * KarpenterSummary contains only the facts shown in the Karpenter table. LimitUsage
  * supplies NodePool usage, computed by the Karpenter facts; scheduling and provider
  * configuration belong to the rich detail DTO.

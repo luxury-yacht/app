@@ -99,10 +99,14 @@ const (
 	ReportedStatusRenewal    = "renewal"
 	// ReportedStatusLimits lists the resources an object uses too much of its limit for.
 	ReportedStatusLimits = "limits"
+	// ReportedStatusReconcile is "Suspended" when the object's controller is told not to
+	// reconcile it.
+	ReportedStatusReconcile = "reconcile"
 )
 
 var reportedAspects = [...]string{
 	ReportedStatusSync, ReportedStatusHealth, ReportedStatusOperation, ReportedStatusConditions, ReportedStatusLimits, ReportedStatusExpiration, ReportedStatusRenewal,
+	ReportedStatusReconcile,
 }
 
 // reportedValueSeparator joins an aspect's values; reported values (Argo CD statuses,

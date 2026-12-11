@@ -293,6 +293,7 @@ type NamespaceCustomSummary struct {
 	Prometheus      *PrometheusSummary      `json:"prometheus,omitempty"`
 
 	ArgoCD             *ArgoCDSummary                 `json:"argoCD,omitempty"`
+	Flux               *FluxSummary                   `json:"flux,omitempty"`
 	Ref                resourcemodel.ResourceRef      `json:"ref"`
 	CRDName            string                         `json:"crdName,omitempty"`
 	Status             string                         `json:"status,omitempty"`
@@ -320,6 +321,17 @@ type ArgoCDSummary struct {
 	Project              string `json:"project,omitempty"`
 	Destination          string `json:"destination,omitempty"`
 	DestinationNamespace string `json:"destinationNamespace,omitempty"`
+}
+
+// FluxSummary holds the focused fields used by the Flux table.
+type FluxSummary struct {
+	Suspended bool   `json:"suspended"`
+	Revision  string `json:"revision,omitempty"`
+	Interval  string `json:"interval,omitempty"`
+	// Source is the source a deployer or HelmChart reads from.
+	Source *resourcemodel.ResourceLink `json:"source,omitempty"`
+	// URL is where a source fetches from.
+	URL string `json:"url,omitempty"`
 }
 
 // KarpenterSummary contains only the facts shown in the Karpenter table. LimitUsage

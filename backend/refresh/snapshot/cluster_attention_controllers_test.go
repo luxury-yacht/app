@@ -100,3 +100,59 @@ func attentionControllerFixture(now time.Time, group, kind, namespace, condition
 		"status":   map[string]any{"conditions": []any{map[string]any{"type": condition, "status": status, "reason": reason}}},
 	}}
 }
+
+// Every Flux kind reports Ready; one that failed (Ready=False, or Stalled) is an
+// error, a suspended one is noted, and one still reconciling is neither.
+func TestAttentionReportsFluxObjectsNotReadyOrSuspended(t *testing.T) {
+	now := time.Date(2026, time.December, 11, 12, 0, 0, 0, time.UTC)
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, func() time.Time { return now })
+	t.Cleanup(index.stopForTest)
+	kustomization := resourcekind.Identity{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "Kustomization", Resource: "kustomizations", Namespaced: true}
+	release := resourcekind.Identity{Group: "helm.toolkit.fluxcd.io", Version: "v2", Kind: "HelmRelease", Resource: "helmreleases", Namespaced: true}
+	repository := resourcekind.Identity{Group: "source.toolkit.fluxcd.io", Version: "v1", Kind: "GitRepository", Resource: "gitrepositories", Namespaced: true}
+	fixture := func(identity resourcekind.Identity, conditions ...map[string]any) *unstructured.Unstructured {
+		object := attentionControllerFixture(now, identity.Group, identity.Kind, "flux-system", "Ready", "True", "Succeeded")
+		object.SetAPIVersion(identity.Group + "/" + identity.Version)
+		if len(conditions) > 0 {
+			list := make([]any, len(conditions))
+			for index, condition := range conditions {
+				list[index] = condition
+			}
+			require.NoError(t, unstructured.SetNestedSlice(object.Object, list, "status", "conditions"))
+		}
+		return object
+	}
+	condition := func(kind, status, reason string) map[string]any {
+		return map[string]any{"type": kind, "status": status, "reason": reason}
+	}
+	suspended := fixture(release)
+	require.NoError(t, unstructured.SetNestedField(suspended.Object, true, "spec", "suspend"))
+
+	for _, test := range []struct {
+		name     string
+		identity resourcekind.Identity
+		object   *unstructured.Unstructured
+		cause    string
+		severity AttentionSeverity
+	}{
+		{"failed", kustomization, fixture(kustomization, condition("Ready", "False", "ReconciliationFailed")), "flux-not-ready", AttentionSeverityError},
+		{"stalled", repository, fixture(repository, condition("Stalled", "True", "InvalidURL"), condition("Ready", "False", "InvalidURL")), "flux-not-ready", AttentionSeverityError},
+		{"suspended", release, suspended, "flux-suspended", AttentionSeverityInfo},
+		{"reconciling", kustomization, fixture(kustomization, condition("Reconciling", "True", "Progressing"), condition("Ready", "Unknown", "Progressing")), "", ""},
+		{"ready", repository, fixture(repository), "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index.ReplaceReportedStatuses([]objectcatalog.ReportedStatus{attentionControllerStatus(t, meta, test.identity, test.object)})
+			rows := index.Snapshot()
+			if test.cause == "" {
+				require.Empty(t, rows)
+				return
+			}
+			require.Len(t, rows, 1)
+			require.Equal(t, test.identity.Kind, rows[0].Ref.Kind)
+			require.Equal(t, []string{test.cause}, attentionCauseTypes(rows[0].Causes))
+			require.Equal(t, test.severity, rows[0].Severity)
+		})
+	}
+}

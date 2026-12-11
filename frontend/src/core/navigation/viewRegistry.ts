@@ -428,6 +428,16 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   {
     scope: 'namespace',
     sidebarGroup: 'extensions',
+    id: 'flux',
+    resourceFamily: 'flux',
+    label: 'Flux',
+    description: 'View Flux Kustomizations, Helm releases, and sources',
+    keywords: ['flux', 'fluxcd', 'gitops', 'kustomizations', 'helmreleases', 'gitrepositories'],
+    supportsAllNamespaces: true,
+  },
+  {
+    scope: 'namespace',
+    sidebarGroup: 'extensions',
     id: 'helm',
     listDomain: 'namespace-helm',
     supportsAllNamespaces: true,

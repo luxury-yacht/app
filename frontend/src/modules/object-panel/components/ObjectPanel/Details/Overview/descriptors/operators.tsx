@@ -36,6 +36,7 @@ export const operatorDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'resourceFamily',
     'karpenter',
     'argoCD',
+    'flux',
     'conditions',
     'familyActions',
     'familyWebLinks',
