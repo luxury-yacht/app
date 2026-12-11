@@ -6,6 +6,11 @@
  */
 
 import { TABS } from '@modules/object-panel/components/ObjectPanel/constants';
+import {
+  familyTabLabel,
+  panelFamilyTab,
+  type TabbedFamily,
+} from '@modules/object-panel/components/ObjectPanel/familyTab';
 import type {
   ComputedCapabilities,
   PanelObjectData,
@@ -44,6 +49,7 @@ type PanelTab = (typeof TABS)[keyof typeof TABS];
 
 interface TabContext {
   facets: KindFacets | null;
+  family: TabbedFamily | undefined;
   objectData: PanelObjectData | null;
   capabilities: ComputedCapabilities;
   isHelmRelease: boolean;
@@ -55,6 +61,7 @@ interface TabContext {
 // manifest and values from the Helm path instead of the object.
 const TAB_GATES: Record<PanelTab['id'], (context: TabContext) => boolean> = {
   details: () => true,
+  family: ({ family }) => family !== undefined,
   explain: ({ facets }) => facets?.panel.explainTab ?? false,
   map: ({ objectData }) => hasCompleteObjectMapReference(objectData),
   pods: ({ facets }) => (facets?.panel.pods ?? 'none') !== 'none',
@@ -77,6 +84,7 @@ const TAB_UNDECIDED: Partial<Record<PanelTab['id'], (context: TabContext) => boo
 
 const ORDERED_TABS: readonly PanelTab[] = [
   TABS.DETAILS,
+  TABS.FAMILY,
   TABS.EXPLAIN,
   TABS.MAP,
   TABS.PODS,
@@ -99,14 +107,18 @@ export const useObjectPanelTabs = ({
   currentTab,
 }: UseObjectPanelTabsArgs): ObjectPanelTabsResult => {
   const { availableTabs, undecidedTabs } = useMemo(() => {
+    const family = panelFamilyTab(objectData);
     const context: TabContext = {
       facets: lookupKindFacets(objectData),
+      family,
       objectData,
       capabilities,
       isHelmRelease,
     };
     return {
-      availableTabs: ORDERED_TABS.filter((tab) => TAB_GATES[tab.id](context)),
+      availableTabs: ORDERED_TABS.filter((tab) => TAB_GATES[tab.id](context)).map((tab) =>
+        tab.id === TABS.FAMILY.id && family ? { ...tab, label: familyTabLabel(family) } : tab
+      ),
       undecidedTabs: ORDERED_TABS.filter((tab) => TAB_UNDECIDED[tab.id]?.(context) ?? false),
     };
   }, [capabilities, isHelmRelease, objectData]);

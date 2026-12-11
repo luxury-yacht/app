@@ -2,25 +2,34 @@ import { CurrentObjectPanelContext } from '@modules/object-panel/hooks/useObject
 import type { Meta, StoryObj } from '@storybook/react';
 import type { CustomResourceDetails } from '@/core/refresh/types';
 import { SidebarProvidersDecorator } from '../../../../../../../.storybook/decorators/SidebarProvidersDecorator';
+import FamilyTab from '../FamilyTab';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import { OverviewRenderer } from './OverviewRenderer';
 import '../DetailsTab.css';
 import '../../shared.css';
 import '@/App.css';
 
-function ArgoCDOverviewPreview({ detail }: Readonly<{ detail: CustomResourceDetails }>) {
+// `view` picks the Details Overview or the panel's Argo CD tab for the same object.
+function ArgoCDOverviewPreview({
+  detail,
+  view = 'overview',
+}: Readonly<{ detail: CustomResourceDetails; view?: 'overview' | 'tab' }>) {
   const descriptor = resolveOverviewDescriptor({ detailType: 'customresource', details: detail });
   return (
     <CurrentObjectPanelContext.Provider
       value={{ objectData: null, panelId: null, creationTimestamp: '2026-09-01T12:00:00Z' }}
     >
       <div className="app">
-        <div className="object-panel-section">
-          <div className="object-panel-section-title">Overview</div>
-          <div className="object-panel-section-grid">
-            {descriptor && <OverviewRenderer descriptor={descriptor} data={detail} />}
+        {view === 'tab' ? (
+          <FamilyTab family="argocd" details={detail} />
+        ) : (
+          <div className="object-panel-section">
+            <div className="object-panel-section-title">Overview</div>
+            <div className="object-panel-section-grid">
+              {descriptor && <OverviewRenderer descriptor={descriptor} data={detail} />}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </CurrentObjectPanelContext.Provider>
   );
@@ -387,3 +396,10 @@ export const AppProject: Story = {
     },
   },
 };
+
+// The panel's Argo CD tab for the same objects: the sections the Overview leaves out.
+export const ApplicationTab: Story = { args: { ...ApplicationDegraded.args, view: 'tab' } };
+// Three sources (Git path, Helm chart, values ref) with their resolved revisions.
+export const ApplicationSourcesTab: Story = { args: { ...Application.args, view: 'tab' } };
+export const ApplicationSetTab: Story = { args: { ...ApplicationSet.args, view: 'tab' } };
+export const AppProjectTab: Story = { args: { ...AppProject.args, view: 'tab' } };

@@ -1,5 +1,7 @@
+import { ExternalLink } from '@shared/components/ExternalLink';
 import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip } from '@shared/components/StatusChip';
+import Tooltip from '@shared/components/Tooltip';
 import { backendStatusChipVariant } from '@shared/utils/backendStatusPresentation';
 import {
   resourceLinkDisplayKind,
@@ -28,13 +30,14 @@ import type {
 } from '@/core/refresh/types';
 import { formatFullDate } from '@/utils/ageFormatter';
 import { ConditionChips } from './shared/ConditionChips';
+// Every titled section here belongs to the Argo CD tab; the Overview keeps rows only.
 import {
   OperatorCard as Card,
   OperatorFields as Fields,
   OperatorList as List,
   OperatorMessage as Message,
   operatorListValue,
-  OperatorSection as Section,
+  FamilyTabSection as Section,
 } from './shared/OperatorOverview';
 
 function Badge({
@@ -160,38 +163,121 @@ function destinationValue(destination: ArgoCDDestination): ReactNode | undefined
   );
 }
 
-const repoLeaf = (repoURL = ''): string => {
-  let end = repoURL.length;
-  // Scan from the end to avoid regex backtracking on long slash runs.
-  while (end > 0 && repoURL[end - 1] === '/') {
-    end--;
+// A repository address as a name (its path) and host: web, ssh:// and oci:// URLs, and scp-style
+// git@host:path. Splitting on slashes avoids regex backtracking on long slash runs.
+const repositoryParts = (repoURL: string): { name: string; host: string } => {
+  let host = '';
+  let path = repoURL;
+  const scpStyle = /^[^@/:]+@([^/:]+):(.*)$/.exec(repoURL);
+  if (scpStyle) {
+    [, host, path] = scpStyle;
+  } else {
+    try {
+      const url = new URL(repoURL);
+      host = url.host;
+      path = url.pathname;
+    } catch {
+      // Not a URL: the whole address is its name.
+    }
   }
-  const trimmed = repoURL.slice(0, end).replace(/\.git$/, '');
-  return trimmed.slice(trimmed.lastIndexOf('/') + 1);
+  const name = path
+    .split('/')
+    .filter(Boolean)
+    .join('/')
+    .replace(/\.git$/, '');
+  return name ? { name, host } : { name: host || repoURL, host: '' };
 };
 
-// A source is known by its name, else its chart, else the repository's last path segment.
-const sourceTitle = (source: ArgoCDSource, index: number): string =>
-  source.name || source.chart || repoLeaf(source.repoURL) || `Source ${index + 1}`;
+const sourceType = (source: ArgoCDSource): string => {
+  if (source.chart) {
+    return 'Helm';
+  }
+  return source.repoURL?.startsWith('oci://') ? 'OCI' : 'Git';
+};
 
-function SourceCard({ source, index }: Readonly<{ source: ArgoCDSource; index: number }>) {
+// Only web addresses open in the browser; SSH (git@host:path) and OCI addresses stay text, so
+// cluster data never hands the system another URL scheme.
+const webAddress = (value: string): boolean => {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+// The repository's name, opening in the browser when it is a web address; the full address shows
+// on hover because the name leaves out the scheme and `.git`.
+function RepositoryTitle({ repoURL, name }: Readonly<{ repoURL: string; name: string }>) {
+  const label = webAddress(repoURL) ? (
+    <ExternalLink href={repoURL} source="ArgoCDSources" className="object-panel-link">
+      {name}
+    </ExternalLink>
+  ) : (
+    name
+  );
+  return name === repoURL ? label : <Tooltip content={repoURL}>{label}</Tooltip>;
+}
+
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+
+// A commit id shortens to 8 characters as git does; the full id is the tooltip.
+function ResolvedRevision({ revision }: Readonly<{ revision: string }>) {
+  return COMMIT_ID.test(revision) ? (
+    <Tooltip content={revision} triggerLabel={revision}>
+      <span>{revision.slice(0, 8)}</span>
+    </Tooltip>
+  ) : (
+    revision
+  );
+}
+
+// What the source asks for, and what Argo CD resolved it to when that differs.
+function revisionValue(target?: string, resolved?: string): ReactNode | undefined {
+  if (!target && !resolved) {
+    return undefined;
+  }
+  const shown = resolved && resolved !== target ? resolved : undefined;
+  return (
+    <span key="revision" className="overview-value-mono">
+      {target}
+      {!!target && !!shown && ' → '}
+      {!!shown && <ResolvedRevision revision={shown} />}
+    </span>
+  );
+}
+
+function SourceCard({
+  source,
+  index,
+  resolved,
+}: Readonly<{ source: ArgoCDSource; index: number; resolved?: string }>) {
+  const repository = repositoryParts(source.repoURL ?? '');
   return (
     <Card
-      title={sourceTitle(source, index)}
-      meta={source.path || undefined}
-      tag={source.targetRevision || undefined}
+      lead={<StatusChip variant="info">{sourceType(source)}</StatusChip>}
+      title={
+        source.repoURL ? (
+          <RepositoryTitle repoURL={source.repoURL} name={repository.name} />
+        ) : (
+          `Source ${index + 1}`
+        )
+      }
+      meta={repository.host || undefined}
     >
       <Fields
         fields={[
+          ['Name', source.name],
           [
-            'Repository',
-            source.repoURL ? (
-              <span key="repository" className="overview-value-mono">
-                {source.repoURL}
+            'Path',
+            source.path ? (
+              <span key="path" className="overview-value-mono">
+                {source.path}
               </span>
             ) : undefined,
           ],
-          ['Chart', source.name ? source.chart : undefined],
+          ['Chart', source.chart],
+          ['Revision', revisionValue(source.targetRevision, resolved)],
           ['Ref', source.ref],
         ]}
       />
@@ -208,7 +294,7 @@ function Sources({
   const sources = spec.sources?.length ? spec.sources : singleSource;
   if (!sources.length) {
     return revisions?.length ? (
-      <Section title="Deployed Revisions">
+      <Section title="Resolved Revisions">
         <List values={revisions} />
       </Section>
     ) : null;
@@ -220,11 +306,10 @@ function Sources({
           sources,
           (source) => `${source.repoURL}:${source.path}:${source.chart}:${source.ref}`
         ).map(({ key, value }, index) => (
-          <SourceCard key={key} source={value} index={index} />
+          // Argo CD records one resolved revision per source, in the sources' order.
+          <SourceCard key={key} source={value} index={index} resolved={revisions?.[index]} />
         ))}
       </div>
-      {/* Revisions stay a separate list: the facts do not say which source each one belongs to. */}
-      <Fields fields={[['Deployed Revisions', operatorListValue(revisions)]]} />
     </Section>
   );
 }
@@ -240,6 +325,17 @@ const automationSummary = (automated?: ArgoCDAutomatedSync): string => {
   ].filter(Boolean);
   return ['Enabled', ...flags].join(' · ');
 };
+
+// The Argo CD panel tab: each kind's in-depth sections, under the Overview's status and rows.
+export function ArgoCDTab({ facts }: Readonly<{ facts: ArgoCDFacts }>) {
+  return (
+    <>
+      {!!facts.application && <ArgoCDApplicationTab facts={facts.application} />}
+      {!!facts.applicationSet && <ArgoCDApplicationSetTab facts={facts.applicationSet} />}
+      {!!facts.project && <ArgoCDProjectTab facts={facts.project} />}
+    </>
+  );
+}
 
 function SyncPolicy({
   policy,
@@ -400,28 +496,45 @@ function SyncHistory({ history }: Readonly<{ history?: ArgoCDSyncHistoryEntry[] 
   ) : null;
 }
 
+// The count with how many are out of sync, at a glance; the Argo CD tab lists them.
+const managedResourceSummary = (facts: ArgoCDApplicationFacts): string | undefined => {
+  if (facts.resourceCount === undefined) {
+    return undefined;
+  }
+  const outOfSync = facts.resources?.filter((resource) => resource.sync === 'OutOfSync').length;
+  return outOfSync
+    ? `${facts.resourceCount} · ${outOfSync} out of sync`
+    : String(facts.resourceCount);
+};
+
+// The Overview's single-value rows; ArgoCDApplicationTab holds the in-depth sections.
 export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
   const owner = resourceLinkToObjectReference(facts.applicationSet);
   return (
+    <Fields
+      fields={[
+        ['Project', facts.spec.project],
+        ['Destination', destinationValue(facts.spec.destination)],
+        ['Namespace', facts.spec.destination.namespace],
+        [
+          'ApplicationSet',
+          owner ? (
+            <ObjectPanelLink key="applicationSet" objectRef={owner}>
+              {owner.name}
+            </ObjectPanelLink>
+          ) : undefined,
+        ],
+        ['Managed Resources', managedResourceSummary(facts)],
+      ]}
+    />
+  );
+}
+
+function ArgoCDApplicationTab({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
+  return (
     <>
-      <Fields
-        fields={[
-          ['Project', facts.spec.project],
-          ['Destination', destinationValue(facts.spec.destination)],
-          ['Namespace', facts.spec.destination.namespace],
-          [
-            'ApplicationSet',
-            owner ? (
-              <ObjectPanelLink key="applicationSet" objectRef={owner}>
-                {owner.name}
-              </ObjectPanelLink>
-            ) : undefined,
-          ],
-          ['Managed Resources', facts.resourceCount],
-        ]}
-      />
-      <Sources spec={facts.spec} revisions={facts.revisions} />
       <SyncPolicy policy={facts.spec.syncPolicy} always />
+      <Sources spec={facts.spec} revisions={facts.revisions} />
       <ManagedResources facts={facts} />
       <SyncHistory history={facts.history} />
     </>
@@ -448,18 +561,24 @@ function Generators({ generators }: Readonly<{ generators?: ArgoCDGenerator[] }>
   ) : null;
 }
 
+// The Overview's single-value rows; ArgoCDApplicationSetTab holds the in-depth sections.
 export function ArgoCDApplicationSet({ facts }: Readonly<{ facts: ArgoCDApplicationSetFacts }>) {
   return (
+    <Fields
+      fields={[
+        ['Template', facts.templateName],
+        ['Project', facts.template.project],
+        ['Destination', destinationValue(facts.template.destination)],
+        ['Namespace', facts.template.destination.namespace],
+        ['Go Template', facts.goTemplate === undefined ? undefined : yesNo(facts.goTemplate)],
+      ]}
+    />
+  );
+}
+
+function ArgoCDApplicationSetTab({ facts }: Readonly<{ facts: ArgoCDApplicationSetFacts }>) {
+  return (
     <>
-      <Fields
-        fields={[
-          ['Template', facts.templateName],
-          ['Project', facts.template.project],
-          ['Destination', destinationValue(facts.template.destination)],
-          ['Namespace', facts.template.destination.namespace],
-          ['Go Template', facts.goTemplate === undefined ? undefined : yesNo(facts.goTemplate)],
-        ]}
-      />
       <Generators generators={facts.generators} />
       <Sources spec={facts.template} title="Template Sources" />
       <SyncPolicy policy={facts.template.syncPolicy} title="Template Sync Policy" />
@@ -609,10 +728,33 @@ function ProjectSyncWindows({ windows }: Readonly<{ windows?: ArgoCDSyncWindow[]
   ) : null;
 }
 
+// The Overview keeps the description; ArgoCDProjectTab holds the project's rules.
 export function ArgoCDProject({ facts }: Readonly<{ facts: ArgoCDProjectFacts }>) {
+  return <Message label="Description" text={facts.description} />;
+}
+
+const projectRuleLists = (facts: ArgoCDProjectFacts) => [
+  facts.sourceRepos,
+  facts.sourceNamespaces,
+  facts.destinations,
+  facts.clusterResourceWhitelist,
+  facts.clusterResourceBlacklist,
+  facts.namespaceResourceWhitelist,
+  facts.namespaceResourceBlacklist,
+  facts.roles,
+  facts.syncWindows,
+];
+
+function ArgoCDProjectTab({ facts }: Readonly<{ facts: ArgoCDProjectFacts }>) {
+  if (!projectRuleLists(facts).some((list) => list?.length)) {
+    return (
+      <div className="object-panel-empty-state">
+        <p>This project lists no sources, destinations, resource rules, roles or sync windows.</p>
+      </div>
+    );
+  }
   return (
     <>
-      <Message label="Description" text={facts.description} />
       {!!(facts.sourceRepos?.length || facts.sourceNamespaces?.length) && (
         <Section title="Source Access">
           <Fields

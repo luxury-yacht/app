@@ -299,6 +299,58 @@ describe('useObjectPanelTabs', () => {
     expect(shownLabels).toEqual(['Details', 'Logs', 'Events', 'YAML']);
   });
 
+  // An add-on family with its own tab shows it right after Details, named for the family; the
+  // family is known from the object's identity, so the tab is there before details load.
+  it.each([
+    ['Application', 'applications'],
+    ['ApplicationSet', 'applicationsets'],
+    ['AppProject', 'appprojects'],
+  ])('offers an Argo CD tab right after Details for an Argo CD %s', async (kind) => {
+    await start();
+    await view.show(
+      <TabsProbe
+        objectData={inCluster({
+          group: 'argoproj.io',
+          version: 'v1alpha1',
+          kind,
+          namespace: 'team-a',
+          name: 'shop',
+        })}
+      />
+    );
+
+    expect(shownLabels).toEqual(['Details', 'Argo CD', 'Logs', 'Events', 'YAML']);
+  });
+
+  it('offers no family tab to an add-on family without one or to other Argo products', async () => {
+    await start();
+    await view.show(
+      <TabsProbe
+        objectData={inCluster({
+          group: 'cert-manager.io',
+          version: 'v1',
+          kind: 'Certificate',
+          namespace: 'team-a',
+          name: 'web-tls',
+        })}
+      />
+    );
+    expect(shownLabels).toEqual(['Details', 'Logs', 'Events', 'YAML']);
+
+    await view.show(
+      <TabsProbe
+        objectData={inCluster({
+          group: 'argoproj.io',
+          version: 'v1alpha1',
+          kind: 'Workflow',
+          namespace: 'team-a',
+          name: 'build',
+        })}
+      />
+    );
+    expect(shownLabels).toEqual(['Details', 'Logs', 'Events', 'YAML']);
+  });
+
   // Representative cluster-scoped, RBAC, and core kinds; objectPanelRef.test.ts owns the table.
   it.each([
     { group: 'networking.k8s.io', version: 'v1', kind: 'IngressClass', namespace: '' },

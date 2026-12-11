@@ -11,7 +11,7 @@ without leaving Luxury Yacht.
 
 ## Target model
 
-1. An Application's Overview lists the resources Argo CD manages, with Argo's
+1. An Application's Argo CD tab lists the resources Argo CD manages, with Argo's
    per-resource sync and health, problems first, each an openable link when its
    identity resolves in this cluster.
 2. Add-on families can declare object actions in the backend, through the same
@@ -19,7 +19,7 @@ without leaving Luxury Yacht.
    actions. Argo CD declares Refresh, Hard Refresh, and Sync.
 3. Any object Argo CD tracks by annotation shows a "Managed by" link to its
    Application.
-4. An Application's Overview shows its sync history.
+4. An Application's Argo CD tab shows its sync history.
 
 ## Non-goals
 
@@ -237,6 +237,14 @@ So add one data-driven slot, used only by families:
       newest first; render beside Managed Resources like Helm history.
       (`argocd.BuildDetailFacts`, Details only; Sync History cards after
       Managed Resources.) Not yet seen against a live Argo CD.
+
+### Layout — Argo CD tab
+
+- [x] Argo CD objects get their own panel tab after Details (`familyTab.ts`,
+      `Details/FamilyTab.tsx`), each in-depth part its own panel section. The
+      Overview keeps the status block and single-value rows, with Managed
+      Resources as a count plus how many are out of sync. Application tab order:
+      Sync Policy, Sources, Managed Resources, Sync History.
 
 ## Open questions
 

@@ -21,6 +21,13 @@ boundaries, and projection ownership follow the
   layout transformations absent from the live view.
 - Overviews use the shared frame, kind-specific summaries, and labeled
   sections. Omit empty sections; keep meaningful zero values.
+- A family whose in-depth content outgrows the Overview gets its own panel tab
+  (`familyTab.ts`; Argo CD only today), right after Details and labelled with
+  the family name. The family comes from the object's identity through the
+  generated family rules, so the tab shows before details load. The tab renders
+  the same details snapshot (no extra requests), each part its own panel
+  section (`FamilyTabSection`); the Overview keeps status and single-value
+  rows. Other families keep everything in the Overview.
 - Identifiers and values stay selectable and copyable, including repeated
   lists and tooltip content; check selection under the production `.app` CSS
   reset, including text-bearing descendants.
@@ -119,18 +126,23 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Namespace. Health and sync are independent backend projections (a synced
   Application can be degraded). ApplicationSet health follows ErrorOccurred and
   ResourcesUpToDate conditions; AppProject has no inferred health.
-- Overview content: Application sources, destination, declared sync policy,
-  deployed revisions, last operation; ApplicationSet generators, base template,
-  and application-management policy; AppProject repositories, destinations,
-  resource permissions, roles, and sync windows. Conditions use `StatusChip`
+- Content: Application sources, destination, declared sync policy, resolved
+  revisions, last operation; ApplicationSet generators, base template, and
+  application-management policy; AppProject repositories, destinations,
+  resource permissions, roles, and sync windows. The Details Overview keeps
+  the status block and single-value rows; every titled section below is a
+  section of the panel's Argo CD tab. Application tab order: Sync Policy,
+  Sources, Managed Resources, Sync History. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
 - Application layout: Health (chip, message beneath), Sync, **Last Sync** (last
   operation's phase chip via backend `phasePresentation`, started/finished from
   the shared local date formatter, operation message), Conditions; then rows
   for Project, Destination (name or resolved name with server beside it, else
-  server alone), Namespace, ApplicationSet, Managed Resources (count).
-- Managed Resources section (Details only; table rows never carry it): one row
+  server alone), Namespace, ApplicationSet, Managed Resources (count, plus
+  how many are `OutOfSync` when any are).
+- Managed Resources section (details snapshot only; table rows never carry
+  it): one row
   per `status.resources` entry, grouped under a heading per API group and kind
   (the group is named only when two groups share a kind name). Each row leads
   with Argo CD's sync and health chips, then the object as a link or plain
@@ -144,7 +156,7 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Kinds without an Argo CD health check show no health. When
   `status.resourceHealthSource` is `appTree`, a note says per-resource health
   is not on the Application instead of leaving it to read as healthy.
-- Sync History section (Details only, after Managed Resources): one card per
+- Sync History section (details snapshot only, after Managed Resources): one card per
   `status.history` entry, newest first as the backend orders it (Argo CD
   appends and keeps 10 unless `revisionHistoryLimit` says otherwise). Title is
   the deployed time, meta is "Automated" or the initiating user, tag is the
@@ -163,21 +175,28 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   registrations) and unserved kinds stay display-only; there is no namespace fallback for unserved
   kinds. Each kind is resolved once per request. A name destination reads the
   cluster registrations below only when the Application records resources.
-- Source cards: title is name, else chart, else the repository's last path
-  segment; path is meta; target revision is the tag; repository URL, chart
-  (when titled by name), and ref are inner rows. Deployed revisions stay a
-  separate labelled row because facts do not say which source each revision
-  compared.
+- Source cards lead with a Git / Helm / OCI chip, then the repository's path
+  as the title and its host as meta; the full address is the title's tooltip.
+  Name, Path, Chart, Revision and Ref are labelled rows. An `http`/`https`
+  repository opens in the browser (shared `ExternalLink`); SSH and OCI
+  addresses stay text, so cluster data never hands the system another scheme.
+- Revision reads `target → resolved`. `status.sync.revisions` is what Argo CD
+  last compared against, one entry per source in the sources' order (argo-cd
+  `controller/state.go`), so it is "resolved", never "deployed"; a 40-character
+  commit id shortens to 8 with the full id as its tooltip, and an unchanged
+  resolution (a Helm version) shows once.
 - Sync policy is one `Automated Sync` row (`Disabled`, or `Enabled` plus active
   prune / self heal / allow empty flags) plus sync options; Applications always
   show it, templates only when set.
 - ApplicationSet: template identity (template name, project, destination,
-  namespace, Go template) is a row block; generators are one-line cards (type,
-  repository, revision); template sources, template sync policy, and management
-  are peer sections.
-- AppProject: source access rows; destination cards (name or server,
-  namespace, server); resource-permission cards with Allowed/Denied rows; role
-  cards; sync-window cards (kind, schedule · duration, time zone).
+  namespace, Go template) is the Overview's row block; the tab holds generators
+  as one-line cards (type, repository, revision), then template sources,
+  template sync policy, and management.
+- AppProject: the Overview keeps the description; the tab holds source access
+  rows, destination cards (name or server, namespace, server),
+  resource-permission cards with Allowed/Denied rows, role cards, and
+  sync-window cards (kind, schedule · duration, time zone). A project with none
+  of these shows an empty-state note instead of a blank tab.
 - ApplicationSet owner references keep their source GVK and the Application's
   namespace. Project names stay plain text: Applications can live outside the
   control-plane namespace, so their namespace cannot identify the AppProject.

@@ -1,12 +1,14 @@
 ### Added
 
-- Argo CD Applications list the resources they manage in the Overview.
-  - Grouped by kind, each shows Argo CD's sync and health, with problems listed first.
-  - Resources in the cluster you're viewing open in the object panel.
+- Argo CD objects have their own Argo CD tab in the object panel; the Details tab keeps their status and key facts.
+  - Applications list the resources they manage, grouped by kind, with Argo CD's sync and health and problems listed first.
+  - Managed resources in the cluster you're viewing open in the object panel.
+  - The Details tab shows how many managed resources are out of sync.
+  - Sources show each repository, path or chart, and the revision Argo CD resolved; web repositories open in your browser.
 - Argo CD Applications can be refreshed from the object panel's Actions menu or a table row's right-click menu.
   - Refresh and Hard Refresh are unavailable while a refresh is still pending.
 - Objects deployed by Argo CD show the Application that manages them in the Details tab.
-- Argo CD Applications show their recent sync history in the Overview.
+- Argo CD Applications show their recent sync history in the Argo CD tab.
   - Each sync shows when it deployed, who started it, and which revisions it deployed.
 
 ### Changed

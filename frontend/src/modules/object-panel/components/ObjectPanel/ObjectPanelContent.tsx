@@ -9,6 +9,10 @@
 import type { types } from '@core/backend-api/models';
 import type { DetailsTabProps } from '@modules/object-panel/components/ObjectPanel/Details/DetailsTab';
 import { definedKindOf } from '@modules/object-panel/components/ObjectPanel/Explain/definedKind';
+import {
+  familyTabLabel,
+  panelFamilyTab,
+} from '@modules/object-panel/components/ObjectPanel/familyTab';
 import type { NodeLogSource } from '@modules/object-panel/components/ObjectPanel/NodeLogs/nodeLogsApi';
 import { PanelTabBoundary } from '@modules/object-panel/components/ObjectPanel/PanelTabBoundary';
 import type {
@@ -27,6 +31,9 @@ import React, { lazy, type ReactNode } from 'react';
 const DetailsTab = lazy(loadObjectPanelDetails);
 const EventsTab = lazy(
   () => import('@modules/object-panel/components/ObjectPanel/Events/EventsTab')
+);
+const FamilyTab = lazy(
+  () => import('@modules/object-panel/components/ObjectPanel/Details/FamilyTab')
 );
 const ExplainTab = lazy(
   () => import('@modules/object-panel/components/ObjectPanel/Explain/ExplainTab')
@@ -214,6 +221,33 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
     },
   ],
   [
+    'family',
+    ({ objectData, detailTabProps, detailScope }) => {
+      const family = panelFamilyTab(objectData);
+      if (!family) {
+        return null;
+      }
+      const detail = detailTabProps?.detailModel.activeDetail;
+      const pending = detail ? null : detailsPending(detailTabProps, 'Loading details...');
+      if (pending) {
+        return pending;
+      }
+      return (
+        <PanelTabBoundary
+          scope="panel-family"
+          resetKeys={detailScope ? [detailScope] : undefined}
+          tabName={familyTabLabel(family)}
+          loadingName="details"
+        >
+          <FamilyTab
+            family={family}
+            details={detail?.detailType === 'customresource' ? detail.details : undefined}
+          />
+        </PanelTabBoundary>
+      );
+    },
+  ],
+  [
     'explain',
     ({ objectData, detailTabProps, isPanelOpen }) => {
       // The kind this object defines comes from its details; until they load
@@ -370,11 +404,13 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
   ],
 ]);
 
-function ExplainPrerequisite({
-  details,
-}: Readonly<{ details: ObjectPanelContentProps['detailTabProps'] }>) {
+// What a tab built from the object's details shows while they load or after they fail.
+function detailsPending(
+  details: ObjectPanelContentProps['detailTabProps'],
+  loadingMessage: string
+): ReactNode {
   if (details?.detailsLoading) {
-    return <LoadingSpinner message="Loading schema..." />;
+    return <LoadingSpinner message={loadingMessage} />;
   }
   if (details?.detailsError) {
     return (
@@ -384,6 +420,16 @@ function ExplainPrerequisite({
         </div>
       </div>
     );
+  }
+  return null;
+}
+
+function ExplainPrerequisite({
+  details,
+}: Readonly<{ details: ObjectPanelContentProps['detailTabProps'] }>) {
+  const pending = detailsPending(details, 'Loading schema...');
+  if (pending) {
+    return pending;
   }
   const message = details?.detailModel.activeDetail
     ? 'This definition has no served API version to explain.'
