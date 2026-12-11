@@ -122,6 +122,16 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   AppProject CRDs only; other Argo products sharing `argoproj.io` are excluded.
   Namespace and All Namespaces views share one table; `namespace-argocd` has its
   own registered persistence key.
+- Scope: every read and write goes through the Kubernetes API of the cluster
+  being viewed; the app never calls Argo CD's API server. So there is no diff
+  (Argo CD renders manifests in its repo server) and no Sync, Rollback or
+  Terminate (John, 2026-12-11). A sync written through the Kubernetes API
+  cannot be refused during a sync window: Argo CD's controller parks a blocked
+  `operation` and runs it when the window opens (`controller/sync.go`), and
+  only its API server refuses. Do not re-propose Sync unless the app gains an
+  Argo CD API connection; Open in Argo CD takes the user to Argo CD's own UI.
+  Open in Argo CD is for Applications only: ApplicationSet pages need a newer
+  Argo CD than some users run (John, 2026-12-11).
 - Table columns separate Health, Status (sync status; the column key stays
   `sync`), Auto Sync, Project, Destination, and Target Namespace. Auto Sync is
   an Enabled (green) or Disabled (info) chip for Applications only, from the
