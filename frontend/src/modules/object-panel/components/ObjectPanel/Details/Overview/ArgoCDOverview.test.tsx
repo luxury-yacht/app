@@ -14,6 +14,7 @@ import {
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { formatFullDate } from '@/utils/ageFormatter';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import { OverviewRenderer } from './OverviewRenderer';
 
@@ -239,7 +240,8 @@ describe('Argo CD overview', () => {
     resources: NonNullable<
       NonNullable<CustomResourceDetails['argoCD']>['application']
     >['resources'],
-    resourceHealthUnreported?: boolean
+    resourceHealthUnreported?: boolean,
+    history?: NonNullable<NonNullable<CustomResourceDetails['argoCD']>['application']>['history']
   ): CustomResourceDetails => ({
     ...base,
     argoCD: {
@@ -253,6 +255,7 @@ describe('Argo CD overview', () => {
         resourceCount: resources?.length,
         resources,
         resourceHealthUnreported,
+        history,
       },
     },
   });
@@ -353,6 +356,43 @@ describe('Argo CD overview', () => {
       )
     );
     expect(section(dom, 'Managed Resources').querySelector('.operator-note')).not.toBeNull();
+  });
+
+  it('lists past syncs in the order given, each with when, who and what it deployed', async () => {
+    const history = [
+      { id: 3, revisions: ['ccc333'], deployedAt: '2026-12-03T12:00:00Z' },
+      {
+        id: 2,
+        revisions: ['bbb222', '2.1.0'],
+        deployedAt: '2026-12-02T11:00:00Z',
+        initiatedBy: 'alice',
+      },
+      { id: 1, revisions: ['aaa111'], deployedAt: '2026-12-01T10:00:00Z', automated: true },
+    ];
+
+    const dom = await mount(managedApplication([], false, history));
+
+    expect(cards(section(dom, 'Sync History'))).toEqual([
+      {
+        title: formatFullDate('2026-12-03T12:00:00Z'),
+        meta: '',
+        tag: '#3',
+        rows: [['Revisions', 'ccc333']],
+      },
+      {
+        title: formatFullDate('2026-12-02T11:00:00Z'),
+        meta: 'alice',
+        tag: '#2',
+        rows: [['Revisions', 'bbb2222.1.0']],
+      },
+      {
+        title: formatFullDate('2026-12-01T10:00:00Z'),
+        meta: 'Automated',
+        tag: '#1',
+        rows: [['Revisions', 'aaa111']],
+      },
+    ]);
+    expect(headings(await mount(managedApplication([])))).not.toContain('Sync History');
   });
 
   it('keeps unrelated custom resources on their existing fallback', () => {

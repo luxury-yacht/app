@@ -372,7 +372,9 @@ Family specifics:
   are separate signals; ApplicationSet errors outrank ResourcesUpToDate in
   health. Destination cluster and project names never establish a local cluster
   or control-plane namespace, so they are never guessed into links. An
-  Application's managed resources (Details only) carry Argo CD's explicit
+  Application's sync history (`status.history`, newest first) is Details only:
+  `argocd.BuildDetailFacts` adds it, while table rows use `BuildFacts`. Its
+  managed resources (Details only) carry Argo CD's explicit
   versions and resolve through the cluster's `ResourceResolver`, once per kind
   per request and only when the destination is the cluster holding the
   Application; a discovery miss for an unserved kind can cost one discovery

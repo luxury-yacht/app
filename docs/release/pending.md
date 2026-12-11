@@ -6,6 +6,8 @@
 - Argo CD Applications can be refreshed from the object panel's Actions menu or a table row's right-click menu.
   - Refresh and Hard Refresh are unavailable while a refresh is still pending.
 - Objects deployed by Argo CD show the Application that manages them in the Details tab.
+- Argo CD Applications show their recent sync history in the Overview.
+  - Each sync shows when it deployed, who started it, and which revisions it deployed.
 
 ### Changed
 

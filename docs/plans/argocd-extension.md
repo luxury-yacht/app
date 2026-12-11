@@ -228,13 +228,15 @@ So add one data-driven slot, used only by families:
       a generic backend field so no per-kind branch is added. (Managed By,
       after the Overview.)
 - [x] Tests: single match links, no match and multiple matches stay
-      display-only, label-only objects show nothing. Not yet seen against a
-      live Argo CD.
+      display-only, label-only objects show nothing. Confirmed on a live Argo
+      CD cluster 2026-12-10.
 
 ### Phase 5 — Sync history
 
-- [ ] Project `status.history` (revision or revisions, deployed time, initiator)
+- [x] Project `status.history` (revision or revisions, deployed time, initiator)
       newest first; render beside Managed Resources like Helm history.
+      (`argocd.BuildDetailFacts`, Details only; Sync History cards after
+      Managed Resources.) Not yet seen against a live Argo CD.
 
 ## Open questions
 

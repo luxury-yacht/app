@@ -21,6 +21,7 @@ import type {
   ArgoCDProjectRole,
   ArgoCDResourceRestriction,
   ArgoCDSource,
+  ArgoCDSyncHistoryEntry,
   ArgoCDSyncPolicy,
   ArgoCDSyncWindow,
   ResourceLink,
@@ -375,6 +376,30 @@ function ManagedResources({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>
   );
 }
 
+const syncInitiator = (entry: ArgoCDSyncHistoryEntry): string | undefined =>
+  entry.automated ? 'Automated' : entry.initiatedBy;
+
+// Past syncs, newest first as the backend orders them. Argo CD keeps only the
+// most recent ones (10 unless the Application raises revisionHistoryLimit).
+function SyncHistory({ history }: Readonly<{ history?: ArgoCDSyncHistoryEntry[] }>) {
+  return history?.length ? (
+    <Section title="Sync History">
+      <div className="overview-card-list">
+        {history.map((entry) => (
+          <Card
+            key={entry.id}
+            title={formatFullDate(entry.deployedAt)}
+            meta={syncInitiator(entry)}
+            tag={`#${entry.id}`}
+          >
+            <Fields fields={[['Revisions', operatorListValue(entry.revisions)]]} />
+          </Card>
+        ))}
+      </div>
+    </Section>
+  ) : null;
+}
+
 export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
   const owner = resourceLinkToObjectReference(facts.applicationSet);
   return (
@@ -398,6 +423,7 @@ export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplication
       <Sources spec={facts.spec} revisions={facts.revisions} />
       <SyncPolicy policy={facts.spec.syncPolicy} always />
       <ManagedResources facts={facts} />
+      <SyncHistory history={facts.history} />
     </>
   );
 }

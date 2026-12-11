@@ -133,3 +133,28 @@ func TestOwnerRelationshipSkipsIncompleteIdentity(t *testing.T) {
 		})
 	}
 }
+
+// An Application's details list its past syncs newest first, as Argo CD
+// records them: who started each, when it finished, and the revisions it
+// deployed. Table rows never carry the history, and a sync's source
+// configuration, which can hold Helm values, is never projected.
+func TestApplicationDetailsListSyncHistoryNewestFirst(t *testing.T) {
+	object := resource("Application", `{"project":"production","destination":{"namespace":"store"}}`, `{"history":[
+		{"id":1,"revision":"aaa111","deployedAt":"2026-12-01T10:00:00Z","deployStartedAt":"2026-12-01T09:59:30Z","initiatedBy":{"automated":true},"source":{"repoURL":"https://git.example.com/config","helm":{"values":"secret=do-not-project"}}},
+		{"id":2,"revisions":["bbb222","2.1.0"],"deployedAt":"2026-12-02T11:00:00Z","initiatedBy":{"username":"alice"}},
+		{"id":3,"revision":"ccc333","deployedAt":"2026-12-03T12:00:00Z"}
+	]}`)
+
+	details := BuildDetailFacts("cluster-a", object)
+
+	require.Equal(t, []SyncHistoryEntry{
+		{ID: 3, Revisions: []string{"ccc333"}, DeployedAt: "2026-12-03T12:00:00Z"},
+		{ID: 2, Revisions: []string{"bbb222", "2.1.0"}, DeployedAt: "2026-12-02T11:00:00Z", InitiatedBy: "alice"},
+		{ID: 1, Revisions: []string{"aaa111"}, DeployedAt: "2026-12-01T10:00:00Z", Automated: true},
+	}, details.Application.History)
+	encoded, err := json.Marshal(details)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "do-not-project")
+	require.Empty(t, BuildFacts("cluster-a", object).Application.History, "table rows must not carry the history")
+	require.Nil(t, BuildDetailFacts("cluster-a", resource("AppProject", `{}`, `{}`)).Application)
+}

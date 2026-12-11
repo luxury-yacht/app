@@ -63,3 +63,20 @@ func TestDetailsOfferFamilyActionsWithTheirAvailability(t *testing.T) {
 		require.Empty(t, build(t, "AppProject", `{"name":"default","namespace":"argocd"}`).FamilyActions)
 	})
 }
+
+// The object panel's Details show an Application's sync history; its table
+// row, rebuilt on every update, never carries it.
+func TestArgoCDApplicationDetailsCarrySyncHistoryAndRowsDoNot(t *testing.T) {
+	object := &unstructured.Unstructured{}
+	require.NoError(t, object.UnmarshalJSON([]byte(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Application","metadata":{"name":"shop","namespace":"team-a"},"spec":{"destination":{"namespace":"store"}},"status":{"history":[{"id":7,"revision":"abc123","deployedAt":"2026-12-03T12:00:00Z","initiatedBy":{"username":"alice"}}]}}`)))
+	descriptor := NewDescriptor("argoproj.io", "v1alpha1", "applications", "Application", "applications.argoproj.io")
+
+	detail := BuildDetails("cluster-a", object, descriptor, resourcemodel.ResourceScopeNamespaced)
+	row := BuildNamespaceStreamSummary(streamrows.ClusterMeta{ClusterID: "cluster-a"}, object, descriptor, "team-a")
+
+	require.Len(t, detail.ArgoCD.Application.History, 1)
+	require.Equal(t, int64(7), detail.ArgoCD.Application.History[0].ID)
+	encoded, err := json.Marshal(row)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), "abc123")
+}

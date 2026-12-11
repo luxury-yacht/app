@@ -187,6 +187,7 @@ export interface ArgoCDApplicationFacts {
   resourceCount?: number;
   resources?: Array<ArgoCDManagedResource>;
   resourceHealthUnreported?: boolean;
+  history?: Array<ArgoCDSyncHistoryEntry>;
 }
 
 export interface ArgoCDApplicationSetFacts {
@@ -305,6 +306,14 @@ export interface ArgoCDSummary {
   project?: string;
   destination?: string;
   destinationNamespace?: string;
+}
+
+export interface ArgoCDSyncHistoryEntry {
+  id: number;
+  revisions?: Array<string>;
+  deployedAt?: string;
+  initiatedBy?: string;
+  automated?: boolean;
 }
 
 export interface ArgoCDSyncPolicy {

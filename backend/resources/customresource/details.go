@@ -45,6 +45,6 @@ func BuildDetails(clusterID string, object *unstructured.Unstructured, descripto
 		Kind: model.Ref.Kind, Name: model.Ref.Name, Status: model.Status.Label,
 		StatusState: model.Status.State, StatusPresentation: model.Status.Presentation,
 		Conditions: facts.Conditions, Labels: model.Metadata.Labels, Annotations: model.Metadata.Annotations,
-		Karpenter: karpenter.BuildFacts(clusterID, object), ArgoCD: argocd.BuildFacts(clusterID, object),
+		Karpenter: karpenter.BuildFacts(clusterID, object), ArgoCD: argocd.BuildDetailFacts(clusterID, object),
 	}
 }

@@ -144,6 +144,13 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Kinds without an Argo CD health check show no health. When
   `status.resourceHealthSource` is `appTree`, a note says per-resource health
   is not on the Application instead of leaving it to read as healthy.
+- Sync History section (Details only, after Managed Resources): one card per
+  `status.history` entry, newest first as the backend orders it (Argo CD
+  appends and keeps 10 unless `revisionHistoryLimit` says otherwise). Title is
+  the deployed time, meta is "Automated" or the initiating user, tag is the
+  entry's id, and the body lists its revisions. A single `revision` is folded
+  into the revisions list; each entry's source configuration is never
+  projected.
 - A managed resource opens only when the Application deploys to the cluster
   that holds it and its explicit GVK resolves through the cluster's
   `ResourceResolver`, core kinds included. That cluster's servers are
