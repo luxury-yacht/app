@@ -41,13 +41,19 @@ func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructu
 	if len(entries) == 0 {
 		return // Nothing to link, so no need to read cluster registrations.
 	}
-	// Argo CD records the destination with the resources it compared. Until it
-	// compares again, a changed spec.destination does not describe them.
-	recorded := read[Destination](object.Object, "status", "sync", "comparedTo", "destination")
-	if recorded == nil || !r.deploysLocally(ctx, controllerNamespace(object), *recorded, apiServer) {
+	if !r.comparedLocally(ctx, object, apiServer) {
 		find = nil // Without a finder every link stays display-only.
 	}
 	application.Resources = managedResources(r.clusterID, entries, find)
+}
+
+// comparedLocally reports whether application's resource list describes this
+// cluster, which this app reaches at apiServer. Argo CD records the destination
+// with the resources it compared; until it compares again, a changed
+// spec.destination does not describe them.
+func (r *Resolver) comparedLocally(ctx context.Context, application *unstructured.Unstructured, apiServer string) bool {
+	recorded := read[Destination](application.Object, "status", "sync", "comparedTo", "destination")
+	return recorded != nil && r.deploysLocally(ctx, controllerNamespace(application), *recorded, apiServer)
 }
 
 func managedResources(clusterID string, entries []any, find FindObject) []ManagedResource {

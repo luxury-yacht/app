@@ -58,9 +58,17 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 
 // catalogObjectFinder finds live objects in this cluster's catalog, under
 // whichever served version it lists them.
-func catalogObjectFinder(catalog *objectcatalog.Service) argocd.FindObject {
+// objectLookup is the part of the object catalog that confirms an object exists.
+type objectLookup interface {
+	LookupObject(namespace, group, kind, name string) objectcatalog.ObjectLookup
+}
+
+// catalogObjectFinder finds objects the catalog's current publication lists. A
+// row it keeps from before a partial discovery failure is not confirmed, so the
+// object may have been deleted since.
+func catalogObjectFinder(catalog objectLookup) argocd.FindObject {
 	return func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool) {
 		lookup := catalog.LookupObject(namespace, group, kind, name)
-		return lookup.Summary.Ref, lookup.Found
+		return lookup.Summary.Ref, lookup.Found && lookup.Confirmed
 	}
 }

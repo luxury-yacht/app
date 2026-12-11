@@ -147,10 +147,14 @@ Rules:
   Argo CD's own namespace), the object's `argocd.argoproj.io/installation-id`
   equals the `installationID` in that installation's `argocd-cm` (both unset
   matches; stricter than Argo CD, whose ID-less installation ignores a stamp
-  only another installation could have written), and the Application deploys
-  to this cluster. A same-named Application of another installation is never
-  linked; an Application, settings or registrations the caller cannot read
-  leave the name display-only. Both writers of the cached header (the header
+  only another installation could have written), and the Application's own
+  resource list (`status.resources`) includes the object as compared against
+  this cluster (`status.sync.comparedTo.destination`, the same rule as its
+  managed-resource rows). Names and an unset ID do not prove which controller
+  applied the object; the Application's list does. A same-named Application
+  of another installation or controller is never linked; an Application,
+  settings or registrations the caller cannot read leave the name
+  display-only. Both writers of the cached header (the header
   fetch and custom-resource details) project it through one method
   (`objectDetailProvider.headerMetadata`), so it is never cached without
   `managedBy`.

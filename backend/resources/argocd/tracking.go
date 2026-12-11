@@ -8,7 +8,10 @@ package argocd
 
 import (
 	"context"
+	"slices"
 	"strings"
+
+	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -98,25 +101,38 @@ func (id trackingID) names(obj *unstructured.Unstructured) bool {
 // Credits reports whether application is the Application that manages obj, as
 // application's own Argo CD installation decides
 // (util/argo/resource_tracking.go getAppInstanceValue): obj's tracking id must
-// name application's instance (its bare name only in Argo CD's own namespace),
-// obj must carry exactly the installation ID its settings set, and application
-// must deploy to this cluster, which this app reaches at apiServer. Unlike Argo
+// name application's instance (its bare name only in Argo CD's own namespace)
+// and obj must carry exactly the installation ID its settings set. Unlike Argo
 // CD, an installation without an ID does not claim an object stamped with one:
 // only an installation with an ID stamps it, and Argo CD removes the stamp when
-// the ID is cleared, so the stamp names another deployer. Settings or cluster
-// registrations that cannot be read leave it uncredited.
+// the ID is cleared, so the stamp names another deployer. Neither proves this
+// installation applied obj, since another controller can use the same names,
+// so application's own resource list must also include obj, as compared against
+// this cluster (comparedLocally). Settings or cluster registrations that cannot
+// be read leave it uncredited.
 func (r *Resolver) Credits(ctx context.Context, application, obj *unstructured.Unstructured, apiServer string) bool {
 	tracked, ok := TrackedApplicationOf(obj)
-	if !ok || application == nil || !tracked.instanceOf(application) {
+	if !ok || application == nil || !tracked.instanceOf(application) || !listsObject(application, obj) {
 		return false
 	}
-	namespace := controllerNamespace(application)
-	settings := r.settings(ctx, namespace)
+	settings := r.settings(ctx, controllerNamespace(application))
 	if settings == nil || obj.GetAnnotations()[installationAnnotation] != settings.installationID {
 		return false
 	}
-	destination := read[Destination](application.Object, "spec", "destination")
-	return destination != nil && r.deploysLocally(ctx, namespace, *destination, apiServer)
+	return r.comparedLocally(ctx, application, apiServer)
+}
+
+// listsObject reports whether application's resource list (status.resources)
+// includes obj. Argo CD records each resource's namespace as applied: empty for
+// cluster-scoped kinds.
+func listsObject(application, obj *unstructured.Unstructured) bool {
+	entries, _, _ := unstructured.NestedSlice(application.Object, "status", "resources")
+	group := obj.GroupVersionKind().Group
+	return slices.ContainsFunc(entries, func(raw any) bool {
+		entry, ok := raw.(map[string]any)
+		return ok && crdfacts.Text(entry, "group") == group && crdfacts.Text(entry, "kind") == obj.GetKind() &&
+			crdfacts.Text(entry, "namespace") == obj.GetNamespace() && crdfacts.Text(entry, "name") == obj.GetName()
+	})
 }
 
 // instanceOf reports whether tracked names application's instance

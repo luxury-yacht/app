@@ -378,8 +378,9 @@ Family specifics:
   Application's last operation (`status.operationState`, with who started it)
   is part of its facts; `status.history` is not read. Its
   managed resources (Details only) open only objects this cluster's catalog
-  holds (group, kind, Argo CD's recorded namespace and name, at the version the
-  catalog lists), and only when the destination Argo CD recorded with them
+  confirms (`ObjectLookup.Confirmed`: a row kept from before a partial
+  discovery failure may be gone) by group, kind, Argo CD's recorded namespace
+  and name, at the version the catalog lists, and only when the destination Argo CD recorded with them
   (`status.sync.comparedTo.destination`, not `spec.destination`, which can
   change before Argo CD compares again) is the cluster holding the
   Application. Everything else stays display-only, including objects the
@@ -387,8 +388,9 @@ Family specifics:
   Hard Refresh, which set Argo CD's `argocd.argoproj.io/refresh` annotation and
   are unavailable while it is still present. Objects Argo CD deploys name their
   Application in the object-details envelope's `managedBy`; it links only when
-  exactly one Application of that name is listed and its installation would
-  claim the object (see shared-resource-model).
+  exactly one Application of that name is listed, its installation would
+  claim the object, and its own resource list includes it (see
+  shared-resource-model).
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

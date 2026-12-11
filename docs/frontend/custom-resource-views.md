@@ -172,8 +172,9 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   this (John, 2026-12-11).
 - A managed resource opens only when the destination Argo CD recorded with the
   list (`status.sync.comparedTo.destination`) is the cluster that holds the
-  Application and that cluster's catalog holds the object, core kinds
-  included; Argo CD also lists objects its manifests want before they exist.
+  Application and that cluster's catalog confirms the object, core kinds
+  included; Argo CD also lists objects its manifests want before they exist,
+  and the catalog keeps rows it could not re-list after a discovery failure.
   That cluster's servers are
   `https://kubernetes.default.svc` and the API address the app connects to
   (`RestConfig.Host`, case-insensitive), since Argo CD often registers the

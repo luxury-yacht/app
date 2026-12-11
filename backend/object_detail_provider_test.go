@@ -513,10 +513,19 @@ func TestObjectHeaderMetadataLinksTheArgoCDApplicationTheCatalogHolds(t *testing
 
 // argoCDApplicationInArgoNamespace is an Application in Argo CD's own
 // namespace that deploys to the cluster holding it.
+// argoCDApplicationInArgoNamespace is Application argocd/shop, compared against
+// this cluster and listing the DBInstance default/my-db it deploys.
 func argoCDApplicationInArgoNamespace() *unstructured.Unstructured {
+	local := map[string]any{"server": "https://kubernetes.default.svc"}
 	application := &unstructured.Unstructured{Object: map[string]any{
-		"spec":   map[string]any{"destination": map[string]any{"server": "https://kubernetes.default.svc"}},
-		"status": map[string]any{"controllerNamespace": "argocd"},
+		"spec": map[string]any{"destination": local},
+		"status": map[string]any{
+			"controllerNamespace": "argocd",
+			"sync":                map[string]any{"comparedTo": map[string]any{"destination": local}},
+			"resources": []any{map[string]any{
+				"group": "rds.services.k8s.aws", "version": "v1alpha1", "kind": "DBInstance", "namespace": "default", "name": "my-db",
+			}},
+		},
 	}}
 	application.SetAPIVersion("argoproj.io/v1alpha1")
 	application.SetKind("Application")

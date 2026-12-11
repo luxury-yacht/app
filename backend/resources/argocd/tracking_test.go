@@ -90,11 +90,24 @@ func TestTrackedApplicationReadsArgoCDsTrackingID(t *testing.T) {
 // another Argo CD installation, or one deploying elsewhere, is not its manager.
 // The Application is credited only as its own Argo CD would credit it.
 func TestArgoCDCreditsOnlyTheApplicationItsInstallationTracks(t *testing.T) {
+	// An Application that compared against destination and lists store/web.
 	application := func(namespace, controllerNamespace, destination string) *unstructured.Unstructured {
 		return resourceJSON(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Application",
 			"metadata":{"name":"shop","namespace":"` + namespace + `"},
 			"spec":{"destination":` + destination + `},
-			"status":{"controllerNamespace":"` + controllerNamespace + `"}}`)
+			"status":{"controllerNamespace":"` + controllerNamespace + `",
+				"sync":{"comparedTo":{"destination":` + destination + `}},
+				"resources":[{"group":"apps","version":"v1","kind":"Deployment","namespace":"store","name":"web"}]}}`)
+	}
+	withoutWeb := func(application *unstructured.Unstructured) *unstructured.Unstructured {
+		require.NoError(t, unstructured.SetNestedSlice(application.Object, []any{
+			map[string]any{"group": "apps", "version": "v1", "kind": "Deployment", "namespace": "store", "name": "api"},
+		}, "status", "resources"))
+		return application
+	}
+	movedHere := func(application *unstructured.Unstructured) *unstructured.Unstructured {
+		require.NoError(t, unstructured.SetNestedMap(application.Object, map[string]any{"server": "https://prod.example.com"}, "status", "sync", "comparedTo", "destination"))
+		return application
 	}
 	deployment := func(trackingID, installationID string) *unstructured.Unstructured {
 		annotations := map[string]any{trackingAnnotation: trackingID}
@@ -138,6 +151,11 @@ func TestArgoCDCreditsOnlyTheApplicationItsInstallationTracks(t *testing.T) {
 		{"a name alone names Argo CD's own namespace", application("team-a", "argocd", local), deployment(unqualified, ""), settings(""), false, false},
 		{"an Application outside Argo CD's namespace", application("team-a", "argocd", local), deployment("team-a_shop:apps/Deployment:store/web", ""), settings(""), false, true},
 		{"an Application deploying to another cluster", application("argocd", "argocd", `{"server":"https://prod.example.com"}`), deployment(unqualified, ""), settings(""), false, false},
+		// Another controller can apply an object under the same Application
+		// name; only the Application whose own list includes it manages it here.
+		{"an Application that does not list the object", withoutWeb(application("argocd", "argocd", local)), deployment(unqualified, ""), settings(""), false, false},
+		// Its list still describes the cluster it compared against last.
+		{"an Application moved here but not compared yet", movedHere(application("argocd", "argocd", local)), deployment(unqualified, ""), settings(""), false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), test.settings)
