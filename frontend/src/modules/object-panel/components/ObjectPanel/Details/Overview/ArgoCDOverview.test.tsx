@@ -497,16 +497,27 @@ describe('Argo CD overview', () => {
     );
     expect(rowChips(lastSync, 'Status')).toEqual([['Failed', 'unhealthy']]);
     expect(rowValue(lastSync, 'Message')).toBe('Apply failed');
-    for (const label of ['Health', 'Sync', 'Status', 'Last Sync', 'Managed Resources']) {
+    for (const label of [
+      'Health',
+      'Sync',
+      'Status',
+      'Conditions',
+      'Last Sync',
+      'Managed Resources',
+    ]) {
       expect(rowValue(dom, label)).toBeUndefined();
     }
     expect(rowValue(sync, 'Last Sync')).toBeUndefined();
-    expect(rowValue(dom, 'Conditions')).toContain('SyncError');
+    // Conditions such as SyncError sit with the sync state they explain, right after it.
+    expect(rowValue(sync, 'Conditions')).toContain('SyncError');
+    expect(
+      [...sync.querySelectorAll('.overview-label')].map((label) => label.textContent).slice(0, 3)
+    ).toEqual(['Health', 'Status', 'Conditions']);
     expect(rowValue(dom, 'Project')).toBe('production');
     expect(rowValue(dom, 'Destination')).toContain('remote-prod');
     expect(rowValue(dom, 'Destination')).toContain('https://prod.example.com');
     expect(rowValue(dom, 'Namespace')).toBe('store');
-    // The Overview holds only conditions and rows; the rest are the Details tab's own sections.
+    // The Overview holds only rows; the rest are the Details tab's own sections.
     expect(sectionTitles(dom)).toEqual([]);
     expect(sectionTitles(sections)).toEqual(['Sync', 'Sources']);
   });
@@ -700,6 +711,8 @@ describe('Argo CD overview', () => {
       },
     });
     expect(rowValue(dom, 'Status')).toContain('Degraded');
+    // An ApplicationSet has no Sync section, so its conditions stay in the Overview.
+    expect(rowValue(dom, 'Conditions')).toContain('ResourcesUpToDate');
     expect(rowValue(dom, 'Template')).toBe('{{.cluster}}-shop');
     expect(rowValue(dom, 'Project')).toBe('production');
     expect(rowValue(dom, 'Destination')).toBe('{{.cluster}}');

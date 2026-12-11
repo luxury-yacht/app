@@ -253,9 +253,9 @@ So add one data-driven slot, used only by families:
 
 - [x] Argo CD objects show their in-depth parts as their own Details-tab
       sections after the Overview (`Details/FamilySections.tsx`). The Overview
-      keeps conditions and single-value rows; health, sync status and the last
-      operation are the Sync section's Health and Status rows, and the Managed
-      Resources count row was dropped. Application section order: Sync,
+      keeps single-value rows (and ApplicationSet conditions); an
+      Application's health, sync status, conditions and last sync are in its
+      Sync section, and the Managed Resources count row was dropped. Application section order: Sync,
       Sources, Managed Resources. A separate Argo CD panel tab was built and
       removed 2026-12-11 (John): with less data, Details holds it all.
 

@@ -95,6 +95,16 @@ function ArgoCDPageLink({
 }
 
 // The Overview's status rows; an Application's health and sync status are its Sync section.
+// Argo CD's conditions as chips, each message on hover.
+const conditionsValue = (conditions?: ArgoCDFacts['conditions']) =>
+  conditions?.length ? (
+    <ConditionChips
+      key="conditions"
+      conditions={conditions}
+      variant={(condition) => backendStatusChipVariant(condition.presentation)}
+    />
+  ) : undefined;
+
 export function ArgoCDStatus({
   facts,
   status,
@@ -113,16 +123,8 @@ export function ArgoCDStatus({
             <Badge key="status" value={status} presentation={presentation} />
           ) : undefined,
         ],
-        [
-          'Conditions',
-          facts.conditions?.length ? (
-            <ConditionChips
-              key="conditions"
-              conditions={facts.conditions}
-              variant={(condition) => backendStatusChipVariant(condition.presentation)}
-            />
-          ) : undefined,
-        ],
+        // An Application's conditions are in its Sync section, beside the sync state.
+        ['Conditions', facts.application ? undefined : conditionsValue(facts.conditions)],
       ]}
     />
   );
@@ -342,7 +344,13 @@ export function ArgoCDDetailSections({
 }: Readonly<{ facts: ArgoCDFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
-      {!!facts.application && <ApplicationSections facts={facts.application} webLinks={webLinks} />}
+      {!!facts.application && (
+        <ApplicationSections
+          facts={facts.application}
+          conditions={facts.conditions}
+          webLinks={webLinks}
+        />
+      )}
       {!!facts.applicationSet && <ApplicationSetSections facts={facts.applicationSet} />}
       {!!facts.project && <ProjectSections facts={facts.project} />}
     </>
@@ -414,12 +422,17 @@ function SyncState({
   );
 }
 
-// An Application's live state and how it syncs: health, sync status, its sync policy, then
-// the last sync operation as a subsection.
+// An Application's live state and how it syncs: health, sync status, conditions, its sync
+// policy, then the last sync operation as a subsection.
 function ApplicationSync({
   facts,
+  conditions,
   webLinks,
-}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
+}: Readonly<{
+  facts: ArgoCDApplicationFacts;
+  conditions?: ArgoCDFacts['conditions'];
+  webLinks?: readonly FamilyWebLink[];
+}>) {
   return (
     <Section title="Sync">
       <Fields
@@ -436,6 +449,7 @@ function ApplicationSync({
             'Status',
             facts.sync ? <SyncState key="sync" facts={facts} webLinks={webLinks} /> : undefined,
           ],
+          ['Conditions', conditionsValue(conditions)],
           ...syncPolicyFields(facts.spec.syncPolicy),
         ]}
       />
@@ -584,11 +598,16 @@ export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplication
 
 function ApplicationSections({
   facts,
+  conditions,
   webLinks,
-}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
+}: Readonly<{
+  facts: ArgoCDApplicationFacts;
+  conditions?: ArgoCDFacts['conditions'];
+  webLinks?: readonly FamilyWebLink[];
+}>) {
   return (
     <>
-      <ApplicationSync facts={facts} webLinks={webLinks} />
+      <ApplicationSync facts={facts} conditions={conditions} webLinks={webLinks} />
       <Sources spec={facts.spec} revisions={facts.revisions} />
       <ManagedResources facts={facts} webLinks={webLinks} />
     </>

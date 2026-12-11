@@ -134,15 +134,15 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   revisions, last operation; ApplicationSet generators, base template, and
   application-management policy; AppProject repositories, destinations,
   resource permissions, roles, and sync windows. The Details Overview keeps
-  conditions and single-value rows; every titled section below is
+  single-value rows (plus ApplicationSet conditions); every titled section below is
   its own Details-tab section after the Overview. Application section order:
   Sync, Sources, Managed Resources. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
-- Application Overview: Conditions, then rows for Project, Destination (name
-  or resolved name with server beside it, else server alone), Namespace and
-  ApplicationSet. No Managed Resources count: its section lists them (John,
-  2026-12-11).
+- Application Overview: rows for Project, Destination (name or resolved name
+  with server beside it, else server alone), Namespace and ApplicationSet. No
+  Managed Resources count: its section lists them, and conditions are in the
+  Sync section (John, 2026-12-11).
 - Managed Resources section (details snapshot only; table rows never carry
   it), its title followed by the same Argo CD page icon as Status when the
   details carry that family web link: one row
@@ -185,8 +185,9 @@ prerequisite conditions is reported, so an object reporting only rolled-up
 - An Application's Sync section leads with **Health** (chip, message beneath)
   and **Status** (the sync chip, then an external-link icon to the
   Application's Argo CD page when the details carry that family web link),
-  then its sync policy, then a **Last Sync** subsection (an `operator-group`
-  fieldset) for `status.operationState`: Status (phase chip via backend
+  then **Conditions** (chips with each message on hover), then its sync
+  policy, then a separator and a **Last Sync** subsection (an
+  `operator-group` fieldset) for `status.operationState`: Status (phase chip via backend
   `phasePresentation`), Time (finished, or started while still running),
   Synced By (the user, or "Automated" for a sync Argo CD started itself), and
   Message. No sync history and no commit author or message: those need Argo
