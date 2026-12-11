@@ -131,6 +131,23 @@ func TestFileMenuOffersNewWindowAccelerator(t *testing.T) {
 	t.Fatal("New Window menu item not found")
 }
 
+// ⌘K / Ctrl+K opens the command palette; ⇧⌘P / Ctrl+Shift+P stays a renderer backup.
+func TestViewMenuOffersCommandPaletteAccelerator(t *testing.T) {
+	viewMenu := findSubmenu(t, CreateMenu(&DesktopShell{sidebarVisible: true}), "View")
+	for _, item := range menuItems(viewMenu) {
+		if item.Label() != "Command Palette" {
+			continue
+		}
+		want := "Ctrl+K"
+		if runtime.GOOS == "darwin" {
+			want = "Cmd+K"
+		}
+		require.Equal(t, want, item.GetAccelerator())
+		return
+	}
+	t.Fatal("Command Palette menu item not found")
+}
+
 func TestDesktopShellReceivesWorkspaceWindowCreatorAtConstruction(t *testing.T) {
 	called := false
 	app := NewDesktopShell(nil, nil, nil, nil, DesktopShellBindings{

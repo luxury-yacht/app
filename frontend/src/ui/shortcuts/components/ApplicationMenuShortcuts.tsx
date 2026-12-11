@@ -5,7 +5,11 @@ import {
   type ApplicationMenuCommandExecutor,
   useApplicationMenuCommandExecutor,
 } from '@/ui/layout/ApplicationMenuCommandContext';
-import { applicationMenuAccelerators } from '@/ui/layout/applicationMenuCommands';
+import {
+  applicationMenuAccelerators,
+  applicationMenuBackupAccelerators,
+  type ResolvedApplicationMenuAccelerator,
+} from '@/ui/layout/applicationMenuCommands';
 import { isMacPlatform, usesCustomWindowFrame } from '@/utils/platform';
 import { useShortcuts } from '../hooks';
 
@@ -34,6 +38,24 @@ const COMMAND_HELP: Partial<
   [command.ApplicationMenuCommandOpenInspector]: { category: 'Settings & Tools', helpOrder: 50 },
 };
 
+const toShortcuts = (
+  accelerators: ResolvedApplicationMenuAccelerator[],
+  executeCommand: ApplicationMenuCommandExecutor
+) =>
+  accelerators.map((accelerator) => ({
+    key: accelerator.key,
+    modifiers: accelerator.modifiers,
+    description: accelerator.label,
+    ...COMMAND_HELP[accelerator.command],
+    applicationMenuCommand: accelerator.command,
+    handler: (event?: KeyboardEvent) => {
+      if (!event?.repeat) {
+        executeCommand(accelerator.command);
+      }
+      return true;
+    },
+  }));
+
 export function ApplicationMenuShortcuts({
   enabled = true,
   execute,
@@ -44,25 +66,27 @@ export function ApplicationMenuShortcuts({
 
   const shortcuts = useMemo(
     () =>
-      applicationMenuAccelerators(import.meta.env.DEV, macPlatform).map((accelerator) => ({
-        key: accelerator.key,
-        modifiers: accelerator.modifiers,
-        description: accelerator.label,
-        ...COMMAND_HELP[accelerator.command],
-        applicationMenuCommand: accelerator.command,
-        handler: (event?: KeyboardEvent) => {
-          if (!event?.repeat) {
-            executeCommand(accelerator.command);
-          }
-          return true;
-        },
-      })),
+      toShortcuts(applicationMenuAccelerators(import.meta.env.DEV, macPlatform), executeCommand),
+    [executeCommand, macPlatform]
+  );
+  const backupShortcuts = useMemo(
+    () =>
+      toShortcuts(
+        applicationMenuBackupAccelerators(import.meta.env.DEV, macPlatform),
+        executeCommand
+      ),
     [executeCommand, macPlatform]
   );
 
   useShortcuts(shortcuts, {
     enabled: enabled && usesCustomWindowFrame(),
     discoverable: enabled && macPlatform,
+    priority: 1000,
+    scope: 'application-menu',
+  });
+  // No native menu item owns a backup key, so it dispatches here on macOS too.
+  useShortcuts(backupShortcuts, {
+    enabled,
     priority: 1000,
     scope: 'application-menu',
   });

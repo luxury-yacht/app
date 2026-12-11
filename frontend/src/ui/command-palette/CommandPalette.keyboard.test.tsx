@@ -3,9 +3,10 @@
  *
  * The command palette inside the app's keyboard system: as a modal surface it
  * keeps Tab inside itself and returns focus to the control that invoked it;
- * the application-menu accelerators reach it while it is open (Cmd/Ctrl+
- * Shift+P leaves an open palette and its query alone, Cmd/Ctrl+O switches it
- * to the kubeconfig picker), as does its own Cmd/Ctrl+Shift+N (to the
+ * the application-menu accelerators reach it while it is open (Cmd/Ctrl+K and
+ * its Cmd/Ctrl+Shift+P backup leave an open palette and its query alone,
+ * Cmd/Ctrl+O switches it to the kubeconfig picker), as does its own
+ * Cmd/Ctrl+Shift+N (to the
  * namespace picker); and no entry point opens it over another modal.
  * Runs in provider mode inside the real app shell, whose KeyboardProvider,
  * application-menu shortcuts, and menu-command wiring (App.tsx AppContent)
@@ -137,13 +138,14 @@ describe('CommandPalette in the keyboard system', () => {
   it('keeps an open palette and its query when the palette is invoked again', async () => {
     view = await app.render(null);
     await view.show(<CommandPalette commands={[command('first', 'First', 'Application')]} />);
-    await press('p', { ...primary(), shiftKey: true });
+    await press('k', primary());
     await act(async () => {
       const field = input();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, 'fir');
       field.dispatchEvent(new InputEvent('input', { bubbles: true }));
     });
 
+    await press('k', primary());
     await press('p', { ...primary(), shiftKey: true });
     await menu('open-command-palette');
 
@@ -205,6 +207,7 @@ describe('CommandPalette in the keyboard system', () => {
     );
 
     await menu('open-command-palette');
+    await press('k', primary());
     await press('p', { ...primary(), shiftKey: true });
     await menu('open-cluster');
     await press('N', { ...primary(), shiftKey: true });

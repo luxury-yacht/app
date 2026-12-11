@@ -111,7 +111,9 @@ func createEditMenu(appMenu *application.Menu, app menuController) {
 
 func createViewMenu(appMenu *application.Menu, app menuController) {
 	viewMenu := appMenu.AddSubmenu("View")
-	addMenuText(viewMenu, "Command Palette", "CmdOrCtrl+Shift+p", applicationMenuCallback(app, ApplicationMenuCommandCommandPalette))
+	// The renderer also opens the palette on CmdOrCtrl+Shift+p as a backup
+	// (backupAccelerators in frontend/src/ui/layout/applicationMenuCommands.ts).
+	addMenuText(viewMenu, "Command Palette", "CmdOrCtrl+k", applicationMenuCallback(app, ApplicationMenuCommandCommandPalette))
 	viewMenu.AddSeparator()
 	addZoomMenuItems(viewMenu, app)
 	viewMenu.AddSeparator()
