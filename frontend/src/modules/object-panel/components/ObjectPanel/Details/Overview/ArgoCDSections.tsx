@@ -19,13 +19,13 @@ import type {
   ArgoCDDestination,
   ArgoCDFacts,
   ArgoCDGenerator,
+  ArgoCDLastSync,
   ArgoCDManagedResource,
   ArgoCDOperation,
   ArgoCDProjectFacts,
   ArgoCDProjectRole,
   ArgoCDResourceRestriction,
   ArgoCDSource,
-  ArgoCDSyncHistoryEntry,
   ArgoCDSyncPolicy,
   ArgoCDSyncWindow,
   FamilyWebLink,
@@ -402,11 +402,21 @@ export function ArgoCDTab({
   );
 }
 
+// Who started a sync: a user, or Argo CD itself.
+const syncInitiator = (sync: ArgoCDLastSync): string | undefined =>
+  sync.automated ? 'Automated' : sync.initiatedBy;
+
 function SyncPolicy({
   policy,
-  title = 'Sync Policy',
+  title,
   always = false,
-}: Readonly<{ policy?: ArgoCDSyncPolicy; title?: string; always?: boolean }>) {
+  lastSync,
+}: Readonly<{
+  policy?: ArgoCDSyncPolicy;
+  title: string;
+  always?: boolean;
+  lastSync?: ArgoCDLastSync;
+}>) {
   if (!policy && !always) {
     return null;
   }
@@ -414,6 +424,8 @@ function SyncPolicy({
     <Section title={title}>
       <Fields
         fields={[
+          ['Last Synced', lastSync?.deployedAt ? formatFullDate(lastSync.deployedAt) : undefined],
+          ['Synced By', lastSync ? syncInitiator(lastSync) : undefined],
           ['Automated Sync', <AutomatedSync key="automated" automated={policy?.automated} />],
           ['Sync Options', operatorListValue(policy?.syncOptions)],
         ]}
@@ -538,30 +550,6 @@ function ManagedResources({
   );
 }
 
-const syncInitiator = (entry: ArgoCDSyncHistoryEntry): string | undefined =>
-  entry.automated ? 'Automated' : entry.initiatedBy;
-
-// Past syncs, newest first as the backend orders them. Argo CD keeps only the
-// most recent ones (10 unless the Application raises revisionHistoryLimit).
-function SyncHistory({ history }: Readonly<{ history?: ArgoCDSyncHistoryEntry[] }>) {
-  return history?.length ? (
-    <Section title="Sync History">
-      <div className="overview-card-list">
-        {history.map((entry) => (
-          <Card
-            key={entry.id}
-            title={formatFullDate(entry.deployedAt)}
-            meta={syncInitiator(entry)}
-            tag={`#${entry.id}`}
-          >
-            <Fields fields={[['Revisions', operatorListValue(entry.revisions)]]} />
-          </Card>
-        ))}
-      </div>
-    </Section>
-  ) : null;
-}
-
 // The count with how many are out of sync, at a glance; the Argo CD tab lists them.
 const managedResourceSummary = (facts: ArgoCDApplicationFacts): string | undefined => {
   if (facts.resourceCount === undefined) {
@@ -602,10 +590,9 @@ function ArgoCDApplicationTab({
 }: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
-      <SyncPolicy policy={facts.spec.syncPolicy} always />
+      <SyncPolicy title="Sync" policy={facts.spec.syncPolicy} lastSync={facts.lastSync} always />
       <Sources spec={facts.spec} revisions={facts.revisions} />
       <ManagedResources facts={facts} webLinks={webLinks} />
-      <SyncHistory history={facts.history} />
     </>
   );
 }

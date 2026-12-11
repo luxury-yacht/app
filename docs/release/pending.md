@@ -10,7 +10,7 @@
 - Argo CD Applications have an "Open in Argo CD" action that opens them in Argo CD's web UI, using the address set in Argo CD's settings.
   - The Sync status in the Details tab and the Managed Resources heading in the Argo CD tab have a link icon that opens the same page.
 - Objects deployed by Argo CD show the Application that manages them in the Details tab.
-- Argo CD Applications show their recent sync history in the Argo CD tab.
+- Argo CD Applications show when they last synced and who started it, in the Sync section of the Argo CD tab.
   - Each sync shows when it deployed, who started it, and which revisions it deployed.
 
 ### Changed

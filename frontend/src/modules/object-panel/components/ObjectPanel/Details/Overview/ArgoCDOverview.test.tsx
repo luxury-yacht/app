@@ -263,7 +263,7 @@ describe('Argo CD overview', () => {
     resources: NonNullable<
       NonNullable<CustomResourceDetails['argoCD']>['application']
     >['resources'],
-    history?: NonNullable<NonNullable<CustomResourceDetails['argoCD']>['application']>['history']
+    lastSync?: NonNullable<NonNullable<CustomResourceDetails['argoCD']>['application']>['lastSync']
   ): CustomResourceDetails => ({
     ...base,
     argoCD: {
@@ -276,7 +276,7 @@ describe('Argo CD overview', () => {
         syncPresentation: 'warning',
         resourceCount: resources?.length,
         resources,
-        history,
+        lastSync,
       },
     },
   });
@@ -398,41 +398,29 @@ describe('Argo CD overview', () => {
     expect(unlinked.querySelector('a[aria-label="Open in Argo CD"]')).toBeNull();
   });
 
-  it('lists past syncs in the order given, each with when, who and what it deployed', async () => {
-    const history = [
-      { id: 3, revisions: ['ccc333'], deployedAt: '2026-12-03T12:00:00Z' },
-      {
-        id: 2,
-        revisions: ['bbb222', '2.1.0'],
-        deployedAt: '2026-12-02T11:00:00Z',
-        initiatedBy: 'alice',
-      },
-      { id: 1, revisions: ['aaa111'], deployedAt: '2026-12-01T10:00:00Z', automated: true },
-    ];
+  it('shows when the last sync deployed and who started it in the Sync section', async () => {
+    const manual = section(
+      (
+        await mount(
+          managedApplication([], { deployedAt: '2026-12-02T11:00:00Z', initiatedBy: 'alice' })
+        )
+      ).tab,
+      'Sync'
+    );
+    expect(rowValue(manual, 'Last Synced')).toBe(formatFullDate('2026-12-02T11:00:00Z'));
+    expect(rowValue(manual, 'Synced By')).toBe('alice');
 
-    const { tab } = await mount(managedApplication([], history));
+    const automated = section(
+      (await mount(managedApplication([], { deployedAt: '2026-12-04T08:00:00Z', automated: true })))
+        .tab,
+      'Sync'
+    );
+    expect(rowValue(automated, 'Synced By')).toBe('Automated');
 
-    expect(cards(section(tab, 'Sync History'))).toEqual([
-      {
-        title: formatFullDate('2026-12-03T12:00:00Z'),
-        meta: '',
-        tag: '#3',
-        rows: [['Revisions', 'ccc333']],
-      },
-      {
-        title: formatFullDate('2026-12-02T11:00:00Z'),
-        meta: 'alice',
-        tag: '#2',
-        rows: [['Revisions', 'bbb2222.1.0']],
-      },
-      {
-        title: formatFullDate('2026-12-01T10:00:00Z'),
-        meta: 'Automated',
-        tag: '#1',
-        rows: [['Revisions', 'aaa111']],
-      },
-    ]);
-    expect(sectionTitles((await mount(managedApplication([]))).tab)).not.toContain('Sync History');
+    // Never synced: no rows to show, and no separate history section either way.
+    const { tab: unsynced } = await mount(managedApplication([]));
+    expect(rowValue(section(unsynced, 'Sync'), 'Last Synced')).toBeUndefined();
+    expect(sectionTitles(unsynced)).not.toContain('Sync History');
   });
 
   it('keeps unrelated custom resources on their existing fallback', () => {
@@ -491,7 +479,7 @@ describe('Argo CD overview', () => {
     expect(rowValue(dom, 'Managed Resources')).toBe('27');
     // The Overview holds only status and rows; the spec lists are the Argo CD tab's sections.
     expect(sectionTitles(dom)).toEqual([]);
-    expect(sectionTitles(tab)).toEqual(['Sync Policy', 'Sources']);
+    expect(sectionTitles(tab)).toEqual(['Sync', 'Sources']);
     expect(rowValue(dom, 'Status')).toBeUndefined();
   });
   it.each([

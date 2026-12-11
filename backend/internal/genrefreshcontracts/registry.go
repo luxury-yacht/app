@@ -103,7 +103,7 @@ var contractTypes = []typeSpec{
 	{name: "ArgoCDSyncPolicy", typeOf: typeOf[argocd.SyncPolicy]()},
 	{name: "ArgoCDAutomatedSync", typeOf: typeOf[argocd.AutomatedSync]()},
 	{name: "ArgoCDOperation", typeOf: typeOf[argocd.Operation]()},
-	{name: "ArgoCDSyncHistoryEntry", typeOf: typeOf[argocd.SyncHistoryEntry]()},
+	{name: "ArgoCDLastSync", typeOf: typeOf[argocd.LastSync]()},
 	{name: "ArgoCDGenerator", typeOf: typeOf[argocd.Generator]()},
 	{name: "ArgoCDProjectFacts", typeOf: typeOf[argocd.ProjectFacts]()},
 	{name: "ArgoCDResourceRestriction", typeOf: typeOf[argocd.ResourceRestriction]()},

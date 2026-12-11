@@ -64,17 +64,15 @@ type ApplicationFacts struct {
 	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
 	// Resources is filled for details only, by Resolver.EnrichManagedResources.
 	Resources []ManagedResource `json:"resources,omitempty"`
-	// History is filled for details only, by BuildDetailFacts.
-	History []SyncHistoryEntry `json:"history,omitempty"`
+	// LastSync is filled for details only, by BuildDetailFacts.
+	LastSync *LastSync `json:"lastSync,omitempty"`
 }
 
-// SyncHistoryEntry is one completed sync from status.history. Each sync's
-// source configuration is left out: it is not needed to read the history and
-// can carry Helm values.
-type SyncHistoryEntry struct {
-	ID         int64    `json:"id"`
-	Revisions  []string `json:"revisions,omitempty"`
-	DeployedAt string   `json:"deployedAt,omitempty"`
+// LastSync is the Application's last successful sync: the newest entry Argo CD
+// appends to status.history after one (Argo CD controller/sync.go). The entry's
+// source configuration is left out: it can carry Helm values.
+type LastSync struct {
+	DeployedAt string `json:"deployedAt,omitempty"`
 	// InitiatedBy is the user who started a manual sync; Automated marks a
 	// sync Argo CD started itself.
 	InitiatedBy string `json:"initiatedBy,omitempty"`
@@ -161,53 +159,41 @@ func BuildFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 }
 
 // BuildDetailFacts is BuildFacts plus what only the object panel shows: an
-// Application's sync history. Table rows use BuildFacts, so they never parse
-// or carry it.
+// Application's last sync. Table rows use BuildFacts, so they never parse or
+// carry it.
 func BuildDetailFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 	facts := BuildFacts(clusterID, object)
 	if facts != nil && facts.Application != nil {
-		facts.Application.History = syncHistory(object)
+		facts.Application.LastSync = lastSync(object)
 	}
 	return facts
 }
 
 // revisionHistory is the part of Argo CD's RevisionHistory the panel shows.
 type revisionHistory struct {
-	ID          int64    `json:"id"`
-	Revision    string   `json:"revision"`
-	Revisions   []string `json:"revisions"`
-	DeployedAt  string   `json:"deployedAt"`
+	DeployedAt  string `json:"deployedAt"`
 	InitiatedBy struct {
 		Username  string `json:"username"`
 		Automated bool   `json:"automated"`
 	} `json:"initiatedBy"`
 }
 
-// syncHistory lists status.history newest first. Argo CD appends each sync
-// and trims the oldest beyond spec.revisionHistoryLimit (default 10), so the
-// list is short.
-func syncHistory(object *unstructured.Unstructured) []SyncHistoryEntry {
+// lastSync reads the newest status.history entry; Argo CD appends each sync,
+// so it is the last one that parses.
+func lastSync(object *unstructured.Unstructured) *LastSync {
 	entries, _, _ := unstructured.NestedSlice(object.Object, "status", "history")
-	history := make([]SyncHistoryEntry, 0, len(entries))
 	for i := len(entries) - 1; i >= 0; i-- {
 		record, ok := entries[i].(map[string]any)
 		var entry revisionHistory
-		if !ok || runtime.DefaultUnstructuredConverter.FromUnstructured(record, &entry) != nil {
-			continue
+		if ok && runtime.DefaultUnstructuredConverter.FromUnstructured(record, &entry) == nil {
+			return &LastSync{
+				DeployedAt:  entry.DeployedAt,
+				InitiatedBy: entry.InitiatedBy.Username,
+				Automated:   entry.InitiatedBy.Automated,
+			}
 		}
-		revisions := entry.Revisions
-		if len(revisions) == 0 && entry.Revision != "" {
-			revisions = []string{entry.Revision}
-		}
-		history = append(history, SyncHistoryEntry{
-			ID: entry.ID, Revisions: revisions, DeployedAt: entry.DeployedAt,
-			InitiatedBy: entry.InitiatedBy.Username, Automated: entry.InitiatedBy.Automated,
-		})
 	}
-	if len(history) == 0 {
-		return nil
-	}
-	return history
+	return nil
 }
 
 func isArgoCD(object *unstructured.Unstructured) bool {

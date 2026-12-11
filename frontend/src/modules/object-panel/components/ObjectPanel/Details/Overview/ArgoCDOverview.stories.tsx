@@ -251,26 +251,7 @@ export const ApplicationDegraded: Story = {
               healthPresentation: 'ready',
             },
           ],
-          history: [
-            {
-              id: 42,
-              revisions: ['b7e1d4c09a3f'],
-              deployedAt: '2026-09-13T16:20:00Z',
-              initiatedBy: 'alice@example.com',
-            },
-            {
-              id: 41,
-              revisions: ['5d2a9f8e1c70'],
-              deployedAt: '2026-09-12T08:02:00Z',
-              automated: true,
-            },
-            {
-              id: 40,
-              revisions: ['3c9e0b6a2d41', '2.13.1'],
-              deployedAt: '2026-09-10T14:45:00Z',
-              automated: true,
-            },
-          ],
+          lastSync: { deployedAt: '2026-09-13T16:20:00Z', initiatedBy: 'alice@example.com' },
         },
         conditions: [
           {

@@ -224,10 +224,10 @@ So add one data-driven slot, used only by families:
 
 ### Phase 5 — Sync history
 
-- [x] Project `status.history` (revision or revisions, deployed time, initiator)
-      newest first; render beside Managed Resources like Helm history.
-      (`argocd.BuildDetailFacts`, Details only; Sync History cards after
-      Managed Resources.) Not yet seen against a live Argo CD.
+- [x] Project the newest `status.history` entry (deployed time, initiator) as
+      Last Synced and Synced By in the Sync section (`argocd.BuildDetailFacts`,
+      Details only). The full Sync History section was removed 2026-12-11
+      (John): without Rollback it had nothing to act on.
 
 ### Phase 6 — Open in Argo CD
 
@@ -254,7 +254,7 @@ So add one data-driven slot, used only by families:
       `Details/FamilyTab.tsx`), each in-depth part its own panel section. The
       Overview keeps the status block and single-value rows, with Managed
       Resources as a count plus how many are out of sync. Application tab order:
-      Sync Policy, Sources, Managed Resources, Sync History.
+      Sync, Sources, Managed Resources.
 
 ## Open questions
 

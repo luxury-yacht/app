@@ -132,8 +132,8 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   application-management policy; AppProject repositories, destinations,
   resource permissions, roles, and sync windows. The Details Overview keeps
   the status block and single-value rows; every titled section below is a
-  section of the panel's Argo CD tab. Application tab order: Sync Policy,
-  Sources, Managed Resources, Sync History. Conditions use `StatusChip`
+  section of the panel's Argo CD tab. Application tab order: Sync,
+  Sources, Managed Resources. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
 - Application layout: Health (chip, message beneath), Sync (chip, then an
@@ -162,13 +162,6 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   row when `status.resourceHealthSource` is `appTree` (Argo CD 3.0's default),
   since per-resource health is then not on the Application. No note explains
   this (John, 2026-12-11).
-- Sync History section (details snapshot only, after Managed Resources): one card per
-  `status.history` entry, newest first as the backend orders it (Argo CD
-  appends and keeps 10 unless `revisionHistoryLimit` says otherwise). Title is
-  the deployed time, meta is "Automated" or the initiating user, tag is the
-  entry's id, and the body lists its revisions. A single `revision` is folded
-  into the revisions list; each entry's source configuration is never
-  projected.
 - A managed resource opens only when the Application deploys to the cluster
   that holds it and its explicit GVK resolves through the cluster's
   `ResourceResolver`, core kinds included. That cluster's servers are
@@ -191,8 +184,12 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   `controller/state.go`), so it is "resolved", never "deployed"; a 40-character
   commit id shortens to 8 with the full id as its tooltip, and an unchanged
   resolution (a Helm version) shows once.
-- Sync policy is one `Automated Sync` row of chips plus sync options;
-  Applications always show it, templates only when set. The row is a green
+- An Application's Sync section leads with **Last Synced** and **Synced By**
+  from the newest `status.history` entry (details snapshot only; Argo CD
+  records one after each successful sync, and "Automated" names a sync it
+  started itself; no full history is shown), then its sync policy. Sync policy
+  is one `Automated Sync` row of chips plus sync options; Applications always
+  show it, templates (Template Sync Policy) only when set. The row is a green
   `Enabled` chip followed by an info chip per active option (Prune, Self Heal,
   Allow Empty, each with Argo CD's meaning as its tooltip), or a single info
   `Disabled` chip: manual sync is a deliberate choice, so it is never red.

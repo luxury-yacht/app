@@ -74,9 +74,7 @@ const details = (): CustomResourceDetails => ({
         managed('Deployment', 'api', 'Synced'),
         managed('StatefulSet', 'db', 'Synced'),
       ],
-      history: [
-        { id: 4, revisions: ['abc123'], deployedAt: '2026-12-03T12:00:00Z', automated: true },
-      ],
+      lastSync: { deployedAt: '2026-12-03T12:00:00Z', automated: true },
     },
   },
 });
@@ -135,12 +133,7 @@ describe('the Argo CD tab', () => {
 
     await selectTab('Argo CD');
 
-    expect(sectionTitles()).toEqual([
-      'Sync Policy',
-      'Sources',
-      'Managed Resources',
-      'Sync History',
-    ]);
+    expect(sectionTitles()).toEqual(['Sync', 'Sources', 'Managed Resources']);
     expect(rowValue('Project')).toBeUndefined();
   });
 });
