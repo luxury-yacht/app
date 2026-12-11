@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
@@ -13,19 +14,20 @@ type CustomResourceSummary struct {
 	ExternalSecrets *streamrows.ExternalSecretsSummary `json:"externalSecrets,omitempty"`
 	Prometheus      *streamrows.PrometheusSummary      `json:"prometheus,omitempty"`
 
-	ArgoCD             *streamrows.ArgoCDSummary      `json:"argoCD,omitempty"`
-	Karpenter          *streamrows.KarpenterSummary   `json:"karpenter,omitempty"`
-	Ref                resourcemodel.ResourceRef      `json:"ref"`
-	CRDName            string                         `json:"crdName,omitempty"`
-	Status             string                         `json:"status,omitempty"`
-	StatusState        string                         `json:"statusState,omitempty"`
-	StatusPresentation string                         `json:"statusPresentation,omitempty"`
-	Ready              *bool                          `json:"ready,omitempty"`
-	ObservedGeneration *int64                         `json:"observedGeneration,omitempty"`
-	Conditions         []resourcemodel.ConditionFacts `json:"conditions,omitempty"`
-	Age                string                         `json:"age"`
-	Labels             map[string]string              `json:"labels,omitempty"`
-	Annotations        map[string]string              `json:"annotations,omitempty"`
+	ArgoCD             *streamrows.ArgoCDSummary               `json:"argoCD,omitempty"`
+	Karpenter          *streamrows.KarpenterSummary            `json:"karpenter,omitempty"`
+	Ref                resourcemodel.ResourceRef               `json:"ref"`
+	CRDName            string                                  `json:"crdName,omitempty"`
+	Status             string                                  `json:"status,omitempty"`
+	StatusState        string                                  `json:"statusState,omitempty"`
+	StatusPresentation string                                  `json:"statusPresentation,omitempty"`
+	Ready              *bool                                   `json:"ready,omitempty"`
+	ObservedGeneration *int64                                  `json:"observedGeneration,omitempty"`
+	Conditions         []resourcemodel.ConditionFacts          `json:"conditions,omitempty"`
+	Age                string                                  `json:"age"`
+	Labels             map[string]string                       `json:"labels,omitempty"`
+	Annotations        map[string]string                       `json:"annotations,omitempty"`
+	FamilyActions      []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
 }
 
 func (row *CustomResourceSummary) ResolveLinks(resolve func(*resourcemodel.ResourceLink) *resourcemodel.ResourceLink) {
@@ -55,6 +57,7 @@ func CustomResourceSummaryFromNamespace(row streamrows.NamespaceCustomSummary) C
 		Age:                row.Age,
 		Labels:             row.Labels,
 		Annotations:        row.Annotations,
+		FamilyActions:      row.FamilyActions,
 	}
 }
 
@@ -73,5 +76,6 @@ func CustomResourceSummaryFromCluster(row streamrows.ClusterCustomSummary) Custo
 		Age:                row.Age,
 		Labels:             row.Labels,
 		Annotations:        row.Annotations,
+		FamilyActions:      row.FamilyActions,
 	}
 }

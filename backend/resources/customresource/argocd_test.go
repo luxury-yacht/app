@@ -3,6 +3,7 @@ package customresource
 import (
 	"encoding/json"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -32,4 +33,33 @@ func TestArgoCDNamespaceRowsAndDetailsUseTheSameProjection(t *testing.T) {
 			require.NotContains(t, string(encoded), "roles")
 		})
 	}
+}
+
+// The panel offers exactly what the details say this object offers, so the
+// details carry each family action with the reason it is unavailable, if any.
+func TestDetailsOfferFamilyActionsWithTheirAvailability(t *testing.T) {
+	build := func(t *testing.T, kind, metadata string) *Details {
+		t.Helper()
+		object := &unstructured.Unstructured{}
+		require.NoError(t, object.UnmarshalJSON([]byte(`{"apiVersion":"argoproj.io/v1alpha1","kind":"`+kind+`","metadata":`+metadata+`}`)))
+		descriptor := NewDescriptor("argoproj.io", "v1alpha1", "resources", kind, "resources.argoproj.io")
+		return BuildDetails("cluster-a", object, descriptor, resourcemodel.ResourceScopeNamespaced)
+	}
+
+	t.Run("an Application can be refreshed", func(t *testing.T) {
+		detail := build(t, "Application", `{"name":"shop","namespace":"argocd"}`)
+		require.Equal(t, []objectaction.FamilyActionAvailability{{ID: "argocd-refresh"}, {ID: "argocd-hard-refresh"}}, detail.FamilyActions)
+	})
+
+	t.Run("a pending refresh disables both refreshes with a reason", func(t *testing.T) {
+		detail := build(t, "Application", `{"name":"shop","namespace":"argocd","annotations":{"argocd.argoproj.io/refresh":"normal"}}`)
+		require.Len(t, detail.FamilyActions, 2)
+		for _, action := range detail.FamilyActions {
+			require.NotEmpty(t, action.DisabledReason, action.ID)
+		}
+	})
+
+	t.Run("kinds without declared actions offer none", func(t *testing.T) {
+		require.Empty(t, build(t, "AppProject", `{"name":"default","namespace":"argocd"}`).FamilyActions)
+	})
 }

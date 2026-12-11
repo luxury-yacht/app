@@ -458,6 +458,62 @@ describe('an object panel’s Actions menu', () => {
   });
 });
 
+// Add-on families declare their own actions in the backend; the object's details
+// say which it offers and why any is unavailable. The menu labels them from the
+// generated vocabulary and runs them as the generic family action, with the ID and
+// the UID of the object the details describe.
+describe('an add-on object’s family actions', () => {
+  const application: ObjectIdentity = {
+    group: 'argoproj.io',
+    version: 'v1alpha1',
+    kind: 'Application',
+    namespace: 'argocd',
+    name: 'shop',
+  };
+  const applicationDetail = (): Detail =>
+    objectDetailOf('customresource', {
+      kind: 'Application',
+      name: 'shop',
+      resourceFamily: 'argocd',
+      ref: { uid: 'uid-shop' },
+      familyActions: [
+        { id: 'argocd-refresh' },
+        { id: 'argocd-hard-refresh', disabledReason: 'A refresh is already pending.' },
+      ],
+    });
+
+  it('runs an offered action on the object the user saw, then re-reads it', async () => {
+    const object = await openPanel(application, applicationDetail());
+    const reads = detailReads(object);
+    await openActions();
+
+    const hardRefresh = menuItem('Hard Refresh');
+    expect(hardRefresh.disabled).toBe(true);
+    expect(hardRefresh.querySelector('.context-menu-reason')?.textContent).toBe(
+      'A refresh is already pending.'
+    );
+    await click(menuItem('Refresh'));
+
+    expect(actionCalls()).toEqual([
+      {
+        action: 'familyAction',
+        target: { ...target(application), uid: 'uid-shop' },
+        familyActionId: 'argocd-refresh',
+      },
+    ]);
+    expect(detailReads(object)).toBeGreaterThan(reads);
+  });
+
+  it('offers no family action where the user may not patch the object', async () => {
+    app.denyPermissions([{ verb: 'patch', resourceKind: 'Application', namespace: 'argocd' }]);
+    await openPanel(application, applicationDetail());
+    await openActions();
+
+    expect(menuLabels()).not.toContain('Refresh');
+    expect(menuLabels()).not.toContain('Hard Refresh');
+  });
+});
+
 describe('finalizer removal from a terminating object’s Details', () => {
   const openTerminating = async () =>
     openPanel(deployment, {

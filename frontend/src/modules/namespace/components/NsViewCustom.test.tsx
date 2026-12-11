@@ -381,6 +381,49 @@ describe('NsViewCustom', () => {
     expect(rows()).toHaveLength(2);
   });
 
+  it('refreshes an Argo CD Application from its row menu, held to the row’s object', async () => {
+    app.backend.answer('RunObjectAction', () => ({}) as never);
+    const application: CustomObject = {
+      group: 'argoproj.io',
+      version: 'v1alpha1',
+      kind: 'Application',
+      resource: 'applications',
+      namespace: 'team-a',
+      name: 'storefront',
+      hydrated: {
+        familyActions: [
+          { id: 'argocd-refresh' },
+          { id: 'argocd-hard-refresh', disabledReason: 'A refresh is already pending.' },
+        ],
+      },
+    };
+    discoverFamilies(['argocd']);
+    serveCustomResources([application], { argocd: ['argoproj.io'] });
+    await start({ namespace: 'team-a', view: 'argocd' });
+
+    await openRowMenu(requireValue(rows()[0], 'expected the Application row'));
+    const hardRefresh = menuItem('Hard Refresh') as HTMLButtonElement;
+    expect(hardRefresh.disabled).toBe(true);
+    expect(hardRefresh.querySelector('.context-menu-reason')?.textContent).toBe(
+      'A refresh is already pending.'
+    );
+    await activate(() => menuItem('Refresh').click());
+
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        {
+          action: 'familyAction',
+          target: {
+            clusterId: dev.clusterId,
+            ...identityOf(application),
+            uid: 'argoproj.io/storefront-uid',
+          },
+          familyActionId: 'argocd-refresh',
+        },
+      ],
+    ]);
+  });
+
   it.each([
     { scope: 'one namespace', namespace: 'team-a' },
     { scope: 'All Namespaces', namespace: 'namespace:all' },

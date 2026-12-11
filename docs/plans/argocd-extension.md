@@ -151,53 +151,58 @@ Why the existing action pattern cannot carry this:
 
 So add one data-driven slot, used only by families:
 
-- [ ] Backend declarations: each family package declares its actions (ID,
-      label, kinds, confirmation text or none, an availability check over the
-      live object that returns a disabled reason, and a merge-patch builder).
+- [x] Backend declarations: each family package declares its actions (ID,
+      label, kinds, an availability check over the live object that returns a
+      disabled reason, and a merge-patch builder).
       A registry package above the family packages aggregates them;
       `backend/resourcekind/family.go` stays a dependency-free leaf.
-- [ ] Catalog: one generic action (backend action `familyAction`, payload field
+- [x] Catalog: one generic action (backend action `familyAction`, payload field
       `familyActionId`) with `sourcePermission(..., "patch")`, so the check
       targets the object's own discovered GVK and never pins a version
       (`backend/objectaction/catalog.go:88-90`, `family.go:31-32`). It is the
       same patch-on-object check Edit YAML uses (`catalog.go:126`), so the
       panel needs no new permission query.
-- [ ] Generator: `genobjectactions` emits the family action vocabulary (ID,
-      label, confirmation) so labels never live in a frontend table.
-- [ ] Handler: one entry in `objectActionHandlers`, bounded by the existing
+- [x] Generator: `genobjectactions` emits the family action vocabulary (ID,
+      label) so labels never live in a frontend table.
+- [x] Handler: one entry in `objectActionHandlers`, bounded by the existing
       deadline and listed in `objectActionsBoundToUID`. It checks the
       declaration matches the target's family and kind, runs
       `requireResourcePermission` with verb `patch`
       (`backend/resource_permission.go:26`), reads the live object, re-runs the
       availability check (the backend stays the final authority), and applies
       the merge patch.
-- [ ] UID binding: generalize `SpecPatchForUID`
+- [x] UID binding: generalize `SpecPatchForUID`
       (`backend/resources/common/uid_guard.go:34-44`), which takes only a spec,
       into a helper that also carries metadata such as annotations without
       dropping the UID precondition.
-- [ ] Availability: custom-resource details carry the available family actions
+- [x] Availability: custom-resource details carry the available family actions
       for this object (`id`, `disabledReason`), so the frontend renders them
       with no per-family logic.
-- [ ] Frontend: one iterable family-actions section in the policy and the
-      Actions menu, one confirm modal driven by the generated confirmation
-      text, and runs through `RunObjectAction` with `familyActionId` and the
-      object's UID.
-- [ ] Scope: the object panel's Actions menu only. Table row menus and batch
-      need availability on hydrated rows and come later.
-- [ ] Docs: update the object-actions section of `permissions.md`, the rule in
+- [x] Frontend: one iterable family-actions section in the policy and the
+      Actions menu, running through `RunObjectAction` with `familyActionId` and
+      the object's UID.
+- [ ] Confirmation: a declaration's confirmation text and the one confirm
+      modal it drives come with Sync, their first user (Refresh and Hard
+      Refresh need none).
+- [x] Scope: the object panel's Actions menu and custom-resource table row
+      menus (hydrated rows carry availability). Batch and Browse rows, which
+      carry no live object, come later if wanted.
+- [x] Docs: update the object-actions section of `permissions.md`, the rule in
       `custom-resource-views.md`, and the adding-a-family steps in `catalog.md`.
-- [ ] Tests: the handler refuses a declaration for another family or kind,
+- [x] Tests: the handler refuses a declaration for another family or kind,
       refuses without `patch` (typed denial), refuses when availability fails
       at run time, refuses a UID mismatch; the generated catalog stays current;
       the panel shows an available action, shows a disabled one with its
-      reason, confirms, and sends the ID and UID; other kinds show none.
+      reason, and sends the ID and UID; denied patch shows none. Confirmation
+      tests come with Sync.
 
 ### Phase 3 — Argo CD Refresh, Hard Refresh, Sync
 
-- [ ] Refresh and Hard Refresh (Application): merge-patch
+- [x] Refresh and Hard Refresh (Application): merge-patch
       `metadata.annotations["argocd.argoproj.io/refresh"]` to `normal` or
       `hard`. No confirmation. Disabled with a reason while the annotation is
-      already present (a refresh is pending).
+      already present (a refresh is pending). Built with Phase 2 as its first
+      user; not yet exercised against a live Argo CD.
 - [ ] Sync (Application): merge-patch `operation` with `initiatedBy.username`,
       `sync.syncStrategy.hook: {}`, and `sync.syncOptions` copied from
       `spec.syncPolicy.syncOptions`, because Argo does not copy them for an

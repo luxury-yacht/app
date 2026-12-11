@@ -9,6 +9,7 @@ import {
   type PermissionMap,
 } from '@/core/capabilities';
 import {
+  FAMILY_ACTION_DEFINITIONS,
   type GeneratedObjectActionDefinition,
   type GeneratedObjectActionPermission,
   type MutatingObjectActionId,
@@ -30,7 +31,7 @@ export type {
   ObjectActionPayloadField,
   ObjectActionPermissionSlot,
 };
-export { OBJECT_ACTION_IDS };
+export { FAMILY_ACTION_DEFINITIONS, OBJECT_ACTION_IDS };
 
 export interface ObjectActionIdentitySource {
   clusterId?: string | null;

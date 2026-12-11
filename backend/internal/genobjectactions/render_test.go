@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/luxury-yacht/app/backend/resources/customresource"
 )
 
 // Per-kind action eligibility is generated into the kind facets table
@@ -190,5 +192,50 @@ func TestRenderOffersOpenShellWithoutABackendAction(t *testing.T) {
 	definition := frontendOnlyDefinition(t, renderedCatalog(t), "viewShell", "view-shell")
 	if definition.Permission != nil {
 		t.Errorf("Open Shell carries permission %+v, want the pod exec grants", *definition.Permission)
+	}
+}
+
+// Add-on families declare their actions in the backend. They all run as one
+// generic RunObjectAction action that carries the family action's ID and is
+// gated by patch on the object itself, its own discovered kind and identity.
+func TestRenderOffersFamilyActionsAsOneGenericPatchAction(t *testing.T) {
+	catalog := renderedCatalog(t)
+
+	const id = "family-action"
+	if got := catalog.IDs["familyAction"]; got != id {
+		t.Fatalf("familyAction id = %q, want %q", got, id)
+	}
+	definition, ok := catalog.Definitions[id]
+	if !ok {
+		t.Fatalf("no definition for %q", id)
+	}
+	if definition.BackendAction != "familyAction" || catalog.Actions["familyAction"] != "familyAction" {
+		t.Errorf("family actions run backend action %q, want familyAction", definition.BackendAction)
+	}
+	if definition.PayloadFields == nil || len(*definition.PayloadFields) != 1 || (*definition.PayloadFields)[0] != "familyActionId" {
+		t.Errorf("family action payload = %v, want [familyActionId]", definition.PayloadFields)
+	}
+	permission := definition.Permission
+	if permission == nil || permission.Verb != "patch" {
+		t.Fatalf("family action permission = %+v, want patch", permission)
+	}
+	if permission.Group != nil || permission.ResourceKind != "" || !permission.Namespace || !permission.Name {
+		t.Errorf("family action permission %+v must target the object itself", *permission)
+	}
+}
+
+// The frontend labels every family action the backend can offer from this
+// vocabulary, so each declared ID appears with a label.
+func TestRenderLabelsEveryDeclaredFamilyAction(t *testing.T) {
+	catalog := renderedCatalog(t)
+
+	if len(customresource.FamilyActions) == 0 {
+		t.Fatal("no family actions are declared")
+	}
+	for _, declared := range customresource.FamilyActions {
+		generated, ok := catalog.FamilyActions[declared.ID]
+		if !ok || generated.Label == "" {
+			t.Errorf("family action %q has no generated label", declared.ID)
+		}
 	}
 }

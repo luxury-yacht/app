@@ -353,6 +353,12 @@ explicit):
   status overrides apply before shared deletion-lifecycle precedence. Secret
   contents are never read to enrich a family.
 - Object-map support is separate; it does not follow from a table or overview.
+- A family may declare object actions (`objectaction.FamilyActionDefinition`)
+  in `backend/resources/<family>` and list them in
+  `customresource.FamilyActions`; then regenerate object actions. Details and
+  hydrated rows report each with its availability, and the panel's Actions
+  menu and the table's row menu run them
+  ([object actions](permissions.md#object-actions)).
 
 Family specifics:
 
@@ -370,7 +376,9 @@ Family specifics:
   versions and resolve through the cluster's `ResourceResolver`, once per kind
   per request and only when the destination is the cluster holding the
   Application; a discovery miss for an unserved kind can cost one discovery
-  request. Everything else stays display-only.
+  request. Everything else stays display-only. Applications offer Refresh and
+  Hard Refresh, which set Argo CD's `argocd.argoproj.io/refresh` annotation and
+  are unavailable while it is still present.
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

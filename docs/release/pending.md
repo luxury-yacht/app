@@ -3,6 +3,8 @@
 - Argo CD Applications list the resources they manage in the Overview.
   - Grouped by kind, each shows Argo CD's sync and health, with problems listed first.
   - Resources in the cluster you're viewing open in the object panel.
+- Argo CD Applications can be refreshed from the object panel's Actions menu or a table row's right-click menu.
+  - Refresh and Hard Refresh are unavailable while a refresh is still pending.
 
 ### Changed
 

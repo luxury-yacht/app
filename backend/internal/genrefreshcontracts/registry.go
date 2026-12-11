@@ -8,6 +8,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/objectmap"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
@@ -116,6 +117,7 @@ var contractTypes = []typeSpec{
 	{name: "KarpenterBudget", typeOf: typeOf[karpenter.Budget]()},
 	{name: "LimitUsage", typeOf: typeOf[resourcemodel.LimitUsage]()},
 	{name: "CustomResourceDetails", typeOf: typeOf[customresource.Details]()},
+	{name: "FamilyActionAvailability", typeOf: typeOf[objectaction.FamilyActionAvailability]()},
 	{name: "RefreshManualJob", typeOf: typeOf[refresh.ManualRefreshJob]()},
 	{name: "ErrorStatus", typeOf: typeOf[errorstatus.Status]()},
 	{name: "ErrorStatusDetails", typeOf: typeOf[errorstatus.Details]()},

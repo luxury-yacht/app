@@ -40,6 +40,7 @@ const (
 	ObjectActionStartPortForward     = objectaction.BackendPortForward
 	ObjectActionCreateDebugContainer = objectaction.BackendDebugContainer
 	ObjectActionRollback             = objectaction.BackendRollback
+	ObjectActionFamilyAction         = objectaction.BackendFamilyAction
 )
 
 func backendActionSet(definitions []objectaction.BackendActionDefinition) map[string]struct{} {
@@ -77,20 +78,22 @@ var objectActionHandlers = map[string]objectActionHandler{
 	ObjectActionStartPortForward:     runStartPortForwardObjectAction,
 	ObjectActionCreateDebugContainer: runCreateDebugContainerObjectAction,
 	ObjectActionRollback:             runRollbackObjectAction,
+	ObjectActionFamilyAction:         boundedObjectAction(runFamilyObjectAction),
 }
 
 // objectActionsBoundToUID are the actions that tie their writes to target.UID, so
 // the API server refuses them for any other object.
 var objectActionsBoundToUID = map[string]struct{}{
-	ObjectActionDelete:      {},
-	ObjectActionForceDelete: {},
-	ObjectActionRestart:     {},
-	ObjectActionScale:       {},
-	ObjectActionSuspend:     {},
-	ObjectActionCordon:      {},
-	ObjectActionUncordon:    {},
-	ObjectActionDrain:       {},
-	ObjectActionStartDrain:  {},
+	ObjectActionDelete:       {},
+	ObjectActionForceDelete:  {},
+	ObjectActionRestart:      {},
+	ObjectActionScale:        {},
+	ObjectActionSuspend:      {},
+	ObjectActionCordon:       {},
+	ObjectActionUncordon:     {},
+	ObjectActionDrain:        {},
+	ObjectActionStartDrain:   {},
+	ObjectActionFamilyAction: {},
 }
 
 // requireEnforceableUID refuses a UID the action cannot hold the cluster to. A UID
@@ -158,6 +161,7 @@ type ObjectActionRequest struct {
 	Revision       *int64                             `json:"revision,omitempty"`
 	Finalizer      string                             `json:"finalizer,omitempty"`
 	FinalizerPath  string                             `json:"finalizerPath,omitempty"`
+	FamilyActionID string                             `json:"familyActionId,omitempty"`
 }
 
 type ObjectActionResponse struct {

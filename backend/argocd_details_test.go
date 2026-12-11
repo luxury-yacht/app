@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -92,6 +93,47 @@ func TestArgoCDDetailsKeepNamespaceClusterAndLiveStatus(t *testing.T) {
 	})
 	_, err = provider.FetchObjectDetails(ctx, gvk, "team-a", "shop")
 	require.Error(t, err)
+}
+
+// A table row's context menu offers the same family actions as the object's
+// details, judged on the live object the row was hydrated from.
+func TestCatalogRowsOfferFamilyActionsWithTheirAvailability(t *testing.T) {
+	application := func(name string, annotations map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": map[string]any{"name": name, "namespace": "team-a", "uid": name + "-uid", "annotations": annotations},
+		}}
+	}
+	project := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject",
+		"metadata": map[string]any{"name": "production", "namespace": "team-a", "uid": "production-uid"},
+	}}
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(),
+		application("shop", nil),
+		application("checkout", map[string]any{"argocd.argoproj.io/refresh": "normal"}),
+		project,
+	)
+	gateway := newObjectDetailResourceGateway(map[string]*clusterClients{"a": {meta: ClusterMeta{ID: "a", Name: "a"}, client: fake.NewClientset(), dynamicClient: dynamic}})
+	row := func(kind, resource, name string) snapshot.ResourceQueryRow {
+		return snapshot.ResourceQueryRow{ClusterID: "a", Group: "argoproj.io", Version: "v1alpha1", Kind: kind, Resource: resource, Namespace: "team-a", Name: name}
+	}
+
+	rows, err := gateway.HydrateCatalogCustomRows("a", []snapshot.ResourceQueryRow{
+		row("Application", "applications", "shop"),
+		row("Application", "applications", "checkout"),
+		row("AppProject", "appprojects", "production"),
+	})
+
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	require.Equal(t, "shop-uid", rows[0].Ref.UID)
+	require.Equal(t, []objectaction.FamilyActionAvailability{{ID: "argocd-refresh"}, {ID: "argocd-hard-refresh"}}, rows[0].FamilyActions)
+	pending := "A refresh is already pending."
+	require.Equal(t, []objectaction.FamilyActionAvailability{
+		{ID: "argocd-refresh", DisabledReason: pending},
+		{ID: "argocd-hard-refresh", DisabledReason: pending},
+	}, rows[1].FamilyActions)
+	require.Empty(t, rows[2].FamilyActions)
 }
 
 func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing.T) {

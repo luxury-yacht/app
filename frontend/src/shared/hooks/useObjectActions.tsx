@@ -65,6 +65,8 @@ export interface ObjectActionHandlers {
   // CronJob actions
   onTrigger?: () => void;
   onSuspendToggle?: () => void;
+  // Add-on (family) actions, by the ID the object's details offer them under
+  onFamilyAction?: (familyActionId: string) => void;
   // Event actions - view the involved object
   onViewInvolvedObject?: () => void;
   // Namespace actions - open the namespace's own views
@@ -449,6 +451,27 @@ const buildCopyFilesItem = (
   };
 };
 
+// Family actions share the circular-arrow icon: each one declared so far has the
+// add-on reconcile the object again.
+const buildFamilyActionItems = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers,
+  actionLoading: boolean
+): ContextMenuItem[] => {
+  const run = handlers.onFamilyAction;
+  if (!run) {
+    return [];
+  }
+  return policy.familyActions.map(({ id, label, disabledReason }) => ({
+    actionId: id,
+    label,
+    icon: <RestartIcon />,
+    onClick: () => run(id),
+    disabled: actionLoading || Boolean(disabledReason),
+    disabledReason,
+  }));
+};
+
 const buildMutationItems = (
   policy: ObjectActionPolicy,
   handlers: ObjectActionHandlers,
@@ -463,6 +486,7 @@ const buildMutationItems = (
     buildViewShellItem(policy, handlers),
     buildPortForwardItem(policy, handlers, actionLoading),
     buildCopyFilesItem(policy, handlers, actionLoading),
+    ...buildFamilyActionItems(policy, handlers, actionLoading),
   ]);
 
 const appendDeleteItem = (
@@ -520,6 +544,7 @@ export function buildObjectActionItems({
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),
       suspendToggle: Boolean(handlers.onSuspendToggle),
+      familyAction: Boolean(handlers.onFamilyAction),
     },
     permissions,
     actionLoading,

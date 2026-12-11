@@ -23,6 +23,7 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import { backendQuerySource } from '@modules/resource-grid/backendQuerySource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
+import { objectFamilyActions } from '@shared/actions/objectActionPolicy';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition, GridTableProps } from '@shared/components/tables/GridTable';
@@ -202,12 +203,14 @@ export function useCustomResourceGridParts({ kindFallback }: { kindFallback?: st
   const getContextMenuItems = useCallback(
     (resource: CustomResourceGridRow): ContextMenuItem[] => {
       try {
-        return objectActions.getMenuItems(
-          customCatalogObjectReference(resource, selectedClusterId, {
+        return objectActions.getMenuItems({
+          ...customCatalogObjectReference(resource, selectedClusterId, {
             requiresExplicitVersion: true,
             fallbackClusterName: selectedClusterName,
-          })
-        );
+          }),
+          // Judged on the live object the row was hydrated from, whose UID the row carries.
+          familyActions: objectFamilyActions(resource.ref.uid, resource.familyActions),
+        });
       } catch (error) {
         errorHandler.handle(error, {
           source: 'CustomResourceGrid',

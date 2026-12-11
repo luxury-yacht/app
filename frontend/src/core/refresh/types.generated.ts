@@ -998,6 +998,7 @@ export interface CustomResourceDetails {
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   karpenter?: KarpenterFacts;
+  familyActions?: Array<FamilyActionAvailability>;
 }
 
 export interface CustomResourceSummary {
@@ -1017,6 +1018,7 @@ export interface CustomResourceSummary {
   age: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
+  familyActions?: Array<FamilyActionAvailability>;
 }
 
 export interface DetailSegment {
@@ -1174,6 +1176,11 @@ export interface ExternalsecretsRemoteRef {
 export interface ExternalsecretsRetrySettings {
   maxRetries?: number;
   retryInterval?: string;
+}
+
+export interface FamilyActionAvailability {
+  id: string;
+  disabledReason?: string;
 }
 
 export interface GenericObjectDetails {

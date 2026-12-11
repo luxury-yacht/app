@@ -18,6 +18,8 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'certManager',
     'externalSecrets',
     'prometheus',
+    // The panel's Actions menu offers them.
+    'familyActions',
   ],
   schema: {
     items: [

@@ -6,6 +6,9 @@
 import * as streamrows$0 from "../../kind/streamrows/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as objectaction$0 from "../../objectaction/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as resourcemodel$0 from "../../resourcemodel/models.js";
 
 /**
@@ -51,6 +54,7 @@ export interface CustomResourceSummary {
     "age": string;
     "labels"?: { [_ in string]?: string } | null;
     "annotations"?: { [_ in string]?: string } | null;
+    "familyActions"?: objectaction$0.FamilyActionAvailability[] | null;
 }
 
 export interface ResourceQueryRow {

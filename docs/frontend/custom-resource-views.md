@@ -28,7 +28,11 @@ boundaries, and projection ownership follow the
   condition-dependent colors, message/reason tooltips, and original taint
   key/value/effect casing.
 - Overviews use titled repeated entries and full-width messages, and add no
-  operator-specific actions or graph topology.
+  graph topology. Operator actions are family actions: the backend declares
+  them, and the panel's Actions menu and table row menus offer what the
+  details or hydrated row report
+  ([object actions](../architecture/permissions.md#object-actions)); an
+  Overview renders none itself.
 - Validate with realistic long values, sparse objects, and narrow panels.
   Exercise selection, copy, and tooltip keyboard access directly (screenshots
   do not prove them) and distinguish Storybook fixture previews from

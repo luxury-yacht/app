@@ -8,6 +8,8 @@
 package common
 
 import (
+	"maps"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -31,14 +33,30 @@ func UserDeleteOptions(uid string) metav1.DeleteOptions {
 	return options
 }
 
-// SpecPatchForUID is a patch of an object's spec, limited to the object with this
-// UID: a patch cannot change an object's UID, so the API server refuses it for any
-// other object. An empty UID patches by name. It takes only the spec, so a caller
-// has no metadata of its own for the UID to displace.
-func SpecPatchForUID(spec map[string]any, uid string) map[string]any {
-	patch := map[string]any{"spec": spec}
-	if uid != "" {
-		patch["metadata"] = map[string]any{"uid": uid}
+// PatchForUID limits a JSON merge patch to the object with this UID: a patch
+// cannot change an object's UID, so the API server refuses it for any other
+// object. An empty UID patches by name. The patch's own metadata, such as
+// annotations, is kept beside the UID, which replaces any UID the patch sets.
+func PatchForUID(patch map[string]any, uid string) map[string]any {
+	if uid == "" {
+		return patch
 	}
-	return patch
+	guarded := maps.Clone(patch)
+	if guarded == nil {
+		guarded = map[string]any{}
+	}
+	metadata, _ := patch["metadata"].(map[string]any)
+	metadata = maps.Clone(metadata)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata["uid"] = uid
+	guarded["metadata"] = metadata
+	return guarded
+}
+
+// SpecPatchForUID is a patch of an object's spec, limited to the object with this
+// UID (PatchForUID).
+func SpecPatchForUID(spec map[string]any, uid string) map[string]any {
+	return PatchForUID(map[string]any{"spec": spec}, uid)
 }
