@@ -191,6 +191,7 @@ var contractTypes = []typeSpec{
 	{name: "PodMetricsInfo", typeOf: typeOf[snapshot.PodMetricsInfo]()},
 	{name: "PodSnapshotPayload", typeOf: typeOf[snapshot.PodSnapshot]()},
 	{name: "ObjectDeletionMetadata", typeOf: typeOf[snapshot.ObjectDeletionMetadata]()},
+	{name: "ObjectManagerLink", typeOf: typeOf[snapshot.ObjectManagerLink]()},
 	{name: "ObjectDetailsSnapshotPayload", typeOf: typeOf[snapshot.ObjectDetailsSnapshotPayload]()},
 	{name: "GenericObjectDetails", typeOf: typeOf[snapshot.GenericObjectDetails]()},
 	{name: "ObjectEventSummary", typeOf: typeOf[snapshot.ObjectEventSummary]()},

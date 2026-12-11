@@ -133,6 +133,14 @@ Rules:
   `metadata.deletionTimestamp` and `metadata.finalizers`; frontend deletion
   diagnostics combine them with the typed Namespace projection without
   reinterpreting lifecycle status.
+- The envelope's kind-agnostic `managedBy` names what deploys and reconciles
+  the object, read from the already-fetched object (`backend/object_managed_by.go`);
+  the Details tab renders it as a shared Managed By section. Today it holds the
+  Argo CD Application recorded in `argocd.argoproj.io/tracking-id`, parsed as
+  Argo CD parses it and ignored when the id names another object; the
+  `app.kubernetes.io/instance` label is never read. The manager object links
+  only when this cluster's catalog holds exactly one match
+  (`objectcatalog.Service.FindUniqueObject`); otherwise it is display-only.
 
 Object Panel finalizer removal is offered only for objects with a deletion
 timestamp and removes only the selected finalizer:

@@ -5,6 +5,7 @@
   - Resources in the cluster you're viewing open in the object panel.
 - Argo CD Applications can be refreshed from the object panel's Actions menu or a table row's right-click menu.
   - Refresh and Hard Refresh are unavailable while a refresh is still pending.
+- Objects deployed by Argo CD show the Application that manages them in the Details tab.
 
 ### Changed
 

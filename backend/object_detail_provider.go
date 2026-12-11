@@ -262,6 +262,7 @@ func (p *objectDetailProvider) FetchObjectHeaderMetadata(ctx context.Context, gv
 		return snapshot.ObjectHeaderMetadata{}, err
 	}
 	meta := objectHeaderMetadata(obj)
+	meta.ManagedBy = objectManagedBy(resolved.deps.ClusterID, p.gateway.objectCatalogServiceForCluster(resolved.deps.ClusterID), obj)
 	if p != nil && p.gateway != nil {
 		p.gateway.responseCacheStore(resolved.selectionKey, cacheKey, meta, since)
 	}

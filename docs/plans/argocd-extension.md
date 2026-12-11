@@ -218,15 +218,18 @@ So add one data-driven slot, used only by families:
 
 ### Phase 4 — "Managed by Argo CD" link
 
-- [ ] Backend: read `argocd.argoproj.io/tracking-id` on the viewed object and
+- [x] Backend: read `argocd.argoproj.io/tracking-id` on the viewed object and
       resolve the Application through the cluster's catalog by name. Link only
-      on exactly one match; otherwise display-only.
-- [ ] Do not use `app.kubernetes.io/instance`. Many charts set it without Argo
+      on exactly one match; otherwise display-only. (`managedBy` on the
+      object-details envelope, `backend/object_managed_by.go`.)
+- [x] Do not use `app.kubernetes.io/instance`. Many charts set it without Argo
       CD, so it would create false links.
-- [ ] Frontend: a shared Details-tab section beside `FinalizersSection`, fed by
-      a generic backend field so no per-kind branch is added.
-- [ ] Tests: single match links, no match and multiple matches stay
-      display-only, label-only objects show nothing.
+- [x] Frontend: a shared Details-tab section beside `FinalizersSection`, fed by
+      a generic backend field so no per-kind branch is added. (Managed By,
+      after the Overview.)
+- [x] Tests: single match links, no match and multiple matches stay
+      display-only, label-only objects show nothing. Not yet seen against a
+      live Argo CD.
 
 ### Phase 5 — Sync history
 
@@ -244,9 +247,10 @@ So add one data-driven slot, used only by families:
   fixed "Luxury Yacht", or both?
 - Large Applications: is a sorted list enough, or does Managed Resources need
   filtering beyond a few hundred entries?
-- Apps in any namespace: the tracking-id format for an Application outside the
-  control-plane namespace is not documented beyond "a composite of the
-  namespace's name and the name". Confirm before linking those.
+- ~~Apps in any namespace~~ Resolved from Argo CD's source: the app part is
+  `Application.InstanceName`, the bare name in the control-plane namespace and
+  `<namespace>_<name>` elsewhere (`pkg/apis/application/v1alpha1/types.go`);
+  Kubernetes names cannot contain `_`, so the split is unambiguous.
 
 ## Validation
 

@@ -1716,6 +1716,7 @@ export type ObjectDetailsSnapshotPayload = {
   creationTimestamp?: string;
   lastModified?: string;
   deletion?: ObjectDeletionMetadata;
+  managedBy?: Array<ObjectManagerLink>;
   resourceModel?: ResourceModel;
 } & ObjectDetail;
 
@@ -1759,6 +1760,11 @@ export interface ObjectHelmValuesSnapshotPayload {
   overrides: Record<string, unknown> | null;
   subchartPaths: Array<Array<string> | null> | null;
   revision?: number;
+}
+
+export interface ObjectManagerLink {
+  manager: string;
+  object: ResourceLink;
 }
 
 export interface ObjectMapActionFacts {

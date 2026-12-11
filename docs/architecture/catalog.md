@@ -378,7 +378,10 @@ Family specifics:
   Application; a discovery miss for an unserved kind can cost one discovery
   request. Everything else stays display-only. Applications offer Refresh and
   Hard Refresh, which set Argo CD's `argocd.argoproj.io/refresh` annotation and
-  are unavailable while it is still present.
+  are unavailable while it is still present. Objects Argo CD deploys name their
+  Application in the object-details envelope's `managedBy`; an Application in
+  Argo CD's own namespace is recorded by name alone and links only when exactly
+  one Application of that name is listed (see shared-resource-model).
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are
