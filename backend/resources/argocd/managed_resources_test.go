@@ -2,40 +2,42 @@ package argocd
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
-	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	ktesting "k8s.io/client-go/testing"
 )
 
-// countingResolver serves the kinds it knows and counts lookups per GVK.
-type countingResolver struct {
-	known   map[schema.GroupVersionKind]common.ResolvedResource
-	lookups map[schema.GroupVersionKind]int
-}
-
-func (r *countingResolver) ResolveResourceForGVK(_ context.Context, gvk schema.GroupVersionKind) (common.ResolvedResource, bool, error) {
-	r.lookups[gvk]++
-	resolved, ok := r.known[gvk]
-	return resolved, ok, nil
-}
-
-func clusterResolver() *countingResolver {
-	return &countingResolver{lookups: map[schema.GroupVersionKind]int{}, known: map[schema.GroupVersionKind]common.ResolvedResource{
-		{Group: "apps", Version: "v1", Kind: "Deployment"}:                       {Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespaced: true},
-		{Group: "", Version: "v1", Kind: "Service"}:                              {Group: "", Version: "v1", Kind: "Service", Resource: "services", Namespaced: true},
-		{Group: "", Version: "v1", Kind: "ConfigMap"}:                            {Group: "", Version: "v1", Kind: "ConfigMap", Resource: "configmaps", Namespaced: true},
-		{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole"}: {Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole", Resource: "clusterroles"},
-		{Group: "batch", Version: "v1", Kind: "Job"}:                             {Group: "batch", Version: "v1", Kind: "Job", Resource: "jobs", Namespaced: true},
-	}}
+// clusterObjects is the viewed cluster's catalog: the live objects it holds.
+func clusterObjects() FindObject {
+	ref := func(group, kind, resource, namespace, name string) resourcemodel.ResourceRef {
+		return resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: group, Version: "v1", Kind: kind, Resource: resource, Namespace: namespace, Name: name}
+	}
+	live := []resourcemodel.ResourceRef{
+		ref("apps", "Deployment", "deployments", "store", "web"),
+		ref("", "ConfigMap", "configmaps", "store", "settings"),
+		ref("", "ConfigMap", "configmaps", "store", "stale"),
+		ref("rbac.authorization.k8s.io", "ClusterRole", "clusterroles", "", "reader"),
+		ref("", "Service", "services", "store", "api"),
+		ref("batch", "Job", "jobs", "store", "migrate"),
+	}
+	return func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool) {
+		for _, object := range live {
+			if object.Group == group && object.Kind == kind && object.Namespace == namespace && object.Name == name {
+				return object, true
+			}
+		}
+		return resourcemodel.ResourceRef{}, false
+	}
 }
 
 func secretClient(t *testing.T, secrets ...*corev1.Secret) *dynamicfake.FakeDynamicClient {
@@ -55,13 +57,28 @@ func clusterSecret(name, server string) *corev1.Secret {
 	}}
 }
 
-func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, resolver common.ResourceResolver, destination, status string) *ApplicationFacts {
+// enrichManaged enriches an Application whose recorded comparison used its
+// current destination.
+func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, find FindObject, destination, status string) *ApplicationFacts {
+	t.Helper()
+	return enrichManagedComparedTo(t, client, find, destination, destination, status)
+}
+
+// enrichManagedComparedTo enriches an Application whose status.resources Argo CD
+// last compared against recorded (status.sync.comparedTo.destination); an empty
+// recorded destination means none is recorded.
+func enrichManagedComparedTo(t *testing.T, client *dynamicfake.FakeDynamicClient, find FindObject, destination, recorded, status string) *ApplicationFacts {
 	t.Helper()
 	object := resource("Application", `{"project":"default","destination":`+destination+`}`, status)
+	if recorded != "" {
+		var comparedTo map[string]any
+		require.NoError(t, json.Unmarshal([]byte(recorded), &comparedTo))
+		require.NoError(t, unstructured.SetNestedMap(object.Object, comparedTo, "status", "sync", "comparedTo", "destination"))
+	}
 	facts := BuildFacts("cluster-a", object)
 	destinations := NewResolver("cluster-a", client)
 	destinations.EnrichFacts(context.Background(), object, facts)
-	destinations.EnrichManagedResources(context.Background(), object, facts, resolver, testAPIServer)
+	destinations.EnrichManagedResources(context.Background(), object, facts, find, testAPIServer)
 	return facts.Application
 }
 
@@ -87,8 +104,7 @@ const mixedResources = `{"resources":[
 ]}`
 
 func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T) {
-	resolver := clusterResolver()
-	application := enrichManaged(t, secretClient(t), resolver, `{"server":"https://kubernetes.default.svc/","namespace":"store"}`, mixedResources)
+	application := enrichManaged(t, secretClient(t), clusterObjects(), `{"server":"https://kubernetes.default.svc/","namespace":"store"}`, mixedResources)
 
 	names := make([]string, 0, len(application.Resources))
 	for _, managed := range application.Resources {
@@ -101,7 +117,7 @@ func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T
 	for _, managed := range application.Resources {
 		byName[linkName(managed.Resource)] = managed
 	}
-	// Core kinds open too: the catalog's related-link resolver cannot resolve them.
+	// Core kinds open too.
 	require.Equal(t, &resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: "", Version: "v1", Kind: "Service", Resource: "services", Namespace: "store", Name: "api"}, byName["api"].Resource.Ref)
 	require.Equal(t, "Degraded", byName["api"].Health)
 	require.Equal(t, "error", byName["api"].HealthPresentation)
@@ -109,7 +125,7 @@ func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T
 	require.Equal(t, "deployments", byName["web"].Resource.Ref.Resource)
 	// Cluster-scoped kinds open without a namespace.
 	require.Equal(t, &resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole", Resource: "clusterroles", Name: "reader"}, byName["reader"].Resource.Ref)
-	// A kind this cluster does not serve stays display-only.
+	// An object this cluster does not hold stays display-only.
 	require.Nil(t, byName["gadget"].Resource.Ref)
 	require.Equal(t, "Widget", byName["gadget"].Resource.Display.Kind)
 	require.Equal(t, "warning", byName["settings"].SyncPresentation)
@@ -119,9 +135,6 @@ func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T
 	// Argo CD marks every live hook as requiring pruning because hooks are never
 	// in the rendered manifests; that is bookkeeping, not pending cleanup.
 	require.False(t, byName["migrate"].RequiresPruning)
-	// Each kind is looked up once per request, so an unserved kind costs one discovery miss.
-	require.Equal(t, 1, resolver.lookups[schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}])
-	require.Equal(t, 1, resolver.lookups[schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}])
 }
 
 func TestManagedResourcesOpenOnlyForTheClusterThatHoldsTheApplication(t *testing.T) {
@@ -152,7 +165,7 @@ func TestManagedResourcesOpenOnlyForTheClusterThatHoldsTheApplication(t *testing
 		{"no destination", `{}`, secretClient(t), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			application := enrichManaged(t, test.client, clusterResolver(), test.destination, deployment)
+			application := enrichManaged(t, test.client, clusterObjects(), test.destination, deployment)
 			require.Len(t, application.Resources, 1)
 			link := application.Resources[0].Resource
 			if test.opens {
@@ -162,6 +175,28 @@ func TestManagedResourcesOpenOnlyForTheClusterThatHoldsTheApplication(t *testing
 			}
 			require.Nil(t, link.Ref, "objects in another cluster must not open in this one")
 			require.Equal(t, "web", link.Display.Name)
+		})
+	}
+}
+
+// status.resources describe the destination Argo CD last compared against, which
+// it records with them. Until it compares again after the destination changes,
+// they still describe the old cluster, so the recorded destination decides.
+func TestManagedResourcesFollowTheDestinationArgoCDComparedAgainst(t *testing.T) {
+	deployment := `{"resources":[{"group":"apps","version":"v1","kind":"Deployment","namespace":"store","name":"web","status":"Synced"}]}`
+	local, remote := `{"server":"https://kubernetes.default.svc"}`, `{"server":"https://prod.example.com"}`
+	for _, test := range []struct {
+		name, destination, recorded string
+		opens                       bool
+	}{
+		{"moved here, not yet compared", local, remote, false},
+		{"moved away, not yet compared", remote, local, true},
+		{"never compared", local, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			application := enrichManagedComparedTo(t, secretClient(t), clusterObjects(), test.destination, test.recorded, deployment)
+			require.Len(t, application.Resources, 1)
+			require.Equal(t, test.opens, application.Resources[0].Resource.Ref != nil)
 		})
 	}
 }

@@ -1,10 +1,16 @@
 package argocd
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // Argo CD records the Application that manages an object in the object's
@@ -78,4 +84,78 @@ func TestTrackedApplicationReadsArgoCDsTrackingID(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// An object names its Application by name alone, so a same-named Application of
+// another Argo CD installation, or one deploying elsewhere, is not its manager.
+// The Application is credited only as its own Argo CD would credit it.
+func TestArgoCDCreditsOnlyTheApplicationItsInstallationTracks(t *testing.T) {
+	application := func(namespace, controllerNamespace, destination string) *unstructured.Unstructured {
+		return resourceJSON(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Application",
+			"metadata":{"name":"shop","namespace":"` + namespace + `"},
+			"spec":{"destination":` + destination + `},
+			"status":{"controllerNamespace":"` + controllerNamespace + `"}}`)
+	}
+	deployment := func(trackingID, installationID string) *unstructured.Unstructured {
+		annotations := map[string]any{trackingAnnotation: trackingID}
+		if installationID != "" {
+			annotations["argocd.argoproj.io/installation-id"] = installationID
+		}
+		obj := resourceJSON(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"store"}}`)
+		obj.SetAnnotations(nil)
+		require.NoError(t, unstructured.SetNestedField(obj.Object, annotations, "metadata", "annotations"))
+		return obj
+	}
+	settings := func(installationID string) *unstructured.Unstructured {
+		cm := argoSettings("argocd", "")
+		if installationID != "" {
+			require.NoError(t, unstructured.SetNestedField(cm.Object, installationID, "data", "installationID"))
+		}
+		return cm
+	}
+	local := `{"server":"https://kubernetes.default.svc"}`
+	unqualified := "shop:apps/Deployment:store/web"
+	forbidden := func(client *dynamicfake.FakeDynamicClient) {
+		client.PrependReactor("get", "configmaps", func(ktesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "argocd-cm", nil)
+		})
+	}
+	for _, test := range []struct {
+		name        string
+		application *unstructured.Unstructured
+		object      *unstructured.Unstructured
+		settings    *unstructured.Unstructured
+		deny        bool
+		credited    bool
+	}{
+		{"an installation without an ID", application("argocd", "argocd", local), deployment(unqualified, ""), settings(""), false, true},
+		{"this installation's ID", application("argocd", "argocd", local), deployment(unqualified, "hub"), settings("hub"), false, true},
+		{"another installation's ID", application("argocd", "argocd", local), deployment(unqualified, "remote"), settings("hub"), false, false},
+		{"no ID where this installation sets one", application("argocd", "argocd", local), deployment(unqualified, ""), settings("hub"), false, false},
+		// Only an installation with an ID stamps one, so the stamp names another deployer.
+		{"another installation's ID where this one sets none", application("argocd", "argocd", local), deployment(unqualified, "remote"), settings(""), false, false},
+		{"unreadable settings", application("argocd", "argocd", local), deployment(unqualified, ""), settings(""), true, false},
+		{"a name alone names Argo CD's own namespace", application("team-a", "argocd", local), deployment(unqualified, ""), settings(""), false, false},
+		{"an Application outside Argo CD's namespace", application("team-a", "argocd", local), deployment("team-a_shop:apps/Deployment:store/web", ""), settings(""), false, true},
+		{"an Application deploying to another cluster", application("argocd", "argocd", `{"server":"https://prod.example.com"}`), deployment(unqualified, ""), settings(""), false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), test.settings)
+			if test.deny {
+				forbidden(client)
+			}
+
+			credited := NewResolver("cluster-a", client).Credits(context.Background(), test.application, test.object, testAPIServer)
+
+			require.Equal(t, test.credited, credited)
+		})
+	}
+}
+
+func resourceJSON(raw string) *unstructured.Unstructured {
+	object := &unstructured.Unstructured{}
+	if err := object.UnmarshalJSON([]byte(raw)); err != nil {
+		panic(err)
+	}
+	return object
 }

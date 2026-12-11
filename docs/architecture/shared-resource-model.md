@@ -134,13 +134,26 @@ Rules:
   diagnostics combine them with the typed Namespace projection without
   reinterpreting lifecycle status.
 - The envelope's kind-agnostic `managedBy` names what deploys and reconciles
-  the object, read from the already-fetched object (`backend/object_managed_by.go`);
+  the object, read from the already-fetched object and linked only after live
+  reads confirm it (`backend/object_managed_by.go`);
   the Details tab renders it as a shared Managed By section. Today it holds the
   Argo CD Application recorded in `argocd.argoproj.io/tracking-id`, parsed as
   Argo CD parses it and ignored when the id names another object; the
   `app.kubernetes.io/instance` label is never read. The manager object links
   only when this cluster's catalog holds exactly one match
-  (`objectcatalog.Service.FindUniqueObject`); otherwise it is display-only.
+  (`objectcatalog.Service.FindUniqueObject`) and that Application's own Argo CD
+  would claim the object (`argocd.Resolver.Credits`, Argo CD's
+  `getAppInstanceValue` rule): the id names its instance (a bare name only in
+  Argo CD's own namespace), the object's `argocd.argoproj.io/installation-id`
+  equals the `installationID` in that installation's `argocd-cm` (both unset
+  matches; stricter than Argo CD, whose ID-less installation ignores a stamp
+  only another installation could have written), and the Application deploys
+  to this cluster. A same-named Application of another installation is never
+  linked; an Application, settings or registrations the caller cannot read
+  leave the name display-only. Both writers of the cached header (the header
+  fetch and custom-resource details) project it through one method
+  (`objectDetailProvider.headerMetadata`), so it is never cached without
+  `managedBy`.
 
 Object Panel finalizer removal is offered only for objects with a deletion
 timestamp and removes only the selected finalizer:

@@ -16,9 +16,11 @@ import (
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 )
 
 // runFamilyObjectAction runs the family action the request names. Its declaration
@@ -32,9 +34,16 @@ func runFamilyObjectAction(ctx context.Context, invocation objectActionInvocatio
 	return ObjectActionResponse{}, invocation.gateway.applyFamilyAction(ctx, target, definition)
 }
 
+// familyActionAttempts bounds how often a family action re-reads an object that
+// changed between its read and its patch. Argo CD rewrites an Application's
+// status as it reconciles, so one lost race is routine.
+const familyActionAttempts = 5
+
 // applyFamilyAction checks patch on the object, reads it, and refuses unless it is
 // still the object the user selected and still offers the action. The patch it
-// sends carries the target's UID, so the API server holds it to that object too.
+// sends carries the target's UID and the version it was judged on, so the API
+// server holds it to that object as it was read; when the object changed first,
+// the action reads it again and decides again.
 func (g *ResourceGateway) applyFamilyAction(ctx context.Context, target ObjectActionTargetRef, definition objectaction.FamilyActionDefinition) error {
 	deps, selectionKey, err := g.resolveClusterDependencies(target.ClusterID)
 	if err != nil {
@@ -47,17 +56,6 @@ func (g *ResourceGateway) applyFamilyAction(ctx context.Context, target ObjectAc
 	}); err != nil {
 		return err
 	}
-	live, err := fetchObjectByGVK(ctx, deps, gvk, target.Namespace, target.Name)
-	if err != nil {
-		return err
-	}
-	if err := requireFamilyActionAvailable(target, live, definition); err != nil {
-		return err
-	}
-	patch, err := json.Marshal(common.PatchForUID(definition.Patch(live), target.UID))
-	if err != nil {
-		return fmt.Errorf("encode %s patch: %w", definition.ID, err)
-	}
 	gvr, namespaced, err := resolveObjectYAMLGVR(ctx, deps, gvk, objectYAMLResolverStrict)
 	if err != nil {
 		return err
@@ -66,11 +64,36 @@ func (g *ResourceGateway) applyFamilyAction(ctx context.Context, target ObjectAc
 	if err != nil {
 		return err
 	}
-	if _, err := client.Patch(ctx, target.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-		return err
+	for attempt := 1; ; attempt++ {
+		stale, err := attemptFamilyAction(ctx, deps, client, target, definition)
+		if stale && attempt < familyActionAttempts {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		g.invalidateResponseCacheForGVK(selectionKey, gvk, target.Namespace, target.Name)
+		return nil
 	}
-	g.invalidateResponseCacheForGVK(selectionKey, gvk, target.Namespace, target.Name)
-	return nil
+}
+
+// attemptFamilyAction reads the live object, refuses unless it still offers the
+// action, and patches it at the version it read. stale reports a patch the API
+// server refused because the object changed after that read.
+func attemptFamilyAction(ctx context.Context, deps common.Dependencies, client dynamic.ResourceInterface, target ObjectActionTargetRef, definition objectaction.FamilyActionDefinition) (stale bool, err error) {
+	live, err := fetchObjectByGVK(ctx, deps, objectActionTargetGVK(target), target.Namespace, target.Name)
+	if err != nil {
+		return false, err
+	}
+	if err := requireFamilyActionAvailable(target, live, definition); err != nil {
+		return false, err
+	}
+	patch, err := json.Marshal(common.PatchAtVersion(definition.Patch(live), target.UID, live.GetResourceVersion()))
+	if err != nil {
+		return false, fmt.Errorf("encode %s patch: %w", definition.ID, err)
+	}
+	_, err = client.Patch(ctx, target.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return apierrors.IsConflict(err), err
 }
 
 // requireFamilyActionAvailable refuses an object replaced since it was selected,

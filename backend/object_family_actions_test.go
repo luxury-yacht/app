@@ -5,21 +5,25 @@
  * RunObjectAction as one generic action. Before writing, the backend checks that
  * the declaration fits the object, that the caller may patch it, and that the
  * action is still available on the live object; the write is held to the UID the
- * user saw. The fake clients do not evaluate the UID guard, so the tests assert
- * what is sent to the API server, which is what enforces it.
+ * user saw and the version the backend read. The fake clients do not evaluate
+ * those guards, so the tests assert what is sent to the API server, which is
+ * what enforces them, or emulate it.
  */
 
 package backend
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -106,13 +110,13 @@ func TestFamilyActionPatchesTheObjectTheUserSelected(t *testing.T) {
 		expected map[string]any
 	}{
 		{"refresh asks Argo CD to compare again", "argocd-refresh", "uid-shop", map[string]any{
-			"uid": "uid-shop", "annotations": map[string]any{argoRefreshAnnotation: "normal"},
+			"uid": "uid-shop", "resourceVersion": "1", "annotations": map[string]any{argoRefreshAnnotation: "normal"},
 		}},
 		{"hard refresh also asks it to render the manifests again", "argocd-hard-refresh", "uid-shop", map[string]any{
-			"uid": "uid-shop", "annotations": map[string]any{argoRefreshAnnotation: "hard"},
+			"uid": "uid-shop", "resourceVersion": "1", "annotations": map[string]any{argoRefreshAnnotation: "hard"},
 		}},
 		{"without a UID it goes by name", "argocd-refresh", "", map[string]any{
-			"annotations": map[string]any{argoRefreshAnnotation: "normal"},
+			"resourceVersion": "1", "annotations": map[string]any{argoRefreshAnnotation: "normal"},
 		}},
 	}
 	for _, tc := range cases {
@@ -168,6 +172,76 @@ func TestFamilyActionRefusesBeforeWriting(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, tc.reason, errorstatus.Classify(err).Reason, "got %v", err)
 			require.Empty(t, mergePatchesSent(t, fixture.dynamic.Actions()), "nothing may be written")
+		})
+	}
+}
+
+// Another write can land between reading the live object and patching it. The
+// patch carries the version it was judged on, as the API server enforces, so a
+// concurrent refresh is never replaced: the action re-reads the object, finds
+// that refresh pending, and refuses. A change that leaves the action available,
+// such as Argo CD updating the Application's status, only makes it try again.
+func TestFamilyActionNeverOverwritesAConcurrentChange(t *testing.T) {
+	applications := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
+	cases := []struct {
+		name       string
+		concurrent func(*unstructured.Unstructured)
+		refuses    bool
+		refresh    string
+	}{
+		{"a hard refresh that lands first", func(application *unstructured.Unstructured) {
+			application.SetAnnotations(map[string]string{argoRefreshAnnotation: "hard"})
+		}, true, "hard"},
+		{"a status update from Argo CD", func(application *unstructured.Unstructured) {
+			require.NoError(t, unstructured.SetNestedField(application.Object, "OutOfSync", "status", "sync", "status"))
+		}, false, "normal"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newFamilyActionFixture(t, argoApplication(nil))
+			allowSelfSubjectAccessReviews(fixture.kube)
+			tracker := fixture.dynamic.Tracker()
+			// The first read returns the Application, then the concurrent write lands.
+			read := false
+			fixture.dynamic.PrependReactor("get", "applications", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if read {
+					return false, nil, nil
+				}
+				read = true
+				current, err := tracker.Get(applications, "argocd", "shop")
+				require.NoError(t, err)
+				changed := current.(*unstructured.Unstructured).DeepCopy()
+				tc.concurrent(changed)
+				changed.SetResourceVersion("2")
+				require.NoError(t, tracker.Update(applications, changed, "argocd"))
+				return true, current, nil
+			})
+			// Like the API server, refuse a patch whose resourceVersion is stale.
+			fixture.dynamic.PrependReactor("patch", "applications", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				var body struct {
+					Metadata struct {
+						ResourceVersion string `json:"resourceVersion"`
+					} `json:"metadata"`
+				}
+				require.NoError(t, json.Unmarshal(action.(clienttesting.PatchAction).GetPatch(), &body))
+				current, err := tracker.Get(applications, "argocd", "shop")
+				require.NoError(t, err)
+				if version := body.Metadata.ResourceVersion; version != "" && version != current.(*unstructured.Unstructured).GetResourceVersion() {
+					return true, nil, apierrors.NewConflict(applications.GroupResource(), "shop", errors.New("the object has been modified"))
+				}
+				return false, nil, nil
+			})
+
+			_, err := fixture.app.gateway.RunObjectAction(familyActionRequest("argoproj.io", "v1alpha1", "Application", "shop", "uid-shop", "argocd-refresh"))
+
+			if tc.refuses {
+				require.Equal(t, errorstatus.ReasonConflict, errorstatus.Classify(err).Reason, "got %v", err)
+			} else {
+				require.NoError(t, err)
+			}
+			stored, err := tracker.Get(applications, "argocd", "shop")
+			require.NoError(t, err)
+			require.Equal(t, tc.refresh, stored.(*unstructured.Unstructured).GetAnnotations()[argoRefreshAnnotation])
 		})
 	}
 }

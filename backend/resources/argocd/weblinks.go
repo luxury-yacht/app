@@ -42,13 +42,22 @@ func (r *Resolver) WebLinks(ctx context.Context, object *unstructured.Unstructur
 // webAddress is the address the namespace's Argo CD installation serves its UI
 // at, or nil when its settings cannot be read or do not set one.
 func (r *Resolver) webAddress(ctx context.Context, namespace string) *url.URL {
+	if settings := r.settings(ctx, namespace); settings != nil {
+		return settings.webAddress
+	}
+	return nil
+}
+
+// settings are the namespace's Argo CD installation settings, read once per
+// resolver, or nil when they cannot be read.
+func (r *Resolver) settings(ctx context.Context, namespace string) *installationSettings {
 	if r.client == nil || namespace == "" {
 		return nil
 	}
-	return r.webAddresses.get(namespace, func() *url.URL { return r.readWebAddress(ctx, namespace) })
+	return r.settingsByNamespace.get(namespace, func() *installationSettings { return r.readSettings(ctx, namespace) })
 }
 
-func (r *Resolver) readWebAddress(ctx context.Context, namespace string) *url.URL {
+func (r *Resolver) readSettings(ctx context.Context, namespace string) *installationSettings {
 	// Like the cluster registrations, an unavailable settings read must not hold
 	// up the resource request.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -57,7 +66,10 @@ func (r *Resolver) readWebAddress(ctx context.Context, namespace string) *url.UR
 	if err != nil {
 		return nil
 	}
-	return parseWebAddress(crdfacts.Text(settings.Object, "data", "url"))
+	return &installationSettings{
+		webAddress:     parseWebAddress(crdfacts.Text(settings.Object, "data", "url")),
+		installationID: crdfacts.Text(settings.Object, "data", "installationID"),
+	}
 }
 
 // parseWebAddress accepts what Argo CD accepts for `url`, an http or https

@@ -170,18 +170,20 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   row when `status.resourceHealthSource` is `appTree` (Argo CD 3.0's default),
   since per-resource health is then not on the Application. No note explains
   this (John, 2026-12-11).
-- A managed resource opens only when the Application deploys to the cluster
-  that holds it and its explicit GVK resolves through the cluster's
-  `ResourceResolver`, core kinds included. That cluster's servers are
+- A managed resource opens only when the destination Argo CD recorded with the
+  list (`status.sync.comparedTo.destination`) is the cluster that holds the
+  Application and that cluster's catalog holds the object, core kinds
+  included; Argo CD also lists objects its manifests want before they exist.
+  That cluster's servers are
   `https://kubernetes.default.svc` and the API address the app connects to
   (`RestConfig.Host`, case-insensitive), since Argo CD often registers the
   cluster it runs in under its external endpoint. A destination name follows
   Argo CD's lookup: the one server registered under that name, or the local
   cluster for `in-cluster` when no registration claims that name. Remote or
   uncertain destinations (both name and server set, unreadable or ambiguous
-  registrations) and unserved kinds stay display-only; there is no namespace fallback for unserved
-  kinds. Each kind is resolved once per request. A name destination reads the
-  cluster registrations below only when the Application records resources.
+  registrations) and objects the catalog does not hold stay display-only. A
+  name destination reads the cluster registrations below only when the
+  Application records resources.
 - Source cards lead with a Git / Helm / OCI chip, then the repository's path
   as the title and its host as meta; the full address is the title's tooltip.
   Name, Path, Chart, Revision and Ref are labelled rows. An `http`/`https`

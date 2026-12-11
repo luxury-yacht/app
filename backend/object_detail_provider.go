@@ -233,10 +233,11 @@ func confirmMissingHelmRelease(resolved resolvedObjectDetailContext, namespace, 
 }
 
 // FetchObjectHeaderMetadata returns the object panel's kind-agnostic header
-// fields: creation time, last-modified time, resource version, and deletion
-// metadata. They derive from a single live-object read via the
-// shared strict GVK resolver (which retains managedFields), so Age works for
-// every kind — including custom resources that have no typed detail panel.
+// fields: creation time, last-modified time, resource version, deletion
+// metadata, and what manages the object. They derive from a single live-object
+// read via the shared strict GVK resolver (which retains managedFields), so Age
+// works for every kind — including custom resources that have no typed detail
+// panel; confirming a manager link can add reads of the manager (headerMetadata).
 // Optional fields are omitted when unavailable. Results are cached alongside
 // details so an open Details tab does not issue a live GET per poll.
 func (p *objectDetailProvider) FetchObjectHeaderMetadata(ctx context.Context, gvk schema.GroupVersionKind, namespace, name string) (snapshot.ObjectHeaderMetadata, error) {
@@ -261,12 +262,20 @@ func (p *objectDetailProvider) FetchObjectHeaderMetadata(ctx context.Context, gv
 	if err != nil {
 		return snapshot.ObjectHeaderMetadata{}, err
 	}
-	meta := objectHeaderMetadata(obj)
-	meta.ManagedBy = objectManagedBy(resolved.deps.ClusterID, p.gateway.objectCatalogServiceForCluster(resolved.deps.ClusterID), obj)
+	meta := p.headerMetadata(ctx, resolved, obj)
 	if p != nil && p.gateway != nil {
 		p.gateway.responseCacheStore(resolved.selectionKey, cacheKey, meta, since)
 	}
 	return meta, nil
+}
+
+// headerMetadata projects the header fields, including what manages the
+// object, from one live read of it. Every writer of the header cache uses it,
+// so a cached header never lacks a field another path would have set.
+func (p *objectDetailProvider) headerMetadata(ctx context.Context, resolved resolvedObjectDetailContext, obj *unstructured.Unstructured) snapshot.ObjectHeaderMetadata {
+	meta := objectHeaderMetadata(obj)
+	meta.ManagedBy = objectManagedBy(ctx, resolved.deps, p.gateway.objectCatalogServiceForCluster(resolved.deps.ClusterID), obj)
+	return meta
 }
 
 func objectHeaderMetadata(obj *unstructured.Unstructured) snapshot.ObjectHeaderMetadata {

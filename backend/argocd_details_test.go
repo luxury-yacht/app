@@ -9,6 +9,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -136,7 +137,9 @@ func TestCatalogRowsOfferFamilyActionsWithTheirAvailability(t *testing.T) {
 	require.Empty(t, rows[2].FamilyActions)
 }
 
-func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing.T) {
+// An Application's managed resources open the objects this cluster's catalog
+// holds; what Argo CD lists but the cluster does not hold stays plain text.
+func TestArgoCDApplicationDetailsOpenTheManagedResourcesThatExist(t *testing.T) {
 	gvk := schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"}
 	// Argo CD often registers the cluster it runs in under the address this app
 	// connects to (e.g. an EKS endpoint), not only https://kubernetes.default.svc.
@@ -162,9 +165,14 @@ func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing
 				"apiVersion": gvk.GroupVersion().String(), "kind": gvk.Kind,
 				"metadata": map[string]any{"name": "shop", "namespace": "team-a", "resourceVersion": "1"},
 				"spec":     map[string]any{"project": "default", "destination": test.destination},
-				"status": map[string]any{"resources": []any{
-					map[string]any{"version": "v1", "kind": "Service", "namespace": "store", "name": "api", "status": "OutOfSync"},
-				}},
+				"status": map[string]any{
+					"sync": map[string]any{"comparedTo": map[string]any{"destination": test.destination}},
+					"resources": []any{
+						map[string]any{"version": "v1", "kind": "Service", "namespace": "store", "name": "api", "status": "OutOfSync"},
+						// Argo CD lists what the manifests want even before it exists.
+						map[string]any{"version": "v1", "kind": "Service", "namespace": "store", "name": "planned", "status": "OutOfSync", "health": map[string]any{"status": "Missing"}},
+					},
+				},
 			}}
 			scheme := runtime.NewScheme()
 			require.NoError(t, corev1.AddToScheme(scheme)) // Destinations read Argo CD cluster registrations.
@@ -173,15 +181,31 @@ func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing
 				dynamicClient: dynamicfake.NewSimpleDynamicClient(scheme, object, registration),
 			}})
 			gateway.responseCache = newResponseCache(time.Minute, 20)
+			service := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "api", "namespace": "store", "uid": "api-uid"},
+			}}
+			publishTestCatalog(t, gateway, "a", []*metav1.APIResourceList{{
+				GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "services", Kind: "Service", Namespaced: true, Verbs: metav1.Verbs{"list", "watch", "get"}}},
+			}}, service)
 			ctx := snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: "a"})
 
 			raw, err := gateway.objectDetailProvider().FetchObjectDetails(ctx, gvk, "team-a", "shop")
 			require.NoError(t, err)
-			resources := raw.Details.(*customresource.Details).ArgoCD.Application.Resources
-			require.Len(t, resources, 1)
-			// The core-group Service opens in this cluster, resolved through discovery.
-			require.Equal(t, &resourcemodel.ResourceRef{ClusterID: "a", Version: "v1", Kind: "Service", Resource: "services", Namespace: "store", Name: "api"}, resources[0].Resource.Ref)
-			require.Equal(t, "OutOfSync", resources[0].Sync)
+			byName := map[string]argocd.ManagedResource{}
+			for _, managed := range raw.Details.(*customresource.Details).ArgoCD.Application.Resources {
+				if managed.Resource.Ref != nil {
+					byName[managed.Resource.Ref.Name] = managed
+				} else {
+					byName[managed.Resource.Display.Name] = managed
+				}
+			}
+			require.Len(t, byName, 2)
+			// The core-group Service opens in this cluster.
+			require.Equal(t, &resourcemodel.ResourceRef{ClusterID: "a", Version: "v1", Kind: "Service", Resource: "services", Namespace: "store", Name: "api", UID: "api-uid"}, byName["api"].Resource.Ref)
+			require.Equal(t, "OutOfSync", byName["api"].Sync)
+			// A Service the manifests want but the cluster does not hold has nothing to open.
+			require.Nil(t, byName["planned"].Resource.Ref, "a missing object must not get a link")
+			require.Equal(t, "Service", byName["planned"].Resource.Display.Kind)
 		})
 	}
 }
@@ -218,4 +242,33 @@ func TestArgoCDApplicationsOfferTheirArgoCDPage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, want, rows[0].FamilyWebLinks)
+}
+
+// A custom resource Argo CD deploys, such as an app-of-apps child Application,
+// names its manager however the panel reads its header: opening its details
+// first must not cache a header without it.
+func TestCustomResourceDetailsKeepTheirManagerInTheHeader(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"}
+	client := fake.NewClientset()
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{{GroupVersion: gvk.GroupVersion().String(), APIResources: []metav1.APIResource{{Name: "applications", Kind: "Application", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}}}}}
+	child := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": gvk.GroupVersion().String(), "kind": gvk.Kind,
+		"metadata": map[string]any{"name": "child", "namespace": "team-a", "resourceVersion": "1", "annotations": map[string]any{
+			"argocd.argoproj.io/tracking-id": "team-a_parent:argoproj.io/Application:team-a/child",
+		}},
+	}}
+	gateway := newObjectDetailResourceGateway(map[string]*clusterClients{"a": {meta: ClusterMeta{ID: "a", Name: "a"}, client: client, dynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), child)}})
+	gateway.responseCache = newResponseCache(time.Minute, 20)
+	provider := gateway.objectDetailProvider()
+	ctx := snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: "a"})
+
+	_, err := provider.FetchObjectDetails(ctx, gvk, "team-a", "child")
+	require.NoError(t, err)
+	meta, err := provider.(snapshot.ObjectHeaderMetadataProvider).FetchObjectHeaderMetadata(ctx, gvk, "team-a", "child")
+
+	require.NoError(t, err)
+	require.Equal(t, []snapshot.ObjectManagerLink{{
+		Manager: "Argo CD",
+		Object:  resourcemodel.NewDisplayResourceLink("a", "argoproj.io", "", "Application", "", "team-a", "parent"),
+	}}, meta.ManagedBy)
 }

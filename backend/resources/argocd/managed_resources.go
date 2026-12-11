@@ -5,10 +5,8 @@ import (
 	"sort"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
-	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // ManagedResource is one object an Application records in status.resources,
@@ -24,11 +22,17 @@ type ManagedResource struct {
 	Hook               bool                       `json:"hook,omitempty"`
 }
 
+// FindObject finds the live object this cluster holds under group, kind,
+// namespace and name, at whichever version the cluster serves it.
+type FindObject func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool)
+
 // EnrichManagedResources adds an Application's managed resources to its
-// details; table rows never carry the list. Links open only when the
-// Application deploys to the cluster that holds it, which this app reaches at
-// apiServer, because objects in any other destination are not in this cluster.
-func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, resolver common.ResourceResolver, apiServer string) {
+// details; table rows never carry the list. A resource opens only when the
+// destination Argo CD compared it against is the cluster that holds the
+// Application, which this app reaches at apiServer, and find holds its object:
+// objects in another destination are not in this cluster, and Argo CD also
+// lists objects its manifests want that do not exist yet.
+func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, find FindObject, apiServer string) {
 	if facts == nil || facts.Application == nil {
 		return
 	}
@@ -37,17 +41,20 @@ func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructu
 	if len(entries) == 0 {
 		return // Nothing to link, so no need to read cluster registrations.
 	}
-	if !r.deploysLocally(ctx, controllerNamespace(object), application.Spec.Destination, apiServer) {
-		resolver = nil // Without a resolver every link stays display-only.
+	// Argo CD records the destination with the resources it compared. Until it
+	// compares again, a changed spec.destination does not describe them.
+	recorded := read[Destination](object.Object, "status", "sync", "comparedTo", "destination")
+	if recorded == nil || !r.deploysLocally(ctx, controllerNamespace(object), *recorded, apiServer) {
+		find = nil // Without a finder every link stays display-only.
 	}
-	application.Resources = managedResources(ctx, r.clusterID, entries, &memoResolver{resolver: resolver})
+	application.Resources = managedResources(r.clusterID, entries, find)
 }
 
-func managedResources(ctx context.Context, clusterID string, entries []any, resolver common.ResourceResolver) []ManagedResource {
+func managedResources(clusterID string, entries []any, find FindObject) []ManagedResource {
 	resources := make([]ManagedResource, 0, len(entries))
 	for _, raw := range entries {
 		if entry, ok := raw.(map[string]any); ok {
-			resources = append(resources, managedResource(ctx, clusterID, entry, resolver))
+			resources = append(resources, managedResource(clusterID, entry, find))
 		}
 	}
 	// Problems first; Argo CD's own order within each level.
@@ -55,12 +62,10 @@ func managedResources(ctx context.Context, clusterID string, entries []any, reso
 	return resources
 }
 
-func managedResource(ctx context.Context, clusterID string, entry map[string]any, resolver common.ResourceResolver) ManagedResource {
-	gvk := schema.GroupVersionKind{Group: crdfacts.Text(entry, "group"), Version: crdfacts.Text(entry, "version"), Kind: crdfacts.Text(entry, "kind")}
-	identity := resourcemodel.ResolveResourceIdentity(ctx, resolver, gvk, crdfacts.Text(entry, "namespace"), crdfacts.Text(entry, "name"))
+func managedResource(clusterID string, entry map[string]any, find FindObject) ManagedResource {
 	hook := isTrue(crdfacts.Bool(entry, "hook"))
 	resource := ManagedResource{
-		Resource:      identity.Link(clusterID),
+		Resource:      managedResourceLink(clusterID, entry, find),
 		Sync:          crdfacts.Text(entry, "status"),
 		Health:        crdfacts.Text(entry, "health", "status"),
 		HealthMessage: crdfacts.Text(entry, "health", "message"),
@@ -80,6 +85,21 @@ func managedResource(ctx context.Context, clusterID string, entry map[string]any
 	return resource
 }
 
+// managedResourceLink opens the object an entry records when find holds it;
+// otherwise it names the entry as Argo CD recorded it. Argo CD records no
+// namespace for cluster-scoped kinds and the destination namespace for
+// namespaced ones (controller/state.go), so the recorded namespace is exact.
+func managedResourceLink(clusterID string, entry map[string]any, find FindObject) resourcemodel.ResourceLink {
+	group, kind := crdfacts.Text(entry, "group"), crdfacts.Text(entry, "kind")
+	namespace, name := crdfacts.Text(entry, "namespace"), crdfacts.Text(entry, "name")
+	if find != nil && kind != "" && name != "" {
+		if ref, found := find(group, kind, namespace, name); found {
+			return resourcemodel.NewResourceLink(ref)
+		}
+	}
+	return resourcemodel.NewDisplayResourceLink(clusterID, group, crdfacts.Text(entry, "version"), kind, "", namespace, name)
+}
+
 func isTrue(value *bool) bool { return value != nil && *value }
 
 // presentationAttention orders presentations by how much they need attention;
@@ -96,34 +116,4 @@ func attentionOf(presentation string) int {
 // attention is the more urgent of the resource's sync and health levels.
 func (resource ManagedResource) attention() int {
 	return min(attentionOf(resource.SyncPresentation), attentionOf(resource.HealthPresentation))
-}
-
-// memoResolver looks each kind up once per request, so many objects of a kind
-// discovery does not serve cost one discovery miss.
-type memoResolver struct {
-	resolver common.ResourceResolver
-	results  map[schema.GroupVersionKind]memoResult
-}
-
-type memoResult struct {
-	resolved common.ResolvedResource
-	ok       bool
-}
-
-func (m *memoResolver) ResolveResourceForGVK(ctx context.Context, gvk schema.GroupVersionKind) (common.ResolvedResource, bool, error) {
-	if m.resolver == nil {
-		return common.ResolvedResource{}, false, nil
-	}
-	if result, cached := m.results[gvk]; cached {
-		return result.resolved, result.ok, nil
-	}
-	resolved, ok, err := m.resolver.ResolveResourceForGVK(ctx, gvk)
-	// A failed lookup stays a miss for the rest of this request rather than
-	// retrying discovery for every object of the kind.
-	ok = ok && err == nil
-	if m.results == nil {
-		m.results = make(map[schema.GroupVersionKind]memoResult)
-	}
-	m.results[gvk] = memoResult{resolved: resolved, ok: ok}
-	return resolved, ok, nil
 }

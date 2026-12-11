@@ -2,7 +2,8 @@
  * backend/resources/common/uid_guard.go
  *
  * Ties a write to one object, so a replacement created under the same name is
- * left alone. The API server does the checking in every case.
+ * left alone, and optionally to one version of it. The API server does the
+ * checking in every case.
  */
 
 package common
@@ -41,6 +42,24 @@ func PatchForUID(patch map[string]any, uid string) map[string]any {
 	if uid == "" {
 		return patch
 	}
+	return withMetadataField(patch, "uid", uid)
+}
+
+// PatchAtVersion limits a JSON merge patch to the object with this UID
+// (PatchForUID) at this resourceVersion: once the object changes, the API
+// server refuses the patch with a conflict, so a write decided on what was read
+// never replaces a newer change. An empty version patches the current one.
+func PatchAtVersion(patch map[string]any, uid, resourceVersion string) map[string]any {
+	guarded := PatchForUID(patch, uid)
+	if resourceVersion == "" {
+		return guarded
+	}
+	return withMetadataField(guarded, "resourceVersion", resourceVersion)
+}
+
+// withMetadataField copies patch with metadata[key] set, keeping the patch's
+// other metadata.
+func withMetadataField(patch map[string]any, key, value string) map[string]any {
 	guarded := maps.Clone(patch)
 	if guarded == nil {
 		guarded = map[string]any{}
@@ -50,7 +69,7 @@ func PatchForUID(patch map[string]any, uid string) map[string]any {
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
-	metadata["uid"] = uid
+	metadata[key] = value
 	guarded["metadata"] = metadata
 	return guarded
 }

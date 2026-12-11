@@ -377,16 +377,18 @@ Family specifics:
   or control-plane namespace, so they are never guessed into links. An
   Application's last operation (`status.operationState`, with who started it)
   is part of its facts; `status.history` is not read. Its
-  managed resources (Details only) carry Argo CD's explicit
-  versions and resolve through the cluster's `ResourceResolver`, once per kind
-  per request and only when the destination is the cluster holding the
-  Application; a discovery miss for an unserved kind can cost one discovery
-  request. Everything else stays display-only. Applications offer Refresh and
+  managed resources (Details only) open only objects this cluster's catalog
+  holds (group, kind, Argo CD's recorded namespace and name, at the version the
+  catalog lists), and only when the destination Argo CD recorded with them
+  (`status.sync.comparedTo.destination`, not `spec.destination`, which can
+  change before Argo CD compares again) is the cluster holding the
+  Application. Everything else stays display-only, including objects the
+  manifests want that do not exist yet. Applications offer Refresh and
   Hard Refresh, which set Argo CD's `argocd.argoproj.io/refresh` annotation and
   are unavailable while it is still present. Objects Argo CD deploys name their
-  Application in the object-details envelope's `managedBy`; an Application in
-  Argo CD's own namespace is recorded by name alone and links only when exactly
-  one Application of that name is listed (see shared-resource-model).
+  Application in the object-details envelope's `managedBy`; it links only when
+  exactly one Application of that name is listed and its installation would
+  claim the object (see shared-resource-model).
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

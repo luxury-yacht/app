@@ -156,8 +156,12 @@ failure behavior, and diagnostics.
   itself, the same answer Edit YAML uses. The backend refuses an ID not
   declared for the target's family and kind (`BadRequest`), then checks patch,
   reads the object, and refuses a replaced object or an action it no longer
-  offers (`Conflict`) before sending the patch. The menu sends the UID of the
-  object its details or row describe.
+  offers (`Conflict`) before sending the patch. The patch carries the UID and
+  the `resourceVersion` it was judged on (`common.PatchAtVersion`), so a
+  concurrent change is never overwritten: when the API server refuses it as
+  stale, the backend reads and judges the object again, up to five attempts
+  (Argo CD rewrites Application status constantly). The menu sends the UID of
+  the object its details or row describe.
 - Family web links are pages of an add-on's own web UI
   (`objectaction.FamilyWebLinkDefinition`, listed in
   `customresource.FamilyWebLinks`; the generator emits their labels as

@@ -9,8 +9,7 @@ import (
 )
 
 // ResolvedResourceIdentity is a recorded GVK-plus-name reference checked
-// against the cluster's discovered resources, such as a Helm manifest entry or
-// an object an Argo CD Application manages.
+// against the cluster's discovered resources, such as a Helm manifest entry.
 type ResolvedResourceIdentity struct {
 	Group     string
 	Version   string

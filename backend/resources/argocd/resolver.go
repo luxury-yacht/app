@@ -10,13 +10,23 @@ import (
 // Resolver enriches Argo CD objects for one cluster and one hydration or detail
 // request. It reads Argo CD's own namespace (cluster registrations, settings) at
 // most once per namespace and shares each answer, failures included, with the
-// request's concurrent callers. Only names, servers and the web address survive
-// those reads; credentials are never projected.
+// request's concurrent callers. Only names, servers, the web address and the
+// installation ID survive those reads; credentials are never projected.
 type Resolver struct {
 	clusterID              string
 	client                 dynamic.Interface
 	serverNamesByNamespace perNamespace[map[string]string]
-	webAddresses           perNamespace[*url.URL]
+	settingsByNamespace    perNamespace[*installationSettings]
+}
+
+// installationSettings is what the app reads from an Argo CD installation's
+// settings ConfigMap.
+type installationSettings struct {
+	// webAddress is where Argo CD serves its UI (`url`), nil when unset or invalid.
+	webAddress *url.URL
+	// installationID tells this installation's objects from another's when
+	// several manage one cluster (`installationID`, Argo CD util/settings).
+	installationID string
 }
 
 func NewResolver(clusterID string, client dynamic.Interface) *Resolver {
