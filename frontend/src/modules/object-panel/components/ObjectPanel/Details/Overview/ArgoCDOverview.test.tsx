@@ -353,6 +353,51 @@ describe('Argo CD overview', () => {
     ]);
   });
 
+  // The Managed Resources heading links to the Application in Argo CD, where
+  // the out-of-sync ones can be inspected and synced.
+  it('opens the Application in Argo CD from the Managed Resources heading', async () => {
+    const page = 'https://argo.example.com/applications/team-a/shop';
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    const resources = [
+      {
+        resource: {
+          display: {
+            clusterId: dev.clusterId,
+            group: '',
+            version: 'v1',
+            kind: 'ConfigMap',
+            namespace: 'store',
+            name: 'stale',
+          },
+        },
+        sync: 'OutOfSync',
+        syncPresentation: 'warning',
+      },
+    ];
+    const linked = section(
+      (
+        await mount({
+          ...managedApplication(resources),
+          familyWebLinks: [{ id: 'argocd-open', url: page }],
+        })
+      ).tab,
+      'Managed Resources'
+    );
+
+    const links = [
+      ...linked.querySelectorAll<HTMLAnchorElement>('a[aria-label="Open in Argo CD"]'),
+    ];
+    expect(links.map((link) => link.closest('.object-panel-section-title') !== null)).toEqual([
+      true,
+    ]);
+    await act(async () => links[0].click());
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
+
+    // Without Argo CD's address there is nowhere to go.
+    const unlinked = section((await mount(managedApplication(resources))).tab, 'Managed Resources');
+    expect(unlinked.querySelector('a[aria-label="Open in Argo CD"]')).toBeNull();
+  });
+
   it('lists past syncs in the order given, each with when, who and what it deployed', async () => {
     const history = [
       { id: 3, revisions: ['ccc333'], deployedAt: '2026-12-03T12:00:00Z' },

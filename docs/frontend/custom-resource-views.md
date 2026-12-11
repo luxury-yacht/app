@@ -146,7 +146,8 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   server alone), Namespace, ApplicationSet, Managed Resources (count, plus
   how many are `OutOfSync` when any are).
 - Managed Resources section (details snapshot only; table rows never carry
-  it): one row
+  it), its title followed by the same Argo CD page icon as Sync when the
+  details carry that family web link: one row
   per `status.resources` entry, grouped under a heading per API group and kind
   (the group is named only when two groups share a kind name). Each row leads
   with Argo CD's sync and health chips, then the object as a link or plain

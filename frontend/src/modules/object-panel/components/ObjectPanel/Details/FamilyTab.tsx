@@ -16,7 +16,8 @@ import { ArgoCDTab } from './Overview/ArgoCDSections';
 import './DetailsTab.css';
 
 const FAMILY_TAB_CONTENT: Record<TabbedFamily, (details: CustomResourceDetails) => ReactNode> = {
-  argocd: (details) => (details.argoCD ? <ArgoCDTab facts={details.argoCD} /> : null),
+  argocd: (details) =>
+    details.argoCD ? <ArgoCDTab facts={details.argoCD} webLinks={details.familyWebLinks} /> : null,
 };
 
 export default function FamilyTab({

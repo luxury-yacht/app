@@ -99,7 +99,10 @@ function lastSync(operation?: ArgoCDOperation) {
 // backend offers it only when Argo's settings give an address.
 const OPEN_IN_ARGO_CD = 'argocd-open';
 
-function ArgoCDPageLink({ links }: Readonly<{ links?: readonly FamilyWebLink[] }>) {
+function ArgoCDPageLink({
+  links,
+  source,
+}: Readonly<{ links?: readonly FamilyWebLink[]; source: string }>) {
   const url = links?.find((link) => link.id === OPEN_IN_ARGO_CD)?.url;
   const definition = FAMILY_WEB_LINK_DEFINITIONS[OPEN_IN_ARGO_CD];
   if (!url || !definition) {
@@ -109,7 +112,7 @@ function ArgoCDPageLink({ links }: Readonly<{ links?: readonly FamilyWebLink[] }
     <Tooltip content={definition.label}>
       <ExternalLink
         href={url}
-        source="ArgoCDStatus"
+        source={source}
         className="object-panel-link operator-external-link"
         ariaLabel={definition.label}
       >
@@ -156,7 +159,7 @@ export function ArgoCDStatus({
           application?.sync ? (
             <div key="sync" className="operator-status-line">
               <Badge value={application.sync} presentation={application.syncPresentation} />
-              <ArgoCDPageLink links={webLinks} />
+              <ArgoCDPageLink links={webLinks} source="ArgoCDStatus" />
             </div>
           ) : undefined,
         ],
@@ -384,10 +387,15 @@ function AutomatedSync({ automated }: Readonly<{ automated?: ArgoCDAutomatedSync
 }
 
 // The Argo CD panel tab: each kind's in-depth sections, under the Overview's status and rows.
-export function ArgoCDTab({ facts }: Readonly<{ facts: ArgoCDFacts }>) {
+export function ArgoCDTab({
+  facts,
+  webLinks,
+}: Readonly<{ facts: ArgoCDFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
-      {!!facts.application && <ArgoCDApplicationTab facts={facts.application} />}
+      {!!facts.application && (
+        <ArgoCDApplicationTab facts={facts.application} webLinks={webLinks} />
+      )}
       {!!facts.applicationSet && <ArgoCDApplicationSetTab facts={facts.applicationSet} />}
       {!!facts.project && <ArgoCDProjectTab facts={facts.project} />}
     </>
@@ -492,13 +500,19 @@ function ManagedResourceRow({
   );
 }
 
-function ManagedResources({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
+function ManagedResources({
+  facts,
+  webLinks,
+}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
   if (!facts.resources?.length) {
     return null;
   }
   const groups = groupManagedResources(facts.resources);
   return (
-    <Section title="Managed Resources">
+    <Section
+      title="Managed Resources"
+      titleAction={<ArgoCDPageLink links={webLinks} source="ArgoCDManagedResources" />}
+    >
       {groups.map((group) => {
         const heading = managedResourceGroupHeading(group, groups);
         return (
@@ -582,12 +596,15 @@ export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplication
   );
 }
 
-function ArgoCDApplicationTab({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
+function ArgoCDApplicationTab({
+  facts,
+  webLinks,
+}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
       <SyncPolicy policy={facts.spec.syncPolicy} always />
       <Sources spec={facts.spec} revisions={facts.revisions} />
-      <ManagedResources facts={facts} />
+      <ManagedResources facts={facts} webLinks={webLinks} />
       <SyncHistory history={facts.history} />
     </>
   );

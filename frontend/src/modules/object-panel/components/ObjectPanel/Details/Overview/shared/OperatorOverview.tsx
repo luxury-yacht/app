@@ -28,11 +28,15 @@ export function OperatorSection({
 // drawn like the Details tab's sections. OperatorSection divides one Overview instead.
 export function FamilyTabSection({
   title,
+  titleAction,
   children,
-}: Readonly<{ title: string; children: ReactNode }>) {
+}: Readonly<{ title: string; titleAction?: ReactNode; children: ReactNode }>) {
   return (
     <section className="object-panel-section" aria-label={title}>
-      <div className="object-panel-section-title">{title}</div>
+      <div className="object-panel-section-title family-tab-section-title">
+        {title}
+        {titleAction}
+      </div>
       <div className="operator-overview">{children}</div>
     </section>
   );
