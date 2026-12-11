@@ -185,9 +185,11 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   `controller/state.go`), so it is "resolved", never "deployed"; a 40-character
   commit id shortens to 8 with the full id as its tooltip, and an unchanged
   resolution (a Helm version) shows once.
-- Sync policy is one `Automated Sync` row (`Disabled`, or `Enabled` plus active
-  prune / self heal / allow empty flags) plus sync options; Applications always
-  show it, templates only when set.
+- Sync policy is one `Automated Sync` row of chips plus sync options;
+  Applications always show it, templates only when set. The row is a green
+  `Enabled` chip followed by an info chip per active option (Prune, Self Heal,
+  Allow Empty, each with Argo CD's meaning as its tooltip), or a single info
+  `Disabled` chip: manual sync is a deliberate choice, so it is never red.
 - ApplicationSet: template identity (template name, project, destination,
   namespace, Go template) is the Overview's row block; the tab holds generators
   as one-line cards (type, repository, revision), then template sources,

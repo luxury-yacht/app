@@ -31,6 +31,18 @@ const rowValue = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll('.overview-item')]
     .find((item) => item.querySelector('.overview-label')?.textContent === label)
     ?.querySelector('.overview-value')?.textContent;
+// Each chip in a row as [text, variant], e.g. ['Enabled', 'healthy'].
+const rowChips = (scope: ParentNode, label: string) =>
+  [
+    ...([...scope.querySelectorAll('.overview-item')]
+      .find((item) => item.querySelector('.overview-label')?.textContent === label)
+      ?.querySelectorAll('.status-chip') ?? []),
+  ].map((chip) => [
+    chip.textContent,
+    [...chip.classList]
+      .find((name) => name.startsWith('status-chip--'))
+      ?.slice('status-chip--'.length),
+  ]);
 const sectionTitles = (dom: HTMLElement) =>
   [...dom.querySelectorAll('section[aria-label]')].map((titled) =>
     titled.getAttribute('aria-label')
@@ -546,7 +558,12 @@ describe('Argo CD overview', () => {
     expect(
       [...sources.querySelectorAll('.overview-card .status-chip')].map((chip) => chip.textContent)
     ).toEqual(['Git', 'Helm', 'Git']);
-    expect(rowValue(dom, 'Automated Sync')).toBe('Enabled · prune · self heal');
+    // Automation reads as chips: on or off, then each active option.
+    expect(rowChips(dom, 'Automated Sync')).toEqual([
+      ['Enabled', 'healthy'],
+      ['Prune', 'info'],
+      ['Self Heal', 'info'],
+    ]);
     expect(rowValue(dom, 'Sync Options')).toBe('CreateNamespace=true');
     const { tab: manual } = await mount({
       ...base,
@@ -554,7 +571,8 @@ describe('Argo CD overview', () => {
         application: { ...application, spec: { ...application.spec, syncPolicy: undefined } },
       },
     });
-    expect(rowValue(manual, 'Automated Sync')).toBe('Disabled');
+    // Manual sync is a deliberate choice, not a fault, so it is not red.
+    expect(rowChips(manual, 'Automated Sync')).toEqual([['Disabled', 'info']]);
   });
   it('opens a web repository address in the browser and keeps other addresses as text', async () => {
     const web = 'https://git.example.com/platform/deploy-config.git';

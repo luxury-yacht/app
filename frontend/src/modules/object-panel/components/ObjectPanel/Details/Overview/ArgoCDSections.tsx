@@ -314,17 +314,42 @@ function Sources({
   );
 }
 
-const automationSummary = (automated?: ArgoCDAutomatedSync): string => {
+// Automated sync options, worded from Argo CD's SyncPolicyAutomated field docs.
+const AUTOMATION_OPTIONS: ReadonlyArray<
+  [keyof Pick<ArgoCDAutomatedSync, 'prune' | 'selfHeal' | 'allowEmpty'>, string, string]
+> = [
+  ['prune', 'Prune', 'Deletes resources that are no longer in the sources.'],
+  [
+    'selfHeal',
+    'Self Heal',
+    'Reverts resources changed in the cluster back to their desired state.',
+  ],
+  ['allowEmpty', 'Allow Empty', 'Lets the Application sync to zero live resources.'],
+];
+
+// On or off, then each active option. Manual sync is a deliberate choice, not a fault, so
+// Disabled is a neutral chip rather than a red one.
+function AutomatedSync({ automated }: Readonly<{ automated?: ArgoCDAutomatedSync }>) {
   if (!automated || automated.enabled === false) {
-    return 'Disabled';
+    return (
+      <StatusChip variant="info" tooltip="Syncs start only when someone triggers them.">
+        Disabled
+      </StatusChip>
+    );
   }
-  const flags = [
-    automated.prune ? 'prune' : '',
-    automated.selfHeal ? 'self heal' : '',
-    automated.allowEmpty ? 'allow empty' : '',
-  ].filter(Boolean);
-  return ['Enabled', ...flags].join(' · ');
-};
+  return (
+    <div className="overview-condition-list">
+      <StatusChip variant="healthy" tooltip="Argo CD syncs automatically when the sources change.">
+        Enabled
+      </StatusChip>
+      {AUTOMATION_OPTIONS.filter(([field]) => automated[field]).map(([field, label, tooltip]) => (
+        <StatusChip key={field} variant="info" tooltip={tooltip}>
+          {label}
+        </StatusChip>
+      ))}
+    </div>
+  );
+}
 
 // The Argo CD panel tab: each kind's in-depth sections, under the Overview's status and rows.
 export function ArgoCDTab({ facts }: Readonly<{ facts: ArgoCDFacts }>) {
@@ -349,7 +374,7 @@ function SyncPolicy({
     <Section title={title}>
       <Fields
         fields={[
-          ['Automated Sync', automationSummary(policy?.automated)],
+          ['Automated Sync', <AutomatedSync key="automated" automated={policy?.automated} />],
           ['Sync Options', operatorListValue(policy?.syncOptions)],
         ]}
       />
