@@ -68,11 +68,11 @@ same slot.
 
 ## Sidebar Organization
 
-| Scope | Direct links | Resources (in order) | Extensions |
-| --- | --- | --- | --- |
-| Cluster: Insights | Overview, Attention, API Resources, Identities | — | — |
-| Cluster: Cluster | Browse, Events | Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
-| Namespace | Browse, Events, Map | Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Flux, Helm, Prometheus Operator |
+| Scope | Direct links (in order) | Extensions |
+| --- | --- | --- |
+| Cluster: Insights | Overview, Attention, API Resources, Identities | — |
+| Cluster: Cluster | Browse, Events, Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
+| Namespace | Browse, Events, Map, Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Flux, Helm, Prometheus Operator |
 
 - The cluster scope has two headed sections, Insights then Cluster, listed in
   `CLUSTER_SIDEBAR_SECTIONS`; every cluster descriptor names its
@@ -81,23 +81,26 @@ same slot.
   renders where its first member sits in descriptor order. Grouped views may set a short `sidebarLabel`; the command
   palette, header, and favorites keep the full `label` (Node Cost, Namespace
   Cost, …) so names stay unique outside the group.
-- Identities is an observed-subject view, not a resource category, so it stays
-  outside Resources ([cluster identities](../architecture/cluster-identities.md)).
-- Workloads stays the default namespace view inside Resources; the default
-  lives in `ViewStateContext`, not in descriptor order.
+- Identities is an observed-subject view, not a resource category, so it sits
+  in Insights rather than with the resource views
+  ([cluster identities](../architecture/cluster-identities.md)).
+- Workloads stays the default namespace view; the default lives in
+  `ViewStateContext`, not in descriptor order.
 - `viewRegistry.ts` owns ordered view descriptors and their required
-  `sidebarGroup`. Filter resource families by active-cluster discovery (and,
-  for namespaces, the All Namespaces support filter, so Map appears only for
-  individual namespaces) before grouping. Command-palette and favorite view
+  `sidebarGroup`; `primary` views are top-level rows outside any group.
+  Filter resource families by active-cluster discovery (and, for namespaces,
+  the All Namespaces support filter, so Map appears only for individual
+  namespaces) before grouping. Command-palette and favorite view
   choices consume the same ordered descriptors. Grouping changes neither
   stable view IDs nor route-update ordering before entering the Cluster view.
 - Both scopes use `SIDEBAR_VIEW_GROUPS` and the shared `SidebarViewGroup`
-  renderer with compact rows and no separators. Resources starts expanded so
-  the default namespace view is visible; Extensions and Cost start collapsed.
-- Disclosure state uses five persisted app preferences (Resources and
-  Extensions × Cluster and Namespace, plus the cluster-only Cost group), each
-  read by its own group, and the existing keyboard navigation
-  surface; target parsing accepts only registered group IDs. Namespace group
+  renderer with compact rows and no separators. The resource views are
+  top-level rows, so the default namespace view is always visible; Extensions
+  and Cost start collapsed. A group header ends with a disclosure caret, right
+  after its name, that points right while closed and down while open.
+- Disclosure state uses three persisted app preferences (Extensions × Cluster
+  and Namespace, plus the cluster-only Cost group), each read by its own
+  group, and the existing keyboard navigation surface; target parsing accepts only registered group IDs. Namespace group
   disclosure is shared across namespaces and clusters and survives collapsing
   the parent namespace; keyboard targets carry the namespace key and group ID.
   When a subgroup expands, the sidebar scroller rechecks the whole namespace

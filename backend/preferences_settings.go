@@ -78,10 +78,8 @@ func (settings *settingsFile) setClusterSection(clusterID string, section settin
 
 // settingsPreferences captures user-configurable preferences.
 type settingsPreferences struct {
-	SidebarClusterResourcesExpanded    *bool                  `json:"sidebarClusterResourcesExpanded,omitempty"`
 	SidebarClusterExtensionsExpanded   bool                   `json:"sidebarClusterExtensionsExpanded"`
 	SidebarClusterCostExpanded         bool                   `json:"sidebarClusterCostExpanded"`
-	SidebarNamespaceResourcesExpanded  *bool                  `json:"sidebarNamespaceResourcesExpanded,omitempty"`
 	SidebarNamespaceExtensionsExpanded bool                   `json:"sidebarNamespaceExtensionsExpanded"`
 	AppearanceMode                     string                 `json:"appearanceMode"`
 	UseShortResourceNames              bool                   `json:"useShortResourceNames"`
@@ -285,12 +283,9 @@ func normalizeSettingsMetadata(settings *settingsFile) {
 
 // completePreferences gives an absent section, an unset optional flag, or an
 // empty enum its default. (A zero integer and an empty format are settled by
-// the schema's own rules during repair or validation.) The Resources groups
-// start open; a saved state, which earlier versions always wrote, is kept.
+// the schema's own rules during repair or validation.)
 func completePreferences(preferences *settingsPreferences) {
 	defaults := defaultPreferencesFile()
-	fillNil(&preferences.SidebarClusterResourcesExpanded, defaults.SidebarClusterResourcesExpanded)
-	fillNil(&preferences.SidebarNamespaceResourcesExpanded, defaults.SidebarNamespaceResourcesExpanded)
 	fillNil(&preferences.DimInactiveNamespaces, defaults.DimInactiveNamespaces)
 	fillNil(&preferences.ExclusiveNamespaces, defaults.ExclusiveNamespaces)
 	fillNil(&preferences.ErrorReportingEnabled, defaults.ErrorReportingEnabled)
@@ -325,10 +320,8 @@ func repairPreferencesFile(preferences *settingsPreferences) {
 
 // readAppPreferences maps a completed file's preferences onto AppSettings.
 func readAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
-	settings.SidebarClusterResourcesExpanded = *preferences.SidebarClusterResourcesExpanded
 	settings.SidebarClusterExtensionsExpanded = preferences.SidebarClusterExtensionsExpanded
 	settings.SidebarClusterCostExpanded = preferences.SidebarClusterCostExpanded
-	settings.SidebarNamespaceResourcesExpanded = *preferences.SidebarNamespaceResourcesExpanded
 	settings.SidebarNamespaceExtensionsExpanded = preferences.SidebarNamespaceExtensionsExpanded
 	settings.AppearanceMode = preferences.AppearanceMode
 	settings.UseShortResourceNames = preferences.UseShortResourceNames
@@ -359,10 +352,8 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 // writeAppPreferences maps AppSettings preferences into the settings.json
 // layout. The legacy single-value palette fields stay zero, so omitempty drops them.
 func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
-	preferences.SidebarClusterResourcesExpanded = boolPtr(settings.SidebarClusterResourcesExpanded)
 	preferences.SidebarClusterExtensionsExpanded = settings.SidebarClusterExtensionsExpanded
 	preferences.SidebarClusterCostExpanded = settings.SidebarClusterCostExpanded
-	preferences.SidebarNamespaceResourcesExpanded = boolPtr(settings.SidebarNamespaceResourcesExpanded)
 	preferences.SidebarNamespaceExtensionsExpanded = settings.SidebarNamespaceExtensionsExpanded
 	preferences.AppearanceMode = settings.AppearanceMode
 	preferences.UseShortResourceNames = settings.UseShortResourceNames

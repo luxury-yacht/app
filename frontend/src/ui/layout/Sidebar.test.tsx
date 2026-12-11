@@ -2,7 +2,7 @@
  * frontend/src/ui/layout/Sidebar.test.tsx
  *
  * The workspace sidebar: which views it offers directly and under its
- * Resources and Extensions groups (including extension views the visible
+ * Cost and Extensions groups (including extension views the visible
  * cluster discovered), navigation through the real view state, namespace
  * expansion, the namespace list's loading, paused, dimmed, and unavailable
  * states, the visible cluster's Attention counts, persisted group
@@ -194,7 +194,7 @@ afterEach(() => {
 });
 
 describe('Sidebar', () => {
-  it('offers only the primary views directly, with Resources open and Extensions closed', async () => {
+  it('offers the resource views directly, in order, with Cost and Extensions closed', async () => {
     serveCluster(dev);
     view = await app.mountApp();
 
@@ -218,19 +218,22 @@ describe('Sidebar', () => {
       },
       {
         heading: 'Cluster',
-        entries: ['browse', 'events', 'cluster-toggle:resources', 'cluster-toggle:extensions'],
+        entries: [
+          'browse',
+          'events',
+          'config',
+          'namespaces',
+          'nodes',
+          'rbac',
+          'storage',
+          'cluster-toggle:extensions',
+        ],
       },
     ]);
     expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
       'page'
     );
-    const resources = clusterGroup('resources');
-    expect(expanded(resources)).toBe(true);
-    expect(
-      document
-        .getElementById(resources.getAttribute('aria-controls') ?? '')
-        ?.contains(clusterView('nodes'))
-    ).toBe(true);
+    expect(expanded(clusterGroup('cost'))).toBe(false);
     expect(expanded(clusterGroup('extensions'))).toBe(false);
     expect(clusterView('custom')).toBeNull();
 
@@ -243,10 +246,26 @@ describe('Sidebar', () => {
       'expected the namespace’s views'
     );
     expect(
-      Array.from(namespaceViews.querySelectorAll<HTMLElement>(':scope > button'), describeTarget)
-    ).toEqual(['browse', 'events', 'map']);
-    expect(expanded(namespaceGroup('default', 'resources'))).toBe(true);
-    expect(namespaceView('default', 'workloads')).not.toBeNull();
+      Array.from(
+        namespaceViews.querySelectorAll<HTMLElement>(
+          ':scope > button, :scope > .sidebar-view-group > button'
+        ),
+        describeTarget
+      )
+    ).toEqual([
+      'browse',
+      'events',
+      'map',
+      'workloads',
+      'pods',
+      'autoscaling',
+      'config',
+      'network',
+      'quotas',
+      'rbac',
+      'storage',
+      'namespace-group-toggle:extensions',
+    ]);
     expect(expanded(namespaceGroup('default', 'extensions'))).toBe(false);
     // Cost is a cluster group; namespaces never offer it.
     expect(namespaceEntry('namespace-group-toggle', 'default', dev, { id: 'cost' })).toBeNull();
@@ -463,31 +482,23 @@ describe('Sidebar', () => {
     expect(namespaceView('default', 'events', staging)).not.toBeNull();
   });
 
-  it('keeps primary views reachable while the groups collapse, and persists each disclosure', async () => {
-    app.preferences({ sidebarClusterResourcesExpanded: false });
+  it('keeps the resource views reachable beside the closed Extensions group, and persists its disclosure', async () => {
     serveCluster(dev, { families: { cluster: ['karpenter'] } });
     view = await app.mountApp();
-    const resources = clusterGroup('resources');
     const extensions = clusterGroup('extensions');
-    expect(expanded(resources)).toBe(false);
     expect(expanded(extensions)).toBe(false);
-    expect(clusterView('nodes')).toBeNull();
     expect(clusterView('karpenter')).toBeNull();
-    expect(clusterView('browse')).not.toBeNull();
-    expect(clusterView('events')).not.toBeNull();
 
-    await focus(resources);
+    await focus(requireValue(clusterView('storage'), 'expected Storage'));
     await press('ArrowDown');
     expect(document.activeElement).toBe(extensions);
     await press('Enter');
     expect(expanded(extensions)).toBe(true);
     expect(clusterView('karpenter')).not.toBeNull();
-    expect(clusterView('nodes')).toBeNull();
 
     await press('ArrowUp');
-    expect(document.activeElement).toBe(resources);
-    await press(' ');
-    expect(expanded(resources)).toBe(true);
+    expect(document.activeElement).toBe(clusterView('storage'));
+    await focus(requireValue(clusterView('events'), 'expected Events'));
     await press('ArrowDown');
     expect(document.activeElement).toBe(clusterView('config'));
     await press('Enter');
@@ -495,7 +506,6 @@ describe('Sidebar', () => {
 
     expect(persistedDisclosures()).toEqual([
       { key: 'sidebarClusterExtensionsExpanded', value: true },
-      { key: 'sidebarClusterResourcesExpanded', value: true },
     ]);
   });
 
@@ -531,35 +541,36 @@ describe('Sidebar', () => {
     await click(namespaceToggle('default'));
     await click(namespaceToggle('other'));
 
-    await click(namespaceGroup('default', 'resources'));
+    await click(namespaceGroup('default', 'extensions'));
 
-    expect(expanded(namespaceGroup('default', 'resources'))).toBe(false);
-    expect(expanded(namespaceGroup('other', 'resources'))).toBe(false);
-    expect(namespaceView('other', 'workloads')).toBeNull();
-    expect(expanded(clusterGroup('resources'))).toBe(true);
+    expect(expanded(namespaceGroup('default', 'extensions'))).toBe(true);
+    expect(expanded(namespaceGroup('other', 'extensions'))).toBe(true);
+    expect(namespaceView('other', 'custom')).not.toBeNull();
+    expect(expanded(clusterGroup('extensions'))).toBe(false);
     expect(persistedDisclosures()).toEqual([
-      { key: 'sidebarNamespaceResourcesExpanded', value: false },
+      { key: 'sidebarNamespaceExtensionsExpanded', value: true },
     ]);
 
     await view.selectCluster(staging);
     await click(namespaceToggle('default', staging));
-    expect(expanded(namespaceGroup('default', 'resources', staging))).toBe(false);
-    expect(expanded(clusterGroup('resources'))).toBe(true);
+    expect(expanded(namespaceGroup('default', 'extensions', staging))).toBe(true);
+    expect(expanded(clusterGroup('extensions'))).toBe(false);
   });
 
   it('keeps a manual collapse when the sidebar is hidden and shown while a grouped view is open', async () => {
+    app.preferences({ sidebarClusterCostExpanded: true });
     serveCluster(dev);
     view = await app.mountApp();
-    await view.goTo({ clusterView: 'config' });
+    await view.goTo({ clusterView: 'cost-nodes' });
 
-    await click(clusterGroup('resources'));
-    expect(clusterView('config')).toBeNull();
+    await click(clusterGroup('cost'));
+    expect(clusterView('cost-nodes')).toBeNull();
     await click(buttonNamed('Hide Sidebar'));
     await click(buttonNamed('Show Sidebar'));
 
-    expect(expanded(clusterGroup('resources'))).toBe(false);
-    expect(clusterView('config')).toBeNull();
-    expect(viewState().activeClusterTab).toBe('config');
+    expect(expanded(clusterGroup('cost'))).toBe(false);
+    expect(clusterView('cost-nodes')).toBeNull();
+    expect(viewState().activeClusterTab).toBe('cost-nodes');
   });
 
   it('scrolls the whole expanded namespace group into view in the sidebar, clear of the pinned heading', async () => {

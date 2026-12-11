@@ -45,14 +45,13 @@ export const GLOBAL_VIEW_DESCRIPTORS = [
   },
 ] as const satisfies readonly ViewDescriptor<'global', string>[];
 
-const RESOURCES_GROUP = { id: 'resources', label: 'Resources' } as const;
 const EXTENSIONS_GROUP = { id: 'extensions', label: 'Extensions' } as const;
 
 // Each scope's sidebar groups. The sidebar draws a group where its first view
-// falls in the scope's descriptor order.
+// falls in the scope's descriptor order; 'primary' views sit outside any group.
 export const SIDEBAR_VIEW_GROUPS = {
-  cluster: [{ id: 'cost', label: 'Cost' }, RESOURCES_GROUP, EXTENSIONS_GROUP],
-  namespace: [RESOURCES_GROUP, EXTENSIONS_GROUP],
+  cluster: [{ id: 'cost', label: 'Cost' }, EXTENSIONS_GROUP],
+  namespace: [EXTENSIONS_GROUP],
 } as const;
 
 export type SidebarGroupScope = keyof typeof SIDEBAR_VIEW_GROUPS;
@@ -170,7 +169,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     sidebarSection: 'cluster',
     id: 'config',
     listDomain: 'cluster-config',
@@ -180,7 +179,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     sidebarSection: 'cluster',
     id: 'namespaces',
     listDomain: 'namespaces',
@@ -190,7 +189,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     sidebarSection: 'cluster',
     id: 'nodes',
     listDomain: 'nodes',
@@ -200,7 +199,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     sidebarSection: 'cluster',
     id: 'rbac',
     listDomain: 'cluster-rbac',
@@ -210,7 +209,7 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'cluster',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     sidebarSection: 'cluster',
     id: 'storage',
     listDomain: 'cluster-storage',
@@ -297,7 +296,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'workloads',
     listDomain: 'namespace-workloads',
     supportsAllNamespaces: true,
@@ -316,7 +315,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'pods',
     listDomain: 'pods',
     supportsAllNamespaces: true,
@@ -328,7 +327,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'autoscaling',
     listDomain: 'namespace-autoscaling',
     supportsAllNamespaces: true,
@@ -338,7 +337,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'config',
     listDomain: 'namespace-config',
     supportsAllNamespaces: true,
@@ -348,7 +347,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'network',
     listDomain: 'namespace-network',
     supportsAllNamespaces: true,
@@ -358,7 +357,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'quotas',
     listDomain: 'namespace-quotas',
     supportsAllNamespaces: true,
@@ -368,7 +367,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'rbac',
     listDomain: 'namespace-rbac',
     supportsAllNamespaces: true,
@@ -378,7 +377,7 @@ export const NAMESPACE_VIEW_DESCRIPTORS = [
   },
   {
     scope: 'namespace',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
     id: 'storage',
     listDomain: 'namespace-storage',
     supportsAllNamespaces: true,

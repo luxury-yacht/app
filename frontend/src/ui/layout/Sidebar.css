@@ -256,7 +256,7 @@
   color: var(--color-text);
 }
 
-/* Non-clickable header items like "Resources" */
+/* Group header items like "Extensions" */
 .sidebar-item.header {
   cursor: default;
   pointer-events: none;
@@ -267,7 +267,7 @@
   color: var(--color-text);
 }
 
-/* Clickable header items (like collapsible Resources) */
+/* Clickable header items (collapsible Cost and Extensions groups) */
 .sidebar-item.header.clickable {
   cursor: pointer;
   pointer-events: all;
@@ -278,7 +278,19 @@
   color: var(--color-text);
 }
 
-/* Indented child items under Resources or expanded namespaces */
+/* A group's disclosure caret, right after its name: it points right while the
+   group is closed and turns down when open. The icon has its own side
+   bearing, so it takes back half the row's gap. */
+.sidebar-item .sidebar-group-caret {
+  margin-left: -0.3rem;
+  transition: transform var(--transition-fast);
+}
+
+.sidebar-item[aria-expanded="true"] .sidebar-group-caret {
+  transform: rotate(90deg);
+}
+
+/* Indented child items under a group or an expanded namespace */
 .sidebar-item.indented {
   padding-left: 1.8rem;
 }

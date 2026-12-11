@@ -1,8 +1,8 @@
 # Cluster Identities
 
 Identities is a cluster-scoped view of User and Group subjects observed in
-readable RoleBindings and ClusterRoleBindings. It sits directly under Cluster,
-after Events, outside Resources. ServiceAccounts are excluded (they stay in the
+readable RoleBindings and ClusterRoleBindings. It sits in the cluster sidebar's
+Insights section, after API Resources. ServiceAccounts are excluded (they stay in the
 RBAC tables). It is not an account directory and never infers group membership
 or effective access.
 

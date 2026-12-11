@@ -445,28 +445,24 @@ func TestSidebarGroupExpansionPersistsIndependentlyWithoutLogging(t *testing.T) 
 	setTestConfigEnv(t)
 	logger := NewLogger(20)
 	preferences := NewPreferencesService(nil, nil, logger)
-	keys := []string{"sidebarClusterResourcesExpanded", "sidebarClusterExtensionsExpanded", "sidebarNamespaceResourcesExpanded", "sidebarNamespaceExtensionsExpanded"}
+	keys := []string{"sidebarClusterExtensionsExpanded", "sidebarClusterCostExpanded", "sidebarNamespaceExtensionsExpanded"}
 	defaults := readPreferenceValues(t, preferences)
-	require.Equal(t, true, defaults[keys[0]], "Resources holds the default namespace view, so it starts open")
-	require.Equal(t, false, defaults[keys[1]])
-	require.Equal(t, true, defaults[keys[2]], "Resources holds the default namespace view, so it starts open")
-	require.Equal(t, false, defaults[keys[3]])
 	for _, key := range keys {
+		require.Equal(t, false, defaults[key], "%s starts closed", key)
 		require.NoError(t, updatePreference(preferences, key, true))
 	}
-	require.NoError(t, updatePreference(preferences, keys[0], false))
-	require.NoError(t, updatePreference(preferences, keys[3], false))
+	require.NoError(t, updatePreference(preferences, keys[2], false))
 	values := readPreferenceValues(t, NewPreferencesService(nil, nil, nil))
-	require.Equal(t, false, values[keys[0]])
+	require.Equal(t, true, values[keys[0]])
 	require.Equal(t, true, values[keys[1]])
-	require.Equal(t, true, values[keys[2]])
-	require.Equal(t, false, values[keys[3]])
+	require.Equal(t, false, values[keys[2]])
 	require.Empty(t, logger.GetEntries(), "sidebar disclosure must persist without creating application logs")
 }
 
-// Installations that already saved a Resources state keep it; only a missing
-// value takes the open default.
-func TestSidebarResourcesSavedStateSurvivesTheOpenDefault(t *testing.T) {
+// The sidebar no longer has Resources groups. A settings.json written by an
+// earlier version still loads with its other preferences, and the next save
+// drops the retired disclosure keys.
+func TestSettingsFromEarlierVersionsDropTheRetiredResourcesDisclosure(t *testing.T) {
 	setTestConfigEnv(t)
 	preferences := NewPreferencesService(nil, nil, nil)
 	configPath, err := preferences.getSettingsFilePath()
@@ -475,19 +471,25 @@ func TestSidebarResourcesSavedStateSurvivesTheOpenDefault(t *testing.T) {
 		"schemaVersion": 1,
 		"preferences": {
 			"sidebarClusterResourcesExpanded": false,
+			"sidebarNamespaceResourcesExpanded": false,
+			"sidebarNamespaceExtensionsExpanded": true,
 			"appearanceMode": "dark"
 		}
 	}`), 0o644)
 
 	values := readPreferenceValues(t, preferences)
-	require.Equal(t, false, values[preferenceschema.KeySidebarClusterResourcesExpanded])
-	require.Equal(t, true, values[preferenceschema.KeySidebarNamespaceResourcesExpanded])
-
-	require.NoError(t, updatePreference(preferences, preferenceschema.KeySidebarNamespaceExtensionsExpanded, true))
-	values = readPreferenceValues(t, NewPreferencesService(nil, nil, nil))
-	require.Equal(t, false, values[preferenceschema.KeySidebarClusterResourcesExpanded])
-	require.Equal(t, true, values[preferenceschema.KeySidebarNamespaceResourcesExpanded])
+	require.NotContains(t, values, "sidebarClusterResourcesExpanded")
+	require.NotContains(t, values, "sidebarNamespaceResourcesExpanded")
 	require.Equal(t, true, values[preferenceschema.KeySidebarNamespaceExtensionsExpanded])
+	require.Equal(t, "dark", values[preferenceschema.KeyAppearanceMode])
+
+	require.NoError(t, updatePreference(preferences, preferenceschema.KeySidebarClusterCostExpanded, true))
+	saved, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	require.NotContains(t, string(saved), "ResourcesExpanded")
+	values = readPreferenceValues(t, NewPreferencesService(nil, nil, nil))
+	require.Equal(t, true, values[preferenceschema.KeySidebarNamespaceExtensionsExpanded])
+	require.Equal(t, true, values[preferenceschema.KeySidebarClusterCostExpanded])
 	require.Equal(t, "dark", values[preferenceschema.KeyAppearanceMode])
 }
 
@@ -503,7 +505,7 @@ func TestAppPreferenceBatchKeepsOtherLogsWithSidebarChanges(t *testing.T) {
 	logger := NewLogger(20)
 	preferences := NewPreferencesService(nil, nil, logger)
 	require.NoError(t, updatePreferences(preferences,
-		AppPreferenceChange{Key: preferenceschema.KeySidebarClusterResourcesExpanded, Value: true},
+		AppPreferenceChange{Key: preferenceschema.KeySidebarClusterCostExpanded, Value: true},
 		AppPreferenceChange{Key: preferenceschema.KeyUseShortResourceNames, Value: true},
 		AppPreferenceChange{Key: preferenceschema.KeySidebarNamespaceExtensionsExpanded, Value: true},
 		AppPreferenceChange{Key: preferenceschema.KeyObjectPanelFloatingWidth, Value: 800},

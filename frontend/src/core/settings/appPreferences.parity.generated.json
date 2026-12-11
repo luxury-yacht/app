@@ -2,26 +2,6 @@
   "generatedBy": "genpreferences; DO NOT EDIT. Regenerate with: go generate ./backend",
   "vectors": [
     {
-      "key": "sidebarClusterResourcesExpanded",
-      "input": null,
-      "repaired": true
-    },
-    {
-      "key": "sidebarClusterResourcesExpanded",
-      "input": true,
-      "repaired": true
-    },
-    {
-      "key": "sidebarClusterResourcesExpanded",
-      "input": false,
-      "repaired": false
-    },
-    {
-      "key": "sidebarClusterResourcesExpanded",
-      "input": "x",
-      "repaired": true
-    },
-    {
       "key": "sidebarClusterExtensionsExpanded",
       "input": null,
       "repaired": false
@@ -60,26 +40,6 @@
       "key": "sidebarClusterCostExpanded",
       "input": "x",
       "repaired": false
-    },
-    {
-      "key": "sidebarNamespaceResourcesExpanded",
-      "input": null,
-      "repaired": true
-    },
-    {
-      "key": "sidebarNamespaceResourcesExpanded",
-      "input": true,
-      "repaired": true
-    },
-    {
-      "key": "sidebarNamespaceResourcesExpanded",
-      "input": false,
-      "repaired": false
-    },
-    {
-      "key": "sidebarNamespaceResourcesExpanded",
-      "input": "x",
-      "repaired": true
     },
     {
       "key": "sidebarNamespaceExtensionsExpanded",

@@ -18,6 +18,7 @@ import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import {
   CategoryIcon,
+  ChevronRightIcon,
   CloseIcon,
   ClusterOverviewIcon,
   ClusterResourcesIcon,
@@ -642,6 +643,7 @@ const SidebarViewGroup = ({
       >
         <GroupIcon width={14} height={14} />
         <span>{label}</span>
+        <ChevronRightIcon width={14} height={14} className="sidebar-group-caret" />
       </button>
       {expanded ? (
         <div className="sidebar-views" id={regionId}>

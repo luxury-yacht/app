@@ -459,14 +459,13 @@ describe('appPreferences', () => {
 
   it('hydrates sidebar groups, persists toggles and rolls back a failed toggle for subscribers', async () => {
     appMocks.GetAppSettings.mockResolvedValue({
-      sidebarClusterResourcesExpanded: false,
+      sidebarClusterCostExpanded: true,
       sidebarNamespaceExtensionsExpanded: true,
     });
     await hydrateAppPreferences({ force: true });
-    expect(getSidebarGroupExpanded('cluster', 'resources')).toBe(false);
+    expect(getSidebarGroupExpanded('cluster', 'cost')).toBe(true);
+    // An unsent disclosure falls back to its closed default.
     expect(getSidebarGroupExpanded('cluster', 'extensions')).toBe(false);
-    // Unsent Resources disclosure falls back to its open default.
-    expect(getSidebarGroupExpanded('namespace', 'resources')).toBe(true);
     expect(getSidebarGroupExpanded('namespace', 'extensions')).toBe(true);
     const observed: boolean[] = [];
     const unsubscribe = subscribePreference('sidebarNamespaceExtensionsExpanded', (expanded) => {
@@ -490,7 +489,7 @@ describe('appPreferences', () => {
       expect(getSidebarGroupExpanded('namespace', 'extensions')).toBe(true);
       await flushPromises();
       expect(getSidebarGroupExpanded('namespace', 'extensions')).toBe(false);
-      expect(getSidebarGroupExpanded('cluster', 'resources')).toBe(false);
+      expect(getSidebarGroupExpanded('cluster', 'cost')).toBe(true);
       expect(observed).toEqual([false, true, false]);
       expect(desktopRuntimeMocks.emitBroadcastEvent).not.toHaveBeenCalled();
     } finally {

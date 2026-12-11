@@ -30,10 +30,8 @@ export interface ThemeFieldSpec<K extends ThemeFieldKey = ThemeFieldKey>
 }
 
 export interface AppPreferences {
-  sidebarClusterResourcesExpanded: boolean;
   sidebarClusterExtensionsExpanded: boolean;
   sidebarClusterCostExpanded: boolean;
-  sidebarNamespaceResourcesExpanded: boolean;
   sidebarNamespaceExtensionsExpanded: boolean;
   appearanceMode: 'light' | 'dark' | 'system';
   useShortResourceNames: boolean;
@@ -65,10 +63,8 @@ export type AppPreferenceKey = keyof AppPreferences;
 
 /** Every key, in declaration order (the order subscribers are notified in). */
 export const APP_PREFERENCE_KEYS = [
-  "sidebarClusterResourcesExpanded",
   "sidebarClusterExtensionsExpanded",
   "sidebarClusterCostExpanded",
-  "sidebarNamespaceResourcesExpanded",
   "sidebarNamespaceExtensionsExpanded",
   "appearanceMode",
   "useShortResourceNames",
@@ -97,10 +93,8 @@ export const APP_PREFERENCE_KEYS = [
 ] as const satisfies readonly AppPreferenceKey[];
 
 export const APP_PREFERENCE_SPECS = {
-  sidebarClusterResourcesExpanded: {"key":"sidebarClusterResourcesExpanded","type":"boolean","defaultValue":true},
   sidebarClusterExtensionsExpanded: {"key":"sidebarClusterExtensionsExpanded","type":"boolean","defaultValue":false},
   sidebarClusterCostExpanded: {"key":"sidebarClusterCostExpanded","type":"boolean","defaultValue":false},
-  sidebarNamespaceResourcesExpanded: {"key":"sidebarNamespaceResourcesExpanded","type":"boolean","defaultValue":true},
   sidebarNamespaceExtensionsExpanded: {"key":"sidebarNamespaceExtensionsExpanded","type":"boolean","defaultValue":false},
   appearanceMode: {"key":"appearanceMode","type":"enum","defaultValue":"system","enumOptions":["light","dark","system"]},
   useShortResourceNames: {"key":"useShortResourceNames","type":"boolean","defaultValue":false},

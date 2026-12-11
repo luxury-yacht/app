@@ -27,10 +27,8 @@ export interface AppPreferenceChange {
  * bounds, and allowed values are declared in backend/internal/preferenceschema.
  */
 export interface AppSettings {
-    "sidebarClusterResourcesExpanded": boolean;
     "sidebarClusterExtensionsExpanded": boolean;
     "sidebarClusterCostExpanded": boolean;
-    "sidebarNamespaceResourcesExpanded": boolean;
     "sidebarNamespaceExtensionsExpanded": boolean;
 
     /**
