@@ -20,12 +20,14 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'prometheus',
     // The panel's Actions menu offers them.
     'familyActions',
+    // The Actions menu and the Details tab's Argo CD sections (Details/FamilySections) use them.
+    'familyWebLinks',
   ],
   schema: {
     items: [
       {
         kind: 'widget',
-        consumes: ['argoCD', 'status', 'statusState', 'statusPresentation', 'familyWebLinks'],
+        consumes: ['argoCD', 'status', 'statusState', 'statusPresentation'],
         render: (data) => {
           if (!data.argoCD) {
             return null;
@@ -36,7 +38,6 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
                 facts={data.argoCD}
                 status={data.status}
                 presentation={data.statusPresentation}
-                webLinks={data.familyWebLinks}
               />
               {!!data.argoCD.application && <ArgoCDApplication facts={data.argoCD.application} />}
               {!!data.argoCD.applicationSet && (

@@ -1,9 +1,9 @@
 /**
- * frontend/src/modules/object-panel/components/ObjectPanel/Details/FamilyTab.test.tsx
+ * frontend/src/modules/object-panel/components/ObjectPanel/Details/ArgoCDDetails.test.tsx
  *
- * An add-on family's panel tab (Argo CD) holds the family's in-depth sections, while Details
- * keeps the object's status and single-value rows. Rendered inside the real app shell and
- * object panel; only the backend boundary is faked (test-utils/appState).
+ * An Argo CD object keeps everything in the Details tab: the Overview's status and rows, then its
+ * own sections (Sync, Sources, Managed Resources), with no tab of its own. Rendered inside the real app shell and object panel; only the backend boundary
+ * is faked (test-utils/appState).
  */
 
 import { act } from 'react';
@@ -68,13 +68,18 @@ const details = (): CustomResourceDetails => ({
       sync: 'OutOfSync',
       syncPresentation: 'warning',
       revisions: ['abc123'],
-      resourceCount: 3,
       resources: [
         managed('Deployment', 'web', 'OutOfSync'),
         managed('Deployment', 'api', 'Synced'),
         managed('StatefulSet', 'db', 'Synced'),
       ],
-      lastSync: { deployedAt: '2026-12-03T12:00:00Z', automated: true },
+      operation: {
+        phase: 'Succeeded',
+        phasePresentation: 'ready',
+        startedAt: '2026-12-03T11:59:50Z',
+        finishedAt: '2026-12-03T12:00:00Z',
+        automated: true,
+      },
     },
   },
 });
@@ -105,16 +110,8 @@ const rowValue = (label: string) =>
     .find((item) => item.querySelector('.overview-label')?.textContent === label)
     ?.querySelector('.overview-value')?.textContent;
 
-const selectTab = async (label: string) => {
-  const tab = requireValue(
-    [...body().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === label),
-    `expected the ${label} tab`
-  );
-  await act(async () => {
-    tab.click();
-  });
-  await app.settle();
-};
+const tabLabels = () =>
+  [...body().querySelectorAll<HTMLElement>('[role="tab"]')].map((tab) => tab.textContent);
 
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
@@ -122,18 +119,18 @@ beforeEach(() => {
   app.startScreen(dev);
 });
 
-describe('the Argo CD tab', () => {
-  it('holds an Application’s sections while Details keeps its status and rows', async () => {
+describe('an Argo CD Application in the object panel', () => {
+  it('shows its status, rows and sections in Details, with no Argo CD tab', async () => {
     await openApplication();
 
-    expect(rowValue('Sync')).toBe('OutOfSync');
+    expect(rowValue('Status')).toBe('OutOfSync');
+    expect(body().querySelector('fieldset[aria-label="Last Sync"]')?.textContent).toContain(
+      'Automated'
+    );
     expect(rowValue('Project')).toBe('production');
-    expect(rowValue('Managed Resources')).toBe('3 · 1 out of sync');
-    expect(sectionTitles()).toEqual([]);
-
-    await selectTab('Argo CD');
-
+    // The Managed Resources section lists them, so the Overview has no count row.
+    expect(rowValue('Managed Resources')).toBeUndefined();
     expect(sectionTitles()).toEqual(['Sync', 'Sources', 'Managed Resources']);
-    expect(rowValue('Project')).toBeUndefined();
+    expect(tabLabels()).not.toContain('Argo CD');
   });
 });

@@ -11,7 +11,7 @@ in Argo CD's own UI to sync it.
 
 ## Target model
 
-1. An Application's Argo CD tab lists the resources Argo CD manages, with Argo's
+1. An Application's Details tab lists the resources Argo CD manages, with Argo's
    per-resource sync and health, problems first, each an openable link when its
    identity resolves in this cluster.
 2. Add-on families can declare object actions in the backend, through the same
@@ -19,7 +19,7 @@ in Argo CD's own UI to sync it.
    actions. Argo CD declares Refresh and Hard Refresh.
 3. Any object Argo CD tracks by annotation shows a "Managed by" link to its
    Application.
-4. An Application's Argo CD tab shows its sync history.
+4. An Application's Details tab shows its last sync.
 5. An Application offers "Open in Argo CD", which opens it in Argo's web UI.
 
 ## Non-goals
@@ -224,10 +224,11 @@ So add one data-driven slot, used only by families:
 
 ### Phase 5 — Sync history
 
-- [x] Project the newest `status.history` entry (deployed time, initiator) as
-      Last Synced and Synced By in the Sync section (`argocd.BuildDetailFacts`,
-      Details only). The full Sync History section was removed 2026-12-11
-      (John): without Rollback it had nothing to act on.
+- [x] Show the last sync, not a history. The full Sync History section was
+      removed 2026-12-11 (John): without Rollback it had nothing to act on.
+      The Sync section's Last Sync subsection shows the last operation
+      (`status.operationState`): phase, time, who started it, message. Argo
+      CD's commit author and message need its API, so they are not shown.
 
 ### Phase 6 — Open in Argo CD
 
@@ -248,13 +249,15 @@ So add one data-driven slot, used only by families:
       rows carry it; both menus open it, without patch access.
       Not yet tried against a live Argo CD.
 
-### Layout — Argo CD tab
+### Layout — Details sections
 
-- [x] Argo CD objects get their own panel tab after Details (`familyTab.ts`,
-      `Details/FamilyTab.tsx`), each in-depth part its own panel section. The
-      Overview keeps the status block and single-value rows, with Managed
-      Resources as a count plus how many are out of sync. Application tab order:
-      Sync, Sources, Managed Resources.
+- [x] Argo CD objects show their in-depth parts as their own Details-tab
+      sections after the Overview (`Details/FamilySections.tsx`). The Overview
+      keeps conditions and single-value rows; health, sync status and the last
+      operation are the Sync section's Health and Status rows, and the Managed
+      Resources count row was dropped. Application section order: Sync,
+      Sources, Managed Resources. A separate Argo CD panel tab was built and
+      removed 2026-12-11 (John): with less data, Details holds it all.
 
 ## Open questions
 

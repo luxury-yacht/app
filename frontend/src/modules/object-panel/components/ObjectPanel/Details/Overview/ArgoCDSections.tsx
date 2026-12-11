@@ -19,7 +19,6 @@ import type {
   ArgoCDDestination,
   ArgoCDFacts,
   ArgoCDGenerator,
-  ArgoCDLastSync,
   ArgoCDManagedResource,
   ArgoCDOperation,
   ArgoCDProjectFacts,
@@ -33,14 +32,14 @@ import type {
 } from '@/core/refresh/types';
 import { formatFullDate } from '@/utils/ageFormatter';
 import { ConditionChips } from './shared/ConditionChips';
-// Every titled section here belongs to the Argo CD tab; the Overview keeps rows only.
+// Every titled section here is one of the Details tab's own sections; the Overview keeps rows only.
 import {
   OperatorCard as Card,
   OperatorFields as Fields,
   OperatorList as List,
   OperatorMessage as Message,
   operatorListValue,
-  FamilyTabSection as Section,
+  FamilyDetailsSection as Section,
 } from './shared/OperatorOverview';
 
 function Badge({
@@ -55,45 +54,18 @@ function Badge({
   ) : null;
 }
 
-// A status chip with its explanation in place, so a degraded health or a failed sync reads
-// without hovering: chip and short detail on one line, the controller's message beneath.
-function StatusNote({
-  value,
-  presentation,
-  detail,
-  note,
-}: Readonly<{ value: string; presentation?: string; detail?: string; note?: string }>) {
+// Status chips with their explanation in place, so a degraded health or a failed sync reads
+// without hovering: the chips on one line, the controller's message beneath.
+function StatusNote({ note, children }: Readonly<{ note?: string; children: ReactNode }>) {
   return (
     <div className="operator-status">
-      <div className="operator-status-line">
-        <Badge value={value} presentation={presentation} />
-        {!!detail && <span className="operator-status-detail">{detail}</span>}
-      </div>
+      <div className="operator-status-line">{children}</div>
       {!!note && <p className="operator-note">{note}</p>}
     </div>
   );
 }
 
 const yesNo = (value: boolean) => (value ? 'Yes' : 'No');
-
-const operationDetail = (operation: ArgoCDOperation): string =>
-  [
-    operation.startedAt ? `started ${formatFullDate(operation.startedAt)}` : '',
-    operation.finishedAt ? `finished ${formatFullDate(operation.finishedAt)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-
-function lastSync(operation?: ArgoCDOperation) {
-  return operation?.phase ? (
-    <StatusNote
-      value={operation.phase}
-      presentation={operation.phasePresentation}
-      detail={operationDetail(operation)}
-      note={operation.message}
-    />
-  ) : undefined;
-}
 
 // The Application's page in Argo CD's web UI, where a sync can be started. The
 // backend offers it only when Argo's settings give an address.
@@ -122,18 +94,16 @@ function ArgoCDPageLink({
   );
 }
 
+// The Overview's status rows; an Application's health and sync status are its Sync section.
 export function ArgoCDStatus({
   facts,
   status,
   presentation,
-  webLinks,
 }: Readonly<{
   facts: ArgoCDFacts;
   status?: string;
   presentation?: string;
-  webLinks?: readonly FamilyWebLink[];
 }>) {
-  const application = facts.application;
   return (
     <Fields
       fields={[
@@ -143,27 +113,6 @@ export function ArgoCDStatus({
             <Badge key="status" value={status} presentation={presentation} />
           ) : undefined,
         ],
-        [
-          'Health',
-          application?.health ? (
-            <StatusNote
-              key="health"
-              value={application.health}
-              presentation={application.healthPresentation}
-              note={application.healthMessage}
-            />
-          ) : undefined,
-        ],
-        [
-          'Sync',
-          application?.sync ? (
-            <div key="sync" className="operator-status-line">
-              <Badge value={application.sync} presentation={application.syncPresentation} />
-              <ArgoCDPageLink links={webLinks} source="ArgoCDStatus" />
-            </div>
-          ) : undefined,
-        ],
-        ['Last Sync', lastSync(application?.operation)],
         [
           'Conditions',
           facts.conditions?.length ? (
@@ -349,7 +298,7 @@ function Sources({
   );
 }
 
-// Automated sync options, worded from Argo CD's SyncPolicyAutomated field docs.
+// Auto sync options, worded from Argo CD's SyncPolicyAutomated field docs.
 const AUTOMATION_OPTIONS: ReadonlyArray<
   [keyof Pick<ArgoCDAutomatedSync, 'prune' | 'selfHeal' | 'allowEmpty'>, string, string]
 > = [
@@ -386,50 +335,108 @@ function AutomatedSync({ automated }: Readonly<{ automated?: ArgoCDAutomatedSync
   );
 }
 
-// The Argo CD panel tab: each kind's in-depth sections, under the Overview's status and rows.
-export function ArgoCDTab({
+// Each kind's in-depth sections, after the Overview's status and rows (Details/FamilySections).
+export function ArgoCDDetailSections({
   facts,
   webLinks,
 }: Readonly<{ facts: ArgoCDFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
-      {!!facts.application && (
-        <ArgoCDApplicationTab facts={facts.application} webLinks={webLinks} />
-      )}
-      {!!facts.applicationSet && <ArgoCDApplicationSetTab facts={facts.applicationSet} />}
-      {!!facts.project && <ArgoCDProjectTab facts={facts.project} />}
+      {!!facts.application && <ApplicationSections facts={facts.application} webLinks={webLinks} />}
+      {!!facts.applicationSet && <ApplicationSetSections facts={facts.applicationSet} />}
+      {!!facts.project && <ProjectSections facts={facts.project} />}
     </>
   );
 }
 
 // Who started a sync: a user, or Argo CD itself.
-const syncInitiator = (sync: ArgoCDLastSync): string | undefined =>
-  sync.automated ? 'Automated' : sync.initiatedBy;
+const syncInitiator = (operation: ArgoCDOperation): string | undefined =>
+  operation.automated ? 'Automated' : operation.initiatedBy;
 
-function SyncPolicy({
-  policy,
-  title,
-  always = false,
-  lastSync,
-}: Readonly<{
-  policy?: ArgoCDSyncPolicy;
-  title: string;
-  always?: boolean;
-  lastSync?: ArgoCDLastSync;
-}>) {
-  if (!policy && !always) {
+// The last sync operation as a subsection of Sync: its phase, when it finished (or started,
+// while still running), who started it, and Argo CD's message.
+function LastSync({ operation }: Readonly<{ operation?: ArgoCDOperation }>) {
+  if (!operation) {
     return null;
   }
+  const time = operation.finishedAt || operation.startedAt;
   return (
-    <Section title={title}>
+    <fieldset className="operator-group" aria-label="Last Sync">
+      <legend className="operator-subtitle">Last Sync</legend>
       <Fields
         fields={[
-          ['Last Synced', lastSync?.deployedAt ? formatFullDate(lastSync.deployedAt) : undefined],
-          ['Synced By', lastSync ? syncInitiator(lastSync) : undefined],
-          ['Automated Sync', <AutomatedSync key="automated" automated={policy?.automated} />],
-          ['Sync Options', operatorListValue(policy?.syncOptions)],
+          [
+            'Status',
+            operation.phase ? (
+              <Badge
+                key="phase"
+                value={operation.phase}
+                presentation={operation.phasePresentation}
+              />
+            ) : undefined,
+          ],
+          ['Time', time ? formatFullDate(time) : undefined],
+          ['Synced By', syncInitiator(operation)],
+          ['Message', operation.message],
         ]}
       />
+    </fieldset>
+  );
+}
+
+const syncPolicyFields = (policy?: ArgoCDSyncPolicy): [string, ReactNode][] => [
+  ['Auto Sync', <AutomatedSync key="automated" automated={policy?.automated} />],
+  ['Sync Options', operatorListValue(policy?.syncOptions)],
+];
+
+function SyncPolicy({ policy, title }: Readonly<{ policy?: ArgoCDSyncPolicy; title: string }>) {
+  return policy ? (
+    <Section title={title}>
+      <Fields fields={syncPolicyFields(policy)} />
+    </Section>
+  ) : null;
+}
+
+// The sync state beside the last operation's phase (e.g. Synced and Succeeded), with the
+// operation's message beneath.
+function SyncState({
+  facts,
+  webLinks,
+}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
+  return (
+    <StatusNote>
+      <Badge value={facts.sync} presentation={facts.syncPresentation} />
+      <ArgoCDPageLink links={webLinks} source="ArgoCDStatus" />
+    </StatusNote>
+  );
+}
+
+// An Application's live state and how it syncs: health, sync status, its sync policy, then
+// the last sync operation as a subsection.
+function ApplicationSync({
+  facts,
+  webLinks,
+}: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
+  return (
+    <Section title="Sync">
+      <Fields
+        fields={[
+          [
+            'Health',
+            facts.health ? (
+              <StatusNote key="health" note={facts.healthMessage}>
+                <Badge value={facts.health} presentation={facts.healthPresentation} />
+              </StatusNote>
+            ) : undefined,
+          ],
+          [
+            'Status',
+            facts.sync ? <SyncState key="sync" facts={facts} webLinks={webLinks} /> : undefined,
+          ],
+          ...syncPolicyFields(facts.spec.syncPolicy),
+        ]}
+      />
+      <LastSync operation={facts.operation} />
     </Section>
   );
 }
@@ -550,18 +557,7 @@ function ManagedResources({
   );
 }
 
-// The count with how many are out of sync, at a glance; the Argo CD tab lists them.
-const managedResourceSummary = (facts: ArgoCDApplicationFacts): string | undefined => {
-  if (facts.resourceCount === undefined) {
-    return undefined;
-  }
-  const outOfSync = facts.resources?.filter((resource) => resource.sync === 'OutOfSync').length;
-  return outOfSync
-    ? `${facts.resourceCount} · ${outOfSync} out of sync`
-    : String(facts.resourceCount);
-};
-
-// The Overview's single-value rows; ArgoCDApplicationTab holds the in-depth sections.
+// The Overview's single-value rows; ApplicationSections holds the in-depth sections.
 export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
   const owner = resourceLinkToObjectReference(facts.applicationSet);
   return (
@@ -578,19 +574,18 @@ export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplication
             </ObjectPanelLink>
           ) : undefined,
         ],
-        ['Managed Resources', managedResourceSummary(facts)],
       ]}
     />
   );
 }
 
-function ArgoCDApplicationTab({
+function ApplicationSections({
   facts,
   webLinks,
 }: Readonly<{ facts: ArgoCDApplicationFacts; webLinks?: readonly FamilyWebLink[] }>) {
   return (
     <>
-      <SyncPolicy title="Sync" policy={facts.spec.syncPolicy} lastSync={facts.lastSync} always />
+      <ApplicationSync facts={facts} webLinks={webLinks} />
       <Sources spec={facts.spec} revisions={facts.revisions} />
       <ManagedResources facts={facts} webLinks={webLinks} />
     </>
@@ -617,7 +612,7 @@ function Generators({ generators }: Readonly<{ generators?: ArgoCDGenerator[] }>
   ) : null;
 }
 
-// The Overview's single-value rows; ArgoCDApplicationSetTab holds the in-depth sections.
+// The Overview's single-value rows; ApplicationSetSections holds the in-depth sections.
 export function ArgoCDApplicationSet({ facts }: Readonly<{ facts: ArgoCDApplicationSetFacts }>) {
   return (
     <Fields
@@ -632,7 +627,7 @@ export function ArgoCDApplicationSet({ facts }: Readonly<{ facts: ArgoCDApplicat
   );
 }
 
-function ArgoCDApplicationSetTab({ facts }: Readonly<{ facts: ArgoCDApplicationSetFacts }>) {
+function ApplicationSetSections({ facts }: Readonly<{ facts: ArgoCDApplicationSetFacts }>) {
   return (
     <>
       <Generators generators={facts.generators} />
@@ -784,31 +779,12 @@ function ProjectSyncWindows({ windows }: Readonly<{ windows?: ArgoCDSyncWindow[]
   ) : null;
 }
 
-// The Overview keeps the description; ArgoCDProjectTab holds the project's rules.
+// The Overview keeps the description; ProjectSections holds the project's rules.
 export function ArgoCDProject({ facts }: Readonly<{ facts: ArgoCDProjectFacts }>) {
   return <Message label="Description" text={facts.description} />;
 }
 
-const projectRuleLists = (facts: ArgoCDProjectFacts) => [
-  facts.sourceRepos,
-  facts.sourceNamespaces,
-  facts.destinations,
-  facts.clusterResourceWhitelist,
-  facts.clusterResourceBlacklist,
-  facts.namespaceResourceWhitelist,
-  facts.namespaceResourceBlacklist,
-  facts.roles,
-  facts.syncWindows,
-];
-
-function ArgoCDProjectTab({ facts }: Readonly<{ facts: ArgoCDProjectFacts }>) {
-  if (!projectRuleLists(facts).some((list) => list?.length)) {
-    return (
-      <div className="object-panel-empty-state">
-        <p>This project lists no sources, destinations, resource rules, roles or sync windows.</p>
-      </div>
-    );
-  }
+function ProjectSections({ facts }: Readonly<{ facts: ArgoCDProjectFacts }>) {
   return (
     <>
       {!!(facts.sourceRepos?.length || facts.sourceNamespaces?.length) && (

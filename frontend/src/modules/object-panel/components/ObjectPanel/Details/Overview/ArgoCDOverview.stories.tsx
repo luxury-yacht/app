@@ -2,34 +2,30 @@ import { CurrentObjectPanelContext } from '@modules/object-panel/hooks/useObject
 import type { Meta, StoryObj } from '@storybook/react';
 import type { CustomResourceDetails } from '@/core/refresh/types';
 import { SidebarProvidersDecorator } from '../../../../../../../.storybook/decorators/SidebarProvidersDecorator';
-import FamilyTab from '../FamilyTab';
+import FamilySections from '../FamilySections';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import { OverviewRenderer } from './OverviewRenderer';
 import '../DetailsTab.css';
 import '../../shared.css';
 import '@/App.css';
 
-// `view` picks the Details Overview or the panel's Argo CD tab for the same object.
-function ArgoCDOverviewPreview({
-  detail,
-  view = 'overview',
-}: Readonly<{ detail: CustomResourceDetails; view?: 'overview' | 'tab' }>) {
+// The Details tab's Overview and the Argo CD sections after it, as the panel shows them.
+function ArgoCDOverviewPreview({ detail }: Readonly<{ detail: CustomResourceDetails }>) {
   const descriptor = resolveOverviewDescriptor({ detailType: 'customresource', details: detail });
   return (
     <CurrentObjectPanelContext.Provider
       value={{ objectData: null, panelId: null, creationTimestamp: '2026-09-01T12:00:00Z' }}
     >
       <div className="app">
-        {view === 'tab' ? (
-          <FamilyTab family="argocd" details={detail} />
-        ) : (
+        <div className="details-content">
           <div className="object-panel-section">
             <div className="object-panel-section-title">Overview</div>
             <div className="object-panel-section-grid">
               {descriptor && <OverviewRenderer descriptor={descriptor} data={detail} />}
             </div>
           </div>
-        )}
+          <FamilySections details={detail} />
+        </div>
       </div>
     </CurrentObjectPanelContext.Provider>
   );
@@ -88,13 +84,13 @@ const application: CustomResourceDetails = {
       health: 'Healthy',
       healthPresentation: 'ready',
       revisions: ['9f3c2a1d7b8e4f5a6c9d0e1f2a3b4c5d6e7f8a9b', '2.14.0', 'a1b2c3d'],
-      resourceCount: 27,
       operation: {
         phase: 'Succeeded',
         phasePresentation: 'ready',
         message: 'successfully synced (all tasks run)',
         startedAt: '2026-09-13T18:42:10Z',
         finishedAt: '2026-09-13T18:42:31Z',
+        automated: true,
       },
       applicationSet: {
         ref: { ...base.ref, kind: 'ApplicationSet', name: 'storefront-apps' },
@@ -142,7 +138,6 @@ export const ApplicationDegraded: Story = {
           healthMessage:
             'Deployment "shop-api" has 0/3 available replicas; container "api" is in CrashLoopBackOff',
           revisions: ['c0ffee12'],
-          resourceCount: 27,
           operation: {
             phase: 'Failed',
             phasePresentation: 'error',
@@ -150,6 +145,7 @@ export const ApplicationDegraded: Story = {
               'one or more objects failed to apply, reason: Deployment.apps "shop-api" is invalid: spec.template.spec.containers[0].image: Required value',
             startedAt: '2026-09-14T09:05:00Z',
             finishedAt: '2026-09-14T09:05:04Z',
+            initiatedBy: 'alice@example.com',
           },
           applicationSet: undefined,
           resources: [
@@ -251,7 +247,6 @@ export const ApplicationDegraded: Story = {
               healthPresentation: 'ready',
             },
           ],
-          lastSync: { deployedAt: '2026-09-13T16:20:00Z', initiatedBy: 'alice@example.com' },
         },
         conditions: [
           {
@@ -378,10 +373,3 @@ export const AppProject: Story = {
     },
   },
 };
-
-// The panel's Argo CD tab for the same objects: the sections the Overview leaves out.
-export const ApplicationTab: Story = { args: { ...ApplicationDegraded.args, view: 'tab' } };
-// Three sources (Git path, Helm chart, values ref) with their resolved revisions.
-export const ApplicationSourcesTab: Story = { args: { ...Application.args, view: 'tab' } };
-export const ApplicationSetTab: Story = { args: { ...ApplicationSet.args, view: 'tab' } };
-export const AppProjectTab: Story = { args: { ...AppProject.args, view: 'tab' } };

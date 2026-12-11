@@ -375,8 +375,8 @@ Family specifics:
   are separate signals; ApplicationSet errors outrank ResourcesUpToDate in
   health. Destination cluster and project names never establish a local cluster
   or control-plane namespace, so they are never guessed into links. An
-  Application's last sync (the newest `status.history` entry) is Details only:
-  `argocd.BuildDetailFacts` adds it, while table rows use `BuildFacts`. Its
+  Application's last operation (`status.operationState`, with who started it)
+  is part of its facts; `status.history` is not read. Its
   managed resources (Details only) carry Argo CD's explicit
   versions and resolve through the cluster's `ResourceResolver`, once per kind
   per request and only when the destination is the cluster holding the

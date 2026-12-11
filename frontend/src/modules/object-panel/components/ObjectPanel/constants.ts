@@ -9,8 +9,6 @@ export const INACTIVE_SCOPE = '__inactive__';
 // (shared/kinds/kindFacets), its identity, and its capabilities.
 export const TABS = {
   DETAILS: { id: 'details', label: 'Details' },
-  // Labelled with the object's family name (familyTab.ts) when offered.
-  FAMILY: { id: 'family', label: 'Family' },
   VALUES: { id: 'values', label: 'Values' },
   MANIFEST: { id: 'manifest', label: 'Manifest' },
   LOGS: { id: 'logs', label: 'Logs' },

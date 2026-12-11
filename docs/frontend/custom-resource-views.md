@@ -21,13 +21,12 @@ boundaries, and projection ownership follow the
   layout transformations absent from the live view.
 - Overviews use the shared frame, kind-specific summaries, and labeled
   sections. Omit empty sections; keep meaningful zero values.
-- A family whose in-depth content outgrows the Overview gets its own panel tab
-  (`familyTab.ts`; Argo CD only today), right after Details and labelled with
-  the family name. The family comes from the object's identity through the
-  generated family rules, so the tab shows before details load. The tab renders
-  the same details snapshot (no extra requests), each part its own panel
-  section (`FamilyTabSection`); the Overview keeps status and single-value
-  rows. Other families keep everything in the Overview.
+- A family whose in-depth content outgrows the Overview shows it as its own
+  Details-tab sections after the Overview (`Details/FamilySections.tsx`; Argo
+  CD only today), each a titled panel section (`FamilyDetailsSection`) from the
+  same details snapshot; the Overview keeps status and single-value rows. Other
+  families keep everything in the Overview. No family gets its own panel tab
+  (John, 2026-12-11).
 - Identifiers and values stay selectable and copyable, including repeated
   lists and tooltip content; check selection under the production `.app` CSS
   reset, including text-bearing descendants.
@@ -131,22 +130,17 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   revisions, last operation; ApplicationSet generators, base template, and
   application-management policy; AppProject repositories, destinations,
   resource permissions, roles, and sync windows. The Details Overview keeps
-  the status block and single-value rows; every titled section below is a
-  section of the panel's Argo CD tab. Application tab order: Sync,
-  Sources, Managed Resources. Conditions use `StatusChip`
+  conditions and single-value rows; every titled section below is
+  its own Details-tab section after the Overview. Application section order:
+  Sync, Sources, Managed Resources. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
-- Application layout: Health (chip, message beneath), Sync (chip, then an
-  external-link icon to the Application's Argo CD page when the details carry
-  that family web link),
-  **Last Sync** (last
-  operation's phase chip via backend `phasePresentation`, started/finished from
-  the shared local date formatter, operation message), Conditions; then rows
-  for Project, Destination (name or resolved name with server beside it, else
-  server alone), Namespace, ApplicationSet, Managed Resources (count, plus
-  how many are `OutOfSync` when any are).
+- Application Overview: Conditions, then rows for Project, Destination (name
+  or resolved name with server beside it, else server alone), Namespace and
+  ApplicationSet. No Managed Resources count: its section lists them (John,
+  2026-12-11).
 - Managed Resources section (details snapshot only; table rows never carry
-  it), its title followed by the same Argo CD page icon as Sync when the
+  it), its title followed by the same Argo CD page icon as Status when the
   details carry that family web link: one row
   per `status.resources` entry, grouped under a heading per API group and kind
   (the group is named only when two groups share a kind name). Each row leads
@@ -184,11 +178,16 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   `controller/state.go`), so it is "resolved", never "deployed"; a 40-character
   commit id shortens to 8 with the full id as its tooltip, and an unchanged
   resolution (a Helm version) shows once.
-- An Application's Sync section leads with **Last Synced** and **Synced By**
-  from the newest `status.history` entry (details snapshot only; Argo CD
-  records one after each successful sync, and "Automated" names a sync it
-  started itself; no full history is shown), then its sync policy. Sync policy
-  is one `Automated Sync` row of chips plus sync options; Applications always
+- An Application's Sync section leads with **Health** (chip, message beneath)
+  and **Status** (the sync chip, then an external-link icon to the
+  Application's Argo CD page when the details carry that family web link),
+  then its sync policy, then a **Last Sync** subsection (an `operator-group`
+  fieldset) for `status.operationState`: Status (phase chip via backend
+  `phasePresentation`), Time (finished, or started while still running),
+  Synced By (the user, or "Automated" for a sync Argo CD started itself), and
+  Message. No sync history and no commit author or message: those need Argo
+  CD's API (John, 2026-12-11). Sync policy
+  is one `Auto Sync` row of chips plus sync options; Applications always
   show it, templates (Template Sync Policy) only when set. The row is a green
   `Enabled` chip followed by an info chip per active option (Prune, Self Heal,
   Allow Empty, each with Argo CD's meaning as its tooltip), or a single info
@@ -222,11 +221,11 @@ prerequisite conditions is reported, so an object reporting only rolled-up
 
 ## cert-manager, External Secrets, Prometheus Operator
 
-| Family | Namespaced kinds | Cluster kinds |
-| --- | --- | --- |
-| cert-manager | Certificate, CertificateRequest, Issuer, Order, Challenge | ClusterIssuer |
-| External Secrets | ExternalSecret, SecretStore | ClusterExternalSecret, ClusterSecretStore |
-| Prometheus Operator | ServiceMonitor, PodMonitor, PrometheusRule, Prometheus, Alertmanager | None |
+| Family              | Namespaced kinds                                                     | Cluster kinds                             |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| cert-manager        | Certificate, CertificateRequest, Issuer, Order, Challenge            | ClusterIssuer                             |
+| External Secrets    | ExternalSecret, SecretStore                                          | ClusterExternalSecret, ClusterSecretStore |
+| Prometheus Operator | ServiceMonitor, PodMonitor, PrometheusRule, Prometheus, Alertmanager | None                                      |
 
 Other kinds from these ecosystems keep the generic custom-resource view. API
 sources: [cert-manager](https://cert-manager.io/docs/reference/api-docs/),

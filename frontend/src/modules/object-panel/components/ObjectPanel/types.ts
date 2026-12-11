@@ -83,8 +83,6 @@ export const createEmptyCapabilityIdMap = (): CapabilityIdMap => ({
 
 export type ViewType =
   | 'details'
-  // An add-on family's own tab (familyTab.ts), labelled with the family's name.
-  | 'family'
   | 'logs'
   | 'shell'
   | 'pods'

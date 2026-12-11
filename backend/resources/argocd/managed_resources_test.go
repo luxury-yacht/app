@@ -119,7 +119,6 @@ func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T
 	// Argo CD marks every live hook as requiring pruning because hooks are never
 	// in the rendered manifests; that is bookkeeping, not pending cleanup.
 	require.False(t, byName["migrate"].RequiresPruning)
-	require.Equal(t, int64(8), *application.ResourceCount)
 	// Each kind is looked up once per request, so an unserved kind costs one discovery miss.
 	require.Equal(t, 1, resolver.lookups[schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}])
 	require.Equal(t, 1, resolver.lookups[schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}])

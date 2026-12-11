@@ -9,6 +9,7 @@ import Overview from '@modules/object-panel/components/ObjectPanel/Details/Overv
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { WarningIcon } from '@shared/components/icons/SharedIcons';
 import type React from 'react';
+import FamilySections from './FamilySections';
 import FinalizersSection from './FinalizersSection';
 import ManagedBySection from './ManagedBySection';
 import './DetailsTab.css';
@@ -121,6 +122,10 @@ const DetailsTab: React.FC<DetailsTabProps> = ({
           <div className="details-section-spaced">
             <ManagedBySection managedBy={managedBy} />
           </div>
+        )}
+
+        {model.activeDetail?.detailType === 'customresource' && (
+          <FamilySections details={model.activeDetail.details} />
         )}
 
         {/* Containers Section - Only for Pods and core Workloads (not Jobs/CronJobs) */}

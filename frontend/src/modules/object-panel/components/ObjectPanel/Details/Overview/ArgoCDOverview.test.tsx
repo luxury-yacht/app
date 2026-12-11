@@ -2,7 +2,7 @@
  * frontend/src/modules/object-panel/components/ObjectPanel/Details/Overview/ArgoCDOverview.test.tsx
  *
  * Renders the Argo CD Application, ApplicationSet, and AppProject overviews through the resolved
- * descriptor, beside the panel's Argo CD tab, inside the real app shell; object links open their
+ * descriptor, beside the Details sections's Argo CD sections, inside the real app shell; object links open their
  * panels through the real panel owners and repository links open the browser. Only the backend
  * and desktop runtime boundaries are faked (test-utils/appState).
  */
@@ -18,7 +18,7 @@ import {
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
 import { formatFullDate } from '@/utils/ageFormatter';
-import FamilyTab from '../FamilyTab';
+import FamilySections from '../FamilySections';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import { OverviewRenderer } from './OverviewRenderer';
 
@@ -66,7 +66,7 @@ describe('Argo CD overview', () => {
   let base: CustomResourceDetails;
 
   // Shows both places an Argo CD object appears: the Details Overview the registry resolves for
-  // `data` (status and single-value rows) and the panel's Argo CD tab (the in-depth sections).
+  // `data` (status and single-value rows) and the Details sections's Argo CD sections after it.
   const mount = async (data: CustomResourceDetails) => {
     const descriptor = requireValue(
       resolveOverviewDescriptor({ detailType: 'customresource', details: data }),
@@ -77,8 +77,8 @@ describe('Argo CD overview', () => {
         <div data-testid="argocd-overview">
           <OverviewRenderer descriptor={descriptor} data={data} />
         </div>
-        <div data-testid="argocd-tab">
-          <FamilyTab family="argocd" details={data} />
+        <div data-testid="argocd-sections">
+          <FamilySections details={data} />
         </div>
       </>
     );
@@ -87,11 +87,11 @@ describe('Argo CD overview', () => {
         view.container.querySelector<HTMLElement>(`[data-testid="${testId}"]`),
         `${testId} did not render`
       );
-    return { overview: part('argocd-overview'), tab: part('argocd-tab') };
+    return { overview: part('argocd-overview'), sections: part('argocd-sections') };
   };
   const render = async (data: CustomResourceDetails) => {
-    const { overview, tab } = await mount(data);
-    return { overview: overview.textContent ?? '', tab: tab.textContent ?? '' };
+    const { overview, sections } = await mount(data);
+    return { overview: overview.textContent ?? '', sections: sections.textContent ?? '' };
   };
 
   beforeEach(async () => {
@@ -122,11 +122,11 @@ describe('Argo CD overview', () => {
       kind: 'ApplicationSet',
       argoCD: { applicationSet: { template: { destination: {} } } },
     };
-    const { tab: absent } = await mount(data);
+    const { sections: absent } = await mount(data);
     for (const label of ['Applications Sync', 'Preserve on Delete', 'Strategy']) {
       expect(rowValue(absent, label)).toBeUndefined();
     }
-    const { tab: explicit } = await mount({
+    const { sections: explicit } = await mount({
       ...data,
       argoCD: {
         applicationSet: { template: { destination: {} }, preserveResourcesOnDeletion: false },
@@ -135,7 +135,7 @@ describe('Argo CD overview', () => {
     expect(rowValue(explicit, 'Preserve on Delete')).toBe('No');
   });
   it('shows independent sync and health, multiple sources, disabled automation and the namespaced owner', async () => {
-    const { overview, tab } = await mount({
+    const { overview, sections } = await mount({
       ...base,
       argoCD: {
         application: {
@@ -162,7 +162,6 @@ describe('Argo CD overview', () => {
           syncPresentation: 'ready',
           health: 'Degraded',
           healthPresentation: 'error',
-          resourceCount: 0,
           revisions: ['abc123', '2.1.0'],
           operation: {
             phase: 'Failed',
@@ -173,11 +172,11 @@ describe('Argo CD overview', () => {
         },
       },
     });
-    for (const value of ['Synced', 'Degraded', 'remote-prod', 'store']) {
+    for (const value of ['remote-prod', 'store']) {
       expect(overview.textContent).toContain(value);
     }
-    for (const value of ['apps/shop', '2.1.0', 'Disabled']) {
-      expect(tab.textContent).toContain(value);
+    for (const value of ['Synced', 'Degraded', 'apps/shop', '2.1.0', 'Disabled']) {
+      expect(sections.textContent).toContain(value);
     }
     // The owning ApplicationSet opens in its own namespace.
     const owner = overview.querySelector<HTMLElement>('.object-panel-link');
@@ -220,7 +219,7 @@ describe('Argo CD overview', () => {
         ],
       },
     });
-    expect(set.tab).toContain('matrix');
+    expect(set.sections).toContain('matrix');
     expect(set.overview).toContain('{{project}}');
     expect(set.overview).toContain('ErrorOccurred');
     const project = await render({
@@ -254,16 +253,18 @@ describe('Argo CD overview', () => {
         },
       },
     });
-    expect(project.tab).toContain('store-*');
-    expect(project.tab).toContain('reader');
-    expect(project.tab).toContain('Namespace');
-    expect(project.overview + project.tab).not.toContain('Sync Policy');
+    expect(project.sections).toContain('store-*');
+    expect(project.sections).toContain('reader');
+    expect(project.sections).toContain('Namespace');
+    expect(project.overview + project.sections).not.toContain('Sync Policy');
   });
   const managedApplication = (
     resources: NonNullable<
       NonNullable<CustomResourceDetails['argoCD']>['application']
     >['resources'],
-    lastSync?: NonNullable<NonNullable<CustomResourceDetails['argoCD']>['application']>['lastSync']
+    operation?: NonNullable<
+      NonNullable<CustomResourceDetails['argoCD']>['application']
+    >['operation']
   ): CustomResourceDetails => ({
     ...base,
     argoCD: {
@@ -274,9 +275,8 @@ describe('Argo CD overview', () => {
         },
         sync: 'OutOfSync',
         syncPresentation: 'warning',
-        resourceCount: resources?.length,
         resources,
-        lastSync,
+        operation,
       },
     },
   });
@@ -296,7 +296,7 @@ describe('Argo CD overview', () => {
     const display = (group: string, namespace: string, name: string) => ({
       display: { clusterId: dev.clusterId, group, version: 'v1', kind: 'Widget', namespace, name },
     });
-    const { tab } = await mount(
+    const { sections } = await mount(
       managedApplication([
         {
           resource: ref('Service', 'services', 'api'),
@@ -317,7 +317,7 @@ describe('Argo CD overview', () => {
         { resource: display('toys.io', 'store', 'gizmo'), sync: 'Synced' },
       ])
     );
-    const managed = section(tab, 'Managed Resources');
+    const managed = section(sections, 'Managed Resources');
     const groups = [...managed.querySelectorAll('fieldset')].map((group) => [
       group.getAttribute('aria-label'),
       [...group.querySelectorAll('.object-panel-link')].map((link) => link.textContent),
@@ -380,7 +380,7 @@ describe('Argo CD overview', () => {
           ...managedApplication(resources),
           familyWebLinks: [{ id: 'argocd-open', url: page }],
         })
-      ).tab,
+      ).sections,
       'Managed Resources'
     );
 
@@ -394,32 +394,54 @@ describe('Argo CD overview', () => {
     expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
 
     // Without Argo CD's address there is nowhere to go.
-    const unlinked = section((await mount(managedApplication(resources))).tab, 'Managed Resources');
+    const unlinked = section(
+      (await mount(managedApplication(resources))).sections,
+      'Managed Resources'
+    );
     expect(unlinked.querySelector('a[aria-label="Open in Argo CD"]')).toBeNull();
   });
 
-  it('shows when the last sync deployed and who started it in the Sync section', async () => {
-    const manual = section(
-      (
-        await mount(
-          managedApplication([], { deployedAt: '2026-12-02T11:00:00Z', initiatedBy: 'alice' })
-        )
-      ).tab,
-      'Sync'
+  it('shows the last operation as a Last Sync subsection of Sync, with who started it', async () => {
+    const lastSync = (dom: HTMLElement) =>
+      section(dom, 'Sync').querySelector<HTMLElement>('fieldset[aria-label="Last Sync"]');
+    const { sections: manual } = await mount(
+      managedApplication([], {
+        phase: 'Failed',
+        phasePresentation: 'error',
+        message: 'Apply failed',
+        startedAt: '2026-12-02T11:00:00Z',
+        finishedAt: '2026-12-02T11:00:04Z',
+        initiatedBy: 'alice',
+      })
     );
-    expect(rowValue(manual, 'Last Synced')).toBe(formatFullDate('2026-12-02T11:00:00Z'));
-    expect(rowValue(manual, 'Synced By')).toBe('alice');
-
-    const automated = section(
-      (await mount(managedApplication([], { deployedAt: '2026-12-04T08:00:00Z', automated: true })))
-        .tab,
-      'Sync'
+    const failed = requireValue(lastSync(manual), 'expected the Last Sync subsection');
+    expect(rowChips(failed, 'Status')).toEqual([['Failed', 'unhealthy']]);
+    expect(rowValue(failed, 'Time')).toBe(formatFullDate('2026-12-02T11:00:04Z'));
+    expect(rowValue(failed, 'Synced By')).toBe('alice');
+    expect(rowValue(failed, 'Message')).toBe('Apply failed');
+    // The subsection replaces the Sync section's own Last Synced and Synced By rows.
+    const labels = [...section(manual, 'Sync').querySelectorAll('.overview-label')].map(
+      (label) => label.textContent
     );
-    expect(rowValue(automated, 'Synced By')).toBe('Automated');
+    expect(labels).not.toContain('Last Synced');
+    expect(labels.filter((label) => label === 'Synced By')).toHaveLength(1);
 
-    // Never synced: no rows to show, and no separate history section either way.
-    const { tab: unsynced } = await mount(managedApplication([]));
-    expect(rowValue(section(unsynced, 'Sync'), 'Last Synced')).toBeUndefined();
+    // A sync still running has no finish time yet, so it shows when it started.
+    const { sections: running } = await mount(
+      managedApplication([], {
+        phase: 'Running',
+        phasePresentation: 'progressing',
+        startedAt: '2026-12-04T08:00:00Z',
+        automated: true,
+      })
+    );
+    const inProgress = requireValue(lastSync(running), 'expected the Last Sync subsection');
+    expect(rowValue(inProgress, 'Time')).toBe(formatFullDate('2026-12-04T08:00:00Z'));
+    expect(rowValue(inProgress, 'Synced By')).toBe('Automated');
+
+    // Never synced: no subsection, and no separate history section either way.
+    const { sections: unsynced } = await mount(managedApplication([]));
+    expect(lastSync(unsynced)).toBeNull();
     expect(sectionTitles(unsynced)).not.toContain('Sync History');
   });
 
@@ -432,8 +454,8 @@ describe('Argo CD overview', () => {
     ).toBeUndefined();
   });
 
-  it('leads an Application with health, sync and the last operation before its identity rows', async () => {
-    const { overview: dom, tab } = await mount({
+  it('shows health, sync status and the last sync in the Sync section, before sources', async () => {
+    const { overview: dom, sections } = await mount({
       ...base,
       argoCD: {
         application: {
@@ -451,7 +473,6 @@ describe('Argo CD overview', () => {
           health: 'Degraded',
           healthPresentation: 'error',
           healthMessage: 'Deployment "shop" has 0/3 available replicas',
-          resourceCount: 27,
           operation: {
             phase: 'Failed',
             phasePresentation: 'error',
@@ -463,24 +484,31 @@ describe('Argo CD overview', () => {
         conditions: [{ type: 'SyncError', presentation: 'error', message: 'apply failed' }],
       },
     });
-    const health = rowValue(dom, 'Health');
+    const sync = section(sections, 'Sync');
+    const health = rowValue(sync, 'Health');
     expect(health).toContain('Degraded');
     expect(health).toContain('Deployment "shop" has 0/3 available replicas');
-    expect(rowValue(dom, 'Sync')).toContain('OutOfSync');
-    const lastSync = rowValue(dom, 'Last Sync');
-    expect(lastSync).toContain('Failed');
-    expect(lastSync).toContain('Apply failed');
-    expect(dom.querySelector('.status-chip--unhealthy')?.textContent).toBe('Degraded');
+    // The sync state stands alone; the last operation's phase and message are its Last Sync.
+    expect(rowChips(sync, 'Status')).toEqual([['OutOfSync', 'warning']]);
+    expect(rowValue(sync, 'Status')).toBe('OutOfSync');
+    const lastSync = requireValue(
+      sync.querySelector<HTMLElement>('fieldset[aria-label="Last Sync"]'),
+      'expected the Last Sync subsection'
+    );
+    expect(rowChips(lastSync, 'Status')).toEqual([['Failed', 'unhealthy']]);
+    expect(rowValue(lastSync, 'Message')).toBe('Apply failed');
+    for (const label of ['Health', 'Sync', 'Status', 'Last Sync', 'Managed Resources']) {
+      expect(rowValue(dom, label)).toBeUndefined();
+    }
+    expect(rowValue(sync, 'Last Sync')).toBeUndefined();
     expect(rowValue(dom, 'Conditions')).toContain('SyncError');
     expect(rowValue(dom, 'Project')).toBe('production');
     expect(rowValue(dom, 'Destination')).toContain('remote-prod');
     expect(rowValue(dom, 'Destination')).toContain('https://prod.example.com');
     expect(rowValue(dom, 'Namespace')).toBe('store');
-    expect(rowValue(dom, 'Managed Resources')).toBe('27');
-    // The Overview holds only status and rows; the spec lists are the Argo CD tab's sections.
+    // The Overview holds only conditions and rows; the rest are the Details tab's own sections.
     expect(sectionTitles(dom)).toEqual([]);
-    expect(sectionTitles(tab)).toEqual(['Sync', 'Sources']);
-    expect(rowValue(dom, 'Status')).toBeUndefined();
+    expect(sectionTitles(sections)).toEqual(['Sync', 'Sources']);
   });
   it.each([
     [
@@ -496,11 +524,11 @@ describe('Argo CD overview', () => {
   ])(
     'names a source by its repository path when the address has %s',
     async (_case, repoURL, name) => {
-      const { tab } = await mount({
+      const { sections } = await mount({
         ...base,
         argoCD: { application: { spec: { destination: {}, source: { repoURL } } } },
       });
-      const source = cards(section(tab, 'Sources'))[0];
+      const source = cards(section(sections, 'Sources'))[0];
       expect(source.title).toBe(name);
       expect(source.meta).toBe('git.example.com');
     }
@@ -528,7 +556,7 @@ describe('Argo CD overview', () => {
       // Argo CD records one resolved revision per source, in the sources' order.
       revisions: ['9f3c2a1d7b8e4f5a6c9d0e1f2a3b4c5d6e7f8a9b', '2.1.0', 'def456'],
     };
-    const { tab: dom } = await mount({ ...base, argoCD: { application } });
+    const { sections: dom } = await mount({ ...base, argoCD: { application } });
     const sources = section(dom, 'Sources');
     expect(cards(sources)).toEqual([
       {
@@ -564,26 +592,26 @@ describe('Argo CD overview', () => {
       [...sources.querySelectorAll('.overview-card .status-chip')].map((chip) => chip.textContent)
     ).toEqual(['Git', 'Helm', 'Git']);
     // Automation reads as chips: on or off, then each active option.
-    expect(rowChips(dom, 'Automated Sync')).toEqual([
+    expect(rowChips(dom, 'Auto Sync')).toEqual([
       ['Enabled', 'healthy'],
       ['Prune', 'info'],
       ['Self Heal', 'info'],
     ]);
     expect(rowValue(dom, 'Sync Options')).toBe('CreateNamespace=true');
-    const { tab: manual } = await mount({
+    const { sections: manual } = await mount({
       ...base,
       argoCD: {
         application: { ...application, spec: { ...application.spec, syncPolicy: undefined } },
       },
     });
     // Manual sync is a deliberate choice, not a fault, so it is not red.
-    expect(rowChips(manual, 'Automated Sync')).toEqual([['Disabled', 'info']]);
+    expect(rowChips(manual, 'Auto Sync')).toEqual([['Disabled', 'info']]);
   });
   it('opens a web repository address in the browser and keeps other addresses as text', async () => {
     const web = 'https://git.example.com/platform/deploy-config.git';
     const ssh = 'git@git.example.com:platform/values.git';
     vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
-    const { tab } = await mount({
+    const { sections } = await mount({
       ...base,
       argoCD: {
         application: {
@@ -591,7 +619,7 @@ describe('Argo CD overview', () => {
         },
       },
     });
-    const sources = section(tab, 'Sources');
+    const sources = section(sections, 'Sources');
 
     expect([...sources.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
       web,
@@ -617,9 +645,9 @@ describe('Argo CD overview', () => {
     const syncRow = (scope: ParentNode) =>
       requireValue(
         [...scope.querySelectorAll('.overview-item')].find(
-          (item) => item.querySelector('.overview-label')?.textContent === 'Sync'
+          (item) => item.querySelector('.overview-label')?.textContent === 'Status'
         ),
-        'expected the Sync row'
+        'expected the Status row'
       );
     const outOfSync: CustomResourceDetails = {
       ...base,
@@ -637,7 +665,7 @@ describe('Argo CD overview', () => {
     });
 
     const open = requireValue(
-      syncRow(linked.overview).querySelector<HTMLAnchorElement>('a[aria-label="Open in Argo CD"]'),
+      syncRow(linked.sections).querySelector<HTMLAnchorElement>('a[aria-label="Open in Argo CD"]'),
       'expected the Open in Argo CD link'
     );
     await act(async () => open.click());
@@ -645,11 +673,11 @@ describe('Argo CD overview', () => {
 
     // Without an address the backend offers no link, so there is nothing to open.
     const unlinked = await mount(outOfSync);
-    expect(syncRow(unlinked.overview).querySelector('a')).toBeNull();
+    expect(syncRow(unlinked.sections).querySelector('a')).toBeNull();
   });
 
   it('folds the ApplicationSet template into rows and summarises generators as cards', async () => {
-    const { overview: dom, tab } = await mount({
+    const { overview: dom, sections } = await mount({
       ...base,
       kind: 'ApplicationSet',
       argoCD: {
@@ -677,18 +705,18 @@ describe('Argo CD overview', () => {
     expect(rowValue(dom, 'Destination')).toBe('{{.cluster}}');
     expect(rowValue(dom, 'Namespace')).toBe('shop');
     expect(rowValue(dom, 'Go Template')).toBe('Yes');
-    expect(cards(section(tab, 'Generators'))).toEqual([
+    expect(cards(section(sections, 'Generators'))).toEqual([
       { title: 'matrix', meta: '', tag: '', rows: [] },
       { title: 'git', meta: 'https://git.example.com/config', tag: 'main', rows: [] },
     ]);
-    expect(rowValue(tab, 'Applications Sync')).toBe('create-update');
-    expect(rowValue(tab, 'Preserve on Delete')).toBe('Yes');
-    expect(rowValue(tab, 'Strategy')).toBe('RollingSync');
+    expect(rowValue(sections, 'Applications Sync')).toBe('create-update');
+    expect(rowValue(sections, 'Preserve on Delete')).toBe('Yes');
+    expect(rowValue(sections, 'Strategy')).toBe('RollingSync');
     expect(sectionTitles(dom)).toEqual([]);
-    expect(sectionTitles(tab)).toEqual(['Generators', 'Application Management']);
+    expect(sectionTitles(sections)).toEqual(['Generators', 'Application Management']);
   });
   it('renders AppProject destinations, permissions and sync windows as compact cards', async () => {
-    const { overview, tab: dom } = await mount({
+    const { overview, sections: dom } = await mount({
       ...base,
       kind: 'AppProject',
       status: '',
@@ -757,15 +785,14 @@ describe('Argo CD overview', () => {
     expect(rowValue(overview, 'Status')).toBeUndefined();
   });
 
-  it('keeps an AppProject without rules from leaving its Argo CD tab blank', async () => {
-    const { overview, tab } = await mount({
+  it('adds no sections for an AppProject without rules', async () => {
+    const { overview, sections } = await mount({
       ...base,
       kind: 'AppProject',
       argoCD: { project: { description: 'Storefront team' } },
     });
 
     expect(overview.textContent).toContain('Storefront team');
-    expect(sectionTitles(tab)).toEqual([]);
-    expect(tab.textContent?.trim()).not.toBe('');
+    expect(sections.textContent).toBe('');
   });
 });

@@ -24,16 +24,16 @@ export function OperatorSection({
   );
 }
 
-// A section of an add-on family's own panel tab (Details/FamilyTab): its own box and title,
-// drawn like the Details tab's sections. OperatorSection divides one Overview instead.
-export function FamilyTabSection({
+// One of an add-on family's own sections in the Details tab (Details/FamilySections): its own
+// box and title, like the tab's other sections. OperatorSection divides one Overview instead.
+export function FamilyDetailsSection({
   title,
   titleAction,
   children,
 }: Readonly<{ title: string; titleAction?: ReactNode; children: ReactNode }>) {
   return (
     <section className="object-panel-section" aria-label={title}>
-      <div className="object-panel-section-title family-tab-section-title">
+      <div className="object-panel-section-title family-section-title">
         {title}
         {titleAction}
       </div>

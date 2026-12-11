@@ -61,29 +61,21 @@ type ApplicationFacts struct {
 	Revisions          []string                    `json:"revisions,omitempty"`
 	Operation          *Operation                  `json:"operation,omitempty"`
 	ApplicationSet     *resourcemodel.ResourceLink `json:"applicationSet,omitempty"`
-	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
 	// Resources is filled for details only, by Resolver.EnrichManagedResources.
 	Resources []ManagedResource `json:"resources,omitempty"`
-	// LastSync is filled for details only, by BuildDetailFacts.
-	LastSync *LastSync `json:"lastSync,omitempty"`
 }
 
-// LastSync is the Application's last successful sync: the newest entry Argo CD
-// appends to status.history after one (Argo CD controller/sync.go). The entry's
-// source configuration is left out: it can carry Helm values.
-type LastSync struct {
-	DeployedAt string `json:"deployedAt,omitempty"`
-	// InitiatedBy is the user who started a manual sync; Automated marks a
-	// sync Argo CD started itself.
-	InitiatedBy string `json:"initiatedBy,omitempty"`
-	Automated   bool   `json:"automated,omitempty"`
-}
+// Operation is the Application's last sync operation (status.operationState).
 type Operation struct {
 	Phase             string `json:"phase,omitempty"`
 	PhasePresentation string `json:"phasePresentation,omitempty"`
 	Message           string `json:"message,omitempty"`
 	StartedAt         string `json:"startedAt,omitempty"`
 	FinishedAt        string `json:"finishedAt,omitempty"`
+	// InitiatedBy is the user who started a manual sync; Automated marks a
+	// sync Argo CD started itself (operation.initiatedBy).
+	InitiatedBy string `json:"initiatedBy,omitempty"`
+	Automated   bool   `json:"automated,omitempty"`
 }
 type ApplicationSetFacts struct {
 	TemplateName                string          `json:"templateName,omitempty"`
@@ -158,44 +150,7 @@ func BuildFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 	return facts
 }
 
-// BuildDetailFacts is BuildFacts plus what only the object panel shows: an
-// Application's last sync. Table rows use BuildFacts, so they never parse or
-// carry it.
-func BuildDetailFacts(clusterID string, object *unstructured.Unstructured) *Facts {
-	facts := BuildFacts(clusterID, object)
-	if facts != nil && facts.Application != nil {
-		facts.Application.LastSync = lastSync(object)
-	}
-	return facts
-}
-
 // revisionHistory is the part of Argo CD's RevisionHistory the panel shows.
-type revisionHistory struct {
-	DeployedAt  string `json:"deployedAt"`
-	InitiatedBy struct {
-		Username  string `json:"username"`
-		Automated bool   `json:"automated"`
-	} `json:"initiatedBy"`
-}
-
-// lastSync reads the newest status.history entry; Argo CD appends each sync,
-// so it is the last one that parses.
-func lastSync(object *unstructured.Unstructured) *LastSync {
-	entries, _, _ := unstructured.NestedSlice(object.Object, "status", "history")
-	for i := len(entries) - 1; i >= 0; i-- {
-		record, ok := entries[i].(map[string]any)
-		var entry revisionHistory
-		if ok && runtime.DefaultUnstructuredConverter.FromUnstructured(record, &entry) == nil {
-			return &LastSync{
-				DeployedAt:  entry.DeployedAt,
-				InitiatedBy: entry.InitiatedBy.Username,
-				Automated:   entry.InitiatedBy.Automated,
-			}
-		}
-	}
-	return nil
-}
-
 func isArgoCD(object *unstructured.Unstructured) bool {
 	return object != nil && resourcekind.FamilyForResource(object.GroupVersionKind().Group, object.GetKind(), object.GetNamespace() != "") == resourcekind.ArgoCDFamily
 }
@@ -206,16 +161,14 @@ func applicationFacts(clusterID string, object *unstructured.Unstructured) *Appl
 	facts.HealthPresentation = statusPresentation(facts.Health)
 	if facts.Operation != nil {
 		facts.Operation.PhasePresentation = statusPresentation(facts.Operation.Phase)
+		facts.Operation.InitiatedBy = crdfacts.Text(object.Object, "status", "operationState", "operation", "initiatedBy", "username")
+		facts.Operation.Automated, _, _ = unstructured.NestedBool(object.Object, "status", "operationState", "operation", "initiatedBy", "automated")
 	}
 	facts.Revisions, _, _ = unstructured.NestedStringSlice(object.Object, "status", "sync", "revisions")
 	if len(facts.Revisions) == 0 {
 		if revision := crdfacts.Text(object.Object, "status", "sync", "revision"); revision != "" {
 			facts.Revisions = []string{revision}
 		}
-	}
-	if resources, found, _ := unstructured.NestedSlice(object.Object, "status", "resources"); found {
-		count := int64(len(resources))
-		facts.ResourceCount = &count
 	}
 	facts.ApplicationSet = applicationSetOwner(clusterID, object)
 	return facts

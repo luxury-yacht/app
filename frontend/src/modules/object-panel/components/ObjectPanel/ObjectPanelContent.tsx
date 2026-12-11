@@ -9,10 +9,6 @@
 import type { types } from '@core/backend-api/models';
 import type { DetailsTabProps } from '@modules/object-panel/components/ObjectPanel/Details/DetailsTab';
 import { definedKindOf } from '@modules/object-panel/components/ObjectPanel/Explain/definedKind';
-import {
-  familyTabLabel,
-  panelFamilyTab,
-} from '@modules/object-panel/components/ObjectPanel/familyTab';
 import type { NodeLogSource } from '@modules/object-panel/components/ObjectPanel/NodeLogs/nodeLogsApi';
 import { PanelTabBoundary } from '@modules/object-panel/components/ObjectPanel/PanelTabBoundary';
 import type {
@@ -31,9 +27,6 @@ import React, { lazy, type ReactNode } from 'react';
 const DetailsTab = lazy(loadObjectPanelDetails);
 const EventsTab = lazy(
   () => import('@modules/object-panel/components/ObjectPanel/Events/EventsTab')
-);
-const FamilyTab = lazy(
-  () => import('@modules/object-panel/components/ObjectPanel/Details/FamilyTab')
 );
 const ExplainTab = lazy(
   () => import('@modules/object-panel/components/ObjectPanel/Explain/ExplainTab')
@@ -216,33 +209,6 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
           loadingName="details"
         >
           <DetailsTab {...detailTabProps} />
-        </PanelTabBoundary>
-      );
-    },
-  ],
-  [
-    'family',
-    ({ objectData, detailTabProps, detailScope }) => {
-      const family = panelFamilyTab(objectData);
-      if (!family) {
-        return null;
-      }
-      const detail = detailTabProps?.detailModel.activeDetail;
-      const pending = detail ? null : detailsPending(detailTabProps, 'Loading details...');
-      if (pending) {
-        return pending;
-      }
-      return (
-        <PanelTabBoundary
-          scope="panel-family"
-          resetKeys={detailScope ? [detailScope] : undefined}
-          tabName={familyTabLabel(family)}
-          loadingName="details"
-        >
-          <FamilyTab
-            family={family}
-            details={detail?.detailType === 'customresource' ? detail.details : undefined}
-          />
         </PanelTabBoundary>
       );
     },

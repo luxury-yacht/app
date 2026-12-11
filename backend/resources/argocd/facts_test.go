@@ -27,7 +27,6 @@ func TestApplicationProjectionPreservesHealthAndSyncWithoutRawConfiguration(t *t
 	require.Equal(t, "ready", facts.Application.SyncPresentation)
 	require.Equal(t, "error", facts.Application.HealthPresentation)
 	require.Equal(t, []string{"abc", "2.1"}, facts.Application.Revisions)
-	require.Equal(t, int64(0), *facts.Application.ResourceCount)
 	require.False(t, *facts.Application.Spec.SyncPolicy.Automated.Enabled)
 	require.Equal(t, "remote-prod", facts.Application.Spec.Destination.Name)
 	require.Equal(t, "Failed", facts.Application.Operation.Phase)
@@ -91,7 +90,6 @@ func TestArgoCDUnknownAndMissingStatusStayUnknown(t *testing.T) {
 		require.Equal(t, input.presentation, facts.Application.HealthPresentation)
 		require.Equal(t, "warning", facts.Application.SyncPresentation)
 		require.Equal(t, []string{"abc"}, facts.Application.Revisions)
-		require.Nil(t, facts.Application.ResourceCount)
 		require.Nil(t, facts.Application.ApplicationSet)
 	}
 	require.Nil(t, BuildFacts("a", nil))
@@ -134,26 +132,14 @@ func TestOwnerRelationshipSkipsIncompleteIdentity(t *testing.T) {
 	}
 }
 
-// An Application's details carry its last sync, the newest entry Argo CD
-// appends to status.history after a successful sync: when it deployed and who
-// started it. Table rows never carry it, and a sync's source configuration,
-// which can hold Helm values, is never projected.
-func TestApplicationDetailsCarryTheLastSync(t *testing.T) {
-	object := resource("Application", `{"project":"production","destination":{"namespace":"store"}}`, `{"history":[
-		{"id":1,"revision":"aaa111","deployedAt":"2026-12-01T10:00:00Z","initiatedBy":{"automated":true}},
-		{"id":2,"revisions":["bbb222","2.1.0"],"deployedAt":"2026-12-02T11:00:00Z","initiatedBy":{"username":"alice"},"source":{"repoURL":"https://git.example.com/config","helm":{"values":"secret=do-not-project"}}}
-	]}`)
+// An Application's last operation carries who started it, read from the same
+// initiatedBy field Argo CD records: a user's name, or automated for a sync Argo
+// CD started itself.
+func TestApplicationLastOperationCarriesItsInitiator(t *testing.T) {
+	manual := BuildFacts("cluster-a", resource("Application", `{"destination":{}}`, `{"operationState":{"operation":{"initiatedBy":{"username":"alice"}},"phase":"Failed","message":"apply failed","startedAt":"2026-12-02T11:00:00Z","finishedAt":"2026-12-02T11:00:04Z"}}`))
+	require.Equal(t, &Operation{Phase: "Failed", PhasePresentation: "error", Message: "apply failed", StartedAt: "2026-12-02T11:00:00Z", FinishedAt: "2026-12-02T11:00:04Z", InitiatedBy: "alice"}, manual.Application.Operation)
 
-	details := BuildDetailFacts("cluster-a", object)
-
-	require.Equal(t, &LastSync{DeployedAt: "2026-12-02T11:00:00Z", InitiatedBy: "alice"}, details.Application.LastSync)
-	encoded, err := json.Marshal(details)
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "do-not-project")
-	require.Nil(t, BuildFacts("cluster-a", object).Application.LastSync, "table rows must not carry the last sync")
-	require.Nil(t, BuildDetailFacts("cluster-a", resource("AppProject", `{}`, `{}`)).Application)
-
-	automated := resource("Application", `{"destination":{}}`, `{"history":[{"id":4,"deployedAt":"2026-12-04T08:00:00Z","initiatedBy":{"automated":true}}]}`)
-	require.Equal(t, &LastSync{DeployedAt: "2026-12-04T08:00:00Z", Automated: true}, BuildDetailFacts("cluster-a", automated).Application.LastSync)
-	require.Nil(t, BuildDetailFacts("cluster-a", resource("Application", `{"destination":{}}`, `{}`)).Application.LastSync, "never synced")
+	automated := BuildFacts("cluster-a", resource("Application", `{"destination":{}}`, `{"operationState":{"operation":{"initiatedBy":{"automated":true}},"phase":"Running","startedAt":"2026-12-04T08:00:00Z"}}`))
+	require.True(t, automated.Application.Operation.Automated)
+	require.Empty(t, automated.Application.Operation.InitiatedBy)
 }
