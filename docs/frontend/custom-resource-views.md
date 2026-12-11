@@ -125,7 +125,33 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   operation's phase chip via backend `phasePresentation`, started/finished from
   the shared local date formatter, operation message), Conditions; then rows
   for Project, Destination (name or resolved name with server beside it, else
-  server alone), Namespace, ApplicationSet, Managed Resources.
+  server alone), Namespace, ApplicationSet, Managed Resources (count).
+- Managed Resources section (Details only; table rows never carry it): one row
+  per `status.resources` entry, grouped under a heading per API group and kind
+  (the group is named only when two groups share a kind name). Each row leads
+  with Argo CD's sync and health chips, then the object as a link or plain
+  text, hook / requires-pruning markers, and the health message beneath. The
+  namespace prefix appears only when it differs from the destination
+  namespace. The backend orders rows by the more urgent of sync and health
+  presentation (error, warning, progressing, unknown, then the rest), keeping
+  Argo CD's order within a level; groups follow their first row, so the view
+  never re-sorts. Hooks never carry requires-pruning: Argo CD sets it on every
+  live hook because hooks are never in the rendered manifests.
+  Kinds without an Argo CD health check show no health. When
+  `status.resourceHealthSource` is `appTree`, a note says per-resource health
+  is not on the Application instead of leaving it to read as healthy.
+- A managed resource opens only when the Application deploys to the cluster
+  that holds it and its explicit GVK resolves through the cluster's
+  `ResourceResolver`, core kinds included. That cluster's servers are
+  `https://kubernetes.default.svc` and the API address the app connects to
+  (`RestConfig.Host`, case-insensitive), since Argo CD often registers the
+  cluster it runs in under its external endpoint. A destination name follows
+  Argo CD's lookup: the one server registered under that name, or the local
+  cluster for `in-cluster` when no registration claims that name. Remote or
+  uncertain destinations (both name and server set, unreadable or ambiguous
+  registrations) and unserved kinds stay display-only; there is no namespace fallback for unserved
+  kinds. Each kind is resolved once per request. A name destination reads the
+  cluster registrations below only when the Application records resources.
 - Source cards: title is name, else chart, else the repository's last path
   segment; path is meta; target revision is the tag; repository URL, chart
   (when titled by name), and ref are inner rows. Deployed revisions stay a

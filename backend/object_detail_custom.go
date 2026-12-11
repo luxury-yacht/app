@@ -46,7 +46,13 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 	descriptor := customresource.NewDescriptor(gvr.Group, gvr.Version, gvr.Resource, gvk.Kind, gvr.Resource+"."+gvr.Group)
 	clusterID := snapshot.ClusterMetaFromContext(ctx).ClusterID
 	details := customresource.BuildDetails(clusterID, object, descriptor, scope)
-	argocd.NewDestinationResolver(clusterID, resolved.deps.DynamicClient).EnrichFacts(ctx, object, details.ArgoCD)
+	destinations := argocd.NewDestinationResolver(clusterID, resolved.deps.DynamicClient)
+	destinations.EnrichFacts(ctx, object, details.ArgoCD)
+	apiServer := ""
+	if resolved.deps.RestConfig != nil {
+		apiServer = resolved.deps.RestConfig.Host
+	}
+	destinations.EnrichManagedResources(ctx, object, details.ArgoCD, resolved.deps.ResourceResolver, apiServer)
 	details.ResolveLinks(p.gateway.objectCatalogServiceForCluster(clusterID).ResolveRelatedResourceLink)
 	return tagObjectDetail[*customresource.Details](customResourceDetailType, details, nil)
 }

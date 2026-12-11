@@ -365,7 +365,12 @@ Family specifics:
   kind because other Argo products share the group. Application health and sync
   are separate signals; ApplicationSet errors outrank ResourcesUpToDate in
   health. Destination cluster and project names never establish a local cluster
-  or control-plane namespace, so they are never guessed into links.
+  or control-plane namespace, so they are never guessed into links. An
+  Application's managed resources (Details only) carry Argo CD's explicit
+  versions and resolve through the cluster's `ResourceResolver`, once per kind
+  per request and only when the destination is the cluster holding the
+  Application; a discovery miss for an unserved kind can cost one discovery
+  request. Everything else stays display-only.
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

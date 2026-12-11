@@ -235,6 +235,126 @@ describe('Argo CD overview', () => {
     expect(project).toContain('Namespace');
     expect(project).not.toContain('Sync Policy');
   });
+  const managedApplication = (
+    resources: NonNullable<
+      NonNullable<CustomResourceDetails['argoCD']>['application']
+    >['resources'],
+    resourceHealthUnreported?: boolean
+  ): CustomResourceDetails => ({
+    ...base,
+    argoCD: {
+      application: {
+        spec: {
+          project: 'default',
+          destination: { server: 'https://kubernetes.default.svc', namespace: 'store' },
+        },
+        sync: 'OutOfSync',
+        syncPresentation: 'warning',
+        resourceCount: resources?.length,
+        resources,
+        resourceHealthUnreported,
+      },
+    },
+  });
+
+  it('groups managed resources by kind in the order given and opens the ones that resolve here', async () => {
+    const ref = (kind: string, resource: string, name: string) => ({
+      ref: {
+        clusterId: dev.clusterId,
+        group: '',
+        version: 'v1',
+        kind,
+        resource,
+        namespace: 'store',
+        name,
+      },
+    });
+    const display = (group: string, namespace: string, name: string) => ({
+      display: { clusterId: dev.clusterId, group, version: 'v1', kind: 'Widget', namespace, name },
+    });
+    const dom = await mount(
+      managedApplication([
+        {
+          resource: ref('Service', 'services', 'api'),
+          sync: 'Synced',
+          syncPresentation: 'ready',
+          health: 'Degraded',
+          healthPresentation: 'error',
+          healthMessage: 'no endpoints',
+        },
+        {
+          resource: ref('ConfigMap', 'configmaps', 'stale'),
+          sync: 'OutOfSync',
+          syncPresentation: 'warning',
+          requiresPruning: true,
+        },
+        { resource: display('example.com', 'monitoring', 'gadget'), sync: 'Synced' },
+        { resource: ref('Service', 'services', 'web'), sync: 'Synced' },
+        { resource: display('toys.io', 'store', 'gizmo'), sync: 'Synced' },
+      ])
+    );
+    const managed = section(dom, 'Managed Resources');
+    const groups = [...managed.querySelectorAll('fieldset')].map((group) => [
+      group.getAttribute('aria-label'),
+      [...group.querySelectorAll('.object-panel-link')].map((link) => link.textContent),
+    ]);
+    // Groups follow the backend's problems-first order and keep it within each kind; objects in
+    // the destination namespace drop the repeated prefix, and same-named kinds stay apart.
+    expect(groups).toEqual([
+      ['Service', ['api', 'web']],
+      ['ConfigMap', ['stale']],
+      ['Widget (example.com)', []],
+      ['Widget (toys.io)', []],
+    ]);
+    // A degraded object explains itself in place.
+    expect(managed.textContent).toContain('no endpoints');
+    // Unresolved objects stay plain text, with the namespace shown only outside the destination.
+    expect(managed.textContent).toContain('monitoring/gadget');
+    expect(managed.textContent).not.toContain('store/gizmo');
+    const api = managed.querySelector<HTMLElement>('.object-panel-link');
+    await act(async () => {
+      api?.click();
+    });
+    await app.settle();
+    expect(view.openPanels()).toEqual([
+      {
+        clusterId: dev.clusterId,
+        clusterName: dev.clusterName,
+        group: '',
+        version: 'v1',
+        kind: 'Service',
+        namespace: 'store',
+        name: 'api',
+      },
+    ]);
+  });
+
+  it('does not present missing per-resource health as healthy when Argo CD keeps it in the resource tree', async () => {
+    const dom = await mount(
+      managedApplication(
+        [
+          {
+            resource: {
+              ref: {
+                clusterId: dev.clusterId,
+                group: 'apps',
+                version: 'v1',
+                kind: 'Deployment',
+                resource: 'deployments',
+                namespace: 'store',
+                name: 'web',
+              },
+            },
+            sync: 'Synced',
+            syncPresentation: 'ready',
+          },
+        ],
+        true
+      )
+    );
+    expect(section(dom, 'Managed Resources').querySelector('.operator-note')).not.toBeNull();
+  });
+
   it('keeps unrelated custom resources on their existing fallback', () => {
     expect(
       resolveOverviewDescriptor({

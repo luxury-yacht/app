@@ -142,6 +142,105 @@ export const ApplicationDegraded: Story = {
             finishedAt: '2026-09-14T09:05:04Z',
           },
           applicationSet: undefined,
+          resources: [
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'apps',
+                  version: 'v1',
+                  kind: 'Deployment',
+                  resource: 'deployments',
+                  namespace: 'shop',
+                  name: 'shop-api',
+                },
+              },
+              sync: 'OutOfSync',
+              syncPresentation: 'warning',
+              health: 'Degraded',
+              healthPresentation: 'error',
+              healthMessage: 'Deployment "shop-api" exceeded its progress deadline',
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: '',
+                  version: 'v1',
+                  kind: 'ConfigMap',
+                  resource: 'configmaps',
+                  namespace: 'shop',
+                  name: 'shop-config-legacy',
+                },
+              },
+              sync: 'OutOfSync',
+              syncPresentation: 'warning',
+              requiresPruning: true,
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'batch',
+                  version: 'v1',
+                  kind: 'Job',
+                  resource: 'jobs',
+                  namespace: 'shop',
+                  name: 'shop-db-migrate-c0ffee12',
+                },
+              },
+              health: 'Progressing',
+              healthPresentation: 'progressing',
+              hook: true,
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: '',
+                  version: 'v1',
+                  kind: 'Service',
+                  resource: 'services',
+                  namespace: 'shop',
+                  name: 'shop-api',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+              health: 'Healthy',
+              healthPresentation: 'ready',
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'rbac.authorization.k8s.io',
+                  version: 'v1',
+                  kind: 'ClusterRole',
+                  resource: 'clusterroles',
+                  name: 'shop-reader',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+            },
+            {
+              resource: {
+                display: {
+                  clusterId: 'story-cluster',
+                  group: 'monitoring.example.com',
+                  version: 'v1alpha1',
+                  kind: 'ServiceLevelObjective',
+                  namespace: 'shop',
+                  name: 'shop-api-availability-99-9-percent-over-30-days',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+              health: 'Healthy',
+              healthPresentation: 'ready',
+            },
+          ],
         },
         conditions: [
           {

@@ -94,6 +94,7 @@ var contractTypes = []typeSpec{
 
 	{name: "ArgoCDFacts", typeOf: typeOf[argocd.Facts]()},
 	{name: "ArgoCDApplicationFacts", typeOf: typeOf[argocd.ApplicationFacts]()},
+	{name: "ArgoCDManagedResource", typeOf: typeOf[argocd.ManagedResource]()},
 	{name: "ArgoCDApplicationSpec", typeOf: typeOf[argocd.ApplicationSpec]()},
 	{name: "ArgoCDApplicationSetFacts", typeOf: typeOf[argocd.ApplicationSetFacts]()},
 	{name: "ArgoCDDestination", typeOf: typeOf[argocd.Destination]()},

@@ -16,6 +16,13 @@ import (
 
 const clusterSecretSelector = "argocd.argoproj.io/secret-type=cluster"
 
+// localServer is how Argo CD addresses the cluster it runs in, which is the
+// cluster that holds its Applications.
+const localServer = "https://kubernetes.default.svc"
+
+// inClusterName is the name Argo CD gives its own cluster without a Secret.
+const inClusterName = "in-cluster"
+
 // DestinationResolver belongs to one cluster and one hydration/detail request.
 // Only names and servers survive a Secret read; credentials are never projected.
 type DestinationResolver struct {
@@ -92,12 +99,71 @@ func (r *DestinationResolver) resolve(ctx context.Context, namespace string, des
 	if destination.Name != "" || destination.Server == "" || strings.ContainsAny(destination.Server, "*?{}[]!") {
 		return
 	}
+	server := strings.TrimRight(destination.Server, "/")
+	names := r.serverNames(ctx, namespace)
+	name, registered := names[server]
+	// Argo CD provides the local registration implicitly unless a Secret overrides it.
+	if names != nil && !registered && server == localServer {
+		name = inClusterName
+	}
+	destination.ResolvedName = name
+}
+
+// deploysLocally reports whether destination is the cluster that holds the
+// Application, which this app reaches at apiServer. Anything uncertain (both
+// fields set, unreadable registrations, ambiguous names) is not local.
+func (r *DestinationResolver) deploysLocally(ctx context.Context, namespace string, destination Destination, apiServer string) bool {
+	switch {
+	case destination.Server != "" && destination.Name != "":
+		return false // Argo CD refuses a destination that sets both.
+	case destination.Server != "":
+		return isLocalServer(destination.Server, apiServer)
+	case destination.Name != "":
+		return namesLocalCluster(r.serverNames(ctx, namespace), destination.Name, apiServer)
+	default:
+		return false
+	}
+}
+
+// isLocalServer reports whether Argo CD's server address is this cluster: its
+// in-cluster address, or the address this app connects to, which Argo CD may
+// register the cluster it runs in under.
+func isLocalServer(server, apiServer string) bool {
+	server = strings.TrimRight(server, "/")
+	apiServer = strings.TrimRight(apiServer, "/")
+	return server == localServer || (apiServer != "" && strings.EqualFold(server, apiServer))
+}
+
+// namesLocalCluster follows Argo CD's name lookup: the servers registered under
+// name, or its own cluster for "in-cluster" when no registration claims that
+// name (Argo CD's default with in-cluster enabled). Only a single match on a
+// local server is local; ambiguous names and unreadable registrations are not.
+func namesLocalCluster(names map[string]string, name, apiServer string) bool {
+	if names == nil {
+		return false
+	}
+	var servers []string
+	for server, registered := range names {
+		if registered == name {
+			servers = append(servers, server)
+		}
+	}
+	if len(servers) == 0 {
+		return name == inClusterName
+	}
+	return len(servers) == 1 && isLocalServer(servers[0], apiServer)
+}
+
+// serverNames maps registered cluster servers to their names in one Argo CD
+// namespace, read once per resolver. It is nil when the registrations are
+// unavailable.
+func (r *DestinationResolver) serverNames(ctx context.Context, namespace string) map[string]string {
 	if r.clusterID == "" || r.client == nil || namespace == "" || ctx.Err() != nil {
-		return
+		return nil
 	}
 	names := r.namesForNamespace(namespace)
 	names.once.Do(func() { names.byServer = r.readNames(ctx, namespace) })
-	destination.ResolvedName = names.byServer[strings.TrimRight(destination.Server, "/")]
+	return names.byServer
 }
 
 func (r *DestinationResolver) namesForNamespace(namespace string) *destinationNames {
@@ -131,11 +197,6 @@ func (r *DestinationResolver) readNames(ctx context.Context, namespace string) m
 			name = "" // Conflicting registrations must not pick an arbitrary name.
 		}
 		names[server] = name
-	}
-	// Argo CD provides this registration implicitly unless a Secret overrides it.
-	const localServer = "https://kubernetes.default.svc"
-	if _, registered := names[localServer]; !registered {
-		names[localServer] = "in-cluster"
 	}
 	return names
 }

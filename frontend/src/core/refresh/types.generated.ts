@@ -185,6 +185,8 @@ export interface ArgoCDApplicationFacts {
   operation?: ArgoCDOperation;
   applicationSet?: ResourceLink;
   resourceCount?: number;
+  resources?: Array<ArgoCDManagedResource>;
+  resourceHealthUnreported?: boolean;
 }
 
 export interface ArgoCDApplicationSetFacts {
@@ -239,6 +241,17 @@ export interface ArgoCDGenerator {
   type: string;
   repoURL?: string;
   revision?: string;
+}
+
+export interface ArgoCDManagedResource {
+  resource: ResourceLink;
+  sync?: string;
+  syncPresentation?: string;
+  health?: string;
+  healthPresentation?: string;
+  healthMessage?: string;
+  requiresPruning?: boolean;
+  hook?: boolean;
 }
 
 export interface ArgoCDOperation {

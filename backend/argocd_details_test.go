@@ -7,8 +7,10 @@ import (
 
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -17,6 +19,7 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -89,4 +92,54 @@ func TestArgoCDDetailsKeepNamespaceClusterAndLiveStatus(t *testing.T) {
 	})
 	_, err = provider.FetchObjectDetails(ctx, gvk, "team-a", "shop")
 	require.Error(t, err)
+}
+
+func TestArgoCDApplicationDetailsOpenManagedResourcesThroughDiscovery(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "Application"}
+	// Argo CD often registers the cluster it runs in under the address this app
+	// connects to (e.g. an EKS endpoint), not only https://kubernetes.default.svc.
+	const apiServer = "https://ABC123.gr7.us-west-2.eks.example.com"
+	registration := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: "team-a", Labels: map[string]string{"argocd.argoproj.io/secret-type": "cluster"}},
+		Data:       map[string][]byte{"name": []byte("svc"), "server": []byte(apiServer)},
+	}
+	for _, test := range []struct {
+		name        string
+		destination map[string]any
+	}{
+		{"in-cluster address", map[string]any{"server": "https://kubernetes.default.svc", "namespace": "store"}},
+		{"name registered for this cluster's API address", map[string]any{"name": "svc", "namespace": "store"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{
+				{GroupVersion: gvk.GroupVersion().String(), APIResources: []metav1.APIResource{{Name: "applications", Kind: "Application", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}}}},
+				{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "services", Kind: "Service", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}}}},
+			}
+			object := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": gvk.GroupVersion().String(), "kind": gvk.Kind,
+				"metadata": map[string]any{"name": "shop", "namespace": "team-a", "resourceVersion": "1"},
+				"spec":     map[string]any{"project": "default", "destination": test.destination},
+				"status": map[string]any{"resources": []any{
+					map[string]any{"version": "v1", "kind": "Service", "namespace": "store", "name": "api", "status": "OutOfSync"},
+				}},
+			}}
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme)) // Destinations read Argo CD cluster registrations.
+			gateway := newObjectDetailResourceGateway(map[string]*clusterClients{"a": {
+				meta: ClusterMeta{ID: "a", Name: "a"}, client: client, restConfig: &rest.Config{Host: apiServer},
+				dynamicClient: dynamicfake.NewSimpleDynamicClient(scheme, object, registration),
+			}})
+			gateway.responseCache = newResponseCache(time.Minute, 20)
+			ctx := snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: "a"})
+
+			raw, err := gateway.objectDetailProvider().FetchObjectDetails(ctx, gvk, "team-a", "shop")
+			require.NoError(t, err)
+			resources := raw.Details.(*customresource.Details).ArgoCD.Application.Resources
+			require.Len(t, resources, 1)
+			// The core-group Service opens in this cluster, resolved through discovery.
+			require.Equal(t, &resourcemodel.ResourceRef{ClusterID: "a", Version: "v1", Kind: "Service", Resource: "services", Namespace: "store", Name: "api"}, resources[0].Resource.Ref)
+			require.Equal(t, "OutOfSync", resources[0].Sync)
+		})
+	}
 }

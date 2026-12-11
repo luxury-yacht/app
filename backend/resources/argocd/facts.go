@@ -62,6 +62,10 @@ type ApplicationFacts struct {
 	Operation          *Operation                  `json:"operation,omitempty"`
 	ApplicationSet     *resourcemodel.ResourceLink `json:"applicationSet,omitempty"`
 	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
+	// Resources and ResourceHealthUnreported are filled for details only, by
+	// DestinationResolver.EnrichManagedResources.
+	Resources                []ManagedResource `json:"resources,omitempty"`
+	ResourceHealthUnreported bool              `json:"resourceHealthUnreported,omitempty"`
 }
 type Operation struct {
 	Phase             string `json:"phase,omitempty"`

@@ -1,7 +1,10 @@
 import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip } from '@shared/components/StatusChip';
 import { backendStatusChipVariant } from '@shared/utils/backendStatusPresentation';
-import { resourceLinkToObjectReference } from '@shared/utils/resourceLinkIdentity';
+import {
+  resourceLinkDisplayKind,
+  resourceLinkToObjectReference,
+} from '@shared/utils/resourceLinkIdentity';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import type { ReactNode } from 'react';
 import type {
@@ -12,6 +15,7 @@ import type {
   ArgoCDDestination,
   ArgoCDFacts,
   ArgoCDGenerator,
+  ArgoCDManagedResource,
   ArgoCDOperation,
   ArgoCDProjectFacts,
   ArgoCDProjectRole,
@@ -19,6 +23,7 @@ import type {
   ArgoCDSource,
   ArgoCDSyncPolicy,
   ArgoCDSyncWindow,
+  ResourceLink,
 } from '@/core/refresh/types';
 import { formatFullDate } from '@/utils/ageFormatter';
 import { ConditionChips } from './shared/ConditionChips';
@@ -255,6 +260,121 @@ function SyncPolicy({
   );
 }
 
+// Most managed objects live in the destination namespace, so only other namespaces are named.
+const managedResourceLabel = (link: ResourceLink, destinationNamespace?: string): string => {
+  const identity = link.ref ?? link.display;
+  const namespace = identity?.namespace;
+  return namespace && namespace !== destinationNamespace
+    ? `${namespace}/${identity?.name}`
+    : (identity?.name ?? '');
+};
+
+// Argo CD's markers: a hook runs during a sync; pruning deletes an object no longer in the source.
+const managedResourceMarkers = (resource: ArgoCDManagedResource): string =>
+  [resource.hook ? 'hook' : '', resource.requiresPruning ? 'requires pruning' : '']
+    .filter(Boolean)
+    .join(' · ');
+
+type ManagedResourceGroup = {
+  key: string;
+  group: string;
+  kind: string;
+  resources: ArgoCDManagedResource[];
+};
+
+// Groups by API group and kind in first-appearance order, which keeps the backend's
+// problems-first order both between groups and within each one.
+const groupManagedResources = (resources: ArgoCDManagedResource[]): ManagedResourceGroup[] => {
+  const groups = new Map<string, ManagedResourceGroup>();
+  for (const resource of resources) {
+    const group = (resource.resource.ref ?? resource.resource.display)?.group ?? '';
+    const kind = resourceLinkDisplayKind(resource.resource) ?? '';
+    const key = `${group}/${kind}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.resources.push(resource);
+    } else {
+      groups.set(key, { key, group, kind, resources: [resource] });
+    }
+  }
+  return [...groups.values()];
+};
+
+// A heading names the API group only when another group uses the same kind name.
+const managedResourceGroupHeading = (
+  group: ManagedResourceGroup,
+  groups: ManagedResourceGroup[]
+): string =>
+  group.group && groups.some((other) => other !== group && other.kind === group.kind)
+    ? `${group.kind} (${group.group})`
+    : group.kind;
+
+// Only resources the backend resolved in this cluster carry a ref; the rest stay plain text.
+function ManagedResourceRow({
+  resource,
+  destinationNamespace,
+}: Readonly<{ resource: ArgoCDManagedResource; destinationNamespace?: string }>) {
+  const reference = resourceLinkToObjectReference(resource.resource);
+  const label = managedResourceLabel(resource.resource, destinationNamespace);
+  const markers = managedResourceMarkers(resource);
+  return (
+    <div className="operator-status-row">
+      <div className="operator-status-line">
+        <Badge value={resource.sync} presentation={resource.syncPresentation} />
+        <Badge value={resource.health} presentation={resource.healthPresentation} />
+      </div>
+      <div className="operator-status">
+        <div className="operator-status-line">
+          {reference ? (
+            <ObjectPanelLink objectRef={reference}>{label}</ObjectPanelLink>
+          ) : (
+            <span>{label}</span>
+          )}
+          {!!markers && <span className="operator-status-detail">{markers}</span>}
+        </div>
+        {!!resource.healthMessage && <p className="operator-note">{resource.healthMessage}</p>}
+      </div>
+    </div>
+  );
+}
+
+function ManagedResources({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
+  if (!facts.resources?.length) {
+    return null;
+  }
+  const groups = groupManagedResources(facts.resources);
+  return (
+    <Section title="Managed Resources">
+      {!!facts.resourceHealthUnreported && (
+        <p className="operator-note">
+          Argo CD stores per-resource health outside the Application, so it is not shown here.
+        </p>
+      )}
+      {groups.map((group) => {
+        const heading = managedResourceGroupHeading(group, groups);
+        return (
+          <fieldset key={group.key} className="operator-group" aria-label={heading}>
+            <legend className="operator-subtitle">
+              {heading} ({group.resources.length})
+            </legend>
+            <div className="operator-status-rows">
+              {withStableListKeys(group.resources, (resource) =>
+                JSON.stringify(resource.resource)
+              ).map(({ key, value }) => (
+                <ManagedResourceRow
+                  key={key}
+                  resource={value}
+                  destinationNamespace={facts.spec.destination.namespace}
+                />
+              ))}
+            </div>
+          </fieldset>
+        );
+      })}
+    </Section>
+  );
+}
+
 export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>) {
   const owner = resourceLinkToObjectReference(facts.applicationSet);
   return (
@@ -277,6 +397,7 @@ export function ArgoCDApplication({ facts }: Readonly<{ facts: ArgoCDApplication
       />
       <Sources spec={facts.spec} revisions={facts.revisions} />
       <SyncPolicy policy={facts.spec.syncPolicy} always />
+      <ManagedResources facts={facts} />
     </>
   );
 }
