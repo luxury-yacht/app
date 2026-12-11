@@ -1,6 +1,7 @@
 package customresource
 
 import (
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
@@ -28,16 +29,22 @@ type Details struct {
 	Labels             map[string]string              `json:"labels,omitempty"`
 	Annotations        map[string]string              `json:"annotations,omitempty"`
 	Karpenter          *karpenter.Facts               `json:"karpenter,omitempty"`
+	// FamilyActions are the actions this object's add-on family declares for it.
+	FamilyActions []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
+	// FamilyWebLinks are the pages of the add-on's own web UI this object offers,
+	// filled in by the family's per-request resolver.
+	FamilyWebLinks []objectaction.FamilyWebLink `json:"familyWebLinks,omitempty"`
 }
 
 func BuildDetails(clusterID string, object *unstructured.Unstructured, descriptor Descriptor, scope resourcemodel.ResourceScope) *Details {
 	facts := BuildFacts(object)
 	model := buildResourceModel(clusterID, object, descriptor, scope, "", facts)
+	family := resourcekind.FamilyForResource(descriptor.GVR.Group, model.Ref.Kind, scope == resourcemodel.ResourceScopeNamespaced)
 	return &Details{
 		CertManager:     certmanager.BuildFacts(clusterID, object),
 		ExternalSecrets: externalsecrets.BuildFacts(clusterID, object),
 		Prometheus:      prometheus.BuildFacts(clusterID, object),
-		Ref:             model.Ref, ResourceFamily: resourcekind.FamilyForResource(descriptor.GVR.Group, model.Ref.Kind, scope == resourcemodel.ResourceScopeNamespaced),
+		Ref:             model.Ref, ResourceFamily: family, FamilyActions: familyActionAvailability(family, object),
 		Kind: model.Ref.Kind, Name: model.Ref.Name, Status: model.Status.Label,
 		StatusState: model.Status.State, StatusPresentation: model.Status.Presentation,
 		Conditions: facts.Conditions, Labels: model.Metadata.Labels, Annotations: model.Metadata.Annotations,

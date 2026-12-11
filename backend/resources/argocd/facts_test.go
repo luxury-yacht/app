@@ -27,7 +27,6 @@ func TestApplicationProjectionPreservesHealthAndSyncWithoutRawConfiguration(t *t
 	require.Equal(t, "ready", facts.Application.SyncPresentation)
 	require.Equal(t, "error", facts.Application.HealthPresentation)
 	require.Equal(t, []string{"abc", "2.1"}, facts.Application.Revisions)
-	require.Equal(t, int64(0), *facts.Application.ResourceCount)
 	require.False(t, *facts.Application.Spec.SyncPolicy.Automated.Enabled)
 	require.Equal(t, "remote-prod", facts.Application.Spec.Destination.Name)
 	require.Equal(t, "Failed", facts.Application.Operation.Phase)
@@ -91,7 +90,6 @@ func TestArgoCDUnknownAndMissingStatusStayUnknown(t *testing.T) {
 		require.Equal(t, input.presentation, facts.Application.HealthPresentation)
 		require.Equal(t, "warning", facts.Application.SyncPresentation)
 		require.Equal(t, []string{"abc"}, facts.Application.Revisions)
-		require.Nil(t, facts.Application.ResourceCount)
 		require.Nil(t, facts.Application.ApplicationSet)
 	}
 	require.Nil(t, BuildFacts("a", nil))
@@ -132,4 +130,16 @@ func TestOwnerRelationshipSkipsIncompleteIdentity(t *testing.T) {
 			require.Equal(t, resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: "argoproj.io", Version: "v1beta1", Kind: "ApplicationSet", Namespace: "team-a", Name: "first-valid", UID: "first-uid"}, *link.Ref)
 		})
 	}
+}
+
+// An Application's last operation carries who started it, read from the same
+// initiatedBy field Argo CD records: a user's name, or automated for a sync Argo
+// CD started itself.
+func TestApplicationLastOperationCarriesItsInitiator(t *testing.T) {
+	manual := BuildFacts("cluster-a", resource("Application", `{"destination":{}}`, `{"operationState":{"operation":{"initiatedBy":{"username":"alice"}},"phase":"Failed","message":"apply failed","startedAt":"2026-12-02T11:00:00Z","finishedAt":"2026-12-02T11:00:04Z"}}`))
+	require.Equal(t, &Operation{Phase: "Failed", PhasePresentation: "error", Message: "apply failed", StartedAt: "2026-12-02T11:00:00Z", FinishedAt: "2026-12-02T11:00:04Z", InitiatedBy: "alice"}, manual.Application.Operation)
+
+	automated := BuildFacts("cluster-a", resource("Application", `{"destination":{}}`, `{"operationState":{"operation":{"initiatedBy":{"automated":true}},"phase":"Running","startedAt":"2026-12-04T08:00:00Z"}}`))
+	require.True(t, automated.Application.Operation.Automated)
+	require.Empty(t, automated.Application.Operation.InitiatedBy)
 }

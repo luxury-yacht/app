@@ -252,6 +252,61 @@ func lookupCertificate(name, uid string) Summary {
 	}, Scope: ScopeNamespace}
 }
 
+// Argo CD records an Application in its own namespace by name alone. The
+// catalog names the one object a reference like that can mean, and none when
+// objects of that name live in two namespaces.
+func TestFindUniqueObjectNamesTheOneObjectAReferenceCanMean(t *testing.T) {
+	svc := NewService(Dependencies{}, nil)
+	applications := Descriptor{
+		Group: "argoproj.io", Version: "v1alpha1", Kind: "Application",
+		Resource: "applications", Namespaced: true, Scope: ScopeNamespace,
+	}
+	clusterIssuers := Descriptor{
+		Group: "cert-manager.io", Version: "v1", Kind: "ClusterIssuer",
+		Resource: "clusterissuers", Scope: ScopeCluster,
+	}
+	object := func(desc Descriptor, namespace, name string) Summary {
+		return Summary{Ref: resourcemodel.ResourceRef{
+			ClusterID: "cluster-a", Group: desc.Group, Version: desc.Version, Kind: desc.Kind,
+			Resource: desc.Resource, Namespace: namespace, Name: name, UID: namespace + "/" + name,
+		}, Scope: desc.Scope}
+	}
+	lookupSync(svc, map[Descriptor][]Summary{
+		applications: {
+			object(applications, "argocd", "shop"),
+			object(applications, "argocd", "checkout"),
+			object(applications, "argocd-b", "checkout"),
+		},
+		clusterIssuers: {object(clusterIssuers, "", "letsencrypt")},
+	}).publish([]Descriptor{applications, clusterIssuers}, nil)
+
+	uid := func(group, kind, namespace, name string) string {
+		found, ok := svc.FindUniqueObject(group, kind, namespace, name)
+		if !ok {
+			return ""
+		}
+		return found.Ref.UID
+	}
+	if got := uid("argoproj.io", "Application", "", "shop"); got != "argocd/shop" {
+		t.Fatalf("a name held in one namespace must find that object, got %q", got)
+	}
+	if got := uid("argoproj.io", "Application", "", "checkout"); got != "" {
+		t.Fatalf("a name held in two namespaces must find none, got %q", got)
+	}
+	if got := uid("argoproj.io", "Application", "argocd-b", "checkout"); got != "argocd-b/checkout" {
+		t.Fatalf("a named namespace must find its object, got %q", got)
+	}
+	if got := uid("argoproj.io", "Application", "", "missing"); got != "" {
+		t.Fatalf("an unknown name must find none, got %q", got)
+	}
+	if got := uid("cert-manager.io", "ClusterIssuer", "", "letsencrypt"); got != "/letsencrypt" {
+		t.Fatalf("a cluster-scoped object must be found by name, got %q", got)
+	}
+	if got := uid("example.com", "Widget", "", "shop"); got != "" {
+		t.Fatalf("a kind the catalog has not listed must find none, got %q", got)
+	}
+}
+
 // lookupSync is one catalog sync's collection results, ready to publish.
 func lookupSync(svc *Service, succeeded map[Descriptor][]Summary, failed ...Descriptor) *catalogSync {
 	run := &catalogSync{

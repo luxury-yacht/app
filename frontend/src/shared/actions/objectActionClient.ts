@@ -41,6 +41,7 @@ export interface ObjectActionRequest {
   };
   revision?: number;
   finalizer?: string;
+  familyActionId?: string;
   finalizerPath?: FinalizerPath;
 }
 
@@ -233,3 +234,9 @@ export const runObjectFinalizerRemoval = (
     finalizer,
     finalizerPath,
   });
+
+export const runObjectFamilyAction = (
+  target: ObjectActionTargetRef,
+  familyActionId: string
+): Promise<ObjectActionResponse> =>
+  runObjectAction({ action: OBJECT_ACTIONS.familyAction, target, familyActionId });

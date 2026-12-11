@@ -5,7 +5,7 @@
  * tests share one policy for supported kinds, permission state, and row facts.
  */
 
-import type { ResourceLink } from '@core/refresh/types';
+import type { FamilyActionAvailability, FamilyWebLink, ResourceLink } from '@core/refresh/types';
 import {
   type KindPanelLogs,
   lookupKindFacets,
@@ -13,7 +13,43 @@ import {
   offersYamlTab,
 } from '@shared/kinds/kindFacets';
 import { lookupObjectActionKindCapability } from './objectActionCapabilities';
-import { OBJECT_ACTION_IDS, type ObjectActionId } from './objectActionContract';
+import {
+  FAMILY_ACTION_DEFINITIONS,
+  FAMILY_WEB_LINK_DEFINITIONS,
+  OBJECT_ACTION_IDS,
+  type ObjectActionId,
+} from './objectActionContract';
+
+/** The add-on (family) actions an object's details or table row offer. */
+export interface ObjectFamilyActions {
+  /** UID of the object they were judged on; the actions are held to it. */
+  uid?: string;
+  offered: readonly FamilyActionAvailability[];
+}
+
+/** The family actions offered for the object with this UID, if any. */
+export const objectFamilyActions = (
+  uid: string | undefined,
+  offered: readonly FamilyActionAvailability[] | undefined
+): ObjectFamilyActions | undefined =>
+  offered?.length ? { uid: uid || undefined, offered } : undefined;
+
+/** A family action the menu shows, labeled from the generated vocabulary. */
+export interface FamilyActionItem {
+  id: string;
+  label: string;
+  disabledReason?: string;
+}
+
+/**
+ * A page of an add-on's own web UI the menu opens, labeled from the generated
+ * vocabulary: its address, or the reason it cannot be opened.
+ */
+export interface FamilyWebLinkItem {
+  id: string;
+  label: string;
+  url: string;
+}
 
 export interface ObjectActionData {
   kind: string;
@@ -48,6 +84,10 @@ export interface ObjectActionData {
   // For Event-specific actions - the involved object reference (e.g., "Pod/my-pod")
   involvedObject?: string;
   involvedObjectRef?: ResourceLink;
+  // The add-on actions the object's details or hydrated row offer.
+  familyActions?: ObjectFamilyActions;
+  // The pages of the add-on's own web UI the object's details or hydrated row offer.
+  familyWebLinks?: readonly FamilyWebLink[];
 }
 
 export interface PermissionStatus {
@@ -72,6 +112,7 @@ export interface ObjectActionPermissionStatuses {
   viewShell?: PermissionStatus | null;
   cordon?: PermissionStatus | null;
   drain?: PermissionStatus | null;
+  familyAction?: PermissionStatus | null;
 }
 
 export interface ObjectActionHandlerAvailability {
@@ -91,6 +132,7 @@ export interface ObjectActionHandlerAvailability {
   drain?: boolean;
   trigger?: boolean;
   suspendToggle?: boolean;
+  familyAction?: boolean;
 }
 
 export interface PortForwardAvailability {
@@ -123,6 +165,8 @@ export interface ObjectActionPolicy {
   viewLogsEnabled: boolean;
   viewEventsEnabled: boolean;
   viewShellEnabled: boolean;
+  familyActions: FamilyActionItem[];
+  familyWebLinks: FamilyWebLinkItem[];
   deleteEnabled: boolean;
 }
 
@@ -255,7 +299,8 @@ const hasPendingPermission = (
       permissions.portForward?.pending ||
       permissions.copyFiles?.pending ||
       permissions.cordon?.pending ||
-      permissions.drain?.pending
+      permissions.drain?.pending ||
+      permissions.familyAction?.pending
   );
 
 const resolveSuspendActionId = (
@@ -311,6 +356,31 @@ const resolveCordonActionId = (
   return object.unschedulable ? OBJECT_ACTION_IDS.uncordon : OBJECT_ACTION_IDS.cordon;
 };
 
+// The offered family actions the user may run, each labeled from the generated
+// vocabulary; one the vocabulary does not know is left out.
+const resolveFamilyActions = (
+  object: ObjectActionData,
+  handlers: ObjectActionHandlerAvailability,
+  permissions: ObjectActionPermissionStatuses
+): FamilyActionItem[] => {
+  if (!handlers.familyAction || !permissionAllows(permissions.familyAction)) {
+    return [];
+  }
+  return (object.familyActions?.offered ?? []).flatMap(({ id, disabledReason }) => {
+    const definition = FAMILY_ACTION_DEFINITIONS[id];
+    return definition ? [{ id, label: definition.label, disabledReason }] : [];
+  });
+};
+
+// The offered web-UI pages, labeled from the generated vocabulary. Opening one
+// writes nothing, so no permission gates it; one the vocabulary does not know is
+// left out.
+const resolveFamilyWebLinks = (object: ObjectActionData): FamilyWebLinkItem[] =>
+  (object.familyWebLinks ?? []).flatMap(({ id, url }) => {
+    const definition = FAMILY_WEB_LINK_DEFINITIONS[id];
+    return definition ? [{ id, label: definition.label, url }] : [];
+  });
+
 const hasActionSection = ({
   capability,
   context,
@@ -334,6 +404,7 @@ const hasActionSection = ({
   Boolean(
     anyPending ||
       isCronJob ||
+      (handlers.familyAction && object.familyActions?.offered.length) ||
       (capability?.restart && handlers.restart) ||
       (capability?.rollback && handlers.rollback) ||
       (capability?.scale &&
@@ -414,6 +485,8 @@ export const resolveObjectActionPolicy = ({
     portForwardEnabled,
     copyFilesEnabled,
     ...panelTabItemsEnabled(panelTabs, permissions),
+    familyActions: resolveFamilyActions(object, handlers, permissions),
+    familyWebLinks: resolveFamilyWebLinks(object),
     deleteEnabled,
   };
 };
@@ -433,6 +506,7 @@ export const objectActionPolicyIds = (policy: ObjectActionPolicy): ObjectActionI
     policy.editYamlEnabled ? OBJECT_ACTION_IDS.editYaml : null,
     policy.viewLogsEnabled ? OBJECT_ACTION_IDS.viewLogs : null,
     policy.viewEventsEnabled ? OBJECT_ACTION_IDS.viewEvents : null,
+    policy.familyActions.length > 0 ? OBJECT_ACTION_IDS.familyAction : null,
     policy.deleteEnabled ? OBJECT_ACTION_IDS.delete : null,
   ];
   return ids.filter((id): id is ObjectActionId => Boolean(id));

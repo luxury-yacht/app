@@ -1,0 +1,69 @@
+/*
+ * backend/object_managed_by.go
+ *
+ * Names what deploys and reconciles an object, for the object panel's
+ * Details tab, from what that manager recorded on the object, and links the
+ * manager only after reading it confirms the claim.
+ */
+
+package backend
+
+import (
+	"context"
+	"time"
+
+	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/argocd"
+	"github.com/luxury-yacht/app/backend/resources/common"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+// managerLookupTimeout bounds the optional reads that confirm a manager, so
+// they never hold up the object panel.
+const managerLookupTimeout = 2 * time.Second
+
+// objectManagedBy names the Argo CD Application recorded on obj. It links the
+// one Application of that name this cluster's catalog holds, and only when that
+// Application's own Argo CD installation credits it with obj
+// (argocd.Resolver.Credits); otherwise the name stays plain text.
+func objectManagedBy(ctx context.Context, deps common.Dependencies, catalog *objectcatalog.Service, obj *unstructured.Unstructured) []snapshot.ObjectManagerLink {
+	tracked, ok := argocd.TrackedApplicationOf(obj)
+	if !ok {
+		return nil
+	}
+	link := resourcemodel.NewDisplayResourceLink(deps.ClusterID, argocd.ApplicationGroup, "", argocd.ApplicationKind, "", tracked.Namespace, tracked.Name)
+	if summary, found := catalog.FindUniqueObject(argocd.ApplicationGroup, argocd.ApplicationKind, tracked.Namespace, tracked.Name); found && argoCDCredits(ctx, deps, summary.Ref, obj) {
+		link = resourcemodel.NewResourceLink(summary.Ref)
+	}
+	return []snapshot.ObjectManagerLink{{Manager: argocd.ManagerName, Object: link}}
+}
+
+// argoCDCredits reads the Application ref names and reports whether its Argo CD
+// installation credits it with obj. An Application that cannot be read is not
+// credited.
+func argoCDCredits(ctx context.Context, deps common.Dependencies, ref resourcemodel.ResourceRef, obj *unstructured.Unstructured) bool {
+	if deps.DynamicClient == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, managerLookupTimeout)
+	defer cancel()
+	gvr := schema.GroupVersionResource{Group: ref.Group, Version: ref.Version, Resource: ref.Resource}
+	application, err := deps.DynamicClient.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	if err != nil {
+		return false
+	}
+	return argocd.NewResolver(deps.ClusterID, deps.DynamicClient).Credits(ctx, application, obj, apiServerAddress(deps))
+}
+
+// apiServerAddress is the address this app reaches the cluster at, or empty
+// when unknown.
+func apiServerAddress(deps common.Dependencies) string {
+	if deps.RestConfig == nil {
+		return ""
+	}
+	return deps.RestConfig.Host
+}

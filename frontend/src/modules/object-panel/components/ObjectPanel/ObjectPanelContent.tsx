@@ -370,11 +370,13 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
   ],
 ]);
 
-function ExplainPrerequisite({
-  details,
-}: Readonly<{ details: ObjectPanelContentProps['detailTabProps'] }>) {
+// What a tab built from the object's details shows while they load or after they fail.
+function detailsPending(
+  details: ObjectPanelContentProps['detailTabProps'],
+  loadingMessage: string
+): ReactNode {
   if (details?.detailsLoading) {
-    return <LoadingSpinner message="Loading schema..." />;
+    return <LoadingSpinner message={loadingMessage} />;
   }
   if (details?.detailsError) {
     return (
@@ -384,6 +386,16 @@ function ExplainPrerequisite({
         </div>
       </div>
     );
+  }
+  return null;
+}
+
+function ExplainPrerequisite({
+  details,
+}: Readonly<{ details: ObjectPanelContentProps['detailTabProps'] }>) {
+  const pending = detailsPending(details, 'Loading schema...');
+  if (pending) {
+    return pending;
   }
   const message = details?.detailModel.activeDetail
     ? 'This definition has no served API version to explain.'

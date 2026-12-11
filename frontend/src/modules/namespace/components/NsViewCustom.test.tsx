@@ -14,8 +14,9 @@
  * through the sidebar, over a faked backend (test-utils/appState).
  */
 
+import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CustomResourceSummary } from '@/core/refresh/types';
@@ -324,7 +325,7 @@ describe('NsViewCustom', () => {
     expect(deleteConfirmation()).toBeUndefined();
   });
 
-  it('lists the namespace’s Argo CD objects with the sync and health each one reports', async () => {
+  it('lists the namespace’s Argo CD objects with the sync, health and auto sync each one reports', async () => {
     const application: CustomObject = {
       group: 'argoproj.io',
       version: 'v1alpha1',
@@ -338,9 +339,15 @@ describe('NsViewCustom', () => {
           syncPresentation: 'ready',
           health: 'Degraded',
           healthPresentation: 'error',
+          autoSync: true,
           project: 'production',
         },
       },
+    };
+    const manualApplication: CustomObject = {
+      ...application,
+      name: 'checkout',
+      hydrated: { argoCD: { sync: 'OutOfSync', syncPresentation: 'warning', autoSync: false } },
     };
     const applicationSet: CustomObject = {
       ...application,
@@ -350,7 +357,7 @@ describe('NsViewCustom', () => {
       hydrated: { argoCD: { project: 'production' } },
     };
     discoverFamilies(['argocd']);
-    serveCustomResources([application, applicationSet, rdsInstance], {
+    serveCustomResources([application, manualApplication, applicationSet, rdsInstance], {
       argocd: ['argoproj.io'],
     });
     await start({ namespace: 'team-a', view: 'argocd' });
@@ -368,17 +375,92 @@ describe('NsViewCustom', () => {
         rows().find((row) => row.querySelector('[data-column="name"]')?.textContent === name),
         `expected the ${name} row`
       ).querySelector(`[data-column="${column}"]`)?.textContent;
+    const header = (column: string) =>
+      view.container
+        .querySelector(`.grid-cell-header[data-column="${column}"] .gridtable-header-label`)
+        ?.textContent?.trim();
+    // The sync column is headed Status; Auto Sync says whether Argo CD syncs on its own.
+    expect([header('sync'), header('autoSync')]).toEqual(['Status', 'Auto Sync']);
     // A synced Application can still be degraded: each signal is its own.
     expect([cellText('storefront', 'sync'), cellText('storefront', 'health')]).toEqual([
       'Synced',
       'Degraded',
     ]);
-    // An object that reports neither shows neither.
-    expect([cellText('storefront-set', 'sync'), cellText('storefront-set', 'health')]).toEqual([
-      '-',
-      '-',
+    expect([cellText('storefront', 'autoSync'), cellText('checkout', 'autoSync')]).toEqual([
+      'Enabled',
+      'Disabled',
     ]);
-    expect(rows()).toHaveLength(2);
+    // An object that reports none of them shows none.
+    expect(
+      ['sync', 'health', 'autoSync'].map((column) => cellText('storefront-set', column))
+    ).toEqual(['-', '-', '-']);
+    expect(rows()).toHaveLength(3);
+  });
+
+  it('refreshes an Argo CD Application from its row menu, held to the row’s object', async () => {
+    app.backend.answer('RunObjectAction', () => ({}) as never);
+    const application: CustomObject = {
+      group: 'argoproj.io',
+      version: 'v1alpha1',
+      kind: 'Application',
+      resource: 'applications',
+      namespace: 'team-a',
+      name: 'storefront',
+      hydrated: {
+        familyActions: [
+          { id: 'argocd-refresh' },
+          { id: 'argocd-hard-refresh', disabledReason: 'A refresh is already pending.' },
+        ],
+      },
+    };
+    discoverFamilies(['argocd']);
+    serveCustomResources([application], { argocd: ['argoproj.io'] });
+    await start({ namespace: 'team-a', view: 'argocd' });
+
+    await openRowMenu(requireValue(rows()[0], 'expected the Application row'));
+    const hardRefresh = menuItem('Hard Refresh') as HTMLButtonElement;
+    expect(hardRefresh.disabled).toBe(true);
+    expect(hardRefresh.querySelector('.context-menu-reason')?.textContent).toBe(
+      'A refresh is already pending.'
+    );
+    await activate(() => menuItem('Refresh').click());
+
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        {
+          action: 'familyAction',
+          target: {
+            clusterId: dev.clusterId,
+            ...identityOf(application),
+            uid: 'argoproj.io/storefront-uid',
+          },
+          familyActionId: 'argocd-refresh',
+        },
+      ],
+    ]);
+  });
+
+  it('opens an Argo CD Application in Argo CD’s web UI from its row menu', async () => {
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    const page = 'https://argo.example.com/applications/team-a/storefront';
+    const application: CustomObject = {
+      group: 'argoproj.io',
+      version: 'v1alpha1',
+      kind: 'Application',
+      resource: 'applications',
+      namespace: 'team-a',
+      name: 'storefront',
+      hydrated: { familyWebLinks: [{ id: 'argocd-open', url: page }] },
+    };
+    discoverFamilies(['argocd']);
+    serveCustomResources([application], { argocd: ['argoproj.io'] });
+    await start({ namespace: 'team-a', view: 'argocd' });
+
+    await openRowMenu(requireValue(rows()[0], 'expected the Application row'));
+    await activate(() => menuItem('Open in Argo CD').click());
+
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
+    expect(app.backend.calls('RunObjectAction')).toEqual([]);
   });
 
   it.each([

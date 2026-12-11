@@ -20,17 +20,6 @@ func IsHelmReleaseGVK(gvk schema.GroupVersionKind) bool {
 		strings.EqualFold(strings.TrimSpace(gvk.Kind), HelmReleaseGVK.Kind)
 }
 
-type HelmManifestResourceIdentity struct {
-	Group     string
-	Version   string
-	Kind      string
-	Resource  string
-	Namespace string
-	Name      string
-	Scope     ResourceScope
-	Openable  bool
-}
-
 type HelmManifestResource struct {
 	APIVersion        string
 	Kind              string
@@ -40,57 +29,15 @@ type HelmManifestResource struct {
 }
 
 func BuildHelmManifestResourceLinkWithNamespaceSourceAndResolver(ctx context.Context, resolver common.ResourceResolver, clusterID string, resource HelmManifestResource) ResourceLink {
-	identity := ResolveHelmManifestResourceIdentityWithResolver(ctx, resolver, resource.APIVersion, resource.Kind, resource.Namespace, resource.Name, resource.NamespaceExplicit)
-	if !identity.Openable {
-		return displayResourceLink(clusterID, identity.Group, identity.Version, identity.Kind, identity.Resource, identity.Namespace, identity.Name)
-	}
-	if identity.Scope == ResourceScopeCluster {
-		return ClusterResourceLink(clusterID, identity.Group, identity.Version, identity.Kind, identity.Resource, identity.Name, "")
-	}
-	return NewNamespacedResourceLink(ResourceRef{ClusterID: clusterID, Group: identity.Group, Version: identity.Version, Kind: identity.Kind, Resource: identity.Resource, Namespace: identity.Namespace, Name: identity.Name, UID: ""})
+	return ResolveHelmManifestResourceIdentityWithResolver(ctx, resolver, resource.APIVersion, resource.Kind, resource.Namespace, resource.Name, resource.NamespaceExplicit).Link(clusterID)
 }
 
-func ResolveHelmManifestResourceIdentityWithResolver(ctx context.Context, resolver common.ResourceResolver, apiVersion, kind, namespace, name string, namespaceExplicit bool) HelmManifestResourceIdentity {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func ResolveHelmManifestResourceIdentityWithResolver(ctx context.Context, resolver common.ResourceResolver, apiVersion, kind, namespace, name string, namespaceExplicit bool) ResolvedResourceIdentity {
 	group, version := SplitAPIVersion(strings.TrimSpace(apiVersion))
-	kind = strings.TrimSpace(kind)
-	name = strings.TrimSpace(name)
-	namespace = strings.TrimSpace(namespace)
-	identity := HelmManifestResourceIdentity{
-		Group:     group,
-		Version:   version,
-		Kind:      kind,
-		Namespace: namespace,
-		Name:      name,
-	}
-	if kind == "" || name == "" || version == "" {
-		return identity
-	}
-	if resolver != nil {
-		resolved, ok, err := resolver.ResolveResourceForGVK(ctx, schema.GroupVersionKind{
-			Group:   group,
-			Version: version,
-			Kind:    kind,
-		})
-		if err == nil && ok {
-			identity.Group = resolved.Group
-			identity.Version = resolved.Version
-			identity.Kind = resolved.Kind
-			identity.Resource = resolved.Resource
-			if resolved.Namespaced {
-				identity.Scope = ResourceScopeNamespaced
-				identity.Openable = namespace != ""
-				return identity
-			}
-			identity.Scope = ResourceScopeCluster
-			identity.Namespace = ""
-			identity.Openable = true
-			return identity
-		}
-	}
-	if namespaceExplicit && namespace != "" {
+	identity := ResolveResourceIdentity(ctx, resolver, schema.GroupVersionKind{Group: group, Version: version, Kind: kind}, namespace, name)
+	// A manifest that writes its namespace stays openable when discovery does
+	// not serve the kind.
+	if identity.Scope == "" && namespaceExplicit && identity.Namespace != "" && identity.named() {
 		identity.Scope = ResourceScopeNamespaced
 		identity.Openable = true
 	}

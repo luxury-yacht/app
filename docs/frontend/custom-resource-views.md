@@ -21,6 +21,12 @@ boundaries, and projection ownership follow the
   layout transformations absent from the live view.
 - Overviews use the shared frame, kind-specific summaries, and labeled
   sections. Omit empty sections; keep meaningful zero values.
+- A family whose in-depth content outgrows the Overview shows it as its own
+  Details-tab sections after the Overview (`Details/FamilySections.tsx`; Argo
+  CD only today), each a titled panel section (`FamilyDetailsSection`) from the
+  same details snapshot; the Overview keeps status and single-value rows. Other
+  families keep everything in the Overview. No family gets its own panel tab
+  (John, 2026-12-11).
 - Identifiers and values stay selectable and copyable, including repeated
   lists and tooltip content; check selection under the production `.app` CSS
   reset, including text-bearing descendants.
@@ -28,7 +34,12 @@ boundaries, and projection ownership follow the
   condition-dependent colors, message/reason tooltips, and original taint
   key/value/effect casing.
 - Overviews use titled repeated entries and full-width messages, and add no
-  operator-specific actions or graph topology.
+  graph topology. Operator actions are family actions, and links to an
+  operator's own web UI are family web links: the backend declares
+  them, and the panel's Actions menu and table row menus offer what the
+  details or hydrated row report
+  ([object actions](../architecture/permissions.md#object-actions)); an
+  Overview renders none itself.
 - Validate with realistic long values, sparse objects, and narrow panels.
   Exercise selection, copy, and tooltip keyboard access directly (screenshots
   do not prove them) and distinguish Storybook fixture previews from
@@ -111,36 +122,109 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   AppProject CRDs only; other Argo products sharing `argoproj.io` are excluded.
   Namespace and All Namespaces views share one table; `namespace-argocd` has its
   own registered persistence key.
-- Table columns separate Sync, Health, Project, Destination, and Target
-  Namespace. Health and sync are independent backend projections (a synced
+- Scope: every read and write goes through the Kubernetes API of the cluster
+  being viewed; the app never calls Argo CD's API server. So there is no diff
+  (Argo CD renders manifests in its repo server) and no Sync, Rollback or
+  Terminate (John, 2026-12-11). A sync written through the Kubernetes API
+  cannot be refused during a sync window: Argo CD's controller parks a blocked
+  `operation` and runs it when the window opens (`controller/sync.go`), and
+  only its API server refuses. Do not re-propose Sync unless the app gains an
+  Argo CD API connection; Open in Argo CD takes the user to Argo CD's own UI.
+  Open in Argo CD is for Applications only: ApplicationSet pages need a newer
+  Argo CD than some users run (John, 2026-12-11).
+- Table columns separate Health, Status (sync status; the column key stays
+  `sync`), Auto Sync, Project, Destination, and Target Namespace. Auto Sync is
+  an Enabled (green) or Disabled (info) chip for Applications only, from the
+  row's `autoSync`, which the backend sets with Argo CD's rule
+  (`argocd.SyncPolicy.AutoSyncEnabled`: automated set and not disabled).
+  Health and sync are independent backend projections (a synced
   Application can be degraded). ApplicationSet health follows ErrorOccurred and
   ResourcesUpToDate conditions; AppProject has no inferred health.
-- Overview content: Application sources, destination, declared sync policy,
-  deployed revisions, last operation; ApplicationSet generators, base template,
-  and application-management policy; AppProject repositories, destinations,
-  resource permissions, roles, and sync windows. Conditions use `StatusChip`
+- Content: Application sources, destination, declared sync policy, resolved
+  revisions, last operation; ApplicationSet generators, base template, and
+  application-management policy; AppProject repositories, destinations,
+  resource permissions, roles, and sync windows. The Details Overview keeps
+  single-value rows (plus ApplicationSet conditions); every titled section below is
+  its own Details-tab section after the Overview. Application section order:
+  Sync, Sources, Managed Resources. Conditions use `StatusChip`
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
-- Application layout: Health (chip, message beneath), Sync, **Last Sync** (last
-  operation's phase chip via backend `phasePresentation`, started/finished from
-  the shared local date formatter, operation message), Conditions; then rows
-  for Project, Destination (name or resolved name with server beside it, else
-  server alone), Namespace, ApplicationSet, Managed Resources.
-- Source cards: title is name, else chart, else the repository's last path
-  segment; path is meta; target revision is the tag; repository URL, chart
-  (when titled by name), and ref are inner rows. Deployed revisions stay a
-  separate labelled row because facts do not say which source each revision
-  compared.
-- Sync policy is one `Automated Sync` row (`Disabled`, or `Enabled` plus active
-  prune / self heal / allow empty flags) plus sync options; Applications always
-  show it, templates only when set.
+- Application Overview: rows for Project, Destination (name or resolved name
+  with server beside it, else server alone), Namespace and ApplicationSet. No
+  Managed Resources count: its section lists them, and conditions are in the
+  Sync section (John, 2026-12-11).
+- Managed Resources section (details snapshot only; table rows never carry
+  it), its title followed by the same Argo CD page icon as Status when the
+  details carry that family web link: one row
+  per `status.resources` entry, grouped under a heading per API group and kind
+  (the group is named only when two groups share a kind name). Each row leads
+  with Argo CD's sync and health chips, then the object as a link or plain
+  text, hook / requires-pruning markers, and the health message beneath. The
+  namespace prefix appears only when it differs from the destination
+  namespace. The backend orders rows by the more urgent of sync and health
+  presentation (error, warning, progressing, unknown, then the rest), keeping
+  Argo CD's order within a level; groups follow their first row, so the view
+  never re-sorts. Hooks never carry requires-pruning: Argo CD sets it on every
+  live hook because hooks are never in the rendered manifests.
+  Kinds without an Argo CD health check show no health, and neither does any
+  row when `status.resourceHealthSource` is `appTree` (Argo CD 3.0's default),
+  since per-resource health is then not on the Application. No note explains
+  this (John, 2026-12-11).
+- A managed resource opens only when the destination Argo CD recorded with the
+  list (`status.sync.comparedTo.destination`) is the cluster that holds the
+  Application and that cluster's catalog confirms the object, core kinds
+  included; Argo CD also lists objects its manifests want before they exist,
+  and the catalog keeps rows it could not re-list after a discovery failure.
+  Rows stay display-only until the catalog's first listing finishes.
+  That cluster's servers are
+  `https://kubernetes.default.svc` and the API address the app connects to
+  (`RestConfig.Host`, case-insensitive), since Argo CD often registers the
+  cluster it runs in under its external endpoint. A destination name follows
+  Argo CD's lookup: the one server registered under that name, or the local
+  cluster for `in-cluster` when no registration claims that name. Remote or
+  uncertain destinations (both name and server set, unreadable or ambiguous
+  registrations) and objects the catalog does not hold stay display-only. A
+  name destination reads the cluster registrations below only when the
+  Application records resources. Argo CD records only the name it compared
+  against, so a name is resolved through today's registrations: if one is
+  re-pointed from another cluster to this one, rows can open same-named
+  objects here until Argo CD compares again. Accepted (John, 2026-12-11):
+  making name destinations display-only would drop every link for
+  Applications that target a cluster by name, such as `in-cluster`.
+- Source cards lead with a Git / Helm / OCI chip, then the repository's path
+  as the title and its host as meta; the full address is the title's tooltip.
+  Name, Path, Chart, Revision and Ref are labelled rows. An `http`/`https`
+  repository opens in the browser (shared `ExternalLink`); SSH and OCI
+  addresses stay text, so cluster data never hands the system another scheme.
+- Revision reads `target → resolved`. `status.sync.revisions` is what Argo CD
+  last compared against, one entry per source in the sources' order (argo-cd
+  `controller/state.go`), so it is "resolved", never "deployed"; a 40-character
+  commit id shortens to 8 with the full id as its tooltip, and an unchanged
+  resolution (a Helm version) shows once.
+- An Application's Sync section leads with **Health** (chip, message beneath)
+  and **Status** (the sync chip, then an external-link icon to the
+  Application's Argo CD page when the details carry that family web link),
+  then **Conditions** (chips with each message on hover), then its sync
+  policy, then a separator and a **Last Sync** subsection (an
+  `operator-group` fieldset) for `status.operationState`: Status (phase chip via backend
+  `phasePresentation`), Time (finished, or started while still running),
+  Synced By (the user, or "Automated" for a sync Argo CD started itself), and
+  Message. No sync history and no commit author or message: those need Argo
+  CD's API (John, 2026-12-11). Sync policy
+  is one `Auto Sync` row of chips plus sync options; Applications always
+  show it, templates (Template Sync Policy) only when set. The row is a green
+  `Enabled` chip followed by an info chip per active option (Prune, Self Heal,
+  Allow Empty, each with Argo CD's meaning as its tooltip), or a single info
+  `Disabled` chip: manual sync is a deliberate choice, so it is never red.
 - ApplicationSet: template identity (template name, project, destination,
-  namespace, Go template) is a row block; generators are one-line cards (type,
-  repository, revision); template sources, template sync policy, and management
-  are peer sections.
-- AppProject: source access rows; destination cards (name or server,
-  namespace, server); resource-permission cards with Allowed/Denied rows; role
-  cards; sync-window cards (kind, schedule · duration, time zone).
+  namespace, Go template) is the Overview's row block; the tab holds generators
+  as one-line cards (type, repository, revision), then template sources,
+  template sync policy, and management.
+- AppProject: the Overview keeps the description; the tab holds source access
+  rows, destination cards (name or server, namespace, server),
+  resource-permission cards with Allowed/Denied rows, role cards, and
+  sync-window cards (kind, schedule · duration, time zone). A project with none
+  of these shows an empty-state note instead of a blank tab.
 - ApplicationSet owner references keep their source GVK and the Application's
   namespace. Project names stay plain text: Applications can live outside the
   control-plane namespace, so their namespace cannot identify the AppProject.
@@ -161,11 +245,11 @@ prerequisite conditions is reported, so an object reporting only rolled-up
 
 ## cert-manager, External Secrets, Prometheus Operator
 
-| Family | Namespaced kinds | Cluster kinds |
-| --- | --- | --- |
-| cert-manager | Certificate, CertificateRequest, Issuer, Order, Challenge | ClusterIssuer |
-| External Secrets | ExternalSecret, SecretStore | ClusterExternalSecret, ClusterSecretStore |
-| Prometheus Operator | ServiceMonitor, PodMonitor, PrometheusRule, Prometheus, Alertmanager | None |
+| Family              | Namespaced kinds                                                     | Cluster kinds                             |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------- |
+| cert-manager        | Certificate, CertificateRequest, Issuer, Order, Challenge            | ClusterIssuer                             |
+| External Secrets    | ExternalSecret, SecretStore                                          | ClusterExternalSecret, ClusterSecretStore |
+| Prometheus Operator | ServiceMonitor, PodMonitor, PrometheusRule, Prometheus, Alertmanager | None                                      |
 
 Other kinds from these ecosystems keep the generic custom-resource view. API
 sources: [cert-manager](https://cert-manager.io/docs/reference/api-docs/),

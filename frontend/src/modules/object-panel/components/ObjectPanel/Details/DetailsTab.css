@@ -210,6 +210,11 @@
   margin-top: var(--spacing-xl);
 }
 
+/* An add-on family's sections (FamilySections.tsx) stack with the tab's gap after the Overview. */
+.family-sections > .object-panel-section {
+  margin-top: var(--spacing-xl);
+}
+
 /* The finalizer section leads the tab when an object is terminating, so it
    carries the same gap below it that the stacked sections carry above. */
 .details-section-lead {

@@ -33,6 +33,7 @@ const (
 	Delete                   ID            = "delete"
 	RemoveFinalizer          ID            = "remove-finalizer"
 	RemoveNamespaceFinalizer ID            = "remove-namespace-finalizer"
+	FamilyAction             ID            = "family-action"
 	BackendDelete            BackendAction = "delete"
 	BackendRemoveFinalizer   BackendAction = "removeFinalizer"
 	BackendForceDelete       BackendAction = "forceDelete"
@@ -47,6 +48,7 @@ const (
 	BackendPortForward       BackendAction = "startPortForward"
 	BackendDebugContainer    BackendAction = "createDebugContainer"
 	BackendRollback          BackendAction = "rollback"
+	BackendFamilyAction      BackendAction = "familyAction"
 
 	scaleFrontendPermission = "target workload scale update"
 	scaleBackendPermission  = "resourcePermissionCheck(target-workload-scale, update)"
@@ -142,6 +144,10 @@ var Definitions = []Definition{
 	{Key: "delete", ID: Delete, Label: "Delete", BackendAction: BackendDelete, Permission: sourcePermission("delete", "delete", "delete"), FrontendPermission: "target object delete", BackendPermission: "resourcePermissionCheck(target, delete)", DeniedReason: "delete permission state"},
 	{Key: "removeFinalizer", ID: RemoveFinalizer, Label: "Remove Finalizer", BackendAction: BackendRemoveFinalizer, PayloadFields: []PayloadField{"finalizer", "finalizerPath"}, Permission: sourcePermission("remove-finalizer", "removeFinalizer", "patch"), FrontendPermission: "target object patch", BackendPermission: "resourcePermissionCheck(target, patch)", DeniedReason: "finalizer removal permission state"},
 	{Key: "removeNamespaceFinalizer", ID: RemoveNamespaceFinalizer, Label: "Remove Namespace Finalizer", BackendAction: BackendRemoveFinalizer, PayloadFields: []PayloadField{"finalizer", "finalizerPath"}, Permission: fixedPermission("remove-namespace-finalizer", "removeNamespaceFinalizer", "update", fixedPermissionTarget{group: "", version: "v1", kind: "Namespace", subresource: "finalize", namespace: false, name: true}), FrontendPermission: "core/v1 Namespace finalize update", BackendPermission: "resourcePermissionCheck(namespace-finalize, update)", DeniedReason: "namespace finalizer removal permission state"},
+	// Every add-on family action (FamilyActionDefinition) runs as this one action.
+	// Menus label each by its own declaration, never by this label. Patch on the
+	// object itself gates it, the check the backend makes before writing.
+	{Key: "familyAction", ID: FamilyAction, Label: "Family Action", BackendAction: BackendFamilyAction, PayloadFields: []PayloadField{"familyActionId"}, Permission: sourcePermission("family-action", "familyAction", "patch"), FrontendPermission: "target object patch", BackendPermission: "resourcePermissionCheck(target, patch)", DeniedReason: "family action permission state"},
 }
 
 var FrontendBackendActions = []BackendActionDefinition{
@@ -157,6 +163,7 @@ var FrontendBackendActions = []BackendActionDefinition{
 	{Key: "startPortForward", Action: BackendPortForward},
 	{Key: "createDebugContainer", Action: BackendDebugContainer},
 	{Key: "rollback", Action: BackendRollback},
+	{Key: "familyAction", Action: BackendFamilyAction},
 }
 
 var BackendOnlyActions = []BackendActionDefinition{

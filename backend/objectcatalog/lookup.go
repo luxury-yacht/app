@@ -123,6 +123,45 @@ func (s *Service) ResolveResourceForGVK(ctx context.Context, gvk schema.GroupVer
 	return s.identity.ResolveResourceForGVK(ctx, gvk)
 }
 
+// FindUniqueObject finds the one object of a group and kind with this name,
+// under whichever version the catalog lists its resource. A blank namespace
+// for a namespaced kind searches every namespace the catalog holds, for
+// references that record only a name (an Argo CD Application in Argo CD's own
+// namespace); then it finds nothing unless exactly one object matches.
+func (s *Service) FindUniqueObject(group, kind, namespace, name string) (Summary, bool) {
+	if s == nil {
+		return Summary{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.catalogIndex.findUniqueObject(
+		strings.TrimSpace(group), strings.TrimSpace(kind), normalizeLookupNamespace(namespace), strings.TrimSpace(name),
+	)
+}
+
+func (idx *catalogIndex) findUniqueObject(group, kind, namespace, name string) (Summary, bool) {
+	desc, listed := idx.descriptorForGroupKind(group, kind)
+	if !listed || name == "" {
+		return Summary{}, false
+	}
+	if namespace != "" || !desc.Namespaced {
+		return idx.findExact(namespace, desc.Group, desc.Version, desc.Kind, name)
+	}
+	var match Summary
+	found := false
+	for candidate := range idx.namespaceCounts {
+		summary, ok := idx.findExact(candidate, desc.Group, desc.Version, desc.Kind, name)
+		if !ok {
+			continue
+		}
+		if found {
+			return Summary{}, false
+		}
+		match, found = summary, true
+	}
+	return match, found
+}
+
 func normalizeLookupNamespace(namespace string) string {
 	trimmed := strings.TrimSpace(namespace)
 	if trimmed == "" {

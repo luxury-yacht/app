@@ -24,6 +24,24 @@ export function OperatorSection({
   );
 }
 
+// One of an add-on family's own sections in the Details tab (Details/FamilySections): its own
+// box and title, like the tab's other sections. OperatorSection divides one Overview instead.
+export function FamilyDetailsSection({
+  title,
+  titleAction,
+  children,
+}: Readonly<{ title: string; titleAction?: ReactNode; children: ReactNode }>) {
+  return (
+    <section className="object-panel-section" aria-label={title}>
+      <div className="object-panel-section-title family-section-title">
+        {title}
+        {titleAction}
+      </div>
+      <div className="operator-overview">{children}</div>
+    </section>
+  );
+}
+
 export function OperatorFields({
   fields,
 }: Readonly<{ fields: readonly (readonly [string, ReactNode])[] }>) {
@@ -41,13 +59,22 @@ export function OperatorFields({
 
 export function OperatorCard({
   title,
+  lead,
   meta,
   tag,
   children,
-}: Readonly<{ title: string; meta?: string; tag?: string; children?: ReactNode }>) {
+}: Readonly<{
+  title: ReactNode;
+  /** Shown before the title, such as a chip naming what the card is. */
+  lead?: ReactNode;
+  meta?: string;
+  tag?: string;
+  children?: ReactNode;
+}>) {
   return (
     <div className="overview-card">
       <div className="overview-card-header">
+        {lead}
         <h4 className="overview-card-title">{title}</h4>
         {!!meta && <span className="overview-card-meta">{meta}</span>}
         {!!tag && <span className="overview-card-tag">{tag}</span>}

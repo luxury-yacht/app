@@ -1065,6 +1065,7 @@ export interface ObjectActionRequest {
     "revision"?: number | null;
     "finalizer"?: string;
     "finalizerPath"?: string;
+    "familyActionId"?: string;
 }
 
 export interface ObjectActionResponse {

@@ -22,7 +22,12 @@ import {
   POD_EXEC_PERMISSIONS,
 } from './objectActions.generated';
 
-export { MUTATING_OBJECT_ACTION_IDS, OBJECT_ACTIONS } from './objectActions.generated';
+export {
+  FAMILY_ACTION_DEFINITIONS,
+  FAMILY_WEB_LINK_DEFINITIONS,
+  MUTATING_OBJECT_ACTION_IDS,
+  OBJECT_ACTIONS,
+} from './objectActions.generated';
 export type {
   MutatingObjectActionId,
   ObjectActionId,

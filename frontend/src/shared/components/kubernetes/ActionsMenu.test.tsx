@@ -17,6 +17,7 @@
 
 import { OBJECT_ACTION_IDS } from '@shared/actions/objectActionContract';
 import { buildNodeMaintenanceAggregateScope } from '@shared/hooks/useNodeMaintenanceActions';
+import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeClusterNodeSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
@@ -455,6 +456,86 @@ describe('an object panel’s Actions menu', () => {
         { action: 'suspend', target: target(cronJob), suspend: false },
       ]);
     });
+  });
+});
+
+// Add-on families declare their own actions in the backend; the object's details
+// say which it offers and why any is unavailable. The menu labels them from the
+// generated vocabulary and runs them as the generic family action, with the ID and
+// the UID of the object the details describe.
+describe('an add-on object’s family actions', () => {
+  const application: ObjectIdentity = {
+    group: 'argoproj.io',
+    version: 'v1alpha1',
+    kind: 'Application',
+    namespace: 'argocd',
+    name: 'shop',
+  };
+  const applicationDetail = (): Detail =>
+    objectDetailOf('customresource', {
+      kind: 'Application',
+      name: 'shop',
+      resourceFamily: 'argocd',
+      ref: { uid: 'uid-shop' },
+      familyActions: [
+        { id: 'argocd-refresh' },
+        { id: 'argocd-hard-refresh', disabledReason: 'A refresh is already pending.' },
+      ],
+    });
+
+  it('runs an offered action on the object the user saw, then re-reads it', async () => {
+    const object = await openPanel(application, applicationDetail());
+    const reads = detailReads(object);
+    await openActions();
+
+    const hardRefresh = menuItem('Hard Refresh');
+    expect(hardRefresh.disabled).toBe(true);
+    expect(hardRefresh.querySelector('.context-menu-reason')?.textContent).toBe(
+      'A refresh is already pending.'
+    );
+    await click(menuItem('Refresh'));
+
+    expect(actionCalls()).toEqual([
+      {
+        action: 'familyAction',
+        target: { ...target(application), uid: 'uid-shop' },
+        familyActionId: 'argocd-refresh',
+      },
+    ]);
+    expect(detailReads(object)).toBeGreaterThan(reads);
+  });
+
+  it('offers no family action where the user may not patch the object', async () => {
+    app.denyPermissions([{ verb: 'patch', resourceKind: 'Application', namespace: 'argocd' }]);
+    await openPanel(application, applicationDetail());
+    await openActions();
+
+    expect(menuLabels()).not.toContain('Refresh');
+    expect(menuLabels()).not.toContain('Hard Refresh');
+  });
+
+  // A family may also offer a page of the add-on's own web UI. Opening it writes
+  // nothing, so it needs no patch access and never reaches RunObjectAction.
+  const argoPage = 'https://argo.example.com/applications/argocd/shop';
+  const withArgoLink = (link: { id: string; url: string }): Detail =>
+    objectDetailOf('customresource', {
+      kind: 'Application',
+      name: 'shop',
+      resourceFamily: 'argocd',
+      ref: { uid: 'uid-shop' },
+      familyWebLinks: [link],
+    });
+
+  it('opens the Application in Argo CD’s web UI without patch access', async () => {
+    vi.mocked(Browser.OpenURL).mockClear().mockResolvedValue(undefined);
+    app.denyPermissions([{ verb: 'patch', resourceKind: 'Application', namespace: 'argocd' }]);
+    await openPanel(application, withArgoLink({ id: 'argocd-open', url: argoPage }));
+    await openActions();
+
+    await click(menuItem('Open in Argo CD'));
+
+    expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(argoPage);
+    expect(actionCalls()).toEqual([]);
   });
 });
 

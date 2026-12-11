@@ -184,7 +184,7 @@ export interface ArgoCDApplicationFacts {
   revisions?: Array<string>;
   operation?: ArgoCDOperation;
   applicationSet?: ResourceLink;
-  resourceCount?: number;
+  resources?: Array<ArgoCDManagedResource>;
 }
 
 export interface ArgoCDApplicationSetFacts {
@@ -241,12 +241,25 @@ export interface ArgoCDGenerator {
   revision?: string;
 }
 
+export interface ArgoCDManagedResource {
+  resource: ResourceLink;
+  sync?: string;
+  syncPresentation?: string;
+  health?: string;
+  healthPresentation?: string;
+  healthMessage?: string;
+  requiresPruning?: boolean;
+  hook?: boolean;
+}
+
 export interface ArgoCDOperation {
   phase?: string;
   phasePresentation?: string;
   message?: string;
   startedAt?: string;
   finishedAt?: string;
+  initiatedBy?: string;
+  automated?: boolean;
 }
 
 export interface ArgoCDProjectFacts {
@@ -289,6 +302,7 @@ export interface ArgoCDSummary {
   healthPresentation?: string;
   sync?: string;
   syncPresentation?: string;
+  autoSync?: boolean;
   project?: string;
   destination?: string;
   destinationNamespace?: string;
@@ -985,6 +999,8 @@ export interface CustomResourceDetails {
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   karpenter?: KarpenterFacts;
+  familyActions?: Array<FamilyActionAvailability>;
+  familyWebLinks?: Array<FamilyWebLink>;
 }
 
 export interface CustomResourceSummary {
@@ -1004,6 +1020,8 @@ export interface CustomResourceSummary {
   age: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
+  familyActions?: Array<FamilyActionAvailability>;
+  familyWebLinks?: Array<FamilyWebLink>;
 }
 
 export interface DetailSegment {
@@ -1161,6 +1179,16 @@ export interface ExternalsecretsRemoteRef {
 export interface ExternalsecretsRetrySettings {
   maxRetries?: number;
   retryInterval?: string;
+}
+
+export interface FamilyActionAvailability {
+  id: string;
+  disabledReason?: string;
+}
+
+export interface FamilyWebLink {
+  id: string;
+  url: string;
 }
 
 export interface GenericObjectDetails {
@@ -1696,6 +1724,7 @@ export type ObjectDetailsSnapshotPayload = {
   creationTimestamp?: string;
   lastModified?: string;
   deletion?: ObjectDeletionMetadata;
+  managedBy?: Array<ObjectManagerLink>;
   resourceModel?: ResourceModel;
 } & ObjectDetail;
 
@@ -1739,6 +1768,11 @@ export interface ObjectHelmValuesSnapshotPayload {
   overrides: Record<string, unknown> | null;
   subchartPaths: Array<Array<string> | null> | null;
   revision?: number;
+}
+
+export interface ObjectManagerLink {
+  manager: string;
+  object: ResourceLink;
 }
 
 export interface ObjectMapActionFacts {

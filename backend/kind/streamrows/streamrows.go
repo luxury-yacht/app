@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/timeutil"
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -303,14 +304,19 @@ type NamespaceCustomSummary struct {
 	Age                string                         `json:"age"`
 	Labels             map[string]string              `json:"labels,omitempty"`
 	Annotations        map[string]string              `json:"annotations,omitempty"`
+	// FamilyActions are the add-on actions offered for this object, judged on
+	// the live object the row was built from.
+	FamilyActions []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
 }
 
 // ArgoCDSummary holds the focused fields used by the Argo CD table.
 type ArgoCDSummary struct {
-	Health               string `json:"health,omitempty"`
-	HealthPresentation   string `json:"healthPresentation,omitempty"`
-	Sync                 string `json:"sync,omitempty"`
-	SyncPresentation     string `json:"syncPresentation,omitempty"`
+	Health             string `json:"health,omitempty"`
+	HealthPresentation string `json:"healthPresentation,omitempty"`
+	Sync               string `json:"sync,omitempty"`
+	SyncPresentation   string `json:"syncPresentation,omitempty"`
+	// AutoSync is set for Applications only: whether Argo CD syncs automatically.
+	AutoSync             *bool  `json:"autoSync,omitempty"`
 	Project              string `json:"project,omitempty"`
 	Destination          string `json:"destination,omitempty"`
 	DestinationNamespace string `json:"destinationNamespace,omitempty"`
@@ -345,6 +351,9 @@ type ClusterCustomSummary struct {
 	Age                string                         `json:"age"`
 	Labels             map[string]string              `json:"labels,omitempty"`
 	Annotations        map[string]string              `json:"annotations,omitempty"`
+	// FamilyActions are the add-on actions offered for this object, judged on
+	// the live object the row was built from.
+	FamilyActions []objectaction.FamilyActionAvailability `json:"familyActions,omitempty"`
 }
 
 // NetworkSummary is a Service/Ingress/EndpointSlice/NetworkPolicy/Gateway-API row
