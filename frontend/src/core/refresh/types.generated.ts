@@ -1196,8 +1196,7 @@ export interface FamilyActionAvailability {
 
 export interface FamilyWebLink {
   id: string;
-  url?: string;
-  disabledReason?: string;
+  url: string;
 }
 
 export interface GenericObjectDetails {

@@ -96,8 +96,7 @@ function lastSync(operation?: ArgoCDOperation) {
 }
 
 // The Application's page in Argo CD's web UI, where a sync can be started. The
-// backend builds the address from Argo's settings; without one there is no icon
-// (the Actions menu says why).
+// backend offers it only when Argo's settings give an address.
 const OPEN_IN_ARGO_CD = 'argocd-open';
 
 function ArgoCDPageLink({ links }: Readonly<{ links?: readonly FamilyWebLink[] }>) {

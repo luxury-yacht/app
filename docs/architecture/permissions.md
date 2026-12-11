@@ -163,10 +163,11 @@ failure behavior, and diagnostics.
   `customresource.FamilyWebLinks`; the generator emits their labels as
   `FAMILY_WEB_LINK_DEFINITIONS`). The family's per-request resolver builds each
   address from what the cluster holds (Argo CD: `url` in `argocd-cm`), and
-  custom-resource details and hydrated rows report it, or the reason there is
-  none. The same menus offer them at the end of the navigation section, shown
-  disabled with that reason. Opening one writes nothing, so no permission gates
-  it and it never reaches `RunObjectAction`.
+  custom-resource details and hydrated rows report a link only when its address
+  can be built. Unlike a family action, an unreadable or unset address is not
+  shown disabled: the link is left out. The same menus offer them at the end of
+  the navigation section. Opening one writes nothing, so no permission gates it
+  and it never reaches `RunObjectAction`.
 - Copy Files, Edit YAML, Open Logs, and Open Shell are the permission-gated
   actions with no backend action. Copy Files opens a dialog whose own commands check access
   ([file-copy.md](../workflows/file-copy.md)), so it never goes through

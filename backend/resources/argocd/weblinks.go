@@ -9,7 +9,6 @@ import (
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -24,63 +23,49 @@ var WebLinks = []objectaction.FamilyWebLinkDefinition{{ID: openInArgoCD, Label: 
 // address its UI is served at (Argo CD util/settings, settingURLKey).
 const settingsConfigMap = "argocd-cm"
 
-// webAddress is Argo CD's UI address for one namespace, or why there is none.
-type webAddress struct {
-	base   *url.URL
-	reason string
-}
-
 // WebLinks lists the pages of Argo CD's web UI that object offers: an
 // Application's own page, at the path Argo's UI links it under
-// (applications/<namespace>/<name>). Without a usable address the link is still
-// offered, disabled with the reason.
+// (applications/<namespace>/<name>). Without a usable address there is no page to
+// open, so nothing is offered.
 func (r *Resolver) WebLinks(ctx context.Context, object *unstructured.Unstructured) []objectaction.FamilyWebLink {
 	if !isArgoCD(object) || !strings.EqualFold(object.GetKind(), "Application") {
 		return nil
 	}
-	address := r.webAddress(ctx, controllerNamespace(object))
-	if address.base == nil {
-		return []objectaction.FamilyWebLink{{ID: openInArgoCD, DisabledReason: address.reason}}
+	base := r.webAddress(ctx, controllerNamespace(object))
+	if base == nil {
+		return nil
 	}
-	page := address.base.JoinPath("applications", object.GetNamespace(), object.GetName())
+	page := base.JoinPath("applications", object.GetNamespace(), object.GetName())
 	return []objectaction.FamilyWebLink{{ID: openInArgoCD, URL: page.String()}}
 }
 
-func (r *Resolver) webAddress(ctx context.Context, namespace string) webAddress {
+// webAddress is the address the namespace's Argo CD installation serves its UI
+// at, or nil when its settings cannot be read or do not set one.
+func (r *Resolver) webAddress(ctx context.Context, namespace string) *url.URL {
 	if r.client == nil || namespace == "" {
-		return webAddress{reason: "Argo CD's settings are unavailable."}
+		return nil
 	}
-	return r.webAddresses.get(namespace, func() webAddress { return r.readWebAddress(ctx, namespace) })
+	return r.webAddresses.get(namespace, func() *url.URL { return r.readWebAddress(ctx, namespace) })
 }
 
-func (r *Resolver) readWebAddress(ctx context.Context, namespace string) webAddress {
+func (r *Resolver) readWebAddress(ctx context.Context, namespace string) *url.URL {
 	// Like the cluster registrations, an unavailable settings read must not hold
 	// up the resource request.
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	settings, err := r.client.Resource(corev1.SchemeGroupVersion.WithResource("configmaps")).Namespace(namespace).Get(ctx, settingsConfigMap, metav1.GetOptions{})
-	where := namespace + "/" + settingsConfigMap
-	switch {
-	case apierrors.IsForbidden(err):
-		return webAddress{reason: "No access to Argo CD's settings (ConfigMap " + where + ")."}
-	case apierrors.IsNotFound(err):
-		return webAddress{reason: "Argo CD's settings (ConfigMap " + where + ") were not found."}
-	case err != nil:
-		return webAddress{reason: "Argo CD's settings (ConfigMap " + where + ") could not be read."}
+	if err != nil {
+		return nil
 	}
-	return parseWebAddress(crdfacts.Text(settings.Object, "data", "url"), where)
+	return parseWebAddress(crdfacts.Text(settings.Object, "data", "url"))
 }
 
 // parseWebAddress accepts what Argo CD accepts for `url`, an http or https
 // address (Argo CD util/settings, ValidateExternalURL), with a host to open.
-func parseWebAddress(raw, where string) webAddress {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return webAddress{reason: "Argo CD's web address (url in ConfigMap " + where + ") is not set."}
-	}
-	parsed, err := url.Parse(raw)
+func parseWebAddress(raw string) *url.URL {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return webAddress{reason: "Argo CD's web address (url in ConfigMap " + where + ") is not an http or https URL."}
+		return nil
 	}
-	return webAddress{base: parsed}
+	return parsed
 }

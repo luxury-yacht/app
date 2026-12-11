@@ -137,8 +137,8 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   with backend presentation. Raw Helm values and project JWT token metadata
   never enter display projections.
 - Application layout: Health (chip, message beneath), Sync (chip, then an
-  external-link icon to the Application's Argo CD page when the details' family
-  web link has an address; none otherwise, since the Actions menu shows why),
+  external-link icon to the Application's Argo CD page when the details carry
+  that family web link),
   **Last Sync** (last
   operation's phase chip via backend `phasePresentation`, started/finished from
   the shared local date formatter, operation message), Conditions; then rows

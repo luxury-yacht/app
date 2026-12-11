@@ -235,8 +235,8 @@ So add one data-driven slot, used only by families:
       namespace once per request (`argocd.Resolver`, which also reads the
       cluster registrations) and build `<url>/applications/<namespace>/<name>`,
       keeping any path in `url`. When the ConfigMap is unreadable or missing, or
-      `url` is unset or not http or https, the link is offered disabled with the
-      reason, so restricted installs degrade visibly.
+      `url` is unset or not http or https, no link is offered (John,
+      2026-12-11: hide it rather than show it disabled).
 - [x] A generic family web link (`objectaction.FamilyWebLinkDefinition`,
       `FAMILY_WEB_LINK_DEFINITIONS`) on custom-resource details and hydrated
       rows. The object panel's Actions menu and the custom-resource row menus
@@ -244,7 +244,7 @@ So add one data-driven slot, used only by families:
       writes nothing, so it needs no `patch` permission.
 - [x] Tests: the URL with and without a path in `url` and from the
       control-plane namespace; missing, forbidden, unset and non-http settings
-      offer it disabled; one settings read per namespace; details and hydrated
+      offer no link; one settings read per namespace; details and hydrated
       rows carry it; both menus open it, without patch access.
       Not yet tried against a live Argo CD.
 

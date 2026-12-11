@@ -47,9 +47,8 @@ func TestApplicationsOpenAtArgoCDsWebAddress(t *testing.T) {
 	}
 }
 
-// Without a usable web address the link is still offered, disabled with the
-// reason, so a restricted or unconfigured install degrades visibly.
-func TestApplicationsExplainWhyArgoCDCannotBeOpened(t *testing.T) {
+// Without a usable web address there is no page to open, so no link is offered.
+func TestApplicationsWithoutArgoCDsWebAddressOfferNoLink(t *testing.T) {
 	forbidden := func(client *dynamicfake.FakeDynamicClient) {
 		client.PrependReactor("get", "configmaps", func(ktesting.Action) (bool, runtime.Object, error) {
 			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "argocd-cm", nil)
@@ -74,10 +73,7 @@ func TestApplicationsExplainWhyArgoCDCannotBeOpened(t *testing.T) {
 
 			links := NewResolver("cluster-a", client).WebLinks(context.Background(), resource("Application", `{}`, `{}`))
 
-			require.Len(t, links, 1)
-			require.Equal(t, "argocd-open", links[0].ID)
-			require.Empty(t, links[0].URL)
-			require.NotEmpty(t, links[0].DisabledReason)
+			require.Empty(t, links)
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package argocd
 
 import (
+	"net/url"
 	"sync"
 
 	"k8s.io/client-go/dynamic"
@@ -15,7 +16,7 @@ type Resolver struct {
 	clusterID              string
 	client                 dynamic.Interface
 	serverNamesByNamespace perNamespace[map[string]string]
-	webAddresses           perNamespace[webAddress]
+	webAddresses           perNamespace[*url.URL]
 }
 
 func NewResolver(clusterID string, client dynamic.Interface) *Resolver {

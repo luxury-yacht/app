@@ -517,7 +517,7 @@ describe('an add-on object’s family actions', () => {
   // A family may also offer a page of the add-on's own web UI. Opening it writes
   // nothing, so it needs no patch access and never reaches RunObjectAction.
   const argoPage = 'https://argo.example.com/applications/argocd/shop';
-  const withArgoLink = (link: { id: string; url?: string; disabledReason?: string }): Detail =>
+  const withArgoLink = (link: { id: string; url: string }): Detail =>
     objectDetailOf('customresource', {
       kind: 'Application',
       name: 'shop',
@@ -536,21 +536,6 @@ describe('an add-on object’s family actions', () => {
 
     expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(argoPage);
     expect(actionCalls()).toEqual([]);
-  });
-
-  it('shows why the Argo CD page cannot be opened', async () => {
-    vi.mocked(Browser.OpenURL).mockClear();
-    await openPanel(
-      application,
-      withArgoLink({ id: 'argocd-open', disabledReason: 'No web address is set.' })
-    );
-    await openActions();
-
-    const open = menuItem('Open in Argo CD');
-    expect(open.disabled).toBe(true);
-    expect(open.querySelector('.context-menu-reason')?.textContent).toBe('No web address is set.');
-    await click(open);
-    expect(vi.mocked(Browser.OpenURL)).not.toHaveBeenCalled();
   });
 });
 

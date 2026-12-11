@@ -275,19 +275,15 @@ const buildGoToNamespaceItem = (
 // Pages of an add-on's own web UI open in the user's browser, leaving the app, so
 // they close the navigation section.
 const buildFamilyWebLinkItems = (policy: ObjectActionPolicy): ContextMenuItem[] =>
-  policy.familyWebLinks.map(({ id, label, url, disabledReason }) => ({
+  policy.familyWebLinks.map(({ id, label, url }) => ({
     actionId: id,
     label,
     icon: <OpenIcon />,
-    onClick: url
-      ? () => {
-          void openURL(url).catch((error) =>
-            reportOperationalError(error, { source: 'ObjectActions', action: 'openFamilyWebLink' })
-          );
-        }
-      : undefined,
-    disabled: !url,
-    disabledReason,
+    onClick: () => {
+      void openURL(url).catch((error) =>
+        reportOperationalError(error, { source: 'ObjectActions', action: 'openFamilyWebLink' })
+      );
+    },
   }));
 
 const buildNavigationItems = ({

@@ -638,11 +638,8 @@ describe('Argo CD overview', () => {
     await act(async () => open.click());
     expect(vi.mocked(Browser.OpenURL)).toHaveBeenCalledWith(page);
 
-    // Without an address there is nothing to open here; the Actions menu says why.
-    const unlinked = await mount({
-      ...outOfSync,
-      familyWebLinks: [{ id: 'argocd-open', disabledReason: 'No web address is set.' }],
-    });
+    // Without an address the backend offers no link, so there is nothing to open.
+    const unlinked = await mount(outOfSync);
     expect(syncRow(unlinked.overview).querySelector('a')).toBeNull();
   });
 

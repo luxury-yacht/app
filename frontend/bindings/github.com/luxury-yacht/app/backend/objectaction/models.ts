@@ -12,10 +12,9 @@ export interface FamilyActionAvailability {
 
 /**
  * FamilyWebLink is one web page an object offers, as its details or hydrated row
- * report it: its address, or the reason it cannot be opened.
+ * report it. A family offers a link only when it can build the page's address.
  */
 export interface FamilyWebLink {
     "id": string;
-    "url"?: string;
-    "disabledReason"?: string;
+    "url": string;
 }

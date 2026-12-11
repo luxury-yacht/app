@@ -38,9 +38,8 @@ type FamilyWebLinkDefinition struct {
 }
 
 // FamilyWebLink is one web page an object offers, as its details or hydrated row
-// report it: its address, or the reason it cannot be opened.
+// report it. A family offers a link only when it can build the page's address.
 type FamilyWebLink struct {
-	ID             string `json:"id"`
-	URL            string `json:"url,omitempty"`
-	DisabledReason string `json:"disabledReason,omitempty"`
+	ID  string `json:"id"`
+	URL string `json:"url"`
 }

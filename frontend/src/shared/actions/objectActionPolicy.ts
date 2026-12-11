@@ -48,8 +48,7 @@ export interface FamilyActionItem {
 export interface FamilyWebLinkItem {
   id: string;
   label: string;
-  url?: string;
-  disabledReason?: string;
+  url: string;
 }
 
 export interface ObjectActionData {
@@ -377,9 +376,9 @@ const resolveFamilyActions = (
 // writes nothing, so no permission gates it; one the vocabulary does not know is
 // left out.
 const resolveFamilyWebLinks = (object: ObjectActionData): FamilyWebLinkItem[] =>
-  (object.familyWebLinks ?? []).flatMap(({ id, url, disabledReason }) => {
+  (object.familyWebLinks ?? []).flatMap(({ id, url }) => {
     const definition = FAMILY_WEB_LINK_DEFINITIONS[id];
-    return definition ? [{ id, label: definition.label, url, disabledReason }] : [];
+    return definition ? [{ id, label: definition.label, url }] : [];
   });
 
 const hasActionSection = ({
