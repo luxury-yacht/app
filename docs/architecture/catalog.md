@@ -378,8 +378,9 @@ Family specifics:
   Application's last operation (`status.operationState`, with who started it)
   is part of its facts; `status.history` is not read. Its
   managed resources (Details only) open only objects this cluster's catalog
-  confirms (`ObjectLookup.Confirmed`: a row kept from before a partial
-  discovery failure may be gone) by group, kind, Argo CD's recorded namespace
+  confirms (`ObjectLookup.Confirmed`, false before the catalog's first
+  listing, outside the namespace scope, when listing is denied, and for a row
+  kept from before a partial discovery failure, which may be gone) by group, kind, Argo CD's recorded namespace
   and name, at the version the catalog lists, and only when the destination Argo CD recorded with them
   (`status.sync.comparedTo.destination`, not `spec.destination`, which can
   change before Argo CD compares again) is the cluster holding the

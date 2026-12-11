@@ -511,8 +511,6 @@ func TestObjectHeaderMetadataLinksTheArgoCDApplicationTheCatalogHolds(t *testing
 	}
 }
 
-// argoCDApplicationInArgoNamespace is an Application in Argo CD's own
-// namespace that deploys to the cluster holding it.
 // argoCDApplicationInArgoNamespace is Application argocd/shop, compared against
 // this cluster and listing the DBInstance default/my-db it deploys.
 func argoCDApplicationInArgoNamespace() *unstructured.Unstructured {

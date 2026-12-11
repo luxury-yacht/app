@@ -150,9 +150,9 @@ Rules:
   only another installation could have written), and the Application's own
   resource list (`status.resources`) includes the object as compared against
   this cluster (`status.sync.comparedTo.destination`, the same rule as its
-  managed-resource rows). Names and an unset ID do not prove which controller
-  applied the object; the Application's list does. A same-named Application
-  of another installation or controller is never linked; an Application,
+  managed-resource rows). Names and an unset ID do not show which controller
+  applied the object, but only an Application whose own list includes it
+  claims it. A same-named Application that does not is never linked; an Application,
   settings or registrations the caller cannot read leave the name
   display-only. Both writers of the cached header (the header
   fetch and custom-resource details) project it through one method

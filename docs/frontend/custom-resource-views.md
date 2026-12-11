@@ -175,6 +175,7 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Application and that cluster's catalog confirms the object, core kinds
   included; Argo CD also lists objects its manifests want before they exist,
   and the catalog keeps rows it could not re-list after a discovery failure.
+  Rows stay display-only until the catalog's first listing finishes.
   That cluster's servers are
   `https://kubernetes.default.svc` and the API address the app connects to
   (`RestConfig.Host`, case-insensitive), since Argo CD often registers the
@@ -184,7 +185,12 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   uncertain destinations (both name and server set, unreadable or ambiguous
   registrations) and objects the catalog does not hold stay display-only. A
   name destination reads the cluster registrations below only when the
-  Application records resources.
+  Application records resources. Argo CD records only the name it compared
+  against, so a name is resolved through today's registrations: if one is
+  re-pointed from another cluster to this one, rows can open same-named
+  objects here until Argo CD compares again. Accepted (John, 2026-12-11):
+  making name destinations display-only would drop every link for
+  Applications that target a cluster by name, such as `in-cluster`.
 - Source cards lead with a Git / Helm / OCI chip, then the repository's path
   as the title and its host as meta; the full address is the title's tooltip.
   Name, Path, Chart, Revision and Ref are labelled rows. An `http`/`https`

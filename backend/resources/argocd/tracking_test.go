@@ -177,3 +177,26 @@ func resourceJSON(raw string) *unstructured.Unstructured {
 	}
 	return object
 }
+
+// Argo CD omits an empty group and namespace from status.resources (core kinds,
+// cluster-scoped kinds), so those objects must still match their entries.
+func TestArgoCDCreditsMatchHowArgoCDRecordsCoreAndClusterScopedObjects(t *testing.T) {
+	for _, test := range []struct{ name, object, trackingID, entry string }{
+		{"a core kind", `{"apiVersion":"v1","kind":"Service","metadata":{"name":"web","namespace":"store"}}`,
+			"shop:/Service:store/web", `{"version":"v1","kind":"Service","namespace":"store","name":"web"}`},
+		{"a cluster-scoped kind", `{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"reader"}}`,
+			"shop:rbac.authorization.k8s.io/ClusterRole:/reader", `{"group":"rbac.authorization.k8s.io","version":"v1","kind":"ClusterRole","name":"reader"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			application := resourceJSON(`{"apiVersion":"argoproj.io/v1alpha1","kind":"Application",
+				"metadata":{"name":"shop","namespace":"argocd"},
+				"status":{"controllerNamespace":"argocd","sync":{"comparedTo":{"destination":{"server":"https://kubernetes.default.svc"}}},
+					"resources":[` + test.entry + `]}}`)
+			object := resourceJSON(test.object)
+			require.NoError(t, unstructured.SetNestedField(object.Object, test.trackingID, "metadata", "annotations", trackingAnnotation))
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), argoSettings("argocd", ""))
+
+			require.True(t, NewResolver("cluster-a", client).Credits(context.Background(), application, object, testAPIServer))
+		})
+	}
+}
