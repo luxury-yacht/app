@@ -6,6 +6,7 @@
  */
 
 import '@shared/components/tables/GridTableRowDetail.css';
+import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable.types';
 import { getGridTableRowDetailId } from '@shared/components/tables/GridTable.utils';
 
@@ -41,15 +42,11 @@ export function withRowDetailToggle<T>(
           onClick={() => options.onToggle(item)}
         >
           {column.render(item)}
-          <svg
+          <ChevronRightIcon
+            width={14}
+            height={14}
             className="gridtable-row-detail-toggle__chevron"
-            viewBox="0 0 8 8"
-            width="8"
-            height="8"
-            aria-hidden="true"
-          >
-            <path d="M2 1 L6 4 L2 7 Z" fill="currentColor" />
-          </svg>
+          />
         </button>
       );
     },

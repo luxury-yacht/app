@@ -74,14 +74,17 @@
   gap: 6px;
 }
 
+/* The caret icon carries its own side bearing; the negative margins keep the
+   gap after the count close to the sidebar caret's, and the toggle as wide as
+   it was with the earlier 8px triangle, which auto-width already fits. */
 .gridtable-row-detail-toggle__chevron {
   flex: none;
+  margin: 0 -3px;
   transition: transform var(--transition-fast);
 }
 
 .gridtable-row-detail-toggle[aria-expanded="true"] .gridtable-row-detail-toggle__chevron {
   transform: rotate(90deg);
-  color: var(--color-accent);
 }
 
 /* The parent table already makes room for docked panels; a nested table must not again. */
