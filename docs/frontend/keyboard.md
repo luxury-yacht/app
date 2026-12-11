@@ -155,8 +155,12 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
   process-wide and native-window work crosses to the backend.
 - `ApplicationMenuShortcuts` is the single Windows/Linux accelerator owner for
   workspace and panel windows. On macOS its registrations appear in help but
-  are dispatch-disabled (the native menu owns them). A panel keeps dispatch
-  disabled until the native panel acknowledges readiness.
+  are dispatch-disabled (the native menu owns them). A menu entry's
+  `backupAccelerators` (the command palette's Cmd/Ctrl+Shift+P behind its
+  Cmd/Ctrl+K) are not shown in menus and have no native item, so this owner
+  dispatches them on every platform with the same menu-shortcut routing; help
+  lists them after the menu key. A panel keeps dispatch disabled until the
+  native panel acknowledges readiness.
 - Menu accelerators get the active surface's first chance, then may cross
   `suppressShortcuts`. They never implicitly dismiss a modal, dropdown, or
   context menu; a reacting surface receives the typed command identity. The

@@ -12,6 +12,9 @@ export interface ApplicationMenuCommandItem {
   command: backend.ApplicationMenuCommand;
   label: string;
   accelerator?: ApplicationMenuAccelerator;
+  // Extra keys for the same command. Menus show only `accelerator`; no native
+  // menu item owns these, so the renderer dispatches them on every platform.
+  backupAccelerators?: ApplicationMenuAccelerator[];
 }
 
 export interface ApplicationMenuSeparator {
@@ -127,7 +130,8 @@ export const buildApplicationMenuSections = (
       items: [
         {
           label: 'Command Palette',
-          accelerator: primary('p', true),
+          accelerator: primary('k'),
+          backupAccelerators: [primary('p', true)],
           command: command.ApplicationMenuCommandCommandPalette,
         },
         separator('palette'),
@@ -218,29 +222,41 @@ export const buildApplicationMenuSections = (
   return sections;
 };
 
+export type ResolvedApplicationMenuAccelerator = Required<
+  Pick<ApplicationMenuCommandItem, 'command' | 'label'>
+> &
+  ApplicationMenuAccelerator;
+
+const menuCommandItems = (includeDebug: boolean): ApplicationMenuCommandItem[] =>
+  buildApplicationMenuSections(false, includeDebug).flatMap((section) =>
+    section.items.filter(isApplicationMenuCommandItem)
+  );
+
+const resolveAccelerator = (
+  entry: ApplicationMenuCommandItem,
+  { macModifiers, ...accelerator }: ApplicationMenuAccelerator,
+  macPlatform: boolean
+): ResolvedApplicationMenuAccelerator => ({
+  command: entry.command,
+  label: entry.label,
+  ...accelerator,
+  modifiers: macPlatform && macModifiers ? macModifiers : accelerator.modifiers,
+});
+
 export const applicationMenuAccelerators = (
   includeDebug = import.meta.env.DEV,
   macPlatform = false
-): Array<
-  Required<Pick<ApplicationMenuCommandItem, 'command' | 'label'>> & ApplicationMenuAccelerator
-> =>
-  buildApplicationMenuSections(false, includeDebug).flatMap((section) =>
-    section.items.flatMap((entry) => {
-      if (
-        !isApplicationMenuCommandItem(entry) ||
-        !entry.accelerator ||
-        entry.accelerator.dispatchFromFrontend === false
-      ) {
-        return [];
-      }
-      const { macModifiers, ...accelerator } = entry.accelerator;
-      return [
-        {
-          command: entry.command,
-          label: entry.label,
-          ...accelerator,
-          modifiers: macPlatform && macModifiers ? macModifiers : accelerator.modifiers,
-        },
-      ];
-    })
+): ResolvedApplicationMenuAccelerator[] =>
+  menuCommandItems(includeDebug).flatMap((entry) =>
+    entry.accelerator && entry.accelerator.dispatchFromFrontend !== false
+      ? [resolveAccelerator(entry, entry.accelerator, macPlatform)]
+      : []
+  );
+
+export const applicationMenuBackupAccelerators = (
+  includeDebug = import.meta.env.DEV,
+  macPlatform = false
+): ResolvedApplicationMenuAccelerator[] =>
+  menuCommandItems(includeDebug).flatMap((entry) =>
+    (entry.backupAccelerators ?? []).map((backup) => resolveAccelerator(entry, backup, macPlatform))
   );

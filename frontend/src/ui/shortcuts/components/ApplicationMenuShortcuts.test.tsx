@@ -87,11 +87,7 @@ describe('ApplicationMenuShortcuts', () => {
       ['w', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandClose],
       [',', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandSettings],
       ['q', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandQuit],
-      [
-        'p',
-        { shiftKey: true },
-        backend.ApplicationMenuCommand.ApplicationMenuCommandCommandPalette,
-      ],
+      ['k', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandCommandPalette],
       ['=', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandZoomIn],
       ['-', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandZoomOut],
       ['0', {}, backend.ApplicationMenuCommand.ApplicationMenuCommandZoomReset],
@@ -119,9 +115,27 @@ describe('ApplicationMenuShortcuts', () => {
     );
   });
 
+  it('keeps Cmd/Ctrl+Shift+P opening the command palette on every platform', async () => {
+    const palette = backend.ApplicationMenuCommand.ApplicationMenuCommandCommandPalette;
+    await renderShortcuts();
+    press('p', { shiftKey: true });
+    expect(mocks.execute.mock.calls.map(([command]) => command)).toEqual([palette]);
+
+    // macOS: no native menu item owns the backup, so the renderer dispatches it,
+    // while menu accelerators stay with the native menu.
+    mocks.execute.mockClear();
+    mocks.isMac.mockReturnValue(true);
+    await renderShortcuts();
+    press('w', { ctrlKey: false, metaKey: true });
+    press('k', { ctrlKey: false, metaKey: true });
+    press('p', { ctrlKey: false, metaKey: true, shiftKey: true });
+    expect(mocks.execute.mock.calls.map(([command]) => command)).toEqual([palette]);
+  });
+
   it('does not dispatch before a panel window is ready or for repeated keydown events', async () => {
     await renderShortcuts(false);
     press('w');
+    press('p', { shiftKey: true });
     expect(mocks.execute).not.toHaveBeenCalled();
 
     await renderShortcuts(true);
@@ -164,7 +178,8 @@ describe('ApplicationMenuShortcuts', () => {
     expect(
       groups.map(({ category, shortcuts }) => [category, shortcuts.map(({ key }) => key)])
     ).toEqual([
-      ['Search', ['p', 'f']],
+      // The menu's ⌘K is listed before the ⇧⌘P backup.
+      ['Search', ['k', 'p', 'f']],
       ['Windows & Panels', ['n', 'o', 'o', 'w', 'm', 'b', 'q']],
       ['Zoom', ['=', '-', '0']],
       ['Resource Data', ['d']],
@@ -175,6 +190,9 @@ describe('ApplicationMenuShortcuts', () => {
     expect(windows[1].modifiers).toEqual(expect.objectContaining({ meta: true, shift: false }));
     expect(windows[2].modifiers).toEqual(expect.objectContaining({ meta: true, shift: true }));
     expect(groups[0].shortcuts[0].modifiers).toEqual(
+      expect.objectContaining({ meta: true, shift: false })
+    );
+    expect(groups[0].shortcuts[1].modifiers).toEqual(
       expect.objectContaining({ meta: true, shift: true })
     );
     expect(groups[4].shortcuts[1].modifiers).toEqual(
