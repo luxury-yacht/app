@@ -117,6 +117,8 @@ func argoCDTableSummary(facts *argocd.Facts, status resourcemodel.ResourceStatus
 		spec = facts.Application.Spec
 		summary.Sync = facts.Application.Sync
 		summary.SyncPresentation = facts.Application.SyncPresentation
+		autoSync := spec.SyncPolicy.AutoSyncEnabled()
+		summary.AutoSync = &autoSync
 	}
 	if facts.ApplicationSet != nil {
 		spec = facts.ApplicationSet.Template

@@ -45,6 +45,14 @@ type SyncPolicy struct {
 	Automated   *AutomatedSync `json:"automated,omitempty"`
 	SyncOptions []string       `json:"syncOptions,omitempty"`
 }
+
+// AutoSyncEnabled reports Argo CD's rule for automated sync: the automated block is
+// set and not disabled (an unset enabled means enabled).
+func (policy *SyncPolicy) AutoSyncEnabled() bool {
+	return policy != nil && policy.Automated != nil &&
+		(policy.Automated.Enabled == nil || *policy.Automated.Enabled)
+}
+
 type AutomatedSync struct {
 	Enabled    *bool `json:"enabled,omitempty"`
 	Prune      bool  `json:"prune"`

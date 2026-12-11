@@ -302,6 +302,7 @@ export interface ArgoCDSummary {
   healthPresentation?: string;
   sync?: string;
   syncPresentation?: string;
+  autoSync?: boolean;
   project?: string;
   destination?: string;
   destinationNamespace?: string;

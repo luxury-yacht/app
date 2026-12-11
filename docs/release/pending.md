@@ -10,8 +10,10 @@
   - The sync status and the Managed Resources heading in the Details tab have a link icon that opens the same page.
 - Objects deployed by Argo CD show the Application that manages them in the Details tab.
 - Argo CD Applications show their last sync (result, time, who started it and Argo CD's message) in the Details tab's Sync section.
+- The Argo CD table has an Auto Sync column showing whether each Application syncs automatically.
 
 ### Changed
 
+- The Argo CD table's Sync column is now called Status.
 - The command palette now opens with Cmd/Ctrl+K, and the menus show that shortcut.
   - Cmd/Ctrl+Shift+P still opens it too.

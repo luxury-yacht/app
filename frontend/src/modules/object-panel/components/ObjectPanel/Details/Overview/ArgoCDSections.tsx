@@ -361,26 +361,29 @@ function LastSync({ operation }: Readonly<{ operation?: ArgoCDOperation }>) {
   }
   const time = operation.finishedAt || operation.startedAt;
   return (
-    <fieldset className="operator-group" aria-label="Last Sync">
-      <legend className="operator-subtitle">Last Sync</legend>
-      <Fields
-        fields={[
-          [
-            'Status',
-            operation.phase ? (
-              <Badge
-                key="phase"
-                value={operation.phase}
-                presentation={operation.phasePresentation}
-              />
-            ) : undefined,
-          ],
-          ['Time', time ? formatFullDate(time) : undefined],
-          ['Synced By', syncInitiator(operation)],
-          ['Message', operation.message],
-        ]}
-      />
-    </fieldset>
+    <>
+      <div className="overview-separator" aria-hidden="true" />
+      <fieldset className="operator-group" aria-label="Last Sync">
+        <legend className="operator-subtitle">Last Sync</legend>
+        <Fields
+          fields={[
+            [
+              'Status',
+              operation.phase ? (
+                <Badge
+                  key="phase"
+                  value={operation.phase}
+                  presentation={operation.phasePresentation}
+                />
+              ) : undefined,
+            ],
+            ['Time', time ? formatFullDate(time) : undefined],
+            ['Synced By', syncInitiator(operation)],
+            ['Message', operation.message],
+          ]}
+        />
+      </fieldset>
+    </>
   );
 }
 

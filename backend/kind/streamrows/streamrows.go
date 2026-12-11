@@ -311,10 +311,12 @@ type NamespaceCustomSummary struct {
 
 // ArgoCDSummary holds the focused fields used by the Argo CD table.
 type ArgoCDSummary struct {
-	Health               string `json:"health,omitempty"`
-	HealthPresentation   string `json:"healthPresentation,omitempty"`
-	Sync                 string `json:"sync,omitempty"`
-	SyncPresentation     string `json:"syncPresentation,omitempty"`
+	Health             string `json:"health,omitempty"`
+	HealthPresentation string `json:"healthPresentation,omitempty"`
+	Sync               string `json:"sync,omitempty"`
+	SyncPresentation   string `json:"syncPresentation,omitempty"`
+	// AutoSync is set for Applications only: whether Argo CD syncs automatically.
+	AutoSync             *bool  `json:"autoSync,omitempty"`
 	Project              string `json:"project,omitempty"`
 	Destination          string `json:"destination,omitempty"`
 	DestinationNamespace string `json:"destinationNamespace,omitempty"`

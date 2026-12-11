@@ -325,7 +325,7 @@ describe('NsViewCustom', () => {
     expect(deleteConfirmation()).toBeUndefined();
   });
 
-  it('lists the namespace’s Argo CD objects with the sync and health each one reports', async () => {
+  it('lists the namespace’s Argo CD objects with the sync, health and auto sync each one reports', async () => {
     const application: CustomObject = {
       group: 'argoproj.io',
       version: 'v1alpha1',
@@ -339,9 +339,15 @@ describe('NsViewCustom', () => {
           syncPresentation: 'ready',
           health: 'Degraded',
           healthPresentation: 'error',
+          autoSync: true,
           project: 'production',
         },
       },
+    };
+    const manualApplication: CustomObject = {
+      ...application,
+      name: 'checkout',
+      hydrated: { argoCD: { sync: 'OutOfSync', syncPresentation: 'warning', autoSync: false } },
     };
     const applicationSet: CustomObject = {
       ...application,
@@ -351,7 +357,7 @@ describe('NsViewCustom', () => {
       hydrated: { argoCD: { project: 'production' } },
     };
     discoverFamilies(['argocd']);
-    serveCustomResources([application, applicationSet, rdsInstance], {
+    serveCustomResources([application, manualApplication, applicationSet, rdsInstance], {
       argocd: ['argoproj.io'],
     });
     await start({ namespace: 'team-a', view: 'argocd' });
@@ -369,17 +375,26 @@ describe('NsViewCustom', () => {
         rows().find((row) => row.querySelector('[data-column="name"]')?.textContent === name),
         `expected the ${name} row`
       ).querySelector(`[data-column="${column}"]`)?.textContent;
+    const header = (column: string) =>
+      view.container
+        .querySelector(`.grid-cell-header[data-column="${column}"] .gridtable-header-label`)
+        ?.textContent?.trim();
+    // The sync column is headed Status; Auto Sync says whether Argo CD syncs on its own.
+    expect([header('sync'), header('autoSync')]).toEqual(['Status', 'Auto Sync']);
     // A synced Application can still be degraded: each signal is its own.
     expect([cellText('storefront', 'sync'), cellText('storefront', 'health')]).toEqual([
       'Synced',
       'Degraded',
     ]);
-    // An object that reports neither shows neither.
-    expect([cellText('storefront-set', 'sync'), cellText('storefront-set', 'health')]).toEqual([
-      '-',
-      '-',
+    expect([cellText('storefront', 'autoSync'), cellText('checkout', 'autoSync')]).toEqual([
+      'Enabled',
+      'Disabled',
     ]);
-    expect(rows()).toHaveLength(2);
+    // An object that reports none of them shows none.
+    expect(
+      ['sync', 'health', 'autoSync'].map((column) => cellText('storefront-set', column))
+    ).toEqual(['-', '-', '-']);
+    expect(rows()).toHaveLength(3);
   });
 
   it('refreshes an Argo CD Application from its row menu, held to the row’s object', async () => {

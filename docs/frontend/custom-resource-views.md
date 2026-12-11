@@ -122,8 +122,12 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   AppProject CRDs only; other Argo products sharing `argoproj.io` are excluded.
   Namespace and All Namespaces views share one table; `namespace-argocd` has its
   own registered persistence key.
-- Table columns separate Sync, Health, Project, Destination, and Target
-  Namespace. Health and sync are independent backend projections (a synced
+- Table columns separate Health, Status (sync status; the column key stays
+  `sync`), Auto Sync, Project, Destination, and Target Namespace. Auto Sync is
+  an Enabled (green) or Disabled (info) chip for Applications only, from the
+  row's `autoSync`, which the backend sets with Argo CD's rule
+  (`argocd.SyncPolicy.AutoSyncEnabled`: automated set and not disabled).
+  Health and sync are independent backend projections (a synced
   Application can be degraded). ApplicationSet health follows ErrorOccurred and
   ResourcesUpToDate conditions; AppProject has no inferred health.
 - Content: Application sources, destination, declared sync policy, resolved

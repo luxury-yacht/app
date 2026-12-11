@@ -102,7 +102,8 @@
   padding: 0.75rem 0 0 0;
 }
 
-.operator-group:first-child > legend {
+.operator-group:first-child > legend,
+.overview-separator + .operator-group > legend {
   padding-top: 0;
 }
 
