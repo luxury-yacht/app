@@ -499,11 +499,6 @@ function ManagedResources({ facts }: Readonly<{ facts: ArgoCDApplicationFacts }>
   const groups = groupManagedResources(facts.resources);
   return (
     <Section title="Managed Resources">
-      {!!facts.resourceHealthUnreported && (
-        <p className="operator-note">
-          Argo CD stores per-resource health outside the Application, so it is not shown here.
-        </p>
-      )}
       {groups.map((group) => {
         const heading = managedResourceGroupHeading(group, groups);
         return (

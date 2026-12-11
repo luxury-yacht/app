@@ -33,9 +33,6 @@ func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructu
 		return
 	}
 	application := facts.Application
-	// With the appTree source, Argo CD keeps per-resource health out of the
-	// Application, so absent health means unknown, not healthy.
-	application.ResourceHealthUnreported = crdfacts.Text(object.Object, "status", "resourceHealthSource") == "appTree"
 	entries, _, _ := unstructured.NestedSlice(object.Object, "status", "resources")
 	if len(entries) == 0 {
 		return // Nothing to link, so no need to read cluster registrations.

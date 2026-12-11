@@ -99,7 +99,11 @@
 
 .operator-group > legend {
   margin-bottom: var(--spacing-sm);
-  padding: 0;
+  padding: 0.75rem 0 0 0;
+}
+
+.operator-group:first-of-type > legend {
+  padding-top: 0;
 }
 
 /* Rows that lead with their status chips; the chips take the width they need and every

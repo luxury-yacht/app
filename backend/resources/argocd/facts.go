@@ -62,10 +62,8 @@ type ApplicationFacts struct {
 	Operation          *Operation                  `json:"operation,omitempty"`
 	ApplicationSet     *resourcemodel.ResourceLink `json:"applicationSet,omitempty"`
 	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
-	// Resources and ResourceHealthUnreported are filled for details only, by
-	// Resolver.EnrichManagedResources.
-	Resources                []ManagedResource `json:"resources,omitempty"`
-	ResourceHealthUnreported bool              `json:"resourceHealthUnreported,omitempty"`
+	// Resources is filled for details only, by Resolver.EnrichManagedResources.
+	Resources []ManagedResource `json:"resources,omitempty"`
 	// History is filled for details only, by BuildDetailFacts.
 	History []SyncHistoryEntry `json:"history,omitempty"`
 }

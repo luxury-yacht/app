@@ -116,14 +116,14 @@ Done 2026-12-10. Contract now lives in `docs/frontend/custom-resource-views.md`
       (the in-cluster server, the API address the app connects to, or a
       name Argo CD resolves to either). Any other or uncertain destination
       emits display-only links.
-- [x] When `resourceHealthSource` is `appTree`, mark health as not reported
-      rather than empty or healthy.
+- [x] When `resourceHealthSource` is `appTree`, rows show no health. The note
+      that explained this was removed 2026-12-11 (John).
 - [x] Overview: a Managed Resources section after Sync Policy, in the
       backend's problems-first order, grouped by kind with status chips first
       (picked from Storybook variants for narrow panels).
 - [x] Tests: resolved links for core and custom kinds, cluster-scoped kinds
       without a namespace, display-only for unresolved kinds and remote
-      destinations, `appTree` health, problem-first ordering, gateway wiring.
+      destinations, problem-first ordering, gateway wiring.
 
 ### Phase 2 — Family actions (shared mechanism)
 

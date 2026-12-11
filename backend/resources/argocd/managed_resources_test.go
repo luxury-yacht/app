@@ -119,7 +119,6 @@ func TestManagedResourcesLinkObjectsInTheViewedClusterProblemsFirst(t *testing.T
 	// Argo CD marks every live hook as requiring pruning because hooks are never
 	// in the rendered manifests; that is bookkeeping, not pending cleanup.
 	require.False(t, byName["migrate"].RequiresPruning)
-	require.False(t, application.ResourceHealthUnreported)
 	require.Equal(t, int64(8), *application.ResourceCount)
 	// Each kind is looked up once per request, so an unserved kind costs one discovery miss.
 	require.Equal(t, 1, resolver.lookups[schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}])
@@ -166,11 +165,4 @@ func TestManagedResourcesOpenOnlyForTheClusterThatHoldsTheApplication(t *testing
 			require.Equal(t, "web", link.Display.Name)
 		})
 	}
-}
-
-func TestManagedResourcesMarkHealthKeptInTheResourceTree(t *testing.T) {
-	application := enrichManaged(t, secretClient(t), clusterResolver(), `{"server":"https://kubernetes.default.svc"}`,
-		`{"resourceHealthSource":"appTree","resources":[{"group":"apps","version":"v1","kind":"Deployment","namespace":"store","name":"web","status":"Synced"}]}`)
-	require.True(t, application.ResourceHealthUnreported)
-	require.Empty(t, application.Resources[0].Health)
 }

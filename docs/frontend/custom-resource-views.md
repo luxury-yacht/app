@@ -157,9 +157,10 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   Argo CD's order within a level; groups follow their first row, so the view
   never re-sorts. Hooks never carry requires-pruning: Argo CD sets it on every
   live hook because hooks are never in the rendered manifests.
-  Kinds without an Argo CD health check show no health. When
-  `status.resourceHealthSource` is `appTree`, a note says per-resource health
-  is not on the Application instead of leaving it to read as healthy.
+  Kinds without an Argo CD health check show no health, and neither does any
+  row when `status.resourceHealthSource` is `appTree` (Argo CD 3.0's default),
+  since per-resource health is then not on the Application. No note explains
+  this (John, 2026-12-11).
 - Sync History section (details snapshot only, after Managed Resources): one card per
   `status.history` entry, newest first as the backend orders it (Argo CD
   appends and keeps 10 unless `revisionHistoryLimit` says otherwise). Title is

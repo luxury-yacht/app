@@ -186,7 +186,6 @@ export interface ArgoCDApplicationFacts {
   applicationSet?: ResourceLink;
   resourceCount?: number;
   resources?: Array<ArgoCDManagedResource>;
-  resourceHealthUnreported?: boolean;
   history?: Array<ArgoCDSyncHistoryEntry>;
 }
 

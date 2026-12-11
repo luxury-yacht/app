@@ -263,7 +263,6 @@ describe('Argo CD overview', () => {
     resources: NonNullable<
       NonNullable<CustomResourceDetails['argoCD']>['application']
     >['resources'],
-    resourceHealthUnreported?: boolean,
     history?: NonNullable<NonNullable<CustomResourceDetails['argoCD']>['application']>['history']
   ): CustomResourceDetails => ({
     ...base,
@@ -277,7 +276,6 @@ describe('Argo CD overview', () => {
         syncPresentation: 'warning',
         resourceCount: resources?.length,
         resources,
-        resourceHealthUnreported,
         history,
       },
     },
@@ -355,32 +353,6 @@ describe('Argo CD overview', () => {
     ]);
   });
 
-  it('does not present missing per-resource health as healthy when Argo CD keeps it in the resource tree', async () => {
-    const { tab } = await mount(
-      managedApplication(
-        [
-          {
-            resource: {
-              ref: {
-                clusterId: dev.clusterId,
-                group: 'apps',
-                version: 'v1',
-                kind: 'Deployment',
-                resource: 'deployments',
-                namespace: 'store',
-                name: 'web',
-              },
-            },
-            sync: 'Synced',
-            syncPresentation: 'ready',
-          },
-        ],
-        true
-      )
-    );
-    expect(section(tab, 'Managed Resources').querySelector('.operator-note')).not.toBeNull();
-  });
-
   it('lists past syncs in the order given, each with when, who and what it deployed', async () => {
     const history = [
       { id: 3, revisions: ['ccc333'], deployedAt: '2026-12-03T12:00:00Z' },
@@ -393,7 +365,7 @@ describe('Argo CD overview', () => {
       { id: 1, revisions: ['aaa111'], deployedAt: '2026-12-01T10:00:00Z', automated: true },
     ];
 
-    const { tab } = await mount(managedApplication([], false, history));
+    const { tab } = await mount(managedApplication([], history));
 
     expect(cards(section(tab, 'Sync History'))).toEqual([
       {
