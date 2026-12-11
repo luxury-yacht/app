@@ -16,6 +16,7 @@ import type {
   ArgoCDApplicationSetFacts,
   ArgoCDApplicationSpec,
   ArgoCDAutomatedSync,
+  ArgoCDCondition,
   ArgoCDDestination,
   ArgoCDFacts,
   ArgoCDGenerator,
@@ -96,7 +97,7 @@ function ArgoCDPageLink({
 
 // The Overview's status rows; an Application's health and sync status are its Sync section.
 // Argo CD's conditions as chips, each message on hover.
-const conditionsValue = (conditions?: ArgoCDFacts['conditions']) =>
+const conditionsValue = (conditions?: ArgoCDCondition[]) =>
   conditions?.length ? (
     <ConditionChips
       key="conditions"
@@ -430,7 +431,7 @@ function ApplicationSync({
   webLinks,
 }: Readonly<{
   facts: ArgoCDApplicationFacts;
-  conditions?: ArgoCDFacts['conditions'];
+  conditions?: ArgoCDCondition[];
   webLinks?: readonly FamilyWebLink[];
 }>) {
   return (
@@ -602,7 +603,7 @@ function ApplicationSections({
   webLinks,
 }: Readonly<{
   facts: ArgoCDApplicationFacts;
-  conditions?: ArgoCDFacts['conditions'];
+  conditions?: ArgoCDCondition[];
   webLinks?: readonly FamilyWebLink[];
 }>) {
   return (
