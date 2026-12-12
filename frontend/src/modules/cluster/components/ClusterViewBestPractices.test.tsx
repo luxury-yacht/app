@@ -229,12 +229,13 @@ describe('ClusterViewBestPractices', () => {
       'Runs privileged',
       'No memory limit',
     ]);
-    const guidance = requireValue(BEST_PRACTICE_CHECKS['best-practice-privileged'], 'guidance');
-    await click(cards[0]?.querySelector('button[aria-expanded]'), 'the Runs privileged card');
-    // Where it fails, without the object's name: the row already names it.
+    // Where it fails shows on the closed card, without the object's name: the
+    // row already names it.
     expect(cards[0]?.querySelector('.best-practice-card__cause')?.textContent).toBe(
       'container "agent" must not set securityContext.privileged=true'
     );
+    const guidance = requireValue(BEST_PRACTICE_CHECKS['best-practice-privileged'], 'guidance');
+    await click(cards[0]?.querySelector('button[aria-expanded]'), 'the Runs privileged card');
     expect(cards[0]?.textContent).toContain(guidance.why);
 
     await click(

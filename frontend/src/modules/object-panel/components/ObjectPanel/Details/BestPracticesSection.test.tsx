@@ -117,22 +117,23 @@ describe('the Best Practices section', () => {
     expect(chipOf(requireValue(root, 'card'))).toBe('restricted');
   });
 
-  it('opens a check to show its cause, its risk and how to fix it', async () => {
+  it('shows where a check fails, and opens it to show its risk and how to fix it', async () => {
     await open(deployment, failing);
     const card = requireValue(cards(section())[0], 'the host-namespaces card');
     const guidance = requireValue(
       BEST_PRACTICE_CHECKS['best-practice-host-namespaces'],
       'guidance'
     );
-    // A closed card shows only the check, its severity and its category.
-    expect(card.textContent).not.toContain('hostNetwork=true');
+    const cause = () => card.querySelector('.best-practice-card__cause')?.textContent;
+    // A closed card still says where it fails, without the object's name: the
+    // panel already names it.
+    expect(cause()).toBe('hostNetwork=true');
     expect(card.textContent).not.toContain(guidance.why);
 
     await act(async () => headingOf(card).click());
 
     expect(headingOf(card).getAttribute('aria-expanded')).toBe('true');
-    // Where it fails, without the object's name: the panel already names it.
-    expect(card.querySelector('.best-practice-card__cause')?.textContent).toBe('hostNetwork=true');
+    expect(cause()).toBe('hostNetwork=true');
     expect(card.textContent).toContain(guidance.why);
     for (const step of guidance.fix) {
       expect(card.textContent).toContain(step);
@@ -141,7 +142,7 @@ describe('the Best Practices section', () => {
 
     await act(async () => headingOf(card).click());
 
-    expect(card.textContent).not.toContain('hostNetwork=true');
+    expect(cause()).toBe('hostNetwork=true');
     expect(card.textContent).not.toContain(guidance.why);
   });
 

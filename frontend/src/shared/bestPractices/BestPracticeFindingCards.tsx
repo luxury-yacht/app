@@ -3,13 +3,14 @@
  *
  * One object's Best Practices checks as cards, shared by its Details section
  * and its open row in the Best Practices table. Each card names the check, its
- * severity and category; it opens to its cause (where it fails; both places
- * already name the object), then says
- * its risk and how to fix it. The guidance and severity come from
- * the backend check registry through the generated table, keyed by check ID.
+ * severity and category, and its cause (where it fails; both places already
+ * name the object); it opens to say its risk and how to fix it. The guidance
+ * and severity come from the backend check registry through the generated
+ * table, keyed by check ID.
  * Restricted policy requirements are not findings, so they carry no severity.
  */
 
+import { OperatorFields } from '@modules/object-panel/components/ObjectPanel/Details/Overview/shared/OperatorOverview';
 import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
 import Tooltip from '@shared/components/Tooltip';
@@ -22,6 +23,8 @@ import {
   type BestPracticeCheckDefinition,
   type BestPracticeSeverity,
 } from './bestPracticeChecks.generated';
+// The Details tab loads lazily, so the table's row detail brings its label/value styles itself.
+import '@modules/object-panel/components/ObjectPanel/Details/DetailsTab.css';
 import '@modules/object-panel/components/ObjectPanel/Details/Overview/shared/OverviewBlocks.css';
 import '@modules/object-panel/components/ObjectPanel/Details/Overview/shared/OperatorOverview.css';
 import './BestPracticeFindingCards.css';
@@ -40,7 +43,7 @@ const RESTRICTED_HELP =
 
 function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
   if (steps.length === 1) {
-    return <p className="operator-message">{steps[0]}</p>;
+    return <span>{steps[0]}</span>;
   }
   return (
     <ol className="best-practice-card__steps">
@@ -48,6 +51,15 @@ function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
         <li key={step}>{step}</li>
       ))}
     </ol>
+  );
+}
+
+function Fix({ check }: Readonly<{ check: BestPracticeCheckDefinition }>) {
+  return (
+    <>
+      <FixSteps steps={check.fix} />
+      {check.example ? <pre className="best-practice-card__example">{check.example}</pre> : null}
+    </>
   );
 }
 
@@ -74,37 +86,31 @@ function CardChip({
   return <StatusChip variant={severity.variant}>{severity.label}</StatusChip>;
 }
 
-function Guidance({ check }: Readonly<{ check: BestPracticeCheckDefinition }>) {
-  return (
-    <>
-      <div className="overview-stacked">
-        <div className="operator-subtitle">Risk</div>
-        <p className="operator-message">{check.why}</p>
-      </div>
-      <div className="overview-stacked">
-        <div className="operator-subtitle">Fix</div>
-        <FixSteps steps={check.fix} />
-        {check.example ? <pre className="best-practice-card__example">{check.example}</pre> : null}
-      </div>
-    </>
-  );
-}
+// Field values are built outside the fields list, as the Details sections'
+// operatorLink and operatorDate values are.
+const causeValue = (message: string) =>
+  message ? <span className="best-practice-card__cause">{message}</span> : null;
 
-// An open card: where the check fails, then its risk and how to fix it.
+const fixValue = (guidance: BestPracticeCheckDefinition | undefined) =>
+  guidance ? <Fix check={guidance} /> : null;
+
+// Where the check fails, shown open or closed, then, once opened, its risk
+// and how to fix it: labels in one column, their text in the other, as the
+// Details tab's fields are.
 function CardBody({
   id,
   message,
-  check,
-}: Readonly<{ id: string; message: string; check: BestPracticeCheckDefinition | undefined }>) {
+  guidance,
+}: Readonly<{ id: string; message: string; guidance: BestPracticeCheckDefinition | undefined }>) {
   return (
     <div id={id} className="best-practice-card__body">
-      {message ? (
-        <div className="overview-stacked">
-          <div className="operator-subtitle">Cause</div>
-          <p className="operator-message best-practice-card__cause">{message}</p>
-        </div>
-      ) : null}
-      {check ? <Guidance check={check} /> : null}
+      <OperatorFields
+        fields={[
+          ['Cause:', causeValue(message)],
+          ['Risk:', guidance?.why],
+          ['Fix:', fixValue(guidance)],
+        ]}
+      />
     </div>
   );
 }
@@ -116,7 +122,8 @@ function FindingCard({
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const check = BEST_PRACTICE_CHECKS[cause.type];
-  const showBody = open && (Boolean(cause.message) || check !== undefined);
+  const guidance = open ? check : undefined;
+  const showBody = Boolean(cause.message) || guidance !== undefined;
   return (
     <div className={`overview-card best-practice-card ${cardModifier(check, restricted)}`.trim()}>
       <button
@@ -135,7 +142,7 @@ function FindingCard({
           </StatusChip>
         </span>
       </button>
-      {showBody ? <CardBody id={bodyId} message={cause.message} check={check} /> : null}
+      {showBody ? <CardBody id={bodyId} message={cause.message} guidance={guidance} /> : null}
     </div>
   );
 }

@@ -9,7 +9,6 @@
 }
 
 .best-practice-card {
-  gap: var(--spacing-xs);
   border-top: 12px solid var(--color-bg-tertiary);
   border-left: 1px solid var(--color-bg-tertiary);
   /* border-top-left-radius: var(--border-radius-lg);
@@ -104,10 +103,36 @@
   padding-bottom: var(--spacing-xs);
 }
 
-.best-practice-card__body .operator-message,
-.best-practice-card__steps {
-  font-size: var(--font-size-sm);
+/* Values use the Details field style; a YAML example scrolls inside its
+   column rather than widening the card. */
+.best-practice-card__body .overview-value {
+  min-width: 0;
   line-height: 1.45;
+}
+
+/* One look in Details and in the table's row detail. Details wraps the cards
+   in its .operator-overview section, whose rules restyle any overview card's
+   gap, field labels and label column (OperatorOverview.css); these selectors
+   are more specific, so the cards keep their own look there too. */
+.best-practice-cards .overview-card.best-practice-card {
+  gap: var(--spacing-xs);
+}
+
+/* Values have a taller line height than labels, so each label lines up with
+   its value's first line of text rather than the top of its box. */
+.best-practice-cards .best-practice-card__body .overview-item {
+  align-items: baseline;
+}
+
+/* Cause, Risk and Fix take the Details field label's colour and size, but
+   not its bold or uppercase, in a column narrower than its usual 7rem because
+   the labels are short. */
+.best-practice-cards .best-practice-card__body .overview-item .overview-label {
+  flex: none;
+  min-width: 2.5rem;
+  font-size: var(--font-size-normal);
+  font-weight: var(--font-weight-normal);
+  text-transform: none;
 }
 
 .best-practice-card__steps {

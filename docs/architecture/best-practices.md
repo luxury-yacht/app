@@ -136,9 +136,10 @@ A delegated object says it is checked on its workload's template.
   when it is stale).
 - `frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx` shows one
   object's checks as cards, each with a left stripe in its severity's colour:
-  the check, with its severity and category chips at the right. A card opens
-  to its Cause (where it fails, without the object's name, which Details and
-  the table row already show), Risk and Fix sections. Cards start closed.
+  the check, with its severity and category chips at the right, then its
+  Cause (where it fails, without the object's name, which Details and the
+  table row already show). A card opens to its Risk and Fix sections. Cards
+  start closed.
   Restricted gaps carry a Restricted chip and a dashed border instead of a
   severity, and their heading's help icon says what the list is.
 - Details render the cards in the Best Practices section. The table's Checks
