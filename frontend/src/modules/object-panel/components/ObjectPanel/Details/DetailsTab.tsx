@@ -140,9 +140,13 @@ const DetailsTab: React.FC<DetailsTabProps> = ({
           </div>
         )}
 
-        {!!bestPractices && (
+        {!!bestPractices && !!objectData && (
           <div className="details-section-spaced">
-            <BestPracticesSection bestPractices={bestPractices} />
+            <BestPracticesSection
+              bestPractices={bestPractices}
+              kind={objectData.kind}
+              name={objectData.name}
+            />
           </div>
         )}
 

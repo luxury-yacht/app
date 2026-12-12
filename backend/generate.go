@@ -20,6 +20,10 @@ package backend
 // support, action eligibility) are generated from the kind registry.
 //go:generate go run ./internal/genkindfacets/cmd -out ../frontend/src/shared/kinds/kindFacets.generated.ts
 
+// The frontend's Best Practices check table (label, category, severity, why it
+// matters, how to fix it) is generated from the backend check registry.
+//go:generate go run ./internal/genbestpractices/cmd -out ../frontend/src/shared/bestPractices/bestPracticeChecks.generated.ts
+
 // The frontend's app-preference contract (keys, types, defaults, bounds,
 // allowed values) and its parity vectors are generated from the preference
 // schema in internal/preferenceschema.

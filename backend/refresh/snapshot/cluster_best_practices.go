@@ -754,12 +754,13 @@ func bestPracticeSortValue(row BestPracticeFinding, field string) string {
 	}
 }
 
-// bestPracticeCheckSortValue orders objects by the worst check they fail (the
-// registry's fixed order), then by name.
+// bestPracticeCheckSortValue orders objects by the worst check they fail
+// (severity, then the registry's fixed order), then by name. Causes arrive
+// worst first, so the first one decides.
 func bestPracticeCheckSortValue(row BestPracticeFinding) string {
-	worst := len(bestpractices.Checks())
+	worst := bestpractices.Precedence("")
 	if len(row.Causes) > 0 {
-		worst = bestpractices.Rank(bestpractices.CheckID(row.Causes[0].Type))
+		worst = bestpractices.Precedence(bestpractices.CheckID(row.Causes[0].Type))
 	}
 	return fmt.Sprintf("%04d\x00%s", worst, strings.ToLower(row.Ref.Name))
 }

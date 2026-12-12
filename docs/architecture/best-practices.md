@@ -17,9 +17,22 @@ prevents.
 ## Checks
 
 `backend/bestpractices/registry.go` holds the categories and checks in display
-order, worst first within each category; it is the only ranking. There is no
-severity: no chips, column or filter. Check IDs are persisted as ignore-rule
-finding types, so they never change once released.
+order, worst first within each category. Each check also carries a fixed
+severity and its guidance: why it matters, the steps to fix it, and an optional
+manifest example. Check IDs are persisted as ignore-rule finding types, so they
+never change once released.
+
+Severity is a property of the check, never of the object:
+
+- **High**: every baseline Security check.
+- **Medium**: the restricted Security checks, Bare pod, No readiness probe
+  behind a Service, Several replicas no PodDisruptionBudget, No memory limit,
+  BestEffort.
+- **Low**: Image tag latest or none, No memory request, No CPU request.
+
+`bestpractices.Precedence` (severity, then display order) orders every cause
+list and the table's default sort. Severity shows as a chip on each finding;
+there is no Severity column or filter.
 
 | Category | Checks, in order | Source |
 | --- | --- | --- |
@@ -106,11 +119,31 @@ and never sends a full set; degraded past the sync deadline counts as syncing.
 The object-details payload carries `bestPractices` for the checked kinds. The
 provider's live read checks the object; the builder joins the result with the
 same index, namespace level, Services, budgets and ignore rules, so the section
-lists exactly the view's findings for it. Below them, "To meet Restricted" lists
+lists exactly the view's findings for it, as the same cards the table's open row
+shows (see Presentation). Below them, "To meet Restricted" lists
 the Security checks it would also need to pass when its namespace is below
 restricted. Those are not findings: no ignore rule hides them, they never reach
 the view, and they wait for namespace levels like Security findings.
 A delegated object says it is checked on its workload's template.
+
+## Presentation
+
+- Findings reach the frontend as check IDs, labels and where they fail; the
+  severity and guidance never ride on table or Details payloads. They come from
+  `frontend/src/shared/bestPractices/bestPracticeChecks.generated.ts`, which
+  `backend/internal/genbestpractices` renders from the registry
+  (`go generate ./backend`; `TestGeneratedBestPracticeChecksAreCurrent` fails
+  when it is stale).
+- `frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx` shows one
+  object's checks as cards: the check, its severity chip and category, then the
+  object's kind, name and where it fails. A card opens to show why the check
+  matters and how to fix it. Cards start closed. Restricted gaps carry a
+  Restricted chip instead of a severity.
+- Details render the cards in the Best Practices section. The table's Checks
+  column is the row's check count and opens the same cards under the row (the
+  Workloads/Nodes row-detail pattern: open rows persist per cluster and close
+  when their object leaves the table); the Failing column lists the labels and
+  sorts by the worst cause.
 
 ## Ignores, queries and freshness
 
@@ -121,7 +154,8 @@ A delegated object says it is checked on its workload's template.
   are still labelled.
 - The table is a standard query-backed table with the standard filter bar:
   Category and Check facets (options in registry order), Kind, Namespace and
-  search. Default sort is the worst check each object fails, then name.
+  search. Default sort is each object's first cause by `Precedence` (its worst
+  severity, then display order), then name.
 - The index rings the domain's doorbell only when served findings can change:
   a check result, namespace level, selector (namespace or canonical form) or
   ignore rule changes. Pod status churn and Service label churn never ring.
@@ -130,11 +164,13 @@ A delegated object says it is checked on its workload's template.
 
 ## Ownership
 
-- Checks and registry: `backend/bestpractices/`
+- Checks, registry, severity and guidance: `backend/bestpractices/`
+- Generated frontend check table: `backend/internal/genbestpractices/`
 - Index, joins and domain: `backend/refresh/snapshot/cluster_best_practices.go`,
   `cluster_best_practices_joins.go`
 - Details join: `backend/refresh/snapshot/object_details.go`,
   `backend/object_detail_provider.go`
 - View: `frontend/src/modules/cluster/components/ClusterViewBestPractices.tsx`;
   Details section:
-  `frontend/src/modules/object-panel/components/ObjectPanel/Details/BestPracticesSection.tsx`
+  `frontend/src/modules/object-panel/components/ObjectPanel/Details/BestPracticesSection.tsx`;
+  finding cards: `frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx`

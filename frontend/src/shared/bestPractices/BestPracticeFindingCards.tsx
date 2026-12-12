@@ -1,0 +1,151 @@
+/**
+ * frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx
+ *
+ * One object's Best Practices checks as cards, shared by its Details section
+ * and its open row in the Best Practices table. Each card names the check, its
+ * severity and category, and the object and where it fails; it opens to say
+ * why the check matters and how to fix it. The guidance and severity come from
+ * the backend check registry through the generated table, keyed by check ID.
+ * "To meet Restricted" gaps are not findings, so they carry no severity.
+ */
+
+import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
+import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
+import { withStableListKeys } from '@shared/utils/stableListKeys';
+import { useId, useState } from 'react';
+import type { BestPracticeCause } from '@/core/refresh/types';
+import {
+  BEST_PRACTICE_CATEGORY_LABELS,
+  BEST_PRACTICE_CHECKS,
+  type BestPracticeCheckDefinition,
+  type BestPracticeSeverity,
+} from './bestPracticeChecks.generated';
+import '@modules/object-panel/components/ObjectPanel/Details/Overview/shared/OverviewBlocks.css';
+import '@modules/object-panel/components/ObjectPanel/Details/Overview/shared/OperatorOverview.css';
+import './BestPracticeFindingCards.css';
+
+const SEVERITY_CHIPS: Record<BestPracticeSeverity, { variant: StatusChipVariant; label: string }> =
+  {
+    high: { variant: 'unhealthy', label: 'High' },
+    medium: { variant: 'warning', label: 'Medium' },
+    low: { variant: 'info', label: 'Low' },
+  };
+
+interface Subject {
+  kind: string;
+  name: string;
+}
+
+function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
+  if (steps.length === 1) {
+    return <p className="operator-message">{steps[0]}</p>;
+  }
+  return (
+    <ol className="best-practice-card__steps">
+      {steps.map((step) => (
+        <li key={step}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
+// A finding's severity, or for a Restricted gap, which is not a finding, that.
+function CardChip({
+  check,
+  restricted,
+}: Readonly<{ check: BestPracticeCheckDefinition | undefined; restricted: boolean }>) {
+  if (restricted) {
+    return <StatusChip variant="info">Restricted</StatusChip>;
+  }
+  if (!check) {
+    return null;
+  }
+  const severity = SEVERITY_CHIPS[check.severity];
+  return <StatusChip variant={severity.variant}>{severity.label}</StatusChip>;
+}
+
+function Guidance({ id, check }: Readonly<{ id: string; check: BestPracticeCheckDefinition }>) {
+  return (
+    <div id={id} className="best-practice-card__body">
+      <div className="overview-stacked">
+        <div className="operator-subtitle">Why it matters</div>
+        <p className="operator-message">{check.why}</p>
+      </div>
+      <div className="overview-stacked">
+        <div className="operator-subtitle">How to fix</div>
+        <FixSteps steps={check.fix} />
+        {check.example ? <pre className="best-practice-card__example">{check.example}</pre> : null}
+      </div>
+    </div>
+  );
+}
+
+function FindingCard({
+  cause,
+  subject,
+  restricted,
+}: Readonly<{ cause: BestPracticeCause; subject: Subject; restricted: boolean }>) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const check = BEST_PRACTICE_CHECKS[cause.type];
+  const where = [`${subject.kind} ${subject.name}`.trim(), cause.message]
+    .filter(Boolean)
+    .join(' › ');
+  const showGuidance = open && check !== undefined;
+  return (
+    <div
+      className={`overview-card best-practice-card${restricted ? ' best-practice-card--restricted' : ''}`}
+    >
+      <button
+        type="button"
+        className="overview-card-header best-practice-card__heading"
+        aria-expanded={open}
+        aria-controls={showGuidance ? bodyId : undefined}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <ChevronRightIcon width={14} height={14} className="best-practice-card__chevron" />
+        <span className="overview-card-title">{cause.label}</span>
+        <CardChip check={check} restricted={restricted} />
+        <span className="overview-card-tag">
+          {BEST_PRACTICE_CATEGORY_LABELS[cause.category] ?? cause.category}
+        </span>
+      </button>
+      {where ? <span className="overview-card-meta best-practice-card__where">{where}</span> : null}
+      {showGuidance ? <Guidance id={bodyId} check={check} /> : null}
+    </div>
+  );
+}
+
+function CardList({
+  causes,
+  subject,
+  restricted = false,
+}: Readonly<{ causes: readonly BestPracticeCause[]; subject: Subject; restricted?: boolean }>) {
+  return withStableListKeys([...causes], (cause) => cause.type).map(({ key, value: cause }) => (
+    <FindingCard key={key} cause={cause} subject={subject} restricted={restricted} />
+  ));
+}
+
+export default function BestPracticeFindingCards({
+  subject,
+  findings,
+  restricted = [],
+}: Readonly<{
+  /** The checked object, named on each card. */
+  subject: Subject;
+  findings: readonly BestPracticeCause[];
+  /** Checks it would also need to pass to meet Restricted. */
+  restricted?: readonly BestPracticeCause[];
+}>) {
+  return (
+    <div className="overview-card-list best-practice-cards">
+      <CardList causes={findings} subject={subject} />
+      {restricted.length > 0 && (
+        <section className="overview-card-list" aria-label="To meet Restricted">
+          <h3 className="metadata-label best-practice-cards__subhead">To meet Restricted</h3>
+          <CardList causes={restricted} subject={subject} restricted />
+        </section>
+      )}
+    </div>
+  );
+}

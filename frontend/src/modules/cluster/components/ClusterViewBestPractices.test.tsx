@@ -3,8 +3,9 @@
  *
  * The cluster Best Practices view: it sits right after Attention in the
  * sidebar with no count badge, lists the visible cluster's findings from the
- * backend query (worst check first), shows every check an object fails and
- * where, opens a finding's object with complete identity from its Name link,
+ * backend query (worst check first), opens an object's row to show each check
+ * it fails as a card (where it fails, why and how to fix it), opens a
+ * finding's object with complete identity from its Name link,
  * ignores a check for the object, the cluster, or every cluster through the
  * ignore store it shares with Attention, reports an ignore or restore the
  * backend rejects, and lists and restores only its own rules from the
@@ -12,8 +13,9 @@
  * through the sidebar, over a faked backend (test-utils/appState).
  */
 
+import { BEST_PRACTICE_CHECKS } from '@shared/bestPractices/bestPracticeChecks.generated';
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AttentionIgnoreRules,
   BestPracticeFinding,
@@ -107,6 +109,28 @@ const lastQuery = () => {
   return { scope, params: new URLSearchParams(scope.slice(scope.indexOf('?') + 1)) };
 };
 
+/** The Best Practices domain rings its clock; the view re-queries after the stream's coalescing window. */
+const ringFindings = async (version: string) => {
+  const subscription = requireValue(
+    app.streams.active().find((key) => key.startsWith('cluster-best-practices ')),
+    'expected the Best Practices stream'
+  );
+  await act(async () => {
+    app.streams.ring(
+      'cluster-best-practices',
+      subscription.slice(subscription.indexOf(' ') + 1),
+      'object',
+      version
+    );
+    // Signals apply after the stream's coalescing window (resourceStreamManager.ts UPDATE_COALESCE_MS).
+    await vi.advanceTimersByTimeAsync(500);
+  });
+  await app.settle();
+};
+
+const cardsOf = (name: string) =>
+  view.container.querySelector(`[aria-label="Best practice checks for ${name}"]`);
+
 const tableRows = () => Array.from(view.container.querySelectorAll<HTMLElement>('.gridtable-row'));
 const cellOf = (row: HTMLElement, column: string) =>
   requireValue(
@@ -141,6 +165,10 @@ const buttonNamed = (label: string, within: ParentNode = document.body) =>
   );
 
 const ignoredDialog = () => document.body.querySelector<HTMLElement>('.attention-ignored-modal');
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
@@ -179,16 +207,69 @@ describe('ClusterViewBestPractices', () => {
     expect(params.get('sortDirection')).toBe('asc');
   });
 
-  it('shows every check an object fails and where it fails', async () => {
+  it('opens an object’s row to show each check it fails, where, and how to fix it', async () => {
     serveFindings([finding()]);
     await start();
+    const row = requireValue(tableRows()[0], 'expected a finding');
+    expect(cellOf(row, 'check').textContent).toBe('Privileged containers · No memory limit');
 
-    const cell = cellOf(requireValue(tableRows()[0], 'expected a finding'), 'check');
-    const labels = cell.querySelector('.attention-finding-labels')?.textContent ?? '';
-    const details = cell.querySelector('.attention-finding-details')?.textContent ?? '';
-    expect(labels).toContain('Privileged containers');
-    expect(labels).toContain('No memory limit');
-    expect(details).toContain('container "agent" must not set securityContext.privileged=true');
+    await click(
+      cellOf(row, 'checkCount').querySelector('[aria-label="Show 2 checks for node-agent"]'),
+      'the checks toggle'
+    );
+
+    const detail = requireValue(
+      view.container.querySelector<HTMLElement>(
+        '[aria-label="Best practice checks for node-agent"]'
+      ),
+      'expected the row’s checks'
+    );
+    const cards = Array.from(detail.querySelectorAll<HTMLElement>('.best-practice-card'));
+    expect(cards.map((card) => card.querySelector('.overview-card-title')?.textContent)).toEqual([
+      'Privileged containers',
+      'No memory limit',
+    ]);
+    expect(cards[0]?.textContent).toContain(
+      'DaemonSet node-agent › container "agent" must not set securityContext.privileged=true'
+    );
+    const guidance = requireValue(BEST_PRACTICE_CHECKS['best-practice-privileged'], 'guidance');
+    await click(cards[0]?.querySelector('button[aria-expanded]'), 'the Privileged containers card');
+    expect(cards[0]?.textContent).toContain(guidance.why);
+
+    await click(
+      cellOf(row, 'checkCount').querySelector('[aria-label="Hide 2 checks for node-agent"]'),
+      'the checks toggle'
+    );
+
+    expect(
+      view.container.querySelector('[aria-label="Best practice checks for node-agent"]')
+    ).toBeNull();
+  });
+
+  it('closes an object’s checks when its row leaves the table', async () => {
+    vi.useFakeTimers();
+    const stopServing = serveFindings([finding()]);
+    await start();
+    await click(
+      cellOf(requireValue(tableRows()[0], 'expected a finding'), 'checkCount').querySelector(
+        '[aria-label="Show 2 checks for node-agent"]'
+      ),
+      'the checks toggle'
+    );
+    expect(cardsOf('node-agent')).not.toBeNull();
+
+    // node-agent is fixed: it no longer fails a check.
+    stopServing();
+    const stopServingNone = serveFindings([]);
+    await ringFindings('2');
+    expect(tableRows()).toEqual([]);
+
+    // Should it fail again, it returns with its checks closed.
+    stopServingNone();
+    serveFindings([finding()]);
+    await ringFindings('3');
+    expect(tableRows()).toHaveLength(1);
+    expect(cardsOf('node-agent')).toBeNull();
   });
 
   it('opens the finding’s object with complete identity from its Name link', async () => {

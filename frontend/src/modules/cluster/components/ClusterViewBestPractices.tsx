@@ -3,17 +3,23 @@ import { useNamespaceColumnLink } from '@modules/namespace/components/useNamespa
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { selectPayloadRows } from '@modules/resource-grid/typedResourceQueryScope';
+import { useClearHiddenRowSelection } from '@modules/resource-grid/useClearHiddenRowSelection';
+import { useOpenRowDetails } from '@modules/resource-grid/useOpenRowDetails';
 import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/useQueryBackedResourceGridTable';
+import BestPracticeFindingCards from '@shared/bestPractices/BestPracticeFindingCards';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import type { IconBarItem } from '@shared/components/IconBar/IconBar';
 import { SettingsIcon } from '@shared/components/icons/SharedIcons';
 import * as cf from '@shared/components/tables/columnFactories';
-import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
+import type { GridColumnDefinition, GridTableRowDetail } from '@shared/components/tables/GridTable';
+import { withRowDetailToggle } from '@shared/components/tables/rowDetailToggle';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { kindDisplayName } from '@shared/kinds/kindDisplay';
+import { getKindColorClass } from '@shared/utils/kindBadgeColors';
 import {
   buildRequiredCanonicalObjectRowKey,
   buildRequiredObjectReference,
+  type ClusterObjectReference,
 } from '@shared/utils/objectIdentity';
 import { useCallback, useMemo, useState } from 'react';
 import type { BestPracticeFinding, ClusterBestPracticesSnapshot } from '@/core/refresh/types';
@@ -28,28 +34,24 @@ import {
 import { usePreference } from '@/core/settings/usePreference';
 import { errorHandler } from '@/utils/errorHandler';
 import AttentionIgnoredModal from './AttentionIgnoredModal';
-// The Checks cell uses Attention's finding cell styles.
-import './ClusterViewAttention.css';
+
+const VIEW_ID = 'cluster-best-practices';
 
 const getFindingNamespace = (row: BestPracticeFinding) => row.ref.namespace;
 
-// Each failing check's label, and below it where the check fails, in the
-// registry's worst-first order the backend sends.
-const renderChecks = (row: BestPracticeFinding) => {
-  const causes = row.causes ?? [];
-  return (
-    <div className="attention-finding-cell">
-      <span className="attention-finding-labels">
-        {causes.map((cause) => cause.label).join(' · ') || '-'}
-      </span>
-      {causes.length > 0 && (
-        <span className="attention-finding-details">
-          {causes.map((cause) => cause.message).join(' · ')}
-        </span>
-      )}
-    </div>
-  );
-};
+// Each failing check's label, in the worst-first order the backend sends.
+const failingLabels = (row: BestPracticeFinding) =>
+  (row.causes ?? []).map((cause) => cause.label).join(' · ') || '-';
+
+const checkCount = (row: BestPracticeFinding) => String((row.causes ?? []).length);
+
+// An open row shows the object's checks as the cards its Details section uses.
+const renderFindingCards = (row: BestPracticeFinding) => (
+  <BestPracticeFindingCards
+    subject={{ kind: row.ref.kind, name: row.ref.name }}
+    findings={row.causes ?? []}
+  />
+);
 
 export default function ClusterViewBestPractices() {
   const { selectedClusterId } = useKubeconfig();
@@ -79,6 +81,30 @@ export default function ClusterViewBestPractices() {
     (row: BestPracticeFinding) => navigateToView(objectReference(row)),
     [navigateToView, objectReference]
   );
+  const keyExtractor = useCallback(
+    (row: BestPracticeFinding) =>
+      buildRequiredCanonicalObjectRowKey(row.ref, { fallbackClusterId: selectedClusterId }),
+    [selectedClusterId]
+  );
+  const rowKeyOf = useCallback(
+    (ref: ClusterObjectReference) =>
+      buildRequiredCanonicalObjectRowKey(ref, { fallbackClusterId: selectedClusterId }),
+    [selectedClusterId]
+  );
+  // A row's checks open under it, and stay open per cluster until it closes.
+  const {
+    openKeys: openRowKeys,
+    toggle: toggleOpenRow,
+    closeKeys: closeOpenRows,
+  } = useOpenRowDetails({
+    clusterId: selectedClusterId ?? '',
+    viewId: VIEW_ID,
+    keyOf: rowKeyOf,
+  });
+  const toggleFindingCards = useCallback(
+    (row: BestPracticeFinding) => toggleOpenRow(objectReference(row)),
+    [objectReference, toggleOpenRow]
+  );
 
   const columns = useMemo<GridColumnDefinition<BestPracticeFinding>[]>(() => {
     const result: GridColumnDefinition<BestPracticeFinding>[] = [
@@ -99,27 +125,46 @@ export default function ClusterViewBestPractices() {
         (row) => row.ref.namespace || '-',
         namespaceColumnLink
       ),
-      {
-        key: 'check',
-        header: 'Checks',
-        sortable: true,
-        render: renderChecks,
-      },
+      withRowDetailToggle<BestPracticeFinding>(
+        { key: 'checkCount', header: 'Checks', render: checkCount },
+        {
+          getRowKey: keyExtractor,
+          isOpen: (row) => openRowKeys.includes(keyExtractor(row)),
+          onToggle: toggleFindingCards,
+          getLabel: (row, open) =>
+            `${open ? 'Hide' : 'Show'} ${checkCount(row)} checks for ${row.ref.name}`,
+          getText: checkCount,
+        }
+      ),
+      cf.createTextColumn('check', 'Failing', failingLabels),
       cf.createAgeColumn<BestPracticeFinding>('age', 'Age', (row) => row.age),
     ];
     return cf.withColumnSizing(result, {
       kind: { autoWidth: true },
       name: { width: 220 },
       namespace: { width: 180 },
+      checkCount: { autoWidth: true },
       check: { width: 420 },
       age: { autoWidth: true },
     });
-  }, [namespaceColumnLink, navigateObject, openObject, useShortResourceNames]);
+  }, [
+    keyExtractor,
+    namespaceColumnLink,
+    navigateObject,
+    openObject,
+    openRowKeys,
+    toggleFindingCards,
+    useShortResourceNames,
+  ]);
 
-  const keyExtractor = useCallback(
-    (row: BestPracticeFinding) =>
-      buildRequiredCanonicalObjectRowKey(row.ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
+  const rowDetail = useMemo<GridTableRowDetail<BestPracticeFinding>>(
+    () => ({
+      openRowKeys,
+      render: renderFindingCards,
+      getLabel: (row) => `Best practice checks for ${row.ref.name}`,
+      getGroupClassName: (row) => getKindColorClass(row.ref.kind),
+    }),
+    [openRowKeys]
   );
 
   const getCustomContextMenuItems = useCallback(
@@ -193,7 +238,7 @@ export default function ClusterViewBestPractices() {
     domain: 'cluster-best-practices',
     label: 'Best Practices',
     selectRows: selectPayloadRows,
-    viewId: 'cluster-best-practices',
+    viewId: VIEW_ID,
     columns,
     keyExtractor,
     showKindDropdown: true,
@@ -202,6 +247,14 @@ export default function ClusterViewBestPractices() {
     defaultSortDirection: 'asc',
     diagnosticsLabel: 'Best Practices',
     viewActions,
+  });
+
+  // A fixed or ignored object's row leaves the table; its checks close with it.
+  useClearHiddenRowSelection({
+    selectedKeys: openRowKeys,
+    source,
+    keyExtractor,
+    onClear: closeOpenRows,
   });
 
   const ignoreRules = queryPayload?.ignoreRules ?? {
@@ -224,6 +277,8 @@ export default function ClusterViewBestPractices() {
         filteredEmptyState={filteredEmptyState}
         enableContextMenu
         getCustomContextMenuItems={getCustomContextMenuItems}
+        rowDetail={rowDetail}
+        onRowExpandToggle={toggleFindingCards}
       />
       <AttentionIgnoredModal
         isOpen={ignoredModalOpen}

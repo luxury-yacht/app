@@ -1,0 +1,108 @@
+/* Best Practices finding cards (BestPracticeFindingCards.tsx): the shared
+   overview-card frame, with a heading that opens the card's guidance. */
+
+/* In a table row's detail the content is capped at the table's height, so
+   long guidance scrolls inside the cards rather than being cut off. */
+.best-practice-cards {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.best-practice-card {
+  gap: var(--spacing-xs);
+}
+
+.best-practice-card--restricted {
+  border-style: dashed;
+}
+
+.best-practice-card__heading {
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--border-radius-sm);
+  background: none;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.best-practice-card__heading:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.best-practice-card__heading .overview-card-tag {
+  margin-left: auto;
+}
+
+.best-practice-card__chevron {
+  flex: none;
+  margin: 0 -3px;
+  color: var(--color-text-secondary);
+  transition: transform var(--transition-fast);
+}
+
+.best-practice-card__heading[aria-expanded="true"] .best-practice-card__chevron {
+  transform: rotate(90deg);
+}
+
+/* Indented past the chevron, so the text lines up under the check's name. */
+.best-practice-card__where,
+.best-practice-card__body {
+  padding-left: 20px;
+}
+
+.best-practice-card__where {
+  overflow-wrap: anywhere;
+}
+
+.best-practice-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding-top: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
+}
+
+.best-practice-card__body .operator-message,
+.best-practice-card__steps {
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.best-practice-card__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-text);
+}
+
+.best-practice-card__example {
+  margin: var(--spacing-xs) 0 0;
+  padding: var(--spacing-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-mono);
+  line-height: 1.35;
+  color: var(--color-text);
+  background-color: var(--color-bg-tertiary);
+  border-radius: var(--border-radius-sm);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* Guidance is meant to be copied into a manifest. */
+.app .best-practice-card__body,
+.app .best-practice-card__body *,
+.app .best-practice-card__where {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.best-practice-cards__subhead {
+  margin: var(--spacing-sm) 0 0;
+}

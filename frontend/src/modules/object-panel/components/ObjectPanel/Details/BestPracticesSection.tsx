@@ -4,25 +4,23 @@
  * A pod or workload's Best Practices checks, as the backend joined them for the
  * Best Practices view (backend/refresh/snapshot/cluster_best_practices.go
  * JoinObjectBestPractices): the checks it fails at its namespace's level, then
- * what it would also need to meet Restricted. Those are not findings, so they
- * can't be ignored.
+ * what it would also need to meet Restricted, as the cards its table row shows.
+ * The Restricted gaps are not findings, so they can't be ignored.
  */
 
-import { withStableListKeys } from '@shared/utils/stableListKeys';
-import type { BestPracticeCause, ObjectBestPractices } from '@/core/refresh/types.generated';
-import { FamilyDetailsSection, OperatorSection } from './Overview/shared/OperatorOverview';
+import BestPracticeFindingCards from '@shared/bestPractices/BestPracticeFindingCards';
+import type { ObjectBestPractices } from '@/core/refresh/types.generated';
 
-// Each check's label, with where it fails beneath when the check says.
-function CheckList({ causes }: Readonly<{ causes: readonly BestPracticeCause[] }>) {
-  return withStableListKeys([...causes], (cause) => cause.type).map(({ key, value: cause }) => (
-    <div key={key} className="overview-stacked">
-      <div className="operator-subtitle best-practice-check-label">{cause.label}</div>
-      {cause.message ? <p className="operator-message">{cause.message}</p> : null}
-    </div>
-  ));
+import { FamilyDetailsSection } from './Overview/shared/OperatorOverview';
+
+interface SectionProps {
+  bestPractices: ObjectBestPractices;
+  /** The object's kind and name, which each card names. */
+  kind: string;
+  name: string;
 }
 
-function FindingsSummary({ bestPractices }: Readonly<{ bestPractices: ObjectBestPractices }>) {
+function SectionBody({ bestPractices, kind, name }: Readonly<SectionProps>) {
   if (bestPractices.delegated) {
     return (
       <p className="operator-message operator-secondary">
@@ -31,31 +29,32 @@ function FindingsSummary({ bestPractices }: Readonly<{ bestPractices: ObjectBest
     );
   }
   const findings = bestPractices.findings ?? [];
-  if (findings.length === 0) {
-    return <p className="operator-message operator-secondary">Passes every check.</p>;
-  }
-  return <CheckList causes={findings} />;
-}
-
-const BestPracticesSection = ({
-  bestPractices,
-}: Readonly<{ bestPractices: ObjectBestPractices }>) => {
   const restricted = bestPractices.restricted ?? [];
   return (
-    <FamilyDetailsSection title="Best Practices">
-      {(bestPractices.issues ?? []).map((issue) => (
-        <p key={issue.kind} className="operator-message operator-secondary">
-          {`${issue.kind}: ${issue.message}`}
-        </p>
-      ))}
-      <FindingsSummary bestPractices={bestPractices} />
-      {restricted.length > 0 && (
-        <OperatorSection title="To meet Restricted">
-          <CheckList causes={restricted} />
-        </OperatorSection>
+    <>
+      {findings.length === 0 && (
+        <p className="operator-message operator-secondary">Passes every check.</p>
       )}
-    </FamilyDetailsSection>
+      {(findings.length > 0 || restricted.length > 0) && (
+        <BestPracticeFindingCards
+          subject={{ kind, name }}
+          findings={findings}
+          restricted={restricted}
+        />
+      )}
+    </>
   );
-};
+}
+
+const BestPracticesSection = (props: Readonly<SectionProps>) => (
+  <FamilyDetailsSection title="Best Practices">
+    {(props.bestPractices.issues ?? []).map((issue) => (
+      <p key={issue.kind} className="operator-message operator-secondary">
+        {`${issue.kind}: ${issue.message}`}
+      </p>
+    ))}
+    <SectionBody {...props} />
+  </FamilyDetailsSection>
+);
 
 export default BestPracticesSection;

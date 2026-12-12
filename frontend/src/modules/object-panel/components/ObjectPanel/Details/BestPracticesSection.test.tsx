@@ -1,14 +1,17 @@
 /**
  * frontend/src/modules/object-panel/components/ObjectPanel/Details/BestPracticesSection.test.tsx
  *
- * A pod or workload's Details tab lists the Best Practices checks it fails, as
- * the Best Practices view shows them, and below them what it would also need
- * to meet Restricted. A pod a workload created defers to the workload's
- * template, and kinds the view does not check have no section. Rendered inside
- * the real app shell and object panel; only the backend boundary is faked
- * (test-utils/appState).
+ * A pod or workload's Details tab lists the Best Practices checks it fails as
+ * cards, as the Best Practices view shows them: each names the object and where
+ * it fails, carries the check's severity, and opens to say why the check
+ * matters and how to fix it. Below them, apart and without severity, is what
+ * the object would also need to meet Restricted. A pod a workload created
+ * defers to the workload's template, and kinds the view does not check have no
+ * section. Rendered inside the real app shell and object panel; only the
+ * backend boundary is faked (test-utils/appState).
  */
 
+import { BEST_PRACTICE_CHECKS } from '@shared/bestPractices/bestPracticeChecks.generated';
 import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ObjectBestPractices } from '@/core/refresh/types';
@@ -19,6 +22,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { objectDetailOf } from '@/test-utils/objectDetail';
+import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
 let dev: TestCluster;
@@ -47,7 +51,7 @@ const failing: ObjectBestPractices = {
     {
       type: 'best-practice-run-as-non-root',
       category: 'security',
-      label: 'Running as root',
+      label: 'Can run as root',
       message: 'pod or container "app" must set securityContext.runAsNonRoot=true',
     },
   ],
@@ -72,10 +76,14 @@ const section = () =>
   view.container.querySelector<HTMLElement>(
     '.object-panel-body .object-panel-section[aria-label="Best Practices"]'
   );
+const cards = (within: Element | null) =>
+  Array.from(within?.querySelectorAll<HTMLElement>('.best-practice-card') ?? []);
 const checkLabels = (within: Element | null) =>
-  Array.from(within?.querySelectorAll('.best-practice-check-label') ?? []).map(
-    (label) => label.textContent
-  );
+  cards(within).map((card) => card.querySelector('.overview-card-title')?.textContent);
+const chipOf = (card: HTMLElement) =>
+  card.querySelector('.status-chip')?.textContent?.toLowerCase();
+const headingOf = (card: HTMLElement) =>
+  requireValue(card.querySelector<HTMLButtonElement>('button[aria-expanded]'), 'card heading');
 
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
@@ -90,9 +98,42 @@ describe('the Best Practices section', () => {
     await open(deployment, failing);
 
     const restricted = section()?.querySelector('[aria-label="To meet Restricted"]') ?? null;
-    expect(checkLabels(restricted)).toEqual(['Running as root']);
-    expect(section()?.textContent).toContain('hostNetwork=true');
-    expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Running as root']);
+    expect(checkLabels(restricted)).toEqual(['Can run as root']);
+    expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Can run as root']);
+    const [hostNamespaces, bestEffort, root] = cards(section());
+    expect(hostNamespaces?.textContent).toContain('Deployment web › hostNetwork=true');
+    // Severity comes from the backend check registry, through the generated table.
+    expect(chipOf(requireValue(hostNamespaces, 'card'))).toBe(
+      BEST_PRACTICE_CHECKS['best-practice-host-namespaces']?.severity
+    );
+    expect(chipOf(requireValue(bestEffort, 'card'))).toBe(
+      BEST_PRACTICE_CHECKS['best-practice-best-effort']?.severity
+    );
+    // Restricted gaps are not findings, so they carry no severity.
+    expect(chipOf(requireValue(root, 'card'))).toBe('restricted');
+  });
+
+  it('opens a check to say why it matters and how to fix it', async () => {
+    await open(deployment, failing);
+    const card = requireValue(cards(section())[0], 'the Host namespaces card');
+    const guidance = requireValue(
+      BEST_PRACTICE_CHECKS['best-practice-host-namespaces'],
+      'guidance'
+    );
+    expect(card.textContent).not.toContain(guidance.why);
+
+    await act(async () => headingOf(card).click());
+
+    expect(headingOf(card).getAttribute('aria-expanded')).toBe('true');
+    expect(card.textContent).toContain(guidance.why);
+    for (const step of guidance.fix) {
+      expect(card.textContent).toContain(step);
+    }
+    expect(card.querySelector('pre')?.textContent).toBe(guidance.example);
+
+    await act(async () => headingOf(card).click());
+
+    expect(card.textContent).not.toContain(guidance.why);
   });
 
   it('defers a pod a workload created to the workload’s template', async () => {

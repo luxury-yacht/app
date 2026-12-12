@@ -191,7 +191,7 @@ func checkSpec(meta *metav1.ObjectMeta, spec *corev1.PodSpec) []Failure {
 }
 
 func ordered(failures []Failure) Result {
-	sort.SliceStable(failures, func(i, j int) bool { return Rank(failures[i].Check) < Rank(failures[j].Check) })
+	sort.SliceStable(failures, func(i, j int) bool { return Precedence(failures[i].Check) < Precedence(failures[j].Check) })
 	return Result{Failures: failures}
 }
 

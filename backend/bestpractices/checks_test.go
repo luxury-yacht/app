@@ -121,6 +121,65 @@ func TestRegistryIDsAreUniqueAndCategorized(t *testing.T) {
 	}
 }
 
+// Every finding explains why it matters and how to fix it, so the card a user
+// opens is never empty.
+func TestEveryCheckExplainsWhyAndHowToFix(t *testing.T) {
+	for _, check := range Checks() {
+		if check.Why == "" {
+			t.Errorf("%s needs a why", check.ID)
+		}
+		if len(check.Fix) == 0 || slices.Contains(check.Fix, "") {
+			t.Errorf("%s needs fix steps, got %q", check.ID, check.Fix)
+		}
+	}
+}
+
+// Severity is fixed per check (John, 2026-12-12): every baseline Pod Security
+// check gives a container a way to reach the node, so it is High; the
+// restricted checks, and the app's own checks that cause outages or starve
+// neighbours, are Medium; the rest are Low.
+func TestSeverityFollowsTheAgreedRule(t *testing.T) {
+	own := map[CheckID]Severity{
+		CheckBarePod:            SeverityMedium,
+		CheckNoReadinessProbe:   SeverityMedium,
+		CheckNoDisruptionBudget: SeverityMedium,
+		CheckImageTag:           SeverityLow,
+		CheckNoMemoryLimit:      SeverityMedium,
+		CheckNoMemoryRequest:    SeverityLow,
+		CheckBestEffort:         SeverityMedium,
+		CheckNoCPURequest:       SeverityLow,
+	}
+	for _, check := range Checks() {
+		want, ok := own[check.ID]
+		switch check.Level {
+		case LevelBaseline:
+			want, ok = SeverityHigh, true
+		case LevelRestricted:
+			want, ok = SeverityMedium, true
+		}
+		if !ok {
+			t.Errorf("%s has no agreed severity", check.ID)
+			continue
+		}
+		if check.Severity != want {
+			t.Errorf("%s severity = %q, want %q", check.ID, check.Severity, want)
+		}
+	}
+}
+
+// Failures list the worst severity first, across categories, then in display
+// order: a missing memory limit (Medium) outranks a latest tag (Low) though
+// Reliability comes before Resources.
+func TestFailuresAreOrderedWorstSeverityFirst(t *testing.T) {
+	spec := restrictedPodSpec()
+	spec.Containers[0].Resources = corev1.ResourceRequirements{}
+	spec.Containers[0].Image = "app:latest"
+	want := []CheckID{CheckNoMemoryLimit, CheckBestEffort, CheckImageTag, CheckNoMemoryRequest, CheckNoCPURequest}
+	if got := failedChecks(CheckPod(ownedPod(spec))); !slices.Equal(got, want) {
+		t.Fatalf("failed checks = %v, want %v", got, want)
+	}
+}
+
 func TestSecurityChecksReportEachFailedPodSecurityCheck(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -227,7 +286,7 @@ func TestResourceChecks(t *testing.T) {
 		resources corev1.ResourceRequirements
 		want      []CheckID
 	}{
-		{"no resources", corev1.ResourceRequirements{}, []CheckID{CheckNoMemoryLimit, CheckNoMemoryRequest, CheckBestEffort, CheckNoCPURequest}},
+		{"no resources", corev1.ResourceRequirements{}, []CheckID{CheckNoMemoryLimit, CheckBestEffort, CheckNoMemoryRequest, CheckNoCPURequest}},
 		{"limits imply requests", corev1.ResourceRequirements{Limits: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"),
 		}}, nil},

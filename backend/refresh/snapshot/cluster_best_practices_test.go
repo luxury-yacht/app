@@ -370,7 +370,7 @@ func TestBestPracticesApplySharedIgnoreRules(t *testing.T) {
 	})
 	payload := f.build(t, nil, "?limit=50")
 	require.Equal(t, []string{string(bestpractices.CheckHostNamespaces)}, bestPracticeCauseTypes(bestPracticeRow(payload, "Deployment", "web")))
-	require.Equal(t, []string{string(bestpractices.CheckNoMemoryRequest), string(bestpractices.CheckBestEffort)},
+	require.Equal(t, []string{string(bestpractices.CheckBestEffort), string(bestpractices.CheckNoMemoryRequest)},
 		bestPracticeCauseTypes(bestPracticeRow(payload, "Deployment", "api")))
 	require.Equal(t, AttentionIgnoreRules{
 		ObjectFindings: []AttentionObjectFindingIgnore{
@@ -437,7 +437,9 @@ func TestBestPracticesFilterOptionsFollowTheRegistryOrder(t *testing.T) {
 }
 
 // Clicking a check or category filters the table to the objects failing it,
-// and the check sort orders objects by the worst check they fail, then name.
+// and the check sort orders objects by the worst check they fail (severity,
+// then display order), then name: alpha's missing memory limit (Medium)
+// outranks beta's latest tag (Low).
 func TestBestPracticesFilterAndSortByCheck(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
 	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
@@ -458,10 +460,10 @@ func TestBestPracticesFilterAndSortByCheck(t *testing.T) {
 		return result
 	}
 
-	require.Equal(t, []string{"gamma", "zeta", "beta", "alpha"}, names(f.build(t, nil, "?limit=50&sort=check&sortDirection=asc")))
+	require.Equal(t, []string{"gamma", "zeta", "alpha", "beta"}, names(f.build(t, nil, "?limit=50&sort=check&sortDirection=asc")))
 	require.Equal(t, []string{"gamma", "zeta"}, names(f.build(t, nil, "?limit=50&sort=check&facet.checks="+string(bestpractices.CheckHostNamespaces))))
 	require.Equal(t, []string{"alpha"}, names(f.build(t, nil, "?limit=50&sort=check&facet.categories=resources")))
-	require.Equal(t, []string{"gamma", "zeta", "beta", "alpha"}, names(f.build(t, nil, "")), "the unqueried window uses the same order")
+	require.Equal(t, []string{"gamma", "zeta", "alpha", "beta"}, names(f.build(t, nil, "")), "the unqueried window uses the same order")
 }
 
 // The doorbell rings when served findings change, and not for re-delivered

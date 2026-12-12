@@ -3,7 +3,9 @@
 Temporary plan (2026-12-11). Move any durable contract into its owning doc
 before deleting this file.
 
-Status (2026-12-11): Phases 1–3 are built, with backend and frontend tests.
+Status (2026-12-12): Phases 1–3 are built, with backend and frontend tests,
+and findings show as cards with a severity, why it matters and how to fix it
+(Design 9).
 The durable contracts are in
 [architecture/best-practices.md](../architecture/best-practices.md); this file
 keeps the history, the open validation and the later decisions. Still open:
@@ -34,9 +36,10 @@ analysis only: no image or CVE scanning.
      bar: its Category and Check filters narrow the table to the objects
      failing a check. No summary panel or other layout controls (John chose
      "Filter bar only", 2026-12-11).
-   - No severity: no chips, column or filter. Checks within each category are
-     listed in a fixed order, worst first (John, 2026-12-11); the order is in
-     the tables under Checks.
+   - Severity per check (John, 2026-12-12, replacing "no severity" from
+     2026-12-11): a High, Medium or Low chip on each finding and a severity-first
+     sort, with no Severity column or filter. Checks within each category keep
+     a fixed display order, worst first.
    - No sidebar badge: these findings stay until someone changes the spec, so a
      count would never clear.
 2. **Placement rule.** Attention reports the running system's current state: it
@@ -227,7 +230,7 @@ Details only (John, 2026-12-11), since most workloads don't meet restricted
    badge are untouched. It reuses Attention's cause and ignore model: one
    persisted ignore store, with finding type IDs unique across both views, and
    each view's Ignored list showing its own types.
-7. **Fixed order, not severity.** The backend's check registry holds the
+7. **Fixed order** (severity added by Design 9). The backend's check registry holds the
    categories and checks in display order and publishes them as finding types,
    as Attention publishes its own (`cluster_attention_policy.go:262`). The
    Category and Check filters list options in that order, and the table sorts
@@ -235,6 +238,17 @@ Details only (John, 2026-12-11), since most workloads don't meet restricted
    frontend.
 8. **Design variants first.** Done: John reviewed three Storybook layouts and
    chose the standard filter bar alone (2026-12-11).
+9. **Finding cards with severity** (John, 2026-12-12). Each finding is a card
+   headed by its check, opening to the affected object's kind and name, why the
+   check matters and how to fix it; the same cards serve Details and the
+   table's expandable row (John picked "B, cards" from four Storybook variants).
+   Severity is fixed per check in the registry (John chose "Add severity"):
+   High for baseline Security, Medium for restricted Security, Bare pod, No
+   readiness probe, No PodDisruptionBudget, No memory limit and BestEffort, Low
+   for the image tag and the memory and CPU requests. Guidance and severity
+   reach the frontend through a generated table keyed by check ID, not the
+   wire. Built 2026-12-12; contracts in the architecture doc's Presentation
+   section.
 
 ## Phases
 
