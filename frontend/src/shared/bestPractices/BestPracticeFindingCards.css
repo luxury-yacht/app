@@ -94,6 +94,9 @@
 }
 
 .best-practice-card__body {
+  /* The card spans the panel or table; only its text stops at a readable
+     line length. */
+  max-width: 70ch;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
