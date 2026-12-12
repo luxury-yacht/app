@@ -55,6 +55,14 @@ function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
   );
 }
 
+// The card's border style: its severity's colour, or dashed for a Restricted gap.
+function cardModifier(check: BestPracticeCheckDefinition | undefined, restricted: boolean) {
+  if (restricted) {
+    return 'best-practice-card--restricted';
+  }
+  return check ? `best-practice-card--${check.severity}` : '';
+}
+
 // A finding's severity, or for a Restricted gap, which is not a finding, that.
 function CardChip({
   check,
@@ -99,9 +107,7 @@ function FindingCard({
     .join(' › ');
   const showGuidance = open && check !== undefined;
   return (
-    <div
-      className={`overview-card best-practice-card${restricted ? ' best-practice-card--restricted' : ''}`}
-    >
+    <div className={`overview-card best-practice-card ${cardModifier(check, restricted)}`.trim()}>
       <button
         type="button"
         className="overview-card-header best-practice-card__heading"

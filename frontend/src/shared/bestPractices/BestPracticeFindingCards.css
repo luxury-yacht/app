@@ -16,6 +16,26 @@
   border-style: dashed;
 }
 
+/* A finding's severity also colours its card's left edge, in its chip's
+   text colour (StatusChip.css) and the Traffic Flow cards' 4px style. */
+.best-practice-card--high {
+  --best-practice-severity-color: var(--status-failed-text);
+}
+
+.best-practice-card--medium {
+  --best-practice-severity-color: var(--color-warning);
+}
+
+.best-practice-card--low {
+  --best-practice-severity-color: var(--badge-blue-text);
+}
+
+.best-practice-card--high,
+.best-practice-card--medium,
+.best-practice-card--low {
+  border-left: 4px solid var(--best-practice-severity-color);
+}
+
 .best-practice-card__heading {
   align-items: center;
   width: 100%;
