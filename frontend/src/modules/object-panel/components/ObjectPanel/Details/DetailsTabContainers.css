@@ -28,6 +28,7 @@
 .containers-card * {
   user-select: text;
   -webkit-user-select: text;
+  background: var(--color-bg);
 }
 
 .containers-card-header {
