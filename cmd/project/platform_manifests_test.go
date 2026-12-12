@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,41 @@ func TestRenderNFPMManifestUsesConfiguredMaintainer(t *testing.T) {
 	require.Contains(t, manifest, `maintainer: "Luxury Yacht <info@luxury-yacht.app>"`)
 	require.NotContains(t, manifest, appMaintainerPlaceholder)
 	require.NotContains(t, manifest, "GIT_COMMITTER")
+}
+
+// Software centers match the AppStream metadata to the installed desktop entry
+// through the launchable, so it must name the packaged .desktop file.
+func TestRenderedLinuxMetainfoMatchesDesktopEntry(t *testing.T) {
+	configPath := repositoryPath("build", "config.yml")
+	metadata, err := readProjectMetadata(configPath)
+	require.NoError(t, err)
+	binaryName, err := projectBinaryName(metadata)
+	require.NoError(t, err)
+	outputPath := filepath.Join(t.TempDir(), "app.metainfo.xml")
+	require.NoError(t, renderProjectPlatformManifests(configPath, []platformManifestSpec{{
+		sourcePath: repositoryPath("build", "linux", "metainfo.xml"),
+		outputPath: outputPath,
+	}}))
+
+	contents := readTestFileBytes(t, outputPath)
+	require.NotContains(t, string(contents), "__APP_")
+	var component struct {
+		ID         string `xml:"id"`
+		Name       string `xml:"name"`
+		Developer  string `xml:"developer>name"`
+		Launchable string `xml:"launchable"`
+		Binary     string `xml:"provides>binary"`
+	}
+	require.NoError(t, xml.Unmarshal(contents, &component))
+	require.NotContains(t, component.ID, "-", "AppStream component ids must not contain hyphens")
+	require.Equal(t, metadata.Info.ProductName, component.Name)
+	require.Equal(t, metadata.Info.CompanyName, component.Developer)
+	require.Equal(t, binaryName+".desktop", component.Launchable)
+	require.Equal(t, binaryName, component.Binary)
+
+	nfpmConfig := readTestFile(t, repositoryPath("build", "linux", "nfpm", "nfpm.yaml"))
+	require.Contains(t, nfpmConfig, `src: "./bin/build-manifests/linux/app.metainfo.xml"`)
+	require.Contains(t, nfpmConfig, `dst: "/usr/share/metainfo/__APP_BINARY_NAME__.metainfo.xml"`)
 }
 
 // Windows shows a 0.0.0.0 file version unless the fixed version is numeric.

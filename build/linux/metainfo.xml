@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata, used by Linux software centers (GNOME Software, KDE
+  Discover, distribution app stores) for the app listing, icon and screenshots.
+  The component id cannot be __APP_IDENTIFIER__: AppStream ids must not contain
+  hyphens, so the hyphen in the domain becomes an underscore.
+-->
+<component type="desktop-application">
+  <id>app.luxury_yacht.LuxuryYacht</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+
+  <name>__APP_NAME__</name>
+  <summary>Manage Kubernetes clusters and resources</summary>
+  <developer id="app.luxury_yacht">
+    <name>__APP_COMPANY__</name>
+  </developer>
+
+  <description>
+    <p>
+      A desktop app for managing Kubernetes clusters. It picks up the clusters
+      from your kubeconfig files and lets you browse and edit resources, view
+      and search pod logs, open shells, forward ports, copy files to and from
+      containers and compare objects across clusters.
+    </p>
+    <ul>
+      <li>Log viewer with search highlighting, regular expressions and readable JSON, logfmt and klog output</li>
+      <li>Object maps that show how resources in a cluster relate to each other</li>
+      <li>Cluster overview with utilization, warning events and cost data</li>
+      <li>A view of resources that need attention</li>
+      <li>Workspaces, multiple windows and per-cluster color themes</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">__APP_BINARY_NAME__.desktop</launchable>
+  <provides>
+    <binary>__APP_BINARY_NAME__</binary>
+  </provides>
+
+  <categories>
+    <category>Development</category>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>kubernetes</keyword>
+    <keyword>k8s</keyword>
+    <keyword>kubectl</keyword>
+    <keyword>cluster</keyword>
+    <keyword>container</keyword>
+  </keywords>
+
+  <url type="homepage">https://luxury-yacht.app</url>
+  <url type="bugtracker">https://github.com/luxury-yacht/app/issues</url>
+  <url type="vcs-browser">https://github.com/luxury-yacht/app</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Cluster overview</caption>
+      <image>https://luxury-yacht.app/images/screenshots/cluster-overview-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Object details panel</caption>
+      <image>https://luxury-yacht.app/images/screenshots/object-panel-right-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Log viewer</caption>
+      <image>https://luxury-yacht.app/images/screenshots/log-viewer-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Object map</caption>
+      <image>https://luxury-yacht.app/images/screenshots/object-map-light.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+</component>

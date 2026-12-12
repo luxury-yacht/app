@@ -23,6 +23,8 @@ contents:
     dst: "/usr/share/icons/hicolor/128x128/apps/__APP_BINARY_NAME__.png"
   - src: "./build/linux/__APP_BINARY_NAME__.desktop"
     dst: "/usr/share/applications/__APP_BINARY_NAME__.desktop"
+  - src: "./bin/build-manifests/linux/app.metainfo.xml"
+    dst: "/usr/share/metainfo/__APP_BINARY_NAME__.metainfo.xml"
   - src: "./bin/build-manifests/linux/install-deb.json"
     dst: "/usr/share/luxury-yacht/install.json"
     packager: deb

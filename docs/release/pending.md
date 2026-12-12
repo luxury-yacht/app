@@ -17,6 +17,7 @@
   - Objects deployed by Flux show the Kustomization or HelmRelease that manages them in the Details tab.
   - Attention flags Flux objects that are not ready, and notes suspended ones.
   - Reconcile, Suspend and Resume are in the Actions menu and a table row's right-click menu.
+- Linux packages now include AppStream metadata, so software centers show the app's icon and screenshots.
 
 ### Changed
 
