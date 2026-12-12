@@ -52,7 +52,9 @@ Kinds (all namespaced):
 - Object-map support.
 - Remote targets: a Kustomization or HelmRelease with `spec.kubeConfig`
   deploys to another cluster, so its inventory never links here and it never
-  claims a local object.
+  claims a local object. After a retarget the inventory stays the old target's
+  until Flux applies the current spec (built after review; see
+  custom-resource-views).
 
 ## Inventory (verified 2026-12-11)
 
@@ -143,8 +145,9 @@ Kinds (all namespaced):
 
 - Kustomization and HelmRelease Details get a Managed Resources section from
   `status.inventory`, grouped by kind with the Argo CD section's grouping
-  (shared, not copied). A row opens only when the object has no
-  `spec.kubeConfig` and the catalog confirms the object.
+  (shared, not copied). A row opens only when the catalog confirms the object
+  and the inventory is this cluster's (`flux.appliedHere`: no
+  `spec.kubeConfig`, not suspended or Stalled, current spec applied).
 - Managed By adds the Flux owner from the labels; it links only when the
   catalog holds exactly one such object, it has no `spec.kubeConfig`, and its
   own inventory includes this object (independent evidence, as for Argo CD).

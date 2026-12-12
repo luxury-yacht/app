@@ -154,12 +154,17 @@ Rules:
   applied the object, but only an Application whose own list includes it
   claims it. A same-named Application that does not is never linked; an Application,
   settings or registrations the caller cannot read leave the name
-  display-only. It also holds the Flux Kustomization or HelmRelease named by
+  display-only. All the reads share one deadline (`optionalReadsTimeout`),
+  since the Details tab waits for them; a read it cuts short confirms nothing. It also holds the Flux Kustomization or HelmRelease named by
   the object's owner labels (`kustomize.toolkit.fluxcd.io/name` and
   `/namespace`, or the `helm.toolkit.fluxcd.io` pair; both are required),
   linked only when the catalog holds exactly one such object, reading it shows
   no `spec.kubeConfig`, and its own `status.inventory` lists this object
   (`flux.Credits`): a deployer in another cluster can stamp the same labels.
+  The labels show Flux applied the object here, so a suspended deployer, or one
+  Flux has yet to apply in its current spec, still links; its Managed Resources
+  rows, which have no such evidence, stay display-only then
+  (`flux.appliedHere`).
   Both writers of the cached header (the header
   fetch and custom-resource details) project it through one method
   (`objectDetailProvider.headerMetadata`), so it is never cached without

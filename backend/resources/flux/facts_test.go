@@ -38,7 +38,7 @@ func TestKustomizationFactsLinkItsSourceAndDependenciesInTheRightNamespace(t *te
 		`{"lastAppliedRevision":"main@sha1:0123456789abcdef0123456789abcdef01234567","lastAttemptedRevision":"main@sha1:fedcba9876543210fedcba9876543210fedcba98"}`)
 	facts := BuildFacts("cluster-a", item)
 	require.NotNil(t, facts)
-	require.True(t, facts.Suspended)
+	require.Equal(t, ReconcileSuspended, facts.Reconcile)
 	require.Equal(t, "10m", facts.Interval)
 	require.Equal(t, "main@sha1:0123456789abcdef0123456789abcdef01234567", facts.Revision)
 	kustomization := facts.Kustomization
@@ -78,7 +78,7 @@ func TestHelmReleaseFactsReportTheLatestReleaseAndChartSource(t *testing.T) {
 		             {"name":"shop","namespace":"store","version":2,"status":"superseded","chartName":"podinfo","chartVersion":"6.7.0"}]}`)
 	facts := BuildFacts("cluster-a", item)
 	require.NotNil(t, facts)
-	require.False(t, facts.Suspended)
+	require.Equal(t, ReconcileActive, facts.Reconcile)
 	require.Equal(t, "6.7.1", facts.Revision)
 	release := facts.HelmRelease
 	require.NotNil(t, release)
@@ -172,6 +172,60 @@ func TestPrimaryStatusFollowsFluxReadiness(t *testing.T) {
 	label, presentation = status(`[{"type":"Stalled","status":"True","reason":"InvalidPath","observedGeneration":2},{"type":"Ready","status":"False","reason":"InvalidPath","observedGeneration":2}]`)
 	require.Equal(t, "Stalled", label)
 	require.Equal(t, "error", presentation)
+}
+
+// Once the spec changes, a Stalled condition Flux recorded for the earlier spec
+// no longer holds: Flux has yet to reconcile the new one, so neither the table
+// nor Attention reports the earlier failure.
+func TestAStalledConditionForAnEarlierSpecIsNotAFailure(t *testing.T) {
+	stale := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"conditions":[
+		{"type":"Stalled","status":"True","reason":"InvalidPath","observedGeneration":1},
+		{"type":"Ready","status":"False","reason":"InvalidPath","observedGeneration":1}]}`)
+
+	_, label, presentation, ok := PrimaryStatus(stale)
+	require.True(t, ok)
+	require.Equal(t, "Reconciling", label)
+	require.Equal(t, "progressing", presentation)
+	attention, ok := ReportedAttentionStatus(stale)
+	require.True(t, ok)
+	require.False(t, attention.NotReady)
+}
+
+// Suspending an object changes its spec, but Flux does not reconcile it, so its
+// conditions stay as Flux last recorded them rather than reading as progressing.
+func TestASuspendedObjectKeepsTheStatusFluxLastRecorded(t *testing.T) {
+	status := func(conditions string) (label, presentation string, notReady bool) {
+		suspended := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"suspend":true}`, `{"conditions":`+conditions+`}`)
+		_, label, presentation, ok := PrimaryStatus(suspended)
+		require.True(t, ok)
+		attention, _ := ReportedAttentionStatus(suspended)
+		return label, presentation, attention.NotReady
+	}
+	label, presentation, notReady := status(`[{"type":"Ready","status":"True","reason":"ReconciliationSucceeded","observedGeneration":1}]`)
+	require.Equal(t, []any{"Ready", "ready", false}, []any{label, presentation, notReady})
+
+	label, presentation, notReady = status(`[{"type":"Ready","status":"False","reason":"HealthCheckFailed","observedGeneration":1}]`)
+	require.Equal(t, []any{"Not Ready", "warning", true}, []any{label, presentation, notReady})
+
+	label, presentation, notReady = status(`[{"type":"Stalled","status":"True","reason":"InvalidPath","observedGeneration":1},{"type":"Ready","status":"False","reason":"InvalidPath","observedGeneration":1}]`)
+	require.Equal(t, []any{"Stalled", "error", true}, []any{label, presentation, notReady})
+}
+
+// Reconcile says whether Flux acts on an object. Flux keeps no reconciler for an
+// OCI HelmRepository and ignores its spec.suspend, so it has no reconcile state
+// and Attention never calls it suspended.
+func TestReconcileStateFollowsWhatFluxActsOn(t *testing.T) {
+	reconcile := func(kind, spec string) ReconcileState {
+		return BuildFacts("cluster-a", object("source.toolkit.fluxcd.io/v1", kind, spec, `{}`)).Reconcile
+	}
+	require.Equal(t, ReconcileActive, reconcile("GitRepository", `{}`))
+	require.Equal(t, ReconcileSuspended, reconcile("GitRepository", `{"suspend":true}`))
+	require.Equal(t, ReconcileSuspended, reconcile("HelmRepository", `{"type":"default","suspend":true}`))
+	require.Empty(t, reconcile("HelmRepository", `{"type":"oci","suspend":true}`))
+
+	attention, ok := ReportedAttentionStatus(object("source.toolkit.fluxcd.io/v1", "HelmRepository", `{"type":"oci","suspend":true}`, `{}`))
+	require.True(t, ok)
+	require.False(t, attention.Suspended)
 }
 
 // Kinds feeds the Attention rules and the actions, so it must name exactly the

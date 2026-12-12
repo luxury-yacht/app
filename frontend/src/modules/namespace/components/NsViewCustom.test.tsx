@@ -417,7 +417,7 @@ describe('NsViewCustom', () => {
         status: 'Ready',
         statusPresentation: 'ready',
         flux: {
-          suspended: false,
+          reconcile: 'Active',
           revision: `main@sha1:${commit}`,
           interval: '10m',
           source: {
@@ -444,7 +444,7 @@ describe('NsViewCustom', () => {
       hydrated: {
         status: 'Ready',
         statusPresentation: 'ready',
-        flux: { suspended: true, revision: '6.7.1' },
+        flux: { reconcile: 'Suspended', revision: '6.7.1' },
       },
     };
     const repository: CustomObject = {
@@ -456,12 +456,24 @@ describe('NsViewCustom', () => {
       hydrated: {
         status: 'Ready',
         statusPresentation: 'ready',
-        flux: { suspended: false, url: 'https://github.com/example/platform', interval: '1m' },
+        flux: { reconcile: 'Active', url: 'https://github.com/example/platform', interval: '1m' },
+      },
+    };
+    // Flux keeps no reconciler for an OCI HelmRepository: it has no reconcile state.
+    const charts: CustomObject = {
+      ...repository,
+      kind: 'HelmRepository',
+      resource: 'helmrepositories',
+      name: 'charts',
+      hydrated: {
+        status: 'Ready',
+        statusPresentation: 'ready',
+        flux: { url: 'oci://ghcr.io/example/charts' },
       },
     };
     app.servePanel(dev, gitRepository);
     discoverFamilies(['flux']);
-    serveCustomResources([kustomization, release, repository, rdsInstance], {
+    serveCustomResources([kustomization, release, repository, charts, rdsInstance], {
       flux: ['kustomize.toolkit.fluxcd.io', 'helm.toolkit.fluxcd.io', 'source.toolkit.fluxcd.io'],
     });
     await start({ namespace: 'team-a', view: 'flux' });
@@ -481,12 +493,13 @@ describe('NsViewCustom', () => {
       );
     const cell = (name: string, column: string) =>
       row(name).querySelector<HTMLElement>(`[data-column="${column}"]`);
-    expect(rows()).toHaveLength(3);
+    expect(rows()).toHaveLength(4);
     // Reconcile says whether Flux acts on the object: suspended objects are left alone.
     expect([
       cell('apps', 'reconcile')?.textContent,
       cell('podinfo', 'reconcile')?.textContent,
-    ]).toEqual(['Active', 'Suspended']);
+      cell('charts', 'reconcile')?.textContent,
+    ]).toEqual(['Active', 'Suspended', '-']);
     // A commit shortens as git does, with the full revision on hover.
     expect(cell('apps', 'revision')?.textContent).toBe('main@sha1:01234567');
     expect(cell('apps', 'revision')?.querySelector('[title]')?.getAttribute('title')).toBe(

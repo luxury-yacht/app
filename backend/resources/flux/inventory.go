@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -66,15 +67,34 @@ func inventory(object *unstructured.Unstructured) []inventoryObject {
 	return objects
 }
 
+// appliedHere reports whether deployer's inventory lists what Flux applied to
+// this cluster. Flux keeps the inventory from its last apply, wherever that
+// applied: a deployer with spec.kubeConfig applies to another cluster, and until
+// Flux has applied the current spec (status.observedGeneration) the inventory
+// may still be another target's, say just after spec.kubeConfig was removed.
+// Flux also advances observedGeneration without applying while the deployer is
+// suspended, and when it stalls on the current spec, so neither counts.
+func appliedHere(deployer *unstructured.Unstructured) bool {
+	if Remote(deployer) || reconcileState(deployer) != ReconcileActive {
+		return false
+	}
+	observed, found, _ := unstructured.NestedInt64(deployer.Object, "status", "observedGeneration")
+	if !found || observed != deployer.GetGeneration() {
+		return false
+	}
+	stalled := crdfacts.FindCondition(crdfacts.Conditions(deployer), "Stalled")
+	return stalled == nil || stalled.Status != "True"
+}
+
 // EnrichManagedResources adds a deployer's inventory to its details; table rows
 // never carry the list. An object opens only when find holds it and the
-// deployer applies to this cluster: a deployer with spec.kubeConfig applies to
-// another one, and an inventory can list objects deleted since.
+// inventory is this cluster's (appliedHere); an inventory can also list objects
+// deleted since.
 func EnrichManagedResources(clusterID string, object *unstructured.Unstructured, facts *Facts, find resourcemodel.ObjectFinder) {
 	if facts == nil || (facts.Kustomization == nil && facts.HelmRelease == nil) {
 		return
 	}
-	if Remote(object) {
+	if !appliedHere(object) {
 		find = nil
 	}
 	objects := inventory(object)
@@ -120,7 +140,11 @@ func OwnerOf(object *unstructured.Unstructured) (Owner, bool) {
 }
 
 // Credits reports whether deployer applies object in this cluster: it has no
-// spec.kubeConfig and its own inventory lists the object.
+// spec.kubeConfig and its inventory lists the object. Managed By asks only about
+// an object whose own owner labels name deployer (OwnerOf), which shows Flux
+// applied it here, so unlike Managed Resources rows it does not need
+// appliedHere: a suspended deployer, or one Flux has yet to apply in its
+// current spec, still manages what its inventory lists.
 func Credits(deployer, object *unstructured.Unstructured) bool {
 	if Remote(deployer) {
 		return false

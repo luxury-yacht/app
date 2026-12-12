@@ -154,7 +154,8 @@ failure behavior, and diagnostics.
   from the vocabulary and shown disabled with that reason; batch and Browse
   rows (which carry no live object) do not. The gate is patch on the object
   itself, the same answer Edit YAML uses. An action may apply only in some
-  states (`Offered`; Flux offers Suspend or Resume, never both): details and
+  states (`Offered`; Flux offers Suspend or Resume, never both, and neither
+  for an OCI HelmRepository): details and
   rows list only offered actions. The backend refuses an ID not
   declared for the target's family and kind (`BadRequest`), then checks patch,
   reads the object, and refuses a replaced object or an action it no longer

@@ -81,6 +81,8 @@ export type NamespaceQuotaPressure = '' | 'warning' | 'critical';
 
 export type AttentionSeverity = 'info' | 'warning' | 'error';
 
+export type FluxReconcileState = 'Active' | 'Suspended';
+
 export type ResourceQueryAnchorReason = 'filtered' | 'not-found' | 'unlisted' | 'unavailable';
 
 export type ResourceSource = 'kubernetes' | 'synthetic';
@@ -1197,7 +1199,7 @@ export interface FluxFacts {
   kustomization?: FluxKustomizationFacts;
   helmRelease?: FluxHelmReleaseFacts;
   source?: FluxSourceFacts;
-  suspended: boolean;
+  reconcile?: FluxReconcileState;
   interval?: string;
   revision?: string;
   managedResources?: Array<ResourceLink>;
@@ -1262,7 +1264,7 @@ export interface FluxSourceRef {
 }
 
 export interface FluxSummary {
-  suspended: boolean;
+  reconcile?: FluxReconcileState;
   revision?: string;
   interval?: string;
   source?: ResourceLink;

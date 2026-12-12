@@ -30,9 +30,19 @@ func clusterHolds(held ...resourcemodel.ResourceRef) resourcemodel.ObjectFinder 
 	}
 }
 
+// appliedStatus is the status of a deployer Flux has applied in its current spec
+// (the test objects are at generation 2).
+const appliedStatus = `"observedGeneration":2,`
+
 func managed(t *testing.T, apiVersion, kind, spec string, find resourcemodel.ObjectFinder) []resourcemodel.ResourceLink {
 	t.Helper()
-	item := object(apiVersion, kind, spec, `{`+inventoryStatus+`}`)
+	return managedWith(t, apiVersion, kind, spec, appliedStatus, find)
+}
+
+// managedWith lists the inventory of a deployer whose status also holds status.
+func managedWith(t *testing.T, apiVersion, kind, spec, status string, find resourcemodel.ObjectFinder) []resourcemodel.ResourceLink {
+	t.Helper()
+	item := object(apiVersion, kind, spec, `{`+status+inventoryStatus+`}`)
 	facts := BuildFacts("cluster-a", item)
 	EnrichManagedResources("cluster-a", item, facts, find)
 	return facts.ManagedResources
@@ -68,6 +78,44 @@ func TestRemoteDeployersNeverOpenTheirInventory(t *testing.T) {
 	require.Len(t, links, 4)
 	for _, link := range links {
 		require.Nil(t, link.Ref)
+	}
+}
+
+// Flux keeps a deployer's inventory from its last apply, wherever that applied.
+// Until Flux applies the current spec here, the inventory may still list another
+// cluster's objects (spec.kubeConfig was just removed), so an object of the same
+// name in this cluster must not open as if the deployer managed it.
+func TestManagedResourcesOpenOnlyOnceFluxHasAppliedTheCurrentSpec(t *testing.T) {
+	deployment := resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "shop", Name: "api"}
+	stalled := `"conditions":[{"type":"Stalled","status":"True","reason":"InvalidCELExpression","observedGeneration":2}],`
+	for _, test := range []struct {
+		name, spec, status string
+		opens              bool
+	}{
+		{"applied the current spec", `{}`, appliedStatus, true},
+		{"has not applied the current spec yet", `{}`, `"observedGeneration":1,`, false},
+		{"has recorded no applied spec", `{}`, ``, false},
+		// Flux advances observedGeneration of a suspended object without applying.
+		{"is suspended", `{"suspend":true}`, appliedStatus, false},
+		// and of one that stalled on the current spec before applying it.
+		{"stalled on the current spec", `{}`, appliedStatus + stalled, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, deployer := range []struct{ apiVersion, kind string }{
+				{"kustomize.toolkit.fluxcd.io/v1", "Kustomization"},
+				{"helm.toolkit.fluxcd.io/v2", "HelmRelease"},
+			} {
+				links := managedWith(t, deployer.apiVersion, deployer.kind, test.spec, test.status, clusterHolds(deployment))
+				require.Len(t, links, 4, "the inventory is listed either way")
+				if test.opens {
+					require.Equal(t, &deployment, links[1].Ref, deployer.kind)
+					continue
+				}
+				for _, link := range links {
+					require.Nil(t, link.Ref, deployer.kind)
+				}
+			}
+		})
 	}
 }
 

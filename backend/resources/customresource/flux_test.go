@@ -6,6 +6,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -17,12 +18,14 @@ func TestFluxNamespaceRowsAndDetailsUseTheSameProjection(t *testing.T) {
 	for _, test := range []struct {
 		apiVersion, kind, resource, spec, status string
 		revision, url, sourceKind                string
-		suspended                                bool
+		reconcile                                flux.ReconcileState
 	}{
-		{"kustomize.toolkit.fluxcd.io/v1", "Kustomization", "kustomizations", `{"interval":"10m","path":"./apps","sourceRef":{"kind":"GitRepository","name":"platform"}}`, `{` + ready + `,"lastAppliedRevision":"main@sha1:abc"}`, "main@sha1:abc", "", "GitRepository", false},
-		{"helm.toolkit.fluxcd.io/v2", "HelmRelease", "helmreleases", `{"interval":"5m","suspend":true,"chart":{"spec":{"chart":"podinfo","sourceRef":{"kind":"HelmRepository","name":"podinfo"}}}}`, `{` + ready + `,"lastAttemptedRevision":"6.7.1"}`, "6.7.1", "", "HelmRepository", true},
-		{"source.toolkit.fluxcd.io/v1", "GitRepository", "gitrepositories", `{"interval":"1m","url":"https://github.com/example/shop","ref":{"branch":"main"}}`, `{` + ready + `,"artifact":{"revision":"main@sha1:def"}}`, "main@sha1:def", "https://github.com/example/shop", "", false},
-		{"source.toolkit.fluxcd.io/v1", "HelmChart", "helmcharts", `{"interval":"1m","chart":"podinfo","sourceRef":{"kind":"HelmRepository","name":"podinfo"}}`, `{` + ready + `,"artifact":{"revision":"6.7.1"}}`, "6.7.1", "", "HelmRepository", false},
+		{"kustomize.toolkit.fluxcd.io/v1", "Kustomization", "kustomizations", `{"interval":"10m","path":"./apps","sourceRef":{"kind":"GitRepository","name":"platform"}}`, `{` + ready + `,"lastAppliedRevision":"main@sha1:abc"}`, "main@sha1:abc", "", "GitRepository", "Active"},
+		{"helm.toolkit.fluxcd.io/v2", "HelmRelease", "helmreleases", `{"interval":"5m","suspend":true,"chart":{"spec":{"chart":"podinfo","sourceRef":{"kind":"HelmRepository","name":"podinfo"}}}}`, `{` + ready + `,"lastAttemptedRevision":"6.7.1"}`, "6.7.1", "", "HelmRepository", "Suspended"},
+		{"source.toolkit.fluxcd.io/v1", "GitRepository", "gitrepositories", `{"interval":"1m","url":"https://github.com/example/shop","ref":{"branch":"main"}}`, `{` + ready + `,"artifact":{"revision":"main@sha1:def"}}`, "main@sha1:def", "https://github.com/example/shop", "", "Active"},
+		{"source.toolkit.fluxcd.io/v1", "HelmChart", "helmcharts", `{"interval":"1m","chart":"podinfo","sourceRef":{"kind":"HelmRepository","name":"podinfo"}}`, `{` + ready + `,"artifact":{"revision":"6.7.1"}}`, "6.7.1", "", "HelmRepository", "Active"},
+		// Flux keeps no reconciler for an OCI HelmRepository and ignores its spec.suspend.
+		{"source.toolkit.fluxcd.io/v1", "HelmRepository", "helmrepositories", `{"type":"oci","suspend":true,"url":"oci://ghcr.io/example/charts"}`, `{` + ready + `}`, "", "oci://ghcr.io/example/charts", "", ""},
 	} {
 		t.Run(test.kind, func(t *testing.T) {
 			object := &unstructured.Unstructured{}
@@ -39,7 +42,8 @@ func TestFluxNamespaceRowsAndDetailsUseTheSameProjection(t *testing.T) {
 			require.NotNil(t, row.Flux)
 			require.Equal(t, test.revision, row.Flux.Revision)
 			require.Equal(t, detail.Flux.Revision, row.Flux.Revision)
-			require.Equal(t, test.suspended, row.Flux.Suspended)
+			require.Equal(t, test.reconcile, row.Flux.Reconcile)
+			require.Equal(t, detail.Flux.Reconcile, row.Flux.Reconcile)
 			require.Equal(t, detail.Flux.Interval, row.Flux.Interval)
 			require.Equal(t, test.url, row.Flux.URL)
 			if test.sourceKind == "" {

@@ -29,9 +29,10 @@ type Facts struct {
 	Kustomization *KustomizationFacts `json:"kustomization,omitempty"`
 	HelmRelease   *HelmReleaseFacts   `json:"helmRelease,omitempty"`
 	Source        *SourceFacts        `json:"source,omitempty"`
-	// Suspended is spec.suspend: Flux does not reconcile the object while it is set.
-	Suspended bool   `json:"suspended"`
-	Interval  string `json:"interval,omitempty"`
+	// Reconcile says whether Flux reconciles the object; empty for an OCI
+	// HelmRepository, which Flux keeps no reconciler for.
+	Reconcile ReconcileState `json:"reconcile,omitempty"`
+	Interval  string         `json:"interval,omitempty"`
 	// Revision is the revision `flux get` shows: a Kustomization's last applied
 	// revision, a HelmRelease's last attempted chart version, a source's artifact.
 	Revision string `json:"revision,omitempty"`
@@ -110,6 +111,16 @@ type objectReference struct {
 	Namespace  string `json:"namespace,omitempty"`
 }
 
+// ReconcileState says whether Flux reconciles an object (Facts.Reconcile).
+type ReconcileState string
+
+const (
+	ReconcileActive ReconcileState = "Active"
+	// ReconcileSuspended is spec.suspend: Flux does not reconcile the object while
+	// it is set.
+	ReconcileSuspended ReconcileState = "Suspended"
+)
+
 // Kinds are the Flux kinds this family shows: the deployers and the sources they
 // read from (resourcekind's Flux family).
 var Kinds = []string{"Kustomization", "HelmRelease", "GitRepository", "OCIRepository", "HelmRepository", "HelmChart", "Bucket"}
@@ -129,7 +140,7 @@ func BuildFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 		return nil
 	}
 	facts := &Facts{
-		Suspended: isTrue(crdfacts.Bool(object.Object, "spec", "suspend")),
+		Reconcile: reconcileState(object),
 		Interval:  crdfacts.Text(object.Object, "spec", "interval"),
 	}
 	switch object.GetKind() {
@@ -262,6 +273,20 @@ func Remote(object *unstructured.Unstructured) bool {
 	return found && len(kubeConfig) > 0
 }
 
+// reconcileState is Facts.Reconcile. An OCI HelmRepository is static: Flux keeps
+// no reconciler for it and ignores its spec.suspend (source-controller's
+// HelmRepository spec, Suspend), so it has no reconcile state.
+func reconcileState(object *unstructured.Unstructured) ReconcileState {
+	switch {
+	case object.GetKind() == "HelmRepository" && crdfacts.Text(object.Object, "spec", "type") == "oci":
+		return ""
+	case isTrue(crdfacts.Bool(object.Object, "spec", "suspend")):
+		return ReconcileSuspended
+	default:
+		return ReconcileActive
+	}
+}
+
 func isTrue(value *bool) bool { return value != nil && *value }
 
 func count(value *int64) int64 {
@@ -272,13 +297,21 @@ func count(value *int64) int64 {
 }
 
 // PrimaryStatus is a Flux object's Ready condition, with Flux's in-progress and
-// stalled states.
+// stalled states. A condition recorded for an earlier spec no longer holds, as
+// Flux has yet to reconcile the current one, unless the object is suspended:
+// Flux does not reconcile it, so the spec change that suspended it leaves its
+// conditions as Flux last recorded them.
 func PrimaryStatus(object *unstructured.Unstructured) (state, label, presentation string, ok bool) {
 	if !Matches(object) {
 		return "", "", "", false
 	}
+	suspended := reconcileState(object) == ReconcileSuspended
 	conditions := crdfacts.Conditions(object)
-	if stalled := crdfacts.FindCondition(conditions, "Stalled"); stalled != nil && stalled.Status == "True" {
+	if suspended {
+		conditions = crdfacts.RecordedConditions(object)
+	}
+	if stalled := crdfacts.FindCondition(conditions, "Stalled"); stalled != nil && stalled.Status == "True" &&
+		(suspended || crdfacts.IsCurrent(object, *stalled)) {
 		return "Stalled", "Stalled", "error", true
 	}
 	ready := crdfacts.FindCondition(conditions, "Ready")
@@ -295,7 +328,8 @@ type AttentionStatus struct {
 	// NotReady is true when its last reconcile failed (Ready=False, not
 	// progressing) or it is Stalled; never while it is being deleted.
 	NotReady bool
-	// Suspended is true when spec.suspend stops Flux reconciling it.
+	// Suspended is true when spec.suspend stops Flux reconciling it
+	// (ReconcileSuspended).
 	Suspended bool
 }
 
@@ -308,7 +342,7 @@ func ReportedAttentionStatus(object *unstructured.Unstructured) (status Attentio
 	}
 	return AttentionStatus{
 		NotReady:  (presentation == "warning" || presentation == "error") && object.GetDeletionTimestamp() == nil,
-		Suspended: isTrue(crdfacts.Bool(object.Object, "spec", "suspend")),
+		Suspended: reconcileState(object) == ReconcileSuspended,
 	}, true
 }
 

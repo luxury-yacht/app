@@ -37,12 +37,16 @@ function referenceColumn(
 }
 
 // Whether Flux reconciles the object, shown like Argo CD's Auto Sync chip: green
-// while active, informational while suspended.
+// while active, informational while suspended, and blank for an object Flux
+// keeps no reconciler for.
 const reconcileStatus = (row: CustomResourceGridRow): { value?: string; presentation?: string } => {
-  if (!row.flux) {
+  const reconcile = row.flux?.reconcile;
+  if (!reconcile) {
     return {};
   }
-  return row.flux.suspended ? { value: 'Suspended' } : { value: 'Active', presentation: 'ready' };
+  return reconcile === 'Suspended'
+    ? { value: reconcile }
+    : { value: reconcile, presentation: 'ready' };
 };
 
 function fluxColumns(parts: Parts): GridColumnDefinition<CustomResourceGridRow>[] {

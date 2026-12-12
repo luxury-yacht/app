@@ -24,17 +24,21 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// managerLookupTimeout bounds the optional reads that confirm a manager, so
-// they never hold up the object panel.
-const managerLookupTimeout = 2 * time.Second
+// optionalReadsTimeout bounds together the optional reads the object panel's
+// Details tab waits for: those that confirm an object's managers, and an Argo CD
+// Application's settings and cluster registrations (object_detail_custom.go).
+const optionalReadsTimeout = 2 * time.Second
 
 var errNoDynamicClient = errors.New("dynamic client not initialized")
 
 // objectManagedBy names the Argo CD Application and the Flux deployer recorded
 // on obj. Each links only the one object of that name this cluster's catalog
 // holds, and only when reading that object confirms it manages obj; otherwise
-// the name stays plain text.
+// the name stays plain text. One deadline covers every read: a read it cuts
+// short confirms nothing, so that name stays plain text.
 func objectManagedBy(ctx context.Context, deps common.Dependencies, catalog *objectcatalog.Service, obj *unstructured.Unstructured) []snapshot.ObjectManagerLink {
+	ctx, cancel := context.WithTimeout(ctx, optionalReadsTimeout)
+	defer cancel()
 	var managers []snapshot.ObjectManagerLink
 	if manager, ok := argoCDManager(ctx, deps, catalog, obj); ok {
 		managers = append(managers, manager)
@@ -87,13 +91,11 @@ func argoCDCredits(ctx context.Context, deps common.Dependencies, ref resourcemo
 	return argocd.NewResolver(deps.ClusterID, deps.DynamicClient).Credits(ctx, application, obj, apiServerAddress(deps))
 }
 
-// readManager reads the manager object ref names, within managerLookupTimeout.
+// readManager reads the manager object ref names.
 func readManager(ctx context.Context, deps common.Dependencies, ref resourcemodel.ResourceRef) (*unstructured.Unstructured, error) {
 	if deps.DynamicClient == nil {
 		return nil, errNoDynamicClient
 	}
-	ctx, cancel := context.WithTimeout(ctx, managerLookupTimeout)
-	defer cancel()
 	gvr := schema.GroupVersionResource{Group: ref.Group, Version: ref.Version, Resource: ref.Resource}
 	return deps.DynamicClient.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 }

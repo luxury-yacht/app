@@ -261,6 +261,7 @@ var contractEnums = []enumSpec{
 	{name: "NamespaceSignalState", typeOf: typeOf[snapshot.NamespaceSignalState]()},
 	{name: "NamespaceQuotaPressure", typeOf: typeOf[snapshot.NamespaceQuotaPressure]()},
 	{name: "AttentionSeverity", typeOf: typeOf[snapshot.AttentionSeverity]()},
+	{name: "FluxReconcileState", typeOf: typeOf[flux.ReconcileState]()},
 	{name: "ResourceQueryAnchorReason", typeOf: typeOf[snapshot.ResourceQueryAnchorReason]()},
 	{name: "ResourceSource", typeOf: typeOf[resourcemodel.ResourceSource]()},
 	{name: "ResourceScope", typeOf: typeOf[resourcemodel.ResourceScope]()},

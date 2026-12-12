@@ -4,6 +4,9 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as resourcemodel$0 from "../../resourcemodel/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as flux$0 from "../../resources/flux/models.js";
 
 /**
  * ArgoCDSummary holds the focused fields used by the Argo CD table.
@@ -44,7 +47,11 @@ export interface ExternalSecretsSummary {
  * FluxSummary holds the focused fields used by the Flux table.
  */
 export interface FluxSummary {
-    "suspended": boolean;
+    /**
+     * Reconcile is flux.Facts.Reconcile; empty for an object Flux keeps no
+     * reconciler for.
+     */
+    "reconcile"?: flux$0.ReconcileState;
     "revision"?: string;
     "interval"?: string;
 

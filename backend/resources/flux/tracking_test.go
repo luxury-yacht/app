@@ -35,14 +35,24 @@ func TestOwnerIsTheDeployerFluxLabelledTheObjectWith(t *testing.T) {
 // share the labels' name and namespace.
 func TestCreditsRequireTheOwnersOwnInventory(t *testing.T) {
 	deployment := labeled(nil)
-	listing := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"inventory":{"entries":[{"id":"shop_api_apps_Deployment","v":"v1"}]}}`)
+	listsAPI := `"inventory":{"entries":[{"id":"shop_api_apps_Deployment","v":"v1"}]}`
+	listing := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{`+appliedStatus+listsAPI+`}`)
 	require.True(t, Credits(listing, deployment))
 
-	other := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"inventory":{"entries":[{"id":"shop_web_apps_Deployment","v":"v1"}]}}`)
+	other := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{`+appliedStatus+`"inventory":{"entries":[{"id":"shop_web_apps_Deployment","v":"v1"}]}}`)
 	require.False(t, Credits(other, deployment))
 
-	remote := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"kubeConfig":{"secretRef":{"name":"remote"}}}`, `{"inventory":{"entries":[{"id":"shop_api_apps_Deployment","v":"v1"}]}}`)
+	remote := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"kubeConfig":{"secretRef":{"name":"remote"}}}`, `{`+appliedStatus+listsAPI+`}`)
 	require.False(t, Credits(remote, deployment))
+
+	// The object's own labels name this deployer, so a suspended deployer, or
+	// one Flux has yet to apply in its current spec, still manages what its
+	// inventory lists; its Managed Resources rows need no labels and stay
+	// display-only then (TestManagedResourcesOpenOnlyOnceFluxHasAppliedTheCurrentSpec).
+	suspended := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"suspend":true}`, `{`+appliedStatus+listsAPI+`}`)
+	require.True(t, Credits(suspended, deployment))
+	changed := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"observedGeneration":1,`+listsAPI+`}`)
+	require.True(t, Credits(changed, deployment))
 
 	none := object("helm.toolkit.fluxcd.io/v2", "HelmRelease", `{}`, `{}`)
 	require.False(t, Credits(none, deployment))

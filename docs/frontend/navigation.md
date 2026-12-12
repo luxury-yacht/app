@@ -170,8 +170,10 @@ resource views remain the place to browse and operate on full inventories.
     → `argocd-application-out-of-sync`, `argocd-application-degraded`,
     `argocd-application-missing`, `argocd-application-sync-failed`,
     `argocd-application-error`, `argocd-applicationset-error`,
-    `flux-not-ready` (error: Ready=False not progressing, or Stalled; not while
-    deleting), `flux-suspended` (info), `karpenter-nodepool-near-limit`. An aspect may hold several values; a rule
+    `flux-not-ready` (error: Ready=False not progressing, or Stalled on the
+    current generation; not while deleting), `flux-suspended` (info; never an
+    OCI HelmRepository, whose `spec.suspend` Flux ignores),
+    `karpenter-nodepool-near-limit`. An aspect may hold several values; a rule
     matches when any does, and each matching rule adds a cause.
     The NodePool threshold lives with the Karpenter facts, so the Karpenter
     table, NodePool details, and Attention flag the same pools.

@@ -44,8 +44,10 @@ func TestReconcileIsUnavailableUntilFluxCanTakeIt(t *testing.T) {
 	suspended := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"suspend":true}`, `{}`)
 	require.Equal(t, "Flux does not reconcile a suspended object.", reconcile.DisabledReason(suspended))
 
-	static := object("source.toolkit.fluxcd.io/v1", "HelmRepository", `{"type":"oci"}`, `{}`)
-	require.Equal(t, "Flux does not reconcile an OCI HelmRepository.", reconcile.DisabledReason(static))
+	for _, spec := range []string{`{"type":"oci"}`, `{"type":"oci","suspend":true}`} {
+		static := object("source.toolkit.fluxcd.io/v1", "HelmRepository", spec, `{}`)
+		require.Equal(t, "Flux does not reconcile an OCI HelmRepository.", reconcile.DisabledReason(static), spec)
+	}
 
 	pending := reconcileRequested(object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{}`), "2026-12-11T12:00:01Z", "2026-12-11T12:00:00Z")
 	require.Equal(t, "A reconcile is already pending.", reconcile.DisabledReason(pending))
@@ -73,4 +75,11 @@ func TestSuspendAndResumeAreOfferedByState(t *testing.T) {
 	require.True(t, resume.Offered(suspended))
 	require.Equal(t, map[string]any{"spec": map[string]any{"suspend": true}}, suspend.Patch(active))
 	require.Equal(t, map[string]any{"spec": map[string]any{"suspend": false}}, resume.Patch(suspended))
+
+	// Flux ignores spec.suspend on an OCI HelmRepository, so neither changes it.
+	for _, spec := range []string{`{"type":"oci"}`, `{"type":"oci","suspend":true}`} {
+		static := object("source.toolkit.fluxcd.io/v1", "HelmRepository", spec, `{}`)
+		require.False(t, suspend.Offered(static), spec)
+		require.False(t, resume.Offered(static), spec)
+	}
 }

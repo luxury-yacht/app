@@ -25,6 +25,7 @@ import (
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -325,9 +326,11 @@ type ArgoCDSummary struct {
 
 // FluxSummary holds the focused fields used by the Flux table.
 type FluxSummary struct {
-	Suspended bool   `json:"suspended"`
-	Revision  string `json:"revision,omitempty"`
-	Interval  string `json:"interval,omitempty"`
+	// Reconcile is flux.Facts.Reconcile; empty for an object Flux keeps no
+	// reconciler for.
+	Reconcile flux.ReconcileState `json:"reconcile,omitempty"`
+	Revision  string              `json:"revision,omitempty"`
+	Interval  string              `json:"interval,omitempty"`
 	// Source is the source a deployer or HelmChart reads from.
 	Source *resourcemodel.ResourceLink `json:"source,omitempty"`
 	// URL is where a source fetches from.

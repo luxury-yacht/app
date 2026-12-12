@@ -35,19 +35,21 @@ var Actions = []objectaction.FamilyActionDefinition{
 	suspendAction("flux-resume", "Resume", false),
 }
 
-// suspendAction sets spec.suspend, offered only to an object it would change.
+// suspendAction sets spec.suspend, offered only to an object it would change: an
+// active one to suspend, a suspended one to resume. An OCI HelmRepository is
+// neither, since Flux ignores its spec.suspend.
 func suspendAction(id, label string, suspend bool) objectaction.FamilyActionDefinition {
+	from := ReconcileActive
+	if !suspend {
+		from = ReconcileSuspended
+	}
 	return objectaction.FamilyActionDefinition{
 		ID: id, Label: label, Family: resourcekind.FluxFamily, Kinds: Kinds,
-		Offered: func(object *unstructured.Unstructured) bool { return suspended(object) != suspend },
+		Offered: func(object *unstructured.Unstructured) bool { return reconcileState(object) == from },
 		Patch: func(*unstructured.Unstructured) map[string]any {
 			return map[string]any{"spec": map[string]any{"suspend": suspend}}
 		},
 	}
-}
-
-func suspended(object *unstructured.Unstructured) bool {
-	return isTrue(crdfacts.Bool(object.Object, "spec", "suspend"))
 }
 
 // reconcileDisabledReason holds off a request Flux would not act on: a suspended
@@ -55,10 +57,10 @@ func suspended(object *unstructured.Unstructured) bool {
 // reconcile` refuses it as static), and a second request waits until the
 // controller has handled the first.
 func reconcileDisabledReason(object *unstructured.Unstructured) string {
-	switch {
-	case suspended(object):
+	switch reconcileState(object) {
+	case ReconcileSuspended:
 		return "Flux does not reconcile a suspended object."
-	case object.GetKind() == "HelmRepository" && crdfacts.Text(object.Object, "spec", "type") == "oci":
+	case "":
 		return "Flux does not reconcile an OCI HelmRepository."
 	}
 	if requested := object.GetAnnotations()[reconcileAnnotation]; requested != "" &&

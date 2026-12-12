@@ -71,9 +71,10 @@ func TestFluxDetailsOpenTheManagedResourcesThatExist(t *testing.T) {
 	}
 	kustomization := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
-		"metadata": map[string]any{"name": "apps", "namespace": "flux-system", "resourceVersion": "1"},
+		"metadata": map[string]any{"name": "apps", "namespace": "flux-system", "resourceVersion": "1", "generation": int64(3)},
 		"spec":     map[string]any{"path": "./apps"},
-		"status": map[string]any{"inventory": map[string]any{"entries": []any{
+		// Flux has applied the current spec, so its inventory is this cluster's.
+		"status": map[string]any{"observedGeneration": int64(3), "inventory": map[string]any{"entries": []any{
 			map[string]any{"id": "shop_api__Service", "v": "v1"},
 			// Pruned since Flux last wrote its inventory.
 			map[string]any{"id": "shop_gone__Service", "v": "v1"},
@@ -130,8 +131,11 @@ func TestObjectHeaderMetadataLinksTheFluxDeployerThatListsTheObject(t *testing.T
 			require.NoError(t, err)
 			kustomization := &unstructured.Unstructured{Object: map[string]any{
 				"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
-				"metadata": map[string]any{"name": "apps", "namespace": "flux-system", "uid": "apps-uid"},
-				"status":   map[string]any{"inventory": map[string]any{"entries": []any{map[string]any{"id": test.inventory, "v": "v1alpha1"}}}},
+				"metadata": map[string]any{"name": "apps", "namespace": "flux-system", "uid": "apps-uid", "generation": int64(3)},
+				"status": map[string]any{
+					"observedGeneration": int64(3),
+					"inventory":          map[string]any{"entries": []any{map[string]any{"id": test.inventory, "v": "v1alpha1"}}},
+				},
 			}}
 			publishTestCatalog(t, app.gateway, clusterID, []*metav1.APIResourceList{{
 				GroupVersion: "kustomize.toolkit.fluxcd.io/v1",

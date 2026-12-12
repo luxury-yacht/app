@@ -135,7 +135,7 @@ func fluxTableSummary(facts *flux.Facts) *streamrows.FluxSummary {
 	if facts == nil {
 		return nil
 	}
-	summary := &streamrows.FluxSummary{Suspended: facts.Suspended, Revision: facts.Revision, Interval: facts.Interval}
+	summary := &streamrows.FluxSummary{Reconcile: facts.Reconcile, Revision: facts.Revision, Interval: facts.Interval}
 	switch {
 	case facts.Kustomization != nil:
 		summary.Source = facts.Kustomization.Source

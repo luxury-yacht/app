@@ -37,6 +37,7 @@ import (
 type sentRequest struct {
 	method      string
 	path        string
+	deadline    time.Time
 	remaining   time.Duration
 	hasDeadline bool
 }
@@ -54,6 +55,7 @@ func (r *sentRequests) RoundTrip(request *http.Request) (*http.Response, error) 
 	r.sent = append(r.sent, sentRequest{
 		method:      request.Method,
 		path:        request.URL.Path,
+		deadline:    deadline,
 		remaining:   time.Until(deadline),
 		hasDeadline: hasDeadline,
 	})
@@ -87,7 +89,14 @@ func answerStubRequest(w http.ResponseWriter, r *http.Request) {
 
 func stubbedClusterFixture(t *testing.T) (*resourceGatewayFixture, *sentRequests) {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(answerStubRequest))
+	return stubbedClusterServing(t, http.HandlerFunc(answerStubRequest))
+}
+
+// stubbedClusterServing is stubbedClusterFixture with handler answering the
+// cluster's requests.
+func stubbedClusterServing(t *testing.T, handler http.Handler) (*resourceGatewayFixture, *sentRequests) {
+	t.Helper()
+	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	recorder := &sentRequests{}
 	restConfig := &rest.Config{

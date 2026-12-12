@@ -107,7 +107,7 @@ describe('Flux overview', () => {
     const source = link('source.toolkit.fluxcd.io', 'GitRepository', 'gitrepositories', 'platform');
     const dom = await mount(
       details('kustomize.toolkit.fluxcd.io', 'Kustomization', {
-        suspended: false,
+        reconcile: 'Active',
         interval: '10m',
         revision: `main@sha1:${commit}`,
         kustomization: {
@@ -153,7 +153,7 @@ describe('Flux overview', () => {
   it('leaves out an attempted revision that matches what was applied, and says when Flux is suspended', async () => {
     const dom = await mount(
       details('kustomize.toolkit.fluxcd.io', 'Kustomization', {
-        suspended: true,
+        reconcile: 'Suspended',
         revision: 'v1.2.0@sha1:0123456789abcdef0123456789abcdef01234567',
         kustomization: {
           prune: false,
@@ -173,7 +173,7 @@ describe('Flux overview', () => {
   it('shows a HelmRelease’s chart and its latest release', async () => {
     const dom = await mount(
       details('helm.toolkit.fluxcd.io', 'HelmRelease', {
-        suspended: false,
+        reconcile: 'Active',
         interval: '5m',
         revision: '6.7.1',
         helmRelease: {
@@ -212,7 +212,7 @@ describe('Flux overview', () => {
   it('shows where a source fetches from and what it last fetched', async () => {
     const dom = await mount(
       details('source.toolkit.fluxcd.io', 'GitRepository', {
-        suspended: false,
+        reconcile: 'Active',
         interval: '1m',
         revision: 'main@sha1:0123456789abcdef0123456789abcdef01234567',
         source: {
@@ -229,10 +229,22 @@ describe('Flux overview', () => {
     expect(rowValue(dom, 'Fetched')).toBe(formatFullDate('2026-12-01T10:00:00Z'));
   });
 
+  // Flux keeps no reconciler for an OCI HelmRepository, so it is neither active nor suspended.
+  it('shows no reconcile state for a source Flux does not reconcile', async () => {
+    const dom = await mount(
+      details('source.toolkit.fluxcd.io', 'HelmRepository', {
+        source: { url: 'oci://ghcr.io/example/charts', type: 'oci' },
+      })
+    );
+
+    expect(rowValue(dom, 'URL')).toBe('oci://ghcr.io/example/charts');
+    expect(item(dom, 'Reconcile')).toBeUndefined();
+  });
+
   it('opens the source a HelmChart is built from', async () => {
     const dom = await mount(
       details('source.toolkit.fluxcd.io', 'HelmChart', {
-        suspended: false,
+        reconcile: 'Active',
         revision: '6.7.1',
         source: {
           chart: 'podinfo',
@@ -272,7 +284,7 @@ describe('Flux overview', () => {
     });
     const dom = await mount(
       details('kustomize.toolkit.fluxcd.io', 'Kustomization', {
-        suspended: false,
+        reconcile: 'Active',
         kustomization: { prune: true, targetNamespace: 'shop' },
         managedResources: [
           {
@@ -314,7 +326,7 @@ describe('Flux overview', () => {
 
   it('has no Managed Resources section without an inventory', async () => {
     const dom = await mount(
-      details('source.toolkit.fluxcd.io', 'GitRepository', { suspended: false, source: {} })
+      details('source.toolkit.fluxcd.io', 'GitRepository', { reconcile: 'Active', source: {} })
     );
     expect(dom.querySelector('section[aria-label="Managed Resources"]')).toBeNull();
   });

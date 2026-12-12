@@ -235,7 +235,9 @@ prerequisite conditions is reported, so an object reporting only rolled-up
   `argocd.argoproj.io/secret-type=cluster` in `status.controllerNamespace`
   (else the object's namespace), never other namespaces or clusters. Lookups,
   successful or failed, are shared once per namespace per request with a
-  two-second timeout; only decoded names and servers are kept. Explicit names,
+  two-second timeout. In live Details they also share one deadline with the
+  settings read and the Managed By reads (`optionalReadsTimeout`), since the
+  Details tab waits for them all. Only decoded names and servers are kept. Explicit names,
   templates, and wildcard policies are unchanged; a denied read, unknown
   server, or conflicting registrations keep the URL. The implicit local
   destination becomes `in-cluster` after a successful lookup unless a
@@ -255,13 +257,20 @@ Notification and image-automation kinds and `ExternalArtifact` keep the generic
 view. The app never runs the `flux` CLI or edits what Flux deploys.
 
 - One `namespace-flux` table (namespace and All Namespaces) after the shared
-  status: Reconcile (Active, or Suspended as info), Revision (a trailing
+  status: Reconcile (Active, Suspended as info, or blank for an OCI
+  HelmRepository: Flux keeps no reconciler for it and ignores its
+  `spec.suspend`), Revision (a trailing
   40/64-character hash shortened to eight characters by `shortRevision`, the
   full value in its title), Source (the deployer's source, a HelmChart's
   source, else a source's URL) and Interval.
 - Status follows Flux's own reading (`flux.PrimaryStatus`): Stalled=True is an
   error, Reconciling=True with Ready unset or Unknown is progressing, else
-  Ready.
+  Ready. Like every condition, a Stalled one recorded for an earlier generation
+  no longer holds (`crdfacts.IsCurrent`): Flux has yet to reconcile the new
+  spec, so the stale Ready reads Reconciling. A suspended object is the
+  exception: Flux does not reconcile it, so the spec change that suspended it
+  leaves its conditions as Flux last recorded them
+  (`crdfacts.RecordedConditions`).
 - Overviews: Status, Reconcile and Interval; then per kind its source and
   depends-on links (a reference without a namespace uses the object's own;
   never guessed), path or chart, target namespace, "Remote (kubeConfig)" for a
@@ -272,14 +281,24 @@ view. The app never runs the `flux` CLI or edits what Flux deploys.
   Resources section in the Details tab, grouped by kind with Argo CD's
   grouping (`ManagedResourceGroups`). Objects in the deployer's target
   namespace, else its own, are named alone. Flux records no status per
-  object, so rows have no chips. A row opens only when the deployer has no
-  `spec.kubeConfig` and this cluster's catalog confirms the object.
+  object, so rows have no chips. A row opens only when the catalog confirms
+  the object and the inventory is this cluster's (`flux.appliedHere`). Flux
+  keeps the inventory of its last apply, wherever that applied, so the deployer
+  must have no `spec.kubeConfig` and Flux must have applied its current spec
+  (`status.observedGeneration`). Flux also advances that generation without
+  applying while the deployer is suspended or Stalled, so their rows stay
+  display-only. Accepted gap (John, 2026-12-11): a HelmRelease using the
+  RetryOnFailure strategy advances it while waiting to retry a failed action,
+  so if its first install after a retarget fails before Helm records a
+  release, the old target's inventory can link same-named local objects.
+  Requiring Ready=True would close it but unlink every failing HelmRelease.
 - Every kind offers Reconcile (sets `reconcile.fluxcd.io/requestedAt` as
   `flux reconcile` does), unavailable while suspended, for an OCI
   HelmRepository (Flux has no reconciler for it) and while a request is
   pending (the annotation differs from `status.lastHandledReconcileAt`). Each
   object offers only the one of Suspend and Resume that changes
-  `spec.suspend`. Flux has no web UI, so there are no web links.
+  `spec.suspend`, and an OCI HelmRepository neither. Flux has no web UI, so
+  there are no web links.
 
 ## cert-manager, External Secrets, Prometheus Operator
 

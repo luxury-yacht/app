@@ -17,6 +17,7 @@ import type {
   FluxFacts,
   FluxHelmReleaseFacts,
   FluxKustomizationFacts,
+  FluxReconcileState,
   FluxRelease,
   FluxSourceFacts,
   FluxSourceRef,
@@ -65,12 +66,16 @@ const linksValue = (links?: ResourceLink[]): ReactNode | undefined =>
 const count = (value?: number) => (value ? String(value) : undefined);
 
 // Whether Flux reconciles the object: green while active, informational while suspended, as in
-// the Flux table's Reconcile column.
-const reconcileValue = (suspended: boolean) => (
-  <StatusChip key="reconcile" variant={suspended ? 'info' : backendStatusChipVariant('ready')}>
-    {suspended ? 'Suspended' : 'Active'}
-  </StatusChip>
-);
+// the Flux table's Reconcile column; nothing for an object Flux keeps no reconciler for.
+const reconcileValue = (reconcile?: FluxReconcileState) =>
+  reconcile ? (
+    <StatusChip
+      key="reconcile"
+      variant={reconcile === 'Suspended' ? 'info' : backendStatusChipVariant('ready')}
+    >
+      {reconcile}
+    </StatusChip>
+  ) : undefined;
 
 export function FluxStatus({
   facts,
@@ -88,7 +93,7 @@ export function FluxStatus({
             </StatusChip>
           ) : undefined,
         ],
-        ['Reconcile', reconcileValue(facts.suspended)],
+        ['Reconcile', reconcileValue(facts.reconcile)],
         ['Interval', facts.interval],
       ]}
     />
