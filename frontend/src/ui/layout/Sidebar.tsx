@@ -33,7 +33,7 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import LoadingSpinner from '@shared/components/LoadingSpinner';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
-import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
+import { ClusterViewIcon, NamespaceViewIcon } from '@ui/navigation/viewIcons';
 import { useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import {
@@ -274,7 +274,7 @@ const SidebarNamespaceView = ({
       tabIndex={-1}
       aria-current={controls.isTargetSelected(target) ? 'page' : undefined}
     >
-      <CategoryIcon width={14} height={14} />
+      <NamespaceViewIcon view={view.id} size={14} />
       <span>{sidebarViewLabel(view)}</span>
     </button>
   );

@@ -565,6 +565,68 @@ export const CostIcon: React.FC<IconProps> = ({
     <path d="M4.41085 14.5258L7.81249 11.1241L10.6409 13.9526L13.7978 10.7957L12.0049 9.00281H17.0049V14.0028L15.212 12.2099L10.6409 16.781L7.81249 13.9526L5.33834 16.4267C6.77158 18.5822 9.22233 20.0028 12.0049 20.0028C16.4232 20.0028 20.0049 16.4211 20.0049 12.0028C20.0049 7.58453 16.4232 4.00281 12.0049 4.00281C7.5866 4.00281 4.00488 7.58453 4.00488 12.0028C4.00488 12.8844 4.14747 13.7326 4.41085 14.5258ZM2.87288 16.084L2.86275 16.0739L2.86662 16.07C2.31276 14.8274 2.00488 13.4511 2.00488 12.0028C2.00488 6.47996 6.48204 2.00281 12.0049 2.00281C17.5277 2.00281 22.0049 6.47996 22.0049 12.0028C22.0049 17.5257 17.5277 22.0028 12.0049 22.0028C7.93574 22.0028 4.43426 19.5724 2.87288 16.084Z" />
   </svg>
 );
+/** Browse view: lines with a magnifier, for searching the object inventory. */
+export const BrowseIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill={fill}
+    width={width}
+    height={height}
+  >
+    <path d="M3 4H21V6H3ZM3 11H9V13H3ZM3 18H9V20H3ZM15.5 9.5A5 5 0 0 1 15.5 19.5A5 5 0 0 1 15.5 9.5ZM15.5 11.5A3 3 0 0 0 15.5 17.5A3 3 0 0 0 15.5 11.5ZM19.035 16.621L22.207 19.793L20.793 21.207L17.621 18.035Z" />
+  </svg>
+);
+
+/** Events view: a bell, for things that happened in the cluster. */
+export const EventsIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill={fill}
+    width={width}
+    height={height}
+  >
+    <path d="M5 10A7 7 0 0 1 19 10V14.697L21.869 19H2.131L5 14.697ZM7 10V15.303L5.869 17H18.132L17 15.303V10A5 5 0 0 0 7 10ZM10 20H14V22H10Z" />
+  </svg>
+);
+
+/** Map view: a folded map, for the namespace object map. */
+export const MapIcon: React.FC<IconProps> = ({
+  width = 24,
+  height = 24,
+  fill = 'currentColor',
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill={fill}
+    width={width}
+    height={height}
+  >
+    <path d="M2.553 5.106L7.659 2.553A3 3 0 0 1 10.341 2.553L14.553 4.659A1 1 0 0 0 15.447 4.659L20.553 2.106L21.447 3.894L16.341 6.447A3 3 0 0 1 13.659 6.447L9.447 4.341A1 1 0 0 0 8.553 4.341L3.447 6.894ZM2.553 20.106L7.659 17.553A3 3 0 0 1 10.341 17.553L14.553 19.659A1 1 0 0 0 15.447 19.659L20.553 17.106L21.447 18.894L16.341 21.447A3 3 0 0 1 13.659 21.447L9.447 19.341A1 1 0 0 0 8.553 19.341L3.447 21.894ZM8 3H10V18H8ZM14 6H16V21H14ZM2 5.5H4V21.5H2ZM20 2.5H22V18.5H20Z" />
+  </svg>
+);
 
 /** A saved arrangement of windows: two window frames, the front one overlapping the back. */
 export const WorkspaceIcon: React.FC<FixedColorIconProps> = ({

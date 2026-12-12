@@ -98,6 +98,10 @@ same slot.
   top-level rows, so the default namespace view is always visible; Extensions
   and Cost start collapsed. A group header ends with a disclosure caret, right
   after its name, that points right while closed and down while open.
+- View icons come from `ui/navigation/viewIcons.tsx`, which the sidebar and
+  the command palette's cluster and namespace view entries share. Browse and
+  Events use one icon in both scopes; a view without an entry uses the generic
+  category icon.
 - Disclosure state uses three persisted app preferences (Extensions × Cluster
   and Namespace, plus the cluster-only Cost group), each read by its own
   group, and the existing keyboard navigation surface; target parsing accepts only registered group IDs. Namespace group
