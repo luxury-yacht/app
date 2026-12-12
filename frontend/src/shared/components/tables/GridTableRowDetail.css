@@ -51,8 +51,10 @@
   padding: 0;
 }
 
-/* Pinned to the visible width so a wide parent never slides the content sideways;
-   the inline width and max-height come from the parent's viewport. */
+/* As wide as the parent's view with no docked panel, and pinned to the left
+   edge so wide parent columns never slide it sideways; a docked panel doesn't
+   shrink it, so its right part then scrolls into view. The inline width and
+   max-height come from the parent's viewport. */
 .gridtable-row-detail__content {
   position: sticky;
   left: 0;

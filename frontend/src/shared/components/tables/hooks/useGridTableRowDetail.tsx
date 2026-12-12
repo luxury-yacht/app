@@ -226,7 +226,11 @@ interface RowDetailRendererOptions<T> {
   rowDetail: GridTableRowDetail<T> | undefined;
   state: GridTableRowDetailState;
   getRowTop: (index: number) => number;
-  viewportWidth: number;
+  /**
+   * The parent's view width with no docked panel narrowing it. A detail is
+   * that wide: it fills the view, and a docked panel doesn't shrink it.
+   */
+  undockedViewportWidth: number;
   viewportHeight: number;
   gridRef: RefObject<HTMLTableElement | null>;
   focusByIndex: (index: number) => void;
@@ -239,7 +243,7 @@ export function useGridTableRowDetailRenderer<T>({
   rowDetail,
   state,
   getRowTop,
-  viewportWidth,
+  undockedViewportWidth,
   viewportHeight,
   gridRef,
   focusByIndex,
@@ -291,7 +295,7 @@ export function useGridTableRowDetailRenderer<T>({
           label={rowDetail.getLabel(item)}
           groupClassName={rowDetail.getGroupClassName?.(item)}
           top={virtualized ? getRowTop(index + 1) - height : undefined}
-          width={viewportWidth > 0 ? viewportWidth : undefined}
+          width={undockedViewportWidth > 0 ? undockedViewportWidth : undefined}
           maxHeight={Math.max(
             DETAIL_MIN_MAX_HEIGHT,
             Math.round(viewportHeight * DETAIL_MAX_VIEWPORT_SHARE)
@@ -315,8 +319,8 @@ export function useGridTableRowDetailRenderer<T>({
       reportHeight,
       returnFocus,
       rowDetail,
+      undockedViewportWidth,
       viewportHeight,
-      viewportWidth,
     ]
   );
 }

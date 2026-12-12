@@ -16,6 +16,8 @@ interface UseGridTableViewportOptions {
 
 interface GridTableViewportState {
   width: number;
+  /** The width with no docked panel narrowing the table; open row details keep it. */
+  undockedWidth: number;
   height: number;
   scrollbarWidth: number;
 }
@@ -27,8 +29,44 @@ export interface GridTableViewport extends GridTableViewportState {
 
 const INITIAL_VIEWPORT: GridTableViewportState = {
   width: 0,
+  undockedWidth: 0,
   height: 0,
   scrollbarWidth: 0,
+};
+
+// Keeps the previous value unless the measurement moved by at least `threshold`.
+const settle = (previous: number, next: number, threshold: number) =>
+  Math.abs(previous - next) >= threshold ? next : previous;
+
+// A right-docked panel narrows a table in the main content by giving its
+// wrapper a right margin as wide as the panel (gridtables.css); adding it back
+// gives the view's width with no panel docked.
+const dockedPanelMargin = (wrapper: HTMLElement): number => {
+  const view = wrapper.ownerDocument.defaultView;
+  const margin = view ? Number.parseFloat(view.getComputedStyle(wrapper).marginRight) : 0;
+  return Number.isFinite(margin) ? margin : 0;
+};
+
+// Widths only take real (non-zero) measurements, so a hidden table keeps its last layout.
+const nextViewportState = (
+  previous: GridTableViewportState,
+  measured: GridTableViewportState
+): GridTableViewportState => {
+  const measuredWidth = measured.width > 0;
+  const next = {
+    width: measuredWidth ? settle(previous.width, measured.width, 1) : previous.width,
+    undockedWidth: measuredWidth
+      ? settle(previous.undockedWidth, measured.undockedWidth, 1)
+      : previous.undockedWidth,
+    height: settle(previous.height, measured.height, 0.5),
+    scrollbarWidth: settle(previous.scrollbarWidth, measured.scrollbarWidth, 0.5),
+  };
+  const unchanged =
+    next.width === previous.width &&
+    next.undockedWidth === previous.undockedWidth &&
+    next.height === previous.height &&
+    next.scrollbarWidth === previous.scrollbarWidth;
+  return unchanged ? previous : next;
 };
 
 /** Owns all wrapper and browser viewport subscriptions for GridTable. */
@@ -54,24 +92,13 @@ export function useGridTableViewport({
     if (!wrapper) {
       return;
     }
-    const rawScrollbarWidth = wrapper.offsetWidth - wrapper.clientWidth;
-    const nextScrollbarWidth = Math.max(rawScrollbarWidth, 0);
-    const nextWidth = wrapper.clientWidth;
-    const nextHeight = wrapper.clientHeight;
-    setViewport((previous) => {
-      const width =
-        nextWidth > 0 && Math.abs(previous.width - nextWidth) >= 1 ? nextWidth : previous.width;
-      const height = Math.abs(previous.height - nextHeight) >= 0.5 ? nextHeight : previous.height;
-      const scrollbarWidth =
-        Math.abs(previous.scrollbarWidth - nextScrollbarWidth) >= 0.5
-          ? nextScrollbarWidth
-          : previous.scrollbarWidth;
-      return width === previous.width &&
-        height === previous.height &&
-        scrollbarWidth === previous.scrollbarWidth
-        ? previous
-        : { width, height, scrollbarWidth };
-    });
+    const measured: GridTableViewportState = {
+      width: wrapper.clientWidth,
+      undockedWidth: wrapper.clientWidth + dockedPanelMargin(wrapper),
+      height: wrapper.clientHeight,
+      scrollbarWidth: Math.max(wrapper.offsetWidth - wrapper.clientWidth, 0),
+    };
+    setViewport((previous) => nextViewportState(previous, measured));
     if (hoverRowRef.current) {
       updateHoverForElement(hoverRowRef.current);
     }
