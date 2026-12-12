@@ -95,8 +95,6 @@ Luxury Yacht is in the official openSUSE Tumbleweed repository:
 sudo zypper install luxury-yacht
 ```
 
-The package is maintained in [devel:kubic](https://build.opensuse.org/package/show/devel:kubic/luxury-yacht). The built-in updater is disabled there, so updates come through `zypper`.
-
 ### Building from Source
 
 If you prefer to build the app from source, see the Development section.
