@@ -5,10 +5,8 @@ import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip } from '@shared/components/StatusChip';
 import Tooltip from '@shared/components/Tooltip';
 import { backendStatusChipVariant } from '@shared/utils/backendStatusPresentation';
-import {
-  resourceLinkDisplayKind,
-  resourceLinkToObjectReference,
-} from '@shared/utils/resourceLinkIdentity';
+import { resourceLinkToObjectReference } from '@shared/utils/resourceLinkIdentity';
+import { shortRevision } from '@shared/utils/shortRevision';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import type { ReactNode } from 'react';
 import type {
@@ -29,10 +27,10 @@ import type {
   ArgoCDSyncPolicy,
   ArgoCDSyncWindow,
   FamilyWebLink,
-  ResourceLink,
 } from '@/core/refresh/types';
 import { formatFullDate } from '@/utils/ageFormatter';
 import { ConditionChips } from './shared/ConditionChips';
+import { ManagedResourceGroups, ManagedResourceName } from './shared/ManagedResourceGroups';
 // Every titled section here is one of the Details tab's own sections; the Overview keeps rows only.
 import {
   OperatorCard as Card,
@@ -40,6 +38,7 @@ import {
   OperatorList as List,
   OperatorMessage as Message,
   operatorListValue,
+  operatorYesNo,
   FamilyDetailsSection as Section,
 } from './shared/OperatorOverview';
 
@@ -65,8 +64,6 @@ function StatusNote({ note, children }: Readonly<{ note?: string; children: Reac
     </div>
   );
 }
-
-const yesNo = (value: boolean) => (value ? 'Yes' : 'No');
 
 // The Application's page in Argo CD's web UI, where a sync can be started. The
 // backend offers it only when Argo's settings give an address.
@@ -206,16 +203,15 @@ function RepositoryTitle({ repoURL, name }: Readonly<{ repoURL: string; name: st
   return name === repoURL ? label : <Tooltip content={repoURL}>{label}</Tooltip>;
 }
 
-const COMMIT_ID = /^[0-9a-f]{40}$/;
-
 // A commit id shortens to 8 characters as git does; the full id is the tooltip.
 function ResolvedRevision({ revision }: Readonly<{ revision: string }>) {
-  return COMMIT_ID.test(revision) ? (
-    <Tooltip content={revision} triggerLabel={revision}>
-      <span>{revision.slice(0, 8)}</span>
-    </Tooltip>
-  ) : (
+  const short = shortRevision(revision);
+  return short === revision ? (
     revision
+  ) : (
+    <Tooltip content={revision} triggerLabel={revision}>
+      <span>{short}</span>
+    </Tooltip>
   );
 }
 
@@ -459,62 +455,17 @@ function ApplicationSync({
   );
 }
 
-// Most managed objects live in the destination namespace, so only other namespaces are named.
-const managedResourceLabel = (link: ResourceLink, destinationNamespace?: string): string => {
-  const identity = link.ref ?? link.display;
-  const namespace = identity?.namespace;
-  return namespace && namespace !== destinationNamespace
-    ? `${namespace}/${identity?.name}`
-    : (identity?.name ?? '');
-};
-
 // Argo CD's markers: a hook runs during a sync; pruning deletes an object no longer in the source.
 const managedResourceMarkers = (resource: ArgoCDManagedResource): string =>
   [resource.hook ? 'hook' : '', resource.requiresPruning ? 'requires pruning' : '']
     .filter(Boolean)
     .join(' · ');
 
-type ManagedResourceGroup = {
-  key: string;
-  group: string;
-  kind: string;
-  resources: ArgoCDManagedResource[];
-};
-
-// Groups by API group and kind in first-appearance order, which keeps the backend's
-// problems-first order both between groups and within each one.
-const groupManagedResources = (resources: ArgoCDManagedResource[]): ManagedResourceGroup[] => {
-  const groups = new Map<string, ManagedResourceGroup>();
-  for (const resource of resources) {
-    const group = (resource.resource.ref ?? resource.resource.display)?.group ?? '';
-    const kind = resourceLinkDisplayKind(resource.resource) ?? '';
-    const key = `${group}/${kind}`;
-    const existing = groups.get(key);
-    if (existing) {
-      existing.resources.push(resource);
-    } else {
-      groups.set(key, { key, group, kind, resources: [resource] });
-    }
-  }
-  return [...groups.values()];
-};
-
-// A heading names the API group only when another group uses the same kind name.
-const managedResourceGroupHeading = (
-  group: ManagedResourceGroup,
-  groups: ManagedResourceGroup[]
-): string =>
-  group.group && groups.some((other) => other !== group && other.kind === group.kind)
-    ? `${group.kind} (${group.group})`
-    : group.kind;
-
-// Only resources the backend resolved in this cluster carry a ref; the rest stay plain text.
+// The backend orders resources problems first, which the grouping keeps.
 function ManagedResourceRow({
   resource,
   destinationNamespace,
 }: Readonly<{ resource: ArgoCDManagedResource; destinationNamespace?: string }>) {
-  const reference = resourceLinkToObjectReference(resource.resource);
-  const label = managedResourceLabel(resource.resource, destinationNamespace);
   const markers = managedResourceMarkers(resource);
   return (
     <div className="operator-status-row">
@@ -524,11 +475,7 @@ function ManagedResourceRow({
       </div>
       <div className="operator-status">
         <div className="operator-status-line">
-          {reference ? (
-            <ObjectPanelLink objectRef={reference}>{label}</ObjectPanelLink>
-          ) : (
-            <span>{label}</span>
-          )}
+          <ManagedResourceName link={resource.resource} defaultNamespace={destinationNamespace} />
           {!!markers && <span className="operator-status-detail">{markers}</span>}
         </div>
         {!!resource.healthMessage && <p className="operator-note">{resource.healthMessage}</p>}
@@ -544,33 +491,28 @@ function ManagedResources({
   if (!facts.resources?.length) {
     return null;
   }
-  const groups = groupManagedResources(facts.resources);
   return (
     <Section
       title="Managed Resources"
       titleAction={<ArgoCDPageLink links={webLinks} source="ArgoCDManagedResources" />}
     >
-      {groups.map((group) => {
-        const heading = managedResourceGroupHeading(group, groups);
-        return (
-          <fieldset key={group.key} className="operator-group" aria-label={heading}>
-            <legend className="operator-subtitle">
-              {heading} ({group.resources.length})
-            </legend>
-            <div className="operator-status-rows">
-              {withStableListKeys(group.resources, (resource) =>
-                JSON.stringify(resource.resource)
-              ).map(({ key, value }) => (
-                <ManagedResourceRow
-                  key={key}
-                  resource={value}
-                  destinationNamespace={facts.spec.destination.namespace}
-                />
-              ))}
-            </div>
-          </fieldset>
-        );
-      })}
+      <ManagedResourceGroups
+        items={facts.resources}
+        linkOf={(resource) => resource.resource}
+        renderGroup={(resources) => (
+          <div className="operator-status-rows">
+            {withStableListKeys([...resources], (resource) =>
+              JSON.stringify(resource.resource)
+            ).map(({ key, value }) => (
+              <ManagedResourceRow
+                key={key}
+                resource={value}
+                destinationNamespace={facts.spec.destination.namespace}
+              />
+            ))}
+          </div>
+        )}
+      />
     </Section>
   );
 }
@@ -644,7 +586,10 @@ export function ArgoCDApplicationSet({ facts }: Readonly<{ facts: ArgoCDApplicat
         ['Project', facts.template.project],
         ['Destination', destinationValue(facts.template.destination)],
         ['Namespace', facts.template.destination.namespace],
-        ['Go Template', facts.goTemplate === undefined ? undefined : yesNo(facts.goTemplate)],
+        [
+          'Go Template',
+          facts.goTemplate === undefined ? undefined : operatorYesNo(facts.goTemplate),
+        ],
       ]}
     />
   );
@@ -664,7 +609,7 @@ function ApplicationSetSections({ facts }: Readonly<{ facts: ArgoCDApplicationSe
               'Preserve on Delete',
               typeof facts.preserveResourcesOnDeletion !== 'boolean'
                 ? undefined
-                : yesNo(facts.preserveResourcesOnDeletion),
+                : operatorYesNo(facts.preserveResourcesOnDeletion),
             ],
             ['Strategy', facts.strategy],
           ]}
@@ -788,7 +733,7 @@ function ProjectSyncWindows({ windows }: Readonly<{ windows?: ArgoCDSyncWindow[]
           >
             <Fields
               fields={[
-                ['Manual Sync', yesNo(value.manualSync)],
+                ['Manual Sync', operatorYesNo(value.manualSync)],
                 ['Selector Match', value.andOperator ? 'All' : 'Any'],
                 ['Applications', operatorListValue(value.applications)],
                 ['Namespaces', operatorListValue(value.namespaces)],

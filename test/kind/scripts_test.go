@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,12 +444,170 @@ func TestWorkloadsRejectInvalidArgumentsBeforeChanges(test *testing.T) {
 		{"uninstall", "dev", "--stress-ng"},
 		{"uninstall", "dev", "--argocd"},
 		{"install", "dev", "--cert-manager", "--unknown"},
+		{"uninstall", "dev", "--flux"},
 	} {
 		test.Run(strings.Join(args, " "), func(test *testing.T) {
 			fixture := newScriptFixture(test)
 			require.Error(test, fixture.run("workloads.sh", args...))
 			require.Empty(test, fixture.calls())
 		})
+	}
+}
+
+const fluxInstallURL = "https://github.com/fluxcd/flux2/releases/latest/download/install.yaml"
+
+type fluxSample struct {
+	Kind     string
+	Metadata struct{ Name, Namespace string }
+	Spec     struct {
+		Suspend         bool
+		Path            string
+		TargetNamespace string `yaml:"targetNamespace"`
+	}
+}
+
+func fluxSamples(test *testing.T, input string) []fluxSample {
+	test.Helper()
+	var samples []fluxSample
+	decoder := yaml.NewDecoder(strings.NewReader(input))
+	for {
+		var sample fluxSample
+		err := decoder.Decode(&sample)
+		if err == io.EOF {
+			return samples
+		}
+		require.NoError(test, err)
+		samples = append(samples, sample)
+	}
+}
+
+func TestWorkloadFluxIsOptInScopedAndAppliedAfterItsAPIs(test *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		test.Run(strconv.FormatBool(enabled), func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			args := []string{"install", "all"}
+			if enabled {
+				args = append(args, "--flux")
+			}
+			require.NoError(test, fixture.run("workloads.sh", args...))
+			installedAt := map[string]int{}
+			waitedAt := map[string][]int{}
+			var sampleContexts []string
+			for index, call := range fixture.calls() {
+				if call.Command != "kubectl" {
+					continue
+				}
+				context := option(call.Args, "--context")
+				if slices.Contains(call.Args, "apply") && option(call.Args, "-f") == fluxInstallURL {
+					installedAt[context] = index
+				}
+				if slices.Contains(call.Args, "wait") {
+					waitedAt[context] = append(waitedAt[context], index)
+				}
+				if !strings.Contains(call.Input, "toolkit.fluxcd.io") {
+					continue
+				}
+				// Flux's kinds exist only once its CRDs are established and its controllers run.
+				installed, ok := installedAt[context]
+				require.True(test, ok, "Flux samples applied before Flux on %s", context)
+				require.GreaterOrEqual(test, len(waitedAt[context]), 2, "Flux samples applied before Flux was ready on %s", context)
+				require.Greater(test, waitedAt[context][0], installed)
+				kubeconfig := "dev-stg-clusters"
+				if context == "prod-cluster" {
+					kubeconfig = "prod-clusters"
+				}
+				require.Equal(test, filepath.Join(fixture.root, ".kube", kubeconfig), option(call.Args, "--kubeconfig"))
+				samples := fluxSamples(test, call.Input)
+				kinds := map[string]bool{}
+				var suspended, missingPath int
+				for _, sample := range samples {
+					kinds[sample.Kind] = true
+					require.Equal(test, "flux-system", sample.Metadata.Namespace)
+					if sample.Kind == "Kustomization" || sample.Kind == "HelmRelease" {
+						require.Equal(test, "flux-demo", sample.Spec.TargetNamespace)
+					}
+					if sample.Spec.Suspend {
+						suspended++
+					}
+					if sample.Kind == "Kustomization" && strings.Contains(sample.Spec.Path, "does-not-exist") {
+						missingPath++
+					}
+				}
+				for _, kind := range []string{"GitRepository", "OCIRepository", "HelmRepository", "Kustomization", "HelmRelease"} {
+					require.True(test, kinds[kind], "Flux samples lack a %s on %s", kind, context)
+				}
+				require.Equal(test, 1, suspended, "one suspended sample")
+				require.Equal(test, 1, missingPath, "one sample that cannot become ready")
+				sampleContexts = append(sampleContexts, context)
+			}
+			if enabled {
+				require.ElementsMatch(test, []string{"dev-cluster", "stg-cluster", "prod-cluster"}, sampleContexts)
+				for _, call := range fixture.calls() {
+					if slices.Contains(call.Args, "create") && option(call.Args, "namespace") == "flux-demo" {
+						delete(installedAt, option(call.Args, "--context"))
+					}
+				}
+				require.Empty(test, installedAt, "flux-demo is created on every Flux cluster")
+			} else {
+				require.Empty(test, installedAt)
+				require.Empty(test, sampleContexts)
+			}
+		})
+	}
+}
+
+func TestWorkloadUninstallRemovesFluxObjectsBeforeFlux(test *testing.T) {
+	for _, installed := range []bool{true, false} {
+		test.Run(strconv.FormatBool(installed), func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			if !installed {
+				fixture.write("no-flux", "")
+			}
+			require.NoError(test, fixture.run("workloads.sh", "uninstall", "all"))
+			deployersAt, sourcesAt, controllersAt, demoAt := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+			for index, call := range fixture.calls() {
+				if call.Command != "kubectl" || !slices.Contains(call.Args, "delete") {
+					continue
+				}
+				context := option(call.Args, "--context")
+				switch {
+				case option(call.Args, "-f") == fluxInstallURL:
+					require.Contains(test, call.Args, "--ignore-not-found")
+					controllersAt[context] = index
+				case option(call.Args, "namespace") == "flux-demo":
+					demoAt[context] = index
+				case slices.ContainsFunc(call.Args, func(arg string) bool { return strings.Contains(arg, "kustomize.toolkit.fluxcd.io") }):
+					require.Contains(test, call.Args, "--all-namespaces")
+					deployersAt[context] = index
+				case slices.ContainsFunc(call.Args, func(arg string) bool { return strings.Contains(arg, "source.toolkit.fluxcd.io") }):
+					require.Contains(test, call.Args, "--all-namespaces")
+					sourcesAt[context] = index
+				}
+			}
+			contexts := []string{"dev-cluster", "stg-cluster", "prod-cluster"}
+			require.ElementsMatch(test, contexts, slices.Collect(maps.Keys(demoAt)))
+			if !installed {
+				require.Empty(test, deployersAt)
+				require.Empty(test, sourcesAt)
+				require.Empty(test, controllersAt)
+				return
+			}
+			for _, context := range contexts {
+				// Flux's finalizers clear only while its controllers run, so its objects go first.
+				require.Less(test, deployersAt[context], sourcesAt[context], context)
+				require.Less(test, sourcesAt[context], controllersAt[context], context)
+				require.Less(test, controllersAt[context], demoAt[context], context)
+			}
+		})
+	}
+}
+
+func TestWorkloadFluxInstallFailureAborts(test *testing.T) {
+	fixture := newScriptFixture(test)
+	fixture.write("fail-flux", "")
+	require.Error(test, fixture.run("workloads.sh", "install", "dev", "--flux"))
+	for _, call := range fixture.calls() {
+		require.NotContains(test, call.Input, "toolkit.fluxcd.io")
 	}
 }
 
@@ -543,6 +702,18 @@ func handleCLI(root string, call cliCall) error {
 			return fmt.Errorf("injected namespace generation failure")
 		}
 		fmt.Printf("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n", option(args, "namespace"))
+	}
+	if slices.Contains(args, "apply") && option(args, "-f") == fluxInstallURL {
+		if _, err := os.Stat(filepath.Join(root, "fail-flux")); err == nil {
+			return fmt.Errorf("injected Flux install failure")
+		}
+		return nil
+	}
+	if slices.Contains(args, "get") && slices.Contains(args, "crd") {
+		if _, err := os.Stat(filepath.Join(root, "no-flux")); err == nil {
+			return nil
+		}
+		fmt.Println("customresourcedefinition.apiextensions.k8s.io/kustomizations.kustomize.toolkit.fluxcd.io")
 	}
 	if slices.Contains(args, "apply") && strings.HasPrefix(option(args, "-f"), "https://") {
 		if _, err := os.Stat(filepath.Join(root, "fail-metrics")); err == nil {

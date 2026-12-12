@@ -5,6 +5,7 @@ import NsViewCustom, {
   NsViewArgoCD,
   NsViewCertManager,
   NsViewExternalSecrets,
+  NsViewFlux,
   NsViewPrometheus,
 } from '@modules/namespace/components/NsViewCustom';
 import NsViewEvents from '@modules/namespace/components/NsViewEvents';
@@ -44,6 +45,7 @@ export const NAMESPACE_RESOURCE_VIEWS: Partial<
   argocd: { name: 'Argo CD', Component: NsViewArgoCD },
   'cert-manager': { name: 'cert-manager', Component: NsViewCertManager },
   'external-secrets': { name: 'External Secrets', Component: NsViewExternalSecrets },
+  flux: { name: 'Flux', Component: NsViewFlux },
   prometheus: { name: 'Prometheus Operator', Component: NsViewPrometheus },
   helm: { name: 'Helm', Component: NsViewHelm },
   events: { name: 'Events', Component: NsViewEvents },

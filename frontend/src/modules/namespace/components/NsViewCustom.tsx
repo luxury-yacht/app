@@ -36,6 +36,7 @@ const FAMILY_VIEWS = {
   argocd: { viewId: 'namespace-argocd' },
   'cert-manager': { viewId: 'namespace-cert-manager' },
   'external-secrets': { viewId: 'namespace-external-secrets' },
+  flux: { viewId: 'namespace-flux' },
   prometheus: { viewId: 'namespace-prometheus' },
 } satisfies Record<NamespaceResourceFamily, { viewId: string }>;
 // Data interface for custom resources
@@ -197,6 +198,9 @@ export const NsViewCertManager = (props: NamespaceCustomViewProps) => (
 );
 export const NsViewExternalSecrets = (props: NamespaceCustomViewProps) => (
   <CustomViewGrid {...props} resourceFamily="external-secrets" />
+);
+export const NsViewFlux = (props: NamespaceCustomViewProps) => (
+  <CustomViewGrid {...props} resourceFamily="flux" />
 );
 export const NsViewPrometheus = (props: NamespaceCustomViewProps) => (
   <CustomViewGrid {...props} resourceFamily="prometheus" />

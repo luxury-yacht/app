@@ -20,6 +20,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/certmanager"
 	"github.com/luxury-yacht/app/backend/resources/crdfacts"
 	"github.com/luxury-yacht/app/backend/resources/externalsecrets"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/luxury-yacht/app/backend/resources/prometheus"
 
 	"github.com/luxury-yacht/app/backend/resources/customresource"
@@ -110,6 +111,13 @@ var contractTypes = []typeSpec{
 	{name: "ArgoCDSyncWindow", typeOf: typeOf[argocd.SyncWindow]()},
 	{name: "ArgoCDCondition", typeOf: typeOf[argocd.Condition]()},
 	{name: "ArgoCDSummary", typeOf: typeOf[streamrows.ArgoCDSummary]()},
+	{name: "FluxFacts", typeOf: typeOf[flux.Facts]()},
+	{name: "FluxKustomizationFacts", typeOf: typeOf[flux.KustomizationFacts]()},
+	{name: "FluxHelmReleaseFacts", typeOf: typeOf[flux.HelmReleaseFacts]()},
+	{name: "FluxRelease", typeOf: typeOf[flux.Release]()},
+	{name: "FluxSourceFacts", typeOf: typeOf[flux.SourceFacts]()},
+	{name: "FluxSourceRef", typeOf: typeOf[flux.SourceRef]()},
+	{name: "FluxSummary", typeOf: typeOf[streamrows.FluxSummary]()},
 	{name: "KarpenterSummary", typeOf: typeOf[streamrows.KarpenterSummary]()},
 	{name: "KarpenterFacts", typeOf: typeOf[karpenter.Facts]()},
 	{name: "KarpenterRequirement", typeOf: typeOf[karpenter.Requirement]()},
@@ -253,6 +261,7 @@ var contractEnums = []enumSpec{
 	{name: "NamespaceSignalState", typeOf: typeOf[snapshot.NamespaceSignalState]()},
 	{name: "NamespaceQuotaPressure", typeOf: typeOf[snapshot.NamespaceQuotaPressure]()},
 	{name: "AttentionSeverity", typeOf: typeOf[snapshot.AttentionSeverity]()},
+	{name: "FluxReconcileState", typeOf: typeOf[flux.ReconcileState]()},
 	{name: "ResourceQueryAnchorReason", typeOf: typeOf[snapshot.ResourceQueryAnchorReason]()},
 	{name: "ResourceSource", typeOf: typeOf[resourcemodel.ResourceSource]()},
 	{name: "ResourceScope", typeOf: typeOf[resourcemodel.ResourceScope]()},

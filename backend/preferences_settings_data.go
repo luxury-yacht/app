@@ -72,14 +72,10 @@ func rateLimitEffect(e *settingsSideEffects) { e.kubernetesClientRateLimits = tr
 // appPreferenceTable is in schema declaration order (a binding-coverage test
 // holds it there).
 var appPreferenceTable = []preferenceDescriptor{
-	unloggedPreference(bindPreference(preferenceschema.KeySidebarClusterResourcesExpanded, "", nil,
-		func(s *AppSettings) *bool { return &s.SidebarClusterResourcesExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarClusterExtensionsExpanded, "", nil,
 		func(s *AppSettings) *bool { return &s.SidebarClusterExtensionsExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarClusterCostExpanded, "", nil,
 		func(s *AppSettings) *bool { return &s.SidebarClusterCostExpanded })),
-	unloggedPreference(bindPreference(preferenceschema.KeySidebarNamespaceResourcesExpanded, "", nil,
-		func(s *AppSettings) *bool { return &s.SidebarNamespaceResourcesExpanded })),
 	unloggedPreference(bindPreference(preferenceschema.KeySidebarNamespaceExtensionsExpanded, "", nil,
 		func(s *AppSettings) *bool { return &s.SidebarNamespaceExtensionsExpanded })),
 	bindPreference(preferenceschema.KeyAppearanceMode, "Appearance mode changed to", nil,

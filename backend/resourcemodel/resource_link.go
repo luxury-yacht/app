@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// ObjectFinder finds the live object a cluster holds under group, kind,
+// namespace and name, at whichever version the cluster serves it.
+type ObjectFinder func(group, kind, namespace, name string) (ResourceRef, bool)
+
 // NewResourceRef builds the canonical identity for an openable Kubernetes
 // object. It does not infer resource from kind; callers must pass resource only
 // when discovery/catalog data already supplied it.

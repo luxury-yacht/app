@@ -18,6 +18,7 @@ export const argoCDDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'certManager',
     'externalSecrets',
     'prometheus',
+    'flux',
     // The panel's Actions menu offers them.
     'familyActions',
     // The Actions menu and the Details tab's Argo CD sections (Details/FamilySections) use them.

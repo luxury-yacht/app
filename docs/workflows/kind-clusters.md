@@ -23,7 +23,7 @@ mise exec -- ./test/kind/clusters.sh stop
   the environment argument:
 
 ```sh
-mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-operator --cert-manager
+mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-operator --cert-manager --flux
 ```
 
 | Flag | Helm chart | Release and namespace |
@@ -31,6 +31,7 @@ mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-op
 | `--argocd` | `argo/argo-cd` | `argocd` |
 | `--external-secrets-operator` | `external-secrets/external-secrets` | `external-secrets` |
 | `--cert-manager` | `jetstack/cert-manager` | `cert-manager` |
+| `--flux` | none: Flux's release `install.yaml` | `flux-system` |
 
 - Charts use Helm's latest stable version and default values.
   [Argo CD](https://github.com/argoproj/argo-helm/tree/main/charts/argo-cd) and
@@ -39,10 +40,19 @@ mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-op
   [cert-manager](https://cert-manager.io/docs/installation/helm/) the script
   sets `crds.enabled=true` as its installation instructions require. Configure
   Git repositories, SecretStores, and Issuers separately after installation.
+- `--flux` applies the latest Flux release's `install.yaml` with kubectl
+  ([Flux's dev install](https://fluxcd.io/flux/installation/#dev-install); no
+  `flux` CLI needed), waits for its CRDs and controllers, then adds samples in
+  `flux-system` deploying podinfo into `flux-demo`: Git, OCI and Helm sources, a
+  working Kustomization and HelmRelease, a Kustomization whose path does not
+  exist (never ready), and a suspended Kustomization.
 - Repeated installs upgrade the selected releases; installing without a
   controller's flag leaves its existing release alone.
 - `uninstall` removes all three optional releases before deleting their
-  namespaces; a release-removal error aborts cleanup. Helm's default CRD
+  namespaces; a release-removal error aborts cleanup. When Flux's CRDs exist, it
+  first deletes every Kustomization and HelmRelease, then every Flux source,
+  while Flux's controllers still clear their finalizers, then Flux itself and
+  `flux-demo`. Remove other Flux objects (alerts, image automation) first. Helm's default CRD
   retention applies, so some CRDs can remain. Remove user-created controller
   resources before uninstalling controllers; use `clusters.sh stop` to discard
   the entire test cluster.

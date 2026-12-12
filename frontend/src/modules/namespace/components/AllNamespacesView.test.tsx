@@ -58,6 +58,7 @@ vi.mock('@modules/namespace/components/NsViewCustom', () => ({
   NsViewArgoCD: hoistedMocks.makeMock('argocd-view').default,
   NsViewCertManager: hoistedMocks.makeMock('cert-manager-view').default,
   NsViewExternalSecrets: hoistedMocks.makeMock('external-secrets-view').default,
+  NsViewFlux: hoistedMocks.makeMock('flux-view').default,
   NsViewPrometheus: hoistedMocks.makeMock('prometheus-view').default,
 }));
 vi.mock('@modules/namespace/components/NsViewHelm', () => hoistedMocks.makeMock('helm-view'));
@@ -111,6 +112,7 @@ describe('AllNamespacesView', () => {
     ['argocd', 'argocd-view'],
     ['cert-manager', 'cert-manager-view'],
     ['external-secrets', 'external-secrets-view'],
+    ['flux', 'flux-view'],
     ['prometheus', 'prometheus-view'],
   ];
 

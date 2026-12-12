@@ -14,6 +14,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/luxury-yacht/app/backend/resources/karpenter"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -40,6 +41,7 @@ func BuildNamespaceStreamSummary(meta streamrows.ClusterMeta, resource *unstruct
 		ExternalSecrets:    externalSecretsSummary(meta.ClusterID, resource),
 		Prometheus:         prometheusSummary(meta.ClusterID, resource),
 		ArgoCD:             argoCDTableSummary(argocd.BuildFacts(meta.ClusterID, resource), model.Status),
+		Flux:               fluxTableSummary(flux.BuildFacts(meta.ClusterID, resource)),
 		Ref:                model.Ref,
 		CRDName:            descriptor.CRDName,
 		Status:             model.Status.Label,
@@ -126,5 +128,22 @@ func argoCDTableSummary(facts *argocd.Facts, status resourcemodel.ResourceStatus
 	summary.Project = spec.Project
 	summary.Destination = spec.Destination.DisplayName()
 	summary.DestinationNamespace = spec.Destination.Namespace
+	return summary
+}
+
+func fluxTableSummary(facts *flux.Facts) *streamrows.FluxSummary {
+	if facts == nil {
+		return nil
+	}
+	summary := &streamrows.FluxSummary{Reconcile: facts.Reconcile, Revision: facts.Revision, Interval: facts.Interval}
+	switch {
+	case facts.Kustomization != nil:
+		summary.Source = facts.Kustomization.Source
+	case facts.HelmRelease != nil:
+		summary.Source = facts.HelmRelease.Source
+	case facts.Source != nil:
+		summary.Source = facts.Source.ChartSource
+		summary.URL = facts.Source.URL
+	}
 	return summary
 }

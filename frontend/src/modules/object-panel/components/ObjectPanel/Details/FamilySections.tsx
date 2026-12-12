@@ -9,11 +9,16 @@
 import type { ReactNode } from 'react';
 import type { CustomResourceDetails } from '@/core/refresh/types';
 import { ArgoCDDetailSections } from './Overview/ArgoCDSections';
+import { FluxDetailSections } from './Overview/FluxSections';
 
 const FAMILY_SECTIONS: Partial<Record<string, (details: CustomResourceDetails) => ReactNode>> = {
   argocd: (details) =>
     details.argoCD ? (
       <ArgoCDDetailSections facts={details.argoCD} webLinks={details.familyWebLinks} />
+    ) : null,
+  flux: (details) =>
+    details.flux ? (
+      <FluxDetailSections facts={details.flux} namespace={details.ref.namespace} />
     ) : null,
 };
 

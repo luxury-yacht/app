@@ -42,6 +42,7 @@ export interface CustomResourceSummary {
     "externalSecrets"?: streamrows$0.ExternalSecretsSummary | null;
     "prometheus"?: streamrows$0.PrometheusSummary | null;
     "argoCD"?: streamrows$0.ArgoCDSummary | null;
+    "flux"?: streamrows$0.FluxSummary | null;
     "karpenter"?: streamrows$0.KarpenterSummary | null;
     "ref": resourcemodel$0.ResourceRef;
     "crdName"?: string;

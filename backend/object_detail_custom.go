@@ -8,6 +8,7 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
@@ -41,17 +42,23 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 	if err != nil {
 		return snapshot.ObjectDetail{}, err
 	}
+	// The optional reads below (what manages the object, Argo CD's cluster
+	// registrations and settings) share one deadline, since the Details tab
+	// waits for them; a read it cuts short leaves its value display-only.
+	optional, cancel := context.WithTimeout(ctx, optionalReadsTimeout)
+	defer cancel()
 	// Snapshot ETags read header metadata after details. Publish both from this
 	// live object so a prior header cache entry cannot conceal a changed spec.
-	p.gateway.responseCacheStore(resolved.selectionKey, objectHeaderMetadataCacheKey(gvk, namespace, name), p.headerMetadata(ctx, resolved, object), since)
+	p.gateway.responseCacheStore(resolved.selectionKey, objectHeaderMetadataCacheKey(gvk, namespace, name), p.headerMetadata(optional, resolved, object), since)
 	descriptor := customresource.NewDescriptor(gvr.Group, gvr.Version, gvr.Resource, gvk.Kind, gvr.Resource+"."+gvr.Group)
 	clusterID := snapshot.ClusterMetaFromContext(ctx).ClusterID
 	details := customresource.BuildDetails(clusterID, object, descriptor, scope)
 	argo := argocd.NewResolver(clusterID, resolved.deps.DynamicClient)
-	argo.EnrichFacts(ctx, object, details.ArgoCD)
+	argo.EnrichFacts(optional, object, details.ArgoCD)
 	catalog := p.gateway.objectCatalogServiceForCluster(clusterID)
-	argo.EnrichManagedResources(ctx, object, details.ArgoCD, catalogObjectFinder(catalog), apiServerAddress(resolved.deps))
-	details.FamilyWebLinks = argo.WebLinks(ctx, object)
+	argo.EnrichManagedResources(optional, object, details.ArgoCD, catalogObjectFinder(catalog), apiServerAddress(resolved.deps))
+	flux.EnrichManagedResources(clusterID, object, details.Flux, catalogObjectFinder(catalog))
+	details.FamilyWebLinks = argo.WebLinks(optional, object)
 	details.ResolveLinks(catalog.ResolveRelatedResourceLink)
 	return tagObjectDetail[*customresource.Details](customResourceDetailType, details, nil)
 }
@@ -65,7 +72,7 @@ type objectLookup interface {
 // served version it lists them, only when its current publication confirms
 // them: a row kept from before a partial discovery failure, or one not yet
 // listed after the catalog starts, may name an object deleted since.
-func catalogObjectFinder(catalog objectLookup) argocd.FindObject {
+func catalogObjectFinder(catalog objectLookup) resourcemodel.ObjectFinder {
 	return func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool) {
 		lookup := catalog.LookupObject(namespace, group, kind, name)
 		return lookup.Summary.Ref, lookup.Found && lookup.Confirmed

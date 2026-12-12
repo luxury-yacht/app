@@ -187,6 +187,7 @@ export function OperatorSelector({
 }
 
 export const operatorDate = (value?: string) => (value ? formatFullDate(value) : undefined);
+export const operatorYesNo = (value: boolean) => (value ? 'Yes' : 'No');
 export const operatorBoolean = (value?: boolean) =>
   value === undefined ? undefined : String(value);
 export const operatorEntries = (values?: Record<string, string>) =>

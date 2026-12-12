@@ -154,7 +154,18 @@ Rules:
   applied the object, but only an Application whose own list includes it
   claims it. A same-named Application that does not is never linked; an Application,
   settings or registrations the caller cannot read leave the name
-  display-only. Both writers of the cached header (the header
+  display-only. It also holds the Flux Kustomization or HelmRelease named by
+  the object's owner labels (`kustomize.toolkit.fluxcd.io/name` and
+  `/namespace`, or the `helm.toolkit.fluxcd.io` pair; both are required),
+  linked only when the catalog holds exactly one such object, reading it shows
+  its inventory is this cluster's (`flux.appliedHere`, as for its Managed
+  Resources rows), and that `status.inventory` lists this object
+  (`flux.Credits`). The labels name a deployer by namespace and name only, so a
+  same-named deployer in another cluster that targets this one stamps the same
+  labels; only this cluster's inventory rules it out. The Argo CD and Flux
+  lookups run side by side under one deadline (`optionalReadsTimeout`), since
+  the Details tab waits for them; a read it cuts short confirms nothing.
+  Both writers of the cached header (the header
   fetch and custom-resource details) project it through one method
   (`objectDetailProvider.headerMetadata`), so it is never cached without
   `managedBy`.

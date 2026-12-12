@@ -12,6 +12,7 @@ const (
 	CertManagerFamily     = "cert-manager"
 	ExternalSecretsFamily = "external-secrets"
 	PrometheusFamily      = "prometheus"
+	FluxFamily            = "flux"
 	karpenterGroupPrefix  = "karpenter."
 )
 
@@ -26,6 +27,13 @@ var discoveredFamilies = map[string]familyDefinition{
 	"acme.cert-manager.io":  {CertManagerFamily, map[string]bool{"order": true, "challenge": true}},
 	"external-secrets.io":   {ExternalSecretsFamily, map[string]bool{"externalsecret": true, "secretstore": true, "clustersecretstore": false, "clusterexternalsecret": false}},
 	"monitoring.coreos.com": {PrometheusFamily, map[string]bool{"servicemonitor": true, "podmonitor": true, "prometheusrule": true, "prometheus": true, "alertmanager": true}},
+	// Flux's deployers and sources; its notification and image-automation kinds and
+	// ExternalArtifact keep the generic view.
+	"kustomize.toolkit.fluxcd.io": {FluxFamily, map[string]bool{"kustomization": true}},
+	"helm.toolkit.fluxcd.io":      {FluxFamily, map[string]bool{"helmrelease": true}},
+	"source.toolkit.fluxcd.io": {FluxFamily, map[string]bool{
+		"gitrepository": true, "ocirepository": true, "helmrepository": true, "helmchart": true, "bucket": true,
+	}},
 }
 
 // FamilyRule is the backend-owned discovery policy exported to navigation by
@@ -66,7 +74,7 @@ func FamilyForResource(group, kind string, namespaced bool) string {
 
 func IsResourceFamily(family string) bool {
 	switch family {
-	case KarpenterFamily, ArgoCDFamily, CertManagerFamily, ExternalSecretsFamily, PrometheusFamily:
+	case KarpenterFamily, ArgoCDFamily, CertManagerFamily, ExternalSecretsFamily, PrometheusFamily, FluxFamily:
 		return true
 	default:
 		return false

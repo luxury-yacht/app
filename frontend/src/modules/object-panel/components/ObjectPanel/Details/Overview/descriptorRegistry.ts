@@ -24,6 +24,7 @@ import {
 import { configMapDescriptor } from './descriptors/configmap';
 import { endpointSliceDescriptor } from './descriptors/endpointslice';
 import { eventDescriptor } from './descriptors/event';
+import { fluxDescriptor, getFluxOverviewDescriptor } from './descriptors/flux';
 import {
   backendTLSPolicyDescriptor,
   gatewayClassDescriptor,
@@ -122,6 +123,7 @@ const customResourceDescriptor = (
   details: CustomResourceDetails
 ): DescriptorFor<'customresource'> | undefined =>
   getArgoCDOverviewDescriptor(details) ??
+  getFluxOverviewDescriptor(details) ??
   getKarpenterOverviewDescriptor(details) ??
   getOperatorOverviewDescriptor(details);
 
@@ -145,5 +147,6 @@ export const registeredDescriptors: readonly DescriptorCoverageSource[] = [
   ...Object.values(BUILTIN_DESCRIPTORS),
   karpenterDescriptor,
   argoCDDescriptor,
+  fluxDescriptor,
   operatorDescriptor,
 ];

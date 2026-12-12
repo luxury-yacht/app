@@ -54,6 +54,9 @@ func newFamilyActionFixture(t *testing.T, objects ...runtime.Object) familyActio
 		{GroupVersion: "cert-manager.io/v1", APIResources: []metav1.APIResource{
 			{Name: "certificates", Kind: "Certificate", Namespaced: true, Verbs: verbs},
 		}},
+		{GroupVersion: "kustomize.toolkit.fluxcd.io/v1", APIResources: []metav1.APIResource{
+			{Name: "kustomizations", Kind: "Kustomization", Namespaced: true, Verbs: verbs},
+		}},
 	}
 	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
 	app := newResourceGatewayFixture()
@@ -242,6 +245,48 @@ func TestFamilyActionNeverOverwritesAConcurrentChange(t *testing.T) {
 			stored, err := tracker.Get(applications, "argocd", "shop")
 			require.NoError(t, err)
 			require.Equal(t, tc.refresh, stored.(*unstructured.Unstructured).GetAnnotations()[argoRefreshAnnotation])
+		})
+	}
+}
+
+func fluxKustomization(suspended bool) *unstructured.Unstructured {
+	object := familyActionObject("kustomize.toolkit.fluxcd.io/v1", "Kustomization", "apps", "uid-apps", nil)
+	object.Object["spec"] = map[string]any{"path": "./apps", "suspend": suspended}
+	return object
+}
+
+// Suspend and Resume write spec.suspend as `flux suspend` and `flux resume` do,
+// and only to an object they would change: a second click on a stale menu, after
+// someone else already suspended the object, is refused rather than repeated.
+func TestFluxSuspendAndResumeChangeOnlyAnObjectInTheOtherState(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		suspended bool
+		id        string
+		expected  map[string]any
+	}{
+		{"suspend an active Kustomization", false, "flux-suspend", map[string]any{"suspend": true}},
+		{"resume a suspended Kustomization", true, "flux-resume", map[string]any{"suspend": false}},
+		{"suspend one already suspended", true, "flux-suspend", nil},
+		{"resume one that is not suspended", false, "flux-resume", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newFamilyActionFixture(t, fluxKustomization(tc.suspended))
+			allowSelfSubjectAccessReviews(fixture.kube)
+
+			_, err := fixture.app.gateway.RunObjectAction(familyActionRequest("kustomize.toolkit.fluxcd.io", "v1", "Kustomization", "apps", "uid-apps", tc.id))
+
+			if tc.expected == nil {
+				require.Error(t, err)
+				require.Equal(t, errorstatus.ReasonConflict, errorstatus.Classify(err).Reason, "got %v", err)
+				require.Empty(t, mergePatchesSent(t, fixture.dynamic.Actions()))
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []map[string]any{{
+				"metadata": map[string]any{"uid": "uid-apps", "resourceVersion": "1"},
+				"spec":     tc.expected,
+			}}, mergePatchesSent(t, fixture.dynamic.Actions()))
 		})
 	}
 }
