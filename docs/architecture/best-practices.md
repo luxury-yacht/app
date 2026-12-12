@@ -18,7 +18,7 @@ prevents.
 
 `backend/bestpractices/registry.go` holds the categories and checks in display
 order, worst first within each category. Each check also carries a fixed
-severity and its guidance: why it matters, the steps to fix it, and an optional
+severity and its guidance: its risk, the steps to fix it, and an optional
 manifest example. Check IDs are persisted as ignore-rule finding types, so they
 never change once released.
 
@@ -136,9 +136,9 @@ A delegated object says it is checked on its workload's template.
   when it is stale).
 - `frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx` shows one
   object's checks as cards: the check, its severity chip and category, then the
-  object's kind, name and where it fails. A card opens to show why the check
-  matters and how to fix it. Cards start closed. Restricted gaps carry a
-  Restricted chip instead of a severity.
+  object's kind, name and where it fails. A card opens to its Risk and Fix
+  sections. Cards start closed. Restricted gaps carry a Restricted chip
+  instead of a severity, and their heading's help icon says what the list is.
 - Details render the cards in the Best Practices section. The table's Checks
   column is the row's check count and opens the same cards under the row (the
   Workloads/Nodes row-detail pattern: open rows persist per cluster and close

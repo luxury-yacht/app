@@ -113,7 +113,7 @@ describe('the Best Practices section', () => {
     expect(chipOf(requireValue(root, 'card'))).toBe('restricted');
   });
 
-  it('opens a check to say why it matters and how to fix it', async () => {
+  it('opens a check to show its risk and how to fix it', async () => {
     await open(deployment, failing);
     const card = requireValue(cards(section())[0], 'the Host namespaces card');
     const guidance = requireValue(

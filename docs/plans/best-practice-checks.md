@@ -4,7 +4,7 @@ Temporary plan (2026-12-11). Move any durable contract into its owning doc
 before deleting this file.
 
 Status (2026-12-12): Phases 1–3 are built, with backend and frontend tests,
-and findings show as cards with a severity, why it matters and how to fix it
+and findings show as cards with a severity, its risk and how to fix it
 (Design 9).
 The durable contracts are in
 [architecture/best-practices.md](../architecture/best-practices.md); this file

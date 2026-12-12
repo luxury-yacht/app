@@ -22,7 +22,7 @@
   - Reliability checks flag bare pods, `latest` or missing image tags, pods behind a Service without a readiness probe, and workloads with several replicas but no PodDisruptionBudget.
   - Resources checks flag containers without a memory limit or without memory or CPU requests.
   - Each finding has a High, Medium or Low severity, and the table lists the worst first.
-  - Open a row, or a finding in the Details tab, to see why the check matters and how to fix it, with an example where one helps.
+  - Open a row, or a finding in the Details tab, to see its risk and how to fix it, with an example where one helps.
   - A finding can be ignored for one object, for one cluster or everywhere, as in Attention.
 - Pods and workloads have a Best Practices section in the Details tab, with what they would also need to meet the Restricted standard.
 

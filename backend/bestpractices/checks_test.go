@@ -121,7 +121,7 @@ func TestRegistryIDsAreUniqueAndCategorized(t *testing.T) {
 	}
 }
 
-// Every finding explains why it matters and how to fix it, so the card a user
+// Every finding explains its risk and how to fix it, so the card a user
 // opens is never empty.
 func TestEveryCheckExplainsWhyAndHowToFix(t *testing.T) {
 	for _, check := range Checks() {

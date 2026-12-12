@@ -4,13 +4,14 @@
  * One object's Best Practices checks as cards, shared by its Details section
  * and its open row in the Best Practices table. Each card names the check, its
  * severity and category, and the object and where it fails; it opens to say
- * why the check matters and how to fix it. The guidance and severity come from
+ * its risk and how to fix it. The guidance and severity come from
  * the backend check registry through the generated table, keyed by check ID.
  * "To meet Restricted" gaps are not findings, so they carry no severity.
  */
 
 import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
+import Tooltip from '@shared/components/Tooltip';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import { useId, useState } from 'react';
 import type { BestPracticeCause } from '@/core/refresh/types';
@@ -30,6 +31,11 @@ const SEVERITY_CHIPS: Record<BestPracticeSeverity, { variant: StatusChipVariant;
     medium: { variant: 'warning', label: 'Medium' },
     low: { variant: 'info', label: 'Low' },
   };
+
+// What the Restricted list is, as bestpractices.Standard.RestrictedGap builds it.
+const RESTRICTED_HELP =
+  'Restricted is the strictest Pod Security level. This namespace doesn’t require it, so these ' +
+  'aren’t findings. They show what else this object would need to change to meet it.';
 
 interface Subject {
   kind: string;
@@ -68,11 +74,11 @@ function Guidance({ id, check }: Readonly<{ id: string; check: BestPracticeCheck
   return (
     <div id={id} className="best-practice-card__body">
       <div className="overview-stacked">
-        <div className="operator-subtitle">Why it matters</div>
+        <div className="operator-subtitle">Risk</div>
         <p className="operator-message">{check.why}</p>
       </div>
       <div className="overview-stacked">
-        <div className="operator-subtitle">How to fix</div>
+        <div className="operator-subtitle">Fix</div>
         <FixSteps steps={check.fix} />
         {check.example ? <pre className="best-practice-card__example">{check.example}</pre> : null}
       </div>
@@ -142,7 +148,14 @@ export default function BestPracticeFindingCards({
       <CardList causes={findings} subject={subject} />
       {restricted.length > 0 && (
         <section className="overview-card-list" aria-label="To meet Restricted">
-          <h3 className="metadata-label best-practice-cards__subhead">To meet Restricted</h3>
+          <h3 className="metadata-label best-practice-cards__subhead">
+            <span>To meet Restricted</span>
+            <Tooltip
+              content={RESTRICTED_HELP}
+              triggerLabel="To meet Restricted information"
+              maxWidth={320}
+            />
+          </h3>
           <CardList causes={restricted} subject={subject} restricted />
         </section>
       )}

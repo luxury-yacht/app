@@ -27,7 +27,7 @@ func renderedChecks(t *testing.T) map[string]generatedCheck {
 	return checks
 }
 
-// The frontend shows a finding's severity, why it matters and how to fix it
+// The frontend shows a finding's severity, its risk and how to fix it
 // from this table, keyed by the check ID the finding carries, so every
 // registered check must be in it exactly as the registry defines it.
 func TestRenderCarriesEveryCheckAsTheRegistryDefinesIt(t *testing.T) {

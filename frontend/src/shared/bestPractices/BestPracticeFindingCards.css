@@ -103,6 +103,10 @@
   -webkit-user-select: text;
 }
 
+/* The heading and its help icon, spaced as Karpenter's section headings. */
 .best-practice-cards__subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
   margin: var(--spacing-sm) 0 0;
 }
