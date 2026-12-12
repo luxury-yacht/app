@@ -149,8 +149,9 @@ Kinds (all namespaced):
   and the inventory is this cluster's (`flux.appliedHere`: no
   `spec.kubeConfig`, not suspended or Stalled, current spec applied).
 - Managed By adds the Flux owner from the labels; it links only when the
-  catalog holds exactly one such object, it has no `spec.kubeConfig`, and its
-  own inventory includes this object (independent evidence, as for Argo CD).
+  catalog holds exactly one such object, its inventory is this cluster's
+  (`flux.appliedHere`), and that inventory includes this object (independent
+  evidence, as for Argo CD).
 
 ### Phase 4 — Attention
 

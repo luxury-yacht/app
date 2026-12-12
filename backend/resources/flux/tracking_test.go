@@ -45,14 +45,16 @@ func TestCreditsRequireTheOwnersOwnInventory(t *testing.T) {
 	remote := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"kubeConfig":{"secretRef":{"name":"remote"}}}`, `{`+appliedStatus+listsAPI+`}`)
 	require.False(t, Credits(remote, deployment))
 
-	// The object's own labels name this deployer, so a suspended deployer, or
-	// one Flux has yet to apply in its current spec, still manages what its
-	// inventory lists; its Managed Resources rows need no labels and stay
-	// display-only then (TestManagedResourcesOpenOnlyOnceFluxHasAppliedTheCurrentSpec).
+	// The labels name a deployer by namespace and name only, so a same-named
+	// deployer in another cluster that targets this one stamps the same labels.
+	// The inventory rules it out only once it is this cluster's: not just after
+	// spec.kubeConfig was removed, when it still lists the other target's
+	// objects, nor while suspended, when Flux has stopped applying
+	// (TestManagedResourcesOpenOnlyOnceFluxHasAppliedTheCurrentSpec).
+	retargeted := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"observedGeneration":1,`+listsAPI+`}`)
+	require.False(t, Credits(retargeted, deployment))
 	suspended := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{"suspend":true}`, `{`+appliedStatus+listsAPI+`}`)
-	require.True(t, Credits(suspended, deployment))
-	changed := object("kustomize.toolkit.fluxcd.io/v1", "Kustomization", `{}`, `{"observedGeneration":1,`+listsAPI+`}`)
-	require.True(t, Credits(changed, deployment))
+	require.False(t, Credits(suspended, deployment))
 
 	none := object("helm.toolkit.fluxcd.io/v2", "HelmRelease", `{}`, `{}`)
 	require.False(t, Credits(none, deployment))

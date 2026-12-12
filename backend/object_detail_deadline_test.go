@@ -20,7 +20,9 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/common"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -134,4 +136,51 @@ func TestApplicationDetailsHoldTheDetailsTabForOneDeadline(t *testing.T) {
 		require.LessOrEqual(t, request.deadline.Sub(start), optionalReadsTimeout+200*time.Millisecond,
 			"%s must end within the one deadline for the Details tab's optional reads", request.path)
 	}
+}
+
+// An object can carry both an Argo CD tracking marker and Flux owner labels.
+// The two lookups run side by side under the one deadline, so an Argo CD read
+// that uses all of it still leaves the Flux read time to confirm its owner.
+func TestASlowArgoCDLookupLeavesTheFluxLookupItsDeadline(t *testing.T) {
+	application := argoCDApplicationInArgoNamespace()
+	kustomization := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+		"metadata": map[string]any{"name": "apps", "namespace": "flux-system", "generation": int64(2)},
+		"status": map[string]any{"observedGeneration": int64(2), "inventory": map[string]any{"entries": []any{
+			map[string]any{"id": "default_my-db_rds.services.k8s.aws_DBInstance", "v": "v1alpha1"},
+		}}},
+	}}
+	app, _ := stubbedClusterServing(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/applications/shop"):
+			<-r.Context().Done() // Argo CD never answers within the deadline.
+		case strings.HasSuffix(r.URL.Path, "/kustomizations/apps"):
+			_ = json.NewEncoder(w).Encode(kustomization.Object)
+		default:
+			fmt.Fprint(w, `{"apiVersion":"v1","kind":"List","items":[]}`)
+		}
+	}))
+	publishTestCatalog(t, app.gateway, uidGuardCluster, []*metav1.APIResourceList{
+		{GroupVersion: "argoproj.io/v1alpha1", APIResources: []metav1.APIResource{{Name: "applications", Kind: "Application", Namespaced: true, Verbs: []string{"list", "watch", "get"}}}},
+		{GroupVersion: "kustomize.toolkit.fluxcd.io/v1", APIResources: []metav1.APIResource{{Name: "kustomizations", Kind: "Kustomization", Namespaced: true, Verbs: []string{"list", "watch", "get"}}}},
+	}, application, kustomization)
+	deps, ok := app.resourceDependenciesForClusterID(uidGuardCluster)
+	require.True(t, ok)
+	deployed := &unstructured.Unstructured{}
+	deployed.SetGroupVersionKind(ackDBInstanceGVK)
+	deployed.SetNamespace("default")
+	deployed.SetName("my-db")
+	deployed.SetAnnotations(map[string]string{"argocd.argoproj.io/tracking-id": "shop:rds.services.k8s.aws/DBInstance:default/my-db"})
+	deployed.SetLabels(map[string]string{"kustomize.toolkit.fluxcd.io/name": "apps", "kustomize.toolkit.fluxcd.io/namespace": "flux-system"})
+
+	managers := objectManagedBy(context.Background(), deps, app.gateway.objectCatalogServiceForCluster(uidGuardCluster), deployed)
+
+	confirmed := map[string]bool{}
+	for _, manager := range managers {
+		confirmed[manager.Manager] = manager.Object.Ref != nil
+	}
+	require.Equal(t, map[string]bool{argocd.ManagerName: false, flux.ManagerName: true}, confirmed,
+		"the Application never answered, so it stays plain text; the Kustomization answered in time")
+	require.Equal(t, argocd.ManagerName, managers[0].Manager, "Argo CD stays listed first")
 }

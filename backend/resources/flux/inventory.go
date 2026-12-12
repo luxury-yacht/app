@@ -139,14 +139,13 @@ func OwnerOf(object *unstructured.Unstructured) (Owner, bool) {
 	return Owner{}, false
 }
 
-// Credits reports whether deployer applies object in this cluster: it has no
-// spec.kubeConfig and its inventory lists the object. Managed By asks only about
-// an object whose own owner labels name deployer (OwnerOf), which shows Flux
-// applied it here, so unlike Managed Resources rows it does not need
-// appliedHere: a suspended deployer, or one Flux has yet to apply in its
-// current spec, still manages what its inventory lists.
+// Credits reports whether deployer applies object in this cluster: its
+// inventory is this cluster's (appliedHere) and lists the object. The owner
+// labels (OwnerOf) name a deployer by namespace and name only, so a same-named
+// deployer in another cluster that targets this one stamps the same labels;
+// only this cluster's inventory rules it out.
 func Credits(deployer, object *unstructured.Unstructured) bool {
-	if Remote(deployer) {
+	if !appliedHere(deployer) {
 		return false
 	}
 	gvk := object.GroupVersionKind()

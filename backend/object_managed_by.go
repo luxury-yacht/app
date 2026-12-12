@@ -13,6 +13,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -31,20 +32,36 @@ const optionalReadsTimeout = 2 * time.Second
 
 var errNoDynamicClient = errors.New("dynamic client not initialized")
 
+// managerLookup names one kind of manager recorded on obj; ok is false when obj
+// records none.
+type managerLookup func(ctx context.Context, deps common.Dependencies, catalog *objectcatalog.Service, obj *unstructured.Unstructured) (snapshot.ObjectManagerLink, bool)
+
 // objectManagedBy names the Argo CD Application and the Flux deployer recorded
-// on obj. Each links only the one object of that name this cluster's catalog
-// holds, and only when reading that object confirms it manages obj; otherwise
-// the name stays plain text. One deadline covers every read: a read it cuts
-// short confirms nothing, so that name stays plain text.
+// on obj, in that order. Each links only the one object of that name this
+// cluster's catalog holds, and only when reading that object confirms it
+// manages obj; otherwise the name stays plain text. The lookups run side by
+// side under one deadline, so a slow one cannot use up another's time; a read
+// the deadline cuts short confirms nothing, so that name stays plain text.
 func objectManagedBy(ctx context.Context, deps common.Dependencies, catalog *objectcatalog.Service, obj *unstructured.Unstructured) []snapshot.ObjectManagerLink {
 	ctx, cancel := context.WithTimeout(ctx, optionalReadsTimeout)
 	defer cancel()
-	var managers []snapshot.ObjectManagerLink
-	if manager, ok := argoCDManager(ctx, deps, catalog, obj); ok {
-		managers = append(managers, manager)
+	lookups := []managerLookup{argoCDManager, fluxManager}
+	found := make([]*snapshot.ObjectManagerLink, len(lookups))
+	tasks := make([]func(context.Context) error, len(lookups))
+	for index, lookup := range lookups {
+		tasks[index] = func(ctx context.Context) error {
+			if manager, ok := lookup(ctx, deps, catalog, obj); ok {
+				found[index] = &manager
+			}
+			return nil
+		}
 	}
-	if manager, ok := fluxManager(ctx, deps, catalog, obj); ok {
-		managers = append(managers, manager)
+	_ = parallel.RunLimited(ctx, 0, tasks...)
+	var managers []snapshot.ObjectManagerLink
+	for _, manager := range found {
+		if manager != nil {
+			managers = append(managers, *manager)
+		}
 	}
 	return managers
 }
