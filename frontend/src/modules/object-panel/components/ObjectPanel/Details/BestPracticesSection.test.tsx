@@ -42,7 +42,7 @@ const failing: ObjectBestPractices = {
     {
       type: 'best-practice-host-namespaces',
       category: 'security',
-      label: 'Host namespaces',
+      label: "Shares the node's namespaces",
       message: 'hostNetwork=true',
     },
     { type: 'best-practice-best-effort', category: 'resources', label: 'BestEffort', message: '' },
@@ -100,7 +100,11 @@ describe('the Best Practices section', () => {
     const restricted =
       section()?.querySelector('[aria-label="Restricted policy requirements"]') ?? null;
     expect(checkLabels(restricted)).toEqual(['Can run as root']);
-    expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Can run as root']);
+    expect(checkLabels(section())).toEqual([
+      "Shares the node's namespaces",
+      'BestEffort',
+      'Can run as root',
+    ]);
     const [hostNamespaces, bestEffort, root] = cards(section());
     // Severity comes from the backend check registry, through the generated table.
     expect(chipOf(requireValue(hostNamespaces, 'card'))).toBe(
@@ -115,7 +119,7 @@ describe('the Best Practices section', () => {
 
   it('opens a check to show its cause, its risk and how to fix it', async () => {
     await open(deployment, failing);
-    const card = requireValue(cards(section())[0], 'the Host namespaces card');
+    const card = requireValue(cards(section())[0], 'the host-namespaces card');
     const guidance = requireValue(
       BEST_PRACTICE_CHECKS['best-practice-host-namespaces'],
       'guidance'

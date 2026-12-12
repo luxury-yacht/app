@@ -16,7 +16,7 @@ export interface BestPracticeCheckDefinition {
 
 export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefinition>> = {
   "best-practice-privileged": {
-    "label": "Privileged containers",
+    "label": "Runs privileged",
     "category": "security",
     "severity": "high",
     "why": "A privileged container gets every Linux capability and direct access to the node's devices. Anyone who compromises it controls the node and every pod on it.",
@@ -28,7 +28,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "securityContext:\n  privileged: false"
   },
   "best-practice-windows-host-process": {
-    "label": "Windows HostProcess containers",
+    "label": "Runs as a Windows host process",
     "category": "security",
     "severity": "high",
     "why": "A HostProcess container runs on the Windows node as a host process, with the node's network and file system, so nothing isolates it from the node.",
@@ -39,7 +39,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "securityContext:\n  windowsOptions:\n    hostProcess: false"
   },
   "best-practice-host-namespaces": {
-    "label": "Host namespaces",
+    "label": "Shares the node's namespaces",
     "category": "security",
     "severity": "high",
     "why": "Sharing the node's network, process or IPC namespace lets the pod see and reach the node's traffic, processes and shared memory, around network policies and process isolation.",
@@ -50,7 +50,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "hostNetwork: false\nhostPID: false\nhostIPC: false"
   },
   "best-practice-host-path-volumes": {
-    "label": "HostPath volumes",
+    "label": "Mounts the node's file system",
     "category": "security",
     "severity": "high",
     "why": "A hostPath volume mounts part of the node's file system into the pod. Writes can change the node, and reads can expose other pods' data and credentials.",
@@ -61,7 +61,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "volumes:\n  - name: data\n    persistentVolumeClaim:\n      claimName: data"
   },
   "best-practice-capabilities": {
-    "label": "Added capabilities",
+    "label": "Adds non-default capabilities",
     "category": "security",
     "severity": "high",
     "why": "Capabilities beyond the default set, such as SYS_ADMIN or NET_ADMIN, give the container root-level control over parts of the node's kernel.",
@@ -103,7 +103,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "securityContext:\n  appArmorProfile:\n    type: RuntimeDefault"
   },
   "best-practice-selinux": {
-    "label": "Custom SELinux options",
+    "label": "Sets custom SELinux options",
     "category": "security",
     "severity": "high",
     "why": "A custom SELinux user, role or type can place the container outside the policy that confines containers.",
@@ -123,7 +123,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     ]
   },
   "best-practice-host-ports": {
-    "label": "Host ports",
+    "label": "Binds ports on the node",
     "category": "security",
     "severity": "high",
     "why": "A host port binds the container to a port on the node itself. It goes around network policies, and only one pod per node can use each port.",
@@ -195,7 +195,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "securityContext:\n  seccompProfile:\n    type: RuntimeDefault"
   },
   "best-practice-restricted-volumes": {
-    "label": "Volume types",
+    "label": "Uses disallowed volume types",
     "category": "security",
     "severity": "medium",
     "why": "Restricted allows only volume types that can't reach into the node or around storage access controls.",
@@ -214,7 +214,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "securityContext:\n  procMount: Default"
   },
   "best-practice-bare-pod": {
-    "label": "Bare pod",
+    "label": "No controller to recreate it",
     "category": "reliability",
     "severity": "medium",
     "why": "Nothing recreates the pod if its node fails, it is evicted, or someone deletes it.",
@@ -246,7 +246,7 @@ export const BEST_PRACTICE_CHECKS: Readonly<Record<string, BestPracticeCheckDefi
     "example": "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web\nspec:\n  maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web"
   },
   "best-practice-image-tag": {
-    "label": "Image tag latest or none",
+    "label": "Image tag not pinned",
     "category": "reliability",
     "severity": "low",
     "why": "What runs depends on when each pod pulled its image, so replicas can run different code and Git no longer says what's deployed.",

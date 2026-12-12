@@ -25,10 +25,10 @@ never change once released.
 Severity is a property of the check, never of the object:
 
 - **High**: every baseline Security check.
-- **Medium**: the restricted Security checks, Bare pod, No readiness probe
+- **Medium**: the restricted Security checks, No controller to recreate it, No readiness probe
   behind a Service, Several replicas no PodDisruptionBudget, No memory limit,
   BestEffort.
-- **Low**: Image tag latest or none, No memory request, No CPU request.
+- **Low**: Image tag not pinned, No memory request, No CPU request.
 
 `bestpractices.Precedence` (severity, then display order) orders every cause
 list and the table's default sort. Severity shows as a chip on each finding;
@@ -36,21 +36,21 @@ there is no Severity column or filter.
 
 | Category | Checks, in order | Source |
 | --- | --- | --- |
-| Security (baseline) | Privileged containers; Windows HostProcess containers; Host namespaces; HostPath volumes; Added capabilities; Unmasked /proc; Seccomp disabled; AppArmor disabled; Custom SELinux options; Unsafe sysctls; Host ports; Probes or hooks on another host | `k8s.io/pod-security-admission` policy checks, one per registry entry |
-| Security (restricted) | Privilege escalation allowed; Can run as root; Runs as UID 0; Capabilities not dropped; No seccomp profile; Volume types; Unmasked /proc in a user namespace | same |
-| Reliability | Bare pod; No readiness probe behind a Service; Several replicas, no PodDisruptionBudget; Image tag latest or none | the app's own |
+| Security (baseline) | Runs privileged; Runs as a Windows host process; Shares the node's namespaces; Mounts the node's file system; Adds non-default capabilities; Unmasked /proc; Seccomp disabled; AppArmor disabled; Sets custom SELinux options; Unsafe sysctls; Binds ports on the node; Probes or hooks on another host | `k8s.io/pod-security-admission` policy checks, one per registry entry |
+| Security (restricted) | Privilege escalation allowed; Can run as root; Runs as UID 0; Capabilities not dropped; No seccomp profile; Uses disallowed volume types; Unmasked /proc in a user namespace | same |
+| Reliability | No controller to recreate it; No readiness probe behind a Service; Several replicas, no PodDisruptionBudget; Image tag not pinned | the app's own |
 | Resources | No memory limit; No memory request; No requests at all (BestEffort); No CPU request | the app's own (regular containers only) |
 
 Why each of the app's own checks earns its place:
 
-- **Bare pod**: nothing recreates the pod after node loss or eviction.
+- **No controller to recreate it**: nothing recreates the pod after node loss or eviction.
 - **No readiness probe behind a Service**: the Service sends the pod traffic
   before it is ready, and keeps sending it while it is broken. One readiness
   probe on any regular container gates the pod.
 - **Several replicas, no PodDisruptionBudget**: a node drain can evict every
   replica at once. Only Deployments and StatefulSets with more than one desired
   replica (one when unset) are checked; a drain does not evict DaemonSet pods.
-- **Image tag latest or none**: what runs depends on when the pod started, so
+- **Image tag not pinned**: what runs depends on when the pod started, so
   Git no longer says what's deployed.
 - **Memory limit, memory request, BestEffort, CPU request**: the container can
   take its neighbours' memory, the scheduler reserves nothing so the node is

@@ -116,7 +116,7 @@ var categories = []CategoryDefinition{
 // Restricted checks follow baseline, since they show only in namespaces that
 // declare restricted. Lists sort by severity first (Precedence).
 var checks = []Check{
-	security(CheckPrivileged, LevelBaseline, "privileged", "Privileged containers", Guidance{
+	security(CheckPrivileged, LevelBaseline, "privileged", "Runs privileged", Guidance{
 		Why: "A privileged container gets every Linux capability and direct access to the node's devices. Anyone who compromises it controls the node and every pod on it.",
 		Fix: []string{
 			"Remove securityContext.privileged from the container, or set it to false.",
@@ -125,7 +125,7 @@ var checks = []Check{
 		},
 		Example: "securityContext:\n  privileged: false",
 	}),
-	security(CheckWindowsHostProcess, LevelBaseline, "windowsHostProcess", "Windows HostProcess containers", Guidance{
+	security(CheckWindowsHostProcess, LevelBaseline, "windowsHostProcess", "Runs as a Windows host process", Guidance{
 		Why: "A HostProcess container runs on the Windows node as a host process, with the node's network and file system, so nothing isolates it from the node.",
 		Fix: []string{
 			"Remove securityContext.windowsOptions.hostProcess from the pod and its containers, or set it to false.",
@@ -133,7 +133,7 @@ var checks = []Check{
 		},
 		Example: "securityContext:\n  windowsOptions:\n    hostProcess: false",
 	}),
-	security(CheckHostNamespaces, LevelBaseline, "hostNamespaces", "Host namespaces", Guidance{
+	security(CheckHostNamespaces, LevelBaseline, "hostNamespaces", "Shares the node's namespaces", Guidance{
 		Why: "Sharing the node's network, process or IPC namespace lets the pod see and reach the node's traffic, processes and shared memory, around network policies and process isolation.",
 		Fix: []string{
 			"Remove hostNetwork, hostPID and hostIPC from the pod spec, or set them to false.",
@@ -141,7 +141,7 @@ var checks = []Check{
 		},
 		Example: "hostNetwork: false\nhostPID: false\nhostIPC: false",
 	}),
-	security(CheckHostPathVolumes, LevelBaseline, "hostPathVolumes", "HostPath volumes", Guidance{
+	security(CheckHostPathVolumes, LevelBaseline, "hostPathVolumes", "Mounts the node's file system", Guidance{
 		Why: "A hostPath volume mounts part of the node's file system into the pod. Writes can change the node, and reads can expose other pods' data and credentials.",
 		Fix: []string{
 			"Replace each hostPath volume with a PersistentVolumeClaim, emptyDir, ConfigMap or Secret.",
@@ -149,7 +149,7 @@ var checks = []Check{
 		},
 		Example: "volumes:\n  - name: data\n    persistentVolumeClaim:\n      claimName: data",
 	}),
-	security(CheckCapabilities, LevelBaseline, "capabilities_baseline", "Added capabilities", Guidance{
+	security(CheckCapabilities, LevelBaseline, "capabilities_baseline", "Adds non-default capabilities", Guidance{
 		Why: "Capabilities beyond the default set, such as SYS_ADMIN or NET_ADMIN, give the container root-level control over parts of the node's kernel.",
 		Fix: []string{
 			"Remove the extra entries from securityContext.capabilities.add.",
@@ -175,7 +175,7 @@ var checks = []Check{
 		},
 		Example: "securityContext:\n  appArmorProfile:\n    type: RuntimeDefault",
 	}),
-	security(CheckSELinux, LevelBaseline, "seLinuxOptions", "Custom SELinux options", Guidance{
+	security(CheckSELinux, LevelBaseline, "seLinuxOptions", "Sets custom SELinux options", Guidance{
 		Why: "A custom SELinux user, role or type can place the container outside the policy that confines containers.",
 		Fix: []string{
 			"Remove seLinuxOptions.user and seLinuxOptions.role.",
@@ -189,7 +189,7 @@ var checks = []Check{
 			"If a workload needs one, ask the node administrator to allow it on dedicated nodes.",
 		},
 	}),
-	security(CheckHostPorts, LevelBaseline, "hostPorts", "Host ports", Guidance{
+	security(CheckHostPorts, LevelBaseline, "hostPorts", "Binds ports on the node", Guidance{
 		Why: "A host port binds the container to a port on the node itself. It goes around network policies, and only one pod per node can use each port.",
 		Fix: []string{
 			"Remove hostPort from the container's ports.",
@@ -232,7 +232,7 @@ var checks = []Check{
 		Fix:     []string{"Set securityContext.seccompProfile.type to RuntimeDefault on the pod, or Localhost with your own profile."},
 		Example: "securityContext:\n  seccompProfile:\n    type: RuntimeDefault",
 	}),
-	security(CheckRestrictedVolumes, LevelRestricted, "restrictedVolumes", "Volume types", Guidance{
+	security(CheckRestrictedVolumes, LevelRestricted, "restrictedVolumes", "Uses disallowed volume types", Guidance{
 		Why: "Restricted allows only volume types that can't reach into the node or around storage access controls.",
 		Fix: []string{"Replace other volume types with a persistentVolumeClaim, or with configMap, secret, emptyDir, projected, downwardAPI, csi or ephemeral."},
 	}),
@@ -242,7 +242,7 @@ var checks = []Check{
 		Example: "securityContext:\n  procMount: Default",
 	}),
 
-	own(CheckBarePod, CategoryReliability, SeverityMedium, "Bare pod", Guidance{
+	own(CheckBarePod, CategoryReliability, SeverityMedium, "No controller to recreate it", Guidance{
 		Why: "Nothing recreates the pod if its node fails, it is evicted, or someone deletes it.",
 		Fix: []string{
 			"Run it from a Deployment, StatefulSet or Job instead.",
@@ -265,7 +265,7 @@ var checks = []Check{
 		},
 		Example: "apiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: web\nspec:\n  maxUnavailable: 1\n  selector:\n    matchLabels:\n      app: web",
 	}),
-	own(CheckImageTag, CategoryReliability, SeverityLow, "Image tag latest or none", Guidance{
+	own(CheckImageTag, CategoryReliability, SeverityLow, "Image tag not pinned", Guidance{
 		Why: "What runs depends on when each pod pulled its image, so replicas can run different code and Git no longer says what's deployed.",
 		Fix: []string{
 			"Pin the image to a version tag or a digest.",

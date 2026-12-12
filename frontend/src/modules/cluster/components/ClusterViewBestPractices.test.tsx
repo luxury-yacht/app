@@ -55,7 +55,7 @@ const finding = (overrides: Partial<BestPracticeFinding> = {}): BestPracticeFind
     {
       type: 'best-practice-privileged',
       category: 'security',
-      label: 'Privileged containers',
+      label: 'Runs privileged',
       message: 'container "agent" must not set securityContext.privileged=true',
     },
     {
@@ -77,8 +77,8 @@ const NO_RULES: AttentionIgnoreRules = {
 
 // The backend publishes every registry check; these are the ones the tests use.
 const FINDING_TYPES = [
-  { id: 'best-practice-privileged', label: 'Privileged containers' },
-  { id: 'best-practice-image-tag', label: 'Image tag latest or none' },
+  { id: 'best-practice-privileged', label: 'Runs privileged' },
+  { id: 'best-practice-image-tag', label: 'Image tag not pinned' },
   { id: 'best-practice-no-memory-limit', label: 'No memory limit' },
 ];
 
@@ -211,7 +211,7 @@ describe('ClusterViewBestPractices', () => {
     serveFindings([finding()]);
     await start();
     const row = requireValue(tableRows()[0], 'expected a finding');
-    expect(cellOf(row, 'check').textContent).toBe('Privileged containers · No memory limit');
+    expect(cellOf(row, 'check').textContent).toBe('Runs privileged · No memory limit');
 
     await click(
       cellOf(row, 'checkCount').querySelector('[aria-label="Show 2 checks for node-agent"]'),
@@ -226,11 +226,11 @@ describe('ClusterViewBestPractices', () => {
     );
     const cards = Array.from(detail.querySelectorAll<HTMLElement>('.best-practice-card'));
     expect(cards.map((card) => card.querySelector('.overview-card-title')?.textContent)).toEqual([
-      'Privileged containers',
+      'Runs privileged',
       'No memory limit',
     ]);
     const guidance = requireValue(BEST_PRACTICE_CHECKS['best-practice-privileged'], 'guidance');
-    await click(cards[0]?.querySelector('button[aria-expanded]'), 'the Privileged containers card');
+    await click(cards[0]?.querySelector('button[aria-expanded]'), 'the Runs privileged card');
     // Where it fails, without the object's name: the row already names it.
     expect(cards[0]?.querySelector('.best-practice-card__cause')?.textContent).toBe(
       'container "agent" must not set securityContext.privileged=true'
@@ -294,9 +294,9 @@ describe('ClusterViewBestPractices', () => {
     await start();
 
     const labels = [
-      'Ignore "Privileged containers" for this object only',
-      'Ignore "Privileged containers" in this cluster',
-      'Ignore "Privileged containers" in all clusters',
+      'Ignore "Runs privileged" for this object only',
+      'Ignore "Runs privileged" in this cluster',
+      'Ignore "Runs privileged" in all clusters',
     ];
     expect(await openRowMenu()).toEqual(
       expect.arrayContaining([...labels, 'Ignore "No memory limit" in this cluster'])
@@ -334,7 +334,7 @@ describe('ClusterViewBestPractices', () => {
     await start();
 
     await openRowMenu();
-    const ignore = 'Ignore "Privileged containers" in this cluster';
+    const ignore = 'Ignore "Runs privileged" in this cluster';
     await click(
       menuItems().find((item) => menuLabel(item) === ignore),
       ignore
@@ -344,12 +344,12 @@ describe('ClusterViewBestPractices', () => {
       'the Manage ignored findings action'
     );
     const dialog = requireValue(ignoredDialog(), 'expected the ignored-findings dialog');
-    await click(buttonNamed('Restore', dialog), 'Restore Image tag latest or none');
+    await click(buttonNamed('Restore', dialog), 'Restore Image tag not pinned');
 
     const actions = app.errors.take(() => true).map((record) => record.context?.action);
     expect(actions).toEqual(['ignoreBestPracticeFindingType', 'restoreBestPracticeFindingType']);
     expect(Array.from(dialog.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
-      expect.stringContaining('Image tag latest or none'),
+      expect.stringContaining('Image tag not pinned'),
     ]);
   });
 
@@ -383,11 +383,11 @@ describe('ClusterViewBestPractices', () => {
     const dialog = requireValue(ignoredDialog(), 'expected the ignored-findings dialog');
     const items = () => Array.from(dialog.querySelectorAll('li')).map((li) => li.textContent);
     expect(items()).toEqual([
-      expect.stringContaining('Privileged containers'),
-      expect.stringContaining('Image tag latest or none'),
+      expect.stringContaining('Runs privileged'),
+      expect.stringContaining('Image tag not pinned'),
       expect.stringContaining('No memory limit'),
     ]);
-    for (const rule of ['Privileged containers', 'Image tag latest or none', 'No memory limit']) {
+    for (const rule of ['Runs privileged', 'Image tag not pinned', 'No memory limit']) {
       const item = requireValue(
         Array.from(dialog.querySelectorAll('li')).find((li) => li.textContent?.includes(rule)),
         `expected the ${rule} rule`

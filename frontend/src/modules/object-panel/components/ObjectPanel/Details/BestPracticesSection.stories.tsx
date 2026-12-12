@@ -31,13 +31,13 @@ export const SecurityFindings: Story = {
         {
           type: 'best-practice-privileged',
           category: 'security',
-          label: 'Privileged containers',
+          label: 'Runs privileged',
           message: 'container "agent" must not set securityContext.privileged=true',
         },
         {
           type: 'best-practice-host-namespaces',
           category: 'security',
-          label: 'Host namespaces',
+          label: "Shares the node's namespaces",
           message: 'hostNetwork=true, hostPID=true',
         },
         {
@@ -84,7 +84,7 @@ export const ReliabilityFindings: Story = {
         {
           type: 'best-practice-image-tag',
           category: 'reliability',
-          label: 'Image tag latest or none',
+          label: 'Image tag not pinned',
           message: 'container "app" uses checkout:latest',
         },
       ],
