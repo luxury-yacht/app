@@ -196,6 +196,18 @@
   flex-shrink: 0;
 }
 
+/* Only the selected item's icon keeps full strength; labels stay as they are.
+   Status marks such as the namespace warning sit inside a span, so they keep
+   their own color. */
+.sidebar-item:not(.active) > svg {
+  color: var(--color-text-secondary);
+}
+
+/* An open Cost or Extensions group lights its icon; the caret stays dimmed. */
+.sidebar-item.header[aria-expanded="true"] > svg:not(.sidebar-group-caret) {
+  color: inherit;
+}
+
 .sidebar-item:not(.active):hover {
   background-color: var(--color-bg-tertiary);
   color: var(--color-text);
