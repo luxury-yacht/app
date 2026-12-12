@@ -84,12 +84,12 @@
 }
 
 /* Indented past the chevron, so the text lines up under the check's name. */
-.best-practice-card__where,
 .best-practice-card__body {
-  padding-left: 20px;
+  padding-left: 1rem;
 }
 
-.best-practice-card__where {
+.best-practice-card__cause {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
@@ -131,8 +131,7 @@
 
 /* Guidance is meant to be copied into a manifest. */
 .app .best-practice-card__body,
-.app .best-practice-card__body *,
-.app .best-practice-card__where {
+.app .best-practice-card__body * {
   user-select: text;
   -webkit-user-select: text;
 }

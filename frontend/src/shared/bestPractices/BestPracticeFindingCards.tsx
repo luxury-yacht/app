@@ -3,8 +3,8 @@
  *
  * One object's Best Practices checks as cards, shared by its Details section
  * and its open row in the Best Practices table. Each card names the check, its
- * severity and category, and where it fails (both places already name the
- * object); it opens to say
+ * severity and category; it opens to its cause (where it fails; both places
+ * already name the object), then says
  * its risk and how to fix it. The guidance and severity come from
  * the backend check registry through the generated table, keyed by check ID.
  * Restricted policy requirements are not findings, so they carry no severity.
@@ -74,9 +74,9 @@ function CardChip({
   return <StatusChip variant={severity.variant}>{severity.label}</StatusChip>;
 }
 
-function Guidance({ id, check }: Readonly<{ id: string; check: BestPracticeCheckDefinition }>) {
+function Guidance({ check }: Readonly<{ check: BestPracticeCheckDefinition }>) {
   return (
-    <div id={id} className="best-practice-card__body">
+    <>
       <div className="overview-stacked">
         <div className="operator-subtitle">Risk</div>
         <p className="operator-message">{check.why}</p>
@@ -86,6 +86,25 @@ function Guidance({ id, check }: Readonly<{ id: string; check: BestPracticeCheck
         <FixSteps steps={check.fix} />
         {check.example ? <pre className="best-practice-card__example">{check.example}</pre> : null}
       </div>
+    </>
+  );
+}
+
+// An open card: where the check fails, then its risk and how to fix it.
+function CardBody({
+  id,
+  message,
+  check,
+}: Readonly<{ id: string; message: string; check: BestPracticeCheckDefinition | undefined }>) {
+  return (
+    <div id={id} className="best-practice-card__body">
+      {message ? (
+        <div className="overview-stacked">
+          <div className="operator-subtitle">Cause</div>
+          <p className="operator-message best-practice-card__cause">{message}</p>
+        </div>
+      ) : null}
+      {check ? <Guidance check={check} /> : null}
     </div>
   );
 }
@@ -97,14 +116,14 @@ function FindingCard({
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const check = BEST_PRACTICE_CHECKS[cause.type];
-  const showGuidance = open && check !== undefined;
+  const showBody = open && (Boolean(cause.message) || check !== undefined);
   return (
     <div className={`overview-card best-practice-card ${cardModifier(check, restricted)}`.trim()}>
       <button
         type="button"
         className="overview-card-header best-practice-card__heading"
         aria-expanded={open}
-        aria-controls={showGuidance ? bodyId : undefined}
+        aria-controls={showBody ? bodyId : undefined}
         onClick={() => setOpen((current) => !current)}
       >
         <ChevronRightIcon width={14} height={14} className="best-practice-card__chevron" />
@@ -116,10 +135,7 @@ function FindingCard({
           </StatusChip>
         </span>
       </button>
-      {cause.message ? (
-        <span className="overview-card-meta best-practice-card__where">{cause.message}</span>
-      ) : null}
-      {showGuidance ? <Guidance id={bodyId} check={check} /> : null}
+      {showBody ? <CardBody id={bodyId} message={cause.message} check={check} /> : null}
     </div>
   );
 }

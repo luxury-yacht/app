@@ -102,10 +102,6 @@ describe('the Best Practices section', () => {
     expect(checkLabels(restricted)).toEqual(['Can run as root']);
     expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Can run as root']);
     const [hostNamespaces, bestEffort, root] = cards(section());
-    // Where it fails, without the object's name: the panel already names it.
-    expect(hostNamespaces?.querySelector('.best-practice-card__where')?.textContent).toBe(
-      'hostNetwork=true'
-    );
     // Severity comes from the backend check registry, through the generated table.
     expect(chipOf(requireValue(hostNamespaces, 'card'))).toBe(
       BEST_PRACTICE_CHECKS['best-practice-host-namespaces']?.severity
@@ -117,18 +113,22 @@ describe('the Best Practices section', () => {
     expect(chipOf(requireValue(root, 'card'))).toBe('restricted');
   });
 
-  it('opens a check to show its risk and how to fix it', async () => {
+  it('opens a check to show its cause, its risk and how to fix it', async () => {
     await open(deployment, failing);
     const card = requireValue(cards(section())[0], 'the Host namespaces card');
     const guidance = requireValue(
       BEST_PRACTICE_CHECKS['best-practice-host-namespaces'],
       'guidance'
     );
+    // A closed card shows only the check, its severity and its category.
+    expect(card.textContent).not.toContain('hostNetwork=true');
     expect(card.textContent).not.toContain(guidance.why);
 
     await act(async () => headingOf(card).click());
 
     expect(headingOf(card).getAttribute('aria-expanded')).toBe('true');
+    // Where it fails, without the object's name: the panel already names it.
+    expect(card.querySelector('.best-practice-card__cause')?.textContent).toBe('hostNetwork=true');
     expect(card.textContent).toContain(guidance.why);
     for (const step of guidance.fix) {
       expect(card.textContent).toContain(step);
@@ -137,6 +137,7 @@ describe('the Best Practices section', () => {
 
     await act(async () => headingOf(card).click());
 
+    expect(card.textContent).not.toContain('hostNetwork=true');
     expect(card.textContent).not.toContain(guidance.why);
   });
 
