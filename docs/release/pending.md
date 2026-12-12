@@ -24,7 +24,7 @@
   - The Cost and Extensions groups show a caret after their name that points down when the group is open.
   - The pod counts that open a pod list in the Nodes and Workloads tables use the same caret.
   - Browse, Events and Map have their own icons.
-  - Icons are dimmed except on the selected item.
+  - Icons are dimmed except on the selected item and on an expanded namespace or group.
 - The Argo CD table's Sync column is now called Status.
 - The command palette now opens with Cmd/Ctrl+K, and the menus show that shortcut.
   - Cmd/Ctrl+Shift+P still opens it too.

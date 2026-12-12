@@ -203,8 +203,9 @@
   color: var(--color-text-secondary);
 }
 
-/* An open Cost or Extensions group lights its icon; the caret stays dimmed. */
-.sidebar-item.header[aria-expanded="true"] > svg:not(.sidebar-group-caret) {
+/* An expanded namespace or Cost/Extensions group lights its icon; a group's
+   caret stays dimmed. */
+.sidebar-item[aria-expanded="true"] > svg:not(.sidebar-group-caret) {
   color: inherit;
 }
 
