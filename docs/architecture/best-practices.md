@@ -135,7 +135,7 @@ A delegated object says it is checked on its workload's template.
   (`go generate ./backend`; `TestGeneratedBestPracticeChecksAreCurrent` fails
   when it is stale).
 - `frontend/src/shared/bestPractices/BestPracticeFindingCards.tsx` shows one
-  object's checks as cards, each with a left border in its severity's colour:
+  object's checks as cards, each with a left stripe in its severity's colour:
   the check, its severity chip and category, then the object's kind, name and
   where it fails. A card opens to its Risk and Fix sections. Cards start
   closed. Restricted gaps carry a Restricted chip and a dashed border instead

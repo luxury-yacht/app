@@ -10,14 +10,24 @@
 
 .best-practice-card {
   gap: var(--spacing-xs);
+  border-top: 12px solid var(--color-bg-tertiary);
+  border-left: 1px solid var(--color-bg-tertiary);
+  /* border-top-left-radius: var(--border-radius-lg);
+  border-top-right-radius: var(--border-radius-lg); */
+  /* Square at the bottom, as the container cards are, so the severity stripe
+     ends square. */
+  /* border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0; */
 }
 
 .best-practice-card--restricted {
-  border-style: dashed;
+  border-top-style: solid;
 }
 
 /* A finding's severity also colours its card's left edge, in its chip's
-   text colour (StatusChip.css) and the Traffic Flow cards' 4px style. */
+   text colour (StatusChip.css). An inset shadow, not a border, draws it inside
+   the borders, so it starts square under the top bar instead of meeting it in
+   a diagonal corner join. */
 .best-practice-card--high {
   --best-practice-severity-color: var(--status-failed-text);
 }
@@ -33,7 +43,7 @@
 .best-practice-card--high,
 .best-practice-card--medium,
 .best-practice-card--low {
-  border-left: 4px solid var(--best-practice-severity-color);
+  box-shadow: inset 4px 0 0 var(--best-practice-severity-color);
 }
 
 .best-practice-card__heading {
