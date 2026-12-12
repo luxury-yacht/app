@@ -97,7 +97,8 @@ describe('the Best Practices section', () => {
   it('lists the checks the object fails and, apart, what it would need to meet Restricted', async () => {
     await open(deployment, failing);
 
-    const restricted = section()?.querySelector('[aria-label="To meet Restricted"]') ?? null;
+    const restricted =
+      section()?.querySelector('[aria-label="Restricted policy requirements"]') ?? null;
     expect(checkLabels(restricted)).toEqual(['Can run as root']);
     expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Can run as root']);
     const [hostNamespaces, bestEffort, root] = cards(section());

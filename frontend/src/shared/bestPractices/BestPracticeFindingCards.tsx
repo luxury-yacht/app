@@ -6,7 +6,7 @@
  * severity and category, and the object and where it fails; it opens to say
  * its risk and how to fix it. The guidance and severity come from
  * the backend check registry through the generated table, keyed by check ID.
- * "To meet Restricted" gaps are not findings, so they carry no severity.
+ * Restricted policy requirements are not findings, so they carry no severity.
  */
 
 import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
@@ -155,12 +155,12 @@ export default function BestPracticeFindingCards({
     <div className="overview-card-list best-practice-cards">
       <CardList causes={findings} subject={subject} />
       {restricted.length > 0 && (
-        <section className="overview-card-list" aria-label="To meet Restricted">
+        <section className="overview-card-list" aria-label="Restricted policy requirements">
           <h3 className="metadata-label best-practice-cards__subhead">
-            <span>To meet Restricted</span>
+            <span>Restricted policy requirements</span>
             <Tooltip
               content={RESTRICTED_HELP}
-              triggerLabel="To meet Restricted information"
+              triggerLabel="Restricted policy requirements information"
               maxWidth={320}
             />
           </h3>

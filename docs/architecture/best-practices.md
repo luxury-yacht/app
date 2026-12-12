@@ -120,7 +120,7 @@ The object-details payload carries `bestPractices` for the checked kinds. The
 provider's live read checks the object; the builder joins the result with the
 same index, namespace level, Services, budgets and ignore rules, so the section
 lists exactly the view's findings for it, as the same cards the table's open row
-shows (see Presentation). Below them, "To meet Restricted" lists
+shows (see Presentation). Below them, "Restricted policy requirements" lists
 the Security checks it would also need to pass when its namespace is below
 restricted. Those are not findings: no ignore rule hides them, they never reach
 the view, and they wait for namespace levels like Security findings.
