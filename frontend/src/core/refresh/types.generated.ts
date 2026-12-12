@@ -356,6 +356,21 @@ export interface AttentionSeverityCounts {
   error: number;
 }
 
+export interface BestPracticeCause {
+  type: string;
+  category: string;
+  label: string;
+  message: string;
+}
+
+export interface BestPracticeFinding {
+  ref: CanonicalResourceRef;
+  metadata?: ResourceTableMetadata;
+  causes: Array<BestPracticeCause> | null;
+  age: string;
+  ageTimestamp?: number;
+}
+
 export interface CatalogActionFacts {
   status?: string;
   unschedulable?: boolean;
@@ -576,6 +591,34 @@ export interface ClusterAttentionSnapshot {
   ignoreRules: AttentionIgnoreRules;
   findingTypes: Array<AttentionFindingTypeDefinition> | null;
   rows: Array<ClusterAttentionFinding> | null;
+}
+
+export interface ClusterBestPracticesSnapshot {
+  clusterId: string;
+  clusterName: string;
+  provider: ResourceQueryProvider;
+  table: string;
+  queryIdentity?: string;
+  continue?: string;
+  previous?: string;
+  self?: string;
+  cursorInvalid?: boolean;
+  anchor?: ResourceQueryAnchorResult;
+  pageStartRank?: number;
+  total: number;
+  unfilteredTotal: number;
+  totalIsExact: boolean;
+  kinds?: Array<string>;
+  namespaces?: Array<string>;
+  facetValues?: Array<ResourceQueryFacetValues>;
+  facetsExact: boolean;
+  completeness?: ResourceQueryCompleteness;
+  issues?: Array<ResourceQueryIssue>;
+  dynamic?: ResourceQueryDynamicRef;
+  capabilities: ResourceQueryCapabilities;
+  findingTypes: Array<AttentionFindingTypeDefinition> | null;
+  ignoreRules: AttentionIgnoreRules;
+  rows: Array<BestPracticeFinding> | null;
 }
 
 export interface ClusterConfigEntry {
@@ -1793,6 +1836,13 @@ export interface NodeTaint {
   effect: string;
 }
 
+export interface ObjectBestPractices {
+  delegated?: boolean;
+  findings: Array<BestPracticeCause> | null;
+  restricted: Array<BestPracticeCause> | null;
+  issues?: Array<ResourceQueryIssue>;
+}
+
 export interface ObjectDeletionMetadata {
   deletionTimestamp: string;
   finalizers?: Array<string>;
@@ -1806,6 +1856,7 @@ export type ObjectDetailsSnapshotPayload = {
   deletion?: ObjectDeletionMetadata;
   managedBy?: Array<ObjectManagerLink>;
   resourceModel?: ResourceModel;
+  bestPractices?: ObjectBestPractices;
 } & ObjectDetail;
 
 export interface ObjectEventSummary {
@@ -2472,6 +2523,7 @@ export const REFRESH_DOMAINS = [
   'cluster-identities',
   'cluster-api-resources',
   'cluster-attention',
+  'cluster-best-practices',
   'catalog',
   'catalog-diff',
   'nodes',
@@ -2658,6 +2710,21 @@ export const REFRESH_DOMAIN_POLICIES = [
       timing: { interval: 5000, timeout: 10 },
       priority: 1,
       registrationOrder: 4,
+    },
+    scope: { selectors: ['cluster'], query: 'typed-table' },
+  },
+  {
+    domain: 'cluster-best-practices',
+    category: 'cluster',
+    cachePolicy: 'snapshot-cache',
+    sourceClocks: ['object'],
+    backend: { registration: 'list', permission: 'runtime', resourceStream: false, bypassSingleflight: false },
+    frontend: {
+      orchestrator: 'doorbell-snapshot',
+      diagnosticsStream: 'resources',
+      timing: { interval: 10000, timeout: 10 },
+      priority: null,
+      registrationOrder: 31,
     },
     scope: { selectors: ['cluster'], query: 'typed-table' },
   },
@@ -3272,6 +3339,7 @@ export interface BackendDomainPayloadMap {
   'cluster-identities': ClusterIdentitiesSnapshot;
   'cluster-api-resources': ClusterAPIResourcesSnapshot;
   'cluster-attention': ClusterAttentionSnapshot;
+  'cluster-best-practices': ClusterBestPracticesSnapshot;
   catalog: CatalogSnapshotPayload;
   'catalog-diff': CatalogSnapshotPayload;
   nodes: ClusterNodeSnapshotPayload;

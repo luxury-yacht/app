@@ -7,6 +7,7 @@
 
 import ClusterViewApiResources from '@modules/cluster/components/ClusterViewApiResources';
 import ClusterViewAttention from '@modules/cluster/components/ClusterViewAttention';
+import ClusterViewBestPractices from '@modules/cluster/components/ClusterViewBestPractices';
 import ClusterViewConfig from '@modules/cluster/components/ClusterViewConfig';
 import ClusterViewCost from '@modules/cluster/components/ClusterViewCost';
 import ClusterViewCustom, {
@@ -69,6 +70,8 @@ function ClusterResourcesViews({
     switch (activeTab) {
       case 'attention':
         return <ClusterViewAttention />;
+      case 'best-practices':
+        return <ClusterViewBestPractices />;
       case 'api-resources':
         return <ClusterViewApiResources />;
       case 'identities':

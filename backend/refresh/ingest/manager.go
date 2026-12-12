@@ -470,6 +470,9 @@ func projectionFor(meta streamrows.ClusterMeta, e *entry) ProjectFunc {
 		if e.desc.AggregateRow != nil {
 			bundle.Aggregate = e.desc.AggregateRow(m)
 		}
+		if e.desc.PracticesRow != nil {
+			bundle.Practices = e.desc.PracticesRow(m)
+		}
 		if e.catalogProject != nil {
 			bundle.Catalog = e.catalogProject(m)
 		}
@@ -736,6 +739,7 @@ func registerEntryGobTypes(e *entry) {
 	gobRegisterIfNonNil(b.Catalog)
 	gobRegisterIfNonNil(b.ObjectMap)
 	gobRegisterIfNonNil(b.Aggregate)
+	gobRegisterIfNonNil(b.Practices)
 }
 
 func gobRegisterIfNonNil(v interface{}) {

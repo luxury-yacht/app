@@ -25,6 +25,7 @@ import (
 	"helm.sh/helm/v3/pkg/release"
 	releasetime "helm.sh/helm/v3/pkg/time"
 
+	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
@@ -129,6 +130,12 @@ func canonicalRowWireFixtures(t *testing.T) canonicalRowWireFixtureDocument {
 		Ref: attentionRef, Source: attentionSourcePod, Status: "Not Ready", AgeTimestamp: created.UnixMilli(),
 	}, []AttentionCause{{Type: "pod-not-ready", Label: "Pod not ready", Message: "Pod is not ready", Severity: AttentionSeverityWarning}}).Finding
 	require.NotNil(t, attentionRow)
+	practicesRef := resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: meta.ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: namespace, Name: "deployment-practices", UID: "deployment-practices-uid"})
+	practicesRows := bestPracticeRows(bestPracticesView{records: []bestPracticeRecord{{
+		ref: practicesRef, ageTimestamp: created.UnixMilli(),
+		result: bestpractices.Result{Failures: []bestpractices.Failure{{Check: bestpractices.CheckImageTag, Detail: `app (app:latest)`}}},
+	}}}, bestPracticeStoreKnown, bestPracticeJoin{}, map[string]bool{"Deployment": true})
+	require.Len(t, practicesRows, 1)
 
 	catalogObject := &corev1.ConfigMap{ObjectMeta: canonicalFixtureObjectMeta("catalog-wire", namespace, created)}
 	catalogRow, ok := objectcatalog.SummaryProjector(meta.ClusterID, configmapres.Identity)(catalogObject).(objectcatalog.Summary)
@@ -234,6 +241,7 @@ func canonicalRowWireFixtures(t *testing.T) canonicalRowWireFixtureDocument {
 		{Family: "namespace-metrics", Boundary: "refresh-snapshot", Domain: "namespace-metrics", RowPath: "payload.namespaces", Snapshot: canonicalFixtureSnapshot("namespace-metrics", NamespaceMetricsSnapshot{ClusterMeta: meta, Namespaces: []NamespaceMetric{metricRow}, MetricsState: NamespaceSignalAvailable})},
 		{Family: "nodes", Boundary: "refresh-snapshot", Domain: "nodes", RowPath: "payload.rows", Snapshot: canonicalFixtureSnapshot("nodes", NodeSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: queryEnvelope, Rows: []NodeSummary{nodeRow}})},
 		{Family: "cluster-attention", Boundary: "refresh-snapshot", Domain: "cluster-attention", RowPath: "payload.rows", Snapshot: canonicalFixtureSnapshot("cluster-attention", ClusterAttentionSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: queryEnvelope, Rows: []AttentionFinding{*attentionRow}})},
+		{Family: "cluster-best-practices", Boundary: "refresh-snapshot", Domain: "cluster-best-practices", RowPath: "payload.rows", Snapshot: canonicalFixtureSnapshot("cluster-best-practices", ClusterBestPracticesSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: queryEnvelope, FindingTypes: bestPracticeFindingTypeDefinitions(), Rows: practicesRows})},
 		{Family: "catalog", Boundary: "refresh-snapshot", Domain: "catalog", RowPath: "payload.items", Snapshot: canonicalFixtureSnapshot("catalog", CatalogSnapshot{ClusterMeta: meta, Items: []objectcatalog.Summary{catalogRow}, Total: 1, UnfilteredTotal: 1})},
 		{Family: "cluster-config", Boundary: "refresh-snapshot", Domain: "cluster-config", RowPath: "payload.rows", Snapshot: canonicalFixtureSnapshot("cluster-config", ClusterConfigSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: queryEnvelope, Rows: []ClusterConfigEntry{configRow}})},
 		{Family: "cluster-rbac", Boundary: "refresh-snapshot", Domain: "cluster-rbac", RowPath: "payload.rows", Snapshot: canonicalFixtureSnapshot("cluster-rbac", ClusterRBACSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: queryEnvelope, Rows: []ClusterRBACEntry{clusterRBACRow}})},

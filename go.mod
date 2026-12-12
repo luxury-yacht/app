@@ -37,6 +37,7 @@ require (
 	k8s.io/klog/v2 v2.140.0
 	k8s.io/kubectl v0.37.4
 	k8s.io/metrics v0.37.4
+	k8s.io/pod-security-admission v0.37.4
 	k8s.io/streaming v0.37.4
 	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/gateway-api v1.7.0

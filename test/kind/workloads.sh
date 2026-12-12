@@ -53,7 +53,7 @@ create_namespaces() {
 
 delete_namespaces() {
   local env="$1"
-  for ns in podinfo redis postgres batch monitoring stress-test; do
+  for ns in podinfo redis postgres batch monitoring stress-test best-practices best-practices-privileged; do
     kctl "$env" delete namespace "$ns" --ignore-not-found
   done
 }
@@ -534,6 +534,154 @@ uninstall_stress() {
   kctl "$env" delete deployment stress-ng -n stress-test --ignore-not-found
 }
 
+# Best Practices samples: one object per finding the view must show, and a
+# namespace labelled privileged whose privileged DaemonSet must show no
+# Security finding. Uninstall removes them with delete_namespaces.
+install_best_practices() {
+  local env="$1"
+  if [[ "${INSTALL_BEST_PRACTICES}" != true ]]; then
+    return
+  fi
+  echo "  Installing Best Practices samples..."
+  kctl "$env" apply -f - <<'EOF'
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: best-practices
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: best-practices-privileged
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: privileged-agent
+  namespace: best-practices
+spec:
+  selector:
+    matchLabels:
+      app: privileged-agent
+  template:
+    metadata:
+      labels:
+        app: privileged-agent
+    spec:
+      containers:
+      - name: agent
+        image: registry.k8s.io/pause:3.10
+        securityContext:
+          privileged: true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 16Mi
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: privileged-agent
+  namespace: best-practices-privileged
+spec:
+  selector:
+    matchLabels:
+      app: privileged-agent
+  template:
+    metadata:
+      labels:
+        app: privileged-agent
+    spec:
+      containers:
+      - name: agent
+        image: registry.k8s.io/pause:3.10
+        securityContext:
+          privileged: true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 16Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-requests
+  namespace: best-practices
+spec:
+  containers:
+  - name: app
+    image: registry.k8s.io/pause:3.10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: latest-image
+  namespace: best-practices
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: latest-image
+  template:
+    metadata:
+      labels:
+        app: latest-image
+    spec:
+      containers:
+      - name: app
+        image: busybox:latest
+        command: ["sleep", "infinity"]
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 16Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unprobed-web
+  namespace: best-practices
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: unprobed-web
+  template:
+    metadata:
+      labels:
+        app: unprobed-web
+    spec:
+      containers:
+      - name: web
+        image: registry.k8s.io/pause:3.10
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            memory: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unprobed-web
+  namespace: best-practices
+spec:
+  selector:
+    app: unprobed-web
+  ports:
+  - port: 80
+EOF
+}
+
 # --- Per-environment install/uninstall ---
 
 # dev: podinfo, cronjob, daemonset
@@ -545,6 +693,7 @@ install_dev() {
   install_cronjob dev
   install_daemonset dev
   install_stress dev
+  install_best_practices dev
   install_addons dev
   echo "Dev workloads installed."
 }
@@ -570,6 +719,7 @@ install_stg() {
   install_job stg
   install_rbac stg
   install_stress stg
+  install_best_practices stg
   install_addons stg
   echo "Stg workloads installed."
 }
@@ -597,6 +747,7 @@ install_prod() {
   install_hpa prod
   install_networkpolicy prod
   install_stress prod
+  install_best_practices prod
   install_addons prod
   echo "Prod workloads installed."
 }
@@ -618,12 +769,13 @@ uninstall_prod() {
 
 usage() {
   echo "Usage: $0 install {dev|stg|prod|all} [options] | uninstall {dev|stg|prod|all}" >&2
-  echo "Install options: --stress-ng --argocd --external-secrets-operator --cert-manager --flux" >&2
+  echo "Install options: --stress-ng --best-practices --argocd --external-secrets-operator --cert-manager --flux" >&2
 }
 
 ACTION="${1:-}"
 ENV="${2:-}"
 INSTALL_STRESS_NG=false
+INSTALL_BEST_PRACTICES=false
 INSTALL_ARGOCD=false
 INSTALL_EXTERNAL_SECRETS_OPERATOR=false
 INSTALL_CERT_MANAGER=false
@@ -636,6 +788,7 @@ for install_option in "${@:3}"; do
   fi
   case "${install_option}" in
     --stress-ng) INSTALL_STRESS_NG=true ;;
+    --best-practices) INSTALL_BEST_PRACTICES=true ;;
     --argocd) INSTALL_ARGOCD=true ;;
     --external-secrets-operator) INSTALL_EXTERNAL_SECRETS_OPERATOR=true ;;
     --cert-manager) INSTALL_CERT_MANAGER=true ;;

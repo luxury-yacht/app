@@ -32,6 +32,7 @@ func canonicalObjectRowSpecs() []canonicalObjectRowSpec {
 				"namespace": "affected-object display namespace; Event refs identify the Event itself",
 			},
 		},
+		{name: "cluster-best-practices", typeOf: typeOf[snapshot.BestPracticeFinding]()},
 		{name: "catalog", typeOf: typeOf[objectcatalog.Summary]()},
 		{name: "cluster-config", typeOf: typeOf[streamrows.ClusterConfigEntry]()},
 		{name: "cluster-rbac", typeOf: typeOf[streamrows.ClusterRBACEntry]()},

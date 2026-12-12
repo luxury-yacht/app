@@ -79,6 +79,9 @@ type typedTableQueryFacet[T any] struct {
 	Value      func(T) string
 	Values     func(T) []string
 	Label      func(string) string
+	// Rank, when set, orders the facet's options (lower first) instead of
+	// alphabetically, for facets whose values have a fixed display order.
+	Rank func(string) int
 }
 
 func typedTableFacetDescriptors[T any](facets []typedTableQueryFacet[T]) []ResourceQueryFacetDescriptor {
@@ -439,18 +442,27 @@ func collectTypedTableFacetValues[T any](items []T, facets []typedTableQueryFace
 				addTypedTableFacetValue(seen, value)
 			}
 		}
-		options := typedTableFacetMapValues(seen)
-		projected := make([]ResourceQueryFacetOption, 0, len(options))
-		for _, value := range options {
-			label := value
-			if facet.Label != nil {
-				label = facet.Label(value)
-			}
-			projected = append(projected, ResourceQueryFacetOption{Value: value, Label: label})
-		}
-		values = append(values, ResourceQueryFacetValues{Key: facet.Descriptor.Key, Options: projected, Exact: exact})
+		options := projectTypedTableFacetOptions(facet, typedTableFacetMapValues(seen))
+		values = append(values, ResourceQueryFacetValues{Key: facet.Descriptor.Key, Options: options, Exact: exact})
 	}
 	return values
+}
+
+// projectTypedTableFacetOptions labels a facet's alphabetical values, ordering
+// them by the facet's Rank first when it has one.
+func projectTypedTableFacetOptions[T any](facet typedTableQueryFacet[T], options []string) []ResourceQueryFacetOption {
+	if facet.Rank != nil {
+		sort.SliceStable(options, func(i, j int) bool { return facet.Rank(options[i]) < facet.Rank(options[j]) })
+	}
+	projected := make([]ResourceQueryFacetOption, 0, len(options))
+	for _, value := range options {
+		label := value
+		if facet.Label != nil {
+			label = facet.Label(value)
+		}
+		projected = append(projected, ResourceQueryFacetOption{Value: value, Label: label})
+	}
+	return projected
 }
 
 func addTypedTableFacetValue(seen map[string]string, raw string) {

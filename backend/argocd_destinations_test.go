@@ -70,7 +70,7 @@ func TestArgoCDDestinationNamesUseScopedRegistrationsAndTolerateDeniedSecrets(t 
 	row.ClusterID = "a"
 
 	registry := domain.New()
-	require.NoError(t, snapshot.RegisterObjectDetailsDomain(registry, gateway.objectDetailProvider()))
+	require.NoError(t, snapshot.RegisterObjectDetailsDomain(registry, gateway.objectDetailProvider(), nil))
 	service := snapshot.NewServiceWithPermissions(registry, nil, snapshot.ClusterMeta{ClusterID: "a"}, nil)
 	first, err := service.Build(ctx, "object-details", "team-a:argoproj.io/v1alpha1:application:shop")
 	require.NoError(t, err)

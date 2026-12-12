@@ -428,6 +428,26 @@ var policySpecs = []policySpec{
 		},
 	},
 	{
+		// ModeAny: each readable source adds its findings. Namespaces only set
+		// Security levels; without them every namespace is held to baseline.
+		// Services and budgets only feed the join checks, which are skipped
+		// without them.
+		Domain: "cluster-best-practices",
+		Mode:   ModeAny,
+		Reason: "best practices sources",
+		Runtime: []Resource{
+			fromIdentity(pods.Identity),
+			fromIdentity(deployment.Identity),
+			fromIdentity(statefulset.Identity),
+			fromIdentity(daemonset.Identity),
+			fromIdentity(job.Identity),
+			fromIdentity(cronjob.Identity),
+			fromIdentity(namespaces.Identity),
+			fromIdentity(service.Identity),
+			fromIdentity(poddisruptionbudget.Identity),
+		},
+	},
+	{
 		Domain:  "cluster-identities",
 		Mode:    ModeAny,
 		Reason:  "identity source bindings",

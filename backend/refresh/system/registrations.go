@@ -34,8 +34,13 @@ type registrationDeps struct {
 	afterNamespacesRing func(version, reason string)
 	// noteNamespaceNotifier receives the namespaces change notifier, whose
 	// workload readiness gates cooling. Nil in tests that don't need it.
-	noteNamespaceNotifier func(*snapshot.NamespaceChangeNotifier)
-	noteAttentionIndex    func(*snapshot.ClusterAttentionIndex)
+	noteNamespaceNotifier  func(*snapshot.NamespaceChangeNotifier)
+	noteAttentionIndex     func(*snapshot.ClusterAttentionIndex)
+	noteBestPracticesIndex func(*snapshot.ClusterBestPracticesIndex)
+	// bestPracticesIndex returns the index noteBestPracticesIndex received, or
+	// nil when cluster-best-practices is not registered. Object details read
+	// it when they build, after every domain has registered.
+	bestPracticesIndex func() snapshot.ObjectBestPracticesJoiner
 }
 
 // domainRegistration describes a single domain registration entry.
@@ -348,6 +353,8 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 
 		"cluster-attention": clusterAttentionRegistration(deps, runtimeAccess),
 
+		"cluster-best-practices": clusterBestPracticesRegistration(deps, runtimeAccess),
+
 		"catalog": withSkipUnless(feedIndependentRegistration("catalog", func() error {
 			return snapshot.RegisterCatalogDomain(deps.registry, catalogConfig)
 		}), func() bool { return deps.cfg.ObjectCatalogService != nil }),
@@ -564,6 +571,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 			return snapshot.RegisterObjectDetailsDomain(
 				deps.registry,
 				deps.cfg.ObjectDetailsProvider,
+				deps.bestPracticesIndex,
 			)
 		}),
 		"object-yaml": withSkipUnless(feedIndependentRegistration("object-yaml", func() error {
@@ -673,6 +681,26 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 		},
 	})
 	return registration
+}
+
+func clusterBestPracticesRegistration(deps registrationDeps, access domainpermissions.RuntimeAccess) domainRegistration {
+	return accessListRegistration(access, listDomainConfig{
+		name: "cluster-best-practices",
+		register: func(allowed domainpermissions.AllowedResources) error {
+			index, err := snapshot.RegisterClusterBestPracticesDomain(
+				deps.registry,
+				allowed,
+				snapshot.ClusterMeta{ClusterID: deps.cfg.ClusterID, ClusterName: deps.cfg.ClusterName},
+				deps.ingestManager,
+				deps.cfg.AttentionIgnoreRules,
+				deps.bell,
+			)
+			if err == nil && deps.noteBestPracticesIndex != nil {
+				deps.noteBestPracticesIndex(index)
+			}
+			return err
+		},
+	})
 }
 
 func directRegistration(name string, register func() error) domainRegistration {

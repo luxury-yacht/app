@@ -103,6 +103,22 @@
       "coverageContract": "snapshot-table-payload",
       "coverageStatus": "enforced"
     },
+    "cluster-best-practices": {
+      "behaviorClass": "snapshot-table",
+      "scopeContract": {
+        "selectors": ["cluster"],
+        "query": "typed-table",
+        "valid": ["", "?limit=50&sort=check&sortDirection=asc"],
+        "invalid": ["cluster", "namespace:default"]
+      },
+      "singleCluster": true,
+      "payloadOwner": "backend/refresh/snapshot.ClusterBestPracticesBuilder",
+      "refreshPayloadType": "ClusterBestPracticesSnapshot",
+      "cachePolicy": "snapshot-cache",
+      "streamSemantics": ["snapshot-replace", "change-signal"],
+      "coverageContract": "snapshot-table-payload",
+      "coverageStatus": "enforced"
+    },
     "catalog": {
       "behaviorClass": "catalog-stream",
       "scopeContract": {
@@ -724,6 +740,18 @@
         "diagnosticsStream": "resources",
         "timing": { "interval": 5000, "timeout": 10 },
         "priority": 1
+      }
+    },
+    {
+      "domain": "cluster-best-practices",
+      "category": "cluster",
+      "sourceClocks": ["object"],
+      "backend": { "registration": "list", "permission": "runtime", "resourceStream": false },
+      "frontend": {
+        "orchestrator": "doorbell-snapshot",
+        "registrationOrder": 31,
+        "diagnosticsStream": "resources",
+        "timing": { "interval": 10000, "timeout": 10 }
       }
     },
     {

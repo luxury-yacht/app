@@ -7,7 +7,11 @@
 
 import type { CapabilityState } from '@modules/object-panel/components/ObjectPanel/types';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
-import type { ObjectDeletionMetadata, ObjectManagerLink } from '@/core/refresh/types.generated';
+import type {
+  ObjectBestPractices,
+  ObjectDeletionMetadata,
+  ObjectManagerLink,
+} from '@/core/refresh/types.generated';
 import type { ObjectDetailModel } from './objectDetailModel';
 
 export interface DetailsTabProps {
@@ -19,6 +23,8 @@ export interface DetailsTabProps {
   deletion?: ObjectDeletionMetadata | null;
   /** What deploys and reconciles the object (an Argo CD Application). */
   managedBy?: readonly ObjectManagerLink[];
+  /** The Best Practices section; null for kinds the Best Practices view does not check. */
+  bestPractices?: ObjectBestPractices | null;
   finalizerRemovalCapabilities: {
     metadata: CapabilityState;
     namespaceSpec: CapabilityState;

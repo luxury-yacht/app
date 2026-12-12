@@ -165,3 +165,40 @@ func TestRestoreStoresNoFileLeavesResumeUnset(t *testing.T) {
 	require.Equal(t, "", e.parts[0].resumeRV, "no spill file → resumeRV stays empty → full sync")
 	require.False(t, store.HasSynced())
 }
+
+// spillTestPractices is a Practices-half row registered ONLY through the
+// manager's example projection, like the production check results.
+type spillTestPractices struct {
+	Failed []string
+}
+
+// A store whose Practices half the spill cannot encode fails its spill and
+// full-syncs on re-warm; a restored bundle that lost the half would leave the
+// Best Practices view without the object's results until it next changes.
+func TestSpillRestoreStoresKeepsPracticesHalf(t *testing.T) {
+	project := func(obj interface{}) (interface{}, error) {
+		m := obj.(metav1.Object)
+		return Bundle{
+			Catalog:   spillTestCatalog{Key: m.GetName()},
+			Practices: spillTestPractices{Failed: []string{"check-" + m.GetName()}},
+		}, nil
+	}
+	storeA := NewProjectingStore(project)
+	require.NoError(t, storeA.Replace([]interface{}{resumeCM("a", "10")}, "10"))
+	src := &IngestManager{entries: map[schema.GroupVersionResource]*entry{
+		cmGVR(): {store: storeA, example: resumeCM("ex", "0")},
+	}}
+	dir := t.TempDir()
+	require.NoError(t, src.SpillStores(dir))
+
+	storeB := NewProjectingStore(project)
+	dstEntry := &entry{store: storeB, example: resumeCM("ex", "0")}
+	dstEntry.parts = []*ingestPart{{namespace: "", view: storeB.PartitionView("")}}
+	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): dstEntry}}
+	dst.RestoreStores(dir)
+
+	require.Equal(t, "10", dstEntry.parts[0].resumeRV)
+	rows := storeB.List()
+	require.Len(t, rows, 1)
+	require.Equal(t, spillTestPractices{Failed: []string{"check-a"}}, rows[0].(Bundle).Practices)
+}

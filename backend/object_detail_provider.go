@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/internal/cachekeys"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
@@ -282,6 +283,12 @@ func objectHeaderMetadata(obj *unstructured.Unstructured) snapshot.ObjectHeaderM
 	meta := snapshot.ObjectHeaderMetadata{
 		LastModified:    common.FormatLastModified(obj),
 		ResourceVersion: obj.GetResourceVersion(),
+	}
+	// The raw check depends on the object alone, so it is cached with the
+	// header; the object-details builder joins it with namespace levels and
+	// ignore rules when it serves the details.
+	if result, checked := bestpractices.CheckUnstructured(obj); checked {
+		meta.BestPractices = &snapshot.ObjectBestPracticesCheck{UID: string(obj.GetUID()), Result: result}
 	}
 	if created := obj.GetCreationTimestamp(); !created.IsZero() {
 		meta.CreationTimestamp = created.UTC().Format(time.RFC3339)

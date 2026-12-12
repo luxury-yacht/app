@@ -92,6 +92,25 @@ export const CLUSTER_VIEW_DESCRIPTORS = [
     scope: 'cluster',
     sidebarGroup: 'primary',
     sidebarSection: 'insights',
+    id: 'best-practices',
+    label: 'Best Practices',
+    description:
+      'Review workloads whose spec misses security, reliability or resource best practices',
+    keywords: [
+      'best practices',
+      'security',
+      'pod security',
+      'reliability',
+      'resources',
+      'requests',
+      'limits',
+      'privileged',
+    ],
+  },
+  {
+    scope: 'cluster',
+    sidebarGroup: 'primary',
+    sidebarSection: 'insights',
     id: 'api-resources',
     // CustomResourceDefinitions are listed here, as the custom kinds they define.
     listDomain: 'cluster-api-resources',

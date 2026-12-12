@@ -99,10 +99,13 @@ type Subsystem struct {
 	// through it, so ResourceStream.StopProducers is the generation's one
 	// shutdown barrier. NamespaceNotifier gates cooling on workload readiness,
 	// Refresh's response-cache eviction handlers record into ObjectDetailsNotifier, and
-	// the attention service targets AttentionIndex.
+	// the ignore service targets IgnoreTargets, which reaches the Attention
+	// and Best Practices indexes.
 	NamespaceNotifier     *snapshot.NamespaceChangeNotifier
 	ObjectDetailsNotifier *snapshot.ObjectDetailsChangeNotifier
 	AttentionIndex        *snapshot.ClusterAttentionIndex
+	BestPracticesIndex    *snapshot.ClusterBestPracticesIndex
+	IgnoreTargets         *snapshot.FindingIgnoreTargets
 	// NamespacesDoorbell is the post-ring observer slot on the namespaces
 	// doorbell; the app attaches the cluster-Ready self-build hook here (see
 	// app_refresh_setup) once the aggregate service exists.
@@ -436,6 +439,7 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 
 	var namespaceNotifier *snapshot.NamespaceChangeNotifier
 	var attentionIndex *snapshot.ClusterAttentionIndex
+	var bestPracticesIndex *snapshot.ClusterBestPracticesIndex
 	namespacesDoorbell := &NamespacesDoorbellObserver{}
 	deps := registrationDeps{
 		registry:            registry,
@@ -451,6 +455,17 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		},
 		noteAttentionIndex: func(index *snapshot.ClusterAttentionIndex) {
 			attentionIndex = index
+		},
+		noteBestPracticesIndex: func(index *snapshot.ClusterBestPracticesIndex) {
+			bestPracticesIndex = index
+		},
+		bestPracticesIndex: func() snapshot.ObjectBestPracticesJoiner {
+			// A nil index must stay a nil interface, or Details would join
+			// through it.
+			if bestPracticesIndex == nil {
+				return nil
+			}
+			return bestPracticesIndex
 		},
 	}
 
@@ -481,6 +496,8 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		NamespaceNotifier:     namespaceNotifier,
 		ObjectDetailsNotifier: snapshot.NewObjectDetailsChangeNotifier(resourceManager),
 		AttentionIndex:        attentionIndex,
+		BestPracticesIndex:    bestPracticesIndex,
+		IgnoreTargets:         &snapshot.FindingIgnoreTargets{Attention: attentionIndex, BestPractices: bestPracticesIndex},
 		NamespacesDoorbell:    namespacesDoorbell,
 	}, nil
 }

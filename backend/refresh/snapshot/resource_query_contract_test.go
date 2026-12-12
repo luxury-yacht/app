@@ -260,11 +260,12 @@ func TestResourceQueryRequestParsesMatchNone(t *testing.T) {
 // (no kind filtering at all).
 func TestTypedResourceProvidersPublishKindVocabulary(t *testing.T) {
 	expected := map[string][]string{
-		"cluster-config":    {"StorageClass", "IngressClass", "GatewayClass", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"},
-		"cluster-storage":   {"PersistentVolume"},
-		"cluster-rbac":      {"ClusterRole", "ClusterRoleBinding"},
-		"cluster-events":    nil,
-		"cluster-attention": nil,
+		"cluster-config":         {"StorageClass", "IngressClass", "GatewayClass", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration"},
+		"cluster-storage":        {"PersistentVolume"},
+		"cluster-rbac":           {"ClusterRole", "ClusterRoleBinding"},
+		"cluster-events":         nil,
+		"cluster-attention":      nil,
+		"cluster-best-practices": {"Pod", "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob"},
 		// Rows are kinds, an open set; the view filters by Type and Scope instead.
 		"cluster-api-resources": nil,
 		"namespace-config":      {"ConfigMap", "Secret"},

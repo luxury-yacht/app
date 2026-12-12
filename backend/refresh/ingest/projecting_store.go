@@ -59,6 +59,11 @@ type Bundle struct {
 	// and ResourceQuotaAggregate for namespace pressure). It is nil for kinds with
 	// no aggregate consumer, exactly as ObjectMap is nil for kinds with no graph node.
 	Aggregate interface{}
+	// Practices is an optional fifth half: the object's best-practice check
+	// results, computed from its pod spec at intake for the kinds the Best
+	// Practices view checks (pods and pod-template workloads). Like the other
+	// non-Table halves it is retained in the stored bundle and spilled.
+	Practices interface{}
 }
 
 // BundleIndexFunc returns the values a stored Bundle is reachable through under one

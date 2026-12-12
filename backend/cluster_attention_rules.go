@@ -274,8 +274,8 @@ func validateAttentionFindingType(clusterID, findingType string) error {
 	if strings.TrimSpace(clusterID) == "" {
 		return errorstatus.BadRequest(fmt.Errorf("clusterID is required"))
 	}
-	if !snapshot.IsAttentionFindingType(findingType) {
-		return errorstatus.BadRequest(fmt.Errorf("unknown Attention finding type %q", findingType))
+	if !snapshot.IsIgnorableFindingType(findingType) {
+		return errorstatus.BadRequest(fmt.Errorf("unknown finding type %q", findingType))
 	}
 	return nil
 }

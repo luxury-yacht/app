@@ -218,6 +218,174 @@
     },
     {
       "boundary": "refresh-snapshot",
+      "domain": "cluster-best-practices",
+      "family": "cluster-best-practices",
+      "rowPath": "payload.rows",
+      "snapshot": {
+        "checksum": "canonical-row-wire-fixture",
+        "domain": "cluster-best-practices",
+        "generatedAt": 1700000000000,
+        "payload": {
+          "capabilities": {},
+          "clusterId": "cluster-wire",
+          "clusterName": "Wire Cluster",
+          "facetsExact": true,
+          "findingTypes": [
+            {
+              "id": "best-practice-privileged",
+              "label": "Privileged containers"
+            },
+            {
+              "id": "best-practice-windows-host-process",
+              "label": "Windows HostProcess containers"
+            },
+            {
+              "id": "best-practice-host-namespaces",
+              "label": "Host namespaces"
+            },
+            {
+              "id": "best-practice-host-path-volumes",
+              "label": "HostPath volumes"
+            },
+            {
+              "id": "best-practice-capabilities",
+              "label": "Added capabilities"
+            },
+            {
+              "id": "best-practice-proc-mount",
+              "label": "Unmasked /proc"
+            },
+            {
+              "id": "best-practice-seccomp",
+              "label": "Seccomp disabled"
+            },
+            {
+              "id": "best-practice-apparmor",
+              "label": "AppArmor disabled"
+            },
+            {
+              "id": "best-practice-selinux",
+              "label": "Custom SELinux options"
+            },
+            {
+              "id": "best-practice-sysctls",
+              "label": "Unsafe sysctls"
+            },
+            {
+              "id": "best-practice-host-ports",
+              "label": "Host ports"
+            },
+            {
+              "id": "best-practice-host-probes",
+              "label": "Probes or hooks on another host"
+            },
+            {
+              "id": "best-practice-privilege-escalation",
+              "label": "Privilege escalation allowed"
+            },
+            {
+              "id": "best-practice-run-as-non-root",
+              "label": "Can run as root"
+            },
+            {
+              "id": "best-practice-run-as-user",
+              "label": "Runs as UID 0"
+            },
+            {
+              "id": "best-practice-capabilities-restricted",
+              "label": "Capabilities not dropped"
+            },
+            {
+              "id": "best-practice-seccomp-restricted",
+              "label": "No seccomp profile"
+            },
+            {
+              "id": "best-practice-restricted-volumes",
+              "label": "Volume types"
+            },
+            {
+              "id": "best-practice-proc-mount-restricted",
+              "label": "Unmasked /proc in a user namespace"
+            },
+            {
+              "id": "best-practice-bare-pod",
+              "label": "Bare pod"
+            },
+            {
+              "id": "best-practice-no-readiness-probe",
+              "label": "No readiness probe behind a Service"
+            },
+            {
+              "id": "best-practice-no-disruption-budget",
+              "label": "Several replicas, no PodDisruptionBudget"
+            },
+            {
+              "id": "best-practice-image-tag",
+              "label": "Image tag latest or none"
+            },
+            {
+              "id": "best-practice-no-memory-limit",
+              "label": "No memory limit"
+            },
+            {
+              "id": "best-practice-no-memory-request",
+              "label": "No memory request"
+            },
+            {
+              "id": "best-practice-best-effort",
+              "label": "No requests at all (BestEffort)"
+            },
+            {
+              "id": "best-practice-no-cpu-request",
+              "label": "No CPU request"
+            }
+          ],
+          "ignoreRules": {
+            "clusterFindingTypes": null,
+            "globalFindingTypes": null,
+            "objectFindings": null
+          },
+          "provider": "",
+          "rows": [
+            {
+              "age": "\u003cage\u003e",
+              "ageTimestamp": 1699999000000,
+              "causes": [
+                {
+                  "category": "reliability",
+                  "label": "Image tag latest or none",
+                  "message": "app (app:latest)",
+                  "type": "best-practice-image-tag"
+                }
+              ],
+              "ref": {
+                "clusterId": "cluster-wire",
+                "group": "apps",
+                "kind": "Deployment",
+                "name": "deployment-practices",
+                "namespace": "default",
+                "resource": "deployments",
+                "uid": "deployment-practices-uid",
+                "version": "v1"
+              }
+            }
+          ],
+          "table": "",
+          "total": 1,
+          "totalIsExact": true,
+          "unfilteredTotal": 1
+        },
+        "scope": "cluster-wire|",
+        "sequence": 1,
+        "stats": {
+          "buildDurationMs": 0,
+          "itemCount": 1
+        },
+        "version": 1
+      }
+    },
+    {
+      "boundary": "refresh-snapshot",
       "domain": "catalog",
       "family": "catalog",
       "rowPath": "payload.items",

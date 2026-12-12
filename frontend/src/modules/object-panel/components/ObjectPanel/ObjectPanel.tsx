@@ -159,6 +159,7 @@ function ObjectPanel({
     lastModified,
     deletion,
     managedBy,
+    bestPractices,
     detailsLoading,
     detailsError,
     fetchResourceDetails,
@@ -280,6 +281,7 @@ function ObjectPanel({
     detailsError: failureMessage(detailsError),
     deletion,
     managedBy,
+    bestPractices,
     finalizerRemovalCapabilities: {
       metadata: capabilityStates.removeFinalizer,
       namespaceSpec: capabilityStates.removeNamespaceFinalizer,

@@ -37,6 +37,11 @@ type Descriptor struct {
 	// cross-object snapshot aggregates. It is retained independently of StreamRow,
 	// whose Table half is normally dropped after sink fan-out for ingest-owned kinds.
 	AggregateRow func(obj metav1.Object) any
+
+	// PracticesRow projects one object into what the Best Practices view reads
+	// from it (a PodDisruptionBudget's pod selector). It is retained and
+	// spilled like AggregateRow.
+	PracticesRow func(obj metav1.Object) any
 }
 
 // GVR returns the descriptor's GroupVersionResource. It is the single source the

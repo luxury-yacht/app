@@ -214,7 +214,14 @@ describe('Sidebar', () => {
     ).toEqual([
       {
         heading: 'Insights',
-        entries: ['overview:', 'attention', 'api-resources', 'identities', 'cluster-toggle:cost'],
+        entries: [
+          'overview:',
+          'attention',
+          'best-practices',
+          'api-resources',
+          'identities',
+          'cluster-toggle:cost',
+        ],
       },
       {
         heading: 'Cluster',

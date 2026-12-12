@@ -95,6 +95,9 @@ const (
 	// SnapshotClusterAttentionEntryLimit caps cluster attention snapshot rows.
 	SnapshotClusterAttentionEntryLimit = 1000
 
+	// SnapshotClusterBestPracticesEntryLimit caps cluster best practices snapshot rows.
+	SnapshotClusterBestPracticesEntryLimit = 1000
+
 	// SnapshotClusterOverviewRecentEventsLimit caps recent warning events in cluster overview snapshots.
 	SnapshotClusterOverviewRecentEventsLimit = 20
 

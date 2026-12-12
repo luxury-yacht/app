@@ -72,9 +72,13 @@ export default function AttentionIgnoredModal({
     }
   };
 
-  const clusterTypes = currentRules.clusterFindingTypes ?? [];
-  const globalTypes = currentRules.globalFindingTypes ?? [];
-  const objectFindings = currentRules.objectFindings ?? [];
+  // One ignore store holds every view's rules; each view lists only its own types.
+  const ownType = (findingType: string) => labels.has(findingType);
+  const clusterTypes = (currentRules.clusterFindingTypes ?? []).filter(ownType);
+  const globalTypes = (currentRules.globalFindingTypes ?? []).filter(ownType);
+  const objectFindings = (currentRules.objectFindings ?? []).filter((ignore) =>
+    ownType(ignore.findingType)
+  );
   const empty =
     clusterTypes.length === 0 && globalTypes.length === 0 && objectFindings.length === 0;
 
@@ -102,8 +106,7 @@ export default function AttentionIgnoredModal({
               {objectFindings.map((ignore) => (
                 <li key={`${refKey(ignore.ref)}:${ignore.findingType}`}>
                   <span>
-                    {labels.get(ignore.findingType) ?? ignore.findingType} —{' '}
-                    {objectLabel(ignore.ref)}
+                    {labels.get(ignore.findingType)} — {objectLabel(ignore.ref)}
                   </span>
                   <button
                     type="button"
@@ -128,7 +131,7 @@ export default function AttentionIgnoredModal({
               <ul>
                 {types.map((findingType) => (
                   <li key={findingType}>
-                    <span>{labels.get(findingType) ?? findingType}</span>
+                    <span>{labels.get(findingType)}</span>
                     <button
                       type="button"
                       className="button cancel"

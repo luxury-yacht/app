@@ -28,6 +28,7 @@ describe('diagnosticsPanelConfig domain behavior sets', () => {
       'catalog',
       'cluster-api-resources',
       'cluster-attention',
+      'cluster-best-practices',
       'cluster-config',
       'cluster-events',
       'cluster-identities',

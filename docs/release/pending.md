@@ -17,6 +17,12 @@
   - Objects deployed by Flux show the Kustomization or HelmRelease that manages them in the Details tab.
   - Attention flags Flux objects that are not ready, and notes suspended ones.
   - Reconcile, Suspend and Resume are in the Actions menu and a table row's right-click menu.
+- A Best Practices view, in the sidebar's Insights section after Attention, lists workloads whose configuration misses security, reliability or resource best practices.
+  - Security checks follow the Kubernetes Pod Security Standards at the level each namespace declares; namespaces without a level are checked against Baseline.
+  - Reliability checks flag bare pods, `latest` or missing image tags, pods behind a Service without a readiness probe, and workloads with several replicas but no PodDisruptionBudget.
+  - Resources checks flag containers without a memory limit or without memory or CPU requests.
+  - A finding can be ignored for one object, for one cluster or everywhere, as in Attention.
+- Pods and workloads have a Best Practices section in the Details tab, with what they would also need to meet the Restricted standard.
 
 ### Changed
 

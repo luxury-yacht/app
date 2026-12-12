@@ -52,6 +52,8 @@ const OVERVIEW_FEATURES = [PERMISSION_FEATURES.clusterOverview] as const;
 
 const CLUSTER_FEATURE_MAP: Record<ClusterViewType, readonly PermissionFeatureKey[]> = {
   attention: [],
+  // The domain gates each source kind's readiness itself, as Attention's does.
+  'best-practices': [],
   'cost-nodes': [],
   'cost-namespaces': [],
   'cost-workloads': [],

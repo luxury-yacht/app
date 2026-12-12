@@ -73,6 +73,8 @@ const (
 	domainClusterOverview   = "cluster-overview"
 	domainClusterAttention  = "cluster-attention"
 	domainClusterIdentities = "cluster-identities"
+	// domainClusterBestPractices is rung by its index when served findings change.
+	domainClusterBestPractices = "cluster-best-practices"
 	// domainClusterAPIResources is the API Resources doorbell domain:
 	// signal-only, no projected rows — rung when the catalog publishes a
 	// changed API surface, so the table refetches its page.

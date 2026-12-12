@@ -28,6 +28,9 @@
 package snapshot
 
 import (
+	"maps"
+
+	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -76,12 +79,19 @@ func NewServiceIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			return nil, networkProjectionError("ingest: service projector received a non-Service object")
 		}
 		var metaObj metav1.Object = svc
-		return ingest.Bundle{
+		// Attention tracks the endpoints of, and Best Practices joins, the
+		// Services whose selector the EndpointSlice controller follows.
+		selectsPods := len(svc.Spec.Selector) > 0 && svc.Spec.Type != corev1.ServiceTypeExternalName && svc.DeletionTimestamp == nil
+		bundle := ingest.Bundle{
 			Table:     service.BuildStreamSummary(meta, svc, nil),
-			Aggregate: len(svc.Spec.Selector) > 0 && svc.Spec.Type != corev1.ServiceTypeExternalName && svc.DeletionTimestamp == nil,
+			Aggregate: selectsPods,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
-		}, nil
+		}
+		if selectsPods {
+			bundle.Practices = bestpractices.PodSelector{Selector: metav1.LabelSelector{MatchLabels: maps.Clone(svc.Spec.Selector)}}
+		}
+		return bundle, nil
 	}
 }
 
