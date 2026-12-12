@@ -56,6 +56,15 @@ type ObjectDeletionMetadata struct {
 	Finalizers        []string `json:"finalizers,omitempty"`
 }
 
+// ObjectManagerLink names what deploys and reconciles an object, as that
+// manager recorded it on the object: the manager, and its object that manages
+// this one (an Argo CD Application). Object is display-only unless this
+// cluster's catalog holds exactly that object.
+type ObjectManagerLink struct {
+	Manager string                     `json:"manager"`
+	Object  resourcemodel.ResourceLink `json:"object"`
+}
+
 // ObjectHeaderMetadata carries the kind-agnostic fields the object panel
 // derives from one live-object read.
 type ObjectHeaderMetadata struct {
@@ -75,6 +84,9 @@ type ObjectHeaderMetadata struct {
 	ResourceVersion string
 	// Deletion is present once metadata.deletionTimestamp is set.
 	Deletion *ObjectDeletionMetadata
+	// ManagedBy names what deploys and reconciles the object, if anything
+	// recorded it on the object.
+	ManagedBy []ObjectManagerLink
 }
 
 // ObjectHeaderMetadataProvider optionally resolves the header metadata for an
@@ -103,6 +115,7 @@ type ObjectDetailsSnapshotPayload struct {
 	LastModified string `json:"lastModified,omitempty"`
 	// Deletion is present while the live object is terminating.
 	Deletion      *ObjectDeletionMetadata      `json:"deletion,omitempty"`
+	ManagedBy     []ObjectManagerLink          `json:"managedBy,omitempty"`
 	ResourceModel *resourcemodel.ResourceModel `json:"resourceModel,omitempty"`
 }
 
@@ -193,6 +206,7 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 			CreationTimestamp: meta.CreationTimestamp,
 			LastModified:      meta.LastModified,
 			Deletion:          meta.Deletion,
+			ManagedBy:         meta.ManagedBy,
 			ResourceModel:     resourceModel,
 		},
 		Stats: refresh.SnapshotStats{

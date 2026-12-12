@@ -142,6 +142,36 @@ failure behavior, and diagnostics.
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
   coordinates presentation and request shape; it replaces no evaluator.
+- Family actions are the object actions an add-on family declares
+  (`objectaction.FamilyActionDefinition`: ID, label, kinds, availability over
+  the live object, and a JSON merge patch), aggregated in
+  `customresource.FamilyActions`. They all run as one catalog action,
+  `familyAction`, carrying `familyActionId`; the generator emits their labels
+  (`FAMILY_ACTION_DEFINITIONS`). Custom-resource details and hydrated
+  custom-resource table rows report each declared action with the reason it is
+  unavailable, if any, judged on the live object they were built from. The
+  object panel's Actions menu and those tables' row menus offer them, labeled
+  from the vocabulary and shown disabled with that reason; batch and Browse
+  rows (which carry no live object) do not. The gate is patch on the object
+  itself, the same answer Edit YAML uses. The backend refuses an ID not
+  declared for the target's family and kind (`BadRequest`), then checks patch,
+  reads the object, and refuses a replaced object or an action it no longer
+  offers (`Conflict`) before sending the patch. The patch carries the UID and
+  the `resourceVersion` it was judged on (`common.PatchAtVersion`), so a
+  concurrent change is never overwritten: when the API server refuses it as
+  stale, the backend reads and judges the object again, up to five attempts
+  (Argo CD rewrites Application status constantly). The menu sends the UID of
+  the object its details or row describe.
+- Family web links are pages of an add-on's own web UI
+  (`objectaction.FamilyWebLinkDefinition`, listed in
+  `customresource.FamilyWebLinks`; the generator emits their labels as
+  `FAMILY_WEB_LINK_DEFINITIONS`). The family's per-request resolver builds each
+  address from what the cluster holds (Argo CD: `url` in `argocd-cm`), and
+  custom-resource details and hydrated rows report a link only when its address
+  can be built. Unlike a family action, an unreadable or unset address is not
+  shown disabled: the link is left out. The same menus offer them at the end of
+  the navigation section. Opening one writes nothing, so no permission gates it
+  and it never reaches `RunObjectAction`.
 - Copy Files, Edit YAML, Open Logs, and Open Shell are the permission-gated
   actions with no backend action. Copy Files opens a dialog whose own commands check access
   ([file-copy.md](../workflows/file-copy.md)), so it never goes through
@@ -182,12 +212,12 @@ failure behavior, and diagnostics.
 - A target may carry the object's `uid`. The action is then held to that object.
   For a delete, patch, or scale the API server does the refusing: the delete
   sends the UID as a precondition (`common.UserDeleteOptions`), the patch sets
-  `metadata.uid` (`common.SpecPatchForUID`), and the scale update carries it on
+  `metadata.uid` (`common.PatchForUID`), and the scale update carries it on
   the Scale (`kindspec.ScaleObject`). A drain compares the node's UID itself;
   its node and pod binding is owned by
   [operation-lifecycle.md](../workflows/operation-lifecycle.md#drain-target-binding).
-  Delete, force-delete, restart, scale, suspend, cordon, uncordon, drain, and
-  start-drain bind it (`objectActionsBoundToUID` in
+  Delete, force-delete, restart, scale, suspend, cordon, uncordon, drain,
+  start-drain, and family actions bind it (`objectActionsBoundToUID` in
   `backend/object_actions.go`), and a listed action must bind it for every
   target it accepts. Any other action, and any action on a Helm release,
   refuses a UID with `BadRequest` rather than act on whatever now holds the
@@ -201,8 +231,8 @@ failure behavior, and diagnostics.
   delete's own 404 proves nothing: an admission webhook can answer with any
   status, and an API version no longer served answers 404 to everything. A
   caller that counts "already gone" as done requires `NotFound` with a `ref`.
-- Delete, force-delete, restart, scale, suspend, cordon, uncordon, and
-  start-drain run under one deadline, `config.ObjectActionRequestTimeout`
+- Delete, force-delete, restart, scale, suspend, cordon, uncordon, start-drain,
+  and family actions run under one deadline, `config.ObjectActionRequestTimeout`
   (70 seconds, `boundedObjectAction`). It is longer than the API server's
   default 60-second request limit, so a write the server gives up on normally
   gets the server's answer first. The deadline covers the whole action: the

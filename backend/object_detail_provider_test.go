@@ -18,14 +18,21 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	fakediscovery "k8s.io/client-go/discovery/fake"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcecontract"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/luxury-yacht/app/backend/resources/hpa"
+	"github.com/stretchr/testify/require"
 )
 
 func newObjectDetailResourceGateway(clusters map[string]*clusterClients) *ResourceGateway {
@@ -399,6 +406,168 @@ func TestObjectDetailProviderFetchObjectHeaderMetadata(t *testing.T) {
 	if cached.Deletion == nil || cached.Deletion.DeletionTimestamp != meta.Deletion.DeletionTimestamp {
 		t.Fatalf("expected cached deletion metadata, got %#v", cached.Deletion)
 	}
+}
+
+// An object Argo CD deploys names its Application in the Details tab. The
+// Application is linked only when this cluster's catalog holds exactly that
+// object; otherwise its name stays plain text.
+func TestObjectHeaderMetadataNamesTheArgoCDApplicationManagingTheObject(t *testing.T) {
+	const clusterID = "headermeta-managed-by"
+	app := newCollidingDBInstanceCluster(t, clusterID)
+	gvr := schema.GroupVersionResource{Group: "rds.services.k8s.aws", Version: "v1alpha1", Resource: "dbinstances"}
+	deps, ok := app.resourceDependenciesForClusterID(clusterID)
+	require.True(t, ok)
+	resource := deps.DynamicClient.Resource(gvr).Namespace("default")
+	object, err := resource.Get(context.Background(), "my-db", metav1.GetOptions{})
+	require.NoError(t, err)
+	object.SetAnnotations(map[string]string{
+		"argocd.argoproj.io/tracking-id": "team-a_shop:rds.services.k8s.aws/DBInstance:default/my-db",
+	})
+	_, err = resource.Update(context.Background(), object, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	provider := app.gateway.objectDetailProvider().(snapshot.ObjectHeaderMetadataProvider)
+	ctx := snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: clusterID, ClusterName: "ctx"})
+
+	meta, err := provider.FetchObjectHeaderMetadata(ctx, ackDBInstanceGVK, "default", "my-db")
+
+	require.NoError(t, err)
+	require.Equal(t, []snapshot.ObjectManagerLink{{
+		Manager: "Argo CD",
+		Object: resourcemodel.NewDisplayResourceLink(
+			clusterID, "argoproj.io", "", "Application", "", "team-a", "shop",
+		),
+	}}, meta.ManagedBy)
+}
+
+// An Application in Argo CD's own namespace is recorded by name alone; the
+// cluster's catalog finds the one Application of that name and the Details tab
+// links it, but only when that Application's own Argo CD installation would
+// claim the object: an object another installation stamped stays plain text.
+func TestObjectHeaderMetadataLinksTheArgoCDApplicationTheCatalogHolds(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		installationID string
+		linked         bool
+	}{
+		{"this installation's object", "hub", true},
+		{"another installation's object", "remote", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			clusterID := "headermeta-managed-by-link-" + test.installationID
+			app := newCollidingDBInstanceCluster(t, clusterID)
+			deps, ok := app.resourceDependenciesForClusterID(clusterID)
+			require.True(t, ok)
+			gvr := schema.GroupVersionResource{Group: "rds.services.k8s.aws", Version: "v1alpha1", Resource: "dbinstances"}
+			resource := deps.DynamicClient.Resource(gvr).Namespace("default")
+			object, err := resource.Get(context.Background(), "my-db", metav1.GetOptions{})
+			require.NoError(t, err)
+			object.SetAnnotations(map[string]string{
+				"argocd.argoproj.io/tracking-id":     "shop:rds.services.k8s.aws/DBInstance:default/my-db",
+				"argocd.argoproj.io/installation-id": test.installationID,
+			})
+			_, err = resource.Update(context.Background(), object, metav1.UpdateOptions{})
+			require.NoError(t, err)
+			application := argoCDApplicationInArgoNamespace()
+			publishTestCatalog(t, app.gateway, clusterID, []*metav1.APIResourceList{{
+				GroupVersion: "argoproj.io/v1alpha1",
+				APIResources: []metav1.APIResource{{Name: "applications", Kind: "Application", Namespaced: true, Verbs: []string{"list", "watch", "get"}}},
+			}}, application)
+			// The cluster holds the Application and its installation's settings.
+			applications := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
+			_, err = deps.DynamicClient.Resource(applications).Namespace("argocd").Create(context.Background(), application, metav1.CreateOptions{})
+			require.NoError(t, err)
+			settings := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": map[string]any{"name": "argocd-cm", "namespace": "argocd"},
+				"data":     map[string]any{"installationID": "hub"},
+			}}
+			_, err = deps.DynamicClient.Resource(schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}).Namespace("argocd").Create(context.Background(), settings, metav1.CreateOptions{})
+			require.NoError(t, err)
+			provider := app.gateway.objectDetailProvider().(snapshot.ObjectHeaderMetadataProvider)
+
+			meta, err := provider.FetchObjectHeaderMetadata(
+				snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: clusterID, ClusterName: "ctx"}),
+				ackDBInstanceGVK, "default", "my-db",
+			)
+
+			require.NoError(t, err)
+			require.Len(t, meta.ManagedBy, 1)
+			require.Equal(t, "Argo CD", meta.ManagedBy[0].Manager)
+			if !test.linked {
+				require.Nil(t, meta.ManagedBy[0].Object.Ref, "another installation's Application of the same name must not be linked")
+				require.Equal(t, "shop", meta.ManagedBy[0].Object.Display.Name)
+				return
+			}
+			require.NotNil(t, meta.ManagedBy[0].Object.Ref, "the Application the catalog holds must be linked")
+			ref := *meta.ManagedBy[0].Object.Ref
+			require.Equal(t, clusterID, ref.ClusterID)
+			require.Equal(t, "argoproj.io", ref.Group)
+			require.Equal(t, "v1alpha1", ref.Version)
+			require.Equal(t, "Application", ref.Kind)
+			require.Equal(t, "applications", ref.Resource)
+			require.Equal(t, "argocd", ref.Namespace)
+			require.Equal(t, "shop", ref.Name)
+		})
+	}
+}
+
+// argoCDApplicationInArgoNamespace is Application argocd/shop, compared against
+// this cluster and listing the DBInstance default/my-db it deploys.
+func argoCDApplicationInArgoNamespace() *unstructured.Unstructured {
+	local := map[string]any{"server": "https://kubernetes.default.svc"}
+	application := &unstructured.Unstructured{Object: map[string]any{
+		"spec": map[string]any{"destination": local},
+		"status": map[string]any{
+			"controllerNamespace": "argocd",
+			"sync":                map[string]any{"comparedTo": map[string]any{"destination": local}},
+			"resources": []any{map[string]any{
+				"group": "rds.services.k8s.aws", "version": "v1alpha1", "kind": "DBInstance", "namespace": "default", "name": "my-db",
+			}},
+		},
+	}}
+	application.SetAPIVersion("argoproj.io/v1alpha1")
+	application.SetKind("Application")
+	application.SetNamespace("argocd")
+	application.SetName("shop")
+	application.SetUID("shop-uid")
+	return application
+}
+
+// publishTestCatalog publishes a running catalog for clusterID that lists
+// objects, whose kinds discovery serves as resources.
+func publishTestCatalog(t *testing.T, gateway *ResourceGateway, clusterID string, resources []*metav1.APIResourceList, objects ...*unstructured.Unstructured) {
+	t.Helper()
+	kube := fake.NewClientset()
+	kube.Discovery().(*fakediscovery.FakeDiscovery).Resources = resources
+	listKinds := map[schema.GroupVersionResource]string{}
+	for _, list := range resources {
+		groupVersion, err := schema.ParseGroupVersion(list.GroupVersion)
+		require.NoError(t, err)
+		for _, resource := range list.APIResources {
+			listKinds[groupVersion.WithResource(resource.Name)] = resource.Kind + "List"
+		}
+	}
+	listed := make([]runtime.Object, 0, len(objects))
+	for _, object := range objects {
+		listed = append(listed, object.DeepCopy())
+	}
+	dynamic := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, listed...)
+	catalog := objectcatalog.NewService(objectcatalog.Dependencies{
+		ClusterID: clusterID, Common: common.Dependencies{KubernetesClient: kube, DynamicClient: dynamic},
+	}, &objectcatalog.Options{ResyncInterval: time.Hour})
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { _ = catalog.Run(ctx) }()
+	t.Cleanup(func() { cancel(); catalog.Wait() })
+	require.Eventually(t, func() bool {
+		for _, object := range objects {
+			gvk := object.GroupVersionKind()
+			if !catalog.LookupObject(object.GetNamespace(), gvk.Group, gvk.Kind, object.GetName()).Found {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, 5*time.Millisecond)
+	gateway.refreshProjection.publishCatalogEntry(clusterID, &objectCatalogEntry{service: catalog, meta: ClusterMeta{ID: clusterID}})
 }
 
 func TestObjectDetailProviderFetchObjectHeaderMetadataRequiresClusterScope(t *testing.T) {

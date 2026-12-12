@@ -38,6 +38,7 @@ describe('object action contract', () => {
         OBJECT_ACTION_IDS.delete,
         OBJECT_ACTION_IDS.removeFinalizer,
         OBJECT_ACTION_IDS.removeNamespaceFinalizer,
+        OBJECT_ACTION_IDS.familyAction,
       ])
     );
   });

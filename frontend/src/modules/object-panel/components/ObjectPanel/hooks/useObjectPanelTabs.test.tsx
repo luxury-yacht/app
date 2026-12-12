@@ -299,6 +299,28 @@ describe('useObjectPanelTabs', () => {
     expect(shownLabels).toEqual(['Details', 'Logs', 'Events', 'YAML']);
   });
 
+  // Argo CD objects keep everything in Details: no tab of their own.
+  it.each([
+    ['Application', 'applications'],
+    ['ApplicationSet', 'applicationsets'],
+    ['AppProject', 'appprojects'],
+  ])('offers an Argo CD %s only the generic tabs', async (kind) => {
+    await start();
+    await view.show(
+      <TabsProbe
+        objectData={inCluster({
+          group: 'argoproj.io',
+          version: 'v1alpha1',
+          kind,
+          namespace: 'team-a',
+          name: 'shop',
+        })}
+      />
+    );
+
+    expect(shownLabels).toEqual(['Details', 'Logs', 'Events', 'YAML']);
+  });
+
   // Representative cluster-scoped, RBAC, and core kinds; objectPanelRef.test.ts owns the table.
   it.each([
     { group: 'networking.k8s.io', version: 'v1', kind: 'IngressClass', namespace: '' },

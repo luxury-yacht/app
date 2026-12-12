@@ -7,7 +7,7 @@
 
 import type { CapabilityState } from '@modules/object-panel/components/ObjectPanel/types';
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
-import type { ObjectDeletionMetadata } from '@/core/refresh/types.generated';
+import type { ObjectDeletionMetadata, ObjectManagerLink } from '@/core/refresh/types.generated';
 import type { ObjectDetailModel } from './objectDetailModel';
 
 export interface DetailsTabProps {
@@ -17,6 +17,8 @@ export interface DetailsTabProps {
   detailsLoading: boolean;
   detailsError: string | null;
   deletion?: ObjectDeletionMetadata | null;
+  /** What deploys and reconciles the object (an Argo CD Application). */
+  managedBy?: readonly ObjectManagerLink[];
   finalizerRemovalCapabilities: {
     metadata: CapabilityState;
     namespaceSpec: CapabilityState;

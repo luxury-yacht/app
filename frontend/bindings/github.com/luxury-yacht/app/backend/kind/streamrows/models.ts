@@ -13,6 +13,11 @@ export interface ArgoCDSummary {
     "healthPresentation"?: string;
     "sync"?: string;
     "syncPresentation"?: string;
+
+    /**
+     * AutoSync is set for Applications only: whether Argo CD syncs automatically.
+     */
+    "autoSync"?: boolean | null;
     "project"?: string;
     "destination"?: string;
     "destinationNamespace"?: string;

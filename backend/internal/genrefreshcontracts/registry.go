@@ -8,6 +8,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/objectmap"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
+	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
@@ -94,6 +95,7 @@ var contractTypes = []typeSpec{
 
 	{name: "ArgoCDFacts", typeOf: typeOf[argocd.Facts]()},
 	{name: "ArgoCDApplicationFacts", typeOf: typeOf[argocd.ApplicationFacts]()},
+	{name: "ArgoCDManagedResource", typeOf: typeOf[argocd.ManagedResource]()},
 	{name: "ArgoCDApplicationSpec", typeOf: typeOf[argocd.ApplicationSpec]()},
 	{name: "ArgoCDApplicationSetFacts", typeOf: typeOf[argocd.ApplicationSetFacts]()},
 	{name: "ArgoCDDestination", typeOf: typeOf[argocd.Destination]()},
@@ -115,6 +117,8 @@ var contractTypes = []typeSpec{
 	{name: "KarpenterBudget", typeOf: typeOf[karpenter.Budget]()},
 	{name: "LimitUsage", typeOf: typeOf[resourcemodel.LimitUsage]()},
 	{name: "CustomResourceDetails", typeOf: typeOf[customresource.Details]()},
+	{name: "FamilyActionAvailability", typeOf: typeOf[objectaction.FamilyActionAvailability]()},
+	{name: "FamilyWebLink", typeOf: typeOf[objectaction.FamilyWebLink]()},
 	{name: "RefreshManualJob", typeOf: typeOf[refresh.ManualRefreshJob]()},
 	{name: "ErrorStatus", typeOf: typeOf[errorstatus.Status]()},
 	{name: "ErrorStatusDetails", typeOf: typeOf[errorstatus.Details]()},
@@ -188,6 +192,7 @@ var contractTypes = []typeSpec{
 	{name: "PodMetricsInfo", typeOf: typeOf[snapshot.PodMetricsInfo]()},
 	{name: "PodSnapshotPayload", typeOf: typeOf[snapshot.PodSnapshot]()},
 	{name: "ObjectDeletionMetadata", typeOf: typeOf[snapshot.ObjectDeletionMetadata]()},
+	{name: "ObjectManagerLink", typeOf: typeOf[snapshot.ObjectManagerLink]()},
 	{name: "ObjectDetailsSnapshotPayload", typeOf: typeOf[snapshot.ObjectDetailsSnapshotPayload]()},
 	{name: "GenericObjectDetails", typeOf: typeOf[snapshot.GenericObjectDetails]()},
 	{name: "ObjectEventSummary", typeOf: typeOf[snapshot.ObjectEventSummary]()},

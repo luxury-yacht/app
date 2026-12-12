@@ -593,7 +593,7 @@ func catalogHydrationRequestForRow(clusterID string, row snapshot.ResourceQueryR
 }
 
 func hydrateCatalogRequests(ctx context.Context, client dynamic.Interface, meta snapshot.ClusterMeta, requests []catalogHydrationRequest) ([]snapshot.CustomResourceSummary, []bool) {
-	destinations := argocd.NewDestinationResolver(meta.ClusterID, client)
+	argo := argocd.NewResolver(meta.ClusterID, client)
 	result := make([]snapshot.CustomResourceSummary, len(requests))
 	included := make([]bool, len(requests))
 	sem := make(chan struct{}, catalogCustomHydrationConcurrency)
@@ -610,7 +610,7 @@ func hydrateCatalogRequests(ctx context.Context, client dynamic.Interface, meta 
 			case <-ctx.Done():
 				return
 			}
-			summary, ok := hydrateCatalogCustomRow(ctx, client, meta, req.row, req.gvr, req.name, destinations)
+			summary, ok := hydrateCatalogCustomRow(ctx, client, meta, req.row, req.gvr, req.name, argo)
 			if !ok {
 				return
 			}
@@ -639,7 +639,7 @@ func hydrateCatalogCustomRow(
 	row snapshot.ResourceQueryRow,
 	gvr schema.GroupVersionResource,
 	name string,
-	destinations *argocd.DestinationResolver,
+	argo *argocd.Resolver,
 ) (snapshot.CustomResourceSummary, bool) {
 	resource := client.Resource(gvr)
 	var (
@@ -674,7 +674,8 @@ func hydrateCatalogCustomRow(
 
 			row.Namespace))
 		if summary.ArgoCD != nil {
-			summary.ArgoCD.Destination = destinations.TableDestination(ctx, obj)
+			summary.ArgoCD.Destination = argo.TableDestination(ctx, obj)
+			summary.FamilyWebLinks = argo.WebLinks(ctx, obj)
 		}
 		return summary, true
 	}

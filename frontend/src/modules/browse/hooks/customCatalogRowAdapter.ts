@@ -50,6 +50,11 @@ const optionalNumber = (value: unknown): number | undefined =>
   typeof value === 'number' ? value : undefined;
 const optionalBoolean = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined;
+// Hydrated summaries and lists pass through as the backend shaped them.
+const optionalObject = <T>(value: unknown): T | undefined =>
+  value && typeof value === 'object' ? (value as T) : undefined;
+const optionalArray = <T>(value: unknown): T | undefined =>
+  Array.isArray(value) ? (value as T) : undefined;
 const optionalStringRecord = (value: unknown): Record<string, string> | undefined => {
   const record = asRecord(value);
   return Object.values(record).every((entry) => typeof entry === 'string')
@@ -141,38 +146,29 @@ export const normalizeHydratedCustomRow = (row: unknown): CatalogBackedCustomRes
     ref,
     kindAlias: optionalString(record.kindAlias) ?? ref.kind,
     crdName: optionalString(record.crdName),
-    certManager:
-      record.certManager && typeof record.certManager === 'object'
-        ? (record.certManager as CatalogBackedCustomResourceRow['certManager'])
-        : undefined,
-    externalSecrets:
-      record.externalSecrets && typeof record.externalSecrets === 'object'
-        ? (record.externalSecrets as CatalogBackedCustomResourceRow['externalSecrets'])
-        : undefined,
-    prometheus:
-      record.prometheus && typeof record.prometheus === 'object'
-        ? (record.prometheus as CatalogBackedCustomResourceRow['prometheus'])
-        : undefined,
-    argoCD:
-      record.argoCD && typeof record.argoCD === 'object'
-        ? (record.argoCD as CatalogBackedCustomResourceRow['argoCD'])
-        : undefined,
-    karpenter:
-      record.karpenter && typeof record.karpenter === 'object'
-        ? (record.karpenter as CatalogBackedCustomResourceRow['karpenter'])
-        : undefined,
+    certManager: optionalObject<CatalogBackedCustomResourceRow['certManager']>(record.certManager),
+    externalSecrets: optionalObject<CatalogBackedCustomResourceRow['externalSecrets']>(
+      record.externalSecrets
+    ),
+    prometheus: optionalObject<CatalogBackedCustomResourceRow['prometheus']>(record.prometheus),
+    argoCD: optionalObject<CatalogBackedCustomResourceRow['argoCD']>(record.argoCD),
+    karpenter: optionalObject<CatalogBackedCustomResourceRow['karpenter']>(record.karpenter),
     status: optionalString(record.status),
     statusState: optionalString(record.statusState),
     statusPresentation: optionalString(record.statusPresentation),
     ready: optionalBoolean(record.ready),
     observedGeneration: optionalNumber(record.observedGeneration),
-    conditions: Array.isArray(record.conditions)
-      ? (record.conditions as CatalogBackedCustomResourceRow['conditions'])
-      : undefined,
+    conditions: optionalArray<CatalogBackedCustomResourceRow['conditions']>(record.conditions),
     age: optionalString(record.age),
     ageTimestamp: optionalNumber(record.ageTimestamp),
     creationTimestamp: optionalString(record.creationTimestamp),
     labels: optionalStringRecord(record.labels),
     annotations: optionalStringRecord(record.annotations),
+    familyActions: optionalArray<CatalogBackedCustomResourceRow['familyActions']>(
+      record.familyActions
+    ),
+    familyWebLinks: optionalArray<CatalogBackedCustomResourceRow['familyWebLinks']>(
+      record.familyWebLinks
+    ),
   };
 };

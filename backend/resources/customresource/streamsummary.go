@@ -11,6 +11,7 @@ package customresource
 
 import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/karpenter"
@@ -50,6 +51,7 @@ func BuildNamespaceStreamSummary(meta streamrows.ClusterMeta, resource *unstruct
 		Age:                streamrows.FormatAge(model.Metadata.CreationTimestamp.Time),
 		Labels:             model.Metadata.Labels,
 		Annotations:        model.Metadata.Annotations,
+		FamilyActions:      familyActionAvailability(resourcekind.FamilyForResource(descriptor.GVR.Group, model.Ref.Kind, true), resource),
 	}
 }
 
@@ -86,6 +88,7 @@ func BuildClusterStreamSummary(meta streamrows.ClusterMeta, resource *unstructur
 		Age:                streamrows.FormatAge(model.Metadata.CreationTimestamp.Time),
 		Labels:             model.Metadata.Labels,
 		Annotations:        model.Metadata.Annotations,
+		FamilyActions:      familyActionAvailability(resourcekind.FamilyForResource(descriptor.GVR.Group, model.Ref.Kind, false), resource),
 	}
 }
 
@@ -114,6 +117,8 @@ func argoCDTableSummary(facts *argocd.Facts, status resourcemodel.ResourceStatus
 		spec = facts.Application.Spec
 		summary.Sync = facts.Application.Sync
 		summary.SyncPresentation = facts.Application.SyncPresentation
+		autoSync := spec.SyncPolicy.AutoSyncEnabled()
+		summary.AutoSync = &autoSync
 	}
 	if facts.ApplicationSet != nil {
 		spec = facts.ApplicationSet.Template

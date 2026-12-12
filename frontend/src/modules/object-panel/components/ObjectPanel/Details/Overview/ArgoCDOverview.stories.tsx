@@ -2,12 +2,14 @@ import { CurrentObjectPanelContext } from '@modules/object-panel/hooks/useObject
 import type { Meta, StoryObj } from '@storybook/react';
 import type { CustomResourceDetails } from '@/core/refresh/types';
 import { SidebarProvidersDecorator } from '../../../../../../../.storybook/decorators/SidebarProvidersDecorator';
+import FamilySections from '../FamilySections';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import { OverviewRenderer } from './OverviewRenderer';
 import '../DetailsTab.css';
 import '../../shared.css';
 import '@/App.css';
 
+// The Details tab's Overview and the Argo CD sections after it, as the panel shows them.
 function ArgoCDOverviewPreview({ detail }: Readonly<{ detail: CustomResourceDetails }>) {
   const descriptor = resolveOverviewDescriptor({ detailType: 'customresource', details: detail });
   return (
@@ -15,11 +17,14 @@ function ArgoCDOverviewPreview({ detail }: Readonly<{ detail: CustomResourceDeta
       value={{ objectData: null, panelId: null, creationTimestamp: '2026-09-01T12:00:00Z' }}
     >
       <div className="app">
-        <div className="object-panel-section">
-          <div className="object-panel-section-title">Overview</div>
-          <div className="object-panel-section-grid">
-            {descriptor && <OverviewRenderer descriptor={descriptor} data={detail} />}
+        <div className="details-content">
+          <div className="object-panel-section">
+            <div className="object-panel-section-title">Overview</div>
+            <div className="object-panel-section-grid">
+              {descriptor && <OverviewRenderer descriptor={descriptor} data={detail} />}
+            </div>
           </div>
+          <FamilySections details={detail} />
         </div>
       </div>
     </CurrentObjectPanelContext.Provider>
@@ -46,6 +51,7 @@ const base: CustomResourceDetails = {
 
 const application: CustomResourceDetails = {
   ...base,
+  familyWebLinks: [{ id: 'argocd-open', url: 'https://argo.example.com/applications/argocd/shop' }],
   argoCD: {
     application: {
       spec: {
@@ -78,13 +84,13 @@ const application: CustomResourceDetails = {
       health: 'Healthy',
       healthPresentation: 'ready',
       revisions: ['9f3c2a1d7b8e4f5a6c9d0e1f2a3b4c5d6e7f8a9b', '2.14.0', 'a1b2c3d'],
-      resourceCount: 27,
       operation: {
         phase: 'Succeeded',
         phasePresentation: 'ready',
         message: 'successfully synced (all tasks run)',
         startedAt: '2026-09-13T18:42:10Z',
         finishedAt: '2026-09-13T18:42:31Z',
+        automated: true,
       },
       applicationSet: {
         ref: { ...base.ref, kind: 'ApplicationSet', name: 'storefront-apps' },
@@ -132,7 +138,6 @@ export const ApplicationDegraded: Story = {
           healthMessage:
             'Deployment "shop-api" has 0/3 available replicas; container "api" is in CrashLoopBackOff',
           revisions: ['c0ffee12'],
-          resourceCount: 27,
           operation: {
             phase: 'Failed',
             phasePresentation: 'error',
@@ -140,8 +145,108 @@ export const ApplicationDegraded: Story = {
               'one or more objects failed to apply, reason: Deployment.apps "shop-api" is invalid: spec.template.spec.containers[0].image: Required value',
             startedAt: '2026-09-14T09:05:00Z',
             finishedAt: '2026-09-14T09:05:04Z',
+            initiatedBy: 'alice@example.com',
           },
           applicationSet: undefined,
+          resources: [
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'apps',
+                  version: 'v1',
+                  kind: 'Deployment',
+                  resource: 'deployments',
+                  namespace: 'shop',
+                  name: 'shop-api',
+                },
+              },
+              sync: 'OutOfSync',
+              syncPresentation: 'warning',
+              health: 'Degraded',
+              healthPresentation: 'error',
+              healthMessage: 'Deployment "shop-api" exceeded its progress deadline',
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: '',
+                  version: 'v1',
+                  kind: 'ConfigMap',
+                  resource: 'configmaps',
+                  namespace: 'shop',
+                  name: 'shop-config-legacy',
+                },
+              },
+              sync: 'OutOfSync',
+              syncPresentation: 'warning',
+              requiresPruning: true,
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'batch',
+                  version: 'v1',
+                  kind: 'Job',
+                  resource: 'jobs',
+                  namespace: 'shop',
+                  name: 'shop-db-migrate-c0ffee12',
+                },
+              },
+              health: 'Progressing',
+              healthPresentation: 'progressing',
+              hook: true,
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: '',
+                  version: 'v1',
+                  kind: 'Service',
+                  resource: 'services',
+                  namespace: 'shop',
+                  name: 'shop-api',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+              health: 'Healthy',
+              healthPresentation: 'ready',
+            },
+            {
+              resource: {
+                ref: {
+                  clusterId: 'story-cluster',
+                  group: 'rbac.authorization.k8s.io',
+                  version: 'v1',
+                  kind: 'ClusterRole',
+                  resource: 'clusterroles',
+                  name: 'shop-reader',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+            },
+            {
+              resource: {
+                display: {
+                  clusterId: 'story-cluster',
+                  group: 'monitoring.example.com',
+                  version: 'v1alpha1',
+                  kind: 'ServiceLevelObjective',
+                  namespace: 'shop',
+                  name: 'shop-api-availability-99-9-percent-over-30-days',
+                },
+              },
+              sync: 'Synced',
+              syncPresentation: 'ready',
+              health: 'Healthy',
+              healthPresentation: 'ready',
+            },
+          ],
         },
         conditions: [
           {

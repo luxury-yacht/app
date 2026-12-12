@@ -89,6 +89,48 @@
   gap: var(--spacing-sm);
 }
 
+/* A titled group of rows within a section, such as the managed resources of one kind. */
+.operator-group {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.operator-group > legend {
+  margin-bottom: var(--spacing-sm);
+  padding: 0.75rem 0 0 0;
+}
+
+.operator-group:first-child > legend,
+.overview-separator + .operator-group > legend {
+  padding-top: 0;
+}
+
+/* Rows that lead with their status chips; the chips take the width they need and every
+   subject starts in the same column beside them, including rows with no chips. */
+.operator-status-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--spacing-sm);
+}
+
+.operator-status-row {
+  display: contents;
+}
+
+.family-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.operator-external-link {
+  display: inline-flex;
+  align-items: center;
+}
+
 .operator-status-detail,
 .operator-secondary {
   color: var(--color-text-secondary);

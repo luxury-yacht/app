@@ -5,6 +5,7 @@
  * Production callers should use useObjectActionController instead of calling this directly.
  */
 
+import { openURL } from '@core/desktop-runtime';
 import {
   OBJECT_ACTION_IDS,
   objectActionInvolvedObjectLabel,
@@ -37,6 +38,7 @@ import {
 import { YamlEditIcon } from '@shared/components/icons/YamlIcons';
 import { resourceLinkDisplayKind } from '@shared/utils/resourceLinkIdentity';
 import { eventBus } from '@/core/events';
+import { reportOperationalError } from '@/utils/errorHandler';
 
 // Action handlers
 export interface ObjectActionHandlers {
@@ -65,6 +67,8 @@ export interface ObjectActionHandlers {
   // CronJob actions
   onTrigger?: () => void;
   onSuspendToggle?: () => void;
+  // Add-on (family) actions, by the ID the object's details offer them under
+  onFamilyAction?: (familyActionId: string) => void;
   // Event actions - view the involved object
   onViewInvolvedObject?: () => void;
   // Namespace actions - open the namespace's own views
@@ -268,6 +272,20 @@ const buildGoToNamespaceItem = (
   };
 };
 
+// Pages of an add-on's own web UI open in the user's browser, leaving the app, so
+// they close the navigation section.
+const buildFamilyWebLinkItems = (policy: ObjectActionPolicy): ContextMenuItem[] =>
+  policy.familyWebLinks.map(({ id, label, url }) => ({
+    actionId: id,
+    label,
+    icon: <OpenIcon />,
+    onClick: () => {
+      void openURL(url).catch((error) =>
+        reportOperationalError(error, { source: 'ObjectActions', action: 'openFamilyWebLink' })
+      );
+    },
+  }));
+
 const buildNavigationItems = ({
   object,
   context,
@@ -286,6 +304,7 @@ const buildNavigationItems = ({
     buildGoToNamespaceItem(object, handlers),
     buildDiffItem(object),
     buildInvolvedObjectItem(object, handlers),
+    ...buildFamilyWebLinkItems(policy),
   ]);
 
 const buildCronJobItems = (
@@ -449,6 +468,27 @@ const buildCopyFilesItem = (
   };
 };
 
+// Family actions share the circular-arrow icon: each one declared so far has the
+// add-on reconcile the object again.
+const buildFamilyActionItems = (
+  policy: ObjectActionPolicy,
+  handlers: ObjectActionHandlers,
+  actionLoading: boolean
+): ContextMenuItem[] => {
+  const run = handlers.onFamilyAction;
+  if (!run) {
+    return [];
+  }
+  return policy.familyActions.map(({ id, label, disabledReason }) => ({
+    actionId: id,
+    label,
+    icon: <RestartIcon />,
+    onClick: () => run(id),
+    disabled: actionLoading || Boolean(disabledReason),
+    disabledReason,
+  }));
+};
+
 const buildMutationItems = (
   policy: ObjectActionPolicy,
   handlers: ObjectActionHandlers,
@@ -463,6 +503,7 @@ const buildMutationItems = (
     buildViewShellItem(policy, handlers),
     buildPortForwardItem(policy, handlers, actionLoading),
     buildCopyFilesItem(policy, handlers, actionLoading),
+    ...buildFamilyActionItems(policy, handlers, actionLoading),
   ]);
 
 const appendDeleteItem = (
@@ -520,6 +561,7 @@ export function buildObjectActionItems({
       drain: Boolean(handlers.onDrain),
       trigger: Boolean(handlers.onTrigger),
       suspendToggle: Boolean(handlers.onSuspendToggle),
+      familyAction: Boolean(handlers.onFamilyAction),
     },
     permissions,
     actionLoading,

@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
@@ -42,11 +43,31 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 	}
 	// Snapshot ETags read header metadata after details. Publish both from this
 	// live object so a prior header cache entry cannot conceal a changed spec.
-	p.gateway.responseCacheStore(resolved.selectionKey, objectHeaderMetadataCacheKey(gvk, namespace, name), objectHeaderMetadata(object), since)
+	p.gateway.responseCacheStore(resolved.selectionKey, objectHeaderMetadataCacheKey(gvk, namespace, name), p.headerMetadata(ctx, resolved, object), since)
 	descriptor := customresource.NewDescriptor(gvr.Group, gvr.Version, gvr.Resource, gvk.Kind, gvr.Resource+"."+gvr.Group)
 	clusterID := snapshot.ClusterMetaFromContext(ctx).ClusterID
 	details := customresource.BuildDetails(clusterID, object, descriptor, scope)
-	argocd.NewDestinationResolver(clusterID, resolved.deps.DynamicClient).EnrichFacts(ctx, object, details.ArgoCD)
-	details.ResolveLinks(p.gateway.objectCatalogServiceForCluster(clusterID).ResolveRelatedResourceLink)
+	argo := argocd.NewResolver(clusterID, resolved.deps.DynamicClient)
+	argo.EnrichFacts(ctx, object, details.ArgoCD)
+	catalog := p.gateway.objectCatalogServiceForCluster(clusterID)
+	argo.EnrichManagedResources(ctx, object, details.ArgoCD, catalogObjectFinder(catalog), apiServerAddress(resolved.deps))
+	details.FamilyWebLinks = argo.WebLinks(ctx, object)
+	details.ResolveLinks(catalog.ResolveRelatedResourceLink)
 	return tagObjectDetail[*customresource.Details](customResourceDetailType, details, nil)
+}
+
+// objectLookup is the part of the object catalog that confirms an object exists.
+type objectLookup interface {
+	LookupObject(namespace, group, kind, name string) objectcatalog.ObjectLookup
+}
+
+// catalogObjectFinder finds objects in this cluster's catalog, under whichever
+// served version it lists them, only when its current publication confirms
+// them: a row kept from before a partial discovery failure, or one not yet
+// listed after the catalog starts, may name an object deleted since.
+func catalogObjectFinder(catalog objectLookup) argocd.FindObject {
+	return func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool) {
+		lookup := catalog.LookupObject(namespace, group, kind, name)
+		return lookup.Summary.Ref, lookup.Found && lookup.Confirmed
+	}
 }

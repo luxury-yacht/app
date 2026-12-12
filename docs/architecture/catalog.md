@@ -353,6 +353,15 @@ explicit):
   status overrides apply before shared deletion-lifecycle precedence. Secret
   contents are never read to enrich a family.
 - Object-map support is separate; it does not follow from a table or overview.
+- A family may declare object actions (`objectaction.FamilyActionDefinition`)
+  in `backend/resources/<family>` and list them in
+  `customresource.FamilyActions`; then regenerate object actions. Details and
+  hydrated rows report each with its availability, and the panel's Actions
+  menu and the table's row menu run them
+  ([object actions](permissions.md#object-actions)). A family may also declare
+  web links to its own UI (`objectaction.FamilyWebLinkDefinition`, listed in
+  `customresource.FamilyWebLinks`), filled in on details and hydrated rows by
+  its per-request resolver.
 
 Family specifics:
 
@@ -365,7 +374,24 @@ Family specifics:
   kind because other Argo products share the group. Application health and sync
   are separate signals; ApplicationSet errors outrank ResourcesUpToDate in
   health. Destination cluster and project names never establish a local cluster
-  or control-plane namespace, so they are never guessed into links.
+  or control-plane namespace, so they are never guessed into links. An
+  Application's last operation (`status.operationState`, with who started it)
+  is part of its facts; `status.history` is not read. Its
+  managed resources (Details only) open only objects this cluster's catalog
+  confirms (`ObjectLookup.Confirmed`, false before the catalog's first
+  listing, outside the namespace scope, when listing is denied, and for a row
+  kept from before a partial discovery failure, which may be gone) by group, kind, Argo CD's recorded namespace
+  and name, at the version the catalog lists, and only when the destination Argo CD recorded with them
+  (`status.sync.comparedTo.destination`, not `spec.destination`, which can
+  change before Argo CD compares again) is the cluster holding the
+  Application. Everything else stays display-only, including objects the
+  manifests want that do not exist yet. Applications offer Refresh and
+  Hard Refresh, which set Argo CD's `argocd.argoproj.io/refresh` annotation and
+  are unavailable while it is still present. Objects Argo CD deploys name their
+  Application in the object-details envelope's `managedBy`; it links only when
+  exactly one Application of that name is listed, its installation would
+  claim the object, and its own resource list includes it (see
+  shared-resource-model).
 - **cert-manager, External Secrets, Prometheus Operator**: missing or ambiguous
   issuer/store versions stay display-only. A ClusterExternalSecret template has
   no concrete destination namespace, so its store and Secret references are

@@ -17,7 +17,11 @@ import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import { type DomainSnapshotState, useRefreshScopedDomain } from '@/core/refresh/store';
 import type { DomainPayloadMap } from '@/core/refresh/types';
-import type { ObjectDeletionMetadata, ObjectDetail } from '@/core/refresh/types.generated';
+import type {
+  ObjectDeletionMetadata,
+  ObjectDetail,
+  ObjectManagerLink,
+} from '@/core/refresh/types.generated';
 
 import { INACTIVE_SCOPE } from '../constants';
 
@@ -38,6 +42,8 @@ interface ObjectPanelRefreshResult {
   // Age); null when the backend can't determine it.
   lastModified: string | null;
   deletion: ObjectDeletionMetadata | null;
+  // What deploys and reconciles the object, read from the object itself.
+  managedBy: ObjectManagerLink[];
   detailsLoading: boolean;
   detailsError: RefreshFailure | null;
   fetchResourceDetails: (reason?: DataRequestReason) => Promise<void>;
@@ -55,6 +61,7 @@ const selectDetailSnapshot = (
       creationTimestamp: null,
       lastModified: null,
       deletion: null,
+      managedBy: [],
       detailStatus: 'idle' as const,
       detailsError: null,
     };
@@ -65,6 +72,7 @@ const selectDetailSnapshot = (
     creationTimestamp: data?.creationTimestamp ?? null,
     lastModified: data?.lastModified ?? null,
     deletion: data?.deletion ?? null,
+    managedBy: data?.managedBy ?? [],
     detailStatus: snapshot.status,
     detailsError: snapshot.error ?? null,
   };
@@ -81,8 +89,15 @@ export const useObjectPanelRefresh = ({
   // Refresh context sync lives in RefreshSyncProvider; this hook only manages object-detail refreshes.
   const detailSnapshot = useRefreshScopedDomain('object-details', detailScope ?? INACTIVE_SCOPE);
 
-  const { detail, creationTimestamp, lastModified, deletion, detailStatus, detailsError } =
-    selectDetailSnapshot(detailScope, detailSnapshot);
+  const {
+    detail,
+    creationTimestamp,
+    lastModified,
+    deletion,
+    managedBy,
+    detailStatus,
+    detailsError,
+  } = selectDetailSnapshot(detailScope, detailSnapshot);
 
   const detailsLoadingState = applyPassiveLoadingPolicy({
     loading: !detail && (detailStatus === 'loading' || detailStatus === 'updating'),
@@ -120,6 +135,7 @@ export const useObjectPanelRefresh = ({
     creationTimestamp,
     lastModified,
     deletion,
+    managedBy,
     detailsLoading,
     detailsError,
     fetchResourceDetails,

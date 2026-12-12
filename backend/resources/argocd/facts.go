@@ -45,6 +45,14 @@ type SyncPolicy struct {
 	Automated   *AutomatedSync `json:"automated,omitempty"`
 	SyncOptions []string       `json:"syncOptions,omitempty"`
 }
+
+// AutoSyncEnabled reports Argo CD's rule for automated sync: the automated block is
+// set and not disabled (an unset enabled means enabled).
+func (policy *SyncPolicy) AutoSyncEnabled() bool {
+	return policy != nil && policy.Automated != nil &&
+		(policy.Automated.Enabled == nil || *policy.Automated.Enabled)
+}
+
 type AutomatedSync struct {
 	Enabled    *bool `json:"enabled,omitempty"`
 	Prune      bool  `json:"prune"`
@@ -61,14 +69,21 @@ type ApplicationFacts struct {
 	Revisions          []string                    `json:"revisions,omitempty"`
 	Operation          *Operation                  `json:"operation,omitempty"`
 	ApplicationSet     *resourcemodel.ResourceLink `json:"applicationSet,omitempty"`
-	ResourceCount      *int64                      `json:"resourceCount,omitempty"`
+	// Resources is filled for details only, by Resolver.EnrichManagedResources.
+	Resources []ManagedResource `json:"resources,omitempty"`
 }
+
+// Operation is the Application's last sync operation (status.operationState).
 type Operation struct {
 	Phase             string `json:"phase,omitempty"`
 	PhasePresentation string `json:"phasePresentation,omitempty"`
 	Message           string `json:"message,omitempty"`
 	StartedAt         string `json:"startedAt,omitempty"`
 	FinishedAt        string `json:"finishedAt,omitempty"`
+	// InitiatedBy is the user who started a manual sync; Automated marks a
+	// sync Argo CD started itself (operation.initiatedBy).
+	InitiatedBy string `json:"initiatedBy,omitempty"`
+	Automated   bool   `json:"automated,omitempty"`
 }
 type ApplicationSetFacts struct {
 	TemplateName                string          `json:"templateName,omitempty"`
@@ -143,6 +158,7 @@ func BuildFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 	return facts
 }
 
+// revisionHistory is the part of Argo CD's RevisionHistory the panel shows.
 func isArgoCD(object *unstructured.Unstructured) bool {
 	return object != nil && resourcekind.FamilyForResource(object.GroupVersionKind().Group, object.GetKind(), object.GetNamespace() != "") == resourcekind.ArgoCDFamily
 }
@@ -153,16 +169,14 @@ func applicationFacts(clusterID string, object *unstructured.Unstructured) *Appl
 	facts.HealthPresentation = statusPresentation(facts.Health)
 	if facts.Operation != nil {
 		facts.Operation.PhasePresentation = statusPresentation(facts.Operation.Phase)
+		facts.Operation.InitiatedBy = crdfacts.Text(object.Object, "status", "operationState", "operation", "initiatedBy", "username")
+		facts.Operation.Automated, _, _ = unstructured.NestedBool(object.Object, "status", "operationState", "operation", "initiatedBy", "automated")
 	}
 	facts.Revisions, _, _ = unstructured.NestedStringSlice(object.Object, "status", "sync", "revisions")
 	if len(facts.Revisions) == 0 {
 		if revision := crdfacts.Text(object.Object, "status", "sync", "revision"); revision != "" {
 			facts.Revisions = []string{revision}
 		}
-	}
-	if resources, found, _ := unstructured.NestedSlice(object.Object, "status", "resources"); found {
-		count := int64(len(resources))
-		facts.ResourceCount = &count
 	}
 	facts.ApplicationSet = applicationSetOwner(clusterID, object)
 	return facts

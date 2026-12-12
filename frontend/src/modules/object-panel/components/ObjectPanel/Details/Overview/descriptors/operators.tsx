@@ -31,7 +31,15 @@ function OperatorContent({ data }: Readonly<{ data: CustomResourceDetails }>) {
 export const operatorDescriptor: OverviewDescriptor<CustomResourceDetails> = {
   displayKind: 'Custom Resource',
   dtoName: 'CustomResourceDetails',
-  coveredElsewhere: ['resourceFamily', 'karpenter', 'argoCD', 'conditions'],
+  // The panel's Actions menu offers familyActions and familyWebLinks.
+  coveredElsewhere: [
+    'resourceFamily',
+    'karpenter',
+    'argoCD',
+    'conditions',
+    'familyActions',
+    'familyWebLinks',
+  ],
   schema: {
     items: [
       {

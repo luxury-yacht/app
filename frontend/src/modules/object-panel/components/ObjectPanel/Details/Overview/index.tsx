@@ -6,6 +6,7 @@
  */
 
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
+import { type ObjectFamilyActions, objectFamilyActions } from '@shared/actions/objectActionPolicy';
 import { ActionsMenu } from '@shared/components/kubernetes/ActionsMenu';
 import { clampReplicas } from '@shared/components/modals/scaleModalModel';
 import { useNodeMaintenanceActions } from '@shared/hooks/useNodeMaintenanceActions';
@@ -53,6 +54,24 @@ function renderDescriptorOverview<K extends ObjectDetailType>(
     <OverviewRenderer descriptor={descriptor} data={detail.details} context={context} />
   ) : null;
 }
+
+// The add-on (family) actions a custom resource's details offer, held to the
+// UID those details describe.
+const familyActionsOf = (
+  detail: ObjectDetail | null | undefined
+): ObjectFamilyActions | undefined => {
+  if (detail?.detailType !== 'customresource') {
+    return undefined;
+  }
+  const { familyActions, ref } = (detail as ObjectDetail<'customresource'>).details;
+  return objectFamilyActions(ref?.uid, familyActions);
+};
+
+// The pages of the add-on's own web UI a custom resource's details offer.
+const familyWebLinksOf = (detail: ObjectDetail | null | undefined) =>
+  detail?.detailType === 'customresource'
+    ? (detail as ObjectDetail<'customresource'>).details.familyWebLinks
+    : undefined;
 
 // Union type using generic props for all resources
 type OverviewProps = GenericOverviewProps;
@@ -206,8 +225,11 @@ const Overview: React.FC<OverviewProps> = (props) => {
       hpaManaged,
       unschedulable: typeof props.unschedulable === 'boolean' ? props.unschedulable : undefined,
       portForwardAvailable: props.portForwardAvailable,
+      familyActions: familyActionsOf(props.activeDetail),
+      familyWebLinks: familyWebLinksOf(props.activeDetail),
     };
   }, [
+    props.activeDetail,
     props.portForwardAvailable,
     props.ready,
     props.suspend,

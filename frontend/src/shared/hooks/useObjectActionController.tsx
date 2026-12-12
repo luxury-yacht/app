@@ -20,6 +20,7 @@ import {
   runCronJobSuspend,
   runCronJobTrigger,
   runObjectDelete,
+  runObjectFamilyAction,
   runObjectFinalizerRemoval,
   runObjectRestart,
   runObjectScale,
@@ -283,6 +284,13 @@ export const actionTargetFor = (object: ObjectActionData, action: string) => {
   return buildObjectActionTarget(object, action);
 };
 
+// A family action is held to the object its offering details describe.
+const familyActionTargetFor = (object: ObjectActionData) => {
+  const target = actionTargetFor(object, 'familyAction');
+  const uid = object.familyActions?.uid;
+  return uid ? { ...target, uid } : target;
+};
+
 const resolveNodePermissions = (
   permissionMap: PermissionMap,
   source: ObjectActionIdentitySource,
@@ -367,6 +375,9 @@ export const resolveObjectActionPermissions = (
       permissionMap,
       buildEditYamlPermissionDescriptor(targetSource)
     ),
+    familyAction: object.familyActions?.offered.length
+      ? actionPermissionStatus(permissionMap, OBJECT_ACTION_IDS.familyAction, targetSource)
+      : null,
     viewLogs: objectActionPermissionStatus(
       permissionMap,
       buildViewLogsPermissionDescriptor(targetSource, logs)
@@ -397,10 +408,15 @@ const actionPermissionDescriptors = (object: ObjectActionData) => {
   const editYamlCheck = offersYamlTab(lookupKindFacets(object))
     ? buildEditYamlPermissionDescriptor(targetSource)
     : null;
+  // Family actions patch the object too, so they share Edit YAML's answer.
+  const familyActionCheck = object.familyActions?.offered.length
+    ? buildObjectActionPermissionDescriptor(OBJECT_ACTION_IDS.familyAction, targetSource)
+    : null;
   return [
     ...supported.map((actionId) => buildObjectActionPermissionDescriptor(actionId, source)),
     buildObjectActionPermissionDescriptor(OBJECT_ACTION_IDS.delete, targetSource),
     editYamlCheck,
+    familyActionCheck,
     // Null unless the kind's panel streams container logs.
     buildViewLogsPermissionDescriptor(targetSource, logs),
     ...nodeChecks,
@@ -557,6 +573,15 @@ const buildDefaultActionHandlers = (
     },
     onCopyFiles: () => setters.setFileCopyTarget(fileCopyTargetFor(object)),
     onTrigger: () => setters.setTriggerTarget(object),
+    onFamilyAction: (familyActionId) =>
+      setters.executeMutation(() =>
+        executeObjectAction({
+          object,
+          action: 'familyAction',
+          execute: () => runObjectFamilyAction(familyActionTargetFor(object), familyActionId),
+          onAfterAction,
+        })
+      ),
     onSuspendToggle: () => {
       const isSuspended = object.status === 'Suspended';
       const action = isSuspended ? 'resume' : 'suspend';
@@ -588,6 +613,24 @@ interface ControllerHandlerOptions extends NavigationHandlerOptions {
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
 }
 
+// Each default action handler, unless the caller overrides it.
+const overrideDefaultHandlers = (
+  defaults: ObjectActionHandlers,
+  overrides: ObjectActionHandlers | undefined
+): ObjectActionHandlers => ({
+  onRestart: overrides?.onRestart ?? defaults.onRestart,
+  onRollback: overrides?.onRollback ?? defaults.onRollback,
+  onScale: overrides?.onScale ?? defaults.onScale,
+  onScaleToZero: overrides?.onScaleToZero ?? defaults.onScaleToZero,
+  onResumeFromZero: overrides?.onResumeFromZero ?? defaults.onResumeFromZero,
+  onDelete: overrides?.onDelete ?? defaults.onDelete,
+  onPortForward: overrides?.onPortForward ?? defaults.onPortForward,
+  onCopyFiles: overrides?.onCopyFiles ?? defaults.onCopyFiles,
+  onTrigger: overrides?.onTrigger ?? defaults.onTrigger,
+  onSuspendToggle: overrides?.onSuspendToggle ?? defaults.onSuspendToggle,
+  onFamilyAction: overrides?.onFamilyAction ?? defaults.onFamilyAction,
+});
+
 const buildControllerHandlers = (options: ControllerHandlerOptions): ObjectActionHandlers => {
   const navigation = buildNavigationHandlers(options);
   const defaults = buildDefaultActionHandlers(
@@ -601,18 +644,9 @@ const buildControllerHandlers = (options: ControllerHandlerOptions): ObjectActio
 
   return {
     ...navigation,
-    onRestart: overrides?.onRestart ?? defaults.onRestart,
-    onRollback: overrides?.onRollback ?? defaults.onRollback,
-    onScale: overrides?.onScale ?? defaults.onScale,
-    onScaleToZero: overrides?.onScaleToZero ?? defaults.onScaleToZero,
-    onResumeFromZero: overrides?.onResumeFromZero ?? defaults.onResumeFromZero,
-    onDelete: overrides?.onDelete ?? defaults.onDelete,
+    ...overrideDefaultHandlers(defaults, overrides),
     onCordon: overrides?.onCordon ?? perObject.onCordon,
     onDrain: overrides?.onDrain ?? perObject.onDrain,
-    onPortForward: overrides?.onPortForward ?? defaults.onPortForward,
-    onCopyFiles: overrides?.onCopyFiles ?? defaults.onCopyFiles,
-    onTrigger: overrides?.onTrigger ?? defaults.onTrigger,
-    onSuspendToggle: overrides?.onSuspendToggle ?? defaults.onSuspendToggle,
   };
 };
 

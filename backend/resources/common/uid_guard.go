@@ -2,12 +2,15 @@
  * backend/resources/common/uid_guard.go
  *
  * Ties a write to one object, so a replacement created under the same name is
- * left alone. The API server does the checking in every case.
+ * left alone, and optionally to one version of it. The API server does the
+ * checking in every case.
  */
 
 package common
 
 import (
+	"maps"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -31,14 +34,48 @@ func UserDeleteOptions(uid string) metav1.DeleteOptions {
 	return options
 }
 
-// SpecPatchForUID is a patch of an object's spec, limited to the object with this
-// UID: a patch cannot change an object's UID, so the API server refuses it for any
-// other object. An empty UID patches by name. It takes only the spec, so a caller
-// has no metadata of its own for the UID to displace.
-func SpecPatchForUID(spec map[string]any, uid string) map[string]any {
-	patch := map[string]any{"spec": spec}
-	if uid != "" {
-		patch["metadata"] = map[string]any{"uid": uid}
+// PatchForUID limits a JSON merge patch to the object with this UID: a patch
+// cannot change an object's UID, so the API server refuses it for any other
+// object. An empty UID patches by name. The patch's own metadata, such as
+// annotations, is kept beside the UID, which replaces any UID the patch sets.
+func PatchForUID(patch map[string]any, uid string) map[string]any {
+	if uid == "" {
+		return patch
 	}
-	return patch
+	return withMetadataField(patch, "uid", uid)
+}
+
+// PatchAtVersion limits a JSON merge patch to the object with this UID
+// (PatchForUID) at this resourceVersion: once the object changes, the API
+// server refuses the patch with a conflict, so a write decided on what was read
+// never replaces a newer change. An empty version patches the current one.
+func PatchAtVersion(patch map[string]any, uid, resourceVersion string) map[string]any {
+	guarded := PatchForUID(patch, uid)
+	if resourceVersion == "" {
+		return guarded
+	}
+	return withMetadataField(guarded, "resourceVersion", resourceVersion)
+}
+
+// withMetadataField copies patch with metadata[key] set, keeping the patch's
+// other metadata.
+func withMetadataField(patch map[string]any, key, value string) map[string]any {
+	guarded := maps.Clone(patch)
+	if guarded == nil {
+		guarded = map[string]any{}
+	}
+	metadata, _ := patch["metadata"].(map[string]any)
+	metadata = maps.Clone(metadata)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata[key] = value
+	guarded["metadata"] = metadata
+	return guarded
+}
+
+// SpecPatchForUID is a patch of an object's spec, limited to the object with this
+// UID (PatchForUID).
+func SpecPatchForUID(spec map[string]any, uid string) map[string]any {
+	return PatchForUID(map[string]any{"spec": spec}, uid)
 }
