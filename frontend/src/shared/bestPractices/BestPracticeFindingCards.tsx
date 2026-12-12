@@ -117,9 +117,11 @@ function FindingCard({
       >
         <ChevronRightIcon width={14} height={14} className="best-practice-card__chevron" />
         <span className="overview-card-title">{cause.label}</span>
-        <CardChip check={check} restricted={restricted} />
-        <span className="overview-card-tag">
-          {BEST_PRACTICE_CATEGORY_LABELS[cause.category] ?? cause.category}
+        <span className="best-practice-card__chips">
+          <CardChip check={check} restricted={restricted} />
+          <StatusChip variant="neutral">
+            {BEST_PRACTICE_CATEGORY_LABELS[cause.category] ?? cause.category}
+          </StatusChip>
         </span>
       </button>
       {where ? <span className="overview-card-meta best-practice-card__where">{where}</span> : null}

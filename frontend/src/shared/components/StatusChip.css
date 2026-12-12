@@ -46,3 +46,10 @@
   color: var(--badge-blue-text);
   border-color: var(--badge-blue-border);
 }
+
+/* A label with no status meaning, such as a category. */
+.status-chip--neutral {
+  background: var(--badge-grey-bg);
+  color: var(--badge-grey-text);
+  border-color: var(--badge-grey-border);
+}

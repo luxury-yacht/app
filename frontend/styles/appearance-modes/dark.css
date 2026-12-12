@@ -84,6 +84,7 @@
   --badge-green-text: #86efac;
   --badge-grey-bg: rgba(100, 116, 139, 0.25);
   --badge-grey-text: var(--color-base-200);
+  --badge-grey-border: rgba(100, 116, 139, 0.25);
   --badge-lime-bg: rgba(132, 204, 22, 0.25);
   --badge-lime-text: #d9f99d;
   --badge-orange-bg: rgba(249, 115, 22, 0.25);

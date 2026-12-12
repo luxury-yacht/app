@@ -64,7 +64,11 @@
   outline-offset: 2px;
 }
 
-.best-practice-card__heading .overview-card-tag {
+/* Severity (or Restricted) and category, together at the heading's right. */
+.best-practice-card__chips {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
   margin-left: auto;
 }
 
