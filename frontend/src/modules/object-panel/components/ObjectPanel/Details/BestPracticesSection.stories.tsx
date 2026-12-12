@@ -6,9 +6,7 @@ import './DetailsTab.css';
 import '../shared.css';
 import '@/App.css';
 
-function BestPracticesSectionPreview(
-  props: Readonly<{ bestPractices: ObjectBestPractices; kind: string; name: string }>
-) {
+function BestPracticesSectionPreview(props: Readonly<{ bestPractices: ObjectBestPractices }>) {
   return (
     <div className="app" style={{ height: 'auto', maxWidth: 640, padding: 12 }}>
       <BestPracticesSection {...props} />
@@ -28,8 +26,6 @@ type Story = StoryObj<typeof BestPracticesSectionPreview>;
 // Shaped as backend/refresh/snapshot/cluster_best_practices.go JoinObjectBestPractices builds them.
 export const SecurityFindings: Story = {
   args: {
-    kind: 'DaemonSet',
-    name: 'node-agent',
     bestPractices: {
       findings: [
         {
@@ -71,8 +67,6 @@ export const SecurityFindings: Story = {
 
 export const ReliabilityFindings: Story = {
   args: {
-    kind: 'Deployment',
-    name: 'checkout',
     bestPractices: {
       findings: [
         {
@@ -101,16 +95,12 @@ export const ReliabilityFindings: Story = {
 
 export const PassesEveryCheck: Story = {
   args: {
-    kind: 'Deployment',
-    name: 'cart',
     bestPractices: { findings: null, restricted: null },
   },
 };
 
 export const CheckedOnTheWorkload: Story = {
   args: {
-    kind: 'Pod',
-    name: 'checkout-7d9f8-abcde',
     bestPractices: { delegated: true, findings: null, restricted: null },
   },
 };

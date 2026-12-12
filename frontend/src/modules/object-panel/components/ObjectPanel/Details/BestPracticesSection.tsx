@@ -10,17 +10,13 @@
 
 import BestPracticeFindingCards from '@shared/bestPractices/BestPracticeFindingCards';
 import type { ObjectBestPractices } from '@/core/refresh/types.generated';
-
 import { FamilyDetailsSection } from './Overview/shared/OperatorOverview';
 
 interface SectionProps {
   bestPractices: ObjectBestPractices;
-  /** The object's kind and name, which each card names. */
-  kind: string;
-  name: string;
 }
 
-function SectionBody({ bestPractices, kind, name }: Readonly<SectionProps>) {
+function SectionBody({ bestPractices }: Readonly<SectionProps>) {
   if (bestPractices.delegated) {
     return (
       <p className="operator-message operator-secondary">
@@ -36,24 +32,20 @@ function SectionBody({ bestPractices, kind, name }: Readonly<SectionProps>) {
         <p className="operator-message operator-secondary">Passes every check.</p>
       )}
       {(findings.length > 0 || restricted.length > 0) && (
-        <BestPracticeFindingCards
-          subject={{ kind, name }}
-          findings={findings}
-          restricted={restricted}
-        />
+        <BestPracticeFindingCards findings={findings} restricted={restricted} />
       )}
     </>
   );
 }
 
-const BestPracticesSection = (props: Readonly<SectionProps>) => (
+const BestPracticesSection = ({ bestPractices }: Readonly<SectionProps>) => (
   <FamilyDetailsSection title="Best Practices">
-    {(props.bestPractices.issues ?? []).map((issue) => (
+    {(bestPractices.issues ?? []).map((issue) => (
       <p key={issue.kind} className="operator-message operator-secondary">
         {`${issue.kind}: ${issue.message}`}
       </p>
     ))}
-    <SectionBody {...props} />
+    <SectionBody bestPractices={bestPractices} />
   </FamilyDetailsSection>
 );
 

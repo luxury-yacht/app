@@ -102,7 +102,10 @@ describe('the Best Practices section', () => {
     expect(checkLabels(restricted)).toEqual(['Can run as root']);
     expect(checkLabels(section())).toEqual(['Host namespaces', 'BestEffort', 'Can run as root']);
     const [hostNamespaces, bestEffort, root] = cards(section());
-    expect(hostNamespaces?.textContent).toContain('Deployment web › hostNetwork=true');
+    // Where it fails, without the object's name: the panel already names it.
+    expect(hostNamespaces?.querySelector('.best-practice-card__where')?.textContent).toBe(
+      'hostNetwork=true'
+    );
     // Severity comes from the backend check registry, through the generated table.
     expect(chipOf(requireValue(hostNamespaces, 'card'))).toBe(
       BEST_PRACTICE_CHECKS['best-practice-host-namespaces']?.severity

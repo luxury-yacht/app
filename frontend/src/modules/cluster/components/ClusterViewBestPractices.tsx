@@ -47,10 +47,7 @@ const checkCount = (row: BestPracticeFinding) => String((row.causes ?? []).lengt
 
 // An open row shows the object's checks as the cards its Details section uses.
 const renderFindingCards = (row: BestPracticeFinding) => (
-  <BestPracticeFindingCards
-    subject={{ kind: row.ref.kind, name: row.ref.name }}
-    findings={row.causes ?? []}
-  />
+  <BestPracticeFindingCards findings={row.causes ?? []} />
 );
 
 export default function ClusterViewBestPractices() {

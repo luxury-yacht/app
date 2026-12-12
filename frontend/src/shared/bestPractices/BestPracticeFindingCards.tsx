@@ -3,7 +3,8 @@
  *
  * One object's Best Practices checks as cards, shared by its Details section
  * and its open row in the Best Practices table. Each card names the check, its
- * severity and category, and the object and where it fails; it opens to say
+ * severity and category, and where it fails (both places already name the
+ * object); it opens to say
  * its risk and how to fix it. The guidance and severity come from
  * the backend check registry through the generated table, keyed by check ID.
  * Restricted policy requirements are not findings, so they carry no severity.
@@ -36,11 +37,6 @@ const SEVERITY_CHIPS: Record<BestPracticeSeverity, { variant: StatusChipVariant;
 const RESTRICTED_HELP =
   'Restricted is the strictest Pod Security level. This namespace doesn’t require it, so these ' +
   'aren’t findings. They show what else this object would need to change to meet it.';
-
-interface Subject {
-  kind: string;
-  name: string;
-}
 
 function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
   if (steps.length === 1) {
@@ -96,15 +92,11 @@ function Guidance({ id, check }: Readonly<{ id: string; check: BestPracticeCheck
 
 function FindingCard({
   cause,
-  subject,
   restricted,
-}: Readonly<{ cause: BestPracticeCause; subject: Subject; restricted: boolean }>) {
+}: Readonly<{ cause: BestPracticeCause; restricted: boolean }>) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const check = BEST_PRACTICE_CHECKS[cause.type];
-  const where = [`${subject.kind} ${subject.name}`.trim(), cause.message]
-    .filter(Boolean)
-    .join(' › ');
   const showGuidance = open && check !== undefined;
   return (
     <div className={`overview-card best-practice-card ${cardModifier(check, restricted)}`.trim()}>
@@ -124,7 +116,9 @@ function FindingCard({
           </StatusChip>
         </span>
       </button>
-      {where ? <span className="overview-card-meta best-practice-card__where">{where}</span> : null}
+      {cause.message ? (
+        <span className="overview-card-meta best-practice-card__where">{cause.message}</span>
+      ) : null}
       {showGuidance ? <Guidance id={bodyId} check={check} /> : null}
     </div>
   );
@@ -132,28 +126,24 @@ function FindingCard({
 
 function CardList({
   causes,
-  subject,
   restricted = false,
-}: Readonly<{ causes: readonly BestPracticeCause[]; subject: Subject; restricted?: boolean }>) {
+}: Readonly<{ causes: readonly BestPracticeCause[]; restricted?: boolean }>) {
   return withStableListKeys([...causes], (cause) => cause.type).map(({ key, value: cause }) => (
-    <FindingCard key={key} cause={cause} subject={subject} restricted={restricted} />
+    <FindingCard key={key} cause={cause} restricted={restricted} />
   ));
 }
 
 export default function BestPracticeFindingCards({
-  subject,
   findings,
   restricted = [],
 }: Readonly<{
-  /** The checked object, named on each card. */
-  subject: Subject;
   findings: readonly BestPracticeCause[];
   /** Checks it would also need to pass to meet Restricted. */
   restricted?: readonly BestPracticeCause[];
 }>) {
   return (
     <div className="overview-card-list best-practice-cards">
-      <CardList causes={findings} subject={subject} />
+      <CardList causes={findings} />
       {restricted.length > 0 && (
         <section className="overview-card-list" aria-label="Restricted policy requirements">
           <h3 className="metadata-label best-practice-cards__subhead">
@@ -164,7 +154,7 @@ export default function BestPracticeFindingCards({
               maxWidth={320}
             />
           </h3>
-          <CardList causes={restricted} subject={subject} restricted />
+          <CardList causes={restricted} restricted />
         </section>
       )}
     </div>
