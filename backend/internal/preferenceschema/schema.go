@@ -55,10 +55,8 @@ var hexColor = regexp.MustCompile(HexColorPattern)
 
 // Preference keys.
 const (
-	KeySidebarClusterResourcesExpanded          = "sidebarClusterResourcesExpanded"
 	KeySidebarClusterExtensionsExpanded         = "sidebarClusterExtensionsExpanded"
 	KeySidebarClusterCostExpanded               = "sidebarClusterCostExpanded"
-	KeySidebarNamespaceResourcesExpanded        = "sidebarNamespaceResourcesExpanded"
 	KeySidebarNamespaceExtensionsExpanded       = "sidebarNamespaceExtensionsExpanded"
 	KeyAppearanceMode                           = "appearanceMode"
 	KeyUseShortResourceNames                    = "useShortResourceNames"
@@ -205,10 +203,8 @@ func color(key string) Preference {
 }
 
 var preferences = []Preference{
-	flag(KeySidebarClusterResourcesExpanded, true),
 	flag(KeySidebarClusterExtensionsExpanded, false),
 	flag(KeySidebarClusterCostExpanded, false),
-	flag(KeySidebarNamespaceResourcesExpanded, true),
 	flag(KeySidebarNamespaceExtensionsExpanded, false),
 	choice(KeyAppearanceMode, "system", "appearance mode", []string{"light", "dark", "system"}),
 	flag(KeyUseShortResourceNames, false),

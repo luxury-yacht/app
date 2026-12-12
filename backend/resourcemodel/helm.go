@@ -20,6 +20,21 @@ func IsHelmReleaseGVK(gvk schema.GroupVersionKind) bool {
 		strings.EqualFold(strings.TrimSpace(gvk.Kind), HelmReleaseGVK.Kind)
 }
 
+// HelmReleaseStatusPresentation presents a Helm release status (Helm's
+// info.status, which Flux also records in a HelmRelease's history).
+func HelmReleaseStatusPresentation(state string) string {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "deployed", "superseded":
+		return "ready"
+	case "pending-install", "pending-upgrade", "pending-rollback":
+		return "progressing"
+	case "failed", "uninstalled", "uninstalling":
+		return "error"
+	default:
+		return "unknown"
+	}
+}
+
 type HelmManifestResource struct {
 	APIVersion        string
 	Kind              string

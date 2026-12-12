@@ -49,6 +49,7 @@ vi.mock('@modules/namespace/components/NsViewCustom', () => ({
   NsViewArgoCD: customViewMock,
   NsViewCertManager: customViewMock,
   NsViewExternalSecrets: customViewMock,
+  NsViewFlux: customViewMock,
   NsViewPrometheus: customViewMock,
 }));
 vi.mock('@modules/namespace/components/NsViewHelm', () => ({ default: helmViewMock }));

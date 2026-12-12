@@ -43,7 +43,7 @@ import {
 import { clearAllGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { navigateToFavorite } from '@ui/favorites/navigateToFavorite';
 import { closeActiveClusterOrWindow } from '@ui/navigation/closeActiveClusterOrWindow';
-import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
+import { ClusterViewIcon, NamespaceViewIcon } from '@ui/navigation/viewIcons';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckForUpdates, OpenNamedWorkspace } from '@/core/backend-api';
 import { backend, type panelwindow } from '@/core/backend-api/models';
@@ -666,7 +666,7 @@ export function useCommandPaletteCommands() {
     return availableNamespaceViews.map((view) => ({
       id: `namespace-${view.id}`,
       label: `Namespace - ${view.label}`,
-      icon: <NamespaceIcon width={16} height={16} />,
+      icon: <NamespaceViewIcon view={view.id} size={16} />,
       description: view.description,
       category: 'Navigation',
       action: () => openNamespaceTab(view.id),

@@ -37,10 +37,8 @@ type WindowSettings struct {
 // AppSettings represents the application settings. Each preference's default,
 // bounds, and allowed values are declared in backend/internal/preferenceschema.
 type AppSettings struct {
-	SidebarClusterResourcesExpanded          bool     `json:"sidebarClusterResourcesExpanded"`
 	SidebarClusterExtensionsExpanded         bool     `json:"sidebarClusterExtensionsExpanded"`
 	SidebarClusterCostExpanded               bool     `json:"sidebarClusterCostExpanded"`
-	SidebarNamespaceResourcesExpanded        bool     `json:"sidebarNamespaceResourcesExpanded"`
 	SidebarNamespaceExtensionsExpanded       bool     `json:"sidebarNamespaceExtensionsExpanded"`
 	AnonymizedID                             string   `json:"anonymizedId"`                             // Random local installation identifier used for pseudonymous telemetry
 	AppearanceMode                           string   `json:"appearanceMode"`                           // "light", "dark", or "system"

@@ -148,6 +148,7 @@ export const karpenterDescriptor: OverviewDescriptor<CustomResourceDetails> = {
     'certManager',
     'externalSecrets',
     'prometheus',
+    'flux',
     'ref',
     'resourceFamily',
     'argoCD',

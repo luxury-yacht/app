@@ -54,11 +54,9 @@ const sidebarGroupPreferenceKeys: {
 } = {
   cluster: {
     cost: 'sidebarClusterCostExpanded',
-    resources: 'sidebarClusterResourcesExpanded',
     extensions: 'sidebarClusterExtensionsExpanded',
   },
   namespace: {
-    resources: 'sidebarNamespaceResourcesExpanded',
     extensions: 'sidebarNamespaceExtensionsExpanded',
   },
 };

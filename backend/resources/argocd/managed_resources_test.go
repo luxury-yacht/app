@@ -18,7 +18,7 @@ import (
 )
 
 // clusterObjects is the viewed cluster's catalog: the live objects it holds.
-func clusterObjects() FindObject {
+func clusterObjects() resourcemodel.ObjectFinder {
 	ref := func(group, kind, resource, namespace, name string) resourcemodel.ResourceRef {
 		return resourcemodel.ResourceRef{ClusterID: "cluster-a", Group: group, Version: "v1", Kind: kind, Resource: resource, Namespace: namespace, Name: name}
 	}
@@ -59,7 +59,7 @@ func clusterSecret(name, server string) *corev1.Secret {
 
 // enrichManaged enriches an Application whose recorded comparison used its
 // current destination.
-func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, find FindObject, destination, status string) *ApplicationFacts {
+func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, find resourcemodel.ObjectFinder, destination, status string) *ApplicationFacts {
 	t.Helper()
 	return enrichManagedComparedTo(t, client, find, destination, destination, status)
 }
@@ -67,7 +67,7 @@ func enrichManaged(t *testing.T, client *dynamicfake.FakeDynamicClient, find Fin
 // enrichManagedComparedTo enriches an Application whose status.resources Argo CD
 // last compared against recorded (status.sync.comparedTo.destination); an empty
 // recorded destination means none is recorded.
-func enrichManagedComparedTo(t *testing.T, client *dynamicfake.FakeDynamicClient, find FindObject, destination, recorded, status string) *ApplicationFacts {
+func enrichManagedComparedTo(t *testing.T, client *dynamicfake.FakeDynamicClient, find resourcemodel.ObjectFinder, destination, recorded, status string) *ApplicationFacts {
 	t.Helper()
 	object := resource("Application", `{"project":"default","destination":`+destination+`}`, status)
 	if recorded != "" {

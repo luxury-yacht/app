@@ -99,7 +99,7 @@
 .sidebar-views {
   max-height: 520px;
   overflow: hidden;
-  animation: expandDown 0.3s var(--ease-out, ease-out);
+  animation: expandDown var(--duration-slow) var(--ease-out, ease-out);
   transform-origin: top;
 }
 
@@ -196,6 +196,29 @@
   flex-shrink: 0;
 }
 
+/* Only the selected item's icon keeps full strength; labels stay as they are.
+   Status marks such as the namespace warning sit inside a span, so they keep
+   their own color. */
+.sidebar-item:not(.active) > svg {
+  color: var(--color-text-secondary);
+}
+
+/* An expanded namespace or Cost/Extensions group lights its icon; a group's
+   caret stays dimmed. The icon brightens with the list's expandDown timing
+   (.sidebar-views); closing drops the list at once, so the icon dims at once.
+   An animation rather than a transition, because an expanding namespace swaps
+   in a new open-folder icon, and a just-mounted element never transitions. */
+.sidebar-item[aria-expanded="true"] > svg:not(.sidebar-group-caret) {
+  color: inherit;
+  animation: sidebarIconLight var(--duration-slow) var(--ease-out, ease-out);
+}
+
+@keyframes sidebarIconLight {
+  from {
+    color: var(--color-text-secondary);
+  }
+}
+
 .sidebar-item:not(.active):hover {
   background-color: var(--color-bg-tertiary);
   color: var(--color-text);
@@ -256,7 +279,7 @@
   color: var(--color-text);
 }
 
-/* Non-clickable header items like "Resources" */
+/* Group header items like "Extensions" */
 .sidebar-item.header {
   cursor: default;
   pointer-events: none;
@@ -267,7 +290,7 @@
   color: var(--color-text);
 }
 
-/* Clickable header items (like collapsible Resources) */
+/* Clickable header items (collapsible Cost and Extensions groups) */
 .sidebar-item.header.clickable {
   cursor: pointer;
   pointer-events: all;
@@ -278,7 +301,19 @@
   color: var(--color-text);
 }
 
-/* Indented child items under Resources or expanded namespaces */
+/* A group's disclosure caret, right after its name: it points right while the
+   group is closed and turns down when open. The icon has its own side
+   bearing, so it takes back half the row's gap. */
+.sidebar-item .sidebar-group-caret {
+  margin-left: -0.3rem;
+  transition: transform var(--transition-fast);
+}
+
+.sidebar-item[aria-expanded="true"] .sidebar-group-caret {
+  transform: rotate(90deg);
+}
+
+/* Indented child items under a group or an expanded namespace */
 .sidebar-item.indented {
   padding-left: 1.8rem;
 }

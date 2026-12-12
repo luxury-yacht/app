@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 )
 
 // AttentionSeverity is the closed, ordered vocabulary used by every Attention
@@ -42,6 +43,12 @@ type attentionClassificationRule struct {
 
 // argoCDGroup is the API group of the Argo CD objects that report statuses.
 const argoCDGroup = "argoproj.io"
+
+// fluxGroups and fluxKinds are the Flux objects that report statuses.
+var (
+	fluxGroups = []string{flux.KustomizeGroup, flux.HelmGroup, flux.SourceGroup}
+	fluxKinds  = flux.Kinds
+)
 
 var attentionClassificationRules = []attentionClassificationRule{
 	{
@@ -127,6 +134,21 @@ var attentionClassificationRules = []attentionClassificationRule{
 		Sources: []attentionSource{attentionSourceReportedStatus}, Groups: []string{argoCDGroup},
 		Kinds: []string{"ApplicationSet"}, ReportedStatus: objectcatalog.ReportedStatusConditions, Statuses: []string{"ErrorOccurred"},
 		Severity: AttentionSeverityError, FindingReason: "Error occurred",
+	},
+	{
+		// Flux records no time for a failed reconcile, so there is no grace period. Ready=False
+		// while Flux is still reconciling is progress, not failure.
+		ID: "flux-not-ready", Label: "Flux object not ready",
+		Sources: []attentionSource{attentionSourceReportedStatus}, Groups: fluxGroups,
+		Kinds: fluxKinds, ReportedStatus: objectcatalog.ReportedStatusConditions, Statuses: []string{"Ready"},
+		Severity: AttentionSeverityError, FindingReason: "Not ready",
+	},
+	{
+		// A suspended object no longer follows its source until someone resumes it.
+		ID: "flux-suspended", Label: "Flux object suspended",
+		Sources: []attentionSource{attentionSourceReportedStatus}, Groups: fluxGroups,
+		Kinds: fluxKinds, ReportedStatus: objectcatalog.ReportedStatusReconcile, Statuses: []string{"Suspended"},
+		Severity: AttentionSeverityInfo, FindingReason: "Suspended",
 	},
 	{
 		// The NodePool's nodes use more than the Karpenter threshold of its CPU or memory limit

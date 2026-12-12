@@ -41,6 +41,7 @@ const VIEW_IDS = new Set<string>([
   'namespace-argocd',
   'namespace-cert-manager',
   'namespace-external-secrets',
+  'namespace-flux',
   'namespace-prometheus',
   'namespace-rbac',
   'namespace-helm',

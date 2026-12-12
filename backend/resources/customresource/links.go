@@ -19,4 +19,7 @@ func (details *Details) ResolveLinks(resolve func(*resourcemodel.ResourceLink) *
 			clusterSecret.Template.Store = resolve(clusterSecret.Template.Store)
 		}
 	}
+	if details.Flux != nil {
+		details.Flux.ResolveLinks(resolve)
+	}
 }

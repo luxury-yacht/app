@@ -8,11 +8,12 @@ import (
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
+	"github.com/luxury-yacht/app/backend/resources/flux"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // FamilyActions are the object actions every add-on family declares.
-var FamilyActions = slices.Concat(argocd.Actions)
+var FamilyActions = slices.Concat(argocd.Actions, flux.Actions)
 
 // FamilyWebLinks are the web-UI pages every add-on family declares; the
 // generator emits their labels.
@@ -42,6 +43,12 @@ func ResolveFamilyAction(id, group, kind string, namespaced bool) (objectaction.
 	return definition, nil
 }
 
+// FamilyActionOffered reports whether the action applies to the object in its
+// current state.
+func FamilyActionOffered(definition objectaction.FamilyActionDefinition, object *unstructured.Unstructured) bool {
+	return definition.Offered == nil || definition.Offered(object)
+}
+
 // FamilyActionDisabledReason is why the live object cannot take the action now,
 // or "" when it can.
 func FamilyActionDisabledReason(definition objectaction.FamilyActionDefinition, object *unstructured.Unstructured) string {
@@ -51,12 +58,13 @@ func FamilyActionDisabledReason(definition objectaction.FamilyActionDefinition, 
 	return definition.DisabledReason(object)
 }
 
-// familyActionAvailability lists the family actions declared for this object,
-// in declaration order, each with the reason it is unavailable, if any.
+// familyActionAvailability lists the family actions declared for and offered to
+// this object, in declaration order, each with the reason it is unavailable, if
+// any.
 func familyActionAvailability(family string, object *unstructured.Unstructured) []objectaction.FamilyActionAvailability {
 	var available []objectaction.FamilyActionAvailability
 	for _, definition := range FamilyActions {
-		if declaredFor(definition, family, object.GetKind()) {
+		if declaredFor(definition, family, object.GetKind()) && FamilyActionOffered(definition, object) {
 			available = append(available, objectaction.FamilyActionAvailability{
 				ID: definition.ID, DisabledReason: FamilyActionDisabledReason(definition, object),
 			})

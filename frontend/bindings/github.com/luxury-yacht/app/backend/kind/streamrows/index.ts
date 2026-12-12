@@ -5,6 +5,7 @@ export type {
     ArgoCDSummary,
     CertManagerSummary,
     ExternalSecretsSummary,
+    FluxSummary,
     KarpenterSummary,
     PrometheusSummary
 } from "./models.js";

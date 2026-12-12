@@ -22,17 +22,13 @@ type ManagedResource struct {
 	Hook               bool                       `json:"hook,omitempty"`
 }
 
-// FindObject finds the live object this cluster holds under group, kind,
-// namespace and name, at whichever version the cluster serves it.
-type FindObject func(group, kind, namespace, name string) (resourcemodel.ResourceRef, bool)
-
 // EnrichManagedResources adds an Application's managed resources to its
 // details; table rows never carry the list. A resource opens only when the
 // destination Argo CD compared it against is the cluster that holds the
 // Application, which this app reaches at apiServer, and find holds its object:
 // objects in another destination are not in this cluster, and Argo CD also
 // lists objects its manifests want that do not exist yet.
-func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, find FindObject, apiServer string) {
+func (r *Resolver) EnrichManagedResources(ctx context.Context, object *unstructured.Unstructured, facts *Facts, find resourcemodel.ObjectFinder, apiServer string) {
 	if facts == nil || facts.Application == nil {
 		return
 	}
@@ -56,7 +52,7 @@ func (r *Resolver) comparedLocally(ctx context.Context, application *unstructure
 	return recorded != nil && r.deploysLocally(ctx, controllerNamespace(application), *recorded, apiServer)
 }
 
-func managedResources(clusterID string, entries []any, find FindObject) []ManagedResource {
+func managedResources(clusterID string, entries []any, find resourcemodel.ObjectFinder) []ManagedResource {
 	resources := make([]ManagedResource, 0, len(entries))
 	for _, raw := range entries {
 		if entry, ok := raw.(map[string]any); ok {
@@ -68,7 +64,7 @@ func managedResources(clusterID string, entries []any, find FindObject) []Manage
 	return resources
 }
 
-func managedResource(clusterID string, entry map[string]any, find FindObject) ManagedResource {
+func managedResource(clusterID string, entry map[string]any, find resourcemodel.ObjectFinder) ManagedResource {
 	hook := isTrue(crdfacts.Bool(entry, "hook"))
 	resource := ManagedResource{
 		Resource:      managedResourceLink(clusterID, entry, find),
@@ -95,7 +91,7 @@ func managedResource(clusterID string, entry map[string]any, find FindObject) Ma
 // otherwise it names the entry as Argo CD recorded it. Argo CD records no
 // namespace for cluster-scoped kinds and the destination namespace for
 // namespaced ones (controller/state.go), so the recorded namespace is exact.
-func managedResourceLink(clusterID string, entry map[string]any, find FindObject) resourcemodel.ResourceLink {
+func managedResourceLink(clusterID string, entry map[string]any, find resourcemodel.ObjectFinder) resourcemodel.ResourceLink {
 	group, kind := crdfacts.Text(entry, "group"), crdfacts.Text(entry, "kind")
 	namespace, name := crdfacts.Text(entry, "namespace"), crdfacts.Text(entry, "name")
 	if find != nil && kind != "" && name != "" {

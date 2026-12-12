@@ -81,6 +81,8 @@ export type NamespaceQuotaPressure = '' | 'warning' | 'critical';
 
 export type AttentionSeverity = 'info' | 'warning' | 'error';
 
+export type FluxReconcileState = 'Active' | 'Suspended';
+
 export type ResourceQueryAnchorReason = 'filtered' | 'not-found' | 'unlisted' | 'unavailable';
 
 export type ResourceSource = 'kubernetes' | 'synthetic';
@@ -988,6 +990,7 @@ export interface CustomResourceDetails {
   externalSecrets?: ExternalSecretsFacts;
   prometheus?: PrometheusFacts;
   argoCD?: ArgoCDFacts;
+  flux?: FluxFacts;
   ref: ResourceRef;
   resourceFamily: string;
   kind: string;
@@ -1008,6 +1011,7 @@ export interface CustomResourceSummary {
   externalSecrets?: ExternalSecretsSummary;
   prometheus?: PrometheusSummary;
   argoCD?: ArgoCDSummary;
+  flux?: FluxSummary;
   karpenter?: KarpenterSummary;
   ref: CanonicalResourceRef;
   crdName?: string;
@@ -1189,6 +1193,82 @@ export interface FamilyActionAvailability {
 export interface FamilyWebLink {
   id: string;
   url: string;
+}
+
+export interface FluxFacts {
+  kustomization?: FluxKustomizationFacts;
+  helmRelease?: FluxHelmReleaseFacts;
+  source?: FluxSourceFacts;
+  reconcile?: FluxReconcileState;
+  interval?: string;
+  revision?: string;
+  managedResources?: Array<ResourceLink>;
+}
+
+export interface FluxHelmReleaseFacts {
+  chart?: string;
+  version?: string;
+  source?: ResourceLink;
+  releaseName?: string;
+  targetNamespace?: string;
+  storageNamespace?: string;
+  dependsOn?: Array<ResourceLink>;
+  remote?: boolean;
+  installFailures?: number;
+  upgradeFailures?: number;
+  lastRelease?: FluxRelease;
+}
+
+export interface FluxKustomizationFacts {
+  source?: ResourceLink;
+  path?: string;
+  targetNamespace?: string;
+  prune: boolean;
+  serviceAccountName?: string;
+  dependsOn?: Array<ResourceLink>;
+  remote?: boolean;
+  lastAttemptedRevision?: string;
+}
+
+export interface FluxRelease {
+  name?: string;
+  namespace?: string;
+  version?: number;
+  status?: string;
+  statusPresentation?: string;
+  chartName?: string;
+  chartVersion?: string;
+  appVersion?: string;
+  lastDeployed?: string;
+}
+
+export interface FluxSourceFacts {
+  url?: string;
+  ref?: FluxSourceRef;
+  provider?: string;
+  type?: string;
+  bucketName?: string;
+  chart?: string;
+  chartVersion?: string;
+  chartSource?: ResourceLink;
+  artifactUpdated?: string;
+}
+
+export interface FluxSourceRef {
+  branch?: string;
+  tag?: string;
+  semver?: string;
+  commit?: string;
+  name?: string;
+  digest?: string;
+}
+
+export interface FluxSummary {
+  reconcile?: FluxReconcileState;
+  revision?: string;
+  interval?: string;
+  source?: ResourceLink;
+  url?: string;
 }
 
 export interface GenericObjectDetails {
@@ -3260,6 +3340,20 @@ export const RESOURCE_FAMILY_RULES = [
     }
   },
   {
+    "group": "helm.toolkit.fluxcd.io",
+    "family": "flux",
+    "kinds": {
+      "helmrelease": true
+    }
+  },
+  {
+    "group": "kustomize.toolkit.fluxcd.io",
+    "family": "flux",
+    "kinds": {
+      "kustomization": true
+    }
+  },
+  {
     "group": "monitoring.coreos.com",
     "family": "prometheus",
     "kinds": {
@@ -3268,6 +3362,17 @@ export const RESOURCE_FAMILY_RULES = [
       "prometheus": true,
       "prometheusrule": true,
       "servicemonitor": true
+    }
+  },
+  {
+    "group": "source.toolkit.fluxcd.io",
+    "family": "flux",
+    "kinds": {
+      "bucket": true,
+      "gitrepository": true,
+      "helmchart": true,
+      "helmrepository": true,
+      "ocirepository": true
     }
   }
 ] as const;

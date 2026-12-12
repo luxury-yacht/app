@@ -18,6 +18,7 @@ import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import {
   CategoryIcon,
+  ChevronRightIcon,
   CloseIcon,
   ClusterOverviewIcon,
   ClusterResourcesIcon,
@@ -32,7 +33,7 @@ import {
 } from '@shared/components/icons/SharedIcons';
 import LoadingSpinner from '@shared/components/LoadingSpinner';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
-import { ClusterViewIcon } from '@ui/navigation/clusterViewIcons';
+import { ClusterViewIcon, NamespaceViewIcon } from '@ui/navigation/viewIcons';
 import { useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import {
@@ -273,7 +274,7 @@ const SidebarNamespaceView = ({
       tabIndex={-1}
       aria-current={controls.isTargetSelected(target) ? 'page' : undefined}
     >
-      <CategoryIcon width={14} height={14} />
+      <NamespaceViewIcon view={view.id} size={14} />
       <span>{sidebarViewLabel(view)}</span>
     </button>
   );
@@ -642,6 +643,7 @@ const SidebarViewGroup = ({
       >
         <GroupIcon width={14} height={14} />
         <span>{label}</span>
+        <ChevronRightIcon width={14} height={14} className="sidebar-group-caret" />
       </button>
       {expanded ? (
         <div className="sidebar-views" id={regionId}>

@@ -3,8 +3,9 @@
  *
  * Revealing an object's view (Alt+click on an object link) selects the
  * view's sidebar entry and opens the namespace and group that hold it, even
- * after the user collapsed them, without opening the other group; an
- * extension view is revealed once the visible cluster's discovery offers it.
+ * after the user collapsed them, without opening a group a top-level view
+ * does not sit in; an extension view is revealed once the visible cluster's
+ * discovery offers it.
  * Runs in the full app with an object link beside the layout, over a faked
  * backend (test-utils/appState) that lists the revealed object in its view.
  */
@@ -39,7 +40,8 @@ let view: MountedApp;
 type Target = ObjectIdentity & {
   resource: string;
   view: string;
-  sidebarGroup: 'resources' | 'extensions';
+  /** The group holding the view, or 'primary' for a top-level view. */
+  sidebarGroup: 'primary' | 'extensions';
 };
 
 const targets: Target[] = [
@@ -51,7 +53,7 @@ const targets: Target[] = [
     namespace: 'default',
     name: 'example',
     view: 'config',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
   },
   {
     group: 'argoproj.io',
@@ -71,7 +73,7 @@ const targets: Target[] = [
     namespace: '',
     name: 'example',
     view: 'nodes',
-    sidebarGroup: 'resources',
+    sidebarGroup: 'primary',
   },
   {
     group: 'karpenter.sh',
@@ -198,10 +200,10 @@ const reveal = async () => {
 
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
-  // Start from saved collapsed groups so every destination needs revealing.
+  // Start from saved collapsed groups so every grouped destination needs revealing.
   app.preferences({
-    sidebarClusterResourcesExpanded: false,
-    sidebarNamespaceResourcesExpanded: false,
+    sidebarClusterExtensionsExpanded: false,
+    sidebarNamespaceExtensionsExpanded: false,
   });
   // Mirrors backend/preferences_settings.go UpdateAppPreferences.
   app.backend.answer('UpdateAppPreferences', (request) => ({
@@ -216,7 +218,12 @@ describe('revealing an object’s view in the sidebar', () => {
     async (target) => {
       serveReveal(target);
       await start(target);
-      expect(destination(target)).toBeNull();
+      // A top-level cluster view is always listed; any other destination starts hidden.
+      if (target.namespace || target.sidebarGroup !== 'primary') {
+        expect(destination(target)).toBeNull();
+      } else {
+        expect(destination(target)?.getAttribute('aria-current')).toBeNull();
+      }
 
       await reveal();
       expect(destination(target)?.getAttribute('aria-current')).toBe('page');
@@ -227,13 +234,19 @@ describe('revealing an object’s view in the sidebar', () => {
       );
       // The destination table lists the object, so the reveal lands on its row.
       expect(peekPendingFocusRequest()).toBeNull();
-      const otherGroup = target.sidebarGroup === 'resources' ? 'extensions' : 'resources';
-      expect(groupToggle(target, otherGroup).getAttribute('aria-expanded')).toBe('false');
-
-      await click(groupToggle(target, target.sidebarGroup));
-      expect(destination(target)).toBeNull();
-      await reveal();
-      expect(destination(target)?.getAttribute('aria-current')).toBe('page');
+      if (target.sidebarGroup === 'primary') {
+        // A top-level view sits outside every group, and revealing it opens none.
+        expect(destination(target)?.closest('.sidebar-view-group')).toBeNull();
+        expect(groupToggle(target, 'extensions').getAttribute('aria-expanded')).toBe('false');
+      } else {
+        if (!target.namespace) {
+          expect(groupToggle(target, 'cost').getAttribute('aria-expanded')).toBe('false');
+        }
+        await click(groupToggle(target, target.sidebarGroup));
+        expect(destination(target)).toBeNull();
+        await reveal();
+        expect(destination(target)?.getAttribute('aria-current')).toBe('page');
+      }
 
       if (target.namespace) {
         await click(namespaceToggle(target.namespace));

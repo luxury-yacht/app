@@ -130,15 +130,156 @@ install_addons() {
       --namespace cert-manager --create-namespace \
       --set crds.enabled=true
   fi
+  if [[ "${INSTALL_FLUX}" == true ]]; then
+    install_flux "$env"
+  fi
 }
 
 uninstall_addons() {
   local env="$1"
   local release
+  uninstall_flux "$env"
   for release in argocd external-secrets cert-manager; do
     hhelm "$env" uninstall "${release}" --namespace "${release}" --ignore-not-found
     kctl "$env" delete namespace "${release}" --ignore-not-found
   done
+}
+
+# --- Flux ---
+
+# Flux's documented dev install: its controllers and CRDs from the latest release.
+FLUX_INSTALL_URL="https://github.com/fluxcd/flux2/releases/latest/download/install.yaml"
+
+# Sample Flux objects in flux-system: podinfo from Git, OCI and Helm sources; one
+# Kustomization that cannot become ready (missing path) and one suspended.
+flux_samples() {
+  cat <<'YAML'
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: podinfo
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: https://github.com/stefanprodan/podinfo
+  ref:
+    branch: master
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: podinfo-manifests
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: oci://ghcr.io/stefanprodan/manifests/podinfo
+  ref:
+    tag: latest
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: podinfo
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://stefanprodan.github.io/podinfo
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: podinfo
+  namespace: flux-system
+spec:
+  interval: 10m
+  sourceRef:
+    kind: GitRepository
+    name: podinfo
+  path: ./kustomize
+  prune: true
+  targetNamespace: flux-demo
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: podinfo-missing-path
+  namespace: flux-system
+spec:
+  interval: 10m
+  sourceRef:
+    kind: GitRepository
+    name: podinfo
+  path: ./does-not-exist
+  prune: true
+  targetNamespace: flux-demo
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: podinfo-suspended
+  namespace: flux-system
+spec:
+  interval: 10m
+  suspend: true
+  sourceRef:
+    kind: GitRepository
+    name: podinfo
+  path: ./kustomize
+  prune: true
+  targetNamespace: flux-demo
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: podinfo-helm
+  namespace: flux-system
+spec:
+  interval: 10m
+  releaseName: podinfo-helm
+  targetNamespace: flux-demo
+  chart:
+    spec:
+      chart: podinfo
+      sourceRef:
+        kind: HelmRepository
+        name: podinfo
+  values:
+    replicaCount: 1
+YAML
+}
+
+install_flux() {
+  local env="$1"
+  local kubeconfig
+  kubeconfig="$(kubeconfig_for "${env}")"
+  echo "  Installing Flux..."
+  kctl "$env" apply -f "${FLUX_INSTALL_URL}"
+  kctl "$env" wait --for=condition=Established --timeout=2m \
+    crd/gitrepositories.source.toolkit.fluxcd.io \
+    crd/ocirepositories.source.toolkit.fluxcd.io \
+    crd/helmrepositories.source.toolkit.fluxcd.io \
+    crd/kustomizations.kustomize.toolkit.fluxcd.io \
+    crd/helmreleases.helm.toolkit.fluxcd.io
+  kctl "$env" wait --namespace flux-system --for=condition=Available --timeout=5m deployment --all
+  ensure_namespace "${kubeconfig}" "${env}-cluster" flux-demo
+  flux_samples | kctl "$env" apply -f -
+}
+
+# Deletes every Flux deployer, then every source, while Flux's controllers still run
+# to clear their finalizers (HelmReleases uninstall their releases, Kustomizations
+# prune), then Flux itself. A cluster without Flux's CRDs skips straight to flux-demo.
+uninstall_flux() {
+  local env="$1"
+  local installed
+  installed="$(kctl "$env" get crd kustomizations.kustomize.toolkit.fluxcd.io --ignore-not-found -o name)"
+  if [[ -n "${installed}" ]]; then
+    kctl "$env" delete --all --all-namespaces \
+      kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io
+    kctl "$env" delete --all --all-namespaces \
+      gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmrepositories.source.toolkit.fluxcd.io,helmcharts.source.toolkit.fluxcd.io,buckets.source.toolkit.fluxcd.io
+    kctl "$env" delete -f "${FLUX_INSTALL_URL}" --ignore-not-found
+  fi
+  kctl "$env" delete namespace flux-demo --ignore-not-found
 }
 
 # --- Plain manifest workloads ---
@@ -477,7 +618,7 @@ uninstall_prod() {
 
 usage() {
   echo "Usage: $0 install {dev|stg|prod|all} [options] | uninstall {dev|stg|prod|all}" >&2
-  echo "Install options: --stress-ng --argocd --external-secrets-operator --cert-manager" >&2
+  echo "Install options: --stress-ng --argocd --external-secrets-operator --cert-manager --flux" >&2
 }
 
 ACTION="${1:-}"
@@ -486,6 +627,7 @@ INSTALL_STRESS_NG=false
 INSTALL_ARGOCD=false
 INSTALL_EXTERNAL_SECRETS_OPERATOR=false
 INSTALL_CERT_MANAGER=false
+INSTALL_FLUX=false
 
 for install_option in "${@:3}"; do
   if [[ "${ACTION}" != install ]]; then
@@ -497,6 +639,7 @@ for install_option in "${@:3}"; do
     --argocd) INSTALL_ARGOCD=true ;;
     --external-secrets-operator) INSTALL_EXTERNAL_SECRETS_OPERATOR=true ;;
     --cert-manager) INSTALL_CERT_MANAGER=true ;;
+    --flux) INSTALL_FLUX=true ;;
     *) usage; exit 1 ;;
   esac
 done

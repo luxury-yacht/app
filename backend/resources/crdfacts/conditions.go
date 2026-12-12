@@ -12,7 +12,22 @@ type Condition struct {
 	Presentation       string `json:"presentation"`
 }
 
+// Conditions are object's status conditions; one recorded for an earlier
+// generation is progressing (IsCurrent).
 func Conditions(object *unstructured.Unstructured) []Condition {
+	conditions := RecordedConditions(object)
+	for index := range conditions {
+		if !IsCurrent(object, conditions[index]) {
+			conditions[index].Presentation = "progressing"
+		}
+	}
+	return conditions
+}
+
+// RecordedConditions are object's status conditions as its controller recorded
+// them, whatever generation each describes: for an object its controller
+// leaves alone after a spec change.
+func RecordedConditions(object *unstructured.Unstructured) []Condition {
 	values, _, _ := unstructured.NestedSlice(object.Object, "status", "conditions")
 	var result []Condition
 	for _, value := range values {
@@ -21,12 +36,16 @@ func Conditions(object *unstructured.Unstructured) []Condition {
 			continue
 		}
 		condition.Presentation = conditionPresentation(*condition)
-		if condition.ObservedGeneration != nil && *condition.ObservedGeneration < object.GetGeneration() {
-			condition.Presentation = "progressing"
-		}
 		result = append(result, *condition)
 	}
 	return result
+}
+
+// IsCurrent reports whether condition describes object's current spec: it was
+// recorded for the object's generation, or records none. Conditions presents
+// the others as progressing, since the controller has yet to act on the change.
+func IsCurrent(object *unstructured.Unstructured, condition Condition) bool {
+	return condition.ObservedGeneration == nil || *condition.ObservedGeneration >= object.GetGeneration()
 }
 
 func conditionPresentation(condition Condition) string {
