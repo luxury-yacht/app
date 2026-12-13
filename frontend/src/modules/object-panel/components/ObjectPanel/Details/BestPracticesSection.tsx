@@ -5,7 +5,8 @@
  * Best Practices view (backend/refresh/snapshot/cluster_best_practices.go
  * JoinObjectBestPractices): the checks it fails at its namespace's level, then
  * what it would also need to meet Restricted, as the cards its table row shows.
- * The Restricted gaps are not findings, so they can't be ignored.
+ * The Restricted gaps are not findings, so they can't be ignored. It says the
+ * object passes only when every check ran and no ignore rule hid a finding.
  */
 
 import BestPracticeFindingCards from '@shared/bestPractices/BestPracticeFindingCards';
@@ -14,6 +15,15 @@ import { FamilyDetailsSection } from './Overview/shared/OperatorOverview';
 
 interface SectionProps {
   bestPractices: ObjectBestPractices;
+}
+
+// noFindingsMessage says what an object with no findings left means: a pass
+// only when every check ran on it and no ignore rule hid one.
+function noFindingsMessage({ ignored = 0, issues }: ObjectBestPractices): string {
+  if (ignored > 0) {
+    return `No active findings; ${ignored} ignored.`;
+  }
+  return (issues ?? []).length > 0 ? 'No active findings.' : 'Passes every check.';
 }
 
 function SectionBody({ bestPractices }: Readonly<SectionProps>) {
@@ -29,7 +39,7 @@ function SectionBody({ bestPractices }: Readonly<SectionProps>) {
   return (
     <>
       {findings.length === 0 && (
-        <p className="operator-message operator-secondary">Passes every check.</p>
+        <p className="operator-message operator-secondary">{noFindingsMessage(bestPractices)}</p>
       )}
       {(findings.length > 0 || restricted.length > 0) && (
         <BestPracticeFindingCards findings={findings} restricted={restricted} />

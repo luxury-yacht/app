@@ -38,14 +38,16 @@ const clusterBestPracticesDomainName = "cluster-best-practices"
 type bestPracticeStoreState int
 
 const (
-	// bestPracticeStoreKnown: the store has synced.
-	bestPracticeStoreKnown bestPracticeStoreState = iota
+	// bestPracticeStoreUnreadable: the store can't be listed, so every
+	// namespace is held to baseline, a join check is skipped, or a source's
+	// rows are not served. It is the zero state, so a store nothing reported
+	// on is never trusted.
+	bestPracticeStoreUnreadable bestPracticeStoreState = iota
 	// bestPracticeStorePending: the store has not synced, so what depends on
 	// it is withheld: Security findings, or a join check.
 	bestPracticeStorePending
-	// bestPracticeStoreUnreadable: the store can't be listed, so every
-	// namespace is held to baseline, or a join check is skipped.
-	bestPracticeStoreUnreadable
+	// bestPracticeStoreKnown: the store has synced.
+	bestPracticeStoreKnown
 )
 
 // BestPracticeCause is one check an object fails. Type is the check ID, which
@@ -80,6 +82,9 @@ type ObjectBestPractices struct {
 	// Issues explain namespace levels, Services or budgets that are still
 	// loading or can't be listed, as the view's notice does.
 	Issues []ResourceQueryIssue `json:"issues,omitempty"`
+	// Ignored counts the findings ignore rules hide, so an object with none
+	// left is not said to pass every check.
+	Ignored int `json:"ignored,omitempty"`
 }
 
 // ClusterBestPracticesSnapshot is the Best Practices table. FindingTypes names
@@ -145,7 +150,7 @@ func RegisterClusterBestPracticesDomain(
 	index.services.readable = feed(index.services.gvr, index.serviceSink())
 	index.budgets.readable = feed(index.budgets.gvr, index.budgetSink())
 	if ingestManager != nil {
-		index.readiness = ingestManager.ResourceReadinessFor
+		index.partitions = ingestManager.PartitionReadinessFor
 	}
 	builder := &ClusterBestPracticesBuilder{index: index, sources: clusterBestPracticesSources(fed.Allows)}
 	if err := reg.Register(refresh.DomainConfig{Name: clusterBestPracticesDomainName, BuildSnapshot: builder.Build}); err != nil {
@@ -177,7 +182,10 @@ type clusterBestPracticesIndex struct {
 	records map[string]bestPracticeRecord
 	// owners maps each source GVR to its record keys, so one kind's relist
 	// replaces only that kind's records.
-	owners           map[string]map[string]struct{}
+	owners map[string]map[string]struct{}
+	// relisted holds, per source GVR, the partitions whose first relist has
+	// landed; each one's first rings, even when it changes no row.
+	relisted         map[string]map[string]struct{}
 	standards        map[string]bestpractices.Standard
 	namespacesSynced bool
 	ignoreRules      AttentionIgnoreRules
@@ -188,10 +196,11 @@ type clusterBestPracticesIndex struct {
 	namespacesReadable bool
 	// services and budgets hold the pod selectors the join checks match.
 	services, budgets bestPracticeSelectors
-	// readiness reports a selecting store's data state. It reads the store,
-	// not the sink, because a namespace-scoped store relists per namespace
-	// and never sends its full set.
-	readiness func(schema.GroupVersionResource) refresh.ResourceReadiness
+	// partitions reports a store's data state in each partition it reads. It
+	// reads the store, not the sink, because a namespace-scoped store relists
+	// per namespace and never sends its full set. It takes the store's lock,
+	// so it is never called under mu.
+	partitions func(schema.GroupVersionResource) []ingest.PartitionReadiness
 }
 
 // ClusterBestPracticesIndex is the subsystem-owned handle for the cluster
@@ -204,6 +213,7 @@ func newClusterBestPracticesIndex(meta ClusterMeta, bell doorbell.Bell) *cluster
 		bell:        bell,
 		records:     make(map[string]bestPracticeRecord),
 		owners:      make(map[string]map[string]struct{}),
+		relisted:    make(map[string]map[string]struct{}),
 		standards:   make(map[string]bestpractices.Standard),
 		ignoreRules: normalizeAttentionIgnoreRules(AttentionIgnoreRules{}),
 		services:    newBestPracticeSelectors(ServiceGVR, service.Identity.Kind, "readiness probe"),
@@ -246,6 +256,22 @@ func (i *clusterBestPracticesIndex) ringLocked() {
 		Source: doorbell.SourceObject,
 		Target: doorbell.Scopes(clusterDoorbellScopes()...),
 	})
+}
+
+// relistEnded rings the first completed relist of one source partition: a
+// store that syncs empty changes no row, but what waited for it (a join
+// check, or the source's own rows) is now served.
+func (i *clusterBestPracticesIndex) relistEnded(owner, namespace string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if _, seen := i.relisted[owner][namespace]; seen {
+		return
+	}
+	if i.relisted[owner] == nil {
+		i.relisted[owner] = make(map[string]struct{})
+	}
+	i.relisted[owner][namespace] = struct{}{}
+	i.ringLocked()
 }
 
 func (i *clusterBestPracticesIndex) objectSink(gvr schema.GroupVersionResource) bestPracticesObjectSink {
@@ -468,6 +494,13 @@ func (s bestPracticesObjectSink) DeleteBundle(bundle ingest.Bundle) {
 func (s bestPracticesObjectSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.replaceObjects(s.owner, bundles)
 }
+func (s bestPracticesObjectSink) BeginRelist(string) {}
+
+// EndRelist rings a partition's first sync, which an empty store marks with
+// no row change.
+func (s bestPracticesObjectSink) EndRelist(namespace string) {
+	s.index.relistEnded(s.owner, namespace)
+}
 
 // SeedBundles rebuilds the source's records from the bundles restored from
 // spill: the Practices half is retained and spilled with the store.
@@ -516,9 +549,10 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	}
 	sources := withTypedTableResourceReadiness(ctx, clusterBestPracticesDomainName, b.sources)
 	view := b.index.view()
-	levels := b.index.namespaceLevels(ctx, view.namespacesSynced)
-	join := b.index.joinFor(ctx, view)
-	rows := bestPracticeRows(view, levels, join, servedBestPracticeKinds(sources))
+	levels := b.index.namespaceLevels(view.namespacesSynced)
+	join := b.index.joinFor(view)
+	served := bestPracticeServed{kinds: servedBestPracticeKinds(sources), listed: b.index.objectCoverage()}
+	rows := bestPracticeRows(view, levels, join, served)
 	capabilities := capabilitiesWithAvailableKinds(clusterBestPracticesQueryCapabilities(), sources)
 	adapter := bestPracticesQueryAdapter()
 	resolved := resolveTypedSnapshotPageViaStore(clusterBestPracticesDomainName, rows, query, adapter,
@@ -547,13 +581,15 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 
 // namespaceLevels decides how Security findings meet namespace levels. A
 // namespace store that can't be listed holds every namespace to baseline; one
-// that has not synced yet withholds Security findings.
-func (i *clusterBestPracticesIndex) namespaceLevels(ctx context.Context, synced bool) bestPracticeStoreState {
-	// Namespaces are cluster-scoped, so their sink sees every full relist and
-	// tracks the sync itself, which also rings the first sync.
-	readable := i.namespacesReadable &&
-		runtimeResourceAllowed(ctx, clusterBestPracticesDomainName, NamespaceGVR.Group, NamespaceGVR.Resource) &&
-		resourceReadinessFor(ctx, NamespaceGVR.Group, NamespaceGVR.Resource) != refresh.ResourceReadinessUnavailable
+// that has not synced yet withholds Security findings. The view and Details
+// both decide it from the registration and the store, never a request's
+// context, so they agree. A change to a cluster-wide grant replaces the
+// subsystem; per-namespace grants are decided when partitions launch.
+func (i *clusterBestPracticesIndex) namespaceLevels(synced bool) bestPracticeStoreState {
+	// Namespaces are cluster-scoped: one partition covers every namespace, and
+	// their sink sees every full relist and tracks the sync itself, which also
+	// rings the first sync.
+	readable := i.namespacesReadable && i.coverage(NamespaceGVR).in("") != bestPracticeStoreUnreadable
 	switch {
 	case !readable:
 		return bestPracticeStoreUnreadable
@@ -580,6 +616,28 @@ func bestPracticeNamespaceIssues(levels bestPracticeStoreState) []ResourceQueryI
 	}
 }
 
+// bestPracticeServed is what one build may serve: kinds whose source serves
+// rows, and records only from namespaces their source can list.
+type bestPracticeServed struct {
+	kinds  map[string]bool
+	listed map[string]bestPracticeCoverage
+}
+
+func (s bestPracticeServed) serves(record bestPracticeRecord) bool {
+	return s.kinds[record.ref.Kind] && s.listed[record.owner].in(record.ref.Namespace) != bestPracticeStoreUnreadable
+}
+
+// objectCoverage reads each object source's partitions, keyed like records'
+// owners, outside the index's lock.
+func (i *clusterBestPracticesIndex) objectCoverage() map[string]bestPracticeCoverage {
+	sources := bestPracticeObjectSources()
+	coverage := make(map[string]bestPracticeCoverage, len(sources))
+	for _, source := range sources {
+		coverage[source.gvr.String()] = i.coverage(source.gvr)
+	}
+	return coverage
+}
+
 func servedBestPracticeKinds(sources []typedTableResourceSource) map[string]bool {
 	served := make(map[string]bool, len(sources))
 	for _, source := range sources {
@@ -604,11 +662,11 @@ func (v bestPracticesView) standardFor(namespace string, levels bestPracticeStor
 
 // bestPracticeRows builds the served findings, in the view's default order:
 // worst check first, then name.
-func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, served map[string]bool) []BestPracticeFinding {
+func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, served bestPracticeServed) []BestPracticeFinding {
 	ignores := newBestPracticeIgnores(view.ignoreRules)
 	rows := make([]BestPracticeFinding, 0, len(view.records))
 	for _, record := range view.records {
-		if !served[record.ref.Kind] {
+		if !served.serves(record) {
 			continue
 		}
 		failures := view.standardFor(record.ref.Namespace, levels).Applicable(join.failures(record.ref.Namespace, record.result))
@@ -667,17 +725,28 @@ func (ig bestPracticeIgnores) ignored(ref resourcemodel.ResourceRef, findingType
 }
 
 func (ig bestPracticeIgnores) causes(ref resourcemodel.ResourceRef, failures []bestpractices.Failure) []BestPracticeCause {
+	causes, _ := ig.split(ref, failures)
+	return causes
+}
+
+// split labels the failures no ignore rule hides and counts the ones a rule
+// does.
+func (ig bestPracticeIgnores) split(ref resourcemodel.ResourceRef, failures []bestpractices.Failure) ([]BestPracticeCause, int) {
 	causes := make([]BestPracticeCause, 0, len(failures))
+	ignored := 0
 	for _, failure := range failures {
 		check, known := bestpractices.Lookup(failure.Check)
-		if !known || ig.ignored(ref, string(check.ID)) {
-			continue
+		switch {
+		case !known:
+		case ig.ignored(ref, string(check.ID)):
+			ignored++
+		default:
+			causes = append(causes, BestPracticeCause{
+				Type: string(check.ID), Category: string(check.Category), Label: check.Label, Message: failure.Detail,
+			})
 		}
-		causes = append(causes, BestPracticeCause{
-			Type: string(check.ID), Category: string(check.Category), Label: check.Label, Message: failure.Detail,
-		})
 	}
-	return causes
+	return causes, ignored
 }
 
 // bestPracticeCauses labels failures no ignore rule applies to.
@@ -824,20 +893,21 @@ func bestPracticeFindingTypeDefinitions() []AttentionFindingTypeDefinition {
 }
 
 // JoinObjectBestPractices joins a live object's check with the Services,
-// budgets, namespace level and ignore rules the view applies, so Details show
-// the view's findings for it. Object details carry no namespace store readiness, so when the namespace
-// list is revoked at runtime, Details keep the last synced levels while the
-// view holds every namespace to baseline.
-func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ctx context.Context, ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices {
+// budgets, namespace level and ignore rules the view applies, read from the
+// same stores, so Details show the view's findings for it. Their notice
+// covers only the object's namespace.
+func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices {
 	if result.Delegated {
 		return ObjectBestPractices{Delegated: true}
 	}
 	view := i.namespaceView(ref.Namespace)
-	levels := i.namespaceLevels(ctx, view.namespacesSynced)
-	join := i.joinFor(ctx, view)
+	levels := i.namespaceLevels(view.namespacesSynced)
+	join := i.joinFor(view).within(ref.Namespace)
 	standard := view.standardFor(ref.Namespace, levels)
+	findings, ignored := newBestPracticeIgnores(view.ignoreRules).split(ref, standard.Applicable(join.failures(ref.Namespace, result)))
 	details := ObjectBestPractices{
-		Findings: newBestPracticeIgnores(view.ignoreRules).causes(ref, standard.Applicable(join.failures(ref.Namespace, result))),
+		Findings: findings,
+		Ignored:  ignored,
 		Issues:   slices.Concat(bestPracticeNamespaceIssues(levels), join.issues()),
 	}
 	// Security waits for namespace levels, in both lists.

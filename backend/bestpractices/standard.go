@@ -1,28 +1,48 @@
 package bestpractices
 
-import psaapi "k8s.io/pod-security-admission/api"
+import (
+	"slices"
 
-// Standard is the Pod Security Standards level and version a namespace's
-// workloads are held to. Failures are recorded at intake against the latest
-// version; Applicable keeps the ones the standard covers. A check whose
-// behaviour changed between versions is judged by its latest behaviour.
+	psaapi "k8s.io/pod-security-admission/api"
+)
+
+// Standard is the Pod Security policies a namespace's workloads are held to:
+// one per declared enforce, audit or warn mode, each a level at its own
+// version. Intake records each Security failure with the versions it fails
+// at; Applicable keeps the ones any policy holds the object to, so a pinned
+// version is judged by that version's rules, as each mode's admission
+// evaluation judges it on its own.
 type Standard struct {
+	// policies holds the declared policies in mode order without duplicates;
+	// an array keeps Standard comparable, so a namespace's change is seen.
+	policies [len(podSecurityModes)]podSecurityPolicy
+	count    int
+}
+
+// podSecurityPolicy is one mode's level at its version.
+type podSecurityPolicy struct {
 	level   psaapi.Level
 	version psaapi.Version
+}
+
+func latestStandard(level psaapi.Level) Standard {
+	var standard Standard
+	standard.add(podSecurityPolicy{level: level, version: psaapi.LatestVersion()})
+	return standard
 }
 
 // BaselineStandard is the standard for a namespace that declares no level, and
 // for every namespace when namespaces can't be read: the app treats baseline as
 // good practice, whatever the cluster's admission default.
 func BaselineStandard() Standard {
-	return Standard{level: psaapi.LevelBaseline, version: psaapi.LatestVersion()}
+	return latestStandard(psaapi.LevelBaseline)
 }
 
 // PrivilegedStandard holds no Security checks, as a namespace that declares
 // privileged. The view also uses it while namespace levels are still loading,
 // so a privileged namespace never flashes Security findings.
 func PrivilegedStandard() Standard {
-	return Standard{level: psaapi.LevelPrivileged, version: psaapi.LatestVersion()}
+	return latestStandard(psaapi.LevelPrivileged)
 }
 
 type podSecurityMode struct {
@@ -32,101 +52,141 @@ type podSecurityMode struct {
 	failClosed bool
 }
 
-var podSecurityModes = []podSecurityMode{
+var podSecurityModes = [...]podSecurityMode{
 	{level: psaapi.EnforceLevelLabel, version: psaapi.EnforceVersionLabel, failClosed: true},
 	{level: psaapi.AuditLevelLabel, version: psaapi.AuditVersionLabel},
 	{level: psaapi.WarnLevelLabel, version: psaapi.WarnVersionLabel},
 }
 
-// NamespaceStandard is the strictest standard a namespace's enforce, audit and
-// warn labels declare, each at its own <mode>-version (latest when unset or
+// NamespaceStandard is the policies a namespace's enforce, audit and warn
+// labels declare, each at its own <mode>-version (latest when unset or
 // invalid). A namespace that declares no valid level is held to baseline.
 func NamespaceStandard(labels map[string]string) Standard {
-	var strictest Standard
-	declared := false
+	var standard Standard
 	for _, mode := range podSecurityModes {
-		candidate, ok := declaredStandard(labels, mode)
-		if !ok {
-			continue
+		if policy, ok := declaredPolicy(labels, mode); ok {
+			standard.add(policy)
 		}
-		if !declared || candidate.stricterThan(strictest) {
-			strictest = candidate
-		}
-		declared = true
 	}
-	if !declared {
+	if standard.count == 0 {
 		return BaselineStandard()
 	}
-	return strictest
+	return standard
 }
 
-func declaredStandard(labels map[string]string, mode podSecurityMode) (Standard, bool) {
+func (s *Standard) add(policy podSecurityPolicy) {
+	if slices.Contains(s.declared(), policy) {
+		return
+	}
+	s.policies[s.count] = policy
+	s.count++
+}
+
+func (s Standard) declared() []podSecurityPolicy {
+	return s.policies[:s.count]
+}
+
+func declaredPolicy(labels map[string]string, mode podSecurityMode) (podSecurityPolicy, bool) {
 	value, ok := labels[mode.level]
 	if !ok {
-		return Standard{}, false
+		return podSecurityPolicy{}, false
 	}
 	// ParseLevel returns restricted with its error, matching admission's
 	// fail-closed enforce.
 	level, err := psaapi.ParseLevel(value)
 	if err != nil && !mode.failClosed {
-		return Standard{}, false
+		return podSecurityPolicy{}, false
 	}
 	// ParseVersion returns latest with its error, as admission does.
 	version, _ := psaapi.ParseVersion(labels[mode.version])
-	return Standard{level: level, version: version}, true
-}
-
-func (s Standard) stricterThan(other Standard) bool {
-	if comparison := psaapi.CompareLevels(s.level, other.level); comparison != 0 {
-		return comparison > 0
-	}
-	return other.version.Older(s.version)
+	return podSecurityPolicy{level: level, version: version}, true
 }
 
 // Applicable keeps the failures this standard covers: every non-Security
-// failure, and Security failures at or below its level that its version
-// includes. At restricted, a baseline failure is dropped when a stricter
-// restricted check replaces it, as admission's restricted evaluation does.
+// failure, and each Security failure some policy holds the object to, once.
+// Each policy is judged on its own: at restricted, a baseline failure is
+// dropped when a stricter restricted check replaces it at that version, as
+// admission's restricted evaluation does, but a baseline policy beside it
+// still holds the object to that baseline check.
 func (s Standard) Applicable(failures []Failure) []Failure {
-	security := make(map[CheckID]securityCheck)
-	overridden := make(map[CheckID]bool)
-	for _, check := range loadSecurityChecks() {
+	checks := loadSecurityChecks()
+	security := make(map[CheckID]securityCheck, len(checks))
+	for _, check := range checks {
 		security[check.id] = check
-		if s.level == psaapi.LevelRestricted && s.includes(check) {
-			for _, id := range check.overrides {
-				overridden[id] = true
-			}
-		}
+	}
+	overridden := make([]map[CheckID]bool, s.count)
+	for index, policy := range s.declared() {
+		overridden[index] = policy.overridden(checks)
 	}
 	kept := make([]Failure, 0, len(failures))
+	held := make(map[CheckID]bool)
 	for _, failure := range failures {
-		if check, ok := security[failure.Check]; ok && (!s.includes(check) || overridden[failure.Check]) {
+		check, isSecurity := security[failure.Check]
+		if isSecurity && (held[failure.Check] || !s.holds(check, failure, overridden)) {
 			continue
 		}
+		held[failure.Check] = isSecurity
 		kept = append(kept, failure)
 	}
 	return kept
 }
 
-func (s Standard) includes(check securityCheck) bool {
-	if psaapi.CompareLevels(check.level.Level, s.level) > 0 {
-		return false
+// holds reports whether any policy holds the object to a Security failure.
+func (s Standard) holds(check securityCheck, failure Failure, overridden []map[CheckID]bool) bool {
+	for index, policy := range s.declared() {
+		if policy.keeps(check, failure, overridden[index]) {
+			return true
+		}
 	}
-	return !s.version.Older(check.minimumVersion)
+	return false
+}
+
+// overridden is the baseline checks restricted checks replace at the
+// policy's version; none below restricted.
+func (p podSecurityPolicy) overridden(checks []securityCheck) map[CheckID]bool {
+	overridden := make(map[CheckID]bool)
+	if p.level != psaapi.LevelRestricted {
+		return overridden
+	}
+	for _, check := range checks {
+		if window, exists := check.windowAt(p.version); exists {
+			for _, id := range window.overrides {
+				overridden[id] = true
+			}
+		}
+	}
+	return overridden
+}
+
+// keeps reports whether the policy holds an object to a Security failure:
+// the check is at or below its level, existed at its version, fails there,
+// and no restricted check replaces it.
+func (p podSecurityPolicy) keeps(check securityCheck, failure Failure, overridden map[CheckID]bool) bool {
+	_, exists := check.windowAt(p.version)
+	return psaapi.CompareLevels(check.level, p.level) <= 0 && exists && failure.failsAt(p.version) && !overridden[failure.Check]
+}
+
+// failsAt reports whether a Security failure holds at version. A failure with
+// no window holds at every version.
+func (f Failure) failsAt(version psaapi.Version) bool {
+	if version.Latest() || version.Major() > 1 {
+		return f.Until == 0
+	}
+	return version.Minor() >= f.Since && (f.Until == 0 || version.Minor() < f.Until)
 }
 
 // RestrictedGap lists what an object would also need to meet the latest
 // Restricted standard: the Security failures Restricted covers that this
-// standard does not. It is empty when the standard is already Restricted.
+// standard does not. It is empty when a mode already declares Restricted.
 func (s Standard) RestrictedGap(failures []Failure) []Failure {
-	if s.level == psaapi.LevelRestricted {
+	if s.declaresRestricted() {
 		return nil
 	}
 	covered := make(map[CheckID]bool)
 	for _, failure := range s.Applicable(failures) {
 		covered[failure.Check] = true
 	}
-	restricted := Standard{level: psaapi.LevelRestricted, version: psaapi.LatestVersion()}
+	restricted := latestStandard(psaapi.LevelRestricted)
 	var gap []Failure
 	for _, failure := range restricted.Applicable(failures) {
 		if !covered[failure.Check] {
@@ -134,4 +194,10 @@ func (s Standard) RestrictedGap(failures []Failure) []Failure {
 		}
 	}
 	return gap
+}
+
+func (s Standard) declaresRestricted() bool {
+	return slices.ContainsFunc(s.declared(), func(policy podSecurityPolicy) bool {
+		return policy.level == psaapi.LevelRestricted
+	})
 }

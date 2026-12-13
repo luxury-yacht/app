@@ -129,6 +129,23 @@ func TestBestPracticesJoinTheirServiceAndBudgetStores(t *testing.T) {
 	require.Equal(t, []string{string(bestpractices.CheckNoReadinessProbe)}, bestPracticeChecks(h.bestPractices(t), "web"))
 }
 
+// A store whose first sync is empty still rings the view, because the check
+// it held back now runs: budgets that sync with none in the namespace add the
+// budget finding.
+func TestBestPracticesRingWhenAStoreFirstSyncsEmpty(t *testing.T) {
+	h := newIngestHarness(t)
+	practices := h.subscribe(t, "cluster-best-practices", "")
+	namespace := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a", UID: "ns-a", ResourceVersion: "1"}}
+	require.NoError(t, h.store(t, namespaceGVR).Replace([]interface{}{namespace}, "1"))
+	require.NoError(t, h.store(t, serviceGVR).Replace(nil, "1"))
+	require.NoError(t, h.store(t, deploymentGVR).Add(replicatedDeployment("web", 3)))
+	collect(practices, 300*time.Millisecond)
+
+	require.NoError(t, h.store(t, podDisruptionBudgetGVR).Replace(nil, "1"))
+	require.Equal(t, 1, collect(practices, 300*time.Millisecond))
+	require.Equal(t, []string{string(bestpractices.CheckNoDisruptionBudget)}, bestPracticeChecks(h.bestPractices(t), "web"))
+}
+
 // The domain waits for the Service and budget stores before its first read,
 // but an identity that can't list Services is not held back: the readiness
 // probe check is skipped with a notice and the rest is served.

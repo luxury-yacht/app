@@ -14,13 +14,35 @@ import (
 // how each failure keeps its identity, level and detail.
 type securityCheck struct {
 	id        CheckID
-	level     psaapi.LevelVersion
+	level     psaapi.Level
 	evaluator policy.Evaluator
-	// minimumVersion is the first Pod Security Standards version with the check.
-	minimumVersion psaapi.Version
-	// overrides are the baseline checks this restricted check replaces at the
-	// restricted level, as the library's restricted evaluation skips them.
-	overrides []CheckID
+	// windows are the check's revisions in the library, oldest first; each
+	// covers the Pod Security versions up to the next one's.
+	windows []securityWindow
+}
+
+// securityWindow is one revision of a check: the first Pod Security version
+// it applies to, the minor versions it covers, and the baseline checks it
+// replaces at the restricted level, as the library's restricted evaluation
+// skips them.
+type securityWindow struct {
+	version      psaapi.Version
+	since, until int
+	overrides    []CheckID
+}
+
+// windowAt is the revision admission applies at version, if the check
+// existed then.
+func (c securityCheck) windowAt(version psaapi.Version) (securityWindow, bool) {
+	var found securityWindow
+	ok := false
+	for _, window := range c.windows {
+		if version.Older(window.version) {
+			break
+		}
+		found, ok = window, true
+	}
+	return found, ok
 }
 
 var (
@@ -29,8 +51,8 @@ var (
 )
 
 // loadSecurityChecks builds the per-check evaluators once, from the library's
-// default checks matched to registry entries. Checks are evaluated at the
-// latest version; namespace version pins are applied when findings are served.
+// default checks matched to registry entries. Each check is evaluated at every
+// revision; namespace version pins pick the revision when findings are served.
 func loadSecurityChecks() []securityCheck {
 	securityChecksOnce.Do(func() {
 		securityChecks = buildSecurityChecks()
@@ -74,38 +96,63 @@ func newSecurityCheck(check Check, definition policy.Check, ids map[string]Check
 		return securityCheck{}, false
 	}
 	return securityCheck{
-		id:             check.ID,
-		level:          psaapi.LevelVersion{Level: psaapi.Level(check.Level), Version: psaapi.LatestVersion()},
-		evaluator:      evaluator,
-		minimumVersion: definition.Versions[0].MinimumVersion,
-		overrides:      overriddenChecks(definition, ids),
+		id:        check.ID,
+		level:     psaapi.Level(check.Level),
+		evaluator: evaluator,
+		windows:   securityWindows(definition, ids),
 	}, true
 }
 
-func overriddenChecks(definition policy.Check, ids map[string]CheckID) []CheckID {
-	latest := definition.Versions[len(definition.Versions)-1]
-	overrides := make([]CheckID, 0, len(latest.OverrideCheckIDs))
-	for _, override := range latest.OverrideCheckIDs {
-		if id, ok := ids[string(override)]; ok {
-			overrides = append(overrides, id)
+func securityWindows(definition policy.Check, ids map[string]CheckID) []securityWindow {
+	windows := make([]securityWindow, 0, len(definition.Versions))
+	for index, revision := range definition.Versions {
+		window := securityWindow{version: revision.MinimumVersion, since: revision.MinimumVersion.Minor()}
+		if index+1 < len(definition.Versions) {
+			window.until = definition.Versions[index+1].MinimumVersion.Minor()
 		}
+		for _, override := range revision.OverrideCheckIDs {
+			if id, ok := ids[string(override)]; ok {
+				window.overrides = append(window.overrides, id)
+			}
+		}
+		windows = append(windows, window)
 	}
-	return overrides
+	return windows
 }
 
+// securityFailures evaluates each check at each of its revisions. Neighbouring
+// revisions that fail the same way make one failure, so a pod that fails a
+// check at every version records it once.
 func securityFailures(meta *metav1.ObjectMeta, spec *corev1.PodSpec) []Failure {
 	var failures []Failure
 	for _, check := range loadSecurityChecks() {
-		for _, result := range check.evaluator.EvaluatePod(check.level, meta, spec) {
-			if result.Allowed {
-				continue
+		var open *Failure
+		for _, window := range check.windows {
+			detail, failed := check.evaluate(window, meta, spec)
+			switch {
+			case !failed:
+				open = nil
+			case open != nil && open.Detail == detail:
+				open.Until = window.until
+			default:
+				failures = append(failures, Failure{Check: check.id, Detail: detail, Since: window.since, Until: window.until})
+				open = &failures[len(failures)-1]
 			}
-			detail := result.ForbiddenDetail
-			if detail == "" {
-				detail = result.ForbiddenReason
-			}
-			failures = append(failures, Failure{Check: check.id, Detail: detail})
 		}
 	}
 	return failures
+}
+
+// evaluate runs the check's revision for window, returning where it fails.
+func (c securityCheck) evaluate(window securityWindow, meta *metav1.ObjectMeta, spec *corev1.PodSpec) (string, bool) {
+	for _, result := range c.evaluator.EvaluatePod(psaapi.LevelVersion{Level: c.level, Version: window.version}, meta, spec) {
+		if result.Allowed {
+			continue
+		}
+		if result.ForbiddenDetail != "" {
+			return result.ForbiddenDetail, true
+		}
+		return result.ForbiddenReason, true
+	}
+	return "", false
 }

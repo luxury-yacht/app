@@ -249,7 +249,14 @@ func TestSecurityChecksReportEachFailedPodSecurityCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := restrictedPodSpec()
 			tc.mutate(&spec)
-			got := failedChecks(CheckPod(ownedPod(spec)))
+			// Intake also records failures that hold only at older Pod
+			// Security versions; these cases name the latest rules.
+			var got []CheckID
+			for _, failure := range CheckPod(ownedPod(spec)).Failures {
+				if failure.Until == 0 {
+					got = append(got, failure.Check)
+				}
+			}
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("failed checks = %v, want %v", got, tc.want)
 			}
@@ -317,6 +324,33 @@ func TestResourceChecksIgnoreInitContainers(t *testing.T) {
 	spec.InitContainers = []corev1.Container{init}
 	if got := failedChecks(CheckPod(ownedPod(spec))); len(got) != 0 {
 		t.Fatalf("init container without resources failed %v", got)
+	}
+}
+
+// BestEffort is the pod's QoS class, which Kubernetes takes from every
+// container, init containers included, or from pod-level resources when the
+// pod sets them; the kubelet evicts BestEffort pods first.
+func TestBestEffortFollowsThePodsQoSClass(t *testing.T) {
+	unsized := func() corev1.PodSpec {
+		spec := restrictedPodSpec()
+		spec.Containers[0].Resources = corev1.ResourceRequirements{}
+		return spec
+	}
+	initWithCPU := unsized()
+	init := restrictedContainer("migrate")
+	init.Resources = corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m")}}
+	initWithCPU.InitContainers = []corev1.Container{init}
+	if got := failedChecks(CheckPod(ownedPod(initWithCPU))); slices.Contains(got, CheckBestEffort) {
+		t.Fatalf("a pod whose init container requests CPU is Burstable, not BestEffort: %v", got)
+	}
+
+	podLevel := unsized()
+	podLevel.Resources = &corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("256Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")},
+	}
+	if got := failedChecks(CheckPod(ownedPod(podLevel))); len(got) != 0 {
+		t.Fatalf("pod-level requests and limits size every container, but the pod failed %v", got)
 	}
 }
 

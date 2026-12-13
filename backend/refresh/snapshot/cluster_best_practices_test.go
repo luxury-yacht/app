@@ -34,8 +34,11 @@ type bestPracticesFixture struct {
 	bell    *recordingBell
 	index   *clusterBestPracticesIndex
 	builder *ClusterBestPracticesBuilder
-	// readiness is each selecting store's data state; unset means ready.
+	// readiness is each store's data state as one cluster-wide partition;
+	// unset means ready. parts, when set for a store, lists its partitions
+	// instead.
 	readiness map[schema.GroupVersionResource]refresh.ResourceReadiness
+	parts     map[schema.GroupVersionResource][]ingest.PartitionReadiness
 }
 
 func newBestPracticesFixture(t *testing.T, namespacesReadable bool) *bestPracticesFixture {
@@ -54,12 +57,17 @@ func newBestPracticesFixture(t *testing.T, namespacesReadable bool) *bestPractic
 			sources: clusterBestPracticesSources(func(string, string) bool { return true }),
 		},
 		readiness: map[schema.GroupVersionResource]refresh.ResourceReadiness{},
+		parts:     map[schema.GroupVersionResource][]ingest.PartitionReadiness{},
 	}
-	index.readiness = func(gvr schema.GroupVersionResource) refresh.ResourceReadiness {
-		if state, ok := f.readiness[gvr]; ok {
-			return state
+	index.partitions = func(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
+		if parts, ok := f.parts[gvr]; ok {
+			return parts
 		}
-		return refresh.ResourceReadinessReady
+		state, ok := f.readiness[gvr]
+		if !ok {
+			state = refresh.ResourceReadinessReady
+		}
+		return []ingest.PartitionReadiness{{State: state}}
 	}
 	return f
 }
@@ -239,7 +247,8 @@ func TestBestPracticesHoldUnreadableNamespacesToBaseline(t *testing.T) {
 		{"namespace access revoked", func(t *testing.T) (*bestPracticesFixture, context.Context) {
 			f := newBestPracticesFixture(t, true)
 			f.syncNamespaces(t, bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}))
-			return f, withResourceReadiness(context.Background(), map[string]refresh.ResourceReadiness{"core/namespaces": refresh.ResourceReadinessUnavailable})
+			f.readiness[NamespaceGVR] = refresh.ResourceReadinessUnavailable
+			return f, nil
 		}},
 	}
 	for _, tc := range cases {
@@ -821,4 +830,124 @@ func TestBestPracticesRingWhenASelectorChanges(t *testing.T) {
 	require.Equal(t, 4, rings())
 	f.syncBudgets(budget)
 	require.Equal(t, 4, rings(), "a relist that keeps every selector changes nothing")
+}
+
+// Rows restored from spill for a namespace the identity can no longer list
+// are not served: that namespace's relist never comes to remove them. A
+// namespace still syncing keeps its restored rows until its relist lands.
+func TestBestPracticesServeOnlyNamespacesTheirSourceCanList(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("denied", nil), bestPracticesNamespace("listed", nil), bestPracticesNamespace("syncing", nil))
+	project := NewDeploymentIngestProjector(f.meta)
+	f.index.objectSink(DeploymentGVR).SeedBundles([]ingest.Bundle{
+		projectedBundle(t, project, bestPracticesDeployment("denied", "denied-web", unsizedSpec())),
+		projectedBundle(t, project, bestPracticesDeployment("listed", "listed-web", unsizedSpec())),
+		projectedBundle(t, project, bestPracticesDeployment("syncing", "syncing-web", unsizedSpec())),
+	})
+	f.parts[DeploymentGVR] = []ingest.PartitionReadiness{
+		{Namespace: "denied", State: refresh.ResourceReadinessUnavailable},
+		{Namespace: "listed", State: refresh.ResourceReadinessReady},
+		{Namespace: "syncing", State: refresh.ResourceReadinessPending},
+	}
+
+	payload := f.build(t, nil, "?limit=50")
+	require.Nil(t, bestPracticeRow(payload, "Deployment", "denied-web"))
+	require.NotNil(t, bestPracticeRow(payload, "Deployment", "listed-web"))
+	require.NotNil(t, bestPracticeRow(payload, "Deployment", "syncing-web"))
+	require.Equal(t, 2, payload.Total, "counts and facets come from the served rows")
+}
+
+// Budgets listed in one namespace say nothing about another. Where budgets
+// can't be listed or haven't synced, the budget check is skipped or withheld
+// in that namespace only, and the view and Details say where.
+func TestBestPracticesJoinChecksFollowEachNamespacesStore(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("denied", nil), bestPracticesNamespace("covered", nil), bestPracticesNamespace("syncing", nil))
+	deployments := []*appsv1.Deployment{
+		joinDeployment("denied", "denied-web", 3, true),
+		joinDeployment("covered", "covered-web", 3, true),
+		joinDeployment("syncing", "syncing-web", 3, true),
+	}
+	f.syncDeployments(t, deployments...)
+	f.parts[pdbres.Identity.GVR()] = []ingest.PartitionReadiness{
+		{Namespace: "denied", State: refresh.ResourceReadinessUnavailable},
+		{Namespace: "covered", State: refresh.ResourceReadinessReady},
+		{Namespace: "syncing", State: refresh.ResourceReadinessPending},
+	}
+
+	payload := f.build(t, nil, "?limit=50")
+	require.Nil(t, bestPracticeRow(payload, "Deployment", "denied-web"), "no false missing-budget finding where budgets can't be listed")
+	require.Nil(t, bestPracticeRow(payload, "Deployment", "syncing-web"), "withheld while that namespace's budgets load")
+	require.Equal(t, []string{string(bestpractices.CheckNoDisruptionBudget)}, bestPracticeCauseTypes(bestPracticeRow(payload, "Deployment", "covered-web")))
+	require.Equal(t, []string{"PodDisruptionBudget"}, bestPracticeIssueKinds(payload))
+	message := payload.Issues[0].Message
+	require.Contains(t, message, "denied")
+	require.Contains(t, message, "syncing")
+	require.NotContains(t, message, "covered")
+	// Details explain only what affects their object's namespace.
+	wantIssues := map[string][]string{"denied-web": {"PodDisruptionBudget"}, "covered-web": {}, "syncing-web": {"PodDisruptionBudget"}}
+	for _, deployment := range deployments {
+		details := f.details(t, deployment, DeploymentGVK)
+		viewTypes := append([]string{}, bestPracticeCauseTypes(bestPracticeRow(payload, "Deployment", deployment.Name))...)
+		require.Equal(t, viewTypes, bestPracticeDetailTypes(details.Findings), deployment.Name)
+		require.Equal(t, wantIssues[deployment.Name], issueKinds(details.Issues), deployment.Name)
+	}
+}
+
+// Details and the view read namespace availability from the same stores, so
+// when namespaces can no longer be listed both hold the object to Baseline,
+// whatever level the namespace declared when it was last listed.
+func TestBestPracticesDetailsAndViewAgreeWhenNamespacesBecomeUnreadable(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}))
+	web := bestPracticesDeployment("apps", "web", hostNetworkSpec())
+	f.syncDeployments(t, web)
+	f.readiness[NamespaceGVR] = refresh.ResourceReadinessUnavailable
+
+	view := f.build(t, nil, "?limit=50")
+	require.Contains(t, bestPracticeCauseTypes(bestPracticeRow(view, "Deployment", "web")), string(bestpractices.CheckHostNamespaces))
+	details := f.details(t, web, DeploymentGVK)
+	require.Equal(t, bestPracticeCauseTypes(bestPracticeRow(view, "Deployment", "web")), bestPracticeDetailTypes(details.Findings))
+	require.Equal(t, []string{"Namespace"}, issueKinds(details.Issues))
+}
+
+// Details must not say an object passes every check when ignore rules hid
+// its findings: they say how many the rules hid.
+func TestBestPracticesDetailsCountIgnoredFindings(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
+	web := bestPracticesDeployment("apps", "web", hostNetworkSpec())
+	ref := resourcemodel.ResourceRef{ClusterID: f.meta.ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "web", UID: "apps-web"}
+	f.index.SetIgnoreRules(AttentionIgnoreRules{ObjectFindings: []AttentionObjectFindingIgnore{{Ref: ref, FindingType: string(bestpractices.CheckHostNamespaces)}}})
+
+	details := f.details(t, web, DeploymentGVK)
+	require.Empty(t, details.Findings)
+	require.Equal(t, 1, details.Ignored)
+	require.Zero(t, f.details(t, bestPracticesDeployment("apps", "clean", corev1.PodSpec{Containers: []corev1.Container{sizedContainer()}}), DeploymentGVK).Ignored)
+}
+
+// A store's first sync in a namespace rings the view even when it adds
+// nothing, because the check that waited for it now runs; later relists
+// that change nothing do not ring.
+func TestBestPracticesRingOnEachNamespacesFirstSync(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	rings := func() int { return len(f.bell.Changes()) }
+	sinks := []interface {
+		ingest.RelistBoundary
+		ingest.BundleSink
+	}{f.index.budgetSink(), f.index.serviceSink(), f.index.objectSink(DeploymentGVR)}
+	want := 0
+	for _, sink := range sinks {
+		sink.BeginRelist("apps")
+		sink.EndRelist("apps")
+		want++
+		require.Equal(t, want, rings(), "first sync")
+		sink.BeginRelist("apps")
+		sink.EndRelist("apps")
+		require.Equal(t, want, rings(), "a relist that changes nothing")
+		sink.BeginRelist("other")
+		sink.EndRelist("other")
+		want++
+		require.Equal(t, want, rings(), "another namespace's first sync")
+	}
 }

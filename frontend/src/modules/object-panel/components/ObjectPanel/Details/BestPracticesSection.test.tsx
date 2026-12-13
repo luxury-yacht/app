@@ -146,6 +146,32 @@ describe('the Best Practices section', () => {
     expect(card.textContent).not.toContain(guidance.why);
   });
 
+  // An object that fails nothing passes only if every check ran on it and no
+  // ignore rule hid a finding; otherwise the section must not claim a pass.
+  it.each([
+    { name: 'every check ran', extra: {}, passes: true },
+    { name: 'ignore rules hid findings', extra: { ignored: 2 }, passes: false },
+    {
+      name: 'a join check was skipped',
+      extra: {
+        issues: [
+          {
+            kind: 'PodDisruptionBudget',
+            message: "can't be listed, so the disruption budget check is skipped",
+          },
+        ],
+      },
+      passes: false,
+    },
+  ])('claims a pass only when $name', async ({ extra, passes }) => {
+    await open(deployment, { findings: [], restricted: [], ...extra });
+
+    expect(section()?.textContent?.includes('Passes every check')).toBe(passes);
+    if ('ignored' in extra) {
+      expect(section()?.textContent).toMatch(/2 .*ignored/i);
+    }
+  });
+
   it('defers a pod a workload created to the workload’s template', async () => {
     await open(
       { group: '', version: 'v1', kind: 'Pod', namespace: 'store', name: 'web-abc' },

@@ -1841,6 +1841,7 @@ export interface ObjectBestPractices {
   findings: Array<BestPracticeCause> | null;
   restricted: Array<BestPracticeCause> | null;
   issues?: Array<ResourceQueryIssue>;
+  ignored?: number;
 }
 
 export interface ObjectDeletionMetadata {

@@ -39,7 +39,7 @@ there is no Severity column or filter.
 | Security (baseline) | Runs privileged; Runs as a Windows host process; Shares the node's namespaces; Mounts the node's file system; Adds non-default capabilities; Unmasked /proc; Seccomp disabled; AppArmor disabled; Sets custom SELinux options; Unsafe sysctls; Binds ports on the node; Probes or hooks on another host | `k8s.io/pod-security-admission` policy checks, one per registry entry |
 | Security (restricted) | Privilege escalation allowed; Can run as root; Runs as UID 0; Capabilities not dropped; No seccomp profile; Uses disallowed volume types; Unmasked /proc in a user namespace | same |
 | Reliability | No controller to recreate it; No readiness probe behind a Service; Several replicas, no PodDisruptionBudget; Image tag not pinned | the app's own |
-| Resources | No memory limit; No memory request; No requests at all (BestEffort); No CPU request | the app's own (regular containers only) |
+| Resources | No memory limit; No memory request; No requests at all (BestEffort); No CPU request | the app's own: per regular container, met by the container or the pod-level `resources`; BestEffort is the pod's QoS class (kubectl's `ComputePodQOS`), which counts init containers and pod-level resources |
 
 Why each of the app's own checks earns its place:
 
@@ -86,12 +86,20 @@ intentional), and requests far above usage (live metrics only, no history).
     deleting). Budgets record theirs through the stream descriptor's
     `PracticesRow`. Selectors match only in the object's own namespace; in
     policy/v1 an empty budget selector covers every pod and a missing one none.
-- **Namespace level.** The strictest level across the namespace's `enforce`,
-  `audit` and `warn` labels, each at its `<mode>-version` (latest when unset).
-  Privileged gets no Security findings; an unlabelled namespace is held to
-  baseline, whatever the cluster's admission default; restricted findings show
-  only where restricted is declared. No namespace is special-cased: system pods
-  in an unlabelled `kube-system` get findings, which users ignore once.
+- **Namespace level.** Each of the namespace's `enforce`, `audit` and `warn`
+  labels is a policy at its `<mode>-version` (latest when unset), and a
+  Security finding shows when any policy fails it, as each mode's admission
+  evaluation judges it on its own. Intake evaluates each Security check at
+  every policy revision and records the versions each failure holds at, so a
+  pinned version is judged by that version's rules, the restricted checks'
+  overrides included; `TestSecurityFindingsMatchPodSecurityAdmission` holds
+  this to the library's own evaluator. A restricted override drops a baseline
+  check only within its own policy, so a baseline mode beside a restricted one
+  still reports it. Privileged gets no Security findings; an unlabelled
+  namespace is held to baseline, whatever the cluster's admission default;
+  restricted findings show only where restricted is declared. No namespace is
+  special-cased: system pods in an unlabelled `kube-system` get findings,
+  which users ignore once.
 - Rows carry complete cluster/GVK identity; Kind and Name open the object.
 
 ## Readiness
@@ -104,15 +112,26 @@ settles; a permission-skipped store counts as settled.
 | Store | Still syncing | Can't be listed |
 | --- | --- | --- |
 | Namespaces | Security findings are withheld | every namespace is held to baseline |
-| Services | the readiness probe check is withheld | that check is skipped |
-| PodDisruptionBudgets | the budget check is withheld | that check is skipped |
+| Services | the readiness probe check is withheld there | that check is skipped there |
+| PodDisruptionBudgets | the budget check is withheld there | that check is skipped there |
+| Pods and workloads | their restored rows are served | their rows are not served |
 
-Each case adds an issue to the table's partial-data notice ("Namespace: ...",
-"Service: ...", "PodDisruptionBudget: ..."), and Details show the same notice.
-The namespace sink tracks its own sync, since namespaces are cluster-scoped and
-always relist whole. Service and budget state comes from the ingest manager's
-`ResourceReadinessFor`, because a namespace-scoped store relists per namespace
-and never sends a full set; degraded past the sync deadline counts as syncing.
+Store state comes from the ingest manager's `PartitionReadinessFor`, read per
+namespace: a namespace-scoped store relists per namespace and never sends a
+full set, and partial RBAC can list one namespace and not another. A
+cluster-wide partition covers every namespace; a namespace no partition reads
+can't be listed; degraded past the sync deadline counts as syncing. Rows a
+permission-skipped partition restored from spill stay in its store, since no
+relist comes to remove them, so the index drops them when it serves.
+
+Each Service, budget or namespace case adds an issue to the table's
+partial-data notice ("Namespace: ...", "Service: ...",
+"PodDisruptionBudget: ..."), naming the namespaces when only some are
+affected. The namespace sink tracks its own sync, since namespaces are
+cluster-scoped and always relist whole. The view and Details read namespace,
+Service and budget availability from the same registration and stores, never
+from a request's context. A change to a cluster-wide grant replaces the whole
+subsystem; per-namespace grants are decided when partitions launch.
 
 ## Details
 
@@ -124,7 +143,11 @@ shows (see Presentation). Below them, "Restricted policy requirements" lists
 the Security checks it would also need to pass when its namespace is below
 restricted. Those are not findings: no ignore rule hides them, they never reach
 the view, and they wait for namespace levels like Security findings.
-A delegated object says it is checked on its workload's template.
+A delegated object says it is checked on its workload's template. The notice
+covers only the object's namespace. The payload counts the findings ignore
+rules hid (`ignored`), and the section says the object passes every check only
+when nothing was ignored and no notice says a check was withheld or skipped;
+otherwise it says it has no active findings.
 
 ## Presentation
 
@@ -161,7 +184,9 @@ A delegated object says it is checked on its workload's template.
   severity, then display order), then name.
 - The index rings the domain's doorbell only when served findings can change:
   a check result, namespace level, selector (namespace or canonical form) or
-  ignore rule changes. Pod status churn and Service label churn never ring.
+  ignore rule changes, and each source partition's first completed relist,
+  which an empty store marks with no row change. Pod status churn and Service
+  label churn never ring.
 - No sidebar badge: these findings hold until the spec changes, so a count
   would never clear.
 

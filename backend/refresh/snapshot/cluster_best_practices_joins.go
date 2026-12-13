@@ -1,7 +1,9 @@
 package snapshot
 
 import (
-	"context"
+	"fmt"
+	"sort"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -135,6 +137,13 @@ func (s bestPracticesSelectorSink) DeleteBundle(bundle ingest.Bundle) {
 func (s bestPracticesSelectorSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.replaceSelectors(s.selectors, bundles)
 }
+func (s bestPracticesSelectorSink) BeginRelist(string) {}
+
+// EndRelist rings a partition's first sync, which an empty store marks with
+// no row change.
+func (s bestPracticesSelectorSink) EndRelist(namespace string) {
+	s.index.relistEnded(s.selectors.gvr.String(), namespace)
+}
 
 // SeedBundles installs the selectors restored from spill: the Practices half
 // is retained and spilled with the store.
@@ -150,15 +159,34 @@ func (i *clusterBestPracticesIndex) budgetSink() bestPracticesSelectorSink {
 	return bestPracticesSelectorSink{index: i, selectors: &i.budgets}
 }
 
-// selectorState is a selecting store's state for one read. A store that is
-// loading or degraded past its sync deadline is pending; one that can't be
-// listed, or whose access was lost, is unreadable.
-func (i *clusterBestPracticesIndex) selectorState(ctx context.Context, selectors *bestPracticeSelectors) bestPracticeStoreState {
-	if !selectors.readable || i.readiness == nil ||
-		!runtimeResourceAllowed(ctx, clusterBestPracticesDomainName, selectors.gvr.Group, selectors.gvr.Resource) {
-		return bestPracticeStoreUnreadable
+// bestPracticeCoverage is a store's state in each namespace for one read:
+// one state for every namespace when a cluster-wide partition feeds the
+// store, otherwise each scoped partition's own. A permission-skipped
+// partition is unreadable even when its rows were restored from spill. The
+// zero coverage is unreadable everywhere.
+type bestPracticeCoverage struct {
+	all         bestPracticeStoreState
+	byNamespace map[string]bestPracticeStoreState
+}
+
+func coverageOf(parts []ingest.PartitionReadiness) bestPracticeCoverage {
+	if len(parts) == 0 {
+		return bestPracticeCoverage{}
 	}
-	switch i.readiness(selectors.gvr) {
+	byNamespace := make(map[string]bestPracticeStoreState, len(parts))
+	for _, part := range parts {
+		if part.Namespace == "" {
+			return bestPracticeCoverage{all: storeStateOf(part.State)}
+		}
+		byNamespace[part.Namespace] = storeStateOf(part.State)
+	}
+	return bestPracticeCoverage{byNamespace: byNamespace}
+}
+
+// storeStateOf maps a partition's readiness: loading or degraded past its
+// sync deadline is pending; skipped for permissions is unreadable.
+func storeStateOf(readiness refresh.ResourceReadiness) bestPracticeStoreState {
+	switch readiness {
 	case refresh.ResourceReadinessReady:
 		return bestPracticeStoreKnown
 	case refresh.ResourceReadinessPending, refresh.ResourceReadinessDegraded:
@@ -168,14 +196,65 @@ func (i *clusterBestPracticesIndex) selectorState(ctx context.Context, selectors
 	}
 }
 
+// in is the store's state in namespace; a namespace no partition reads is
+// unreadable.
+func (c bestPracticeCoverage) in(namespace string) bestPracticeStoreState {
+	if c.byNamespace == nil {
+		return c.all
+	}
+	if state, ok := c.byNamespace[namespace]; ok {
+		return state
+	}
+	return bestPracticeStoreUnreadable
+}
+
+// within narrows the coverage to one namespace, as Details explain only
+// what affects their object.
+func (c bestPracticeCoverage) within(namespace string) bestPracticeCoverage {
+	return bestPracticeCoverage{all: c.in(namespace)}
+}
+
+// namespacesIn lists the namespaces in state, sorted; every is true when
+// all of them are, so the notice need not name any.
+func (c bestPracticeCoverage) namespacesIn(state bestPracticeStoreState) (names []string, every bool) {
+	if c.byNamespace == nil {
+		return nil, c.all == state
+	}
+	for namespace, current := range c.byNamespace {
+		if current == state {
+			names = append(names, namespace)
+		}
+	}
+	sort.Strings(names)
+	return names, len(names) == len(c.byNamespace)
+}
+
+// coverage reads a store's partitions. It takes the store's lock, so it is
+// never called under the index's.
+func (i *clusterBestPracticesIndex) coverage(gvr schema.GroupVersionResource) bestPracticeCoverage {
+	if i.partitions == nil {
+		return bestPracticeCoverage{}
+	}
+	return coverageOf(i.partitions(gvr))
+}
+
+func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors) bestPracticeCoverage {
+	if !selectors.readable {
+		return bestPracticeCoverage{}
+	}
+	return i.coverage(selectors.gvr)
+}
+
 // bestPracticeJoinSet is one selecting kind's selectors for one read.
 type bestPracticeJoinSet struct {
 	kind, check string
-	state       bestPracticeStoreState
+	coverage    bestPracticeCoverage
 	byNamespace map[string][]labels.Selector
 }
 
-func (s bestPracticeJoinSet) known() bool { return s.state == bestPracticeStoreKnown }
+func (s bestPracticeJoinSet) knownIn(namespace string) bool {
+	return s.coverage.in(namespace) == bestPracticeStoreKnown
+}
 
 func (s bestPracticeJoinSet) selects(namespace string, podLabels map[string]string) bool {
 	set := labels.Set(podLabels)
@@ -187,17 +266,34 @@ func (s bestPracticeJoinSet) selects(namespace string, podLabels map[string]stri
 	return false
 }
 
-// issue says, in the table's notice, why the join check is missing. The
-// notice prefixes the kind ("Service: ...").
+// joinNotes word the notice for a join store that is not known everywhere:
+// where (" in a, b"), the check, and " there" when only some namespaces.
+var joinNotes = []struct {
+	state  bestPracticeStoreState
+	format string
+}{
+	{bestPracticeStoreUnreadable, "can't be listed%s, so the %s check is skipped%s"},
+	{bestPracticeStorePending, "still syncing%s; the %s check runs%s once they load"},
+}
+
+// issue says, in the table's notice, why the join check is missing and, when
+// only some namespaces are affected, which. The notice prefixes the kind
+// ("Service: ..."), and Details key notices by kind, so it is one issue.
 func (s bestPracticeJoinSet) issue() []ResourceQueryIssue {
-	switch s.state {
-	case bestPracticeStorePending:
-		return []ResourceQueryIssue{{Kind: s.kind, Message: "still syncing; the " + s.check + " check runs once they load"}}
-	case bestPracticeStoreUnreadable:
-		return []ResourceQueryIssue{{Kind: s.kind, Message: "can't be listed, so the " + s.check + " check is skipped"}}
-	default:
+	var notes []string
+	for _, note := range joinNotes {
+		names, every := s.coverage.namespacesIn(note.state)
+		switch {
+		case every:
+			notes = append(notes, fmt.Sprintf(note.format, "", s.check, ""))
+		case len(names) > 0:
+			notes = append(notes, fmt.Sprintf(note.format, " in "+strings.Join(names, ", "), s.check, " there"))
+		}
+	}
+	if len(notes) == 0 {
 		return nil
 	}
+	return []ResourceQueryIssue{{Kind: s.kind, Message: strings.Join(notes, "; ")}}
 }
 
 // bestPracticeJoin is the Services and budgets one read joins objects with.
@@ -206,18 +302,28 @@ type bestPracticeJoin struct {
 	services, budgets bestPracticeJoinSet
 }
 
-func (i *clusterBestPracticesIndex) joinFor(ctx context.Context, view bestPracticesView) bestPracticeJoin {
+// joinFor reads the selecting stores' coverage, so it runs outside the
+// index's lock.
+func (i *clusterBestPracticesIndex) joinFor(view bestPracticesView) bestPracticeJoin {
 	return bestPracticeJoin{
 		services: bestPracticeJoinSet{kind: i.services.kind, check: i.services.check,
-			state: i.selectorState(ctx, &i.services), byNamespace: view.services},
+			coverage: i.selectorCoverage(&i.services), byNamespace: view.services},
 		budgets: bestPracticeJoinSet{kind: i.budgets.kind, check: i.budgets.check,
-			state: i.selectorState(ctx, &i.budgets), byNamespace: view.budgets},
+			coverage: i.selectorCoverage(&i.budgets), byNamespace: view.budgets},
 	}
 }
 
-// failures is the object's failures with the join checks decided.
+// within narrows both join sets to one namespace.
+func (j bestPracticeJoin) within(namespace string) bestPracticeJoin {
+	j.services.coverage = j.services.coverage.within(namespace)
+	j.budgets.coverage = j.budgets.coverage.within(namespace)
+	return j
+}
+
+// failures is the object's failures with the join checks decided, each by
+// its store's state in the object's namespace.
 func (j bestPracticeJoin) failures(namespace string, result bestpractices.Result) []bestpractices.Failure {
-	answers := bestpractices.JoinAnswers{ServicesKnown: j.services.known(), BudgetsKnown: j.budgets.known()}
+	answers := bestpractices.JoinAnswers{ServicesKnown: j.services.knownIn(namespace), BudgetsKnown: j.budgets.knownIn(namespace)}
 	if answers.ServicesKnown && result.Join.NeedsServiceJoin() {
 		answers.SelectedByService = j.services.selects(namespace, result.Join.PodLabels)
 	}

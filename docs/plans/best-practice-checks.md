@@ -208,7 +208,9 @@ Details only (John, 2026-12-11), since most workloads don't meet restricted
    Service or budget change needs no re-ingest, only re-evaluation of the
    affected namespace, as with the serve-time metric join.
 4. **Namespace level for Security.** The strictest level across the namespace's
-   `enforce`, `audit` and `warn` labels, using `<mode>-version` when set. A
+   `enforce`, `audit` and `warn` labels, using `<mode>-version` when set
+   (changed 2026-12-13: each mode is its own policy, so a pinned version is not
+   lost behind a later one; see the architecture doc). A
    namespace that declares only `privileged` gets no Security findings; the other
    categories still apply. An unlabelled namespace is checked against baseline:
    the app treats baseline as good practice, whatever the cluster's admission

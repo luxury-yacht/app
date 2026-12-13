@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/kubectl/pkg/util/qos"
 	"k8s.io/utils/ptr"
 )
 
@@ -21,6 +22,11 @@ import (
 type Failure struct {
 	Check  CheckID
 	Detail string
+	// Since and Until bound the Pod Security Standards versions (v1 minor
+	// versions) a Security failure holds at: from Since up to, not including,
+	// Until; Until 0 is every later version, latest included. Both are 0 for
+	// the app's own checks, which hold at every version.
+	Since, Until int
 }
 
 // Result is the outcome of checking one object. A delegated object's pod spec
@@ -186,7 +192,7 @@ func controlledByTemplate(controller *metav1.OwnerReference) bool {
 
 func checkSpec(meta *metav1.ObjectMeta, spec *corev1.PodSpec) []Failure {
 	failures := securityFailures(meta, spec)
-	failures = append(failures, resourceFailures(spec.Containers)...)
+	failures = append(failures, resourceFailures(spec)...)
 	return append(failures, imageTagFailures(spec)...)
 }
 
@@ -195,29 +201,46 @@ func ordered(failures []Failure) Result {
 	return Result{Failures: failures}
 }
 
-// resourceFailures checks the containers the scheduler reserves resources for.
-// A limit without a request counts as a request: the API server sets the
-// request to the limit when the pod is created.
-func resourceFailures(containers []corev1.Container) []Failure {
+// resourceFailures checks the containers the scheduler reserves resources for,
+// the regular ones, and the pod's QoS class. Pod-level requests and limits
+// size every container that sets none of its own. A limit without a request
+// counts as a request: the API server sets the request to the limit when the
+// pod is created.
+func resourceFailures(spec *corev1.PodSpec) []Failure {
+	pod := sizing(spec.Resources)
 	var noMemoryLimit, noMemoryRequest, noCPURequest []string
-	bestEffort := len(containers) > 0
-	for _, container := range containers {
-		memoryLimit := hasQuantity(container.Resources.Limits, corev1.ResourceMemory)
-		memoryRequest := memoryLimit || hasQuantity(container.Resources.Requests, corev1.ResourceMemory)
-		cpuRequest := hasQuantity(container.Resources.Limits, corev1.ResourceCPU) ||
-			hasQuantity(container.Resources.Requests, corev1.ResourceCPU)
-		noMemoryLimit = appendIf(noMemoryLimit, !memoryLimit, container.Name)
-		noMemoryRequest = appendIf(noMemoryRequest, !memoryRequest, container.Name)
-		noCPURequest = appendIf(noCPURequest, !cpuRequest, container.Name)
-		bestEffort = bestEffort && !memoryRequest && !cpuRequest
+	for _, container := range spec.Containers {
+		own := sizing(&container.Resources)
+		noMemoryLimit = appendIf(noMemoryLimit, !pod.memoryLimit && !own.memoryLimit, container.Name)
+		noMemoryRequest = appendIf(noMemoryRequest, !pod.memoryRequest && !own.memoryRequest, container.Name)
+		noCPURequest = appendIf(noCPURequest, !pod.cpuRequest && !own.cpuRequest, container.Name)
 	}
 	var failures []Failure
 	failures = appendContainerFailure(failures, CheckNoMemoryLimit, noMemoryLimit)
 	failures = appendContainerFailure(failures, CheckNoMemoryRequest, noMemoryRequest)
-	if bestEffort {
+	// Kubernetes' own QoS rule: init containers count, and pod-level resources
+	// decide when the pod sets them.
+	if len(spec.Containers) > 0 && qos.ComputePodQOS(&corev1.Pod{Spec: *spec}) == corev1.PodQOSBestEffort {
 		failures = append(failures, Failure{Check: CheckBestEffort})
 	}
 	return appendContainerFailure(failures, CheckNoCPURequest, noCPURequest)
+}
+
+// resourceSizing is what one set of requests and limits reserves or caps.
+type resourceSizing struct {
+	memoryLimit, memoryRequest, cpuRequest bool
+}
+
+func sizing(resources *corev1.ResourceRequirements) resourceSizing {
+	if resources == nil {
+		return resourceSizing{}
+	}
+	memoryLimit := hasQuantity(resources.Limits, corev1.ResourceMemory)
+	return resourceSizing{
+		memoryLimit:   memoryLimit,
+		memoryRequest: memoryLimit || hasQuantity(resources.Requests, corev1.ResourceMemory),
+		cpuRequest:    hasQuantity(resources.Limits, corev1.ResourceCPU) || hasQuantity(resources.Requests, corev1.ResourceCPU),
+	}
 }
 
 func hasQuantity(list corev1.ResourceList, name corev1.ResourceName) bool {
