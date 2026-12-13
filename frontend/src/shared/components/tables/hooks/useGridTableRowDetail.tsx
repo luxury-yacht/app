@@ -20,6 +20,7 @@ import {
 import { getAppZoomFactor } from '@shared/utils/appZoom';
 import type React from 'react';
 import {
+  type CSSProperties,
   type RefObject,
   useCallback,
   useEffect,
@@ -118,7 +119,8 @@ interface RowDetailRowProps {
   groupClassName?: string;
   /** Virtual-mode offset; undefined in normal flow. */
   top?: number;
-  width?: number;
+  /** The parent's visible width (docked panels excluded); unmeasured is 0. */
+  viewportWidth: number;
   maxHeight: number;
   onHeight: (rowKey: string, height: number | null) => void;
   consumeScroll: (rowKey: string) => boolean;
@@ -132,7 +134,7 @@ function GridTableRowDetailRow({
   label,
   groupClassName,
   top,
-  width,
+  viewportWidth,
   maxHeight,
   onHeight,
   consumeScroll,
@@ -207,7 +209,12 @@ function GridTableRowDetailRow({
           id={getGridTableRowDetailId(rowKey)}
           className="gridtable-row-detail__content"
           aria-label={label}
-          style={{ width, maxHeight }}
+          style={
+            {
+              '--row-detail-view': viewportWidth > 0 ? `${viewportWidth}px` : undefined,
+              maxHeight,
+            } as CSSProperties
+          }
         >
           {children}
         </section>
@@ -227,10 +234,11 @@ interface RowDetailRendererOptions<T> {
   state: GridTableRowDetailState;
   getRowTop: (index: number) => number;
   /**
-   * The parent's view width with no docked panel narrowing it. A detail is
-   * that wide: it fills the view, and a docked panel doesn't shrink it.
+   * The parent's visible width, which a docked panel narrows. A detail is that
+   * wide, so its pinned left edge stays put through the parent's whole
+   * sideways scroll (GridTableRowDetail.css).
    */
-  undockedViewportWidth: number;
+  viewportWidth: number;
   viewportHeight: number;
   gridRef: RefObject<HTMLTableElement | null>;
   focusByIndex: (index: number) => void;
@@ -243,7 +251,7 @@ export function useGridTableRowDetailRenderer<T>({
   rowDetail,
   state,
   getRowTop,
-  undockedViewportWidth,
+  viewportWidth,
   viewportHeight,
   gridRef,
   focusByIndex,
@@ -295,7 +303,7 @@ export function useGridTableRowDetailRenderer<T>({
           label={rowDetail.getLabel(item)}
           groupClassName={rowDetail.getGroupClassName?.(item)}
           top={virtualized ? getRowTop(index + 1) - height : undefined}
-          width={undockedViewportWidth > 0 ? undockedViewportWidth : undefined}
+          viewportWidth={viewportWidth}
           maxHeight={Math.max(
             DETAIL_MIN_MAX_HEIGHT,
             Math.round(viewportHeight * DETAIL_MAX_VIEWPORT_SHARE)
@@ -319,8 +327,8 @@ export function useGridTableRowDetailRenderer<T>({
       reportHeight,
       returnFocus,
       rowDetail,
-      undockedViewportWidth,
       viewportHeight,
+      viewportWidth,
     ]
   );
 }

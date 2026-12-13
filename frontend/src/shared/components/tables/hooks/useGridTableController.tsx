@@ -542,7 +542,6 @@ export function useGridTableController<T>({
     getRowTop,
     scrollbarWidth,
     viewportWidth: tableViewportWidth,
-    undockedViewportWidth,
     viewportHeight,
   } = useGridTableVirtualization({
     data: tableData,
@@ -566,7 +565,7 @@ export function useGridTableController<T>({
     rowDetail,
     state: rowDetailState,
     getRowTop,
-    undockedViewportWidth,
+    viewportWidth: tableViewportWidth,
     viewportHeight,
     gridRef,
     focusByIndex,

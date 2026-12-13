@@ -63,8 +63,6 @@ export interface UseGridTableVirtualizationResult<T> {
   getRowTop: (index: number) => number;
   scrollbarWidth: number;
   viewportWidth: number;
-  /** The viewport width with no docked panel narrowing the table. */
-  undockedViewportWidth: number;
   viewportHeight: number;
 }
 
@@ -198,7 +196,6 @@ export function useGridTableVirtualization<T>({
 
   const {
     width: viewportWidth,
-    undockedWidth: undockedViewportWidth,
     height: viewportHeight,
     scrollbarWidth,
     scrollTop: virtualScrollTop,
@@ -381,7 +378,6 @@ export function useGridTableVirtualization<T>({
     getRowTop,
     scrollbarWidth,
     viewportWidth,
-    undockedViewportWidth,
     viewportHeight,
   };
 }

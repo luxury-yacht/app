@@ -213,7 +213,9 @@ describe('GridTable row detail', () => {
 
   // The same pod can be listed under two open rows (a CronJob and its Job); the
   // page must still carry each DOM id once, so id references stay unambiguous.
-  it('keeps an open row as wide as the view with no docked panel, whatever the columns or the panel do', async () => {
+  // The open row is pinned to the left edge; it can only stay put through the
+  // whole sideways scroll if it is no wider than the visible view.
+  it('keeps an open row as wide as the visible view as a panel docks, whatever the columns', async () => {
     const wideColumns: GridColumnDefinition<Row>[] = [
       { key: 'name', header: 'Name', width: 500, render: (row: Row) => row.name },
       { key: 'id', header: 'ID', width: 400, render: (row: Row) => row.id },
@@ -235,15 +237,17 @@ describe('GridTable row detail', () => {
       });
     };
 
+    const viewWidth = () => detail().style.getPropertyValue('--row-detail-view');
+
     // 900px of columns in a 600px view: the open row fills the view, no wider.
     await layout(600, 0);
-    expect(detail().style.width).toBe('600px');
-    // Docking a 250px panel narrows the view; the open row keeps its width.
+    expect(viewWidth()).toBe('600px');
+    // Docking a 250px panel narrows the view, and the open row with it.
     await layout(350, 250);
-    expect(detail().style.width).toBe('600px');
-    // Closing the panel leaves it as it was.
+    expect(viewWidth()).toBe('350px');
+    // Closing the panel widens it again.
     await layout(600, 0);
-    expect(detail().style.width).toBe('600px');
+    expect(viewWidth()).toBe('600px');
   });
 
   it('keeps DOM ids unique when open details list the same rows', async () => {
