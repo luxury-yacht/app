@@ -39,9 +39,8 @@ type bestPracticeStoreState int
 
 const (
 	// bestPracticeStoreUnreadable: the store can't be listed, so every
-	// namespace is held to baseline, a join check is skipped, or a source's
-	// rows are not served. It is the zero state, so a store nothing reported
-	// on is never trusted.
+	// namespace is held to baseline or a join check is skipped. It is the
+	// zero state, so a store nothing reported on is never trusted.
 	bestPracticeStoreUnreadable bestPracticeStoreState = iota
 	// bestPracticeStorePending: the store has not synced, so what depends on
 	// it is withheld: Security findings, or a join check.
@@ -163,7 +162,6 @@ func RegisterClusterBestPracticesDomain(
 // join check, as intake recorded it, before the joins, namespace levels and
 // ignore rules apply.
 type bestPracticeRecord struct {
-	owner        string
 	ref          resourcemodel.ResourceRef
 	metadata     *resourcemodel.ResourceTableMetadata
 	ageTimestamp int64
@@ -285,7 +283,7 @@ func (i *clusterBestPracticesIndex) namespaceSink() bestPracticesNamespaceSink {
 // recordFromBundle reads one object's check results. key is empty for a
 // bundle without this cluster's complete identity; record is nil for an
 // object that can fail no check or is checked through its controller.
-func (i *clusterBestPracticesIndex) recordFromBundle(owner string, bundle ingest.Bundle) (string, *bestPracticeRecord) {
+func (i *clusterBestPracticesIndex) recordFromBundle(bundle ingest.Bundle) (string, *bestPracticeRecord) {
 	catalog, ok := bundle.Catalog.(objectcatalog.Summary)
 	if !ok || !attentionRefBelongsToCluster(catalog.Ref, i.meta.ClusterID) {
 		return "", nil
@@ -296,7 +294,7 @@ func (i *clusterBestPracticesIndex) recordFromBundle(owner string, bundle ingest
 		return key, nil
 	}
 	return key, &bestPracticeRecord{
-		owner: owner, ref: catalog.Ref, metadata: catalog.Metadata,
+		ref: catalog.Ref, metadata: catalog.Metadata,
 		ageTimestamp: catalogCreationMillis(catalog), result: result,
 	}
 }
@@ -310,7 +308,7 @@ func catalogCreationMillis(catalog objectcatalog.Summary) int64 {
 }
 
 func (i *clusterBestPracticesIndex) upsertObject(owner string, bundle ingest.Bundle) {
-	key, record := i.recordFromBundle(owner, bundle)
+	key, record := i.recordFromBundle(bundle)
 	if key == "" {
 		return
 	}
@@ -322,7 +320,7 @@ func (i *clusterBestPracticesIndex) upsertObject(owner string, bundle ingest.Bun
 }
 
 func (i *clusterBestPracticesIndex) deleteObject(owner string, bundle ingest.Bundle) {
-	key, _ := i.recordFromBundle(owner, bundle)
+	key, _ := i.recordFromBundle(bundle)
 	if key == "" {
 		return
 	}
@@ -353,7 +351,7 @@ func (i *clusterBestPracticesIndex) putLocked(owner, key string, record *bestPra
 func (i *clusterBestPracticesIndex) replaceObjects(owner string, bundles []ingest.Bundle) {
 	next := make(map[string]*bestPracticeRecord, len(bundles))
 	for _, bundle := range bundles {
-		if key, record := i.recordFromBundle(owner, bundle); record != nil {
+		if key, record := i.recordFromBundle(bundle); record != nil {
 			next[key] = record
 		}
 	}
@@ -551,8 +549,7 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	view := b.index.view()
 	levels := b.index.namespaceLevels(view.namespacesSynced)
 	join := b.index.joinFor(view)
-	served := bestPracticeServed{kinds: servedBestPracticeKinds(sources), listed: b.index.objectCoverage()}
-	rows := bestPracticeRows(view, levels, join, served)
+	rows := bestPracticeRows(view, levels, join, servedBestPracticeKinds(sources))
 	capabilities := capabilitiesWithAvailableKinds(clusterBestPracticesQueryCapabilities(), sources)
 	adapter := bestPracticesQueryAdapter()
 	resolved := resolveTypedSnapshotPageViaStore(clusterBestPracticesDomainName, rows, query, adapter,
@@ -616,28 +613,6 @@ func bestPracticeNamespaceIssues(levels bestPracticeStoreState) []ResourceQueryI
 	}
 }
 
-// bestPracticeServed is what one build may serve: kinds whose source serves
-// rows, and records only from namespaces their source can list.
-type bestPracticeServed struct {
-	kinds  map[string]bool
-	listed map[string]bestPracticeCoverage
-}
-
-func (s bestPracticeServed) serves(record bestPracticeRecord) bool {
-	return s.kinds[record.ref.Kind] && s.listed[record.owner].in(record.ref.Namespace) != bestPracticeStoreUnreadable
-}
-
-// objectCoverage reads each object source's partitions, keyed like records'
-// owners, outside the index's lock.
-func (i *clusterBestPracticesIndex) objectCoverage() map[string]bestPracticeCoverage {
-	sources := bestPracticeObjectSources()
-	coverage := make(map[string]bestPracticeCoverage, len(sources))
-	for _, source := range sources {
-		coverage[source.gvr.String()] = i.coverage(source.gvr)
-	}
-	return coverage
-}
-
 func servedBestPracticeKinds(sources []typedTableResourceSource) map[string]bool {
 	served := make(map[string]bool, len(sources))
 	for _, source := range sources {
@@ -662,11 +637,11 @@ func (v bestPracticesView) standardFor(namespace string, levels bestPracticeStor
 
 // bestPracticeRows builds the served findings, in the view's default order:
 // worst check first, then name.
-func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, served bestPracticeServed) []BestPracticeFinding {
+func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, servedKinds map[string]bool) []BestPracticeFinding {
 	ignores := newBestPracticeIgnores(view.ignoreRules)
 	rows := make([]BestPracticeFinding, 0, len(view.records))
 	for _, record := range view.records {
-		if !served.serves(record) {
+		if !servedKinds[record.ref.Kind] {
 			continue
 		}
 		failures := view.standardFor(record.ref.Namespace, levels).Applicable(join.failures(record.ref.Namespace, record.result))

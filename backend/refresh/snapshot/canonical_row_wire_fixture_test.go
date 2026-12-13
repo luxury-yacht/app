@@ -132,12 +132,9 @@ func canonicalRowWireFixtures(t *testing.T) canonicalRowWireFixtureDocument {
 	require.NotNil(t, attentionRow)
 	practicesRef := resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: meta.ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: namespace, Name: "deployment-practices", UID: "deployment-practices-uid"})
 	practicesRows := bestPracticeRows(bestPracticesView{records: []bestPracticeRecord{{
-		ref: practicesRef, owner: DeploymentGVR.String(), ageTimestamp: created.UnixMilli(),
+		ref: practicesRef, ageTimestamp: created.UnixMilli(),
 		result: bestpractices.Result{Failures: []bestpractices.Failure{{Check: bestpractices.CheckImageTag, Detail: `app (app:latest)`}}},
-	}}}, bestPracticeStoreKnown, bestPracticeJoin{}, bestPracticeServed{
-		kinds:  map[string]bool{"Deployment": true},
-		listed: map[string]bestPracticeCoverage{DeploymentGVR.String(): {all: bestPracticeStoreKnown}},
-	})
+	}}}, bestPracticeStoreKnown, bestPracticeJoin{}, map[string]bool{"Deployment": true})
 	require.Len(t, practicesRows, 1)
 
 	catalogObject := &corev1.ConfigMap{ObjectMeta: canonicalFixtureObjectMeta("catalog-wire", namespace, created)}

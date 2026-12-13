@@ -328,6 +328,8 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 	a.restoreClusterStores(clusterMeta.ID, subsystem.Registry)
 	// Restore the ingest stores full + RV-stamped too, so each reflector resumes its watch
 	// from the persisted resourceVersion (a delta) instead of a full re-LIST when it starts.
+	// Only partitions the permission filter lets run are restored; at Start the maintained
+	// stores drop what they restored for any other namespace.
 	a.restoreClusterIngestStores(clusterMeta.ID, subsystem.IngestManager)
 	return subsystem, nil
 }

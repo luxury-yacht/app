@@ -3,6 +3,7 @@ package snapshot
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -811,9 +812,10 @@ type maintainedStoreSink[T any] struct {
 }
 
 var (
-	_ ingest.BundleReplacer = (*maintainedStoreSink[NodeSummary])(nil)
-	_ ingest.Replacer       = (*maintainedStoreSink[NodeSummary])(nil)
-	_ ingest.RelistBoundary = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.BundleReplacer    = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.Replacer          = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.RelistBoundary    = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.PartitionRetainer = (*maintainedStoreSink[NodeSummary])(nil)
 )
 
 func (s *maintainedStoreSink[T]) Upsert(tableRow interface{}) {
@@ -865,6 +867,22 @@ func (s *maintainedStoreSink[T]) ReplaceBundles(bundles []ingest.Bundle) {
 func (s *maintainedStoreSink[T]) DeleteBundle(bundle ingest.Bundle) {
 	if summary := catalogOf(bundle); summary != nil {
 		s.remove(keyFromCatalog(*summary), summary)
+	}
+}
+
+// RetainPartitions drops this source's rows outside the namespaces its
+// reflectors feed. They were restored from the store's own spill, and no
+// relist will ever remove them.
+func (s *maintainedStoreSink[T]) RetainPartitions(namespaces []string) {
+	if slices.Contains(namespaces, "") {
+		return
+	}
+	owns := s.owns
+	removed := s.store.removeWhere(func(row T) bool {
+		return (owns == nil || owns(row)) && !slices.Contains(namespaces, s.store.adapter.Namespace(row))
+	})
+	if len(removed) > 0 {
+		s.publish.ring(s.publish.redefined())
 	}
 }
 
@@ -931,6 +949,23 @@ func catalogOf(bundle ingest.Bundle) *objectcatalog.Summary {
 		return &summary
 	}
 	return nil
+}
+
+// removeWhere deletes the rows matching remove and returns them, bumping the
+// version only when something was removed.
+func (m *typedMaintainedStore[T]) removeWhere(remove func(T) bool) []T {
+	var removed []T
+	for _, row := range m.store.Snapshot() {
+		if remove(row) {
+			removed = append(removed, row)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	m.store.ReplaceWhere(nil, remove)
+	m.bumpSinkVersion()
+	return removed
 }
 
 // bumpSinkVersion advances the snapshot version by one on every sink mutation.

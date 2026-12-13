@@ -311,6 +311,39 @@ func TestClusterAttentionIndexPrunesPersistedIgnoreWhenInitialOwnerSnapshotOmits
 	require.Empty(t, index.IgnoreRules().ObjectFindings)
 }
 
+// Start tells a source which namespaces it feeds; Attention drops that
+// owner's findings elsewhere, since nothing will refresh them. The objects may
+// still exist, so the user's saved ignore rules stay.
+func TestClusterAttentionIndexRetainDropsFindingsButKeepsIgnores(t *testing.T) {
+	now := time.Date(2026, time.July, 16, 12, 0, 0, 0, time.UTC)
+	index := newTestAttentionIndex(ClusterMeta{ClusterID: "cluster-a", ClusterName: "A"}, func() time.Time { return now })
+	t.Cleanup(index.stopForTest)
+	index.registerOwnerKind("pods", "Pod")
+	restarting := func(namespace, name string) attentionSourceRecord {
+		return attentionSourceRecord{
+			Ref: attentionTestRef("Pod", namespace, name), Source: attentionSourcePod,
+			Status: "Running", StatusPresentation: "ready", Restarts: 3,
+			AgeTimestamp: now.Add(-time.Hour).UnixMilli(),
+		}
+	}
+	ignored := restarting("team-a", "ignored")
+	var pruned []resourcemodel.ResourceRef
+	index.SetIgnoredObjectPruner(func(ref resourcemodel.ResourceRef) { pruned = append(pruned, ref) })
+	index.SetIgnoreRules(AttentionIgnoreRules{ObjectFindings: []AttentionObjectFindingIgnore{{Ref: ignored.Ref, FindingType: "restarts"}}})
+	index.UpsertSource("pods", ignored)
+	index.UpsertSource("pods", restarting("team-a", "checkout"))
+	index.UpsertSource("pods", restarting("team-b", "billing"))
+	require.Len(t, index.Snapshot(), 2)
+
+	index.retainOwnerNamespaces("pods", []string{"team-b"})
+
+	findings := index.Snapshot()
+	require.Len(t, findings, 1)
+	require.Equal(t, "billing", findings[0].Ref.Name)
+	require.Empty(t, pruned)
+	require.Equal(t, []AttentionObjectFindingIgnore{{Ref: ignored.Ref, FindingType: "restarts"}}, index.IgnoreRules().ObjectFindings)
+}
+
 func TestClusterAttentionIndexDoesNotPruneIgnoresWhenOwnerIsUnavailable(t *testing.T) {
 	index := newTestAttentionIndex(ClusterMeta{ClusterID: "cluster-a"}, time.Now)
 	t.Cleanup(index.stopForTest)

@@ -162,8 +162,7 @@ func (i *clusterBestPracticesIndex) budgetSink() bestPracticesSelectorSink {
 // bestPracticeCoverage is a store's state in each namespace for one read:
 // one state for every namespace when a cluster-wide partition feeds the
 // store, otherwise each scoped partition's own. A permission-skipped
-// partition is unreadable even when its rows were restored from spill. The
-// zero coverage is unreadable everywhere.
+// partition is unreadable. The zero coverage is unreadable everywhere.
 type bestPracticeCoverage struct {
 	all         bestPracticeStoreState
 	byNamespace map[string]bestPracticeStoreState

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -779,6 +780,31 @@ func (i *clusterAttentionIndex) DeleteSource(owner string, ref resourcemodel.Res
 	}
 }
 
+// retainOwnerNamespaces drops the owner's sources and findings outside
+// namespaces ("" is every namespace). The objects may still exist, so saved
+// ignore rules are kept.
+func (i *clusterAttentionIndex) retainOwnerNamespaces(owner string, namespaces []string) {
+	if i == nil || slices.Contains(namespaces, "") {
+		return
+	}
+	outside := func(ref resourcemodel.ResourceRef) bool {
+		return !slices.Contains(namespaces, ref.Namespace)
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for key := range i.owners[owner] {
+		if outside(i.sources[key].record.Ref) {
+			i.deleteSourceLocked(owner, key)
+		}
+	}
+	for key, finding := range i.healthFindings {
+		if _, owned := i.ownerKinds[owner][finding.Ref.Kind]; owned && outside(finding.Ref) {
+			i.applyHealthFindingLocked(key, nil)
+		}
+	}
+	i.armTimerLocked()
+}
+
 // ReplaceFinalizerBlockers replaces the catalog-owned lifecycle component for
 // this cluster. Health and lifecycle causes for the same concrete object are
 // merged into one Attention row.
@@ -1389,6 +1415,13 @@ func (s attentionBundleSink) DeleteBundle(bundle ingest.Bundle) {
 
 func (s attentionBundleSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.ReplaceSource(s.owner, attentionRecordsFromBundles(s.source, bundles))
+}
+
+// RetainPartitions drops the owner's findings outside the namespaces its
+// reflectors feed. Attention restores findings from its own spill, and no
+// relist will ever remove those.
+func (s attentionBundleSink) RetainPartitions(namespaces []string) {
+	s.index.retainOwnerNamespaces(s.owner, namespaces)
 }
 
 // SeedBundles rebuilds the owner's source records from the bundles restored

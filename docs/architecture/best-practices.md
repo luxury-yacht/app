@@ -114,15 +114,16 @@ settles; a permission-skipped store counts as settled.
 | Namespaces | Security findings are withheld | every namespace is held to baseline |
 | Services | the readiness probe check is withheld there | that check is skipped there |
 | PodDisruptionBudgets | the budget check is withheld there | that check is skipped there |
-| Pods and workloads | their restored rows are served | their rows are not served |
+| Pods and workloads | their restored rows are served | nothing is restored |
 
 Store state comes from the ingest manager's `PartitionReadinessFor`, read per
 namespace: a namespace-scoped store relists per namespace and never sends a
 full set, and partial RBAC can list one namespace and not another. A
 cluster-wide partition covers every namespace; a namespace no partition reads
-can't be listed; degraded past the sync deadline counts as syncing. Rows a
-permission-skipped partition restored from spill stay in its store, since no
-relist comes to remove them, so the index drops them when it serves.
+can't be listed; degraded past the sync deadline counts as syncing. A
+re-warm restores only partitions that will relist
+([data layer](data-layer.md)), so no store holds rows from a namespace that
+can't be listed.
 
 Each Service, budget or namespace case adds an issue to the table's
 partial-data notice ("Namespace: ...", "Service: ...",

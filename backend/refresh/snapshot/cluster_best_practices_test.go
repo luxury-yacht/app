@@ -832,31 +832,6 @@ func TestBestPracticesRingWhenASelectorChanges(t *testing.T) {
 	require.Equal(t, 4, rings(), "a relist that keeps every selector changes nothing")
 }
 
-// Rows restored from spill for a namespace the identity can no longer list
-// are not served: that namespace's relist never comes to remove them. A
-// namespace still syncing keeps its restored rows until its relist lands.
-func TestBestPracticesServeOnlyNamespacesTheirSourceCanList(t *testing.T) {
-	f := newBestPracticesFixture(t, true)
-	f.syncNamespaces(t, bestPracticesNamespace("denied", nil), bestPracticesNamespace("listed", nil), bestPracticesNamespace("syncing", nil))
-	project := NewDeploymentIngestProjector(f.meta)
-	f.index.objectSink(DeploymentGVR).SeedBundles([]ingest.Bundle{
-		projectedBundle(t, project, bestPracticesDeployment("denied", "denied-web", unsizedSpec())),
-		projectedBundle(t, project, bestPracticesDeployment("listed", "listed-web", unsizedSpec())),
-		projectedBundle(t, project, bestPracticesDeployment("syncing", "syncing-web", unsizedSpec())),
-	})
-	f.parts[DeploymentGVR] = []ingest.PartitionReadiness{
-		{Namespace: "denied", State: refresh.ResourceReadinessUnavailable},
-		{Namespace: "listed", State: refresh.ResourceReadinessReady},
-		{Namespace: "syncing", State: refresh.ResourceReadinessPending},
-	}
-
-	payload := f.build(t, nil, "?limit=50")
-	require.Nil(t, bestPracticeRow(payload, "Deployment", "denied-web"))
-	require.NotNil(t, bestPracticeRow(payload, "Deployment", "listed-web"))
-	require.NotNil(t, bestPracticeRow(payload, "Deployment", "syncing-web"))
-	require.Equal(t, 2, payload.Total, "counts and facets come from the served rows")
-}
-
 // Budgets listed in one namespace say nothing about another. Where budgets
 // can't be listed or haven't synced, the budget check is skipped or withheld
 // in that namespace only, and the view and Details say where.

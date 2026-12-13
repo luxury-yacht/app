@@ -101,12 +101,23 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
     or the source records behind Attention's spilled findings, for stores whose
     rows keep what those records read) implements
     `BundleSeeder`. Its seed arrives under the write lock, before any live
-    delta.
-- **Settled is not knowledge.** Two signals look complete without being so:
-  - `HasSyncedFor` is true after a deadline degrade.
-  - `RawHasSyncedFor` is true after a restore whose source the permission
-    filter then skips.
-
+    delta. A `ScopedBundleSeeder` also learns which partitions the spill
+    covered.
+  - Restore keeps only the rows of partitions that will run. `RestoreStores`
+    applies the permission filter to each kind it has a spill for, and Start
+    reuses that decision. A row of a denied namespace, or of one that left the
+    scope, would never be relisted away. A sink that restored state from its
+    own spill (maintained tables, Attention) implements `PartitionRetainer`.
+    Start tells it which namespaces its kind feeds, before that kind's
+    reflectors run, and it drops that kind's rows elsewhere. That call is not
+    a delete: Attention keeps saved ignore rules. Attention's catalog-owned
+    findings (finalizer blockers, reported statuses) belong to no single kind;
+    they are replaced at the catalog's first full sync.
+- **Settled is not knowledge.** `HasSyncedFor` is true after a deadline
+  degrade. A restore marks synced only the partitions the spill covered, and
+  the store only when it covered all of them. A namespace added to the scope
+  therefore reads as syncing until it lists, and so does a cluster-wide
+  reflector restored from a scoped spill, which relists instead of resuming.
   A decision that treats a missing row as an authoritative absence needs
   `Ready` readiness on every partition it covers (`ingestRowsComplete` in
   `snapshot/ingest_readiness.go`). The workloads HPA flag and the object-map
@@ -311,6 +322,10 @@ and access reviews, not object-state queries).
     the consumer still sees the full set;
   - an expired version (`WatchGap`, 410), whose relist reaches the same
     consumer.
+
+  `TestRewarmServesNothingFromNamespacesNoLongerListable` re-warms after a
+  namespace is revoked. It covers a maintained table, an ingest-fed view, and
+  Attention's own spill.
 
   A replacer with removal side effects also has a watch-gap test: an object
   deleted during the gap loses its side effect, and the survivors are

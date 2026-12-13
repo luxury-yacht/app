@@ -72,9 +72,9 @@ func TestSpillRestoreBundlesRoundTrip(t *testing.T) {
 	require.NoError(t, orig.SpillBundles(path))
 
 	restored := bundleProjectingStore(false)
-	rv, _, err := restored.RestoreBundles(path)
+	resume, err := restored.RestoreBundles(path, []string{""})
 	require.NoError(t, err)
-	require.Equal(t, "12", rv, "RestoreBundles returns the persisted RV for the resume")
+	require.Equal(t, map[string]string{"": "12"}, resume, "RestoreBundles returns the persisted RV for the resume")
 	require.Equal(t, "12", restored.LastStoreSyncResourceVersion())
 	require.True(t, restored.HasSynced(), "a restored store is serveable (synced) for resume")
 
@@ -102,7 +102,7 @@ func TestSpillRestoreBundlesRetainsTableHalf(t *testing.T) {
 	require.NoError(t, orig.SpillBundles(path))
 
 	restored := bundleProjectingStore(true)
-	_, _, err := restored.RestoreBundles(path)
+	_, err := restored.RestoreBundles(path, []string{""})
 	require.NoError(t, err)
 
 	got := map[string]int{}
@@ -117,7 +117,7 @@ func TestSpillRestoreBundlesRetainsTableHalf(t *testing.T) {
 // file — the caller treats the error as "skip → full sync".
 func TestRestoreBundlesMissingFileErrors(t *testing.T) {
 	store := bundleProjectingStore(false)
-	_, _, err := store.RestoreBundles(filepath.Join(t.TempDir(), "does-not-exist.bundles"))
+	_, err := store.RestoreBundles(filepath.Join(t.TempDir(), "does-not-exist.bundles"), []string{""})
 	require.Error(t, err)
 	require.False(t, store.HasSynced(), "a failed restore leaves the store unsynced (it will full-sync)")
 }

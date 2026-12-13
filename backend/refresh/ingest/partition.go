@@ -45,7 +45,7 @@ func (s *ProjectingStore) PartitionView(namespace string) *StorePartitionView {
 // delegates to the classic Replace.
 func (s *ProjectingStore) ReplacePartition(namespace string, list []interface{}, resourceVersion string) error {
 	if namespace == "" {
-		return s.replaceUnpartitioned(list, resourceVersion)
+		return s.Replace(list, resourceVersion)
 	}
 
 	s.mu.Lock()
@@ -62,16 +62,6 @@ func (s *ProjectingStore) ReplacePartition(namespace string, list []interface{},
 	s.markPartitionSyncedLocked(namespace)
 	s.rebuildIndexesLocked()
 	s.emitRelistBoundary(false, namespace)
-	return nil
-}
-
-func (s *ProjectingStore) replaceUnpartitioned(list []interface{}, resourceVersion string) error {
-	if err := s.Replace(list, resourceVersion); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.markPartitionSyncedLocked("")
-	s.mu.Unlock()
 	return nil
 }
 

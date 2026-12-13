@@ -141,6 +141,12 @@ type entry struct {
 
 	// dynamic is present only for sources admitted after startup.
 	dynamic *dynamicSource
+
+	// partitionsDecided latches once the permission filter has decided which
+	// parts run: at RestoreStores when a spill is restored, otherwise at
+	// Start. Both must agree, or rows restored for a part Start then skips
+	// would never be relisted away.
+	partitionsDecided atomic.Bool
 }
 
 type ingestLaunchEntry struct {
@@ -163,9 +169,9 @@ type ingestPart struct {
 	// before the reflector's full sync. Empty launches the reflector directly.
 	resumeRV string
 
-	// skipped latches true when Start declines to launch this part because the
-	// permission filter reports the identity cannot list/watch the kind in the
-	// part's namespace. A skipped part is excluded from the store's expected
+	// skipped latches true when the permission filter reports the identity
+	// cannot list/watch the kind in the part's namespace, so Start does not
+	// launch it. A skipped part is excluded from the store's expected
 	// partitions, so one denied namespace never blanks or blocks the others.
 	skipped atomic.Bool
 }
@@ -224,11 +230,12 @@ type IngestManager struct {
 	startedAt    time.Time
 
 	// permissionFilter, when set, reports whether the identity may list+watch a kind
-	// in the given namespace ("" = cluster-wide). Start skips (does not launch) any
-	// part it returns false for, so a denied kind — or a single denied namespace of a
-	// scoped kind — is excluded from readiness immediately rather than 403-retrying
-	// for the whole sync deadline. nil leaves every reflector enabled (the default for
-	// tests and any caller that does not gate on permissions).
+	// in the given namespace ("" = cluster-wide). RestoreStores or Start, whichever
+	// runs first, skips (does not restore or launch) any part it returns false for, so
+	// a denied kind — or a single denied namespace of a scoped kind — is excluded from
+	// readiness immediately rather than 403-retrying for the whole sync deadline. nil
+	// leaves every reflector enabled (the default for tests and any caller that does
+	// not gate on permissions).
 	permissionFilter func(group, resource, namespace string) bool
 
 	// scope is the cluster's configured namespace scope
@@ -560,9 +567,10 @@ func exampleObjectFor(gvk schema.GroupVersionKind) (apiruntime.Object, bool) {
 	return nil, false
 }
 
-// SetPermissionFilter installs the predicate Start uses to decide whether to launch
-// each part's reflector (namespace "" = cluster-wide). It must be called before
-// Start. A nil filter (the default) launches every reflector. See permissionFilter.
+// SetPermissionFilter installs the predicate that decides whether each part's
+// reflector runs (namespace "" = cluster-wide). It must be called before
+// RestoreStores and Start: the first of them decides, once per kind. A nil filter
+// (the default) launches every reflector. See permissionFilter.
 func (m *IngestManager) SetPermissionFilter(fn func(group, resource, namespace string) bool) {
 	m.mu.Lock()
 	m.permissionFilter = fn
@@ -627,10 +635,13 @@ func (m *IngestManager) markStarted() {
 }
 
 func launchIngestEntry(runCtx context.Context, launch ingestLaunchEntry, filter func(string, string, string) bool) {
-	launched := permittedIngestPartitions(launch, filter)
+	launched := decidePartitions(launch.gvr, launch.e, filter)
 	// Expected partitions must be declared BEFORE any reflector of the entry
 	// runs, so the store's sync gate counts exactly the launched set.
 	launch.e.store.SetExpectedPartitions(launched)
+	// Sinks that restored state of their own drop other namespaces before
+	// the first relist reaches them.
+	launch.e.store.RetainPartitions(launched)
 	launchIngestPartitions(runCtx, launch.e)
 }
 
@@ -647,14 +658,21 @@ func runIngestPartition(ctx context.Context, part *ingestPart) {
 	runWithResume(ctx, part.lw, part.view, part.resumeRV, func() { part.reflector.Run(ctx.Done()) })
 }
 
-func permittedIngestPartitions(launch ingestLaunchEntry, filter func(string, string, string) bool) []string {
-	launched := make([]string, 0, len(launch.e.parts))
-	for _, part := range launch.e.parts {
-		if !ingestNamespacePermitted(launch.gvr, part.namespace, filter) {
-			part.skipped.Store(true)
-			continue
+// decidePartitions applies the permission filter to the entry's parts once and
+// returns the namespaces of the parts that run.
+func decidePartitions(gvr schema.GroupVersionResource, e *entry, filter func(string, string, string) bool) []string {
+	if e.partitionsDecided.CompareAndSwap(false, true) {
+		for _, part := range e.parts {
+			if !ingestNamespacePermitted(gvr, part.namespace, filter) {
+				part.skipped.Store(true)
+			}
 		}
-		launched = append(launched, part.namespace)
+	}
+	launched := make([]string, 0, len(e.parts))
+	for _, part := range e.parts {
+		if !part.skipped.Load() {
+			launched = append(launched, part.namespace)
+		}
 	}
 	return launched
 }
@@ -773,32 +791,46 @@ func (m *IngestManager) SpillStores(dir string) error {
 }
 
 // RestoreStores restores each (non-on-demand) entry's store from its per-GVR file under dir
-// and, on success, sets the entry's resumeRV so Start resumes that kind's watch from the
-// persisted RV instead of a full re-LIST. It registers the projected types first. Best-effort
-// and safe-by-default: a missing/corrupt file or an unregistered type leaves resumeRV empty,
-// so that kind full-syncs. Must be called before Start.
+// and, on success, sets each restored part's resumeRV so Start resumes that part's watch from
+// the persisted RV instead of a full re-LIST. It registers the projected types first.
+// Best-effort and safe-by-default: a missing/corrupt file or an unregistered type leaves
+// resumeRV empty, so that kind full-syncs. It decides which parts run, as Start would, and
+// restores only those parts' rows, so SetPermissionFilter must come first. Must be called
+// before Start.
 func (m *IngestManager) RestoreStores(dir string) {
 	m.registerGobTypes()
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	filter := m.permissionFilter
+	entries := make(map[schema.GroupVersionResource]*entry, len(m.entries))
 	for gvr, e := range m.entries {
-		if e.onDemand.Load() {
-			continue
+		if !e.onDemand.Load() {
+			entries[gvr] = e
 		}
-		rv, partitionRVs, err := e.store.RestoreBundles(filepath.Join(dir, ingestSpillFileName(gvr)))
-		if err != nil {
-			continue
-		}
-		for _, part := range e.parts {
-			if part.namespace == "" {
-				// Legacy cluster-wide resume: the store-level RV.
-				part.resumeRV = rv
-				continue
-			}
-			// A scoped part resumes only from ITS namespace's persisted RV; a
-			// missing entry (scope changed since the spill) means full sync.
-			part.resumeRV = partitionRVs[part.namespace]
-		}
+	}
+	m.mu.Unlock()
+	// The filter may ask the API server, so it runs outside the manager lock.
+	for gvr, e := range entries {
+		restoreEntry(filepath.Join(dir, ingestSpillFileName(gvr)), gvr, e, filter)
+	}
+}
+
+// restoreEntry restores one kind's runnable parts from its spill at path and
+// sets their resume versions. A kind with no spill is left for Start to
+// decide, so a first connect asks nothing more at build time.
+func restoreEntry(path string, gvr schema.GroupVersionResource, e *entry, filter func(string, string, string) bool) {
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	launched := decidePartitions(gvr, e, filter)
+	if len(launched) == 0 {
+		return
+	}
+	resume, err := e.store.RestoreBundles(path, launched)
+	if err != nil {
+		return
+	}
+	for _, part := range e.parts {
+		part.resumeRV = resume[part.namespace]
 	}
 }
 
