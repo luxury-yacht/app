@@ -1,6 +1,7 @@
 import {
   ApiResourcesIcon,
   AttentionIcon,
+  BestPracticesIcon,
   BrowseIcon,
   CategoryIcon,
   EventsIcon,
@@ -22,6 +23,7 @@ const SHARED_VIEW_ICONS = {
 const CLUSTER_VIEW_ICONS: Partial<Record<ClusterViewType, React.FC<IconProps>>> = {
   ...SHARED_VIEW_ICONS,
   attention: AttentionIcon,
+  'best-practices': BestPracticesIcon,
   'api-resources': ApiResourcesIcon,
   identities: IdentitiesIcon,
 };
