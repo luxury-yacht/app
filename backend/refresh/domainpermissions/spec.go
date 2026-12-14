@@ -61,12 +61,13 @@ const (
 // requirements describe resources that resource streams must be able to list
 // and watch.
 type Policy struct {
-	Domain   string
-	Mode     Mode
-	Reason   string
-	Runtime  []permissions.ResourceRequirement
-	Optional []permissions.ResourceRequirement
-	Stream   []permissions.ResourceRequirement
+	TrackPartitions bool
+	Domain          string
+	Mode            Mode
+	Reason          string
+	Runtime         []permissions.ResourceRequirement
+	Optional        []permissions.ResourceRequirement
+	Stream          []permissions.ResourceRequirement
 }
 
 // Resource describes one Kubernetes resource used by a refresh domain. Group
@@ -90,10 +91,11 @@ type Composition struct {
 }
 
 type policySpec struct {
-	Domain  string
-	Mode    Mode
-	Reason  string
-	Runtime []Resource
+	TrackPartitions bool
+	Domain          string
+	Mode            Mode
+	Reason          string
+	Runtime         []Resource
 	// Optional resources are read sources the domain does not require: each is
 	// checked per read and reported in AllowedResources, but never denies the
 	// domain or holds its feed readiness.
@@ -161,6 +163,21 @@ func StreamRequirementsByDomain() map[string][]permissions.ResourceRequirement {
 	return result
 }
 
+// PartitionResources lists the sources whose domains need exact namespace
+// decisions for both live reads and generation revalidation.
+func PartitionResources() map[string]bool {
+	resources := make(map[string]bool)
+	for _, spec := range policySpecs {
+		if !spec.TrackPartitions {
+			continue
+		}
+		for _, r := range spec.Runtime {
+			resources[permissions.ResourceKey(r.Group, r.Resource)] = true
+		}
+	}
+	return resources
+}
+
 // PreflightRequirements returns the full domain permission set used to warm the
 // permission cache before registration and runtime checks.
 func PreflightRequirements() []permissions.ResourceRequirement {
@@ -192,12 +209,13 @@ func buildPolicies() []Policy {
 	result := make([]Policy, 0, len(policySpecs))
 	for _, spec := range policySpecs {
 		result = append(result, Policy{
-			Domain:   spec.Domain,
-			Mode:     spec.Mode,
-			Reason:   spec.Reason,
-			Runtime:  listRequirements(spec.Runtime),
-			Optional: listRequirements(spec.Optional),
-			Stream:   listWatchRequirements(spec.Stream),
+			TrackPartitions: spec.TrackPartitions,
+			Domain:          spec.Domain,
+			Mode:            spec.Mode,
+			Reason:          spec.Reason,
+			Runtime:         listRequirements(spec.Runtime),
+			Optional:        listRequirements(spec.Optional),
+			Stream:          listWatchRequirements(spec.Stream),
 		})
 	}
 	return result
@@ -432,9 +450,10 @@ var policySpecs = []policySpec{
 		// Security levels; without them every namespace is held to baseline.
 		// Services and budgets only feed the join checks, which are skipped
 		// without them.
-		Domain: "cluster-best-practices",
-		Mode:   ModeAny,
-		Reason: "best practices sources",
+		Domain:          "cluster-best-practices",
+		TrackPartitions: true,
+		Mode:            ModeAny,
+		Reason:          "best practices sources",
 		Runtime: []Resource{
 			fromIdentity(pods.Identity),
 			fromIdentity(deployment.Identity),

@@ -238,13 +238,21 @@ func (i *clusterBestPracticesIndex) coverage(gvr schema.GroupVersionResource) be
 	return coverageOf(i.partitions(gvr))
 }
 
-// selectorCoverage is a selecting store's coverage, unreadable everywhere
-// when the read may not use it.
-func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors, readable bool) bestPracticeCoverage {
-	if !readable {
+// Read readiness before copying the selectors. A concurrent initial LIST
+// may make this read conservative, but cannot turn an older empty copy into
+// proof that no selector matched. Each partition also needs current access.
+func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors, access bestPracticeAccess) bestPracticeCoverage {
+	if !selectors.readable {
 		return bestPracticeCoverage{}
 	}
-	return i.coverage(selectors.gvr)
+	coverage := i.coverage(selectors.gvr)
+	if coverage.byNamespace == nil {
+		coverage.all = min(coverage.all, access(selectors.gvr, ""))
+	}
+	for namespace, state := range coverage.byNamespace {
+		coverage.byNamespace[namespace] = min(state, access(selectors.gvr, namespace))
+	}
+	return coverage
 }
 
 // bestPracticeJoinSet is one selecting kind's selectors for one read.
@@ -304,14 +312,12 @@ type bestPracticeJoin struct {
 	services, budgets bestPracticeJoinSet
 }
 
-// joinFor reads the selecting stores' coverage, so it runs outside the
-// index's lock.
 func (i *clusterBestPracticesIndex) joinFor(view bestPracticesView, readable bestPracticeReadable) bestPracticeJoin {
 	return bestPracticeJoin{
 		services: bestPracticeJoinSet{kind: i.services.kind, check: i.services.check,
-			coverage: i.selectorCoverage(&i.services, readable.services), byNamespace: view.services},
+			coverage: readable.services, byNamespace: view.services},
 		budgets: bestPracticeJoinSet{kind: i.budgets.kind, check: i.budgets.check,
-			coverage: i.selectorCoverage(&i.budgets, readable.budgets), byNamespace: view.budgets},
+			coverage: readable.budgets, byNamespace: view.budgets},
 	}
 }
 

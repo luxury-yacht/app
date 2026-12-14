@@ -12,7 +12,12 @@ import {
 import { errorHandler } from '@utils/errorHandler';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requestRefreshDomainState } from '@/core/data-access';
-import { type RefreshFailure, refreshFailureOf } from '@/core/refresh/refreshFailure';
+import { eventBus } from '@/core/events';
+import {
+  isPermissionDenied,
+  type RefreshFailure,
+  refreshFailureOf,
+} from '@/core/refresh/refreshFailure';
 import type { ScopeSelector } from '@/core/refresh/scopeSelector';
 import type {
   CanonicalResourceRef,
@@ -412,8 +417,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [appliedHardResetIdentity, setAppliedHardResetIdentity] = useState(queryHardResetIdentity);
   // The query scope the rows on screen came from.
   const [appliedScope, setAppliedScope] = useState<string | null>(null);
-  if (appliedHardResetIdentity !== queryHardResetIdentity) {
-    setAppliedHardResetIdentity(queryHardResetIdentity);
+  const discardPage = useCallback(() => {
     setAppliedScope(null);
     setRows([]);
     setPayload(null);
@@ -426,7 +430,41 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     setAnchorIntent(null);
     setAnchorArmed(false);
     setAnchorResult(null);
+  }, []);
+  if (appliedHardResetIdentity !== queryHardResetIdentity) {
+    setAppliedHardResetIdentity(queryHardResetIdentity);
+    discardPage();
+    setError(null);
   }
+
+  const discardAccess = useCallback(() => {
+    sharedPageRef.current = null;
+    pendingNavigationRef.current = null;
+    discardPage();
+    resetPage();
+    setRequestToken(null);
+    setStartRankIntent(null);
+  }, [discardPage, resetPage]);
+
+  // Invalidate in-flight reads immediately, including a read whose scope
+  // remains identical after a permission or namespace change.
+  const accessEpoch = useRef(0);
+  useEffect(() => {
+    const invalidate = (event: { clusterId: string }) => {
+      if (event.clusterId !== clusterId) {
+        return;
+      }
+      accessEpoch.current++;
+      discardAccess();
+      setWarmupAttempt((attempt) => attempt + 1);
+    };
+    const offPermissions = eventBus.on('cluster:permissions-changed', invalidate);
+    const offScope = eventBus.on('cluster:scope-changed', invalidate);
+    return () => {
+      offPermissions();
+      offScope();
+    };
+  }, [clusterId, discardAccess]);
 
   // Soft reset — filters, sort, or page size changed within the SAME
   // cluster/resource. (Live-data identity is deliberately NOT part of this
@@ -563,19 +601,27 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     }
     let cancelled = false;
     const identityAtRequest = queryIdentityRef.current;
+    const accessAtRequest = accessEpoch.current;
 
     setLoading(true);
     setError(null);
 
     const handleFailure = (failure: RefreshFailure) => {
-      revertFailedNavigation();
+      if (isPermissionDenied(failure)) {
+        discardAccess();
+      } else {
+        revertFailedNavigation();
+      }
       setError(failure);
       setLoaded(true);
     };
     void executeQueryPageRequest(
       { domain, scope, label, reason: 'user', preserveState: false },
       {
-        isCurrent: () => !cancelled && queryIdentityRef.current === identityAtRequest,
+        isCurrent: () =>
+          !cancelled &&
+          queryIdentityRef.current === identityAtRequest &&
+          accessEpoch.current === accessAtRequest,
         onResult: (result) =>
           dispatchTypedQueryResult<TPayload>(result, {
             onWarmup: () => {
@@ -616,6 +662,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   }, [
     anchorForScope,
     applyPayload,
+    discardAccess,
     domain,
     enabled,
     label,

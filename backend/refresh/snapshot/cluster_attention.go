@@ -366,21 +366,15 @@ func (i *clusterAttentionIndex) SetIgnoreRules(rules AttentionIgnoreRules) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	rules = normalizeAttentionIgnoreRules(rules)
-	rulesChanged := !reflect.DeepEqual(i.ignoreRules, rules)
+	if reflect.DeepEqual(i.ignoreRules, rules) {
+		return
+	}
 	i.ignoreRules = rules
-	now := i.now()
-	for key, state := range i.sources {
-		evaluation := evaluateAttentionSource(state.record, now)
-		state.deadline = evaluation.NextEvaluation
-		i.sources[key] = state
-		i.applyHealthFindingLocked(key, evaluation.Finding)
-	}
+	// Suppression changes only the published rows. Keep the underlying
+	// health evaluations, EndpointSlice joins and grace deadlines intact.
 	i.reprojectAllFindingsLocked()
-	if rulesChanged {
-		i.revision++
-		i.markDirtyLocked()
-	}
-	i.armTimerLocked()
+	i.revision++
+	i.markDirtyLocked()
 }
 
 func (i *clusterAttentionIndex) IgnoreRules() AttentionIgnoreRules {
@@ -720,23 +714,20 @@ func (i *clusterAttentionIndex) RestoreFrom(path string) error {
 			continue
 		}
 		key := attentionRefKey(row.Ref)
-		healthCauses, finalizerCauses := restoredAttentionCauses(row.Causes)
-		if len(healthCauses) > 0 {
-			health := row
-			health.Causes = healthCauses
-			health.Severity = attentionCauseSeverity(healthCauses)
-			if row.Status == "Terminating" {
-				health.Status = healthCauses[0].Message
-			}
-			i.healthFindings[key] = health
+		// Catalog findings have no ingest partition to establish access.
+		// Wait for this generation's catalog to supply them.
+		if _, reported := i.ownerKinds[attentionReportedStatusOwner][row.Ref.Kind]; reported {
+			continue
 		}
-		if len(finalizerCauses) > 0 {
-			finalizer := row
-			finalizer.Status = "Terminating"
-			finalizer.Causes = finalizerCauses
-			finalizer.Severity = attentionCauseSeverity(finalizerCauses)
-			i.finalizerFindings[key] = finalizer
+		row.Causes = restoredAttentionCauses(row.Causes)
+		if len(row.Causes) == 0 {
+			continue
 		}
+		row.Severity = attentionCauseSeverity(row.Causes)
+		if row.Status == "Terminating" {
+			row.Status = row.Causes[0].Message
+		}
+		i.healthFindings[key] = row
 		i.publishMergedFindingLocked(key)
 	}
 	return nil
@@ -1057,19 +1048,19 @@ func sameAttentionObject(left, right resourcemodel.ResourceRef) bool {
 	return leftUID == "" || rightUID == "" || leftUID == rightUID
 }
 
-func restoredAttentionCauses(causes []AttentionCause) (health, finalizer []AttentionCause) {
+func restoredAttentionCauses(causes []AttentionCause) []AttentionCause {
+	var health []AttentionCause
 	for _, cause := range causes {
 		switch cause.Type {
-		case string(attentionSignalDeletionBlockedByFinalizer):
-			finalizer = append(finalizer, cause)
-		case string(attentionSignalPodIPAllocationFailed), string(attentionSignalServiceNoReadyEndpoints),
+		case string(attentionSignalDeletionBlockedByFinalizer),
+			string(attentionSignalPodIPAllocationFailed), string(attentionSignalServiceNoReadyEndpoints),
 			string(attentionSignalPodVolumeSetupFailed), string(attentionSignalPVCProvisioningFailed):
 			// Rebuild joined causes when their sources are seeded.
 		default:
 			health = append(health, cause)
 		}
 	}
-	return health, finalizer
+	return health
 }
 
 func (i *clusterAttentionIndex) EvaluateDue(now time.Time) {
@@ -1416,6 +1407,8 @@ func (s attentionBundleSink) DeleteBundle(bundle ingest.Bundle) {
 func (s attentionBundleSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.ReplaceSource(s.owner, attentionRecordsFromBundles(s.source, bundles))
 }
+
+func (s attentionBundleSink) HasRestoredBaseline() bool { return s.index.maintained.restored }
 
 // RetainPartitions drops the owner's findings outside the namespaces the
 // manager confirmed the identity may read. Attention restores findings from

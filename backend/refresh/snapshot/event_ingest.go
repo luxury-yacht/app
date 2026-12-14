@@ -201,6 +201,8 @@ var (
 	_ ingest.PartitionRetainer = (*eventTableSink[EventSummary])(nil)
 )
 
+func (s *eventTableSink[T]) HasRestoredBaseline() bool { return s.store.restored }
+
 // RetainPartitions drops rows of Events outside the namespaces the manager
 // confirmed the identity may read. The table restored them from its own
 // spill, and only a relist the identity may run would replace them. An Event's partition is its own namespace, not its

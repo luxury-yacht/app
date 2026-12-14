@@ -189,8 +189,9 @@ type recordingRetainer struct {
 	retained [][]string
 }
 
-func (r *recordingRetainer) UpsertBundle(Bundle) {}
-func (r *recordingRetainer) DeleteBundle(Bundle) {}
+func (r *recordingRetainer) UpsertBundle(Bundle)       {}
+func (r *recordingRetainer) DeleteBundle(Bundle)       {}
+func (r *recordingRetainer) HasRestoredBaseline() bool { return true }
 func (r *recordingRetainer) RetainPartitions(namespaces []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

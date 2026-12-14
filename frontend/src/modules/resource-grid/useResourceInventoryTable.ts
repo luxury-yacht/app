@@ -20,7 +20,7 @@
 import * as React from 'react';
 
 import { eventBus } from '@/core/events';
-import type { RefreshFailure } from '@/core/refresh/refreshFailure';
+import { isPermissionDenied, type RefreshFailure } from '@/core/refresh/refreshFailure';
 
 // Module-level replay cache: the last non-empty rows per view identity. It must
 // survive unmount so a revisit can render the prior rows immediately instead of a
@@ -67,9 +67,12 @@ function evictResourceInventoryRowCacheForCluster(clusterId: string): void {
 
 // The replay cache shadows the scoped refresh-domain state, so it must die with
 // it: per-cluster on cluster close, wholesale when the kubeconfig switches.
-eventBus.on('refresh:cluster-pruned', ({ clusterId }) => {
+const evictCluster = ({ clusterId }: { clusterId: string }) => {
   evictResourceInventoryRowCacheForCluster(clusterId);
-});
+};
+eventBus.on('refresh:cluster-pruned', evictCluster);
+eventBus.on('cluster:permissions-changed', evictCluster);
+eventBus.on('cluster:scope-changed', evictCluster);
 eventBus.on('kubeconfig:changing', () => {
   resetResourceInventoryRowCache();
 });
@@ -219,7 +222,8 @@ export function useResourceInventoryTable<T>(
   // session. A SETTLED empty (not loading, no error) is a real result — a genuine
   // empty or a filter that matched nothing — and always shows through. (`loaded`
   // is deliberately not used: bounded/local views report it inconsistently.)
-  const transientEmpty = rows.length === 0 && (loading || Boolean(error));
+  const denied = isPermissionDenied(error);
+  const transientEmpty = !denied && rows.length === 0 && (loading || Boolean(error));
 
   // Cache the last non-empty page; clear it on a settled empty so a view that is
   // truly empty now does not resurrect stale rows on the next refresh.
@@ -227,12 +231,14 @@ export function useResourceInventoryTable<T>(
     if (!cacheKey) {
       return;
     }
-    if (rows.length > 0) {
+    if (denied) {
+      lastRowsByCacheKey.delete(cacheKey);
+    } else if (rows.length > 0) {
       writeRowCache(cacheKey, rows);
     } else if (!loading && !error) {
       lastRowsByCacheKey.delete(cacheKey);
     }
-  }, [cacheKey, rows, loading, error]);
+  }, [cacheKey, denied, rows, loading, error]);
 
   const cached =
     cacheKey && transientEmpty ? (lastRowsByCacheKey.get(cacheKey) as T[] | undefined) : undefined;
@@ -256,7 +262,7 @@ export function useResourceInventoryTable<T>(
               partialLabel,
             }
           : {
-              rows,
+              rows: denied ? [] : rows,
               loading,
               loaded,
               error,
@@ -265,6 +271,6 @@ export function useResourceInventoryTable<T>(
               partialLabel,
             }
       ),
-    [replayRows, rows, loading, loaded, error, blocked, completeness, partialLabel]
+    [replayRows, denied, rows, loading, loaded, error, blocked, completeness, partialLabel]
   );
 }

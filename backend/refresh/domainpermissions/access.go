@@ -26,6 +26,15 @@ func (a AllowedResources) Allows(group, resource string) bool {
 	return a[permissions.ResourceKey(group, resource)]
 }
 
+// AllowsInNamespace narrows a resource decision to its partition. The @
+// marker distinguishes a scoped source from a cluster-wide one, so an
+// absent namespace (including a failed check) never inherits another grant.
+// All keys participate in the snapshot cache and singleflight fingerprint.
+func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) bool {
+	key := permissions.ResourceKey(group, resource)
+	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
+}
+
 // WithAllowedResources stores the per-resource runtime permission decision for
 // one domain on the request context so snapshot builders can omit revoked
 // resource families without re-running their own SSAR checks.
@@ -179,13 +188,13 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 	anyAllowed := false
 	allAllowed := true
 	for _, req := range policy.Runtime {
-		decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
+		allowed, err := allowedResources.check(ctx, checker, req, policy.TrackPartitions)
 		if err != nil {
 			return nil, false, err
 		}
-		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = decision.Allowed
-		anyAllowed = anyAllowed || decision.Allowed
-		if !decision.Allowed {
+		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
+		anyAllowed = anyAllowed || allowed
+		if !allowed {
 			allAllowed = false
 		}
 	}
@@ -197,6 +206,27 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 		return allowedResources, anyAllowed, nil
 	}
 	return allowedResources, allAllowed, nil
+}
+
+func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {
+	if trackPartitions {
+		parts, err := checker.ScopedListWatch(ctx, req.Group, req.Resource)
+		if err != nil {
+			return false, err
+		}
+		if parts != nil {
+			prefix := permissions.ResourceKey(req.Group, req.Resource) + "@"
+			a[prefix] = true
+			anyAllowed := false
+			for namespace, allowed := range parts {
+				a[prefix+namespace] = allowed
+				anyAllowed = anyAllowed || allowed
+			}
+			return anyAllowed, nil
+		}
+	}
+	decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
+	return decision.Allowed, err
 }
 
 // recordOptionalResources adds each optional resource's decision without

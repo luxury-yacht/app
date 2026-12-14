@@ -13,7 +13,7 @@ import * as ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { eventBus } from '@/core/events';
-import { localFailure } from '@/core/refresh/refreshFailure';
+import { deniedFailure, localFailure } from '@/core/refresh/refreshFailure';
 import {
   type ResourceInventoryRenderState,
   type ResourceInventorySourceState,
@@ -141,7 +141,7 @@ describe('useResourceInventoryTable revisit replay cache', () => {
 
   it('keeps cached rows visible across a failed refetch (errors report via toasts)', () => {
     render(src({ cacheKey: 'view-k', rows: [{ name: 'n1' }], loaded: true }));
-    // The refetch fails (e.g. revoked permissions). The bridged page stays
+    // A transient refetch fails. The bridged page stays
     // usable; the failure itself is reported through the refresh error toasts,
     // so the render state carries no error while cached rows are shown.
     render(
@@ -150,7 +150,7 @@ describe('useResourceInventoryTable revisit replay cache', () => {
         rows: [],
         loading: false,
         loaded: true,
-        error: localFailure('forbidden'),
+        error: localFailure('network timeout'),
       })
     );
     expect(captured.current?.rows).toEqual([{ name: 'n1' }]);
@@ -162,6 +162,36 @@ describe('useResourceInventoryTable revisit replay cache', () => {
     expect(captured.current?.error).toBeNull();
     expect(captured.current?.status).toBe('ready');
   });
+
+  it('evicts a denied page and never replays it on a later revisit', () => {
+    const cacheKey = 'view-pods|cluster-a|namespace:all';
+    const rows = [{ name: 'private' }];
+    render(src({ cacheKey, rows, loaded: true }));
+    remount();
+    const error = deniedFailure('access revoked');
+    render(src({ cacheKey, loaded: true, error }));
+    expect(captured.current?.rows).toEqual([]);
+    expect(captured.current?.error).toEqual(error);
+    remount();
+    render(src({ cacheKey, loading: true }));
+    expect(captured.current?.rows).toEqual([]);
+  });
+
+  it.each(['cluster:scope-changed', 'cluster:permissions-changed'] as const)(
+    'evicts only the affected cluster on %s',
+    (event) => {
+      const key = (id: string) => `view-pods|${id}|namespace:all`;
+      for (const id of ['a', 'b']) {
+        render(src({ cacheKey: key(id), rows: [{ name: id }], loaded: true }));
+      }
+      remount();
+      eventBus.emit(event, { clusterId: 'a' });
+      render(src({ cacheKey: key('a'), loading: true }));
+      expect(captured.current?.rows).toEqual([]);
+      render(src({ cacheKey: key('b'), loading: true }));
+      expect(captured.current?.rows).toEqual([{ name: 'b' }]);
+    }
+  );
 
   it('surfaces an error immediately when there are no rows to bridge', () => {
     // Cold-load failure with nothing cached: an honest error beats a false

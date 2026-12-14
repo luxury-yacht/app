@@ -140,8 +140,15 @@ access check (`clusterBestPracticesIndex.readable`). A revoked grant is
 detected by revalidation, but a failed rebuild leaves the old generation
 serving, so registration alone is not enough. The view uses the check the
 snapshot service ran before the build; Details, which build in another
-domain, run the same check. A failed check counts as no access.
-Per-namespace grants are decided when partitions launch.
+domain, run the same check. A failed check proves neither access nor
+denial, so Details read none of the three sources and treat them as still
+syncing: Security findings and the join checks wait. A failed check makes
+the view keep its last payload, because the build itself fails.
+For scoped sources, revalidation tracks each partition's LIST and WATCH
+grants, including denials. Each read checks both verbs in the same namespace
+and includes those decisions in the snapshot cache key. A change in one
+namespace can hide its rows or disable its joins while another namespace
+stays readable. An expired grant cannot authorize a cached partition.
 
 ## Details
 

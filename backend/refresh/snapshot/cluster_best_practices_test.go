@@ -1014,15 +1014,67 @@ func TestBestPracticesFollowCurrentAccess(t *testing.T) {
 }
 
 // A failed access check confirms nothing, so Details read none of the
-// optional sources rather than ones the identity may have lost.
+// optional sources rather than ones the identity may have lost. Nor does it
+// prove a denial: Security findings wait for namespace levels instead of
+// holding a privileged namespace to Baseline.
 func TestBestPracticesDetailsReadNoOptionalSourceWhenTheAccessCheckFails(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
-	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
+	f.syncNamespaces(t, bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}))
 	f.syncServices(t)
 	f.syncBudgets()
 	f.index.access = func(context.Context) (domainpermissions.AccessDecision, error) {
 		return domainpermissions.AccessDecision{}, errors.New("review failed")
 	}
-	details := f.details(t, joinDeployment("apps", "web", 2, false), DeploymentGVK)
+	web := joinDeployment("apps", "web", 2, false)
+	web.Spec.Template.Spec.HostNetwork = true
+	details := f.details(t, web, DeploymentGVK)
 	require.Equal(t, []string{"Namespace", "Service", "PodDisruptionBudget"}, issueKinds(details.Issues))
+	require.NotContains(t, bestPracticeDetailTypes(details.Findings), string(bestpractices.CheckHostNamespaces))
+}
+
+// A replacement generation may be delayed while one of two admitted
+// partitions loses access. The current view, cache and Details must agree.
+func TestBestPracticesFollowNamespaceRevocation(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("dev", nil), bestPracticesNamespace("prod", nil))
+	dev := joinDeployment("dev", "dev-web", 3, false)
+	prod := joinDeployment("prod", "prod-web", 3, false)
+	prod.Spec.Template.Spec.HostNetwork = true
+	f.syncDeployments(t, dev, prod)
+	f.syncServices(t, joinService("prod", "web", map[string]string{"app": "prod-web"}))
+	f.syncBudgets()
+	for _, gvr := range []schema.GroupVersionResource{DeploymentGVR, f.index.services.gvr, f.index.budgets.gvr} {
+		f.parts[gvr] = []ingest.PartitionReadiness{
+			{Namespace: "dev", State: refresh.ResourceReadinessReady},
+			{Namespace: "prod", State: refresh.ResourceReadinessReady},
+		}
+	}
+	read := func(revoked bool) (ClusterBestPracticesSnapshot, string) {
+		checker := permissions.NewCheckerWithReview(f.meta.ClusterID, 0, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+			lost := ns == "dev" && resource == "deployments" && verb == "list" ||
+				ns == "prod" && (resource == "services" && verb == "watch" || resource == "poddisruptionbudgets" && verb == "list")
+			return !revoked || !lost, nil
+		})
+		checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+		access := domainpermissions.NewRuntimeAccess()
+		f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+			return access.Check(ctx, clusterBestPracticesDomainName, checker)
+		}
+		decision, err := f.index.access(t.Context())
+		require.NoError(t, err)
+		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterBestPracticesDomainName, decision.AllowedResources)
+		return f.build(t, ctx, "?limit=50"), domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
+	}
+	before, oldKey := read(false)
+	require.Len(t, before.Rows, 2)
+	require.Len(t, bestPracticeCauseTypes(bestPracticeRow(before, "Deployment", "prod-web")), 3)
+	after, newKey := read(true)
+	require.NotEqual(t, oldKey, newKey)
+	require.Nil(t, bestPracticeRow(after, "Deployment", "dev-web"))
+	want := []string{string(bestpractices.CheckHostNamespaces)}
+	require.Equal(t, want, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "prod-web")))
+	details := f.details(t, prod, DeploymentGVK)
+	require.Equal(t, want, bestPracticeDetailTypes(details.Findings))
+	require.Equal(t, []string{"Service", "PodDisruptionBudget"}, issueKinds(details.Issues))
+	require.Empty(t, f.details(t, dev, DeploymentGVK).Issues)
 }

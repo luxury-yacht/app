@@ -737,9 +737,10 @@ func resolveTypedSnapshotPageViaStore[T any](
 // (store_property_test.go) and on adding the sinks before the ingest manager
 // starts, so each source's initial list reaches the store.
 type typedMaintainedStore[T any] struct {
-	store   *querypage.Store[T]
-	meta    ClusterMeta
-	adapter typedTableQueryAdapter[T]
+	restored bool // set during setup only, after decoding the independent spill
+	store    *querypage.Store[T]
+	meta     ClusterMeta
+	adapter  typedTableQueryAdapter[T]
 
 	mu      sync.Mutex
 	version uint64
@@ -869,6 +870,8 @@ func (s *maintainedStoreSink[T]) DeleteBundle(bundle ingest.Bundle) {
 		s.remove(keyFromCatalog(*summary), summary)
 	}
 }
+
+func (s *maintainedStoreSink[T]) HasRestoredBaseline() bool { return s.store.restored }
 
 // RetainPartitions drops this source's rows outside the namespaces the
 // manager confirmed the identity may read. They were restored from the
@@ -1017,6 +1020,7 @@ func (m *typedMaintainedStore[T]) RestoreFrom(path string) error {
 			return err // report the columnar error (the current format); the gob fallback also failed
 		}
 	}
+	m.restored = true
 	m.bumpSinkVersion()
 	return nil
 }

@@ -22,6 +22,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -864,21 +865,37 @@ func (m *IngestManager) RestoreStores(dir string) {
 // sinks keep none of their own restored rows, and is left for Start to decide:
 // a first connect asks nothing more at build time.
 func restoreEntry(path string, gvr schema.GroupVersionResource, e *entry, filter PermissionFilter) {
-	var plan partitionPlan
-	if _, err := os.Stat(path); err == nil {
-		plan = decidePartitions(gvr, e, filter)
+	retainers := e.store.partitionRetainers()
+	restored := restoreBaseline(path, gvr, e, filter, retainers)
+	for _, r := range retainers {
+		r.RetainPartitions(slices.Clone(restored))
 	}
-	e.store.RetainPartitions(plan.restorable)
+}
+
+// Keep independent rows only when both sides decoded. Without ingest keys a
+// scoped LIST cannot identify deleted rows, and without table rows a resumed
+// watch never supplies unchanged objects.
+func restoreBaseline(path string, gvr schema.GroupVersionResource, e *entry, filter PermissionFilter, retainers []PartitionRetainer) []string {
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	for _, r := range retainers {
+		if !r.HasRestoredBaseline() {
+			return nil
+		}
+	}
+	plan := decidePartitions(gvr, e, filter)
 	if len(plan.restorable) == 0 {
-		return
+		return nil
 	}
 	resume, err := e.store.RestoreBundles(path, plan.restorable, plan.launched)
 	if err != nil {
-		return
+		return nil
 	}
 	for _, part := range e.parts {
 		part.resumeRV = resume[part.namespace]
 	}
+	return plan.restorable
 }
 
 // ingestSpillFileName renders a filesystem-safe per-GVR spill file name. The core group's

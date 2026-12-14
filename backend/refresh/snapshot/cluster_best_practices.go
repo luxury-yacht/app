@@ -557,11 +557,11 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 		return nil, fmt.Errorf("%s scope must be cluster-wide", clusterBestPracticesDomainName)
 	}
 	sources := withTypedTableResourceReadiness(ctx, clusterBestPracticesDomainName, b.sources)
-	view := b.index.view()
 	readable := b.index.readable(ctx)
+	view := b.index.view()
 	levels := b.index.namespaceLevels(readable.namespaces, view.namespacesSynced)
 	join := b.index.joinFor(view, readable)
-	rows := bestPracticeRows(view, levels, join, servedBestPracticeKinds(sources))
+	rows := bestPracticeRows(view, levels, join, servedBestPracticeObjects(sources, readable.access))
 	capabilities := capabilitiesWithAvailableKinds(clusterBestPracticesQueryCapabilities(), sources)
 	adapter := bestPracticesQueryAdapter()
 	resolved := resolveTypedSnapshotPageViaStore(clusterBestPracticesDomainName, rows, query, adapter,
@@ -588,64 +588,74 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	}, nil
 }
 
-// bestPracticeReadable is which optional sources one read may use.
+// bestPracticeReadable is, for each optional source, the most one read may
+// trust it: unreadable when it is denied, pending when access is unconfirmed,
+// known when it is allowed. A store's own state can only lower that.
 type bestPracticeReadable struct {
-	namespaces, services, budgets bool
+	namespaces        bestPracticeStoreState
+	services, budgets bestPracticeCoverage
+	access            bestPracticeAccess
 }
 
-// readable decides, for the view and Details alike, which optional sources a
-// read may use: those the generation registered that the current access check
-// still allows. A revocation leaves the generation serving until a rebuild
-// succeeds, so registration alone is not enough. The check is the build's own
-// when ctx carries it, otherwise the same check run now; a failed check allows
-// none, and no check (no permission checker) leaves registration to decide.
+// readable decides, for the view and Details alike, how far a read may trust
+// each optional source: the generation must have registered it and the
+// current access check must still allow it. A revocation leaves the
+// generation serving until a rebuild succeeds, so registration alone is not
+// enough. The check is the build's own when ctx carries it, otherwise the same
+// check run now. A failed check proves neither access nor denial, so every
+// source is unconfirmed: none is read, and what depends on one waits.
 func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
-	readable := bestPracticeReadable{namespaces: i.namespacesReadable, services: i.services.readable, budgets: i.budgets.readable}
-	current, checked := i.currentAccess(ctx)
-	if !checked {
-		return readable
+	access := i.currentAccess(ctx)
+	return bestPracticeReadable{
+		namespaces: min(registeredState(i.namespacesReadable), access(NamespaceGVR, "")),
+		services:   i.selectorCoverage(&i.services, access),
+		budgets:    i.selectorCoverage(&i.budgets, access),
+		access:     access,
 	}
-	readable.namespaces = readable.namespaces && current.Allows(NamespaceGVR.Group, NamespaceGVR.Resource)
-	readable.services = readable.services && current.Allows(i.services.gvr.Group, i.services.gvr.Resource)
-	readable.budgets = readable.budgets && current.Allows(i.budgets.gvr.Group, i.budgets.gvr.Resource)
-	return readable
 }
 
-// currentAccess is the domain's current access decision, and whether one
-// applies. It may ask the API server, so it is never called under mu.
-func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) (domainpermissions.AllowedResources, bool) {
-	if allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, clusterBestPracticesDomainName); ok {
-		return allowed, true
+func registeredState(registered bool) bestPracticeStoreState {
+	if registered {
+		return bestPracticeStoreKnown
 	}
-	if i.access == nil {
-		return nil, false
+	return bestPracticeStoreUnreadable
+}
+
+type bestPracticeAccess func(schema.GroupVersionResource, string) bestPracticeStoreState
+
+// currentAccess is the domain's current access decision for each source. No
+// decision (no permission checker) restricts nothing. It may ask the API
+// server, so it is never called under mu.
+func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPracticeAccess {
+	allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, clusterBestPracticesDomainName)
+	if !ok && i.access != nil {
+		decision, err := i.access(ctx)
+		if err != nil {
+			return func(schema.GroupVersionResource, string) bestPracticeStoreState { return bestPracticeStorePending }
+		}
+		allowed, ok = decision.AllowedResources, len(decision.AllowedResources) > 0
 	}
-	decision, err := i.access(ctx)
-	if err != nil {
-		return domainpermissions.AllowedResources{}, true
+	return func(gvr schema.GroupVersionResource, namespace string) bestPracticeStoreState {
+		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
 	}
-	return decision.AllowedResources, len(decision.AllowedResources) > 0
 }
 
 // namespaceLevels decides how Security findings meet namespace levels. A
 // namespace store that can't be listed holds every namespace to baseline; one
-// that has not synced yet withholds Security findings. The view and Details
-// both decide it from readable (registration and the current access check)
-// and the store, so they agree; per-namespace grants are decided when
-// partitions launch.
-func (i *clusterBestPracticesIndex) namespaceLevels(readable, synced bool) bestPracticeStoreState {
+// that has not synced yet, or whose access is unconfirmed, withholds Security
+// findings. The view and Details both decide it from readable (registration
+// and the current access check) and the store, so they agree.
+func (i *clusterBestPracticesIndex) namespaceLevels(readable bestPracticeStoreState, synced bool) bestPracticeStoreState {
 	// Namespaces are cluster-scoped: one partition covers every namespace, and
 	// their sink sees every full relist and tracks the sync itself, which also
 	// rings the first sync.
-	readable = readable && i.coverage(NamespaceGVR).in("") != bestPracticeStoreUnreadable
-	switch {
-	case !readable:
+	if i.coverage(NamespaceGVR).in("") == bestPracticeStoreUnreadable {
 		return bestPracticeStoreUnreadable
-	case !synced:
-		return bestPracticeStorePending
-	default:
-		return bestPracticeStoreKnown
 	}
+	if !synced {
+		return min(readable, bestPracticeStorePending)
+	}
+	return readable
 }
 
 // bestPracticeNamespaceIssues says, in the table's partial-data notice, when
@@ -664,12 +674,15 @@ func bestPracticeNamespaceIssues(levels bestPracticeStoreState) []ResourceQueryI
 	}
 }
 
-func servedBestPracticeKinds(sources []typedTableResourceSource) map[string]bool {
+func servedBestPracticeObjects(sources []typedTableResourceSource, access bestPracticeAccess) func(resourcemodel.ResourceRef) bool {
 	served := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		served[source.Kind] = source.State.servesRows()
 	}
-	return served
+	return func(ref resourcemodel.ResourceRef) bool {
+		gvr := schema.GroupVersionResource{Group: ref.Group, Version: ref.Version, Resource: ref.Resource}
+		return served[ref.Kind] && access(gvr, ref.Namespace) == bestPracticeStoreKnown
+	}
 }
 
 // standardFor is the standard a record's namespace is held to.
@@ -688,11 +701,11 @@ func (v bestPracticesView) standardFor(namespace string, levels bestPracticeStor
 
 // bestPracticeRows builds the served findings, in the view's default order:
 // worst check first, then name.
-func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, servedKinds map[string]bool) []BestPracticeFinding {
+func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, served func(resourcemodel.ResourceRef) bool) []BestPracticeFinding {
 	ignores := newBestPracticeIgnores(view.ignoreRules)
 	rows := make([]BestPracticeFinding, 0, len(view.records))
 	for _, record := range view.records {
-		if !servedKinds[record.ref.Kind] {
+		if !served(record.ref) {
 			continue
 		}
 		failures := view.standardFor(record.ref.Namespace, levels).Applicable(join.failures(record.ref.Namespace, record.result))
@@ -926,8 +939,8 @@ func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ctx context.Context,
 	if result.Delegated {
 		return ObjectBestPractices{Delegated: true}
 	}
-	view := i.namespaceView(ref.Namespace)
 	readable := i.readable(ctx)
+	view := i.namespaceView(ref.Namespace)
 	levels := i.namespaceLevels(readable.namespaces, view.namespacesSynced)
 	join := i.joinFor(view, readable).within(ref.Namespace)
 	standard := view.standardFor(ref.Namespace, levels)

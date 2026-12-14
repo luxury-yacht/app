@@ -32,6 +32,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
@@ -575,21 +576,10 @@ func metricsSignalObserver(bell doorbell.Bell) func(metrics.Metadata) {
 //
 // The CRD reflector has no domain permission gate of its own. Use the same
 // cluster-wide grants as preflight so revalidation can recover a skipped CRD
-// reflector even if preflight timed out. Other admission checks use the
-// checker's cache directly, keeping partition checks out of revalidation.
+// reflector even if preflight timed out. Domains serving namespace-specific results
+// also track the exact grants that launched or skipped each partition.
 func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) ingest.PermissionFilter {
-	definitions := apiextensions.Identity
-	allowed := func(group, resource, verb, namespace string) (bool, error) {
-		ctx := context.Background()
-		if namespace == "" && group == definitions.Group && resource == definitions.Resource {
-			if verb == "list" {
-				return grants.CanListResource(ctx, group, resource)
-			}
-			return grants.CanWatchResource(ctx, group, resource)
-		}
-		decision, err := checker.CanInNamespace(ctx, group, resource, verb, namespace)
-		return decision.Allowed, err
-	}
+	check := ingestVerbChecker(checker, grants)
 	return func(group, resource, namespace string) ingest.PartitionAccess {
 		// namespace "" is the cluster-wide part — exactly the pre-scope check.
 		// A scoped part asks about ITS namespace only, so one denied namespace
@@ -597,7 +587,7 @@ func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Gr
 		// nothing about watch.
 		access := ingest.PartitionAllowed
 		for _, verb := range []string{"list", "watch"} {
-			ok, err := allowed(group, resource, verb, namespace)
+			ok, err := check(group, resource, verb, namespace)
 			switch {
 			case err != nil:
 				access = ingest.PartitionUnconfirmed
@@ -606,6 +596,26 @@ func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Gr
 			}
 		}
 		return access
+	}
+}
+
+// ingestVerbChecker selects which admission decisions the generation tracks.
+func ingestVerbChecker(checker *permissions.Checker, grants *permissions.Grants) func(group, resource, verb, namespace string) (bool, error) {
+	definitions := apiextensions.Identity
+	tracked := domainpermissions.PartitionResources()
+	return func(group, resource, verb, namespace string) (bool, error) {
+		ctx := context.Background()
+		if namespace != "" && tracked[permissions.ResourceKey(group, resource)] {
+			return grants.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
+		}
+		if namespace == "" && group == definitions.Group && resource == definitions.Resource {
+			if verb == "list" {
+				return grants.CanListResource(ctx, group, resource)
+			}
+			return grants.CanWatchResource(ctx, group, resource)
+		}
+		decision, err := checker.CanInNamespace(ctx, group, resource, verb, namespace)
+		return decision.Allowed, err
 	}
 }
 

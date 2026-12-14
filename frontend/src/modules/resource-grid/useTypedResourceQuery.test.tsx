@@ -16,6 +16,7 @@ import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@shared/components/tables/gridT
 import { act, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
+import { eventBus } from '@/core/events';
 import {
   makeNamespaceConfigSnapshotPayload,
   makePodSnapshotEntry,
@@ -445,6 +446,35 @@ describe('useTypedResourceQuery', () => {
     });
 
     expect(readsOf()).toHaveLength(readsAfterLoad);
+  });
+
+  it('discards all previously visible page data when a live refetch is forbidden', async () => {
+    await start();
+    answerPage = () => page(['private'], { continue: 'next' });
+    await view.show(<QueryProbe liveDataVersion="v1" />);
+    expect(rowNames()).toEqual(['private']);
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('Forbidden', 'access revoked')));
+    await view.show(<QueryProbe liveDataVersion="v2" />);
+    takeReadFailures();
+    expect(current().error).toBeTruthy();
+    expect(rowNames()).toEqual([]);
+    expect(current().payload).toBeNull();
+    expect(current().totalCount).toBe(0);
+    expect(current().continueToken).toBeNull();
+  });
+
+  it('withholds the mounted page until the changed cluster access has been checked', async () => {
+    await start();
+    answerPage = () => page(['private']);
+    await view.show(<QueryProbe />);
+    const release = holdReads();
+    await run(() => eventBus.emit('cluster:permissions-changed', { clusterId: 'other' }));
+    expect(rowNames()).toEqual(['private']);
+    await run(() => eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId }));
+    expect(rowNames()).toEqual([]);
+    answerPage = () => page(['public']);
+    await release();
+    expect(rowNames()).toEqual(['public']);
   });
 
   it('settles a failed read as the query error instead of a warm-up', async () => {

@@ -114,12 +114,14 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   - A sink that restored state from its own spill (maintained tables, Events
     tables, Attention) implements `PartitionRetainer`. `RestoreStores` tells
     it which namespaces it may keep, and it drops that kind's rows elsewhere.
-    A kind with no ingest spill confirms nothing, so its sinks keep none of
-    their restored rows. This happens during the build, because a published
-    generation can serve before its manager's asynchronous Start. It is not
-    a delete: Attention keeps saved ignore rules. Attention's catalog-owned
-    findings (finalizer blockers, reported statuses) belong to no single
-    kind; they are replaced at the catalog's first full sync.
+    A missing or unreadable ingest file leaves no keys for a scoped LIST
+    to reconcile. A missing or unreadable table leaves no baseline for a
+    watch to update. Either failure clears that kind's restored rows and
+    forces a fresh LIST. Other kinds can still resume. This happens during
+    the build, before publication, when `restoreClusterSpill`
+    (`backend/refresh_spill.go`) runs both restores together. Attention
+    keeps saved ignore rules and withholds catalog-owned finalizer and
+    reported status findings until the current catalog supplies them.
 - **Settled is not knowledge.** `HasSyncedFor` is true after a deadline
   degrade. A restore marks synced only the partitions the spill covered, and
   the store only when it covered every launched partition. A namespace added

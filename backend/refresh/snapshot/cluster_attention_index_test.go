@@ -84,7 +84,7 @@ func TestClusterAttentionIndexFiltersFinalizerCauseWithoutDiscardingHealth(t *te
 	require.Equal(t, "Terminating", rows[0].Status)
 }
 
-func TestClusterAttentionIndexRestoresCatalogFinalizerRowsAcrossColdSpill(t *testing.T) {
+func TestClusterAttentionIndexWaitsForCurrentCatalogBeforeShowingFinalizers(t *testing.T) {
 	now := time.Date(2026, time.August, 10, 12, 0, 0, 0, time.UTC)
 	meta := ClusterMeta{ClusterID: "cluster-a"}
 	blocker := objectcatalog.FinalizerBlocker{
@@ -103,6 +103,8 @@ func TestClusterAttentionIndexRestoresCatalogFinalizerRowsAcrossColdSpill(t *tes
 	restored := newTestAttentionIndex(meta, func() time.Time { return now })
 	t.Cleanup(restored.stopForTest)
 	require.NoError(t, restored.RestoreFrom(spillPath))
+	require.Empty(t, restored.Snapshot(), "the prior catalog cannot establish access")
+	restored.ReplaceFinalizerBlockers([]objectcatalog.FinalizerBlocker{blocker})
 	require.Len(t, restored.Snapshot(), 1)
 	restored.ReplaceFinalizerBlockers(nil)
 	require.Empty(t, restored.Snapshot())
@@ -567,7 +569,7 @@ func TestClusterAttentionIndexFlagsArgoCDProblemsAsSoonAsReported(t *testing.T) 
 	require.Empty(t, index.Snapshot())
 }
 
-func TestClusterAttentionIndexDropsRestoredArgoCDFindingWhenApplicationIsDeleted(t *testing.T) {
+func TestClusterAttentionIndexWaitsForCurrentCatalogBeforeShowingReportedStatus(t *testing.T) {
 	now := time.Date(2026, time.October, 4, 12, 0, 0, 0, time.UTC)
 	meta := ClusterMeta{ClusterID: "cluster-a"}
 	appSet := reportedStatusTestObject(meta.ClusterID, "argoproj.io", "ApplicationSet", "tenants",
@@ -582,6 +584,8 @@ func TestClusterAttentionIndexDropsRestoredArgoCDFindingWhenApplicationIsDeleted
 	restored := newTestAttentionIndex(meta, func() time.Time { return now })
 	t.Cleanup(restored.stopForTest)
 	require.NoError(t, restored.RestoreFrom(spillPath))
+	require.Empty(t, restored.Snapshot(), "the prior catalog cannot establish access")
+	restored.ReplaceReportedStatuses([]objectcatalog.ReportedStatus{appSet})
 	require.Len(t, restored.Snapshot(), 1)
 	restored.ReplaceReportedStatuses(nil)
 	require.Empty(t, restored.Snapshot(), "a restored finding must not outlive its deleted object")
@@ -686,4 +690,28 @@ func TestClusterAttentionIndexPrunesIgnoresOfARecreatedObjectWhenItIsFirstObserv
 		require.Equal(t, recreated.Ref, rows[0].Ref, "the recreated object's finding is not suppressed: %s", test.name)
 		index.stopForTest()
 	}
+}
+
+func TestBestPracticeIgnorePreservesServiceFindingsAndGracePeriod(t *testing.T) {
+	now := time.Date(2026, time.August, 10, 12, 0, 0, 0, time.UTC)
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, func() time.Time { return now })
+	t.Cleanup(index.stopForTest)
+	endpoints := attentionEndpointSink{index: index}
+	endpoints.BeginRelist("apps")
+	endpoints.EndRelist("apps")
+	add := func(name string, created time.Time) {
+		index.UpsertSource("services", attentionSourceRecord{
+			Ref: attentionTestRef("Service", "apps", name), Source: attentionSourceService,
+			trackServiceEndpoints: true, AgeTimestamp: created.UnixMilli(),
+		})
+	}
+	add("old", now.Add(-time.Hour))
+	add("new", now)
+	require.Len(t, index.Snapshot(), 1)
+	targets := FindingIgnoreTargets{Attention: index, BestPractices: newClusterBestPracticesIndex(meta, nil)}
+	targets.SetIgnoreRules(AttentionIgnoreRules{ClusterFindingTypes: []string{"best-practice-privileged"}})
+	require.Len(t, index.Snapshot(), 1)
+	index.EvaluateDue(now.Add(time.Hour))
+	require.Len(t, index.Snapshot(), 2)
 }

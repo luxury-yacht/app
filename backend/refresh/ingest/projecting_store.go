@@ -164,6 +164,8 @@ type ScopedBundleSeeder interface {
 // saved ignore rules). Like any sink, a retainer must not call back into the
 // store.
 type PartitionRetainer interface {
+	// A watch can only supply deltas. It cannot rebuild a missing table.
+	HasRestoredBaseline() bool
 	RetainPartitions(namespaces []string)
 }
 
@@ -1147,26 +1149,27 @@ func (s *ProjectingStore) markRestoredLocked(launched []string, covered map[stri
 	}
 }
 
-// RetainPartitions tells every PartitionRetainer sink which partitions it may
-// keep restored state for, before anything reads it or a reflector runs.
-func (s *ProjectingStore) RetainPartitions(namespaces []string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// partitionRetainers collects sinks that restore an independent baseline.
+// Restore runs before Start, once all sinks have been attached.
+func (s *ProjectingStore) partitionRetainers() []PartitionRetainer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var retainers []PartitionRetainer
+	collect := func(sink any) {
+		if r, ok := sink.(PartitionRetainer); ok {
+			retainers = append(retainers, r)
+		}
+	}
 	for _, sink := range s.sinks {
-		retainPartitions(sink, namespaces)
+		collect(sink)
 	}
 	for _, sink := range s.catalogSinks {
-		retainPartitions(sink, namespaces)
+		collect(sink)
 	}
 	for _, sink := range s.bundleSinks {
-		retainPartitions(sink, namespaces)
+		collect(sink)
 	}
-}
-
-func retainPartitions(sink any, namespaces []string) {
-	if retainer, ok := sink.(PartitionRetainer); ok {
-		retainer.RetainPartitions(slices.Clone(namespaces))
-	}
+	return retainers
 }
 
 // seedBundleSinksLocked hands the restored set to every BundleSeeder; callers

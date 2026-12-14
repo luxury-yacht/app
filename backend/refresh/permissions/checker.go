@@ -188,7 +188,7 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	}
 	scope := c.scopeFor(group, resource)
 	if len(scope) == 0 {
-		return c.canInNamespace(ctx, group, resource, verb, "")
+		return c.canInNamespace(ctx, group, resource, verb, "", true)
 	}
 
 	type outcome struct {
@@ -201,7 +201,7 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 		wg.Add(1)
 		go func(i int, namespace string) {
 			defer wg.Done()
-			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace)
+			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace, true)
 			outcomes[i] = outcome{decision: decision, err: err}
 		}(i, namespace)
 	}
@@ -236,10 +236,44 @@ func (c *Checker) CanInNamespace(ctx context.Context, group, resource, verb, nam
 	if c == nil {
 		return Decision{}, fmt.Errorf("permission checker not initialized")
 	}
-	return c.canInNamespace(ctx, group, resource, verb, namespace)
+	return c.canInNamespace(ctx, group, resource, verb, namespace, true)
 }
 
-func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, namespace string) (Decision, error) {
+// ScopedListWatch checks the same namespace pairs as the partitioned
+// reflectors. An expired grant cannot authorize a cached partition. A nil
+// map means the resource has a single cluster-wide source.
+func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]bool, error) {
+	scope := c.scopeFor(group, resource)
+	if len(scope) == 0 {
+		return nil, nil
+	}
+	allowed := make(map[string]bool, len(scope))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var firstErr error
+	for _, ns := range scope {
+		wg.Go(func() {
+			decision, err := c.canInNamespace(ctx, group, resource, "list", ns, false)
+			if err == nil && decision.Allowed {
+				decision, err = c.canInNamespace(ctx, group, resource, "watch", ns, false)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				allowed[ns] = decision.Allowed
+			} else if firstErr == nil {
+				firstErr = err
+			}
+		})
+	}
+	wg.Wait()
+	if len(allowed) == 0 {
+		return nil, firstErr
+	}
+	return allowed, nil
+}
+
+func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, namespace string, allowStale bool) (Decision, error) {
 	key, err := c.cacheKey(group, resource, verb, namespace)
 	if err != nil {
 		return Decision{}, err
@@ -253,7 +287,7 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 
 	// Stale-while-revalidate: if the entry is expired but within the grace window,
 	// return the stale value immediately and trigger a background refresh.
-	if ok && c.staleGrace > 0 && !now.After(entry.expiresAt.Add(c.staleGrace)) {
+	if allowStale && ok && c.staleGrace > 0 && !now.After(entry.expiresAt.Add(c.staleGrace)) {
 		c.triggerBackgroundRefresh(ctx, key, group, resource, verb, namespace)
 		return entry.decision(DecisionSourceStale), nil
 	}
@@ -265,7 +299,7 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 		return entry.decision(DecisionSourceFresh), nil
 	}
 
-	if ok && isTransientPermissionError(err) {
+	if allowStale && ok && isTransientPermissionError(err) {
 		return entry.decision(DecisionSourceFallback), nil
 	}
 

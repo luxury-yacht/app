@@ -43,7 +43,7 @@ type Grant struct {
 // Revalidate repeats the same permission evaluation that produced the grant.
 func (g Grant) Revalidate(ctx context.Context, checker *Checker) (Decision, error) {
 	if g.scope == grantExactNamespace {
-		return checker.CanInNamespace(ctx, g.group, g.resource, g.verb, g.namespace)
+		return checker.canInNamespace(ctx, g.group, g.resource, g.verb, g.namespace, false)
 	}
 	return checker.Can(ctx, g.group, g.resource, g.verb)
 }
@@ -89,11 +89,11 @@ func (g *Grants) CanListWatchWithContext(ctx context.Context, group, resource st
 // CanListWatchInNamespace reports whether the current identity can both list
 // and watch the resource in the exact namespace.
 func (g *Grants) CanListWatchInNamespace(ctx context.Context, group, resource, namespace string) bool {
-	listAllowed, listErr := g.checkResourceVerbInNamespace(ctx, group, resource, "list", namespace)
+	listAllowed, listErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "list", namespace)
 	if listErr != nil || !listAllowed {
 		return false
 	}
-	watchAllowed, watchErr := g.checkResourceVerbInNamespace(ctx, group, resource, "watch", namespace)
+	watchAllowed, watchErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "watch", namespace)
 	return watchErr == nil && watchAllowed
 }
 
@@ -148,11 +148,12 @@ func (g *Grants) checkResourceVerb(ctx context.Context, group, resource, verb st
 	return g.record(Grant{group: group, resource: resource, verb: verb, scope: grantDefaultScope}, decision, err)
 }
 
-func (g *Grants) checkResourceVerbInNamespace(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+// CheckResourceVerbInNamespace tracks an exact partition, including a denial.
+func (g *Grants) CheckResourceVerbInNamespace(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
 	if g == nil || g.checker == nil {
 		return false, fmt.Errorf("permission checker not configured")
 	}
-	decision, err := g.checker.CanInNamespace(ctx, group, resource, verb, namespace)
+	decision, err := g.checker.canInNamespace(ctx, group, resource, verb, namespace, false)
 	grant := Grant{group: group, resource: resource, verb: verb, namespace: namespace, scope: grantExactNamespace}
 	return g.record(grant, decision, err)
 }

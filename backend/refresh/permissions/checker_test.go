@@ -475,3 +475,31 @@ func TestCheckerBoundsReviewInsideLongerCallerDeadline(t *testing.T) {
 		require.NoError(t, callerCtx.Err(), "the caller's own budget must remain available")
 	})
 }
+
+// Ordinary reads may reuse stale cache entries during a transient outage.
+// A cached partition needs a current decision for both verbs.
+func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
+	now := time.Now()
+	outage := false
+	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, ns string) (bool, error) {
+		if outage && ns == "dev" && verb == "watch" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.now = func() time.Time { return now }
+	checker.SetScope([]string{"prod", "dev"}, scopeAppliesToPods)
+	read := func() map[string]bool {
+		allowed, err := checker.ScopedListWatch(t.Context(), "", "pods")
+		require.NoError(t, err)
+		return allowed
+	}
+	require.Equal(t, map[string]bool{"prod": true, "dev": true}, read())
+	outage = true
+	now = now.Add(time.Minute + time.Nanosecond)
+	require.Equal(t, map[string]bool{"prod": true}, read())
+	now = now.Add(checker.staleGrace + time.Minute)
+	require.Equal(t, map[string]bool{"prod": true}, read())
+	outage = false
+	require.True(t, read()["dev"])
+}

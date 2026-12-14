@@ -134,7 +134,7 @@ func canonicalRowWireFixtures(t *testing.T) canonicalRowWireFixtureDocument {
 	practicesRows := bestPracticeRows(bestPracticesView{records: []bestPracticeRecord{{
 		ref: practicesRef, ageTimestamp: created.UnixMilli(),
 		result: bestpractices.Result{Failures: []bestpractices.Failure{{Check: bestpractices.CheckImageTag, Detail: `app (app:latest)`}}},
-	}}}, bestPracticeStoreKnown, bestPracticeJoin{}, map[string]bool{"Deployment": true})
+	}}}, bestPracticeStoreKnown, bestPracticeJoin{}, func(ref resourcemodel.ResourceRef) bool { return ref.Kind == "Deployment" })
 	require.Len(t, practicesRows, 1)
 
 	catalogObject := &corev1.ConfigMap{ObjectMeta: canonicalFixtureObjectMeta("catalog-wire", namespace, created)}

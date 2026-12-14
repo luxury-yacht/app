@@ -320,17 +320,11 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 	// selector-opened and auth-recovery subsystems get it too.
 	a.wireNamespacesReadinessObserver(clusterMeta.ID, subsystem)
 
-	// Warm-paint the freshly-built maintained stores from this cluster's last spill BEFORE
-	// the manager starts feeding (cross-restart cold-start, Tier 2.5 stage 2). Shared by every
-	// build path — initial start, selection update, and auth/governor re-warm. Restored rows
-	// may be stale; they are reconciled once the subsystem syncs (the start paths call
-	// ReconcileMaintainedStores after Manager.Start returns).
-	a.restoreClusterStores(clusterMeta.ID, subsystem.Registry)
-	// Restore the ingest stores full + RV-stamped too, so each reflector resumes its watch
-	// from the persisted resourceVersion (a delta) instead of a full re-LIST when it starts.
-	// Only partitions whose access the permission filter confirmed are restored, and the maintained
-	// stores drop what they restored for any other namespace.
-	a.restoreClusterIngestStores(clusterMeta.ID, subsystem.IngestManager)
+	// Warm-paint the freshly-built stores from this cluster's last spill BEFORE the manager
+	// starts feeding (cross-restart cold-start, Tier 2.5 stage 2). Shared by every build
+	// path — initial start, selection update, and auth/governor re-warm. The start paths call
+	// ReconcileMaintainedStores after Manager.Start returns.
+	a.restoreClusterSpill(clusterMeta.ID, subsystem)
 	return subsystem, nil
 }
 
