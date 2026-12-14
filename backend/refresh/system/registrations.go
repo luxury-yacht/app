@@ -23,6 +23,7 @@ const coreNamespacesPermissionResource = "core/namespaces"
 type registrationDeps struct {
 	registry         *domain.Registry      // Domain registry for managing domain lifecycles
 	permissionGrants *permissions.Grants   // List/watch checks the generation records
+	runtimePerms     *permissions.Checker  // The checker serve-time permission checks use
 	ingestManager    *ingest.IngestManager // Owned-reflector ingestion for cut kinds
 	metricsProvider  metrics.Provider      // Provider for collecting metrics
 	cfg              Config                // Configuration settings
@@ -694,6 +695,10 @@ func clusterBestPracticesRegistration(deps registrationDeps, access domainpermis
 				deps.ingestManager,
 				deps.cfg.AttentionIgnoreRules,
 				deps.bell,
+				// The same check the snapshot service runs before each build.
+				func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+					return access.Check(ctx, "cluster-best-practices", deps.runtimePerms)
+				},
 			)
 			if err == nil && deps.noteBestPracticesIndex != nil {
 				deps.noteBestPracticesIndex(index)

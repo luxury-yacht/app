@@ -129,10 +129,19 @@ Each Service, budget or namespace case adds an issue to the table's
 partial-data notice ("Namespace: ...", "Service: ...",
 "PodDisruptionBudget: ..."), naming the namespaces when only some are
 affected. The namespace sink tracks its own sync, since namespaces are
-cluster-scoped and always relist whole. The view and Details read namespace,
-Service and budget availability from the same registration and stores, never
-from a request's context. A change to a cluster-wide grant replaces the whole
-subsystem; per-namespace grants are decided when partitions launch.
+cluster-scoped and always relist whole. A restored namespace set counts as
+synced only when the restore covered the cluster-wide partition; a spill
+written before the store listed may be stale, so Security findings wait for
+the LIST.
+
+The view and Details decide namespace, Service and budget availability the
+same way: the registration and stores, narrowed by the domain's current
+access check (`clusterBestPracticesIndex.readable`). A revoked grant is
+detected by revalidation, but a failed rebuild leaves the old generation
+serving, so registration alone is not enough. The view uses the check the
+snapshot service ran before the build; Details, which build in another
+domain, run the same check. A failed check counts as no access.
+Per-namespace grants are decided when partitions launch.
 
 ## Details
 

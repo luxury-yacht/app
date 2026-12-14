@@ -2,6 +2,9 @@ package snapshot
 
 import (
 	"context"
+	"encoding/gob"
+	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,8 +26,10 @@ import (
 	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	pdbres "github.com/luxury-yacht/app/backend/resources/poddisruptionbudget"
 )
@@ -232,6 +237,55 @@ func TestBestPracticesWithholdSecurityFindingsUntilNamespacesSync(t *testing.T) 
 	after := f.build(t, nil, "?limit=50")
 	require.NotContains(t, bestPracticeIssueKinds(after), "Namespace")
 	require.Contains(t, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "web")), string(bestpractices.CheckHostNamespaces))
+}
+
+// A namespace spill written before its store listed restores rows but no
+// baseline, so the store still reads as syncing. Its rows may be stale (here
+// the namespace is privileged now), so Security findings wait for the LIST,
+// which then releases them and rings.
+func TestBestPracticesWithholdSecurityFindingsAfterAnUnlistedNamespaceRestore(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncDeployments(t, bestPracticesDeployment("apps", "web", hostNetworkSpec()))
+	project := NewNamespaceIngestProjector(f.meta)
+	registerSpilledHalves(projectedBundle(t, project, bestPracticesNamespace("apps", nil)))
+	spilled := ingest.NewProjectingStore(project)
+	require.NoError(t, spilled.Add(bestPracticesNamespace("apps", nil)))
+	path := filepath.Join(t.TempDir(), "namespaces.bundles")
+	require.NoError(t, spilled.SpillBundles(path))
+
+	restored := ingest.NewProjectingStore(project)
+	restored.AddBundleSink(f.index.namespaceSink())
+	_, err := restored.RestoreBundles(path, []string{""}, []string{""})
+	require.NoError(t, err)
+	// The manager reads a partition the restore did not cover as pending.
+	f.readiness[NamespaceGVR] = refresh.ResourceReadinessPending
+
+	before := f.build(t, nil, "?limit=50")
+	require.Equal(t, []string{"Namespace"}, bestPracticeIssueKinds(before), "the table says Security findings are waiting")
+	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(before, "Deployment", "web")), string(bestpractices.CheckHostNamespaces))
+
+	rings := len(f.bell.Changes())
+	privileged := bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"})
+	require.NoError(t, restored.Replace([]interface{}{privileged}, "5"))
+	f.readiness[NamespaceGVR] = refresh.ResourceReadinessReady
+	require.Greater(t, len(f.bell.Changes()), rings, "the first LIST rings")
+	after := f.build(t, nil, "?limit=50")
+	require.Empty(t, bestPracticeIssueKinds(after))
+	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "web")), string(bestpractices.CheckHostNamespaces),
+		"the namespace is privileged")
+}
+
+// registerSpilledHalves registers a bundle's halves for a spill, as the ingest
+// manager does for its kinds. gob panics on a type registered twice.
+func registerSpilledHalves(bundle ingest.Bundle) {
+	for _, half := range []any{bundle.Table, bundle.Catalog, bundle.ObjectMap, bundle.Aggregate, bundle.Practices} {
+		if half != nil {
+			func() {
+				defer func() { _ = recover() }()
+				gob.Register(half)
+			}()
+		}
+	}
 }
 
 // When namespaces cannot be listed, every namespace is held to baseline and
@@ -925,4 +979,50 @@ func TestBestPracticesRingOnEachNamespacesFirstSync(t *testing.T) {
 		want++
 		require.Equal(t, want, rings(), "another namespace's first sync")
 	}
+}
+
+// The snapshot service checks access before each build, and a revocation
+// leaves the generation serving until a rebuild succeeds, so the view and
+// Details follow the current check, not what the generation registered with:
+// a source the identity can no longer read is unreadable to both.
+func TestBestPracticesFollowCurrentAccess(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"}))
+	web := joinDeployment("apps", "web", 2, false)
+	web.Spec.Template.Spec.HostNetwork = true
+	f.syncDeployments(t, web)
+	f.syncServices(t, joinService("apps", "web", map[string]string{"app": "web"}))
+	f.syncBudgets()
+
+	// Only the checked kinds stay readable: namespaces, Services and budgets
+	// were revoked.
+	current := domainpermissions.AllowedResources{}
+	for _, source := range bestPracticeObjectSources() {
+		current[permissions.ResourceKey(source.gvr.Group, source.gvr.Resource)] = true
+	}
+	f.index.access = func(context.Context) (domainpermissions.AccessDecision, error) {
+		return domainpermissions.AccessDecision{Allowed: true, AllowedResources: current}, nil
+	}
+	view := f.build(t, domainpermissions.WithAllowedResources(context.Background(), clusterBestPracticesDomainName, current), "?limit=50")
+	require.Equal(t, []string{"Namespace", "Service", "PodDisruptionBudget"}, bestPracticeIssueKinds(view))
+	causes := bestPracticeCauseTypes(bestPracticeRow(view, "Deployment", "web"))
+	require.Contains(t, causes, string(bestpractices.CheckHostNamespaces), "held to Baseline without namespace levels")
+
+	details := f.details(t, web, DeploymentGVK)
+	require.Equal(t, causes, bestPracticeDetailTypes(details.Findings))
+	require.Equal(t, bestPracticeIssueKinds(view), issueKinds(details.Issues))
+}
+
+// A failed access check confirms nothing, so Details read none of the
+// optional sources rather than ones the identity may have lost.
+func TestBestPracticesDetailsReadNoOptionalSourceWhenTheAccessCheckFails(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
+	f.syncServices(t)
+	f.syncBudgets()
+	f.index.access = func(context.Context) (domainpermissions.AccessDecision, error) {
+		return domainpermissions.AccessDecision{}, errors.New("review failed")
+	}
+	details := f.details(t, joinDeployment("apps", "web", 2, false), DeploymentGVK)
+	require.Equal(t, []string{"Namespace", "Service", "PodDisruptionBudget"}, issueKinds(details.Issues))
 }

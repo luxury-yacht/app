@@ -103,6 +103,14 @@ func (f *fakeDynamicIngestSource) AddCatalogSink(gvr schema.GroupVersionResource
 	return true
 }
 
+// ingestAccessWhen is a permission filter answer with no failed check.
+func ingestAccessWhen(ok bool) ingest.PartitionAccess {
+	if ok {
+		return ingest.PartitionAllowed
+	}
+	return ingest.PartitionDenied
+}
+
 func widgetDesc() Descriptor {
 	return Descriptor{
 
@@ -221,7 +229,9 @@ func TestPromotedSourcePreservesListOnlyNamespaceRows(t *testing.T) {
 	scope := []string{"watchable", "list-only", "denied"}
 	mgr := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "c1"}, kubefake.NewClientset(), nil, nil, scope...)
 	mgr.SetDynamicClient(dyn)
-	mgr.SetPermissionFilter(func(group, _, namespace string) bool { return group == desc.Group && namespace == "watchable" })
+	mgr.SetPermissionFilter(func(group, _, namespace string) ingest.PartitionAccess {
+		return ingestAccessWhen(group == desc.Group && namespace == "watchable")
+	})
 	mgr.Start(ctx)
 	defer mgr.Stop()
 	svc := NewService(Dependencies{
@@ -341,7 +351,7 @@ func dynamicCatalogFixture(t *testing.T, projectedCluster string) (*ingest.Inges
 	dyn := widgetDynamicClient(widgetObject("default", "widget", "1"))
 	mgr := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "c1"}, kubefake.NewClientset(), nil, nil)
 	mgr.SetDynamicClient(dyn)
-	mgr.SetPermissionFilter(func(group, _, _ string) bool { return group == desc.Group })
+	mgr.SetPermissionFilter(func(group, _, _ string) ingest.PartitionAccess { return ingestAccessWhen(group == desc.Group) })
 	mgr.Start(t.Context())
 	t.Cleanup(mgr.Stop)
 	project := func(obj metav1.Object) interface{} { return summaryFromObject(projectedCluster, desc, obj) }

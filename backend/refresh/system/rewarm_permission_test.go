@@ -49,12 +49,20 @@ func TestRewarmServesNothingFromNamespacesNoLongerListable(t *testing.T) {
 	server.Allow(func(attrs authorizationv1.ResourceAttributes) bool {
 		return attrs.Group != "metrics.k8s.io" && attrs.Namespace != "team-a"
 	})
-	after := newReflectorHarness(t, server, spill, scoped)
-	require.Equal(t, []string{"team-b-pod"}, after.rowNames(t, "pods", "namespace:all"))
-	require.Equal(t, []string{"team-b-pod.1"}, after.rowNames(t, "namespace-events", "namespace:all"))
-	require.Equal(t, []string{"team-b-node.1"}, after.rowNames(t, "cluster-events", ""))
-	require.Equal(t, []string{"team-b-pod", "team-b-web"}, after.rowNames(t, "cluster-best-practices", ""))
-	require.Equal(t, []string{"Deployment/team-b-web", "Pod/team-b-pod"}, sortedAttention(t, after))
+	after := newUnstartedReflectorHarness(t, server, spill, scoped)
+	// A published generation serves before its manager's asynchronous Start
+	// runs, so the restore itself must leave nothing from team-a.
+	assertServesOnlyTeamB := func(when string) {
+		t.Helper()
+		require.Equal(t, []string{"team-b-pod"}, after.rowNames(t, "pods", "namespace:all"), when)
+		require.Equal(t, []string{"team-b-pod.1"}, after.rowNames(t, "namespace-events", "namespace:all"), when)
+		require.Equal(t, []string{"team-b-node.1"}, after.rowNames(t, "cluster-events", ""), when)
+		require.Equal(t, []string{"team-b-pod", "team-b-web"}, after.rowNames(t, "cluster-best-practices", ""), when)
+		require.Equal(t, []string{"Deployment/team-b-web", "Pod/team-b-pod"}, sortedAttention(t, after), when)
+	}
+	assertServesOnlyTeamB("before Start")
+	after.start(t)
+	assertServesOnlyTeamB("after Start")
 }
 
 func sortedAttention(t *testing.T, h *reflectorHarness) []string {

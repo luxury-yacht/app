@@ -153,9 +153,12 @@ type ScopedBundleSeeder interface {
 
 // PartitionRetainer is an optional extension for a sink that keeps state the
 // store did not give it, such as a maintained table restored from its own
-// spill. Start tells it, once and before any reflector runs, which namespaces
-// the store's reflectors feed ("" is cluster-wide: every namespace), so it can
-// drop what it holds for any other namespace; no relist will ever remove it.
+// spill. During the restore, before anything can read that state or a
+// reflector runs, the manager tells it which namespaces it may keep: those
+// whose access the permission filter confirmed ("" is cluster-wide: every
+// namespace). It drops what it holds for any other
+// namespace; a denied namespace is never relisted, and one whose check failed
+// is shown again only once its own LIST lands.
 // It is not a delete: the objects may still exist, the identity just can't
 // list them, so a sink must not treat it as one (Attention keeps the user's
 // saved ignore rules). Like any sink, a retainer must not call back into the
@@ -1017,33 +1020,34 @@ func (s *ProjectingStore) SpillBundles(path string) error {
 
 // RestoreBundles loads spilled Bundles from path DIRECTLY into the store (they are already
 // projected — the source object is gone, so they are not re-projected), keeping only the
-// rows in partitions: the namespaces whose reflectors will run ("" is cluster-wide and keeps
-// every row). A row of any other namespace — one the identity can no longer list, or one
-// that left the namespace scope — would never be relisted away, so it is not restored.
+// rows in restorable: the namespaces whose reflectors will run and whose access the
+// permission filter confirmed ("" is cluster-wide and keeps every row). A row of any other
+// namespace — one the identity can no longer list, one whose check failed, or one that left
+// the namespace scope — is not restored: nothing proves it may still be shown.
 //
 // It returns the resourceVersion each partition the spill covered resumes from: the
 // cluster-wide "" from a cluster-wide spill, a namespace from the version the spill recorded
 // for it. A covered partition reads as synced (the restored state is the baseline a delta
 // resume builds on); the store as a whole is synced only when the spill covered every
-// partition, so a namespace the spill never held is not an authoritative empty until it
-// lists. A missing/corrupt file or a decode error (an unregistered type) returns an error so
+// launched partition, so a namespace the restore did not cover is not an authoritative
+// empty until it lists. A missing/corrupt file or a decode error (an unregistered type) returns an error so
 // the caller skips → full sync; the store is left untouched on failure.
 //
 // Unlike Replace, restore does NOT fan the loaded rows to the incremental sinks (Table/
 // Bundle). Consumers that rebuild their own baseline from a separate spill (the maintained
-// stores) learn which partitions are fed at Start (PartitionRetainer); the live-notify sinks
+// stores) learn which partitions they may keep from the manager (PartitionRetainer); the live-notify sinks
 // only want deltas. A bundle sink that needs the FULL baseline and has no independent restore
 // implements BundleSeeder and receives the restored set here.
-func (s *ProjectingStore) RestoreBundles(path string, partitions []string) (map[string]string, error) {
+func (s *ProjectingStore) RestoreBundles(path string, restorable, launched []string) (map[string]string, error) {
 	snap, err := readSpilledBundles(path)
 	if err != nil {
 		return nil, err
 	}
-	covered := snap.coveredVersions(partitions)
+	covered := snap.coveredVersions(restorable)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rows = snap.rowsIn(partitions)
+	s.rows = snap.rowsIn(restorable)
 	s.rebuildIndexesLocked()
 	// A restore that covered nothing has no baseline: keeping the spill's
 	// version would make the next spill read as a complete cluster-wide one.
@@ -1057,7 +1061,7 @@ func (s *ProjectingStore) RestoreBundles(path string, partitions []string) (map[
 			s.recordRestoredVersionLocked(namespace, rv)
 		}
 	}
-	s.markRestoredLocked(partitions, covered)
+	s.markRestoredLocked(launched, covered)
 	s.seedBundleSinksLocked(covered)
 	return covered, nil
 }
@@ -1125,21 +1129,26 @@ func (s *ProjectingStore) recordRestoredVersionLocked(namespace, rv string) {
 }
 
 // markRestoredLocked marks each covered partition synced, and the store once
-// every partition is covered; callers hold the write lock.
-func (s *ProjectingStore) markRestoredLocked(partitions []string, covered map[string]string) {
+// every launched partition is covered; callers hold the write lock.
+func (s *ProjectingStore) markRestoredLocked(launched []string, covered map[string]string) {
 	if s.syncedPartitions == nil {
 		s.syncedPartitions = make(map[string]struct{}, len(covered))
 	}
 	for namespace := range covered {
 		s.syncedPartitions[namespace] = struct{}{}
 	}
-	if len(partitions) > 0 && len(covered) == len(partitions) {
+	for _, namespace := range launched {
+		if _, ok := covered[namespace]; !ok {
+			return
+		}
+	}
+	if len(launched) > 0 {
 		s.markSyncedLocked()
 	}
 }
 
-// RetainPartitions tells every PartitionRetainer sink which partitions feed
-// the store, before its reflectors run.
+// RetainPartitions tells every PartitionRetainer sink which partitions it may
+// keep restored state for, before anything reads it or a reflector runs.
 func (s *ProjectingStore) RetainPartitions(namespaces []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

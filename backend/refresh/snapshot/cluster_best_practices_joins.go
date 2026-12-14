@@ -23,8 +23,9 @@ type bestPracticeSelectors struct {
 	kind string
 	// check names the join check in the table's notice.
 	check string
-	// readable is false when the identity can't list the kind or the cluster
-	// has no store for it.
+	// readable is false when, at registration, the identity couldn't list the
+	// kind or the cluster had no store for it. Each read also applies the
+	// current access check (clusterBestPracticesIndex.readable).
 	readable bool
 	byKey    map[string]bestPracticeSelector
 }
@@ -237,8 +238,10 @@ func (i *clusterBestPracticesIndex) coverage(gvr schema.GroupVersionResource) be
 	return coverageOf(i.partitions(gvr))
 }
 
-func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors) bestPracticeCoverage {
-	if !selectors.readable {
+// selectorCoverage is a selecting store's coverage, unreadable everywhere
+// when the read may not use it.
+func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors, readable bool) bestPracticeCoverage {
+	if !readable {
 		return bestPracticeCoverage{}
 	}
 	return i.coverage(selectors.gvr)
@@ -303,12 +306,12 @@ type bestPracticeJoin struct {
 
 // joinFor reads the selecting stores' coverage, so it runs outside the
 // index's lock.
-func (i *clusterBestPracticesIndex) joinFor(view bestPracticesView) bestPracticeJoin {
+func (i *clusterBestPracticesIndex) joinFor(view bestPracticesView, readable bestPracticeReadable) bestPracticeJoin {
 	return bestPracticeJoin{
 		services: bestPracticeJoinSet{kind: i.services.kind, check: i.services.check,
-			coverage: i.selectorCoverage(&i.services), byNamespace: view.services},
+			coverage: i.selectorCoverage(&i.services, readable.services), byNamespace: view.services},
 		budgets: bestPracticeJoinSet{kind: i.budgets.kind, check: i.budgets.check,
-			coverage: i.selectorCoverage(&i.budgets), byNamespace: view.budgets},
+			coverage: i.selectorCoverage(&i.budgets, readable.budgets), byNamespace: view.budgets},
 	}
 }
 

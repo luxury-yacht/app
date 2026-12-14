@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -16,7 +18,18 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 )
 
-var restoreConfigMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+var (
+	restoreConfigMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	restoreSecrets    = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+)
+
+// allowedWhen is a permission filter answer with no failed check.
+func allowedWhen(ok bool) PartitionAccess {
+	if ok {
+		return PartitionAllowed
+	}
+	return PartitionDenied
+}
 
 // spillScopedConfigMaps spills a scoped manager whose configmaps store relisted
 // one ConfigMap in each namespace, each partition at its own resourceVersion.
@@ -61,8 +74,8 @@ func TestRestoreKeepsOnlyPartitionsThatWillRelist(t *testing.T) {
 	spill := spillScopedConfigMaps(t, "team-a", "team-b", "team-x")
 
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b", "team-c")
-	after.SetPermissionFilter(func(_, resource, namespace string) bool {
-		return resource != "configmaps" || namespace != "team-b"
+	after.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+		return allowedWhen(resource != "configmaps" || namespace != "team-b")
 	})
 	seeder := &recordingScopedSeeder{}
 	require.True(t, after.AddBundleSink(restoreConfigMaps, seeder))
@@ -184,21 +197,61 @@ func (r *recordingRetainer) RetainPartitions(namespaces []string) {
 	r.retained = append(r.retained, slices.Clone(namespaces))
 }
 
-// A sink that restored state of its own (a maintained table's spill) learns
-// at Start which namespaces will be fed, so it can drop the rest: no relist
-// will ever remove them.
-func TestStartTellsSinksWhichPartitionsAreFed(t *testing.T) {
+func (r *recordingRetainer) calls() [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.retained)
+}
+
+// A failed permission check still lets a part relist, so a transient blip
+// never excludes it, but only that LIST proves the identity may still read
+// the namespace: nothing cached for it is restored, resumed or kept by sinks.
+func TestRestoreKeepsNothingCachedWhereAccessIsUnconfirmed(t *testing.T) {
+	spill := spillScopedConfigMaps(t, "team-a", "team-b")
+
 	mgr := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b")
-	mgr.SetPermissionFilter(func(_, resource, namespace string) bool {
-		return resource != "configmaps" || namespace != "team-b"
+	mgr.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+		if resource == "configmaps" && namespace == "team-b" {
+			return PartitionUnconfirmed
+		}
+		return PartitionAllowed
 	})
 	retainer := &recordingRetainer{}
 	require.True(t, mgr.AddBundleSink(restoreConfigMaps, retainer))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	mgr.Start(ctx)
+	mgr.RestoreStores(spill)
 
-	retainer.mu.Lock()
-	defer retainer.mu.Unlock()
-	require.Equal(t, [][]string{{"team-a"}}, retainer.retained)
+	require.Equal(t, []string{"team-a"}, storedNamespaces(mgr.StoreFor(restoreConfigMaps)))
+	require.Equal(t, map[string]refresh.ResourceReadiness{
+		"team-a": refresh.ResourceReadinessReady,
+		"team-b": refresh.ResourceReadinessPending,
+	}, readinessByNamespace(mgr.PartitionReadinessFor(restoreConfigMaps)), "team-b still relists")
+	require.False(t, mgr.StoreFor(restoreConfigMaps).HasSynced(), "team-b has not listed")
+	resume := map[string]string{}
+	for _, part := range mgr.entries[restoreConfigMaps].parts {
+		resume[part.namespace] = part.resumeRV
+	}
+	require.Equal(t, map[string]string{"team-a": "1", "team-b": ""}, resume)
+	require.Equal(t, [][]string{{"team-a"}}, retainer.calls())
+}
+
+// A restored table is readable once its generation publishes, which can come
+// before Start, so sinks drop what they restored for other namespaces during
+// the restore. A kind with no spill confirmed no namespace, so its sinks keep
+// nothing they restored.
+func TestRestoreTellsSinksWhatTheyMayKeepBeforeStart(t *testing.T) {
+	spill := spillScopedConfigMaps(t, "team-a", "team-b")
+	mgr := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b")
+	mgr.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+		return allowedWhen(resource != "configmaps" || namespace != "team-b")
+	})
+	spilled := &recordingRetainer{}
+	require.True(t, mgr.AddBundleSink(restoreConfigMaps, spilled))
+	unspilled := &recordingRetainer{}
+	require.True(t, mgr.AddBundleSink(restoreSecrets, unspilled))
+	require.NoError(t, os.Remove(filepath.Join(spill, ingestSpillFileName(restoreSecrets))))
+
+	mgr.RestoreStores(spill)
+
+	require.Equal(t, [][]string{{"team-a"}}, spilled.calls())
+	require.Equal(t, [][]string{nil}, unspilled.calls())
 }

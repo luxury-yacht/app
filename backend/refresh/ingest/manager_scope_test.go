@@ -61,8 +61,8 @@ func TestScopedIngestPermissionSkipsOnlyDeniedNamespaces(t *testing.T) {
 	kube := server.Client(t)
 
 	mgr := NewIngestManager(testMeta, kube, nil, nil, "prod", "dev")
-	mgr.SetPermissionFilter(func(_, _, namespace string) bool {
-		return namespace != "prod" // prod denied, dev (and cluster-wide "") allowed
+	mgr.SetPermissionFilter(func(_, _, namespace string) PartitionAccess {
+		return allowedWhen(namespace != "prod") // prod denied, dev (and cluster-wide "") allowed
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

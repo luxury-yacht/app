@@ -79,8 +79,8 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   Rejected: the bulk kind-wide Replace — it wipes sibling namespaces in
   maintained stores. Readiness counts only launched partitions; a denied
   namespace is skipped without blanking or blocking others; spill/restore keeps
-  per-partition RVs for delta resume. It restores only partitions that will
-  launch, and only a cluster-wide spill resumes a cluster-wide reflector
+  per-partition RVs for delta resume. It restores only partitions whose access
+  is confirmed, and only a cluster-wide spill resumes a cluster-wide reflector
   ([data layer](data-layer.md)).
 - **Object catalog**: collection fans out per namespace
   (`Dependencies.AllowedNamespaces`); one Forbidden namespace target is skipped,

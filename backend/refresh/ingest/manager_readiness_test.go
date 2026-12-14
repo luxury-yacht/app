@@ -80,8 +80,8 @@ func TestIngestManagerSkipsDeniedKindsAtStart(t *testing.T) {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
 	// Deny exactly one kind; allow everything else.
-	mgr.SetPermissionFilter(func(group, resource, _ string) bool {
-		return !(group == deniedGVR.Group && resource == deniedGVR.Resource)
+	mgr.SetPermissionFilter(func(group, resource, _ string) PartitionAccess {
+		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	mgr.syncDeadline = time.Hour // so a settled denied kind can only be a SKIP, never a degrade
@@ -117,8 +117,8 @@ func TestIngestManagerPermissionSkippedFor(t *testing.T) {
 	if deniedGVR.Resource == "" || allowedGVR.Resource == "" {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
-	mgr.SetPermissionFilter(func(group, resource, _ string) bool {
-		return !(group == deniedGVR.Group && resource == deniedGVR.Resource)
+	mgr.SetPermissionFilter(func(group, resource, _ string) PartitionAccess {
+		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	mgr.syncDeadline = time.Hour
@@ -245,7 +245,7 @@ func TestRestoredStoreDeniedAtStartReportsUnavailablePartitions(t *testing.T) {
 
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
 	// As the subsystem build does, the filter is installed before the restore.
-	after.SetPermissionFilter(func(string, string, string) bool { return false })
+	after.SetPermissionFilter(func(string, string, string) PartitionAccess { return PartitionDenied })
 	after.RestoreStores(spill)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

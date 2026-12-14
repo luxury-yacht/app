@@ -1417,9 +1417,9 @@ func (s attentionBundleSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.ReplaceSource(s.owner, attentionRecordsFromBundles(s.source, bundles))
 }
 
-// RetainPartitions drops the owner's findings outside the namespaces its
-// reflectors feed. Attention restores findings from its own spill, and no
-// relist will ever remove those.
+// RetainPartitions drops the owner's findings outside the namespaces the
+// manager confirmed the identity may read. Attention restores findings from
+// its own spill, and only a relist the identity may run would replace them.
 func (s attentionBundleSink) RetainPartitions(namespaces []string) {
 	s.index.retainOwnerNamespaces(s.owner, namespaces)
 }

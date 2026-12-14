@@ -444,6 +444,7 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 	deps := registrationDeps{
 		registry:            registry,
 		permissionGrants:    grants,
+		runtimePerms:        runtimePerms,
 		ingestManager:       ingestManager,
 		metricsProvider:     metricsProvider,
 		cfg:                 cfg,
@@ -565,18 +566,18 @@ func metricsSignalObserver(bell doorbell.Bell) func(metrics.Metadata) {
 	}
 }
 
-// ingestPermissionFilter builds the predicate the ingest manager uses to decide whether
-// to launch each cut kind's reflector. It mirrors the shared factory's permission-skip
-// but conservatively: it skips a kind ONLY on a confirmed denial (allowed==false with no
-// error). On an SSAR error it returns true so the reflector still runs — the per-kind
-// sync-deadline degrade is the backstop, so a transient permission blip never wrongly
-// excludes a kind with no retry.
+// ingestPermissionFilter builds the filter the ingest manager uses to decide each cut
+// kind's parts. It skips a part ONLY on a confirmed denial (allowed==false with no
+// error). On an SSAR error the part is unconfirmed: its reflector still runs — the
+// per-kind sync-deadline degrade is the backstop, so a transient permission blip never
+// wrongly excludes a kind with no retry — but nothing cached for it is restored, since
+// a fresh LIST is the only proof the identity may still read it.
 //
 // The CRD reflector has no domain permission gate of its own. Use the same
 // cluster-wide grants as preflight so revalidation can recover a skipped CRD
 // reflector even if preflight timed out. Other admission checks use the
 // checker's cache directly, keeping partition checks out of revalidation.
-func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) func(group, resource, namespace string) bool {
+func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) ingest.PermissionFilter {
 	definitions := apiextensions.Identity
 	allowed := func(group, resource, verb, namespace string) (bool, error) {
 		ctx := context.Background()
@@ -589,17 +590,22 @@ func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Gr
 		decision, err := checker.CanInNamespace(ctx, group, resource, verb, namespace)
 		return decision.Allowed, err
 	}
-	return func(group, resource, namespace string) bool {
+	return func(group, resource, namespace string) ingest.PartitionAccess {
 		// namespace "" is the cluster-wide part — exactly the pre-scope check.
 		// A scoped part asks about ITS namespace only, so one denied namespace
 		// skips one reflector, never the kind's siblings. A denied list asks
 		// nothing about watch.
+		access := ingest.PartitionAllowed
 		for _, verb := range []string{"list", "watch"} {
-			if ok, err := allowed(group, resource, verb, namespace); err == nil && !ok {
-				return false
+			ok, err := allowed(group, resource, verb, namespace)
+			switch {
+			case err != nil:
+				access = ingest.PartitionUnconfirmed
+			case !ok:
+				return ingest.PartitionDenied
 			}
 		}
-		return true
+		return access
 	}
 }
 

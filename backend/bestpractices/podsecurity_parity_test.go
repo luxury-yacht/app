@@ -20,11 +20,7 @@ func TestSecurityFindingsMatchPodSecurityAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions := []string{"latest"}
-	latest := psaapi.LatestVersion()
-	for minor := 0; minor <= latest.Minor()+2; minor++ {
-		versions = append(versions, fmt.Sprintf("v1.%d", minor))
-	}
+	versions := podSecurityVersions(t)
 	for name, mutate := range podSecurityVariants() {
 		spec := restrictedPodSpec()
 		mutate(&spec)
@@ -67,6 +63,29 @@ func TestSecurityFindingsMatchPodSecurityAdmission(t *testing.T) {
 			}
 		}
 	}
+}
+
+// podSecurityVersions is "latest" and every pinned version from v1.0 to two
+// past the newest version a library check changed at. LatestVersion carries
+// no minor, so the newest one comes from the check definitions.
+func podSecurityVersions(t *testing.T) []string {
+	t.Helper()
+	newest := 0
+	for _, check := range policy.DefaultChecks() {
+		for _, versioned := range check.Versions {
+			if minimum := versioned.MinimumVersion; !minimum.Latest() && minimum.Minor() > newest {
+				newest = minimum.Minor()
+			}
+		}
+	}
+	if newest == 0 {
+		t.Fatal("the library's checks name no pinned version")
+	}
+	versions := []string{"latest"}
+	for minor := 0; minor <= newest+2; minor++ {
+		versions = append(versions, fmt.Sprintf("v1.%d", minor))
+	}
+	return versions
 }
 
 func forbiddenDetail(result policy.CheckResult) string {

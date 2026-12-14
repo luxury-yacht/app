@@ -103,21 +103,29 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
     `BundleSeeder`. Its seed arrives under the write lock, before any live
     delta. A `ScopedBundleSeeder` also learns which partitions the spill
     covered.
-  - Restore keeps only the rows of partitions that will run. `RestoreStores`
-    applies the permission filter to each kind it has a spill for, and Start
-    reuses that decision. A row of a denied namespace, or of one that left the
-    scope, would never be relisted away. A sink that restored state from its
-    own spill (maintained tables, Attention) implements `PartitionRetainer`.
-    Start tells it which namespaces its kind feeds, before that kind's
-    reflectors run, and it drops that kind's rows elsewhere. That call is not
+  - Restore keeps only rows whose access is confirmed. The permission filter
+    answers each part Allowed, Denied or Unconfirmed (its check failed).
+    `RestoreStores` applies it to each kind it has a spill for, and Start
+    reuses that decision. A Denied part neither runs nor restores. An
+    Unconfirmed part still runs, so a transient failure never excludes it,
+    but only its own LIST may fill it: none of its cached rows are restored
+    and its watch does not resume. A namespace that left the scope has no
+    part.
+  - A sink that restored state from its own spill (maintained tables, Events
+    tables, Attention) implements `PartitionRetainer`. `RestoreStores` tells
+    it which namespaces it may keep, and it drops that kind's rows elsewhere.
+    A kind with no ingest spill confirms nothing, so its sinks keep none of
+    their restored rows. This happens during the build, because a published
+    generation can serve before its manager's asynchronous Start. It is not
     a delete: Attention keeps saved ignore rules. Attention's catalog-owned
-    findings (finalizer blockers, reported statuses) belong to no single kind;
-    they are replaced at the catalog's first full sync.
+    findings (finalizer blockers, reported statuses) belong to no single
+    kind; they are replaced at the catalog's first full sync.
 - **Settled is not knowledge.** `HasSyncedFor` is true after a deadline
   degrade. A restore marks synced only the partitions the spill covered, and
-  the store only when it covered all of them. A namespace added to the scope
-  therefore reads as syncing until it lists, and so does a cluster-wide
-  reflector restored from a scoped spill, which relists instead of resuming.
+  the store only when it covered every launched partition. A namespace added
+  to the scope therefore reads as syncing until it lists, and so does a
+  cluster-wide reflector restored from a scoped spill, which relists instead
+  of resuming.
   A decision that treats a missing row as an authoritative absence needs
   `Ready` readiness on every partition it covers (`ingestRowsComplete` in
   `snapshot/ingest_readiness.go`). The workloads HPA flag and the object-map

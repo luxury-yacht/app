@@ -7,31 +7,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resources/apiextensions"
 )
 
 // TestIngestPermissionFilterConservative pins the conservative gating contract: the
 // ingest reflector for a kind is skipped ONLY on a confirmed denial (allowed==false with
-// no error). On an SSAR error the filter returns true so the reflector still runs — the
+// no error). On an SSAR error the part is unconfirmed, so the reflector still runs — the
 // per-kind sync-deadline degrade is the backstop, so a transient permission blip never
-// wrongly excludes a kind with no retry.
+// wrongly excludes a kind with no retry — but nothing cached for it is restored.
 func TestIngestPermissionFilterConservative(t *testing.T) {
 	cases := []struct {
-		name    string
-		review  func(verb string) (bool, error)
-		wantRun bool
+		name   string
+		review func(verb string) (bool, error)
+		want   ingest.PartitionAccess
 	}{
-		{"both allowed -> run", func(string) (bool, error) { return true, nil }, true},
-		{"list denied -> skip", func(verb string) (bool, error) { return verb != "list", nil }, false},
-		{"watch denied -> skip", func(verb string) (bool, error) { return verb != "watch", nil }, false},
-		{"list errors -> run (deadline backstops)", func(verb string) (bool, error) {
+		{"both allowed -> run and restore", func(string) (bool, error) { return true, nil }, ingest.PartitionAllowed},
+		{"list denied -> skip", func(verb string) (bool, error) { return verb != "list", nil }, ingest.PartitionDenied},
+		{"watch denied -> skip", func(verb string) (bool, error) { return verb != "watch", nil }, ingest.PartitionDenied},
+		{"list errors -> run, restore nothing", func(verb string) (bool, error) {
 			if verb == "list" {
 				return false, errors.New("ssar boom")
 			}
 			return true, nil
-		}, true},
-		{"both error -> run", func(string) (bool, error) { return false, errors.New("ssar boom") }, true},
+		}, ingest.PartitionUnconfirmed},
+		{"list errors, watch denied -> skip", func(verb string) (bool, error) {
+			if verb == "list" {
+				return false, errors.New("ssar boom")
+			}
+			return false, nil
+		}, ingest.PartitionDenied},
+		{"both error -> run, restore nothing", func(string) (bool, error) { return false, errors.New("ssar boom") }, ingest.PartitionUnconfirmed},
 	}
 	// Exercise both direct checks and the CRD reflector's tracked grants.
 	definitions := apiextensions.Identity
@@ -46,8 +53,8 @@ func TestIngestPermissionFilterConservative(t *testing.T) {
 					return tc.review(verb)
 				})
 				got := ingestPermissionFilter(checker, permissions.NewGrants(checker))(kind.group, kind.resource, "")
-				if got != tc.wantRun {
-					t.Fatalf("ingestPermissionFilter run=%v, want %v", got, tc.wantRun)
+				if got != tc.want {
+					t.Fatalf("ingestPermissionFilter = %v, want %v", got, tc.want)
 				}
 			})
 		}
@@ -63,13 +70,13 @@ func TestIngestPermissionFilterChecksThePartNamespace(t *testing.T) {
 	})
 	filter := ingestPermissionFilter(checker, permissions.NewGrants(checker))
 
-	if filter("g", "r", "prod") {
+	if filter("g", "r", "prod") != ingest.PartitionDenied {
 		t.Fatal("prod is denied: its part must be skipped")
 	}
-	if !filter("g", "r", "dev") {
+	if filter("g", "r", "dev") != ingest.PartitionAllowed {
 		t.Fatal("dev is allowed: its part must run")
 	}
-	if !filter("g", "r", "") {
+	if filter("g", "r", "") != ingest.PartitionAllowed {
 		t.Fatal("cluster-wide part uses the cluster-wide check")
 	}
 }
@@ -81,7 +88,7 @@ func TestSkippedCRDReflectorIsRevalidatedWithoutAPreflight(t *testing.T) {
 	grants := permissions.NewGrants(denied)
 	definitions := apiextensions.Identity
 
-	if ingestPermissionFilter(denied, grants)(definitions.Group, definitions.Resource, "") {
+	if ingestPermissionFilter(denied, grants)(definitions.Group, definitions.Resource, "") != ingest.PartitionDenied {
 		t.Fatal("a denied list must skip the reflector")
 	}
 
@@ -102,7 +109,7 @@ func TestCRDReflectorAdmissionReusesPreflightGrants(t *testing.T) {
 	if err := grants.Prime(t.Context(), subsystemPreflightRequests()); err != nil {
 		t.Fatal(err)
 	}
-	if !ingestPermissionFilter(checker, grants)(definitions.Group, definitions.Resource, "") {
+	if ingestPermissionFilter(checker, grants)(definitions.Group, definitions.Resource, "") != ingest.PartitionAllowed {
 		t.Fatal("CRD admission must use cluster-wide permissions on a namespace-scoped cluster")
 	}
 	got := 0
@@ -125,7 +132,7 @@ func TestCustomResourceAdmissionIsNotHeldForRevalidation(t *testing.T) {
 	checker := permissions.NewCheckerWithReview("test", time.Minute, func(context.Context, string, string, string, string) (bool, error) { return true, nil })
 	grants := permissions.NewGrants(checker)
 
-	if !ingestPermissionFilter(checker, grants)("example.com", "widgets", "") {
+	if ingestPermissionFilter(checker, grants)("example.com", "widgets", "") != ingest.PartitionAllowed {
 		t.Fatal("an allowed custom resource must be admitted")
 	}
 	if recorded := grants.Snapshot(); len(recorded) != 0 {
@@ -145,10 +152,10 @@ func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	filter := ingestPermissionFilter(checker, grants)
-	if filter("", "configmaps", "prod") {
+	if filter("", "configmaps", "prod") != ingest.PartitionDenied {
 		t.Fatal("prod is denied: its reflector must be skipped")
 	}
-	if !filter("", "configmaps", "dev") {
+	if filter("", "configmaps", "dev") != ingest.PartitionAllowed {
 		t.Fatal("dev is allowed: its reflector must run")
 	}
 

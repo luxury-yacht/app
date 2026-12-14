@@ -13,10 +13,17 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/utils/ptr"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
 // The Best Practices view follows its real stores through the production
@@ -190,4 +197,46 @@ func TestBestPracticesSurviveSpillRestore(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return slices.Equal(want, bestPracticeChecks(after.ingestHarness().bestPractices(t), "web"))
 	}, 5*time.Second, 20*time.Millisecond)
+}
+
+// Details build in another domain, so the Best Practices index runs the
+// domain's access check itself, with the checker the snapshot service uses.
+// A grant revoked after registration must reach Details even while the old
+// generation keeps serving.
+func TestBestPracticesDetailsApplyTheServeTimeAccessCheck(t *testing.T) {
+	revoked := permissions.NewCheckerWithReview("c1", time.Minute, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+		return resource != "namespaces", nil
+	})
+	manager := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "c1"}, kubefake.NewClientset(), nil, nil)
+	require.NoError(t, registerNamespaceReflector(manager, snapshot.ClusterMeta{ClusterID: "c1"}))
+	var index *snapshot.ClusterBestPracticesIndex
+	deps := registrationDeps{
+		registry:               domain.New(),
+		runtimePerms:           revoked,
+		ingestManager:          manager,
+		cfg:                    Config{ClusterID: "c1"},
+		noteBestPracticesIndex: func(registered *snapshot.ClusterBestPracticesIndex) { index = registered },
+	}
+	// Registration found every source readable.
+	registered := domainpermissions.AllowedResources{}
+	for _, requirement := range domainpermissions.RuntimePoliciesByDomain()["cluster-best-practices"].Runtime {
+		registered[permissions.ResourceKey(requirement.Group, requirement.Resource)] = true
+	}
+	require.NoError(t, clusterBestPracticesRegistration(deps, domainpermissions.NewRuntimeAccess()).list.register(registered))
+	require.NotNil(t, index)
+
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "apps", UID: "web-uid"},
+		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{HostNetwork: true,
+			Containers: []corev1.Container{{Name: "app", Image: "app:1.0"}}}}}}
+	result, checked := bestpractices.CheckObject(deployment)
+	require.True(t, checked)
+	ref := resourcemodel.ResourceRef{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "web", UID: "web-uid"}
+	details := index.JoinObjectBestPractices(context.Background(), ref, result)
+	var namespaceIssue string
+	for _, issue := range details.Issues {
+		if issue.Kind == "Namespace" {
+			namespaceIssue = issue.Message
+		}
+	}
+	require.Contains(t, namespaceIssue, "can't be listed", "the revoked namespace grant, not the unsynced store, decides")
 }

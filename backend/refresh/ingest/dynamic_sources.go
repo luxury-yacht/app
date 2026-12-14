@@ -35,7 +35,7 @@ type dynamicAdmission struct {
 	spec       DynamicCatalogSpec
 	client     dynamic.Interface
 	namespaces []string
-	filter     func(string, string, string) bool
+	filter     PermissionFilter
 	runDone    <-chan struct{}
 	sink       Sink
 }

@@ -105,7 +105,7 @@ type ObjectBestPracticesCheck struct {
 // ObjectBestPracticesJoiner joins a live object's check with what the Best
 // Practices view applies to it: the cluster's Best Practices index.
 type ObjectBestPracticesJoiner interface {
-	JoinObjectBestPractices(ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices
+	JoinObjectBestPractices(ctx context.Context, ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices
 }
 
 // ObjectHeaderMetadataProvider optionally resolves the header metadata for an
@@ -220,7 +220,7 @@ func (b *ObjectDetailsBuilder) joinBestPractices(ctx context.Context, identity r
 		Group:     identity.GVK.Group, Version: identity.GVK.Version, Kind: identity.GVK.Kind,
 		Namespace: identity.Namespace, Name: identity.Name, UID: check.UID,
 	}
-	section := joiner.JoinObjectBestPractices(ref, check.Result)
+	section := joiner.JoinObjectBestPractices(ctx, ref, check.Result)
 	return &section
 }
 

@@ -870,9 +870,10 @@ func (s *maintainedStoreSink[T]) DeleteBundle(bundle ingest.Bundle) {
 	}
 }
 
-// RetainPartitions drops this source's rows outside the namespaces its
-// reflectors feed. They were restored from the store's own spill, and no
-// relist will ever remove them.
+// RetainPartitions drops this source's rows outside the namespaces the
+// manager confirmed the identity may read. They were restored from the
+// store's own spill, and only a relist the identity may run would replace
+// them.
 func (s *maintainedStoreSink[T]) RetainPartitions(namespaces []string) {
 	if slices.Contains(namespaces, "") {
 		return

@@ -178,7 +178,7 @@ func TestAttentionIgnoreScopesPersistWithExactMeaning(t *testing.T) {
 func TestBestPracticesIgnoresUseTheSharedIgnoreStore(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	practices, err := snapshot.RegisterClusterBestPracticesDomain(domain.New(), nil, snapshot.ClusterMeta{ClusterID: "cluster-a"}, nil, snapshot.AttentionIgnoreRules{}, nil)
+	practices, err := snapshot.RegisterClusterBestPracticesDomain(domain.New(), nil, snapshot.ClusterMeta{ClusterID: "cluster-a"}, nil, snapshot.AttentionIgnoreRules{}, nil, nil)
 	require.NoError(t, err)
 	app.Refresh.setRefreshSubsystem("cluster-a", &system.Subsystem{IgnoreTargets: &snapshot.FindingIgnoreTargets{BestPractices: practices}})
 	ref := attentionIgnoredRef("cluster-a", "uid-a")

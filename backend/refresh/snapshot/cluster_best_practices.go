@@ -132,11 +132,13 @@ func RegisterClusterBestPracticesDomain(
 	ingestManager *ingest.IngestManager,
 	ignoreRules AttentionIgnoreRules,
 	bell doorbell.Bell,
+	access func(context.Context) (domainpermissions.AccessDecision, error),
 ) (*ClusterBestPracticesIndex, error) {
 	if reg == nil {
 		return nil, fmt.Errorf("%s registry is nil", clusterBestPracticesDomainName)
 	}
 	index := newClusterBestPracticesIndex(meta, bell)
+	index.access = access
 	index.SetIgnoreRules(ignoreRules)
 	feed := func(gvr schema.GroupVersionResource, sink ingest.BundleSink) bool {
 		return allowed.Allows(gvr.Group, gvr.Resource) && ingestManager != nil && ingestManager.AddBundleSink(gvr, sink)
@@ -199,6 +201,11 @@ type clusterBestPracticesIndex struct {
 	// per namespace and never sends its full set. It takes the store's lock,
 	// so it is never called under mu.
 	partitions func(schema.GroupVersionResource) []ingest.PartitionReadiness
+	// access checks the identity's current access to the domain's sources:
+	// the check the snapshot service runs before each of the domain's builds.
+	// Details, which build in another domain, ask it. Nil when no runtime
+	// check applies.
+	access func(context.Context) (domainpermissions.AccessDecision, error)
 }
 
 // ClusterBestPracticesIndex is the subsystem-owned handle for the cluster
@@ -416,9 +423,10 @@ func (i *clusterBestPracticesIndex) deleteNamespace(bundle ingest.Bundle) {
 	}
 }
 
-// replaceNamespaces installs the namespace store's full set. The first one
-// marks namespace levels known, which releases Security findings.
-func (i *clusterBestPracticesIndex) replaceNamespaces(bundles []ingest.Bundle) {
+// replaceNamespaces installs the namespace store's full set. A listed set
+// marks namespace levels known, which releases Security findings; the first
+// one rings even when it changes no level.
+func (i *clusterBestPracticesIndex) replaceNamespaces(bundles []ingest.Bundle, listed bool) {
 	next := make(map[string]bestpractices.Standard, len(bundles))
 	for _, bundle := range bundles {
 		if name, standard, ok := namespaceStandardFromBundle(bundle); ok {
@@ -427,10 +435,11 @@ func (i *clusterBestPracticesIndex) replaceNamespaces(bundles []ingest.Bundle) {
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	changed := !i.namespacesSynced || i.standardsDifferLocked(next)
+	releases := listed && !i.namespacesSynced
+	changed := releases || i.standardsDifferLocked(next)
 	i.standards = next
-	i.namespacesSynced = true
-	if changed {
+	i.namespacesSynced = i.namespacesSynced || listed
+	if changed && i.namespacesSynced {
 		i.ringLocked()
 	}
 }
@@ -517,13 +526,15 @@ func (s bestPracticesNamespaceSink) DeleteBundle(bundle ingest.Bundle) {
 	s.index.deleteNamespace(bundle)
 }
 func (s bestPracticesNamespaceSink) ReplaceBundles(bundles []ingest.Bundle) {
-	s.index.replaceNamespaces(bundles)
+	s.index.replaceNamespaces(bundles, true)
 }
 
-// SeedBundles installs the restored namespaces, which the restored store
-// serves as its synced set.
-func (s bestPracticesNamespaceSink) SeedBundles(bundles []ingest.Bundle) {
-	s.index.replaceNamespaces(bundles)
+// SeedBundlesWithScope installs the restored namespaces. They are a listed set
+// only when the restore covered the cluster-wide partition; otherwise the spill
+// was written before the store listed, its rows may be stale, and Security
+// findings wait for the LIST.
+func (s bestPracticesNamespaceSink) SeedBundlesWithScope(bundles []ingest.Bundle, clusterWide bool, _ []string) {
+	s.index.replaceNamespaces(bundles, clusterWide)
 }
 
 type ClusterBestPracticesBuilder struct {
@@ -547,8 +558,9 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	}
 	sources := withTypedTableResourceReadiness(ctx, clusterBestPracticesDomainName, b.sources)
 	view := b.index.view()
-	levels := b.index.namespaceLevels(view.namespacesSynced)
-	join := b.index.joinFor(view)
+	readable := b.index.readable(ctx)
+	levels := b.index.namespaceLevels(readable.namespaces, view.namespacesSynced)
+	join := b.index.joinFor(view, readable)
 	rows := bestPracticeRows(view, levels, join, servedBestPracticeKinds(sources))
 	capabilities := capabilitiesWithAvailableKinds(clusterBestPracticesQueryCapabilities(), sources)
 	adapter := bestPracticesQueryAdapter()
@@ -576,17 +588,56 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	}, nil
 }
 
+// bestPracticeReadable is which optional sources one read may use.
+type bestPracticeReadable struct {
+	namespaces, services, budgets bool
+}
+
+// readable decides, for the view and Details alike, which optional sources a
+// read may use: those the generation registered that the current access check
+// still allows. A revocation leaves the generation serving until a rebuild
+// succeeds, so registration alone is not enough. The check is the build's own
+// when ctx carries it, otherwise the same check run now; a failed check allows
+// none, and no check (no permission checker) leaves registration to decide.
+func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
+	readable := bestPracticeReadable{namespaces: i.namespacesReadable, services: i.services.readable, budgets: i.budgets.readable}
+	current, checked := i.currentAccess(ctx)
+	if !checked {
+		return readable
+	}
+	readable.namespaces = readable.namespaces && current.Allows(NamespaceGVR.Group, NamespaceGVR.Resource)
+	readable.services = readable.services && current.Allows(i.services.gvr.Group, i.services.gvr.Resource)
+	readable.budgets = readable.budgets && current.Allows(i.budgets.gvr.Group, i.budgets.gvr.Resource)
+	return readable
+}
+
+// currentAccess is the domain's current access decision, and whether one
+// applies. It may ask the API server, so it is never called under mu.
+func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) (domainpermissions.AllowedResources, bool) {
+	if allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, clusterBestPracticesDomainName); ok {
+		return allowed, true
+	}
+	if i.access == nil {
+		return nil, false
+	}
+	decision, err := i.access(ctx)
+	if err != nil {
+		return domainpermissions.AllowedResources{}, true
+	}
+	return decision.AllowedResources, len(decision.AllowedResources) > 0
+}
+
 // namespaceLevels decides how Security findings meet namespace levels. A
 // namespace store that can't be listed holds every namespace to baseline; one
 // that has not synced yet withholds Security findings. The view and Details
-// both decide it from the registration and the store, never a request's
-// context, so they agree. A change to a cluster-wide grant replaces the
-// subsystem; per-namespace grants are decided when partitions launch.
-func (i *clusterBestPracticesIndex) namespaceLevels(synced bool) bestPracticeStoreState {
+// both decide it from readable (registration and the current access check)
+// and the store, so they agree; per-namespace grants are decided when
+// partitions launch.
+func (i *clusterBestPracticesIndex) namespaceLevels(readable, synced bool) bestPracticeStoreState {
 	// Namespaces are cluster-scoped: one partition covers every namespace, and
 	// their sink sees every full relist and tracks the sync itself, which also
 	// rings the first sync.
-	readable := i.namespacesReadable && i.coverage(NamespaceGVR).in("") != bestPracticeStoreUnreadable
+	readable = readable && i.coverage(NamespaceGVR).in("") != bestPracticeStoreUnreadable
 	switch {
 	case !readable:
 		return bestPracticeStoreUnreadable
@@ -871,13 +922,14 @@ func bestPracticeFindingTypeDefinitions() []AttentionFindingTypeDefinition {
 // budgets, namespace level and ignore rules the view applies, read from the
 // same stores, so Details show the view's findings for it. Their notice
 // covers only the object's namespace.
-func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices {
+func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ctx context.Context, ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices {
 	if result.Delegated {
 		return ObjectBestPractices{Delegated: true}
 	}
 	view := i.namespaceView(ref.Namespace)
-	levels := i.namespaceLevels(view.namespacesSynced)
-	join := i.joinFor(view).within(ref.Namespace)
+	readable := i.readable(ctx)
+	levels := i.namespaceLevels(readable.namespaces, view.namespacesSynced)
+	join := i.joinFor(view, readable).within(ref.Namespace)
 	standard := view.standardFor(ref.Namespace, levels)
 	findings, ignored := newBestPracticeIgnores(view.ignoreRules).split(ref, standard.Applicable(join.failures(ref.Namespace, result)))
 	details := ObjectBestPractices{

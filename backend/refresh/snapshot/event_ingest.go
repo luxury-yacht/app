@@ -201,9 +201,9 @@ var (
 	_ ingest.PartitionRetainer = (*eventTableSink[EventSummary])(nil)
 )
 
-// RetainPartitions drops rows of Events outside the namespaces the events
-// reflectors feed. The table restored them from its own spill, and no relist
-// will ever remove them. An Event's partition is its own namespace, not its
+// RetainPartitions drops rows of Events outside the namespaces the manager
+// confirmed the identity may read. The table restored them from its own
+// spill, and only a relist the identity may run would replace them. An Event's partition is its own namespace, not its
 // involved object's.
 func (s *eventTableSink[T]) RetainPartitions(namespaces []string) {
 	if slices.Contains(namespaces, "") {
