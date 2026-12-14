@@ -196,7 +196,15 @@ function GrantBlock({ group }: Readonly<{ group: GrantGroup }>) {
   );
 }
 
-const scopeOf = (namespace: string) =>
+/** What a permissions box names: its chip, optional title, accessible label and detail line. */
+interface Scope {
+  chip: string;
+  title?: string;
+  label: string;
+  detail: string;
+}
+
+const scopeOf = (namespace: string): Scope =>
   namespace
     ? {
         chip: 'Namespace',
@@ -212,6 +220,12 @@ const scopeOf = (namespace: string) =>
         detail: 'Applies in every namespace, and to cluster-scoped resources such as nodes.',
       };
 
+const defaultScope: Scope = {
+  chip: 'Default',
+  label: 'Default permissions',
+  detail: "Kubernetes' built-in bindings give these to every signed-in identity.",
+};
+
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /** How many bindings grant the groups, and how many permission rows they show. */
@@ -220,8 +234,7 @@ const countOf = (groups: readonly GrantGroup[]) => ({
   permissions: groups.reduce((total, group) => total + grantRows(group.rules).length, 0),
 });
 
-function ScopeCard({ namespace, groups }: Readonly<{ namespace: string; groups: GrantGroup[] }>) {
-  const scope = scopeOf(namespace);
+function ScopeCard({ scope, groups }: Readonly<{ scope: Scope; groups: GrantGroup[] }>) {
   const { bindings, permissions } = countOf(groups);
   return (
     <section aria-label={scope.label}>
@@ -382,7 +395,6 @@ function DefaultGrants({ groups }: Readonly<{ groups: GrantGroup[] }>) {
   if (groups.length === 0) {
     return null;
   }
-  const { bindings, permissions } = countOf(groups);
   return (
     <div className="sa-permissions-defaults">
       <button
@@ -396,14 +408,8 @@ function DefaultGrants({ groups }: Readonly<{ groups: GrantGroup[] }>) {
         <ChevronRightIcon width={14} height={14} className="sa-permissions-defaults-caret" />
       </button>
       {open ? (
-        // The same box as a scope card; the toggle above names it.
-        <div id={regionId} className="overview-card">
-          <p className="sa-permissions-where">
-            {plural(permissions, 'permission')} from {plural(bindings, 'built-in binding')}
-          </p>
-          {groups.map((group) => (
-            <GrantBlock key={group.key} group={group} />
-          ))}
+        <div id={regionId}>
+          <ScopeCard scope={defaultScope} groups={groups} />
         </div>
       ) : null}
     </div>
@@ -446,7 +452,7 @@ const ServiceAccountPermissionsSection = ({
       {own.length > 0 && (
         <div className="overview-card-list sa-permissions-scopes">
           {byWhere(own).map(([namespace, scopeGroups]) => (
-            <ScopeCard key={namespace} namespace={namespace} groups={scopeGroups} />
+            <ScopeCard key={namespace} scope={scopeOf(namespace)} groups={scopeGroups} />
           ))}
         </div>
       )}

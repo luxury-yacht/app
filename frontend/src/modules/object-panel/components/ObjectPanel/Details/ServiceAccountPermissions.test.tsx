@@ -306,6 +306,8 @@ describe('the service account Permissions section', () => {
     expect(linkTexts(requireValue(shown(), 'expected the shown defaults'))).toContain(
       'ClusterRoleBinding system:discovery'
     );
+    // Shown, the defaults count like any scope: one binding giving one permission.
+    expect(scopeCounts('Default permissions')).toEqual({ bindings: 1, permissions: 1 });
 
     await click();
     expect(toggle.textContent).toBe('Show default permissions');
