@@ -18,6 +18,7 @@ import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import { type DomainSnapshotState, useRefreshScopedDomain } from '@/core/refresh/store';
 import type { DomainPayloadMap } from '@/core/refresh/types';
 import type {
+  ObjectBestPractices,
   ObjectDeletionMetadata,
   ObjectDetail,
   ObjectManagerLink,
@@ -44,6 +45,8 @@ interface ObjectPanelRefreshResult {
   deletion: ObjectDeletionMetadata | null;
   // What deploys and reconciles the object, read from the object itself.
   managedBy: ObjectManagerLink[];
+  // The Best Practices section; null for kinds the Best Practices view does not check.
+  bestPractices: ObjectBestPractices | null;
   detailsLoading: boolean;
   detailsError: RefreshFailure | null;
   fetchResourceDetails: (reason?: DataRequestReason) => Promise<void>;
@@ -62,6 +65,7 @@ const selectDetailSnapshot = (
       lastModified: null,
       deletion: null,
       managedBy: [],
+      bestPractices: null,
       detailStatus: 'idle' as const,
       detailsError: null,
     };
@@ -73,6 +77,7 @@ const selectDetailSnapshot = (
     lastModified: data?.lastModified ?? null,
     deletion: data?.deletion ?? null,
     managedBy: data?.managedBy ?? [],
+    bestPractices: data?.bestPractices ?? null,
     detailStatus: snapshot.status,
     detailsError: snapshot.error ?? null,
   };
@@ -95,6 +100,7 @@ export const useObjectPanelRefresh = ({
     lastModified,
     deletion,
     managedBy,
+    bestPractices,
     detailStatus,
     detailsError,
   } = selectDetailSnapshot(detailScope, detailSnapshot);
@@ -136,6 +142,7 @@ export const useObjectPanelRefresh = ({
     lastModified,
     deletion,
     managedBy,
+    bestPractices,
     detailsLoading,
     detailsError,
     fetchResourceDetails,

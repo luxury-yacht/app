@@ -115,15 +115,24 @@ describe('ResourceInventoryTable batch actions', () => {
 
   it('holds actions on a replayed page until the source supplies its own rows', () => {
     const rows = [{ name: 'cached' }];
-    renderBatchTable(src({ rows, cacheKey: 'view' }));
+    renderBatchTable(src({ rows, cacheKey: { view: 'view', clusterIds: ['cluster-a'] } }));
     expect(actionsPending()).toBe(false);
 
     // A revisit with no query answer yet: the last page stands in for it.
-    renderBatchTable(src({ rows: [], loading: true, loaded: false, cacheKey: 'view' }));
+    renderBatchTable(
+      src({
+        rows: [],
+        loading: true,
+        loaded: false,
+        cacheKey: { view: 'view', clusterIds: ['cluster-a'] },
+      })
+    );
     expect(gridTablePropsRef.current?.data).toEqual(rows);
     expect(actionsPending()).toBe(true);
 
-    renderBatchTable(src({ rows: [{ name: 'fresh' }], cacheKey: 'view' }));
+    renderBatchTable(
+      src({ rows: [{ name: 'fresh' }], cacheKey: { view: 'view', clusterIds: ['cluster-a'] } })
+    );
     expect(actionsPending()).toBe(false);
   });
 });
@@ -192,10 +201,21 @@ describe('ResourceInventoryTable error surface', () => {
   });
 
   it('keeps controller replay rows when the live binding is transiently empty', () => {
-    renderTable(src({ rows: [{ name: 'cached' }], cacheKey: 'cluster-a|namespaces' }), [
-      { name: 'cached' },
-    ]);
-    renderTable(src({ rows: [], loading: true, cacheKey: 'cluster-a|namespaces' }), []);
+    renderTable(
+      src({
+        rows: [{ name: 'cached' }],
+        cacheKey: { view: 'cluster-a|namespaces', clusterIds: ['cluster-a'] },
+      }),
+      [{ name: 'cached' }]
+    );
+    renderTable(
+      src({
+        rows: [],
+        loading: true,
+        cacheKey: { view: 'cluster-a|namespaces', clusterIds: ['cluster-a'] },
+      }),
+      []
+    );
 
     expect(gridTablePropsRef.current?.data.map(({ name }) => name)).toEqual(['cached']);
   });

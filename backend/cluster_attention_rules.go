@@ -11,6 +11,31 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
+// ClusterFindingIgnores pairs saved preferences with the selected view's labels.
+// Managing these preferences does not require a Kubernetes list or watch.
+type ClusterFindingIgnores struct {
+	ClusterID    string                                    `json:"clusterId"`
+	IgnoreRules  snapshot.AttentionIgnoreRules             `json:"ignoreRules"`
+	FindingTypes []snapshot.AttentionFindingTypeDefinition `json:"findingTypes"`
+}
+
+func (s *ClusterAttentionService) GetClusterFindingIgnores(clusterID, domain string) (*ClusterFindingIgnores, error) {
+	var definitions []snapshot.AttentionFindingTypeDefinition
+	switch domain {
+	case "cluster-attention":
+		definitions = snapshot.AttentionFindingTypes()
+	case "cluster-best-practices":
+		definitions = snapshot.BestPracticeFindingTypes()
+	default:
+		return nil, fmt.Errorf("unknown finding domain %q", domain)
+	}
+	rules, err := s.GetClusterAttentionIgnoreRules(clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return &ClusterFindingIgnores{ClusterID: strings.TrimSpace(clusterID), IgnoreRules: *rules, FindingTypes: definitions}, nil
+}
+
 // GetClusterAttentionIgnoreRules returns the effective suppression rules for
 // exactly one cluster, including rules that apply to every cluster.
 func (s *ClusterAttentionService) GetClusterAttentionIgnoreRules(clusterID string) (*snapshot.AttentionIgnoreRules, error) {
@@ -114,14 +139,6 @@ func (s *ClusterAttentionService) mutateClusterAttentionIgnoreRules(
 	clusterID string,
 	mutate func(*settingsClusterAttentionRules),
 ) (*snapshot.AttentionIgnoreRules, error) {
-	return s.persistClusterAttentionIgnoreRules(clusterID, mutate, true)
-}
-
-func (s *ClusterAttentionService) persistClusterAttentionIgnoreRules(
-	clusterID string,
-	mutate func(*settingsClusterAttentionRules),
-	applyLive bool,
-) (*snapshot.AttentionIgnoreRules, error) {
 	clusterID = strings.TrimSpace(clusterID)
 	if clusterID == "" {
 		return nil, fmt.Errorf("clusterID is required")
@@ -133,9 +150,7 @@ func (s *ClusterAttentionService) persistClusterAttentionIgnoreRules(
 		return nil, err
 	}
 
-	if applyLive {
-		s.applyAttentionIgnoreRulesToTarget(s.targets[clusterID], effective)
-	}
+	s.applyAttentionIgnoreRulesToTarget(s.targets[clusterID], effective)
 	result := cloneAttentionIgnoreRules(effective)
 	return &result, nil
 }
@@ -186,11 +201,11 @@ func (s *ClusterAttentionService) pruneClusterAttentionIgnoredObject(clusterID s
 	if err := validateAttentionIgnoredObject(clusterID, ref); err != nil {
 		return err
 	}
-	_, err := s.persistClusterAttentionIgnoreRules(clusterID, func(rules *settingsClusterAttentionRules) {
+	_, err := s.mutateClusterAttentionIgnoreRules(clusterID, func(rules *settingsClusterAttentionRules) {
 		rules.ObjectFindings = slices.DeleteFunc(rules.ObjectFindings, func(candidate snapshot.AttentionObjectFindingIgnore) bool {
 			return candidate.Ref == ref
 		})
-	}, false)
+	})
 	return err
 }
 
@@ -274,8 +289,8 @@ func validateAttentionFindingType(clusterID, findingType string) error {
 	if strings.TrimSpace(clusterID) == "" {
 		return errorstatus.BadRequest(fmt.Errorf("clusterID is required"))
 	}
-	if !snapshot.IsAttentionFindingType(findingType) {
-		return errorstatus.BadRequest(fmt.Errorf("unknown Attention finding type %q", findingType))
+	if !snapshot.IsIgnorableFindingType(findingType) {
+		return errorstatus.BadRequest(fmt.Errorf("unknown finding type %q", findingType))
 	}
 	return nil
 }

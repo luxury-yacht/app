@@ -13,7 +13,8 @@ import Tooltip from '@shared/components/Tooltip';
 import type React from 'react';
 import './StatusChip.css';
 
-export type StatusChipVariant = 'healthy' | 'unhealthy' | 'warning' | 'info';
+/** `neutral` labels without a status (a category, a kind of thing), so it never reads as health. */
+export type StatusChipVariant = 'healthy' | 'unhealthy' | 'warning' | 'info' | 'neutral';
 
 export interface StatusChipProps {
   /** Visual treatment — picks the bg/text/border color triplet. */

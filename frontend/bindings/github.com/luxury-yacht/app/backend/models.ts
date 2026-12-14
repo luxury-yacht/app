@@ -12,6 +12,9 @@ import * as errorstatus$0 from "./internal/errorstatus/models.js";
 import * as filetransfer$0 from "./internal/filetransfer/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as snapshot$0 from "./refresh/snapshot/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as resourcemodel$0 from "./resourcemodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -306,6 +309,16 @@ export interface ClusterCostRow {
      */
     "namespace": string;
     "hourlyUSD": number;
+}
+
+/**
+ * ClusterFindingIgnores pairs saved preferences with the selected view's labels.
+ * Managing these preferences does not require a Kubernetes list or watch.
+ */
+export interface ClusterFindingIgnores {
+    "clusterId": string;
+    "ignoreRules": snapshot$0.AttentionIgnoreRules;
+    "findingTypes": snapshot$0.AttentionFindingTypeDefinition[] | null;
 }
 
 export interface ClusterHealthEvent {

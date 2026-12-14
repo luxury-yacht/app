@@ -56,9 +56,10 @@ const ClusterViewNamespaces: React.FC = () => {
         }
         blocked={!selectedClusterId}
         tableMode="Local Complete"
-        cacheKey={
-          selectedClusterId ? `cluster-namespaces:${selectedClusterId}` : 'cluster-namespaces'
-        }
+        cacheKey={{
+          view: 'cluster-namespaces',
+          clusterIds: selectedClusterId ? [selectedClusterId] : [],
+        }}
         emptyMessage="No namespaces found"
       />
     </div>

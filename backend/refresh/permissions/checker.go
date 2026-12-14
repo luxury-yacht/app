@@ -188,7 +188,7 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	}
 	scope := c.scopeFor(group, resource)
 	if len(scope) == 0 {
-		return c.canInNamespace(ctx, group, resource, verb, "")
+		return c.canInNamespace(ctx, group, resource, verb, "", true)
 	}
 
 	type outcome struct {
@@ -201,7 +201,7 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 		wg.Add(1)
 		go func(i int, namespace string) {
 			defer wg.Done()
-			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace)
+			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace, true)
 			outcomes[i] = outcome{decision: decision, err: err}
 		}(i, namespace)
 	}
@@ -236,10 +236,50 @@ func (c *Checker) CanInNamespace(ctx context.Context, group, resource, verb, nam
 	if c == nil {
 		return Decision{}, fmt.Errorf("permission checker not initialized")
 	}
-	return c.canInNamespace(ctx, group, resource, verb, namespace)
+	return c.canInNamespace(ctx, group, resource, verb, namespace, true)
 }
 
-func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, namespace string) (Decision, error) {
+// ConfirmInNamespace requires a current decision before a reflector can
+// restore cached rows. A review failure leaves the partition unconfirmed.
+func (c *Checker) ConfirmInNamespace(ctx context.Context, group, resource, verb, namespace string) (Decision, error) {
+	if c == nil {
+		return Decision{}, fmt.Errorf("permission checker not initialized")
+	}
+	return c.canInNamespace(ctx, group, resource, verb, namespace, false)
+}
+
+// ScopedListWatch checks the same namespace pairs as the partitioned
+// reflectors. An expired grant cannot authorize a cached partition. A nil
+// map means the resource has a single cluster-wide source. On a partial
+// failure the caller still gets each confirmed decision and the first error.
+func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]GrantDecision, error) {
+	scope := c.scopeFor(group, resource)
+	if len(scope) == 0 {
+		return nil, nil
+	}
+	parts := make(map[string]GrantDecision, len(scope))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var firstErr error
+	for _, ns := range scope {
+		wg.Go(func() {
+			decision, err := c.ConfirmInNamespace(ctx, group, resource, "list", ns)
+			if err == nil && decision.Allowed {
+				decision, err = c.ConfirmInNamespace(ctx, group, resource, "watch", ns)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: err == nil}
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		})
+	}
+	wg.Wait()
+	return parts, firstErr
+}
+
+func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, namespace string, allowStale bool) (Decision, error) {
 	key, err := c.cacheKey(group, resource, verb, namespace)
 	if err != nil {
 		return Decision{}, err
@@ -253,7 +293,7 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 
 	// Stale-while-revalidate: if the entry is expired but within the grace window,
 	// return the stale value immediately and trigger a background refresh.
-	if ok && c.staleGrace > 0 && !now.After(entry.expiresAt.Add(c.staleGrace)) {
+	if allowStale && ok && c.staleGrace > 0 && !now.After(entry.expiresAt.Add(c.staleGrace)) {
 		c.triggerBackgroundRefresh(ctx, key, group, resource, verb, namespace)
 		return entry.decision(DecisionSourceStale), nil
 	}
@@ -265,7 +305,7 @@ func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, nam
 		return entry.decision(DecisionSourceFresh), nil
 	}
 
-	if ok && isTransientPermissionError(err) {
+	if allowStale && ok && isTransientPermissionError(err) {
 		return entry.decision(DecisionSourceFallback), nil
 	}
 
@@ -295,10 +335,21 @@ func (c *Checker) doBackgroundRefresh(ctx context.Context, key, group, resource,
 
 // Foreground and background callers share both the flight and its result type.
 func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (bool, error) {
-	value, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+	ctx = ensureContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	// The first caller's context owns the shared review. A caller that
+	// joins it can stop waiting independently, including during restore.
+	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
 		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 	})
-	return value.(bool), err
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case result := <-done:
+		return result.Val.(bool), result.Err
+	}
 }
 
 func (c *Checker) cacheKey(group, resource, verb, namespace string) (string, error) {

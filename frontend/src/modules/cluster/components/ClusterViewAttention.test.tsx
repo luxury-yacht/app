@@ -6,7 +6,8 @@
  * current status once, opens a finding's object with complete identity from
  * its Name link, opens the finding's namespace from its Namespace link,
  * ignores a finding for the object, the cluster, or every cluster, and
- * restores each kind of ignore rule from the ignored-findings dialog. A filter
+ * restores each kind of ignore rule from the ignored-findings dialog, which
+ * lists only Attention's rules from the store it shares with Best Practices. A filter
  * the Overview requests before the view opens is applied to its query, and
  * the filtered-empty state offers the ignored-findings dialog. Runs in the
  * full app, navigated through the sidebar, over a faked backend
@@ -76,13 +77,19 @@ const NO_RULES: AttentionIgnoreRules = {
 const serveFindings = (
   rows: ClusterAttentionFinding[],
   payload: Partial<ClusterAttentionSnapshot> = {}
-) =>
-  app.serveTable(dev, 'cluster-attention', {
+) => {
+  app.backend.answer('GetClusterFindingIgnores', () => ({
+    clusterId: dev.clusterId,
+    ignoreRules: payload.ignoreRules ?? NO_RULES,
+    findingTypes: payload.findingTypes ?? [{ id: 'replica-mismatch', label: 'Replica mismatch' }],
+  }));
+  return app.serveTable(dev, 'cluster-attention', {
     rows,
     ignoreRules: NO_RULES,
     findingTypes: [{ id: 'replica-mismatch', label: 'Replica mismatch' }],
     ...payload,
   });
+};
 
 const start = async () => {
   view = await app.mountApp();
@@ -142,6 +149,29 @@ beforeEach(() => {
 });
 
 describe('ClusterViewAttention', () => {
+  it('withholds actions for a findings payload belonging to another cluster', async () => {
+    serveFindings([finding()], {
+      clusterId: 'other-cluster',
+      ignoreRules: { ...NO_RULES, clusterFindingTypes: ['replica-mismatch'] },
+    });
+    app.backend.answer('GetClusterFindingIgnores', () => ({
+      clusterId: dev.clusterId,
+      ignoreRules: NO_RULES,
+      findingTypes: [{ id: 'replica-mismatch', label: 'Replica mismatch' }],
+    }));
+    await start();
+    expect(tableRows()).toHaveLength(0);
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected local preferences');
+    expect(app.backend.calls('GetClusterFindingIgnores')).toEqual([
+      [dev.clusterId, 'cluster-attention'],
+    ]);
+    expect(buttonNamed('Restore', dialog)).toBeUndefined();
+  });
+
   it('lists the visible cluster’s findings from its query, most severe first', async () => {
     serveFindings([finding()]);
     await start();
@@ -333,6 +363,27 @@ describe('ClusterViewAttention', () => {
       [dev.clusterId, 'warning-event'],
     ]);
     expect(dialog.querySelectorAll('li')).toHaveLength(0);
+  });
+
+  it('lists only Attention’s own rules from the ignore store it shares with Best Practices', async () => {
+    serveFindings([], {
+      // backend/refresh/snapshot/finding_ignore_targets.go: one store holds both views' rules.
+      ignoreRules: {
+        objectFindings: [{ ref: checkoutRef(), findingType: 'best-practice-no-memory-limit' }],
+        clusterFindingTypes: ['replica-mismatch', 'best-practice-privileged'],
+        globalFindingTypes: [],
+      },
+    });
+    await start();
+
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'the Manage ignored findings action'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected the ignored-findings dialog');
+    expect(Array.from(dialog.querySelectorAll('li')).map((li) => li.textContent)).toEqual([
+      expect.stringContaining('Replica mismatch'),
+    ]);
   });
 
   it('applies the Overview’s requested filter and offers ignored findings when it hides everything', async () => {

@@ -87,7 +87,7 @@ func TestKarpenterDetailsUseDiscoveredVersionAndCluster(t *testing.T) {
 	_, err = provider.FetchObjectDetails(snapshot.WithClusterMeta(context.Background(), snapshot.ClusterMeta{ClusterID: "b"}), gvk, "", "pool")
 	require.Error(t, err)
 	reg := domain.New()
-	require.NoError(t, snapshot.RegisterObjectDetailsDomain(reg, provider))
+	require.NoError(t, snapshot.RegisterObjectDetailsDomain(reg, provider, nil))
 	config, ok := reg.Get("object-details")
 	require.True(t, ok)
 	object.SetResourceVersion("1")

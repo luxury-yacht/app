@@ -18,7 +18,12 @@ import { requestGridTableFilters } from '@shared/components/tables/hooks/gridTab
 import type { ClusterObjectReference } from '@shared/utils/objectIdentity';
 import React, { useCallback, useMemo } from 'react';
 import { useScopedRefreshDomainLifecycle } from '@/core/data-access';
-import { localFailure } from '@/core/refresh/refreshFailure';
+import {
+  isPermissionDenied,
+  localFailure,
+  permissionDeniedFailure,
+  type RefreshFailure,
+} from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type {
   NamespaceMetricsSnapshotPayload,
@@ -67,6 +72,11 @@ const GlobalViewNamespaces: React.FC = () => {
       }),
     [getClusterMeta, selectedKubeconfigs]
   );
+
+  const denied = targets.some((target) => {
+    const state = namespaceStatesByScope[buildClusterRefreshScope('namespaces', target.clusterId)];
+    return state?.permissionDenied || isPermissionDenied(state?.error);
+  });
 
   const metricScopes = useMemo(
     () =>
@@ -213,6 +223,7 @@ const GlobalViewNamespaces: React.FC = () => {
     }
     const state = namespaceStatesByScope[buildClusterRefreshScope('namespaces', target.clusterId)];
     return (
+      !state?.permissionDenied &&
       !state?.data &&
       (state?.status === undefined ||
         state.status === 'idle' ||
@@ -222,6 +233,15 @@ const GlobalViewNamespaces: React.FC = () => {
     );
   });
   const resolvedCount = resolvedTargets.length;
+  // A cached page can contain a denied cluster's rows. While another
+  // list is still pending, show loading and withhold the whole page.
+  const withholdPage = denied && pending && resolvedCount === 0;
+  let error: RefreshFailure | null = null;
+  if (targets.length > 0 && resolvedCount === 0 && !pending) {
+    error = denied
+      ? permissionDeniedFailure(null)
+      : localFailure('Namespace data is unavailable for all open clusters');
+  }
   const isComplete = resolvedCount === targets.length;
   const tableMode = isComplete ? 'Local Complete' : 'Local Partial';
   const tableOwner = GLOBAL_TABLE_OWNERS.namespaces;
@@ -245,11 +265,7 @@ const GlobalViewNamespaces: React.FC = () => {
         persistenceEnabled={targets.length > 0}
         loading={targets.length > 0 && resolvedCount === 0 && pending}
         loaded={targets.length === 0 || resolvedCount > 0 || !pending}
-        error={
-          targets.length > 0 && resolvedCount === 0 && !pending
-            ? localFailure('Namespace data is unavailable for all open clusters')
-            : null
-        }
+        error={error}
         blocked={targets.length === 0}
         tableMode={tableMode}
         partialLabel={
@@ -257,7 +273,14 @@ const GlobalViewNamespaces: React.FC = () => {
             ? null
             : `Showing namespace data from ${resolvedCount} of ${targets.length} clusters`
         }
-        cacheKey={tableOwner.identity}
+        cacheKey={
+          withholdPage
+            ? undefined
+            : {
+                view: tableOwner.identity,
+                clusterIds: targets.map((target) => target.clusterId),
+              }
+        }
         emptyMessage="No namespaces found across open clusters"
       />
     </div>

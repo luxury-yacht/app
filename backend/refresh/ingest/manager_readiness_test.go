@@ -80,8 +80,8 @@ func TestIngestManagerSkipsDeniedKindsAtStart(t *testing.T) {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
 	// Deny exactly one kind; allow everything else.
-	mgr.SetPermissionFilter(func(group, resource, _ string) bool {
-		return !(group == deniedGVR.Group && resource == deniedGVR.Resource)
+	mgr.SetPermissionFilter(func(_ context.Context, group, resource, _ string) PartitionAccess {
+		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	mgr.syncDeadline = time.Hour // so a settled denied kind can only be a SKIP, never a degrade
@@ -117,8 +117,8 @@ func TestIngestManagerPermissionSkippedFor(t *testing.T) {
 	if deniedGVR.Resource == "" || allowedGVR.Resource == "" {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
-	mgr.SetPermissionFilter(func(group, resource, _ string) bool {
-		return !(group == deniedGVR.Group && resource == deniedGVR.Resource)
+	mgr.SetPermissionFilter(func(_ context.Context, group, resource, _ string) PartitionAccess {
+		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
 	mgr.syncDeadline = time.Hour
@@ -231,10 +231,9 @@ func TestIngestManagerResourceReadinessClassifiesConcreteStoreStates(t *testing.
 	}
 }
 
-// A store restored from spill is marked synced before Start applies the
-// permission filter. If its source is then denied, the store still reports
-// raw sync, so only partition readiness can tell a consumer that its rows are
-// not an authoritative set.
+// A source the identity can no longer list restores nothing: its spilled rows
+// would never be relisted away, and a restored store would report raw sync
+// for rows that are not an authoritative set.
 func TestRestoredStoreDeniedAtStartReportsUnavailablePartitions(t *testing.T) {
 	spill := t.TempDir()
 	before := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
@@ -245,13 +244,15 @@ func TestRestoredStoreDeniedAtStartReportsUnavailablePartitions(t *testing.T) {
 	require.NoError(t, before.SpillStores(spill))
 
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
-	after.RestoreStores(spill)
-	after.SetPermissionFilter(func(string, string, string) bool { return false })
+	// As the subsystem build does, the filter is installed before the restore.
+	after.SetPermissionFilter(func(context.Context, string, string, string) PartitionAccess { return PartitionDenied })
+	require.NoError(t, after.RestoreStores(t.Context(), spill))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	after.Start(ctx)
 
-	require.True(t, after.RawHasSyncedFor(configMaps), "restore marks the store synced")
+	require.Empty(t, after.StoreFor(configMaps).ListKeys(), "nothing is restored for a denied source")
+	require.False(t, after.RawHasSyncedFor(configMaps))
 	parts := after.PartitionReadinessFor(configMaps)
 	require.NotEmpty(t, parts)
 	for _, part := range parts {

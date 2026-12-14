@@ -457,6 +457,42 @@ describe('resetting a streamed scope', () => {
 });
 
 describe('permission denial', () => {
+  it('discards a denied snapshot and requests the full list when access returns', async () => {
+    const clusterId = 'namespace-revoked';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    serveOnly();
+    const payload = { clusterId, clusterName: clusterId, namespaces: [] };
+    app.snapshots.serve('namespaces', scope, payload);
+    const conditional: Array<string | null> = [];
+    let forbidden = false;
+    app.snapshots.respond(({ headers }) => {
+      conditional.push(headers.get('If-None-Match'));
+      return forbidden ? statusResponse(makeErrorStatus('Forbidden')) : undefined;
+    });
+    refreshOrchestrator.acquireScopedDomainLease('namespaces', scope);
+    await settle();
+    const previous = getScopedDomainState('namespaces', scope);
+    expect(previous.data).toEqual(payload);
+    expect(previous.etag).toBeTruthy();
+    forbidden = true;
+    await refreshOrchestrator.fetchScopedDomain('namespaces', scope, { intent: 'background' });
+    expect(getScopedDomainState('namespaces', scope)).toMatchObject({
+      permissionDenied: true,
+      data: null,
+      stats: null,
+    });
+
+    forbidden = false;
+    await refreshOrchestrator.fetchScopedDomain('namespaces', scope, { intent: 'user' });
+    expect(conditional[conditional.length - 1]).toBeNull();
+    expect(getScopedDomainState('namespaces', scope)).toMatchObject({
+      permissionDenied: false,
+      data: payload,
+    });
+    refreshOrchestrator.releaseScopedDomainLease('namespaces', scope);
+  });
+
   it('keeps a denied scope settled: passive reads are skipped and it stays denied', async () => {
     const scope = yamlScope('deny-settled');
     markClusterReady('deny-settled');

@@ -1,3 +1,4 @@
+import { readClusterFindingIgnores, requestAppState } from '@/core/app-state-access';
 import {
   IgnoreClusterAttentionFindingType,
   IgnoreClusterAttentionObjectFinding,
@@ -19,6 +20,23 @@ const normalizeRules = (rules: AttentionIgnoreRules | null): AttentionIgnoreRule
   clusterFindingTypes: rules?.clusterFindingTypes ?? [],
   globalFindingTypes: rules?.globalFindingTypes ?? [],
 });
+
+export async function loadClusterFindingIgnores(
+  clusterId: string,
+  domain: 'cluster-attention' | 'cluster-best-practices'
+) {
+  requireClusterId(clusterId);
+  const result = await requestAppState({
+    resource: 'cluster-finding-ignores',
+    adapter: 'persistence-read',
+    scope: clusterId,
+    read: () => readClusterFindingIgnores(clusterId, domain),
+  });
+  if (result?.clusterId !== clusterId) {
+    throw new Error('Could not load ignored findings for the selected cluster.');
+  }
+  return { rules: normalizeRules(result.ignoreRules), findingTypes: result.findingTypes ?? [] };
+}
 
 export async function ignoreClusterAttentionObjectFinding(
   clusterId: string,

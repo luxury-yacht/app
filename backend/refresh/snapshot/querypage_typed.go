@@ -3,6 +3,7 @@ package snapshot
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -736,9 +737,10 @@ func resolveTypedSnapshotPageViaStore[T any](
 // (store_property_test.go) and on adding the sinks before the ingest manager
 // starts, so each source's initial list reaches the store.
 type typedMaintainedStore[T any] struct {
-	store   *querypage.Store[T]
-	meta    ClusterMeta
-	adapter typedTableQueryAdapter[T]
+	restored bool // set during setup only, after decoding the independent spill
+	store    *querypage.Store[T]
+	meta     ClusterMeta
+	adapter  typedTableQueryAdapter[T]
 
 	mu      sync.Mutex
 	version uint64
@@ -811,9 +813,10 @@ type maintainedStoreSink[T any] struct {
 }
 
 var (
-	_ ingest.BundleReplacer = (*maintainedStoreSink[NodeSummary])(nil)
-	_ ingest.Replacer       = (*maintainedStoreSink[NodeSummary])(nil)
-	_ ingest.RelistBoundary = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.BundleReplacer    = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.Replacer          = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.RelistBoundary    = (*maintainedStoreSink[NodeSummary])(nil)
+	_ ingest.PartitionRetainer = (*maintainedStoreSink[NodeSummary])(nil)
 )
 
 func (s *maintainedStoreSink[T]) Upsert(tableRow interface{}) {
@@ -865,6 +868,25 @@ func (s *maintainedStoreSink[T]) ReplaceBundles(bundles []ingest.Bundle) {
 func (s *maintainedStoreSink[T]) DeleteBundle(bundle ingest.Bundle) {
 	if summary := catalogOf(bundle); summary != nil {
 		s.remove(keyFromCatalog(*summary), summary)
+	}
+}
+
+func (s *maintainedStoreSink[T]) HasRestoredBaseline() bool { return s.store.restored }
+
+// RetainPartitions drops this source's rows outside the namespaces the
+// manager confirmed the identity may read. They were restored from the
+// store's own spill, and only a relist the identity may run would replace
+// them.
+func (s *maintainedStoreSink[T]) RetainPartitions(namespaces []string) {
+	if slices.Contains(namespaces, "") {
+		return
+	}
+	owns := s.owns
+	removed := s.store.removeWhere(func(row T) bool {
+		return (owns == nil || owns(row)) && !slices.Contains(namespaces, s.store.adapter.Namespace(row))
+	})
+	if len(removed) > 0 {
+		s.publish.ring(s.publish.redefined())
 	}
 }
 
@@ -933,6 +955,23 @@ func catalogOf(bundle ingest.Bundle) *objectcatalog.Summary {
 	return nil
 }
 
+// removeWhere deletes the rows matching remove and returns them, bumping the
+// version only when something was removed.
+func (m *typedMaintainedStore[T]) removeWhere(remove func(T) bool) []T {
+	var removed []T
+	for _, row := range m.store.Snapshot() {
+		if remove(row) {
+			removed = append(removed, row)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	m.store.ReplaceWhere(nil, remove)
+	m.bumpSinkVersion()
+	return removed
+}
+
 // bumpSinkVersion advances the snapshot version by one on every sink mutation.
 // The reflector-fed rows carry no resourceVersion, so the maintained store cannot
 // reuse resourceVersionOrTimestamp; a per-change counter is an equally valid
@@ -981,6 +1020,7 @@ func (m *typedMaintainedStore[T]) RestoreFrom(path string) error {
 			return err // report the columnar error (the current format); the gob fallback also failed
 		}
 	}
+	m.restored = true
 	m.bumpSinkVersion()
 	return nil
 }

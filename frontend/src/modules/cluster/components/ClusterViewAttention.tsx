@@ -2,11 +2,8 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useNamespaceColumnLink } from '@modules/namespace/components/useNamespaceColumnLink';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
-import { selectPayloadRows } from '@modules/resource-grid/typedResourceQueryScope';
 import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/useQueryBackedResourceGridTable';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
-import type { IconBarItem } from '@shared/components/IconBar/IconBar';
-import { SettingsIcon } from '@shared/components/icons/SharedIcons';
 import {
   createStatusChipMeasurementElement,
   StatusChip,
@@ -16,23 +13,17 @@ import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { kindDisplayName } from '@shared/kinds/kindDisplay';
-import {
-  buildRequiredCanonicalObjectRowKey,
-  buildRequiredObjectReference,
-} from '@shared/utils/objectIdentity';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { ClusterAttentionFinding, ClusterAttentionSnapshot } from '@/core/refresh/types';
 import {
   ignoreClusterAttentionFindingType,
   ignoreClusterAttentionObjectFinding,
   ignoreGlobalAttentionFindingType,
-  restoreClusterAttentionFindingType,
-  restoreClusterAttentionObjectFinding,
-  restoreGlobalAttentionFindingType,
 } from '@/core/settings/clusterAttentionIgnores';
 import { usePreference } from '@/core/settings/usePreference';
 import { errorHandler } from '@/utils/errorHandler';
-import AttentionIgnoredModal from './AttentionIgnoredModal';
+import { useIgnoredFindings } from './AttentionIgnoredModal';
+import { findingKey, findingReference, selectClusterFindings } from './clusterFindings';
 import './ClusterViewAttention.css';
 
 const severityChipVariants = {
@@ -82,7 +73,6 @@ export default function ClusterViewAttention() {
   const { openWithObject } = useObjectPanel();
   const { navigateToView } = useNavigateToView();
   const useShortResourceNames = usePreference('useShortResourceNames');
-  const [ignoredModalOpen, setIgnoredModalOpen] = useState(false);
   const namespaceColumnLink = useNamespaceColumnLink<ClusterAttentionFinding>(
     'workloads',
     getFindingNamespace
@@ -92,18 +82,13 @@ export default function ClusterViewAttention() {
     errorHandler.handle(error instanceof Error ? error : new Error(String(error)), { action });
   }, []);
 
-  const objectReference = useCallback(
-    (row: ClusterAttentionFinding) =>
-      buildRequiredObjectReference(row.ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
-  );
   const openObject = useCallback(
-    (row: ClusterAttentionFinding) => openWithObject(objectReference(row)),
-    [objectReference, openWithObject]
+    (row: ClusterAttentionFinding) => openWithObject(findingReference(row)),
+    [openWithObject]
   );
   const navigateObject = useCallback(
-    (row: ClusterAttentionFinding) => navigateToView(objectReference(row)),
-    [navigateToView, objectReference]
+    (row: ClusterAttentionFinding) => navigateToView(findingReference(row)),
+    [navigateToView]
   );
 
   const columns = useMemo<GridColumnDefinition<ClusterAttentionFinding>[]>(() => {
@@ -153,12 +138,6 @@ export default function ClusterViewAttention() {
     });
   }, [namespaceColumnLink, navigateObject, openObject, useShortResourceNames]);
 
-  const keyExtractor = useCallback(
-    (row: ClusterAttentionFinding) =>
-      buildRequiredCanonicalObjectRowKey(row.ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
-  );
-
   const getCustomContextMenuItems = useCallback(
     (row: ClusterAttentionFinding): ContextMenuItem[] => {
       const causes = row.causes ?? [];
@@ -177,7 +156,7 @@ export default function ClusterViewAttention() {
             disabledReason: !row.ref.uid ? 'The object has no UID' : undefined,
             onClick: () => {
               void ignoreClusterAttentionObjectFinding(
-                selectedClusterId,
+                row.ref.clusterId,
                 row.ref,
                 cause.type
               ).catch((error) => reportIgnoreError(error, 'ignoreAttentionObjectFinding'));
@@ -187,7 +166,7 @@ export default function ClusterViewAttention() {
             actionId: `attention-ignore-cluster-type:${cause.type}`,
             label: `Ignore "${cause.label}" in this cluster`,
             onClick: () => {
-              void ignoreClusterAttentionFindingType(selectedClusterId, cause.type).catch((error) =>
+              void ignoreClusterAttentionFindingType(row.ref.clusterId, cause.type).catch((error) =>
                 reportIgnoreError(error, 'ignoreAttentionFindingType')
               );
             },
@@ -196,7 +175,7 @@ export default function ClusterViewAttention() {
             actionId: `attention-ignore-global-type:${cause.type}`,
             label: `Ignore "${cause.label}" in all clusters`,
             onClick: () => {
-              void ignoreGlobalAttentionFindingType(selectedClusterId, cause.type).catch((error) =>
+              void ignoreGlobalAttentionFindingType(row.ref.clusterId, cause.type).catch((error) =>
                 reportIgnoreError(error, 'ignoreGlobalAttentionFindingType')
               );
             },
@@ -205,35 +184,16 @@ export default function ClusterViewAttention() {
       }
       return items;
     },
-    [reportIgnoreError, selectedClusterId]
+    [reportIgnoreError]
   );
 
-  const viewActions = useMemo<IconBarItem[]>(
-    () => [
-      {
-        type: 'action',
-        id: 'attention-ignored-findings',
-        icon: <SettingsIcon width={18} height={18} />,
-        title: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    ],
-    []
+  const { viewActions, filteredEmptyState, ignoredDialog } = useIgnoredFindings(
+    selectedClusterId,
+    'Attention',
+    reportIgnoreError
   );
 
-  const filteredEmptyState = useMemo(
-    () => ({
-      description: 'Items could be hidden due to filters or ignored findings',
-      clearFiltersLabel: 'Clear filters',
-      secondaryAction: {
-        label: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    }),
-    []
-  );
-
-  const { gridTableProps, favModal, source, queryPayload } = useQueryBackedClusterResourceGridTable<
+  const { gridTableProps, favModal, source } = useQueryBackedClusterResourceGridTable<
     ClusterAttentionSnapshot,
     ClusterAttentionFinding
   >({
@@ -242,10 +202,10 @@ export default function ClusterViewAttention() {
     clusterId: selectedClusterId,
     domain: 'cluster-attention',
     label: 'Cluster Attention',
-    selectRows: selectPayloadRows,
+    selectRows: (payload) => selectClusterFindings(payload, selectedClusterId),
     viewId: 'cluster-attention',
     columns,
-    keyExtractor,
+    keyExtractor: findingKey,
     showKindDropdown: true,
     showNamespaceFilters: true,
     defaultSortKey: 'severity',
@@ -254,13 +214,6 @@ export default function ClusterViewAttention() {
     viewActions,
     acceptsFilterRequests: true,
   });
-
-  const ignoreRules = queryPayload?.ignoreRules ?? {
-    objectFindings: [],
-    clusterFindingTypes: [],
-    globalFindingTypes: [],
-  };
-  const findingTypes = queryPayload?.findingTypes ?? [];
 
   return (
     <>
@@ -276,40 +229,7 @@ export default function ClusterViewAttention() {
         enableContextMenu
         getCustomContextMenuItems={getCustomContextMenuItems}
       />
-      <AttentionIgnoredModal
-        isOpen={ignoredModalOpen}
-        rules={ignoreRules}
-        findingTypes={findingTypes}
-        onRestoreObjectFinding={async (ignore) => {
-          try {
-            return await restoreClusterAttentionObjectFinding(
-              selectedClusterId,
-              ignore.ref,
-              ignore.findingType
-            );
-          } catch (error) {
-            reportIgnoreError(error, 'restoreAttentionObjectFinding');
-            return ignoreRules;
-          }
-        }}
-        onRestoreClusterType={async (findingType) => {
-          try {
-            return await restoreClusterAttentionFindingType(selectedClusterId, findingType);
-          } catch (error) {
-            reportIgnoreError(error, 'restoreAttentionFindingType');
-            return ignoreRules;
-          }
-        }}
-        onRestoreGlobalType={async (findingType) => {
-          try {
-            return await restoreGlobalAttentionFindingType(selectedClusterId, findingType);
-          } catch (error) {
-            reportIgnoreError(error, 'restoreGlobalAttentionFindingType');
-            return ignoreRules;
-          }
-        }}
-        onClose={() => setIgnoredModalOpen(false)}
-      />
+      {ignoredDialog}
     </>
   );
 }

@@ -214,7 +214,10 @@ function Catalog({
       loading: current.loading,
       loaded: current.hasLoadedOnce,
       error: current.error,
-      cacheKey: `${resourceFamily ?? 'browse'}|${clusterId}|${pinnedNamespaces.join(',')}`,
+      cacheKey: {
+        view: JSON.stringify([resourceFamily ?? 'browse', pinnedNamespaces]),
+        clusterIds: [clusterId],
+      },
     })
   );
   return <output>{inventory.rows.map((row) => row.ref.name).join(',')}</output>;

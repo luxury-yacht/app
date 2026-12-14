@@ -207,7 +207,12 @@ func TestOwnedReflectorListsNegotiateProtobuf(t *testing.T) {
 	// clients.client to the ingest manager.
 	require.NoError(t, ingest.DisableWatchList())
 	manager := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "test-cluster", ClusterName: "Test Cluster"}, clients.client, nil, nil)
-	manager.SetPermissionFilter(func(group, resource, _ string) bool { return group == "" && resource == "configmaps" })
+	manager.SetPermissionFilter(func(_ context.Context, group, resource, _ string) ingest.PartitionAccess {
+		if group == "" && resource == "configmaps" {
+			return ingest.PartitionAllowed
+		}
+		return ingest.PartitionDenied
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	manager.Start(ctx)

@@ -419,7 +419,10 @@ const BrowseView: React.FC<BrowseViewProps> = ({
     loaded: hasLoadedOnce,
     error: catalogError,
     // Per-view identity so a revisit replays the last browse page instead of a spinner.
-    cacheKey: `${resolvedViewId}|${selectedClusterId ?? ''}|${namespace ?? ''}`,
+    cacheKey: {
+      view: JSON.stringify([resolvedViewId, namespace]),
+      clusterIds: selectedClusterId ? [selectedClusterId] : [],
+    },
   });
 
   return (

@@ -349,7 +349,7 @@ func TestParseObjectScopeGVKFormCoreResource(t *testing.T) {
 
 func TestRegisterObjectDetailsDomainRequiresProvider(t *testing.T) {
 	reg := domain.New()
-	if err := RegisterObjectDetailsDomain(reg, nil); err == nil {
+	if err := RegisterObjectDetailsDomain(reg, nil, nil); err == nil {
 		t.Fatal("expected error when provider is missing")
 	}
 }
@@ -358,7 +358,7 @@ func TestRegisterObjectDetailsDomainRegistersBuilder(t *testing.T) {
 	reg := domain.New()
 	provider := &stubDetailProvider{details: ObjectDetail{Type: "pod", Details: map[string]string{"ok": "true"}}}
 
-	if err := RegisterObjectDetailsDomain(reg, provider); err != nil {
+	if err := RegisterObjectDetailsDomain(reg, provider, nil); err != nil {
 		t.Fatalf("RegisterObjectDetailsDomain returned error: %v", err)
 	}
 

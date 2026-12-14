@@ -63,7 +63,7 @@ Composition and dependency directions are owned by
 | `UIStateStore` | 7 | Grid and cluster-tab UI persistence |
 | `PreferencesService` | 16 | Settings, themes, zoom, kubeconfig search-path reads, cost providers, and cluster provider assignments |
 | `DataManagementCoordinator` | 5 | Import, export, and factory reset |
-| `ClusterAttentionService` | 6 | Attention ignore and restore rules |
+| `ClusterAttentionService` | 7 | Read, ignore and restore Attention and Best Practices rules |
 | `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
 | `ClusterRuntimeManager` | 3 | Kubeconfig inventory, client diagnostics, and auth retry |
 | `ResourceGateway` | 19 | Resource reads, permissions, YAML, logs, explain, and object actions |

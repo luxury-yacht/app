@@ -72,9 +72,9 @@ func TestSpillRestoreBundlesRoundTrip(t *testing.T) {
 	require.NoError(t, orig.SpillBundles(path))
 
 	restored := bundleProjectingStore(false)
-	rv, _, err := restored.RestoreBundles(path)
+	resume, err := restored.RestoreBundles(path, []string{""}, []string{""})
 	require.NoError(t, err)
-	require.Equal(t, "12", rv, "RestoreBundles returns the persisted RV for the resume")
+	require.Equal(t, map[string]string{"": "12"}, resume, "RestoreBundles returns the persisted RV for the resume")
 	require.Equal(t, "12", restored.LastStoreSyncResourceVersion())
 	require.True(t, restored.HasSynced(), "a restored store is serveable (synced) for resume")
 
@@ -102,7 +102,7 @@ func TestSpillRestoreBundlesRetainsTableHalf(t *testing.T) {
 	require.NoError(t, orig.SpillBundles(path))
 
 	restored := bundleProjectingStore(true)
-	_, _, err := restored.RestoreBundles(path)
+	_, err := restored.RestoreBundles(path, []string{""}, []string{""})
 	require.NoError(t, err)
 
 	got := map[string]int{}
@@ -117,7 +117,7 @@ func TestSpillRestoreBundlesRetainsTableHalf(t *testing.T) {
 // file — the caller treats the error as "skip → full sync".
 func TestRestoreBundlesMissingFileErrors(t *testing.T) {
 	store := bundleProjectingStore(false)
-	_, _, err := store.RestoreBundles(filepath.Join(t.TempDir(), "does-not-exist.bundles"))
+	_, err := store.RestoreBundles(filepath.Join(t.TempDir(), "does-not-exist.bundles"), []string{""}, []string{""})
 	require.Error(t, err)
 	require.False(t, store.HasSynced(), "a failed restore leaves the store unsynced (it will full-sync)")
 }
@@ -145,7 +145,7 @@ func TestSpillRestoreStoresSetsResumeRV(t *testing.T) {
 	dstEntry := &entry{store: storeB, example: resumeCM("ex", "0")}
 	dstEntry.parts = []*ingestPart{{namespace: "", view: storeB.PartitionView("")}}
 	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): dstEntry}}
-	dst.RestoreStores(dir)
+	require.NoError(t, dst.RestoreStores(t.Context(), dir))
 
 	require.Equal(t, "11", dstEntry.parts[0].resumeRV, "restore sets resumeRV from the persisted store RV")
 	require.Equal(t, 2, len(storeB.List()), "restore repopulates the store full")
@@ -160,8 +160,45 @@ func TestRestoreStoresNoFileLeavesResumeUnset(t *testing.T) {
 	e.parts = []*ingestPart{{namespace: "", view: store.PartitionView("")}}
 	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): e}}
 
-	dst.RestoreStores(t.TempDir()) // empty dir — no spill file
+	require.NoError(t, dst.RestoreStores(t.Context(), t.TempDir())) // empty dir — no spill file
 
 	require.Equal(t, "", e.parts[0].resumeRV, "no spill file → resumeRV stays empty → full sync")
 	require.False(t, store.HasSynced())
+}
+
+// spillTestPractices is a Practices-half row registered ONLY through the
+// manager's example projection, like the production check results.
+type spillTestPractices struct {
+	Failed []string
+}
+
+// A store whose Practices half the spill cannot encode fails its spill and
+// full-syncs on re-warm; a restored bundle that lost the half would leave the
+// Best Practices view without the object's results until it next changes.
+func TestSpillRestoreStoresKeepsPracticesHalf(t *testing.T) {
+	project := func(obj interface{}) (interface{}, error) {
+		m := obj.(metav1.Object)
+		return Bundle{
+			Catalog:   spillTestCatalog{Key: m.GetName()},
+			Practices: spillTestPractices{Failed: []string{"check-" + m.GetName()}},
+		}, nil
+	}
+	storeA := NewProjectingStore(project)
+	require.NoError(t, storeA.Replace([]interface{}{resumeCM("a", "10")}, "10"))
+	src := &IngestManager{entries: map[schema.GroupVersionResource]*entry{
+		cmGVR(): {store: storeA, example: resumeCM("ex", "0")},
+	}}
+	dir := t.TempDir()
+	require.NoError(t, src.SpillStores(dir))
+
+	storeB := NewProjectingStore(project)
+	dstEntry := &entry{store: storeB, example: resumeCM("ex", "0")}
+	dstEntry.parts = []*ingestPart{{namespace: "", view: storeB.PartitionView("")}}
+	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): dstEntry}}
+	require.NoError(t, dst.RestoreStores(t.Context(), dir))
+
+	require.Equal(t, "10", dstEntry.parts[0].resumeRV)
+	rows := storeB.List()
+	require.Len(t, rows, 1)
+	require.Equal(t, spillTestPractices{Failed: []string{"check-a"}}, rows[0].(Bundle).Practices)
 }

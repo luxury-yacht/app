@@ -30,6 +30,7 @@
       "!src/core/refresh/types.generated.ts",
       "!src/shared/actions/objectActions.generated.ts",
       "!src/shared/kinds/kindFacets.generated.ts",
+      "!src/shared/bestPractices/bestPracticeChecks.generated.ts",
       "!src/core/settings/appPreferences.generated.ts",
       "!src/core/settings/appPreferences.parity.generated.json"
     ],
@@ -47,6 +48,7 @@
       "!src/core/refresh/types.generated.ts",
       "!src/shared/actions/objectActions.generated.ts",
       "!src/shared/kinds/kindFacets.generated.ts",
+      "!src/shared/bestPractices/bestPracticeChecks.generated.ts",
       "!src/core/settings/appPreferences.generated.ts",
       "!src/core/settings/appPreferences.parity.generated.json"
     ],
@@ -63,6 +65,7 @@
       "!src/core/refresh/types.generated.ts",
       "!src/shared/actions/objectActions.generated.ts",
       "!src/shared/kinds/kindFacets.generated.ts",
+      "!src/shared/bestPractices/bestPracticeChecks.generated.ts",
       "!src/core/settings/appPreferences.generated.ts",
       "!src/core/settings/appPreferences.parity.generated.json"
     ],

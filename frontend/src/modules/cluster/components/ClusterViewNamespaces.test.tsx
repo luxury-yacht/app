@@ -17,6 +17,7 @@
 import { OBJECT_ACTION_IDS } from '@shared/actions/objectActionContract';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { DomainPayloadMap, NamespaceMetric, NamespaceSummary } from '@/core/refresh/types';
 import {
@@ -427,6 +428,24 @@ describe('ClusterViewNamespaces', () => {
     await releaseReads(parked);
     expect(rowNames()).toEqual(['payments']);
   });
+
+  it.each(['cluster:scope-changed', 'cluster:permissions-changed'] as const)(
+    'withholds the old namespace list during %s until the replacement list arrives',
+    async (event) => {
+      await start();
+      expect(rowNames()).toEqual(['payments']);
+      const parked = holdNamespaceReads(() => [namespaceRow('billing')]);
+      await act(async () => {
+        eventBus.emit(event, { clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(parked).toHaveLength(1);
+      expect(rowNames()).toEqual([]);
+      expect(view.owners().namespace.namespaces.map((item) => item.name)).not.toContain('payments');
+      await releaseReads(parked);
+      expect(rowNames()).toEqual(['billing']);
+    }
+  );
 
   it('keeps the listed namespaces, without a loading state, while the list refreshes', async () => {
     vi.useFakeTimers();

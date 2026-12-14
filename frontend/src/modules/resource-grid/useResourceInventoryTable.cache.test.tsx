@@ -13,7 +13,7 @@ import * as ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { eventBus } from '@/core/events';
-import { localFailure } from '@/core/refresh/refreshFailure';
+import { deniedFailure, localFailure } from '@/core/refresh/refreshFailure';
 import {
   type ResourceInventoryRenderState,
   type ResourceInventorySourceState,
@@ -34,7 +34,15 @@ function Probe({ source }: { source: ResourceInventorySourceState<Row> }) {
   return null;
 }
 
-const src = (o: Partial<ResourceInventorySourceState<Row>>): ResourceInventorySourceState<Row> => ({
+const src = ({
+  cacheKey,
+  clusterIds = ['cluster-a'],
+  ...o
+}: Partial<Omit<ResourceInventorySourceState<Row>, 'cacheKey'>> & {
+  cacheKey?: string;
+  clusterIds?: string[];
+}): ResourceInventorySourceState<Row> => ({
+  cacheKey: cacheKey ? { view: cacheKey, clusterIds } : undefined,
   rows: [],
   loading: false,
   loaded: false,
@@ -141,7 +149,7 @@ describe('useResourceInventoryTable revisit replay cache', () => {
 
   it('keeps cached rows visible across a failed refetch (errors report via toasts)', () => {
     render(src({ cacheKey: 'view-k', rows: [{ name: 'n1' }], loaded: true }));
-    // The refetch fails (e.g. revoked permissions). The bridged page stays
+    // A transient refetch fails. The bridged page stays
     // usable; the failure itself is reported through the refresh error toasts,
     // so the render state carries no error while cached rows are shown.
     render(
@@ -150,7 +158,7 @@ describe('useResourceInventoryTable revisit replay cache', () => {
         rows: [],
         loading: false,
         loaded: true,
-        error: localFailure('forbidden'),
+        error: localFailure('network timeout'),
       })
     );
     expect(captured.current?.rows).toEqual([{ name: 'n1' }]);
@@ -161,6 +169,72 @@ describe('useResourceInventoryTable revisit replay cache', () => {
     render(src({ cacheKey: 'view-k', rows: [{ name: 'n1' }], loaded: true }));
     expect(captured.current?.error).toBeNull();
     expect(captured.current?.status).toBe('ready');
+  });
+
+  it('evicts a denied page and never replays it on a later revisit', () => {
+    const cacheKey = 'view-pods|cluster-a|namespace:all';
+    const rows = [{ name: 'private' }];
+    render(src({ cacheKey, rows, loaded: true }));
+    remount();
+    const error = deniedFailure('access revoked');
+    render(src({ cacheKey, loaded: true, error }));
+    expect(captured.current?.rows).toEqual([]);
+    expect(captured.current?.error).toEqual(error);
+    remount();
+    render(src({ cacheKey, loading: true }));
+    expect(captured.current?.rows).toEqual([]);
+  });
+
+  it.each(['cluster:scope-changed', 'cluster:permissions-changed'] as const)(
+    'evicts only the affected cluster on %s',
+    (event) => {
+      const key = (id: string) => `view-pods|${id}|namespace:all`;
+      for (const id of ['a', 'b']) {
+        render(src({ cacheKey: key(id), clusterIds: [id], rows: [{ name: id }], loaded: true }));
+      }
+      remount();
+      eventBus.emit(event, { clusterId: 'a' });
+      render(src({ cacheKey: key('a'), clusterIds: ['a'], loading: true }));
+      expect(captured.current?.rows).toEqual([]);
+      render(src({ cacheKey: key('b'), clusterIds: ['b'], loading: true }));
+      expect(captured.current?.rows).toEqual([{ name: 'b' }]);
+    }
+  );
+
+  it.each([
+    'cluster:scope-changed',
+    'cluster:permissions-changed',
+    'refresh:cluster-pruned',
+  ] as const)(
+    'evicts every page owned by the affected cluster regardless of key format on %s',
+    (event) => {
+      const pages = [
+        { cacheKey: JSON.stringify(['a', 'User', 'name']), clusterIds: ['a'] },
+        { cacheKey: 'cluster-namespaces:a', clusterIds: ['a'] },
+        { cacheKey: 'global:namespaces', clusterIds: ['a', 'b'] },
+        { cacheKey: 'other|b|a', clusterIds: ['b'] },
+      ];
+      for (const page of pages) {
+        render(src({ ...page, rows: [{ name: page.cacheKey }], loaded: true }));
+      }
+      remount();
+      eventBus.emit(event, { clusterId: 'a' });
+      for (const page of pages) {
+        render(src({ ...page, loading: true }));
+        expect(captured.current?.rows).toEqual(
+          page.clusterIds.includes('a') ? [] : [{ name: page.cacheKey }]
+        );
+      }
+    }
+  );
+
+  it('does not replay a global list when the set of open clusters changes', () => {
+    const page = { cacheKey: 'global:namespaces', clusterIds: ['a', 'b'] };
+    render(src({ ...page, rows: [{ name: 'private' }], loaded: true }));
+    remount();
+    const next = { ...page, clusterIds: ['b'] };
+    render(src({ ...next, loading: true }));
+    expect(captured.current?.rows).toEqual([]);
   });
 
   it('surfaces an error immediately when there are no rows to bridge', () => {
@@ -195,13 +269,25 @@ describe('useResourceInventoryTable revisit replay cache', () => {
 
   it('keeps other clusters’ cached rows when one cluster is pruned', () => {
     render(
-      src({ cacheKey: 'view-pods|cluster-b|namespace:all', rows: [{ name: 'nb' }], loaded: true })
+      src({
+        cacheKey: 'view-pods|cluster-b|namespace:all',
+        clusterIds: ['cluster-b'],
+        rows: [{ name: 'nb' }],
+        loaded: true,
+      })
     );
     remount();
     act(() => {
       eventBus.emit('refresh:cluster-pruned', { clusterId: 'cluster-a' });
     });
-    render(src({ cacheKey: 'view-pods|cluster-b|namespace:all', rows: [], loading: true }));
+    render(
+      src({
+        cacheKey: 'view-pods|cluster-b|namespace:all',
+        clusterIds: ['cluster-b'],
+        rows: [],
+        loading: true,
+      })
+    );
     expect(captured.current?.rows).toEqual([{ name: 'nb' }]);
   });
 

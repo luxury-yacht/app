@@ -62,7 +62,9 @@ func TestPendingDynamicSourceAllowsCatalogCollectionAndRecovery(t *testing.T) {
 	require.NoError(t, err)
 	mgr := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "c1"}, kubefake.NewClientset(), nil, nil)
 	mgr.SetDynamicClient(watched)
-	mgr.SetPermissionFilter(func(group, _, _ string) bool { return group == "example.com" })
+	mgr.SetPermissionFilter(func(_ context.Context, group, _, _ string) ingest.PartitionAccess {
+		return ingestAccessWhen(group == "example.com")
+	})
 	mgr.Start(t.Context())
 	defer mgr.Stop()
 	desc := widgetDesc()

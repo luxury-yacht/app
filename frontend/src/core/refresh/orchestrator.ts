@@ -38,7 +38,7 @@ import {
   type RefreshDemand,
 } from './refreshRuntime';
 import { normalizeRefreshDomainScope } from './scopeNormalization';
-import { hasOneShotQuery, tryParseRefreshScope } from './scopeSelector';
+import { buildClusterRefreshScope, hasOneShotQuery, tryParseRefreshScope } from './scopeSelector';
 import { mergePollingListPayload } from './snapshotMerge';
 import {
   type DomainSnapshotState,
@@ -839,6 +839,9 @@ class RefreshOrchestrator {
     if (
       !leaseAllowsSnapshot ||
       streaming.snapshotless ||
+      // A read already started for this lease supplies the initial snapshot.
+      // Only a real signal during that read needs to queue a trailing fetch.
+      runtime.getInFlight(domain, scope) ||
       getScopedDomainState(domain, scope).data
     ) {
       return;
@@ -1411,6 +1414,16 @@ class RefreshOrchestrator {
       execution.runtime.markReconciled(domain, execution.scope);
       setScopedDomainState(domain, execution.scope, (previous) => ({
         ...previous,
+        // Drop the payload and its validators together. A conditional retry
+        // could otherwise return 304 with no authorized page to display.
+        data: null,
+        stats: null,
+        etag: undefined,
+        sourceVersion: undefined,
+        sourceVersions: undefined,
+        checksum: undefined,
+        version: undefined,
+        lastUpdated: undefined,
         status: 'error',
         error: refreshFailureOf(error),
         permissionDenied: true,
@@ -1839,6 +1852,9 @@ class RefreshOrchestrator {
       return;
     }
     const runtime = this.clusterRuntimes.get(clusterId);
+    // Namespace lists feed both the sidebar and the local inventory tables.
+    // A retained list belongs to the old scope until its replacement arrives.
+    resetScopedDomainState('namespaces', buildClusterRefreshScope('namespaces', clusterId));
     resetPermissionDeniedScopedDomainStates(clusterId);
     if (!runtime) {
       return;

@@ -1,0 +1,168 @@
+/* Best Practices finding cards (BestPracticeFindingCards.tsx): the shared
+   overview-card frame, with a heading that opens the card's guidance. */
+
+/* In a table row's detail the content is capped at the table's height, so
+   long guidance scrolls inside the cards rather than being cut off. */
+.best-practice-cards {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.overview-card-list.best-practice-cards,
+.best-practice-cards .overview-card-list {
+  gap: var(--spacing-md);
+}
+
+.overview-card.best-practice-card {
+  background: var(--color-bg);
+  border: 0;
+  border-top: 12px solid var(--color-bg-tertiary);
+  border-left: 1px solid var(--color-bg-tertiary);
+  border-radius: var(--border-radius-lg) var(--border-radius-lg) var(--border-radius-lg) 0;
+}
+
+/* A finding's severity also colours its card's left edge, in its chip's
+   text colour (StatusChip.css). An inset shadow, not a border, draws it inside
+   the borders, so it starts square under the top bar instead of meeting it in
+   a diagonal corner join. */
+.best-practice-card--high {
+  --best-practice-severity-color: var(--status-failed-text);
+}
+
+.best-practice-card--medium {
+  --best-practice-severity-color: var(--color-warning);
+}
+
+.best-practice-card--low {
+  --best-practice-severity-color: var(--badge-blue-text);
+}
+
+.best-practice-card--high,
+.best-practice-card--medium,
+.best-practice-card--low {
+  box-shadow: inset 4px 0 0 var(--best-practice-severity-color);
+}
+
+.best-practice-card__heading {
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  border: none;
+  border-radius: var(--border-radius-sm);
+  background: none;
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.best-practice-card__heading:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Severity (or Restricted) and category, together at the heading's right. */
+.best-practice-card__chips {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin-left: auto;
+}
+
+.best-practice-card__chevron {
+  flex: none;
+  margin: 0 -3px;
+  color: var(--color-text-secondary);
+  transition: transform var(--transition-fast);
+}
+
+.best-practice-card__heading[aria-expanded="true"] .best-practice-card__chevron {
+  transform: rotate(90deg);
+}
+
+.best-practice-card__cause {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.best-practice-card__body {
+  /* Indented past the chevron, so the text lines up under the check's name. */
+  padding-left: 1rem;
+  /* The card spans the panel or table; only its text stops at a readable
+     line length. */
+  max-width: 70ch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding-top: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
+}
+
+/* Values use the Details field style; a YAML example scrolls inside its
+   column rather than widening the card. */
+.best-practice-card__body .overview-value {
+  min-width: 0;
+  line-height: 1.45;
+}
+
+/* One look in Details and in the table's row detail. Details wraps the cards
+   in its .operator-overview section, whose rules restyle any overview card's
+   gap, field labels and label column (OperatorOverview.css); these selectors
+   are more specific, so the cards keep their own look there too. */
+.best-practice-cards .overview-card.best-practice-card {
+  gap: var(--spacing-xs);
+}
+
+/* Values have a taller line height than labels, so each label lines up with
+   its value's first line of text rather than the top of its box. */
+.best-practice-cards .best-practice-card__body .overview-item {
+  align-items: baseline;
+}
+
+/* Cause, Risk and Fix take the Details field label's colour and size, but
+   not its bold or uppercase, in a column narrower than its usual 7rem because
+   the labels are short. */
+.best-practice-cards .best-practice-card__body .overview-item .overview-label {
+  flex: none;
+  min-width: 2.5rem;
+  font-size: var(--font-size-normal);
+  font-weight: var(--font-weight-normal);
+  text-transform: none;
+}
+
+.best-practice-card__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 1.2rem;
+  color: var(--color-text);
+}
+
+.best-practice-card__example {
+  margin: var(--spacing-xs) 0 0;
+  padding: var(--spacing-sm);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-mono);
+  line-height: 1.35;
+  color: var(--color-text);
+  background-color: var(--color-bg-secondary);
+  border-radius: var(--border-radius-sm);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* Guidance is meant to be copied into a manifest. */
+.app .best-practice-card__body,
+.app .best-practice-card__body * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* The heading and its help icon, spaced as Karpenter's section headings. */
+.best-practice-cards__subhead {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: var(--spacing-sm) 0 0;
+}
