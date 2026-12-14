@@ -136,6 +136,29 @@ func TestBestPracticesJoinTheirServiceAndBudgetStores(t *testing.T) {
 	require.Equal(t, []string{string(bestpractices.CheckNoReadinessProbe)}, bestPracticeChecks(h.bestPractices(t), "web"))
 }
 
+// A panel can stay open without the Best Practices table mounted. A change
+// outside the object's own store must reach its object-details subscription.
+func TestBestPracticesRefreshOpenDetailsWithoutATableSubscription(t *testing.T) {
+	h := newIngestHarness(t)
+	services := h.store(t, serviceGVR)
+	require.NoError(t, services.Replace(nil, "1"))
+	details := h.subscribe(t, "object-details", "team-a:apps/v1:Deployment:web")
+	other := h.subscribe(t, "object-details", "team-b:apps/v1:Deployment:web")
+
+	require.NoError(t, services.Add(&corev1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "team-a", UID: "svc-web", ResourceVersion: "2"},
+		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "web"}},
+	}))
+	require.Equal(t, 1, collect(details, 200*time.Millisecond))
+	require.Zero(t, collect(other, 100*time.Millisecond))
+
+	h.subsystem.IgnoreTargets.SetIgnoreRules(snapshot.AttentionIgnoreRules{
+		ClusterFindingTypes: []string{string(bestpractices.CheckNoReadinessProbe)},
+	})
+	require.Equal(t, 1, collect(details, 200*time.Millisecond))
+	require.Equal(t, 1, collect(other, 200*time.Millisecond))
+}
+
 // A store whose first sync is empty still rings the view, because the check
 // it held back now runs: budgets that sync with none in the namespace add the
 // budget finding.

@@ -2,7 +2,6 @@ import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { useNamespaceColumnLink } from '@modules/namespace/components/useNamespaceColumnLink';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
-import { selectPayloadRows } from '@modules/resource-grid/typedResourceQueryScope';
 import { useClearHiddenRowSelection } from '@modules/resource-grid/useClearHiddenRowSelection';
 import { useOpenRowDetails } from '@modules/resource-grid/useOpenRowDetails';
 import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/useQueryBackedResourceGridTable';
@@ -16,24 +15,18 @@ import { withRowDetailToggle } from '@shared/components/tables/rowDetailToggle';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { kindDisplayName } from '@shared/kinds/kindDisplay';
 import { getKindColorClass } from '@shared/utils/kindBadgeColors';
-import {
-  buildRequiredCanonicalObjectRowKey,
-  buildRequiredObjectReference,
-  type ClusterObjectReference,
-} from '@shared/utils/objectIdentity';
+import { buildRequiredCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
 import { useCallback, useMemo, useState } from 'react';
 import type { BestPracticeFinding, ClusterBestPracticesSnapshot } from '@/core/refresh/types';
 import {
   ignoreClusterAttentionFindingType,
   ignoreClusterAttentionObjectFinding,
   ignoreGlobalAttentionFindingType,
-  restoreClusterAttentionFindingType,
-  restoreClusterAttentionObjectFinding,
-  restoreGlobalAttentionFindingType,
 } from '@/core/settings/clusterAttentionIgnores';
 import { usePreference } from '@/core/settings/usePreference';
 import { errorHandler } from '@/utils/errorHandler';
 import AttentionIgnoredModal from './AttentionIgnoredModal';
+import { findingKey, findingReference, selectClusterFindings } from './clusterFindings';
 
 const VIEW_ID = 'cluster-best-practices';
 
@@ -65,28 +58,13 @@ export default function ClusterViewBestPractices() {
     errorHandler.handle(error instanceof Error ? error : new Error(String(error)), { action });
   }, []);
 
-  const objectReference = useCallback(
-    (row: BestPracticeFinding) =>
-      buildRequiredObjectReference(row.ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
-  );
   const openObject = useCallback(
-    (row: BestPracticeFinding) => openWithObject(objectReference(row)),
-    [objectReference, openWithObject]
+    (row: BestPracticeFinding) => openWithObject(findingReference(row)),
+    [openWithObject]
   );
   const navigateObject = useCallback(
-    (row: BestPracticeFinding) => navigateToView(objectReference(row)),
-    [navigateToView, objectReference]
-  );
-  const keyExtractor = useCallback(
-    (row: BestPracticeFinding) =>
-      buildRequiredCanonicalObjectRowKey(row.ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
-  );
-  const rowKeyOf = useCallback(
-    (ref: ClusterObjectReference) =>
-      buildRequiredCanonicalObjectRowKey(ref, { fallbackClusterId: selectedClusterId }),
-    [selectedClusterId]
+    (row: BestPracticeFinding) => navigateToView(findingReference(row)),
+    [navigateToView]
   );
   // A row's checks open under it, and stay open per cluster until it closes.
   const {
@@ -96,11 +74,11 @@ export default function ClusterViewBestPractices() {
   } = useOpenRowDetails({
     clusterId: selectedClusterId ?? '',
     viewId: VIEW_ID,
-    keyOf: rowKeyOf,
+    keyOf: buildRequiredCanonicalObjectRowKey,
   });
   const toggleFindingCards = useCallback(
-    (row: BestPracticeFinding) => toggleOpenRow(objectReference(row)),
-    [objectReference, toggleOpenRow]
+    (row: BestPracticeFinding) => toggleOpenRow(findingReference(row)),
+    [toggleOpenRow]
   );
 
   const columns = useMemo<GridColumnDefinition<BestPracticeFinding>[]>(() => {
@@ -125,8 +103,8 @@ export default function ClusterViewBestPractices() {
       withRowDetailToggle<BestPracticeFinding>(
         { key: 'checkCount', header: 'Checks', render: checkCount },
         {
-          getRowKey: keyExtractor,
-          isOpen: (row) => openRowKeys.includes(keyExtractor(row)),
+          getRowKey: findingKey,
+          isOpen: (row) => openRowKeys.includes(findingKey(row)),
           onToggle: toggleFindingCards,
           getLabel: (row, open) =>
             `${open ? 'Hide' : 'Show'} ${checkCount(row)} checks for ${row.ref.name}`,
@@ -145,7 +123,6 @@ export default function ClusterViewBestPractices() {
       age: { autoWidth: true },
     });
   }, [
-    keyExtractor,
     namespaceColumnLink,
     navigateObject,
     openObject,
@@ -173,7 +150,7 @@ export default function ClusterViewBestPractices() {
           disabled: !row.ref.uid,
           disabledReason: !row.ref.uid ? 'The object has no UID' : undefined,
           onClick: () => {
-            void ignoreClusterAttentionObjectFinding(selectedClusterId, row.ref, cause.type).catch(
+            void ignoreClusterAttentionObjectFinding(row.ref.clusterId, row.ref, cause.type).catch(
               (error) => reportIgnoreError(error, 'ignoreBestPracticeObjectFinding')
             );
           },
@@ -182,7 +159,7 @@ export default function ClusterViewBestPractices() {
           actionId: `best-practices-ignore-cluster-type:${cause.type}`,
           label: `Ignore "${cause.label}" in this cluster`,
           onClick: () => {
-            void ignoreClusterAttentionFindingType(selectedClusterId, cause.type).catch((error) =>
+            void ignoreClusterAttentionFindingType(row.ref.clusterId, cause.type).catch((error) =>
               reportIgnoreError(error, 'ignoreBestPracticeFindingType')
             );
           },
@@ -191,13 +168,13 @@ export default function ClusterViewBestPractices() {
           actionId: `best-practices-ignore-global-type:${cause.type}`,
           label: `Ignore "${cause.label}" in all clusters`,
           onClick: () => {
-            void ignoreGlobalAttentionFindingType(selectedClusterId, cause.type).catch((error) =>
+            void ignoreGlobalAttentionFindingType(row.ref.clusterId, cause.type).catch((error) =>
               reportIgnoreError(error, 'ignoreGlobalBestPracticeFindingType')
             );
           },
         },
       ]),
-    [reportIgnoreError, selectedClusterId]
+    [reportIgnoreError]
   );
 
   const viewActions = useMemo<IconBarItem[]>(
@@ -234,10 +211,10 @@ export default function ClusterViewBestPractices() {
     clusterId: selectedClusterId,
     domain: 'cluster-best-practices',
     label: 'Best Practices',
-    selectRows: selectPayloadRows,
+    selectRows: (payload) => selectClusterFindings(payload, selectedClusterId),
     viewId: VIEW_ID,
     columns,
-    keyExtractor,
+    keyExtractor: findingKey,
     showKindDropdown: true,
     showNamespaceFilters: true,
     defaultSortKey: 'check',
@@ -250,16 +227,12 @@ export default function ClusterViewBestPractices() {
   useClearHiddenRowSelection({
     selectedKeys: openRowKeys,
     source,
-    keyExtractor,
+    keyExtractor: findingKey,
     onClear: closeOpenRows,
   });
 
-  const ignoreRules = queryPayload?.ignoreRules ?? {
-    objectFindings: [],
-    clusterFindingTypes: [],
-    globalFindingTypes: [],
-  };
-  const findingTypes = queryPayload?.findingTypes ?? [];
+  const findings =
+    selectedClusterId && queryPayload?.clusterId === selectedClusterId ? queryPayload : null;
 
   return (
     <>
@@ -270,47 +243,25 @@ export default function ClusterViewBestPractices() {
         favModal={favModal}
         columns={columns}
         diagnosticsLabel="Best Practices"
-        emptyMessage="No objects fail a best-practice check"
+        emptyMessage="No active best practice findings"
         filteredEmptyState={filteredEmptyState}
         enableContextMenu
         getCustomContextMenuItems={getCustomContextMenuItems}
         rowDetail={rowDetail}
         onRowExpandToggle={toggleFindingCards}
       />
-      <AttentionIgnoredModal
-        isOpen={ignoredModalOpen}
-        rules={ignoreRules}
-        findingTypes={findingTypes}
-        onRestoreObjectFinding={async (ignore) => {
-          try {
-            return await restoreClusterAttentionObjectFinding(
-              selectedClusterId,
-              ignore.ref,
-              ignore.findingType
-            );
-          } catch (error) {
-            reportIgnoreError(error, 'restoreBestPracticeObjectFinding');
-            return ignoreRules;
-          }
-        }}
-        onRestoreClusterType={async (findingType) => {
-          try {
-            return await restoreClusterAttentionFindingType(selectedClusterId, findingType);
-          } catch (error) {
-            reportIgnoreError(error, 'restoreBestPracticeFindingType');
-            return ignoreRules;
-          }
-        }}
-        onRestoreGlobalType={async (findingType) => {
-          try {
-            return await restoreGlobalAttentionFindingType(selectedClusterId, findingType);
-          } catch (error) {
-            reportIgnoreError(error, 'restoreGlobalBestPracticeFindingType');
-            return ignoreRules;
-          }
-        }}
-        onClose={() => setIgnoredModalOpen(false)}
-      />
+      {findings !== null && (
+        <AttentionIgnoredModal
+          key={findings.clusterId}
+          clusterId={findings.clusterId}
+          isOpen={ignoredModalOpen}
+          rules={findings.ignoreRules}
+          findingTypes={findings.findingTypes ?? []}
+          view="BestPractice"
+          onRestoreError={reportIgnoreError}
+          onClose={() => setIgnoredModalOpen(false)}
+        />
+      )}
     </>
   );
 }

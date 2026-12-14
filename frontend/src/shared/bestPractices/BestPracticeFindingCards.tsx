@@ -38,8 +38,7 @@ const SEVERITY_CHIPS: Record<BestPracticeSeverity, { variant: StatusChipVariant;
 
 // What the Restricted list is, as bestpractices.Standard.RestrictedGap builds it.
 const RESTRICTED_HELP =
-  'Restricted is the strictest Pod Security level. This namespace doesn’t require it, so these ' +
-  'aren’t findings. They show what else this object would need to change to meet it.';
+  'These checks show additional requirements of the Restricted Pod Security Standard. They do not count as active findings.';
 
 function FixSteps({ steps }: Readonly<{ steps: readonly string[] }>) {
   if (steps.length === 1) {
@@ -63,12 +62,9 @@ function Fix({ check }: Readonly<{ check: BestPracticeCheckDefinition }>) {
   );
 }
 
-// The card's border style: its severity's colour, or dashed for a Restricted gap.
+// Only active findings have a severity stripe.
 function cardModifier(check: BestPracticeCheckDefinition | undefined, restricted: boolean) {
-  if (restricted) {
-    return 'best-practice-card--restricted';
-  }
-  return check ? `best-practice-card--${check.severity}` : '';
+  return check && !restricted ? `best-practice-card--${check.severity}` : '';
 }
 
 // A finding's severity, or for a Restricted gap, which is not a finding, that.

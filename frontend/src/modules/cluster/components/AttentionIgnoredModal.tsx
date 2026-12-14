@@ -6,18 +6,22 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AttentionFindingTypeDefinition,
   AttentionIgnoreRules,
-  AttentionObjectFindingIgnore,
   ResourceRef,
 } from '@/core/refresh/types';
+import {
+  restoreClusterAttentionFindingType,
+  restoreClusterAttentionObjectFinding,
+  restoreGlobalAttentionFindingType,
+} from '@/core/settings/clusterAttentionIgnores';
 import './AttentionIgnoredModal.css';
 
 interface AttentionIgnoredModalProps {
+  clusterId: string;
   isOpen: boolean;
   rules: AttentionIgnoreRules;
   findingTypes: AttentionFindingTypeDefinition[];
-  onRestoreObjectFinding: (ignore: AttentionObjectFindingIgnore) => Promise<AttentionIgnoreRules>;
-  onRestoreClusterType: (findingType: string) => Promise<AttentionIgnoreRules>;
-  onRestoreGlobalType: (findingType: string) => Promise<AttentionIgnoreRules>;
+  view: 'Attention' | 'BestPractice';
+  onRestoreError: (error: unknown, action: string) => void;
   onClose: () => void;
 }
 
@@ -30,12 +34,12 @@ const objectLabel = (ref: ResourceRef) => {
 };
 
 export default function AttentionIgnoredModal({
+  clusterId,
   isOpen,
   rules,
   findingTypes,
-  onRestoreObjectFinding,
-  onRestoreClusterType,
-  onRestoreGlobalType,
+  view,
+  onRestoreError,
   onClose,
 }: Readonly<AttentionIgnoredModalProps>) {
   const modalRef = useRef<HTMLDivElement>(null);
@@ -63,10 +67,12 @@ export default function AttentionIgnoredModal({
     return null;
   }
 
-  const restore = async (action: () => Promise<AttentionIgnoreRules>) => {
+  const restore = async (action: string, request: () => Promise<AttentionIgnoreRules>) => {
     setRestoring(true);
     try {
-      setCurrentRules(await action());
+      setCurrentRules(await request());
+    } catch (error) {
+      onRestoreError(error, action);
     } finally {
       setRestoring(false);
     }
@@ -76,8 +82,8 @@ export default function AttentionIgnoredModal({
   const ownType = (findingType: string) => labels.has(findingType);
   const clusterTypes = (currentRules.clusterFindingTypes ?? []).filter(ownType);
   const globalTypes = (currentRules.globalFindingTypes ?? []).filter(ownType);
-  const objectFindings = (currentRules.objectFindings ?? []).filter((ignore) =>
-    ownType(ignore.findingType)
+  const objectFindings = (currentRules.objectFindings ?? []).filter(
+    (ignore) => ignore.ref.clusterId === clusterId && ownType(ignore.findingType)
   );
   const empty =
     clusterTypes.length === 0 && globalTypes.length === 0 && objectFindings.length === 0;
@@ -112,7 +118,15 @@ export default function AttentionIgnoredModal({
                     type="button"
                     className="button cancel"
                     disabled={restoring}
-                    onClick={() => void restore(() => onRestoreObjectFinding(ignore))}
+                    onClick={() =>
+                      void restore(`restore${view}ObjectFinding`, () =>
+                        restoreClusterAttentionObjectFinding(
+                          ignore.ref.clusterId,
+                          ignore.ref,
+                          ignore.findingType
+                        )
+                      )
+                    }
                   >
                     Restore
                   </button>
@@ -122,9 +136,19 @@ export default function AttentionIgnoredModal({
           </section>
         )}
         {[
-          { title: 'This Cluster', types: clusterTypes, onRestore: onRestoreClusterType },
-          { title: 'All Clusters', types: globalTypes, onRestore: onRestoreGlobalType },
-        ].map(({ title, types, onRestore }) =>
+          {
+            title: 'This Cluster',
+            types: clusterTypes,
+            onRestore: restoreClusterAttentionFindingType,
+            action: `restore${view}FindingType`,
+          },
+          {
+            title: 'All Clusters',
+            types: globalTypes,
+            onRestore: restoreGlobalAttentionFindingType,
+            action: `restoreGlobal${view}FindingType`,
+          },
+        ].map(({ title, types, onRestore, action }) =>
           types.length > 0 ? (
             <section key={title} className="attention-ignored-section">
               <h3 className="attention-ignored-section-title">{title}</h3>
@@ -136,7 +160,7 @@ export default function AttentionIgnoredModal({
                       type="button"
                       className="button cancel"
                       disabled={restoring}
-                      onClick={() => void restore(() => onRestore(findingType))}
+                      onClick={() => void restore(action, () => onRestore(clusterId, findingType))}
                     >
                       Restore
                     </button>

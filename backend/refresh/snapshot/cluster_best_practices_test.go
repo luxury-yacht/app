@@ -264,11 +264,11 @@ func TestBestPracticesWithholdSecurityFindingsAfterAnUnlistedNamespaceRestore(t 
 	require.Equal(t, []string{"Namespace"}, bestPracticeIssueKinds(before), "the table says Security findings are waiting")
 	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(before, "Deployment", "web")), string(bestpractices.CheckHostNamespaces))
 
-	rings := len(f.bell.Changes())
+	rings := len(f.ringsFor(clusterBestPracticesDomainName))
 	privileged := bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"})
 	require.NoError(t, restored.Replace([]interface{}{privileged}, "5"))
 	f.readiness[NamespaceGVR] = refresh.ResourceReadinessReady
-	require.Greater(t, len(f.bell.Changes()), rings, "the first LIST rings")
+	require.Greater(t, len(f.ringsFor(clusterBestPracticesDomainName)), rings, "the first LIST rings")
 	after := f.build(t, nil, "?limit=50")
 	require.Empty(t, bestPracticeIssueKinds(after))
 	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "web")), string(bestpractices.CheckHostNamespaces),
@@ -529,6 +529,91 @@ func TestBestPracticesFilterAndSortByCheck(t *testing.T) {
 	require.Equal(t, []string{"gamma", "zeta", "alpha", "beta"}, names(f.build(t, nil, "")), "the unqueried window uses the same order")
 }
 
+func (f *bestPracticesFixture) ringsFor(domain string) []doorbell.Change {
+	return slices.DeleteFunc(f.bell.Changes(), func(change doorbell.Change) bool {
+		return change.Domain != domain
+	})
+}
+
+func TestBestPracticesRefreshOpenDetailsWhenJoinedDataChanges(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	const web = "apps:apps/v1:Deployment:web"
+	const sibling = "apps:apps/v1:deployment:other"
+	const other = "other:/v1:Pod:server"
+	const job = "apps:batch/v1:Job:worker"
+	seen := 0
+	check := func(expected ...string) {
+		t.Helper()
+		changes := f.ringsFor(objectDetailsDomain)
+		if len(expected) == 0 {
+			require.Len(t, changes, seen, "no change to open Details")
+			return
+		}
+		require.Len(t, changes, seen+1)
+		change := changes[seen]
+		seen++
+		require.Equal(t, doorbell.SourceObject, change.Source)
+		matches, ok := change.Target.Matcher()
+		require.True(t, ok)
+		for _, scope := range []string{web, sibling, other, job, "apps:/v1:Service:web", "apps:custom.io/v1:Deployment:web", "apps:apps/v2:Deployment:web", "invalid"} {
+			require.Equal(t, slices.Contains(expected, scope), matches(scope), scope)
+		}
+	}
+
+	f.syncNamespaces(t)
+	check(web, sibling, job, other)
+	privileged := bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"})
+	f.syncNamespaces(t, privileged)
+	check(web, sibling, job)
+	f.syncNamespaces(t, privileged)
+	check()
+	f.index.namespaceSink().DeleteBundle(projectedBundle(t, NewNamespaceIngestProjector(f.meta), privileged))
+	check(web, sibling, job)
+
+	services := f.index.serviceSink()
+	service := projectedBundle(t, NewServiceIngestProjector(f.meta), joinService("apps", "web", map[string]string{"app": "web"}))
+	services.BeginRelist("apps")
+	services.UpsertBundle(service)
+	check()
+	services.EndRelist("apps")
+	check(web, sibling, job)
+	services.UpsertBundle(service)
+	check()
+	services.DeleteBundle(service)
+	check(web, sibling, job)
+	budgets := f.index.budgetSink()
+	budgets.BeginRelist("other")
+	budgets.EndRelist("other")
+	check(other)
+	f.syncBudgets(joinBudget("apps", "web", &metav1.LabelSelector{}))
+	check(web, sibling)
+	f.syncBudgets()
+	check(web, sibling)
+	f.syncDeployments(t, joinDeployment("apps", "web", 2, false))
+	check() // The object's own change already has its per-object signal.
+}
+
+func TestBestPracticesRefreshOnlyAffectedDetailsOnIgnoreAndRestore(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	ref := resourcemodel.ResourceRef{ClusterID: f.meta.ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "web", UID: "apps-web"}
+	rules := AttentionIgnoreRules{ObjectFindings: []AttentionObjectFindingIgnore{{Ref: ref, FindingType: string(bestpractices.CheckBestEffort)}}}
+	f.index.SetIgnoreRules(rules)
+	f.index.SetIgnoreRules(rules)
+	f.index.SetIgnoreRules(AttentionIgnoreRules{})
+	f.index.SetIgnoreRules(AttentionIgnoreRules{ClusterFindingTypes: []string{"replica-mismatch"}})
+	f.index.SetIgnoreRules(AttentionIgnoreRules{GlobalFindingTypes: []string{string(bestpractices.CheckBestEffort)}})
+	changes := f.ringsFor(objectDetailsDomain)
+	require.Len(t, changes, 3)
+	for index, change := range changes {
+		matches, ok := change.Target.Matcher()
+		require.True(t, ok)
+		require.True(t, matches("apps:apps/v1:Deployment:web"))
+		require.Equal(t, index == 2, matches("apps:apps/v1:Deployment:other"))
+		require.Equal(t, index == 2, matches("other:/v1:Pod:worker"))
+		require.False(t, matches("apps:/v1:Service:web"))
+	}
+}
+
 // The doorbell rings when served findings change, and not for re-delivered
 // objects whose checks did not change (pod status churn).
 func TestBestPracticesRingOnlyWhenFindingsChange(t *testing.T) {
@@ -536,7 +621,7 @@ func TestBestPracticesRingOnlyWhenFindingsChange(t *testing.T) {
 	sink := f.index.objectSink(DeploymentGVR)
 	project := NewDeploymentIngestProjector(f.meta)
 	web := bestPracticesDeployment("apps", "web", unsizedSpec())
-	rings := func() int { return len(f.bell.Changes()) }
+	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
 
 	sink.UpsertBundle(projectedBundle(t, project, web))
 	require.Equal(t, 1, rings())
@@ -557,7 +642,7 @@ func TestBestPracticesRingOnlyWhenFindingsChange(t *testing.T) {
 	f.index.SetIgnoreRules(rules)
 	require.Equal(t, 4, rings())
 
-	for _, change := range f.bell.Changes() {
+	for _, change := range f.ringsFor(clusterBestPracticesDomainName) {
 		require.Equal(t, clusterBestPracticesDomainName, change.Domain)
 		require.Equal(t, refresh.ClusterSelector().String(), firstExplicitScope(t, change))
 	}
@@ -859,7 +944,7 @@ func TestBestPracticesDetailsJoinServicesAndBudgets(t *testing.T) {
 // label and status churn on Services never refreshes the table.
 func TestBestPracticesRingWhenASelectorChanges(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
-	rings := func() int { return len(f.bell.Changes()) }
+	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
 	services := f.index.serviceSink()
 	project := NewServiceIngestProjector(f.meta)
 	web := joinService("apps", "web", map[string]string{"app": "web"})
@@ -960,7 +1045,7 @@ func TestBestPracticesDetailsCountIgnoredFindings(t *testing.T) {
 // that change nothing do not ring.
 func TestBestPracticesRingOnEachNamespacesFirstSync(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
-	rings := func() int { return len(f.bell.Changes()) }
+	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
 	sinks := []interface {
 		ingest.RelistBoundary
 		ingest.BundleSink

@@ -236,8 +236,10 @@ func (i *clusterBestPracticesIndex) SetIgnoreRules(rules AttentionIgnoreRules) {
 	if reflect.DeepEqual(i.ignoreRules, rules) {
 		return
 	}
+	previous := i.ignoreRules
 	i.ignoreRules = rules
 	i.ringLocked()
+	i.ringIgnoreDetailsLocked(previous)
 }
 
 func (i *clusterBestPracticesIndex) IgnoreRules() AttentionIgnoreRules {
@@ -269,18 +271,20 @@ func (i *clusterBestPracticesIndex) ringLocked() {
 func (i *clusterBestPracticesIndex) relistEnded(owner, namespace string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	i.relistEndedLocked(owner, namespace, false)
+	if i.firstRelistLocked(owner, namespace) {
+		i.ringLocked()
+	}
 }
 
-func (i *clusterBestPracticesIndex) relistEndedLocked(owner, namespace string, changed bool) {
-	if _, seen := i.relisted[owner][namespace]; seen && !changed {
-		return
+func (i *clusterBestPracticesIndex) firstRelistLocked(owner, namespace string) bool {
+	if _, seen := i.relisted[owner][namespace]; seen {
+		return false
 	}
 	if i.relisted[owner] == nil {
 		i.relisted[owner] = make(map[string]struct{})
 	}
 	i.relisted[owner][namespace] = struct{}{}
-	i.ringLocked()
+	return true
 }
 
 func (i *clusterBestPracticesIndex) objectSink(gvr schema.GroupVersionResource) bestPracticesObjectSink {
@@ -409,7 +413,7 @@ func (i *clusterBestPracticesIndex) upsertNamespace(bundle ingest.Bundle) {
 	changed := i.standardLocked(name) != standard
 	i.standards[name] = standard
 	if changed && i.namespacesSynced {
-		i.ringLocked()
+		i.ringJoinLocked(bestPracticeNamespaces{name: true}, false)
 	}
 }
 
@@ -423,7 +427,7 @@ func (i *clusterBestPracticesIndex) deleteNamespace(bundle ingest.Bundle) {
 	changed := i.standardLocked(name) != bestpractices.BaselineStandard()
 	delete(i.standards, name)
 	if changed && i.namespacesSynced {
-		i.ringLocked()
+		i.ringJoinLocked(bestPracticeNamespaces{name: true}, false)
 	}
 }
 
@@ -439,27 +443,30 @@ func (i *clusterBestPracticesIndex) replaceNamespaces(bundles []ingest.Bundle, l
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	releases := listed && !i.namespacesSynced
-	changed := releases || i.standardsDifferLocked(next)
+	changed := i.changedStandardsLocked(next)
 	i.standards = next
-	i.namespacesSynced = i.namespacesSynced || listed
-	if changed && i.namespacesSynced {
-		i.ringLocked()
+	if listed && !i.namespacesSynced {
+		i.namespacesSynced = true
+		changed = bestPracticeNamespaces{"": true}
+	}
+	if i.namespacesSynced {
+		i.ringJoinLocked(changed, false)
 	}
 }
 
-func (i *clusterBestPracticesIndex) standardsDifferLocked(next map[string]bestpractices.Standard) bool {
-	for name := range i.standards {
-		if _, kept := next[name]; !kept && i.standards[name] != bestpractices.BaselineStandard() {
-			return true
+func (i *clusterBestPracticesIndex) changedStandardsLocked(next map[string]bestpractices.Standard) bestPracticeNamespaces {
+	changed := bestPracticeNamespaces{}
+	for name, standard := range i.standards {
+		if _, kept := next[name]; !kept && standard != bestpractices.BaselineStandard() {
+			changed[name] = true
 		}
 	}
 	for name, standard := range next {
 		if i.standardLocked(name) != standard {
-			return true
+			changed[name] = true
 		}
 	}
-	return false
+	return changed
 }
 
 // bestPracticesView is one consistent read of the index for a build.

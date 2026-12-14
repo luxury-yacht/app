@@ -21,7 +21,7 @@ interface SectionProps {
 // only when every check ran on it and no ignore rule hid one.
 function noFindingsMessage({ ignored = 0, issues }: ObjectBestPractices): string {
   if (ignored > 0) {
-    return `No active findings; ${ignored} ignored.`;
+    return `No active findings. ${ignored} ignored.`;
   }
   return (issues ?? []).length > 0 ? 'No active findings.' : 'Passes every check.';
 }
@@ -30,7 +30,8 @@ function SectionBody({ bestPractices }: Readonly<SectionProps>) {
   if (bestPractices.delegated) {
     return (
       <p className="operator-message operator-secondary">
-        Checked on the pod template of the workload that created it.
+        A controller manages this object, so it is skipped. Best Practices checks Pod templates on
+        supported workloads.
       </p>
     );
   }

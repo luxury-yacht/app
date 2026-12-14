@@ -53,8 +53,13 @@ create_namespaces() {
 
 delete_namespaces() {
   local env="$1"
-  for ns in podinfo redis postgres batch monitoring stress-test best-practices best-practices-privileged; do
+  local ns
+  for ns in podinfo redis postgres batch monitoring stress-test; do
     kctl "$env" delete namespace "$ns" --ignore-not-found
+  done
+  for ns in best-practices best-practices-privileged; do
+    kctl "$env" delete namespace --field-selector "metadata.name=$ns" \
+      --selector luxury-yacht.io/fixture=best-practices --ignore-not-found
   done
 }
 
@@ -534,6 +539,33 @@ uninstall_stress() {
   kctl "$env" delete deployment stress-ng -n stress-test --ignore-not-found
 }
 
+# A same-named namespace may belong to someone else. Create the ownership
+# label atomically with the namespace so a concurrent create cannot be adopted.
+ensure_best_practices_namespace() {
+  local env="$1" ns="$2" existing policy=""
+  existing="$(kctl "$env" get namespace "$ns" --ignore-not-found \
+    -o 'jsonpath={.metadata.name}{":"}{.metadata.labels.luxury-yacht\.io/fixture}')"
+  if [[ "$existing" == "$ns:best-practices" ]]; then
+    return
+  fi
+  if [[ -n "$existing" ]]; then
+    echo "Refusing to install samples in unowned namespace $ns on $env-cluster" >&2
+    return 1
+  fi
+  if [[ "$ns" == best-practices-privileged ]]; then
+    policy="    pod-security.kubernetes.io/enforce: privileged"
+  fi
+  kctl "$env" create -f - <<EOF
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: $ns
+  labels:
+    luxury-yacht.io/fixture: best-practices
+$policy
+EOF
+}
+
 # Best Practices samples: one object per finding the view must show, and a
 # namespace labelled privileged whose privileged DaemonSet must show no
 # Security finding. Uninstall removes them with delete_namespaces.
@@ -543,19 +575,9 @@ install_best_practices() {
     return
   fi
   echo "  Installing Best Practices samples..."
+  ensure_best_practices_namespace "$env" best-practices
+  ensure_best_practices_namespace "$env" best-practices-privileged
   kctl "$env" apply -f - <<'EOF'
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: best-practices
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: best-practices-privileged
-  labels:
-    pod-security.kubernetes.io/enforce: privileged
----
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

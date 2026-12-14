@@ -177,6 +177,37 @@ beforeEach(() => {
 });
 
 describe('ClusterViewBestPractices', () => {
+  it('only offers row and restore actions for references owned by the queried cluster', async () => {
+    const invalid = ['', 'other-cluster'].map((clusterId) => ({
+      ...agentRef(),
+      clusterId,
+      name: clusterId || 'unknown',
+    }));
+    serveFindings([finding(), ...invalid.map((ref) => finding({ ref }))], {
+      ignoreRules: {
+        ...NO_RULES,
+        objectFindings: [...invalid, agentRef()].map((ref) => ({
+          ref,
+          findingType: 'best-practice-image-tag',
+        })),
+      },
+    });
+    app.backend.answer('RestoreClusterAttentionObjectFinding', () => NO_RULES);
+    await start();
+
+    expect(tableRows().map((row) => cellOf(row, 'name').textContent)).toEqual([agent.name]);
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected ignored findings');
+    expect(dialog.querySelectorAll('li')).toHaveLength(1);
+    await click(buttonNamed('Restore', dialog), 'Restore');
+    expect(app.backend.calls('RestoreClusterAttentionObjectFinding')).toEqual([
+      [dev.clusterId, agentRef(), 'best-practice-image-tag'],
+    ]);
+  });
+
   it('sits right after Attention in the sidebar, with no count badge', async () => {
     serveFindings([finding()]);
     await start();

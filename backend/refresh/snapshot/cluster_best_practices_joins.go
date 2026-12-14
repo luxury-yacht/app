@@ -61,16 +61,21 @@ func (i *clusterBestPracticesIndex) selectorFromBundle(bundle ingest.Bundle) (st
 	return key, &bestPracticeSelector{namespace: catalog.Ref.Namespace, selector: parsed}
 }
 
-// putLocked stores or removes one object's selector, reporting whether the
-// pods it selects changed.
-func (s *bestPracticeSelectors) putLocked(key string, next *bestPracticeSelector) bool {
+// putLocked collects the namespaces affected by a selector change, including
+// the old namespace when an object stops selecting pods.
+func (s *bestPracticeSelectors) putLocked(key string, next *bestPracticeSelector, changed bestPracticeNamespaces) {
 	previous, existed := s.byKey[key]
-	if next == nil {
-		delete(s.byKey, key)
-		return existed
+	if existed && next != nil && previous.namespace == next.namespace && previous.selector.String() == next.selector.String() {
+		return
 	}
-	s.byKey[key] = *next
-	return !existed || previous.namespace != next.namespace || previous.selector.String() != next.selector.String()
+	if existed {
+		changed[previous.namespace] = true
+		delete(s.byKey, key)
+	}
+	if next != nil {
+		changed[next.namespace] = true
+		s.byKey[key] = *next
+	}
 }
 
 func (s *bestPracticesSelectorSink) putSelector(bundle ingest.Bundle, deleting bool) {
@@ -87,9 +92,9 @@ func (s *bestPracticesSelectorSink) putSelector(bundle ingest.Bundle, deleting b
 	}
 	s.index.mu.Lock()
 	defer s.index.mu.Unlock()
-	if s.selectors.putLocked(key, selector) {
-		s.index.ringLocked()
-	}
+	changed := bestPracticeNamespaces{}
+	s.selectors.putLocked(key, selector, changed)
+	s.index.ringJoinLocked(changed, s.selectors == &s.index.budgets)
 }
 
 // replaceSelectors installs the store's full set of selectors.
@@ -102,18 +107,16 @@ func (i *clusterBestPracticesIndex) replaceSelectors(selectors *bestPracticeSele
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	changed := false
+	changed := bestPracticeNamespaces{}
 	for key := range selectors.byKey {
 		if _, kept := next[key]; !kept {
-			changed = selectors.putLocked(key, nil) || changed
+			selectors.putLocked(key, nil, changed)
 		}
 	}
 	for key, selector := range next {
-		changed = selectors.putLocked(key, selector) || changed
+		selectors.putLocked(key, selector, changed)
 	}
-	if changed {
-		i.ringLocked()
-	}
+	i.ringJoinLocked(changed, selectors == &i.budgets)
 }
 
 // byNamespaceLocked groups the selectors by namespace; a non-empty namespace
@@ -156,12 +159,17 @@ func (s *bestPracticesSelectorSink) BeginRelist(namespace string) {
 func (s *bestPracticesSelectorSink) EndRelist(namespace string) {
 	s.index.mu.Lock()
 	defer s.index.mu.Unlock()
-	changed := false
+	changed := bestPracticeNamespaces{}
 	for key, selector := range s.pending {
-		changed = s.selectors.putLocked(key, selector) || changed
+		s.selectors.putLocked(key, selector, changed)
 	}
 	s.pending = nil
-	s.index.relistEndedLocked(s.selectors.gvr.String(), namespace, changed)
+	first := s.index.firstRelistLocked(s.selectors.gvr.String(), namespace)
+	if first {
+		// Store readiness changes the notice for all checked kinds.
+		changed[namespace] = true
+	}
+	s.index.ringJoinLocked(changed, !first && s.selectors == &s.index.budgets)
 }
 
 // SeedBundles installs the selectors restored from spill: the Practices half

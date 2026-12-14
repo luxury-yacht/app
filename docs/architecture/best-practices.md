@@ -164,14 +164,14 @@ provider's live read checks the object; the builder joins the result with the
 same index, namespace level, Services, budgets and ignore rules, so the section
 lists exactly the view's findings for it, as the same cards the table's open row
 shows (see Presentation). Below them, "Restricted policy requirements" lists
-the Security checks it would also need to pass when its namespace is below
-restricted. Those are not findings: no ignore rule hides them, they never reach
-the view, and they wait for namespace levels like Security findings.
-A delegated object says it is checked on its workload's template. The notice
-covers only the object's namespace. The payload counts the findings ignore
-rules hid (`ignored`), and the section says the object passes every check only
-when nothing was ignored and no notice says a check was withheld or skipped;
-otherwise it says it has no active findings.
+the additional Security checks needed to meet Restricted. A namespace that
+cannot be listed uses baseline for this comparison. The gaps wait for
+namespace levels, stay out of the table and cannot be ignored.
+A delegated Pod or Job says why it was skipped. Its controller may be outside
+the set of workloads checked. The notice covers only the object's namespace.
+The payload counts ignored findings (`ignored`). The section reports a pass
+only when every check ran and no finding was ignored. Otherwise, an empty
+list means there are no active findings.
 
 ## Presentation
 
@@ -187,8 +187,8 @@ otherwise it says it has no active findings.
   Cause (where it fails, without the object's name, which Details and the
   table row already show). A card opens to its Risk and Fix sections. Cards
   start closed.
-  Restricted gaps carry a Restricted chip and a dashed border instead of a
-  severity, and their heading's help icon says what the list is.
+  Restricted gaps carry a Restricted chip. Their heading's help icon
+  explains the list.
 - Details render the cards in the Best Practices section. The table's Checks
   column is the row's check count and opens the same cards under the row (the
   Workloads/Nodes row-detail pattern: open rows persist per cluster and close
@@ -213,6 +213,13 @@ otherwise it says it has no active findings.
   ignore rule changes, and each source partition's first completed relist,
   which an empty store marks with no row change. Pod status churn and Service
   label churn never ring.
+- Open Details panels receive `object-details` signals even when the table
+  is closed. Changes to namespace policy and selectors target checked kinds
+  in the affected namespaces. Budget selector updates target Deployments and
+  StatefulSets. The first sync also updates the readiness notice. Object
+  ignore changes target the named object, and type changes reach all checked
+  kinds in that cluster. Each read joins the cached object check with the
+  current index.
 - No sidebar badge: these findings hold until the spec changes, so a count
   would never clear.
 

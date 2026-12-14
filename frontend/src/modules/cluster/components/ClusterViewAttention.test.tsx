@@ -143,6 +143,20 @@ beforeEach(() => {
 });
 
 describe('ClusterViewAttention', () => {
+  it('withholds actions for a findings payload belonging to another cluster', async () => {
+    serveFindings([finding()], {
+      clusterId: 'other-cluster',
+      ignoreRules: { ...NO_RULES, clusterFindingTypes: ['replica-mismatch'] },
+    });
+    await start();
+    expect(tableRows()).toHaveLength(0);
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    expect(ignoredDialog()).toBeNull();
+  });
+
   it('lists the visible cluster’s findings from its query, most severe first', async () => {
     serveFindings([finding()]);
     await start();
