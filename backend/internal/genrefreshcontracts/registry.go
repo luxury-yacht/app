@@ -10,6 +10,7 @@ import (
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/objectaction"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/rbacaccess"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
@@ -205,6 +206,13 @@ var contractTypes = []typeSpec{
 	{name: "ObjectDeletionMetadata", typeOf: typeOf[snapshot.ObjectDeletionMetadata]()},
 	{name: "ObjectManagerLink", typeOf: typeOf[snapshot.ObjectManagerLink]()},
 	{name: "ObjectBestPractices", typeOf: typeOf[snapshot.ObjectBestPractices]()},
+	{name: "RBACSubject", typeOf: typeOf[rbacaccess.Subject]()},
+	{name: "RBACRule", typeOf: typeOf[rbacaccess.Rule]()},
+	{name: "RBACBindingMatch", typeOf: typeOf[rbacaccess.Match]()},
+	{name: "RBACGrant", typeOf: typeOf[rbacaccess.Grant]()},
+	{name: "RBACRoleProblem", typeOf: typeOf[rbacaccess.RoleProblem]()},
+	{name: "ObjectPermissionsSource", typeOf: typeOf[snapshot.ObjectPermissionsSource]()},
+	{name: "ObjectPermissions", typeOf: typeOf[snapshot.ObjectPermissions]()},
 	{name: "ObjectDetailsSnapshotPayload", typeOf: typeOf[snapshot.ObjectDetailsSnapshotPayload]()},
 	{name: "GenericObjectDetails", typeOf: typeOf[snapshot.GenericObjectDetails]()},
 	{name: "ObjectEventSummary", typeOf: typeOf[snapshot.ObjectEventSummary]()},
@@ -265,6 +273,8 @@ var contractEnums = []enumSpec{
 	{name: "NamespaceSignalState", typeOf: typeOf[snapshot.NamespaceSignalState]()},
 	{name: "NamespaceQuotaPressure", typeOf: typeOf[snapshot.NamespaceQuotaPressure]()},
 	{name: "AttentionSeverity", typeOf: typeOf[snapshot.AttentionSeverity]()},
+	{name: "RBACRoleState", typeOf: typeOf[rbacaccess.RoleState]()},
+	{name: "ObjectPermissionsSourceState", typeOf: typeOf[snapshot.ObjectPermissionsSourceState]()},
 	{name: "FluxReconcileState", typeOf: typeOf[flux.ReconcileState]()},
 	{name: "ResourceQueryAnchorReason", typeOf: typeOf[snapshot.ResourceQueryAnchorReason]()},
 	{name: "ResourceSource", typeOf: typeOf[resourcemodel.ResourceSource]()},

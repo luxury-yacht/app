@@ -2,8 +2,10 @@
  * backend/resources/serviceaccount/details.go
  *
  * ServiceAccount resource handlers, co-located in the per-kind package. The detail
- * view materializes reverse links by building a relationship index from the
- * namespace's pods, role bindings, and the cluster's cluster role bindings.
+ * view materializes the pods using the account from a relationship index over the
+ * namespace's pods. The bindings that grant it access come with its Permissions
+ * section, resolved from ingest at serve time
+ * (backend/refresh/snapshot/object_permissions.go).
  */
 
 package serviceaccount
@@ -16,7 +18,6 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/common"
 	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -38,11 +39,7 @@ func (s *Service) ServiceAccount(ctx context.Context, namespace, name string) (*
 		return nil, fmt.Errorf("failed to get service account: %w", err)
 	}
 
-	pods := s.listNamespacePods(ctx, namespace)
-	roleBindings := s.listRoleBindings(ctx, namespace)
-	clusterRoleBindings := s.listClusterRoleBindings(ctx)
-
-	return s.buildServiceAccountDetails(sa, pods, roleBindings, clusterRoleBindings), nil
+	return s.buildServiceAccountDetails(sa, s.listNamespacePods(ctx, namespace)), nil
 }
 
 func (s *Service) listNamespacePods(ctx context.Context, namespace string) *corev1.PodList {
@@ -54,32 +51,10 @@ func (s *Service) listNamespacePods(ctx context.Context, namespace string) *core
 	return pods
 }
 
-func (s *Service) listRoleBindings(ctx context.Context, namespace string) *rbacv1.RoleBindingList {
-	bindings, err := s.deps.KubernetesClient.RbacV1().RoleBindings(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		s.deps.Logger.Warn(fmt.Sprintf("Failed to list role bindings in namespace %s: %v", namespace, err), "RBAC")
-		return nil
-	}
-	return bindings
-}
-
-func (s *Service) listClusterRoleBindings(ctx context.Context) *rbacv1.ClusterRoleBindingList {
-	bindings, err := s.deps.KubernetesClient.RbacV1().ClusterRoleBindings().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		s.deps.Logger.Warn(fmt.Sprintf("Failed to list cluster role bindings: %v", err), "RBAC")
-		return nil
-	}
-	return bindings
-}
-
-func (s *Service) buildServiceAccountDetails(sa *corev1.ServiceAccount, pods *corev1.PodList, roleBindings *rbacv1.RoleBindingList, clusterRoleBindings *rbacv1.ClusterRoleBindingList) *ServiceAccountDetails {
+func (s *Service) buildServiceAccountDetails(sa *corev1.ServiceAccount, pods *corev1.PodList) *ServiceAccountDetails {
 	relationships := resourcemodel.NewResourceRelationshipIndex(
 		s.deps.ClusterID,
-		resourcemodel.ResourceRelationshipIndexOptions{
-			Pods:                pods,
-			RoleBindings:        roleBindings,
-			ClusterRoleBindings: clusterRoleBindings,
-		},
+		resourcemodel.ResourceRelationshipIndexOptions{Pods: pods},
 	)
 	facts := BuildFacts(s.deps.ClusterID, sa, relationships, resourcemodel.ResourceModelBuildOptions{
 		Materialization: resourcemodel.MaterializeSummaryFacts | resourcemodel.MaterializeReverseLinks,
@@ -95,8 +70,6 @@ func (s *Service) buildServiceAccountDetails(sa *corev1.ServiceAccount, pods *co
 		Labels:                       sa.Labels,
 		Annotations:                  sa.Annotations,
 		UsedByPods:                   restypes.ObjectRefsFromResourceLinks(facts.UsedByPods),
-		RoleBindings:                 restypes.ObjectRefsFromResourceLinks(facts.RoleBindings),
-		ClusterRoleBindings:          restypes.ObjectRefsFromResourceLinks(facts.ClusterRoleBindings),
 	}
 	return details
 }

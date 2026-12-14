@@ -157,16 +157,16 @@ func descriptorRowPublication[T any](m *typedMaintainedStore[T], domainName stri
 		publication = clusterRowPublication(m, domainName, bell)
 	}
 	if feedsIdentities(d.Group, d.Resource) {
-		identities := doorbell.Change{Domain: clusterIdentitiesDomainName, Source: doorbell.SourceObject, Target: doorbell.Scopes(clusterDoorbellScopes()...)}
+		identities := doorbell.Change{Domain: ClusterIdentitiesDomainName, Source: doorbell.SourceObject, Target: doorbell.Scopes(clusterDoorbellScopes()...)}
 		publication.derived = func(T) []doorbell.Change { return []doorbell.Change{identities} }
-		publication.derivedDomains = []string{clusterIdentitiesDomainName}
+		publication.derivedDomains = []string{ClusterIdentitiesDomainName}
 	}
 	return publication
 }
 
 // feedsIdentities reports whether the Identities view reads the resource.
 func feedsIdentities(group, resource string) bool {
-	for _, source := range domainpermissions.CompositionByDomain()[clusterIdentitiesDomainName].Runtime {
+	for _, source := range domainpermissions.CompositionByDomain()[ClusterIdentitiesDomainName].Runtime {
 		if source.Group == group && source.Resource == resource {
 			return true
 		}

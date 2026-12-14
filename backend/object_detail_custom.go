@@ -3,13 +3,15 @@ package backend
 import (
 	"context"
 	"fmt"
+
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/customresource"
 	"github.com/luxury-yacht/app/backend/resources/flux"
-	"k8s.io/apimachinery/pkg/apis/meta/v1"
+	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
@@ -45,7 +47,7 @@ func (p *objectDetailProvider) fetchDiscoveredResourceDetails(ctx context.Contex
 	// The optional reads below (what manages the object, Argo CD's cluster
 	// registrations and settings) share one deadline, since the Details tab
 	// waits for them; a read it cuts short leaves its value display-only.
-	optional, cancel := context.WithTimeout(ctx, optionalReadsTimeout)
+	optional, cancel := context.WithTimeout(ctx, config.ObjectDetailsOptionalReadsTimeout)
 	defer cancel()
 	// Snapshot ETags read header metadata after details. Publish both from this
 	// live object so a prior header cache entry cannot conceal a changed spec.

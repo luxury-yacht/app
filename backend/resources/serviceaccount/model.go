@@ -2,7 +2,7 @@
  * backend/resources/serviceaccount/model.go
  *
  * ServiceAccount resource model: the single definition of a ServiceAccount's
- * intrinsic fields + status presentation. Reverse links (pods/bindings) materialize
+ * intrinsic fields + status presentation. Reverse links (the pods using it) materialize
  * from the shared relationship index only when requested. Shared rbac helpers are
  * reused from resourcemodel (exported rbac base).
  */
@@ -39,8 +39,6 @@ func BuildFacts(clusterID string, sa *corev1.ServiceAccount, relationships *reso
 	}
 	if options.Materialization.Has(resourcemodel.MaterializeReverseLinks) && relationships != nil {
 		facts.UsedByPods = relationships.ServiceAccountUsedByPods(sa.Namespace, sa.Name)
-		facts.RoleBindings = relationships.ServiceAccountRoleBindings(sa.Namespace, sa.Name)
-		facts.ClusterRoleBindings = relationships.ServiceAccountClusterRoleBindings(sa.Namespace, sa.Name)
 	}
 	return facts
 }

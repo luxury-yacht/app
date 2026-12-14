@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resources/argocd"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -79,7 +80,7 @@ func TestManagerLookupHoldsTheDetailsTabForOneDeadline(t *testing.T) {
 	require.Len(t, requests, 3, "the Application, the installation's settings and its cluster registrations")
 	for _, request := range requests {
 		require.True(t, request.hasDeadline, request.path)
-		require.LessOrEqual(t, request.deadline.Sub(start), optionalReadsTimeout+100*time.Millisecond,
+		require.LessOrEqual(t, request.deadline.Sub(start), config.ObjectDetailsOptionalReadsTimeout+100*time.Millisecond,
 			"%s must end within the one lookup deadline", request.path)
 	}
 }
@@ -133,7 +134,7 @@ func TestApplicationDetailsHoldTheDetailsTabForOneDeadline(t *testing.T) {
 	require.Len(t, optional, 2, "the cluster registrations and the installation's settings")
 	for _, request := range optional {
 		require.True(t, request.hasDeadline, request.path)
-		require.LessOrEqual(t, request.deadline.Sub(start), optionalReadsTimeout+200*time.Millisecond,
+		require.LessOrEqual(t, request.deadline.Sub(start), config.ObjectDetailsOptionalReadsTimeout+200*time.Millisecond,
 			"%s must end within the one deadline for the Details tab's optional reads", request.path)
 	}
 }

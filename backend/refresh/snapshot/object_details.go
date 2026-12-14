@@ -11,9 +11,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
+	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/serviceaccount"
 )
 
 const (
@@ -122,6 +125,9 @@ type ObjectDetailsBuilder struct {
 	// bestPractices returns the cluster's Best Practices index, or nil when
 	// that domain is not registered.
 	bestPractices func() ObjectBestPracticesJoiner
+	// permissions builds the Permissions section of service accounts; nil
+	// serves none.
+	permissions ObjectPermissionsJoiner
 }
 
 // ObjectDetailsSnapshotPayload is returned to the frontend.
@@ -141,15 +147,19 @@ type ObjectDetailsSnapshotPayload struct {
 	ResourceModel *resourcemodel.ResourceModel `json:"resourceModel,omitempty"`
 	// BestPractices is the Best Practices section, for kinds the view checks.
 	BestPractices *ObjectBestPractices `json:"bestPractices,omitempty"`
+	// Permissions is the Permissions section, for service accounts.
+	Permissions *ObjectPermissions `json:"permissions,omitempty"`
 }
 
 // RegisterObjectDetailsDomain wires the object-details domain into the
 // registry. bestPractices returns the cluster's Best Practices index, or nil
 // when that domain is not registered; a nil func serves no Best Practices.
+// permissions builds service accounts' Permissions section; nil serves none.
 func RegisterObjectDetailsDomain(
 	reg *domain.Registry,
 	provider ObjectDetailProvider,
 	bestPractices func() ObjectBestPracticesJoiner,
+	permissions ObjectPermissionsJoiner,
 ) error {
 	if provider == nil {
 		return fmt.Errorf("object detail provider is required")
@@ -157,6 +167,7 @@ func RegisterObjectDetailsDomain(
 	builder := &ObjectDetailsBuilder{
 		provider:      provider,
 		bestPractices: bestPractices,
+		permissions:   permissions,
 	}
 	// Header metadata (creation + last-modified) resolution is optional: only
 	// wired when the provider supports it, so other providers remain unaffected.
@@ -181,8 +192,7 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 
 	if b.provider != nil {
 		if detail, err := b.provider.FetchObjectDetails(ctx, gvk, namespace, name); err == nil {
-			meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
-			return b.buildSnapshot(ctx, scope, detail, meta, nil, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
+			return b.buildSnapshot(ctx, scope, identity, detail, nil), nil
 		} else if !errors.Is(err, ErrObjectDetailNotImplemented) {
 			return nil, err
 		}
@@ -198,10 +208,29 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 		Version:   gvk.Version,
 		Namespace: namespace,
 	}
-	meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
 	resourceModel := genericObjectResourceModel(ClusterMetaFromContext(ctx), gvk, namespace, name)
 	detail := ObjectDetail{Type: GenericObjectDetailType, Details: details}
-	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
+	return b.buildSnapshot(ctx, scope, identity, detail, &resourceModel), nil
+}
+
+// Start the optional budget only after the primary object read. A slow
+// manager lookup must leave the binding checks and role GETs their chance.
+func (b *ObjectDetailsBuilder) optionalReads(ctx context.Context, identity refresh.ObjectScopeIdentity) (ObjectHeaderMetadata, *ObjectPermissions) {
+	if b.permissions == nil || identity.GVK != serviceaccount.Identity.GVK() {
+		return b.fetchHeaderMetadata(ctx, identity.GVK, identity.Namespace, identity.Name), nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, config.ObjectDetailsOptionalReadsTimeout)
+	defer cancel()
+	var meta ObjectHeaderMetadata
+	var section ObjectPermissions
+	_ = parallel.RunLimited(ctx, 0, func(ctx context.Context) error {
+		meta = b.fetchHeaderMetadata(ctx, identity.GVK, identity.Namespace, identity.Name)
+		return nil
+	}, func(ctx context.Context) error {
+		section = b.permissions.JoinServiceAccountPermissions(ctx, identity.Namespace, identity.Name)
+		return nil
+	})
+	return meta, &section
 }
 
 // joinBestPractices builds the Best Practices section from the live object's
@@ -238,7 +267,8 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 	return value
 }
 
-func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel, practices *ObjectBestPractices) *refresh.Snapshot {
+func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, identity refresh.ObjectScopeIdentity, detail ObjectDetail, resourceModel *resourcemodel.ResourceModel) *refresh.Snapshot {
+	meta, permissions := b.optionalReads(ctx, identity)
 	// The object's resourceVersion is the source clock: a change to the object
 	// (new image tag → new resourceVersion) changes the snapshot Version and thus
 	// the source-version ETag, so the panel refreshes instead of getting a 304.
@@ -256,7 +286,8 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 			Deletion:          meta.Deletion,
 			ManagedBy:         meta.ManagedBy,
 			ResourceModel:     resourceModel,
-			BestPractices:     practices,
+			BestPractices:     b.joinBestPractices(ctx, identity, meta.BestPractices),
+			Permissions:       permissions,
 		},
 		Stats: refresh.SnapshotStats{
 			ItemCount: 1,
