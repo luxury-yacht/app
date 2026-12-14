@@ -58,6 +58,7 @@ export {
   GetAppSettings,
   GetClusterAllowedNamespaces,
   GetClusterCostReport,
+  GetClusterFindingIgnores,
   GetClusterTabOrder,
   GetClusterWorkspaceStateForWindow,
   GetContainerLogsScopeContainers,

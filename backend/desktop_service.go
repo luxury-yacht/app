@@ -81,6 +81,7 @@ type DataManagementCommands interface {
 
 // ClusterAttentionCommands is the frontend command surface owned by ClusterAttentionService.
 type ClusterAttentionCommands interface {
+	GetClusterFindingIgnores(string, string) (*ClusterFindingIgnores, error)
 	IgnoreClusterAttentionFindingType(string, string) (*snapshot.AttentionIgnoreRules, error)
 	IgnoreClusterAttentionObjectFinding(string, resourcemodel.ResourceRef, string) (*snapshot.AttentionIgnoreRules, error)
 	IgnoreGlobalAttentionFindingType(string, string) (*snapshot.AttentionIgnoreRules, error)
@@ -445,6 +446,10 @@ func (s *DesktopService) ImportFavorites() (DataManagementResult, error) {
 
 func (s *DesktopService) ImportSettings() (DataManagementResult, error) {
 	return s.dataManagement.ImportSettings()
+}
+
+func (s *DesktopService) GetClusterFindingIgnores(clusterID, domain string) (*ClusterFindingIgnores, error) {
+	return s.attention.GetClusterFindingIgnores(clusterID, domain)
 }
 
 func (s *DesktopService) IgnoreClusterAttentionFindingType(clusterID, findingType string) (*snapshot.AttentionIgnoreRules, error) {

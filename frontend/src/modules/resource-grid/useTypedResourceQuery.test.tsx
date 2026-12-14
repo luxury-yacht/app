@@ -44,7 +44,7 @@ let dev: TestCluster;
 let view: MountedApp;
 let query: UseTypedResourceQueryResult<Row, Payload> | undefined;
 // Every committed render: which cluster it showed and the rows it painted.
-let committed: Array<{ clusterId: string; names: string[] }> = [];
+let committed: Array<{ clusterId: string; names: string[]; settledEmpty: boolean }> = [];
 
 const NAME_ASC: SortConfig = { key: 'name', direction: 'asc' };
 
@@ -82,7 +82,11 @@ function QueryProbe({
   });
   query = result;
   useLayoutEffect(() => {
-    committed.push({ clusterId: cluster, names: result.rows.map((row) => row.ref.name) });
+    committed.push({
+      clusterId: cluster,
+      names: result.rows.map((row) => row.ref.name),
+      settledEmpty: result.loaded && !result.error && result.rows.length === 0,
+    });
   });
   return null;
 }
@@ -447,6 +451,88 @@ describe('useTypedResourceQuery', () => {
 
     expect(readsOf()).toHaveLength(readsAfterLoad);
   });
+
+  it.each(['page', 'jump', 'anchor'])(
+    'a forbidden %s does not retry the first page until access changes',
+    async (navigation) => {
+      await start();
+      answerPage = () => page(['private'], { continue: 'next', total: 300, totalIsExact: true });
+      await view.show(<QueryProbe pageLimit={100} />);
+      let denied = true;
+      app.snapshots.respond(({ domain }) =>
+        denied && domain === 'pods'
+          ? statusResponse(makeErrorStatus('Forbidden', 'revoked'))
+          : undefined
+      );
+      const reads = readsOf().length;
+      await run(() => {
+        if (navigation === 'page') {
+          current().loadMore();
+        }
+        if (navigation === 'jump') {
+          current().jumpToPage(3);
+        }
+        if (navigation === 'anchor') {
+          current().anchorTo({
+            clusterId: dev.clusterId,
+            group: '',
+            version: 'v1',
+            kind: 'Pod',
+            namespace: 'team-a',
+            name: 'private',
+          });
+        }
+      });
+      takeReadFailures();
+      expect(readsOf()).toHaveLength(reads + 1);
+      expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+      expect(current().payload).toBeNull();
+      expect(current().isRequestingMore).toBe(false);
+      expect(committed.some((frame) => frame.settledEmpty)).toBe(false);
+      expect(rowNames()).toEqual([]);
+
+      denied = false;
+      answerPage = () => page(['allowed']);
+      await run(() => eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId }));
+      expect(readsOf()).toHaveLength(reads + 2);
+      expect(lastRead()).toBe(readsOf()[0]);
+      expect(rowNames()).toEqual(['allowed']);
+      expect(current().error).toBeNull();
+    }
+  );
+
+  it.each(['signal', 'focus'])(
+    'a fresh %s can recover a denial without an empty-table frame',
+    async (trigger) => {
+      await start();
+      app.snapshots.respond(({ domain }) =>
+        domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+      );
+      await view.show(<QueryProbe liveDataVersion="v1" />);
+      takeReadFailures();
+      expect(current().error).toBeTruthy();
+      app.snapshots.respond(null);
+      answerPage = () => page(['allowed']);
+      const release = holdReads();
+      if (trigger === 'signal') {
+        await view.show(<QueryProbe liveDataVersion="v2" />);
+      } else {
+        await run(() =>
+          current().anchorTo({
+            clusterId: dev.clusterId,
+            group: '',
+            version: 'v1',
+            kind: 'Pod',
+            namespace: 'team-a',
+            name: 'allowed',
+          })
+        );
+      }
+      await release();
+      expect(rowNames()).toEqual(['allowed']);
+      expect(committed.some((frame) => frame.settledEmpty)).toBe(false);
+    }
+  );
 
   it('discards all previously visible page data when a live refetch is forbidden', async () => {
     await start();

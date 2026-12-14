@@ -16,6 +16,7 @@
 import { BEST_PRACTICE_CHECKS } from '@shared/bestPractices/bestPracticeChecks.generated';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import type {
   AttentionIgnoreRules,
   BestPracticeFinding,
@@ -27,6 +28,8 @@ import {
   type ObjectIdentity,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { statusResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -85,13 +88,19 @@ const FINDING_TYPES = [
 const serveFindings = (
   rows: BestPracticeFinding[],
   payload: Partial<ClusterBestPracticesSnapshot> = {}
-) =>
-  app.serveTable(dev, 'cluster-best-practices', {
+) => {
+  app.backend.answer('GetClusterFindingIgnores', () => ({
+    clusterId: dev.clusterId,
+    ignoreRules: payload.ignoreRules ?? NO_RULES,
+    findingTypes: payload.findingTypes ?? FINDING_TYPES,
+  }));
+  return app.serveTable(dev, 'cluster-best-practices', {
     rows,
     ignoreRules: NO_RULES,
     findingTypes: FINDING_TYPES,
     ...payload,
   });
+};
 
 const start = async () => {
   view = await app.mountApp();
@@ -177,6 +186,97 @@ beforeEach(() => {
 });
 
 describe('ClusterViewBestPractices', () => {
+  it('can restore a persisted rule when the table is forbidden and stays open through revalidation', async () => {
+    app.snapshots.respond(({ domain }) =>
+      domain === 'cluster-best-practices' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+    );
+    app.backend.answer('GetClusterFindingIgnores', () => ({
+      clusterId: dev.clusterId,
+      findingTypes: FINDING_TYPES,
+      ignoreRules: { ...NO_RULES, clusterFindingTypes: ['best-practice-image-tag'] },
+    }));
+    app.backend.answer('RestoreClusterAttentionFindingType', () => NO_RULES);
+    await start();
+    app.errors.take((error) => error.context?.domain === 'cluster-best-practices');
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(
+      ignoredDialog(),
+      'expected the ignored-findings dialog even without a page'
+    );
+    expect(app.backend.calls('GetClusterFindingIgnores')).toEqual([
+      [dev.clusterId, 'cluster-best-practices'],
+    ]);
+    await act(async () => {
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+    });
+    await app.settle();
+    app.errors.take((error) => error.context?.domain === 'cluster-best-practices');
+    expect(ignoredDialog()).toBe(dialog);
+    await click(buttonNamed('Restore', dialog), 'restore ignored rule');
+    expect(app.backend.calls('RestoreClusterAttentionFindingType')).toEqual([
+      [dev.clusterId, 'best-practice-image-tag'],
+    ]);
+  });
+
+  it('closing while preferences load prevents a late result from reopening the dialog', async () => {
+    serveFindings([]);
+    const release = app.backend.hold('GetClusterFindingIgnores');
+    await start();
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected the dialog while loading');
+    expect(dialog.querySelector('[role="status"]')).not.toBeNull();
+    await click(buttonNamed('Close', dialog), 'close ignored findings');
+    await act(async () => release());
+    await app.settle();
+    expect(ignoredDialog()).toBeNull();
+  });
+
+  it('rejects preferences for a different cluster and retries the selected cluster', async () => {
+    serveFindings([]);
+    const rules = { ...NO_RULES, clusterFindingTypes: ['best-practice-image-tag'] };
+    let clusterId = 'other';
+    app.backend.answer('GetClusterFindingIgnores', () => ({
+      clusterId,
+      findingTypes: FINDING_TYPES,
+      ignoreRules: rules,
+    }));
+    await start();
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected the dialog');
+    expect(dialog.querySelector('[role="alert"]')).not.toBeNull();
+    expect(buttonNamed('Restore', dialog)).toBeUndefined();
+    app.errors.take((error) => error.context?.action === 'loadFindingIgnores');
+    clusterId = dev.clusterId;
+    await click(buttonNamed('Retry', dialog), 'retry settings');
+    expect(buttonNamed('Restore', dialog)).toBeDefined();
+  });
+
+  it('scope revalidation cannot dismiss or reopen the dialog after the user closes it', async () => {
+    serveFindings([finding()]);
+    await start();
+    await click(
+      view.container.querySelector('[aria-label="Manage ignored findings"]'),
+      'ignored findings'
+    );
+    const dialog = requireValue(ignoredDialog(), 'expected the ignored-findings dialog');
+    await act(async () => {
+      eventBus.emit('cluster:scope-changed', { clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(ignoredDialog()).toBe(dialog);
+    await click(buttonNamed('Close', dialog), 'close ignored findings');
+    expect(ignoredDialog()).toBeNull();
+  });
+
   it('only offers row and restore actions for references owned by the queried cluster', async () => {
     const invalid = ['', 'other-cluster'].map((clusterId) => ({
       ...agentRef(),

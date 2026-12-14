@@ -35,10 +35,14 @@ func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) b
 	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
 }
 
-// Unconfirmed distinguishes a transient review error from a denial. This
-// matters for policy sources where denial selects an explicit fallback.
-func (a AllowedResources) Unconfirmed(group, resource string) bool {
-	return a[permissions.ResourceKey(group, resource)+"?"]
+// UnconfirmedInNamespace distinguishes a failed review from a denial at
+// the same scope as the grant. Missing and out-of-scope partitions stay denied.
+func (a AllowedResources) UnconfirmedInNamespace(group, resource, namespace string) bool {
+	key := permissions.ResourceKey(group, resource)
+	if a[key+"@"] {
+		key += "@" + namespace
+	}
+	return a[key+"?"]
 }
 
 // WithAllowedResources stores the per-resource runtime permission decision for
@@ -201,7 +205,6 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 		}
 		if err != nil {
 			reviewErr = err
-			allowedResources[key+"?"] = true
 		}
 		allowedResources[key] = allowed
 		anyAllowed = anyAllowed || allowed
@@ -224,22 +227,31 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {
 	if trackPartitions {
 		parts, err := checker.ScopedListWatch(ctx, req.Group, req.Resource)
-		if err != nil {
-			return false, err
-		}
 		if parts != nil {
-			prefix := permissions.ResourceKey(req.Group, req.Resource) + "@"
-			a[prefix] = true
-			anyAllowed := false
-			for namespace, allowed := range parts {
-				a[prefix+namespace] = allowed
-				anyAllowed = anyAllowed || allowed
-			}
-			return anyAllowed, nil
+			return a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts), err
 		}
 	}
 	decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
-	return decision.Allowed, err
+	if err != nil {
+		a[permissions.ResourceKey(req.Group, req.Resource)+"?"] = true
+		return false, err
+	}
+	return decision.Allowed, nil
+}
+
+func (a AllowedResources) recordPartitions(key string, parts map[string]permissions.GrantDecision) bool {
+	prefix := key + "@"
+	a[prefix] = true
+	anyAllowed := false
+	for namespace, part := range parts {
+		if !part.Confirmed {
+			a[prefix+namespace+"?"] = true
+			continue
+		}
+		a[prefix+namespace] = part.Allowed
+		anyAllowed = anyAllowed || part.Allowed
+	}
+	return anyAllowed
 }
 
 // recordOptionalResources adds each optional resource's decision without

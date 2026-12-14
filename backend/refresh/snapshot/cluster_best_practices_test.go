@@ -1162,7 +1162,60 @@ func TestBestPracticesFollowNamespaceRevocation(t *testing.T) {
 	details := f.details(t, prod, DeploymentGVK)
 	require.Equal(t, want, bestPracticeDetailTypes(details.Findings))
 	require.Equal(t, []string{"Service", "PodDisruptionBudget"}, issueKinds(details.Issues))
-	require.Empty(t, f.details(t, dev, DeploymentGVK).Issues)
+	devDetails := f.details(t, dev, DeploymentGVK)
+	require.Empty(t, devDetails.Issues)
+	require.Contains(t, bestPracticeDetailTypes(devDetails.Findings), string(bestpractices.CheckNoDisruptionBudget))
+}
+
+func TestBestPracticesPartialReviewFailureWithholdsOnlyUnconfirmedPartitions(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t)
+	f.syncDeployments(t, joinDeployment("dev", "private", 3, false), joinDeployment("prod", "public", 3, false))
+	f.syncServices(t, joinService("dev", "web", map[string]string{"app": "private"}))
+	for _, gvr := range []schema.GroupVersionResource{DeploymentGVR, ServiceGVR, f.index.budgets.gvr} {
+		f.parts[gvr] = []ingest.PartitionReadiness{
+			{Namespace: "dev", State: refresh.ResourceReadinessReady},
+			{Namespace: "prod", State: refresh.ResourceReadinessReady},
+		}
+	}
+	read := func(allowed bool, failure error) (ClusterBestPracticesSnapshot, string) {
+		checker := permissions.NewCheckerWithReview(f.meta.ClusterID, 0, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+			if ns == "dev" && (resource == "deployments" && verb == "list" || resource == "services" && verb == "watch") {
+				return allowed, failure
+			}
+			return true, nil
+		})
+		checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+		f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+			return domainpermissions.NewRuntimeAccess().Check(ctx, clusterBestPracticesDomainName, checker)
+		}
+		decision, err := f.index.access(t.Context())
+		require.NoError(t, err)
+		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterBestPracticesDomainName, decision.AllowedResources)
+		return f.build(t, ctx, "?limit=50"), domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
+	}
+
+	pending, pendingKey := read(false, context.DeadlineExceeded)
+	require.Nil(t, bestPracticeRow(pending, "Deployment", "private"))
+	require.NotNil(t, bestPracticeRow(pending, "Deployment", "public"))
+	require.ElementsMatch(t, []string{"Deployment", "Service"}, bestPracticeIssueKinds(pending))
+	for _, issue := range pending.Issues {
+		require.Contains(t, issue.Message, "still syncing")
+		require.Contains(t, issue.Message, "dev")
+		require.NotContains(t, issue.Message, "prod")
+	}
+	dev := joinDeployment("dev", "private", 3, false)
+	details := f.details(t, dev, DeploymentGVK)
+	require.NotContains(t, bestPracticeDetailTypes(details.Findings), string(bestpractices.CheckNoReadinessProbe))
+	require.Len(t, details.Issues, 1)
+	require.Contains(t, details.Issues[0].Message, "still syncing")
+	denied, deniedKey := read(false, nil)
+	require.NotEqual(t, pendingKey, deniedKey)
+	require.Nil(t, bestPracticeRow(denied, "Deployment", "private"))
+	restored, restoredKey := read(true, nil)
+	require.NotEqual(t, pendingKey, restoredKey)
+	require.NotNil(t, bestPracticeRow(restored, "Deployment", "private"))
+	require.Empty(t, restored.Issues)
 }
 
 func TestBestPracticesReadinessDependsOnServicesThatRespectReadiness(t *testing.T) {

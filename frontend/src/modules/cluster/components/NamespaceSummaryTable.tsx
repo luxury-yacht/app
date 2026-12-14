@@ -3,6 +3,7 @@ import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import { type BoundedRowsMode, boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
+import type { ResourceInventoryCacheKey } from '@modules/resource-grid/useResourceInventoryTable';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
 import * as cf from '@shared/components/tables/columnFactories';
@@ -41,7 +42,7 @@ interface NamespaceSummaryTableProps {
   blocked?: boolean;
   tableMode: BoundedRowsMode;
   partialLabel?: string | null;
-  cacheKey: string;
+  cacheKey?: ResourceInventoryCacheKey;
   emptyMessage: string;
 }
 

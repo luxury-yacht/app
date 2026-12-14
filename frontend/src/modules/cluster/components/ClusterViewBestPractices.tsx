@@ -7,8 +7,6 @@ import { useOpenRowDetails } from '@modules/resource-grid/useOpenRowDetails';
 import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/useQueryBackedResourceGridTable';
 import BestPracticeFindingCards from '@shared/bestPractices/BestPracticeFindingCards';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
-import type { IconBarItem } from '@shared/components/IconBar/IconBar';
-import { SettingsIcon } from '@shared/components/icons/SharedIcons';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition, GridTableRowDetail } from '@shared/components/tables/GridTable';
 import { withRowDetailToggle } from '@shared/components/tables/rowDetailToggle';
@@ -16,7 +14,7 @@ import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { kindDisplayName } from '@shared/kinds/kindDisplay';
 import { getKindColorClass } from '@shared/utils/kindBadgeColors';
 import { buildRequiredCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { BestPracticeFinding, ClusterBestPracticesSnapshot } from '@/core/refresh/types';
 import {
   ignoreClusterAttentionFindingType,
@@ -25,7 +23,7 @@ import {
 } from '@/core/settings/clusterAttentionIgnores';
 import { usePreference } from '@/core/settings/usePreference';
 import { errorHandler } from '@/utils/errorHandler';
-import AttentionIgnoredModal from './AttentionIgnoredModal';
+import { useIgnoredFindings } from './AttentionIgnoredModal';
 import { findingKey, findingReference, selectClusterFindings } from './clusterFindings';
 
 const VIEW_ID = 'cluster-best-practices';
@@ -48,7 +46,6 @@ export default function ClusterViewBestPractices() {
   const { openWithObject } = useObjectPanel();
   const { navigateToView } = useNavigateToView();
   const useShortResourceNames = usePreference('useShortResourceNames');
-  const [ignoredModalOpen, setIgnoredModalOpen] = useState(false);
   const namespaceColumnLink = useNamespaceColumnLink<BestPracticeFinding>(
     'workloads',
     getFindingNamespace
@@ -177,32 +174,13 @@ export default function ClusterViewBestPractices() {
     [reportIgnoreError]
   );
 
-  const viewActions = useMemo<IconBarItem[]>(
-    () => [
-      {
-        type: 'action',
-        id: 'best-practices-ignored-findings',
-        icon: <SettingsIcon width={18} height={18} />,
-        title: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    ],
-    []
+  const { viewActions, filteredEmptyState, ignoredDialog } = useIgnoredFindings(
+    selectedClusterId,
+    'BestPractice',
+    reportIgnoreError
   );
 
-  const filteredEmptyState = useMemo(
-    () => ({
-      description: 'Items could be hidden due to filters or ignored findings',
-      clearFiltersLabel: 'Clear filters',
-      secondaryAction: {
-        label: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    }),
-    []
-  );
-
-  const { gridTableProps, favModal, source, queryPayload } = useQueryBackedClusterResourceGridTable<
+  const { gridTableProps, favModal, source } = useQueryBackedClusterResourceGridTable<
     ClusterBestPracticesSnapshot,
     BestPracticeFinding
   >({
@@ -231,9 +209,6 @@ export default function ClusterViewBestPractices() {
     onClear: closeOpenRows,
   });
 
-  const findings =
-    selectedClusterId && queryPayload?.clusterId === selectedClusterId ? queryPayload : null;
-
   return (
     <>
       <ResourceInventoryTable
@@ -250,18 +225,7 @@ export default function ClusterViewBestPractices() {
         rowDetail={rowDetail}
         onRowExpandToggle={toggleFindingCards}
       />
-      {findings !== null && (
-        <AttentionIgnoredModal
-          key={findings.clusterId}
-          clusterId={findings.clusterId}
-          isOpen={ignoredModalOpen}
-          rules={findings.ignoreRules}
-          findingTypes={findings.findingTypes ?? []}
-          view="BestPractice"
-          onRestoreError={reportIgnoreError}
-          onClose={() => setIgnoredModalOpen(false)}
-        />
-      )}
+      {ignoredDialog}
     </>
   );
 }

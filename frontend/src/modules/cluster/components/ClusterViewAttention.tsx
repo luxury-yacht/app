@@ -4,8 +4,6 @@ import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useQueryBackedClusterResourceGridTable } from '@modules/resource-grid/useQueryBackedResourceGridTable';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
-import type { IconBarItem } from '@shared/components/IconBar/IconBar';
-import { SettingsIcon } from '@shared/components/icons/SharedIcons';
 import {
   createStatusChipMeasurementElement,
   StatusChip,
@@ -15,7 +13,7 @@ import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { useNavigateToView } from '@shared/hooks/useNavigateToView';
 import { kindDisplayName } from '@shared/kinds/kindDisplay';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { ClusterAttentionFinding, ClusterAttentionSnapshot } from '@/core/refresh/types';
 import {
   ignoreClusterAttentionFindingType,
@@ -24,7 +22,7 @@ import {
 } from '@/core/settings/clusterAttentionIgnores';
 import { usePreference } from '@/core/settings/usePreference';
 import { errorHandler } from '@/utils/errorHandler';
-import AttentionIgnoredModal from './AttentionIgnoredModal';
+import { useIgnoredFindings } from './AttentionIgnoredModal';
 import { findingKey, findingReference, selectClusterFindings } from './clusterFindings';
 import './ClusterViewAttention.css';
 
@@ -75,7 +73,6 @@ export default function ClusterViewAttention() {
   const { openWithObject } = useObjectPanel();
   const { navigateToView } = useNavigateToView();
   const useShortResourceNames = usePreference('useShortResourceNames');
-  const [ignoredModalOpen, setIgnoredModalOpen] = useState(false);
   const namespaceColumnLink = useNamespaceColumnLink<ClusterAttentionFinding>(
     'workloads',
     getFindingNamespace
@@ -190,32 +187,13 @@ export default function ClusterViewAttention() {
     [reportIgnoreError]
   );
 
-  const viewActions = useMemo<IconBarItem[]>(
-    () => [
-      {
-        type: 'action',
-        id: 'attention-ignored-findings',
-        icon: <SettingsIcon width={18} height={18} />,
-        title: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    ],
-    []
+  const { viewActions, filteredEmptyState, ignoredDialog } = useIgnoredFindings(
+    selectedClusterId,
+    'Attention',
+    reportIgnoreError
   );
 
-  const filteredEmptyState = useMemo(
-    () => ({
-      description: 'Items could be hidden due to filters or ignored findings',
-      clearFiltersLabel: 'Clear filters',
-      secondaryAction: {
-        label: 'Manage ignored findings',
-        onClick: () => setIgnoredModalOpen(true),
-      },
-    }),
-    []
-  );
-
-  const { gridTableProps, favModal, source, queryPayload } = useQueryBackedClusterResourceGridTable<
+  const { gridTableProps, favModal, source } = useQueryBackedClusterResourceGridTable<
     ClusterAttentionSnapshot,
     ClusterAttentionFinding
   >({
@@ -237,9 +215,6 @@ export default function ClusterViewAttention() {
     acceptsFilterRequests: true,
   });
 
-  const findings =
-    selectedClusterId && queryPayload?.clusterId === selectedClusterId ? queryPayload : null;
-
   return (
     <>
       <ResourceInventoryTable
@@ -254,18 +229,7 @@ export default function ClusterViewAttention() {
         enableContextMenu
         getCustomContextMenuItems={getCustomContextMenuItems}
       />
-      {findings !== null && (
-        <AttentionIgnoredModal
-          key={findings.clusterId}
-          clusterId={findings.clusterId}
-          isOpen={ignoredModalOpen}
-          rules={findings.ignoreRules}
-          findingTypes={findings.findingTypes ?? []}
-          view="Attention"
-          onRestoreError={reportIgnoreError}
-          onClose={() => setIgnoredModalOpen(false)}
-        />
-      )}
+      {ignoredDialog}
     </>
   );
 }

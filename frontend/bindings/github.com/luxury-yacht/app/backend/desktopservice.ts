@@ -272,6 +272,10 @@ export function GetClusterCostReport(clusterID: string): $CancellablePromise<$mo
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterCostReport", clusterID);
 }
 
+export function GetClusterFindingIgnores(clusterID: string, domain: string): $CancellablePromise<$models.ClusterFindingIgnores | null> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterFindingIgnores", clusterID, domain);
+}
+
 export function GetClusterTabOrder(): $CancellablePromise<string[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.GetClusterTabOrder");
 }

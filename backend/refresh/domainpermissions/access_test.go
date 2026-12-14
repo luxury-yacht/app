@@ -188,3 +188,15 @@ func TestBestPracticesAllUnconfirmedIsAnErrorInsteadOfADenial(t *testing.T) {
 	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestBestPracticesUnconfirmedPartitionPreventsFalseDomainDenial(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, ns string) (bool, error) {
+		if ns == "dev" && resource == "pods" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

@@ -449,12 +449,16 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   // Invalidate in-flight reads immediately, including a read whose scope
   // remains identical after a permission or namespace change.
   const accessEpoch = useRef(0);
+  // Discarding a denied page resets the scope to page one. Suppress that
+  // reset read while allowing new navigation and live or permission changes.
+  const deniedQuery = useRef<string | null>(null);
   useEffect(() => {
     const invalidate = (event: { clusterId: string }) => {
       if (event.clusterId !== clusterId) {
         return;
       }
       accessEpoch.current++;
+      deniedQuery.current = null;
       discardAccess();
       setWarmupAttempt((attempt) => attempt + 1);
     };
@@ -592,10 +596,18 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     }, WARMUP_RETRY_MS);
   }, []);
 
+  const firstPage = !requestTokenForScope && !anchorForScope && startRankIntent === null;
   useEffect(() => {
-    void queryIdentity;
-    void requestTokenForScope;
     void warmupAttempt;
+    if (deniedQuery.current !== null) {
+      if (firstPage && deniedQuery.current === queryIdentity) {
+        return;
+      }
+      // Once the error clears, there is no settled page to show until the
+      // new request succeeds.
+      setLoaded(false);
+      deniedQuery.current = null;
+    }
     if (!enabled || !scope) {
       return;
     }
@@ -608,6 +620,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
+        deniedQuery.current = identityAtRequest;
         discardAccess();
       } else {
         revertFailedNavigation();
@@ -671,7 +684,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     scheduleWarmupRetry,
     scope,
     queryIdentity,
-    requestTokenForScope,
+    firstPage,
     warmupAttempt,
   ]);
 

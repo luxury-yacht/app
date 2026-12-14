@@ -250,13 +250,14 @@ func (c *Checker) ConfirmInNamespace(ctx context.Context, group, resource, verb,
 
 // ScopedListWatch checks the same namespace pairs as the partitioned
 // reflectors. An expired grant cannot authorize a cached partition. A nil
-// map means the resource has a single cluster-wide source.
-func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]bool, error) {
+// map means the resource has a single cluster-wide source. On a partial
+// failure the caller still gets each confirmed decision and the first error.
+func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]GrantDecision, error) {
 	scope := c.scopeFor(group, resource)
 	if len(scope) == 0 {
 		return nil, nil
 	}
-	allowed := make(map[string]bool, len(scope))
+	parts := make(map[string]GrantDecision, len(scope))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var firstErr error
@@ -268,18 +269,14 @@ func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if err == nil {
-				allowed[ns] = decision.Allowed
-			} else if firstErr == nil {
+			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: err == nil}
+			if err != nil && firstErr == nil {
 				firstErr = err
 			}
 		})
 	}
 	wg.Wait()
-	if len(allowed) == 0 {
-		return nil, firstErr
-	}
-	return allowed, nil
+	return parts, firstErr
 }
 
 func (c *Checker) canInNamespace(ctx context.Context, group, resource, verb, namespace string, allowStale bool) (Decision, error) {
@@ -342,8 +339,8 @@ func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, na
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	// A restore can join a longer-lived background review. Cancellation
-	// stops this caller waiting without cancelling the other caller's work.
+	// The first caller's context owns the shared review. A caller that
+	// joins it can stop waiting independently, including during restore.
 	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
 		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 	})

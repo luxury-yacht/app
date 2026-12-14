@@ -489,19 +489,24 @@ func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
 	})
 	checker.now = func() time.Time { return now }
 	checker.SetScope([]string{"prod", "dev"}, scopeAppliesToPods)
-	read := func() map[string]bool {
-		allowed, err := checker.ScopedListWatch(t.Context(), "", "pods")
-		require.NoError(t, err)
-		return allowed
+	read := func() (map[string]GrantDecision, error) {
+		return checker.ScopedListWatch(t.Context(), "", "pods")
 	}
-	require.Equal(t, map[string]bool{"prod": true, "dev": true}, read())
+	granted := GrantDecision{Allowed: true, Confirmed: true}
+	parts, err := read()
+	require.NoError(t, err)
+	require.Equal(t, map[string]GrantDecision{"prod": granted, "dev": granted}, parts)
 	outage = true
-	now = now.Add(time.Minute + time.Nanosecond)
-	require.Equal(t, map[string]bool{"prod": true}, read())
-	now = now.Add(checker.staleGrace + time.Minute)
-	require.Equal(t, map[string]bool{"prod": true}, read())
+	for _, elapsed := range []time.Duration{time.Minute + time.Nanosecond, checker.staleGrace + time.Minute} {
+		now = now.Add(elapsed)
+		parts, err = read()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, map[string]GrantDecision{"prod": granted, "dev": {}}, parts)
+	}
 	outage = false
-	require.True(t, read()["dev"])
+	parts, err = read()
+	require.NoError(t, err)
+	require.Equal(t, granted, parts["dev"])
 }
 
 func TestRestoreCanStopWaitingForASharedPermissionReview(t *testing.T) {

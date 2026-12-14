@@ -58,7 +58,10 @@ import {
   reportMissingFocusTarget,
 } from './resourceQueryFocus';
 import { useClusterResourceGridTable, useNamespaceResourceGridTable } from './useResourceGridTable';
-import type { ResourceInventorySourceState } from './useResourceInventoryTable';
+import type {
+  ResourceInventoryCacheKey,
+  ResourceInventorySourceState,
+} from './useResourceInventoryTable';
 import {
   type TypedQueryPayload,
   type UseTypedResourceQueryResult,
@@ -67,15 +70,15 @@ import {
 
 // The revisit replay cache's identity. A row selection narrows the rows, so it
 // is part of it: another parent's rows must never replay while this one loads.
-// The cluster stays its own '|' segment (from liveScope) for cluster eviction.
 const replayCacheKey = (
+  clusterId: string | null | undefined,
   viewId: string,
   liveScope: string,
   selectionQueryFacets: GridTableFilterState['queryFacets']
-): string =>
-  selectionQueryFacets
-    ? `${viewId}|${liveScope}|${JSON.stringify(selectionQueryFacets)}`
-    : `${viewId}|${liveScope}`;
+): ResourceInventoryCacheKey => ({
+  view: JSON.stringify([viewId, liveScope, selectionQueryFacets]),
+  clusterIds: clusterId ? [clusterId] : [],
+});
 
 // A view's persisted page size wins when it is a real option; otherwise the
 // fallback applies (the app-wide Default Page Size preference).
@@ -514,7 +517,7 @@ function useQueryBackedGridResult<
   error,
 }: {
   viewId: string;
-  cacheKey: string;
+  cacheKey: ResourceInventoryCacheKey;
   table: ResourceGridTableResult<TRow>;
   query: UseTypedResourceQueryResult<TRow, TPayload>;
   persistence: UseGridTablePersistenceResult;
@@ -708,7 +711,7 @@ export function useQueryBackedNamespaceResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
     table,
     query: lifecycle.query,
     persistence,
@@ -836,7 +839,7 @@ export function useQueryBackedClusterResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
     table,
     query: lifecycle.query,
     persistence,

@@ -196,3 +196,28 @@ func TestBestPracticesIgnoresUseTheSharedIgnoreStore(t *testing.T) {
 	require.Empty(t, practices.IgnoreRules().ObjectFindings)
 	require.Equal(t, rules.ClusterFindingTypes, practices.IgnoreRules().ClusterFindingTypes)
 }
+
+func TestClusterFindingIgnoresWithoutTableAccess(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	_, err := app.Attention.IgnoreClusterAttentionFindingType("alpha", "restarts")
+	require.NoError(t, err)
+	alpha, err := app.Attention.GetClusterFindingIgnores("alpha", "cluster-attention")
+	require.NoError(t, err)
+	require.Equal(t, "alpha", alpha.ClusterID)
+	require.Equal(t, []string{"restarts"}, alpha.IgnoreRules.ClusterFindingTypes)
+	require.Equal(t, snapshot.AttentionFindingTypes(), alpha.FindingTypes)
+
+	beta, err := app.Attention.GetClusterFindingIgnores("beta", "cluster-best-practices")
+	require.NoError(t, err)
+	require.Equal(t, "beta", beta.ClusterID)
+	require.Empty(t, beta.IgnoreRules.ClusterFindingTypes)
+	require.NotEmpty(t, beta.FindingTypes)
+	for _, definition := range beta.FindingTypes {
+		require.Contains(t, definition.ID, "best-practice-")
+	}
+	_, err = app.Attention.GetClusterFindingIgnores(" ", "cluster-attention")
+	require.Error(t, err)
+	_, err = app.Attention.GetClusterFindingIgnores("alpha", "namespaces")
+	require.Error(t, err)
+}

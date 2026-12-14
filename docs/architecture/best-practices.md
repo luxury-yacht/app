@@ -155,16 +155,21 @@ For scoped sources, revalidation tracks each partition's LIST and WATCH
 grants, including denials. Each read checks both verbs in the same namespace
 and includes those decisions in the snapshot cache key. A change in one
 namespace can hide its rows or disable its joins while another namespace
-stays readable. An expired grant cannot authorize a cached partition.
+stays readable. A failed review keeps only the affected partition pending
+until access is confirmed. An expired grant cannot authorize a cached partition.
 
 ## Details
 
 The object-details payload carries `bestPractices` for the checked kinds. The
-provider's live read checks the object; the builder joins the result with the
-same index, namespace level, Services, budgets and ignore rules, so the section
-lists exactly the view's findings for it, as the same cards the table's open row
-shows (see Presentation). Below them, "Restricted policy requirements" lists
-the additional Security checks needed to meet Restricted. A namespace that
+provider checks the object returned by its own read. The table needs LIST and
+WATCH access to the workload in that namespace. After either grant is revoked,
+the table hides the row while Details can still show findings if the object
+read succeeds. Both use the same checks, cards, ignore rules and permitted
+namespace, Service and disruption budget data. The Details panel reports
+missing coverage only for the object's namespace.
+
+Below the findings, "Restricted policy requirements" lists the additional
+Security checks needed to meet Restricted. A namespace that
 cannot be listed uses baseline for this comparison. The gaps wait for
 namespace levels, stay out of the table and cannot be ignored.
 A delegated Pod or Job says why it was skipped. Its controller may be outside
@@ -199,9 +204,11 @@ list means there are no active findings.
 
 - Each check is a finding type in the ignore store Attention uses: this check
   on this object (pinned to its UID), this check in this cluster, or everywhere.
-  Each view's Ignored dialog lists and restores only its own types; the
-  snapshot's `findingTypes` names every check, so ignored checks no object fails
-  are still labelled. Restored objects cannot supersede UID-specific ignores.
+  Each view's Ignored dialog reads saved rules and its check labels from
+  `GetClusterFindingIgnores` when opened. It lists and restores only that
+  view's types, even if the table is loading or the user lacks list access.
+  Rechecking table permissions leaves the dialog open. Restored objects
+  cannot supersede UID-specific ignores.
   Live observations can replace an old UID, and a full list can confirm
   deletions. Automatic cleanup updates both views through the shared store.
 - The table is a standard query-backed table with the standard filter bar:

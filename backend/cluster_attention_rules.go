@@ -11,6 +11,31 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
+// ClusterFindingIgnores pairs saved preferences with the selected view's labels.
+// Managing these preferences does not require a Kubernetes list or watch.
+type ClusterFindingIgnores struct {
+	ClusterID    string                                    `json:"clusterId"`
+	IgnoreRules  snapshot.AttentionIgnoreRules             `json:"ignoreRules"`
+	FindingTypes []snapshot.AttentionFindingTypeDefinition `json:"findingTypes"`
+}
+
+func (s *ClusterAttentionService) GetClusterFindingIgnores(clusterID, domain string) (*ClusterFindingIgnores, error) {
+	var definitions []snapshot.AttentionFindingTypeDefinition
+	switch domain {
+	case "cluster-attention":
+		definitions = snapshot.AttentionFindingTypes()
+	case "cluster-best-practices":
+		definitions = snapshot.BestPracticeFindingTypes()
+	default:
+		return nil, fmt.Errorf("unknown finding domain %q", domain)
+	}
+	rules, err := s.GetClusterAttentionIgnoreRules(clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return &ClusterFindingIgnores{ClusterID: strings.TrimSpace(clusterID), IgnoreRules: *rules, FindingTypes: definitions}, nil
+}
+
 // GetClusterAttentionIgnoreRules returns the effective suppression rules for
 // exactly one cluster, including rules that apply to every cluster.
 func (s *ClusterAttentionService) GetClusterAttentionIgnoreRules(clusterID string) (*snapshot.AttentionIgnoreRules, error) {

@@ -34,7 +34,15 @@ function Probe({ source }: { source: ResourceInventorySourceState<Row> }) {
   return null;
 }
 
-const src = (o: Partial<ResourceInventorySourceState<Row>>): ResourceInventorySourceState<Row> => ({
+const src = ({
+  cacheKey,
+  clusterIds = ['cluster-a'],
+  ...o
+}: Partial<Omit<ResourceInventorySourceState<Row>, 'cacheKey'>> & {
+  cacheKey?: string;
+  clusterIds?: string[];
+}): ResourceInventorySourceState<Row> => ({
+  cacheKey: cacheKey ? { view: cacheKey, clusterIds } : undefined,
   rows: [],
   loading: false,
   loaded: false,
@@ -182,16 +190,52 @@ describe('useResourceInventoryTable revisit replay cache', () => {
     (event) => {
       const key = (id: string) => `view-pods|${id}|namespace:all`;
       for (const id of ['a', 'b']) {
-        render(src({ cacheKey: key(id), rows: [{ name: id }], loaded: true }));
+        render(src({ cacheKey: key(id), clusterIds: [id], rows: [{ name: id }], loaded: true }));
       }
       remount();
       eventBus.emit(event, { clusterId: 'a' });
-      render(src({ cacheKey: key('a'), loading: true }));
+      render(src({ cacheKey: key('a'), clusterIds: ['a'], loading: true }));
       expect(captured.current?.rows).toEqual([]);
-      render(src({ cacheKey: key('b'), loading: true }));
+      render(src({ cacheKey: key('b'), clusterIds: ['b'], loading: true }));
       expect(captured.current?.rows).toEqual([{ name: 'b' }]);
     }
   );
+
+  it.each([
+    'cluster:scope-changed',
+    'cluster:permissions-changed',
+    'refresh:cluster-pruned',
+  ] as const)(
+    'evicts every page owned by the affected cluster regardless of key format on %s',
+    (event) => {
+      const pages = [
+        { cacheKey: JSON.stringify(['a', 'User', 'name']), clusterIds: ['a'] },
+        { cacheKey: 'cluster-namespaces:a', clusterIds: ['a'] },
+        { cacheKey: 'global:namespaces', clusterIds: ['a', 'b'] },
+        { cacheKey: 'other|b|a', clusterIds: ['b'] },
+      ];
+      for (const page of pages) {
+        render(src({ ...page, rows: [{ name: page.cacheKey }], loaded: true }));
+      }
+      remount();
+      eventBus.emit(event, { clusterId: 'a' });
+      for (const page of pages) {
+        render(src({ ...page, loading: true }));
+        expect(captured.current?.rows).toEqual(
+          page.clusterIds.includes('a') ? [] : [{ name: page.cacheKey }]
+        );
+      }
+    }
+  );
+
+  it('does not replay a global list when the set of open clusters changes', () => {
+    const page = { cacheKey: 'global:namespaces', clusterIds: ['a', 'b'] };
+    render(src({ ...page, rows: [{ name: 'private' }], loaded: true }));
+    remount();
+    const next = { ...page, clusterIds: ['b'] };
+    render(src({ ...next, loading: true }));
+    expect(captured.current?.rows).toEqual([]);
+  });
 
   it('surfaces an error immediately when there are no rows to bridge', () => {
     // Cold-load failure with nothing cached: an honest error beats a false
@@ -225,13 +269,25 @@ describe('useResourceInventoryTable revisit replay cache', () => {
 
   it('keeps other clusters’ cached rows when one cluster is pruned', () => {
     render(
-      src({ cacheKey: 'view-pods|cluster-b|namespace:all', rows: [{ name: 'nb' }], loaded: true })
+      src({
+        cacheKey: 'view-pods|cluster-b|namespace:all',
+        clusterIds: ['cluster-b'],
+        rows: [{ name: 'nb' }],
+        loaded: true,
+      })
     );
     remount();
     act(() => {
       eventBus.emit('refresh:cluster-pruned', { clusterId: 'cluster-a' });
     });
-    render(src({ cacheKey: 'view-pods|cluster-b|namespace:all', rows: [], loading: true }));
+    render(
+      src({
+        cacheKey: 'view-pods|cluster-b|namespace:all',
+        clusterIds: ['cluster-b'],
+        rows: [],
+        loading: true,
+      })
+    );
     expect(captured.current?.rows).toEqual([{ name: 'nb' }]);
   });
 

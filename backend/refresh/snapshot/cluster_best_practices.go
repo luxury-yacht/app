@@ -591,7 +591,7 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 		Payload: ClusterBestPracticesSnapshot{
 			ClusterMeta:           meta,
 			ResourceQueryEnvelope: resolved.Envelope,
-			FindingTypes:          bestPracticeFindingTypeDefinitions(),
+			FindingTypes:          BestPracticeFindingTypes(),
 			IgnoreRules:           view.ignoreRules,
 			Rows:                  resolved.Rows,
 		},
@@ -624,9 +624,9 @@ func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query ty
 	return append(issues, typedTableQueryResourceIssues(ctx, clusterBestPracticesDomainName, query, unscoped)...)
 }
 
-// bestPracticeReadable is, for each optional source, the most one read may
-// trust it: unreadable when it is denied, pending when access is unconfirmed,
-// known when it is allowed. A store's own state can only lower that.
+// bestPracticeReadable combines the cluster-wide Namespace decision with
+// Service and budget coverage in each namespace. Object rows check their
+// own partition through access.
 type bestPracticeReadable struct {
 	namespaces        bestPracticeStoreState
 	services, budgets bestPracticeCoverage
@@ -638,8 +638,8 @@ type bestPracticeReadable struct {
 // current access check must still allow it. A revocation leaves the
 // generation serving until a rebuild succeeds, so registration alone is not
 // enough. The check is the build's own when ctx carries it, otherwise the same
-// check run now. A failed check proves neither access nor denial, so every
-// source is unconfirmed: none is read, and what depends on one waits.
+// check run now. A failed review leaves its partition pending. A failed
+// domain check without any confirmed access defers every dependent check.
 func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
 	access := i.currentAccess(ctx)
 	namespaces := access(NamespaceGVR, "")
@@ -676,7 +676,7 @@ func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPract
 		allowed, ok = decision.AllowedResources, len(decision.AllowedResources) > 0
 	}
 	return func(gvr schema.GroupVersionResource, namespace string) bestPracticeStoreState {
-		if allowed.Unconfirmed(gvr.Group, gvr.Resource) {
+		if allowed.UnconfirmedInNamespace(gvr.Group, gvr.Resource, namespace) {
 			return bestPracticeStorePending
 		}
 		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
@@ -967,8 +967,8 @@ func bestPracticeCategoryRank(id string) int {
 	return len(categories)
 }
 
-// bestPracticeFindingTypeDefinitions names every check for the Ignored list.
-func bestPracticeFindingTypeDefinitions() []AttentionFindingTypeDefinition {
+// BestPracticeFindingTypes names every check for the Ignored list.
+func BestPracticeFindingTypes() []AttentionFindingTypeDefinition {
 	checks := bestpractices.Checks()
 	definitions := make([]AttentionFindingTypeDefinition, 0, len(checks))
 	for _, check := range checks {
@@ -979,8 +979,8 @@ func bestPracticeFindingTypeDefinitions() []AttentionFindingTypeDefinition {
 
 // JoinObjectBestPractices joins a live object's check with the Services,
 // budgets, namespace level and ignore rules the view applies, read from the
-// same stores, so Details show the view's findings for it. Their notice
-// covers only the object's namespace.
+// same stores. The table requires permission to list the object. Details
+// already has its own read and only checks access to the joined sources.
 func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ctx context.Context, ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices {
 	if result.Delegated {
 		return ObjectBestPractices{Delegated: true}

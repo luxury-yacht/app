@@ -22,18 +22,27 @@ import * as React from 'react';
 import { eventBus } from '@/core/events';
 import { isPermissionDenied, type RefreshFailure } from '@/core/refresh/refreshFailure';
 
-// Module-level replay cache: the last non-empty rows per view identity. It must
-// survive unmount so a revisit can render the prior rows immediately instead of a
-// spinner. Keyed by `source.cacheKey` (view + cluster + namespace) so one view's
-// rows can never appear under another's. Bounded: writes refresh recency (Map
-// insertion order) and the oldest entry is evicted past the cap.
-const lastRowsByCacheKey = new Map<string, unknown[]>();
+/** View identity is opaque. Ownership also covers tables spanning multiple clusters. */
+export interface ResourceInventoryCacheKey {
+  view: string;
+  clusterIds: readonly string[];
+}
+
+function replayIdentity(key: ResourceInventoryCacheKey | undefined) {
+  if (!key?.clusterIds.length || key.clusterIds.some((id) => !id.trim())) {
+    return null;
+  }
+  return JSON.stringify([key.view, [...key.clusterIds].sort()]);
+}
+
+// Survives unmount so a revisit can show the last page while the source loads.
+const lastRowsByCacheKey = new Map<string, { clusterIds: readonly string[]; rows: unknown[] }>();
 const MAX_CACHED_VIEWS = 64;
 
-function writeRowCache(cacheKey: string, rows: unknown[]): void {
+function writeRowCache(cacheKey: string, clusterIds: readonly string[], rows: unknown[]): void {
   // Re-insert so recency is tracked by Map insertion order.
   lastRowsByCacheKey.delete(cacheKey);
-  lastRowsByCacheKey.set(cacheKey, rows);
+  lastRowsByCacheKey.set(cacheKey, { clusterIds, rows });
   if (lastRowsByCacheKey.size > MAX_CACHED_VIEWS) {
     const oldest = lastRowsByCacheKey.keys().next().value;
     if (oldest !== undefined) {
@@ -47,28 +56,14 @@ export function resetResourceInventoryRowCache(): void {
   lastRowsByCacheKey.clear();
 }
 
-/**
- * Drop every cached page belonging to a cluster. Cache keys are '|'-joined
- * (`viewId|<cluster-prefixed scope>`), so a key belongs to the cluster when any
- * segment equals its id. Called when a cluster is closed so reopening it never
- * replays prior-session rows.
- */
-function evictResourceInventoryRowCacheForCluster(clusterId: string): void {
+// Invalidate a whole page when even one of its owners changes access.
+const evictCluster = ({ clusterId }: { clusterId: string }) => {
   const id = clusterId.trim();
-  if (!id) {
-    return;
-  }
-  Array.from(lastRowsByCacheKey.keys()).forEach((key) => {
-    if (key.split('|').includes(id)) {
+  for (const [key, entry] of lastRowsByCacheKey) {
+    if (entry.clusterIds.includes(id)) {
       lastRowsByCacheKey.delete(key);
     }
-  });
-}
-
-// The replay cache shadows the scoped refresh-domain state, so it must die with
-// it: per-cluster on cluster close, wholesale when the kubeconfig switches.
-const evictCluster = ({ clusterId }: { clusterId: string }) => {
-  evictResourceInventoryRowCacheForCluster(clusterId);
+  }
 };
 eventBus.on('refresh:cluster-pruned', evictCluster);
 eventBus.on('cluster:permissions-changed', evictCluster);
@@ -129,7 +124,7 @@ export interface ResourceInventorySourceState<T> {
    * controller caches this view's last non-empty rows and replays them on the
    * next mount, so a revisit renders data immediately instead of a spinner.
    */
-  cacheKey?: string;
+  cacheKey?: ResourceInventoryCacheKey;
   /** The rows are retained from an earlier query while the current one is unanswered. */
   pageStale?: boolean;
 }
@@ -188,7 +183,7 @@ export function deriveResourceInventoryRenderState<T>(
 ): ResourceInventoryRenderState<T> {
   const status = deriveStatus(source);
   const hasRows = source.rows.length > 0;
-  const isPartial = source.completeness === 'partial';
+  const isPartial = source.completeness === 'partial' && !isPermissionDenied(source.error);
 
   return {
     rows: source.rows,
@@ -225,23 +220,29 @@ export function useResourceInventoryTable<T>(
   const denied = isPermissionDenied(error);
   const transientEmpty = !denied && rows.length === 0 && (loading || Boolean(error));
 
-  // Cache the last non-empty page; clear it on a settled empty so a view that is
-  // truly empty now does not resurrect stale rows on the next refresh.
+  // Depend on the value of the key. Rebuilding a source on render should not
+  // reinsert an evicted page before its rows have changed.
+  const cacheId = replayIdentity(cacheKey);
+  const rememberPage = React.useEffectEvent((id: string, page: T[]) => {
+    if (cacheKey) {
+      writeRowCache(id, cacheKey.clusterIds, page);
+    }
+  });
   React.useEffect(() => {
-    if (!cacheKey) {
+    if (!cacheId) {
       return;
     }
-    if (denied) {
-      lastRowsByCacheKey.delete(cacheKey);
+    if (denied || (rows.length === 0 && !loading && !error)) {
+      lastRowsByCacheKey.delete(cacheId);
     } else if (rows.length > 0) {
-      writeRowCache(cacheKey, rows);
-    } else if (!loading && !error) {
-      lastRowsByCacheKey.delete(cacheKey);
+      rememberPage(cacheId, rows);
     }
-  }, [cacheKey, denied, rows, loading, error]);
+  }, [cacheId, denied, rows, loading, error]);
 
   const cached =
-    cacheKey && transientEmpty ? (lastRowsByCacheKey.get(cacheKey) as T[] | undefined) : undefined;
+    cacheId && transientEmpty
+      ? (lastRowsByCacheKey.get(cacheId)?.rows as T[] | undefined)
+      : undefined;
   const replayRows = cached && cached.length > 0 ? cached : null;
 
   return React.useMemo(
