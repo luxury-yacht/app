@@ -49,6 +49,12 @@ const DIRECT_GRIDTABLE_USAGE_EXCEPTIONS = {
     reason:
       'Permission rows flattened from one Role/ClusterRole detail DTO (resource + verbs) — NOT Kubernetes objects: no object identity, kind/namespace facets, or per-view persistence. The rows are the role’s complete rule set; header sort only.',
   },
+  'modules/object-panel/components/ObjectPanel/Details/ServiceAccountPermissionsSection.tsx': {
+    kind: 'classified-table',
+    mode: 'Local Complete',
+    reason:
+      'One small rules table per grant in a service account’s Permissions section (resource + verbs, from the object-details payload) — NOT Kubernetes objects: no object identity, kind/namespace facets, or per-view persistence. Each table is the complete rule set of the one role a binding grants; bindings or roles that could not be read are named in the section’s notices, never shown as empty tables. Header sort only.',
+  },
   'modules/file-copy/FileCopyPane.tsx': {
     kind: 'classified-table',
     mode: 'Local Partial',
@@ -74,6 +80,12 @@ const DIRECT_USE_TABLE_SORT_EXCEPTIONS = {
     mode: 'Local Complete',
     reason:
       'Header sort for the non-resource Role/ClusterRole permissions table (complete rule set from the detail DTO; no filter bar or sort persistence).',
+  },
+  'modules/object-panel/components/ObjectPanel/Details/ServiceAccountPermissionsSection.tsx': {
+    kind: 'classified-table',
+    mode: 'Local Complete',
+    reason:
+      'Header sort for each grant’s non-resource rules table in the service account Permissions section (one role’s complete rule set; no filter bar or sort persistence).',
   },
   'modules/file-copy/FileCopyPane.tsx': {
     kind: 'classified-table',

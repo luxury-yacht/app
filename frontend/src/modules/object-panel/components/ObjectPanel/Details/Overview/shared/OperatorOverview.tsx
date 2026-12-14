@@ -64,7 +64,8 @@ export function OperatorCard({
   tag,
   children,
 }: Readonly<{
-  title: ReactNode;
+  /** Optional when the lead alone names the card. */
+  title?: ReactNode;
   /** Shown before the title, such as a chip naming what the card is. */
   lead?: ReactNode;
   meta?: string;
@@ -75,7 +76,7 @@ export function OperatorCard({
     <div className="overview-card">
       <div className="overview-card-header">
         {lead}
-        <h4 className="overview-card-title">{title}</h4>
+        {title !== undefined && <h4 className="overview-card-title">{title}</h4>}
         {!!meta && <span className="overview-card-meta">{meta}</span>}
         {!!tag && <span className="overview-card-tag">{tag}</span>}
       </div>

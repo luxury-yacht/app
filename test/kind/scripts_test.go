@@ -475,6 +475,137 @@ func TestWorkloadInstallDoesNotAdoptExistingBestPracticesNamespaces(test *testin
 	}
 }
 
+type rbacSample struct {
+	Kind     string
+	Metadata struct {
+		Name      string
+		Namespace string
+		Labels    map[string]string
+	}
+	Subjects []struct{ Kind, Name, Namespace string }
+	RoleRef  struct{ Kind, Name string } `yaml:"roleRef"`
+}
+
+func appliedServiceAccountPermissionSamples(test *testing.T, calls []cliCall) map[string][]rbacSample {
+	test.Helper()
+	samples := map[string][]rbacSample{}
+	for _, call := range calls {
+		if !strings.Contains(call.Input, "sa-permissions") {
+			continue
+		}
+		decoder := yaml.NewDecoder(strings.NewReader(call.Input))
+		for {
+			var sample rbacSample
+			if err := decoder.Decode(&sample); err == io.EOF {
+				break
+			} else {
+				require.NoError(test, err)
+			}
+			context := option(call.Args, "--context")
+			samples[context] = append(samples[context], sample)
+		}
+	}
+	return samples
+}
+
+// The service account Permissions sample is opt-in and gives each selected
+// cluster one account bound from another namespace, through a group, and to a
+// role that does not exist. Cluster-scoped objects and namespaces carry the
+// fixture label so uninstall removes only what the sample created.
+func TestWorkloadsServiceAccountPermissionSampleIsOptIn(test *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		test.Run(strconv.FormatBool(enabled), func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			args := []string{"install", "all"}
+			if enabled {
+				args = append(args, "--service-account-permissions")
+			}
+			require.NoError(test, fixture.run("workloads.sh", args...))
+			samples := appliedServiceAccountPermissionSamples(test, fixture.calls())
+			if !enabled {
+				require.Empty(test, samples)
+				return
+			}
+			require.ElementsMatch(test, []string{"dev-cluster", "stg-cluster", "prod-cluster"}, slices.Collect(maps.Keys(samples)))
+			for context, applied := range samples {
+				require.Equal(test, map[string]bool{
+					"bound from another namespace": true, "bound through a group": true, "bound to a missing role": true,
+				}, serviceAccountBindingCases(test, applied), context)
+			}
+		})
+	}
+}
+
+// serviceAccountBindingCases names how the sample binds its one account.
+func serviceAccountBindingCases(test *testing.T, applied []rbacSample) map[string]bool {
+	test.Helper()
+	var account rbacSample
+	roles := map[string]bool{}
+	for _, sample := range applied {
+		switch sample.Kind {
+		case "ServiceAccount":
+			account = sample
+		case "Role":
+			roles[sample.Metadata.Namespace+"/"+sample.Metadata.Name] = true
+		case "Namespace", "ClusterRole", "ClusterRoleBinding":
+			require.Equal(test, "sa-permissions", sample.Metadata.Labels["luxury-yacht.io/fixture"], sample.Metadata.Name)
+		}
+	}
+	require.NotEmpty(test, account.Metadata.Name)
+	found := map[string]bool{}
+	for _, sample := range applied {
+		for _, subject := range sample.Subjects {
+			switch {
+			case subject.Kind == "ServiceAccount" && subject.Name == account.Metadata.Name &&
+				subject.Namespace == account.Metadata.Namespace && sample.Metadata.Namespace != account.Metadata.Namespace &&
+				sample.Kind == "RoleBinding":
+				found["bound from another namespace"] = true
+			case subject.Kind == "Group" && subject.Name == "system:serviceaccounts:"+account.Metadata.Namespace:
+				found["bound through a group"] = true
+			}
+		}
+		if sample.Kind == "RoleBinding" && sample.RoleRef.Kind == "Role" && !roles[sample.Metadata.Namespace+"/"+sample.RoleRef.Name] &&
+			slices.ContainsFunc(sample.Subjects, func(subject struct{ Kind, Name, Namespace string }) bool {
+				return subject.Kind == "ServiceAccount" && subject.Name == account.Metadata.Name
+			}) {
+			found["bound to a missing role"] = true
+		}
+	}
+	return found
+}
+
+func TestWorkloadUninstallRemovesOnlyLabelledServiceAccountPermissionSample(test *testing.T) {
+	fixture := newScriptFixture(test)
+	require.NoError(test, fixture.run("workloads.sh", "uninstall", "all"))
+	namespaces := map[string][]string{}
+	clusterScoped := map[string][]string{}
+	for _, call := range fixture.calls() {
+		if !slices.Contains(call.Args, "delete") || option(call.Args, "--selector") != "luxury-yacht.io/fixture=sa-permissions" {
+			continue
+		}
+		context := option(call.Args, "--context")
+		if slices.Contains(call.Args, "namespace") {
+			namespaces[context] = append(namespaces[context], option(call.Args, "--field-selector"))
+		} else {
+			clusterScoped[context] = append(clusterScoped[context], option(call.Args, "delete"))
+		}
+	}
+	for _, context := range []string{"dev-cluster", "stg-cluster", "prod-cluster"} {
+		require.ElementsMatch(test, []string{"metadata.name=sa-permissions", "metadata.name=sa-permissions-other"}, namespaces[context], context)
+		require.Equal(test, []string{"clusterrolebinding,clusterrole"}, clusterScoped[context], context)
+	}
+}
+
+func TestWorkloadInstallDoesNotAdoptAnUnownedServiceAccountPermissionNamespace(test *testing.T) {
+	fixture := newScriptFixture(test)
+	fixture.write("sa-permissions-other", "another-fixture")
+	require.Error(test, fixture.run("workloads.sh", "install", "dev", "--service-account-permissions"))
+	for _, sample := range appliedServiceAccountPermissionSamples(test, fixture.calls())["dev-cluster"] {
+		require.NotContains(test, []string{"RoleBinding", "ClusterRoleBinding"}, sample.Kind, "no binding may be applied")
+		require.NotEqual(test, "sa-permissions-other", sample.Metadata.Name, "an existing namespace must not be relabelled")
+	}
+}
+
 func TestWorkloadAddonsAreOptInAndScoped(test *testing.T) {
 	for _, scenario := range []struct {
 		name     string
@@ -857,7 +988,8 @@ func handleCLI(root string, call cliCall) error {
 	if slices.Contains(args, "config") {
 		return handleKubeconfig(args)
 	}
-	if slices.Contains(args, "get") && strings.HasPrefix(option(args, "namespace"), "best-practices") {
+	if slices.Contains(args, "get") && (strings.HasPrefix(option(args, "namespace"), "best-practices") ||
+		strings.HasPrefix(option(args, "namespace"), "sa-permissions")) {
 		name := option(args, "namespace")
 		if owner, err := os.ReadFile(filepath.Join(root, name)); err == nil {
 			fmt.Printf("%s:%s", name, owner)

@@ -25,6 +25,13 @@
   - Open a row, or a finding in the Details tab, to see its risk and how to fix it, with an example where one helps.
   - A finding can be ignored for one object, for one cluster or everywhere, as in Attention.
 - Pods and workloads have a Best Practices section in the Details tab, with what they would also need to meet the Restricted standard.
+- Service accounts have a Permissions section in the Details tab that shows what RBAC lets the account do, grouped by where it applies.
+  - Cluster-wide permissions and each namespace's are in separate boxes, each saying how many bindings and permissions it holds.
+  - Each grant names the binding and role behind it and how the account is bound to it, including bindings in other namespaces and bindings through groups such as `system:serviceaccounts`.
+  - A permission limited to named objects lists each object, such as `secrets/registry`.
+  - The permissions every signed-in identity gets are folded into one collapsed group.
+  - Notices say when bindings are still loading, can't be read or are outside the namespace scope, and when a binding's role is missing or can't be read.
+  - The Overview's Role Bindings and Cluster Role Bindings now include bindings from other namespaces.
 
 ### Changed
 

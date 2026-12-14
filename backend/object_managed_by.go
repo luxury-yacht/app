@@ -11,8 +11,8 @@ package backend
 import (
 	"context"
 	"errors"
-	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
@@ -24,11 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
-
-// optionalReadsTimeout bounds together the optional reads the object panel's
-// Details tab waits for: those that confirm an object's managers, and an Argo CD
-// Application's settings and cluster registrations (object_detail_custom.go).
-const optionalReadsTimeout = 2 * time.Second
 
 var errNoDynamicClient = errors.New("dynamic client not initialized")
 
@@ -43,7 +38,7 @@ type managerLookup func(ctx context.Context, deps common.Dependencies, catalog *
 // side under one deadline, so a slow one cannot use up another's time; a read
 // the deadline cuts short confirms nothing, so that name stays plain text.
 func objectManagedBy(ctx context.Context, deps common.Dependencies, catalog *objectcatalog.Service, obj *unstructured.Unstructured) []snapshot.ObjectManagerLink {
-	ctx, cancel := context.WithTimeout(ctx, optionalReadsTimeout)
+	ctx, cancel := context.WithTimeout(ctx, config.ObjectDetailsOptionalReadsTimeout)
 	defer cancel()
 	lookups := []managerLookup{argoCDManager, fluxManager}
 	found := make([]*snapshot.ObjectManagerLink, len(lookups))

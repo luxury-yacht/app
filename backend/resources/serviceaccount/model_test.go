@@ -8,7 +8,6 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
@@ -32,19 +31,8 @@ func TestBuildServiceAccountResourceModelFactsStatusAndReverseUsage(t *testing.T
 			Spec:       corev1.PodSpec{ServiceAccountName: "default"},
 		},
 	}}
-	roleBindings := &rbacv1.RoleBindingList{Items: []rbacv1.RoleBinding{{
-		ObjectMeta: metav1.ObjectMeta{Name: "rb", Namespace: "team-a", UID: types.UID("rb-uid")},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "default"}},
-	}}}
-	clusterRoleBindings := &rbacv1.ClusterRoleBindingList{Items: []rbacv1.ClusterRoleBinding{{
-		ObjectMeta: metav1.ObjectMeta{Name: "crb", UID: types.UID("crb-uid")},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "default", Namespace: "team-a"}},
-	}}}
-
 	relationships := resourcemodel.NewResourceRelationshipIndex("cluster-a", resourcemodel.ResourceRelationshipIndexOptions{
-		Pods:                pods,
-		RoleBindings:        roleBindings,
-		ClusterRoleBindings: clusterRoleBindings,
+		Pods: pods,
 	})
 	model := BuildResourceModel("cluster-a", sa)
 	require.Equal(t, "ServiceAccount", model.Ref.Kind)
@@ -57,8 +45,6 @@ func TestBuildServiceAccountResourceModelFactsStatusAndReverseUsage(t *testing.T
 	require.Equal(t, "default-token", facts.Secrets[0].Ref.Name)
 	require.Equal(t, "pull-secret", facts.ImagePullSecrets[0].Ref.Name)
 	require.Equal(t, []string{"explicit", "implicit"}, resourcemodel.ResourceLinkNames(facts.UsedByPods))
-	require.Equal(t, []string{"rb"}, resourcemodel.ResourceLinkNames(facts.RoleBindings))
-	require.Equal(t, []string{"crb"}, resourcemodel.ResourceLinkNames(facts.ClusterRoleBindings))
 }
 
 func TestServiceAccountMapAndListCountNamedTokenSecrets(t *testing.T) {

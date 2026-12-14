@@ -50,6 +50,12 @@ const (
 
 	// RefreshRequestTimeout is the HTTP timeout used by refresh API clients.
 	RefreshRequestTimeout = 30 * time.Second
+
+	// ObjectDetailsOptionalReadsTimeout bounds the optional reads the object
+	// panel's Details tab waits for: those that confirm an object's managers,
+	// an Argo CD Application's settings and cluster registrations, and the
+	// roles a service account's bindings name.
+	ObjectDetailsOptionalReadsTimeout = 2 * time.Second
 )
 
 // Snapshot and response cache settings.

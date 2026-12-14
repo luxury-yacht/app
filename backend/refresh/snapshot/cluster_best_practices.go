@@ -33,23 +33,6 @@ import (
 // ClusterBestPracticesDomainName is the Best Practices table's refresh domain.
 const ClusterBestPracticesDomainName = "cluster-best-practices"
 
-// bestPracticeStoreState is the state of a store the findings are joined
-// with: namespaces, which set Security levels, and the Services and budgets
-// the join checks match.
-type bestPracticeStoreState int
-
-const (
-	// bestPracticeStoreUnreadable: the store can't be listed, so every
-	// namespace is held to baseline or a join check is skipped. It is the
-	// zero state, so a store nothing reported on is never trusted.
-	bestPracticeStoreUnreadable bestPracticeStoreState = iota
-	// bestPracticeStorePending: the store has not synced, so what depends on
-	// it is withheld: Security findings, or a join check.
-	bestPracticeStorePending
-	// bestPracticeStoreKnown: the store has synced.
-	bestPracticeStoreKnown
-)
-
 // BestPracticeCause is one check an object fails. Type is the check ID, which
 // ignore rules persist, as Attention's cause types are.
 type BestPracticeCause struct {
@@ -632,8 +615,8 @@ func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query ty
 // Service and budget coverage in each namespace. Object rows check their
 // own partition through access.
 type bestPracticeReadable struct {
-	namespaces        bestPracticeStoreState
-	services, budgets bestPracticeCoverage
+	namespaces        storeState
+	services, budgets storeCoverage
 	access            bestPracticeAccess
 }
 
@@ -647,8 +630,8 @@ type bestPracticeReadable struct {
 func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
 	access := i.currentAccess(ctx)
 	namespaces := access(NamespaceGVR, "")
-	if namespaces == bestPracticeStoreKnown && !i.namespacesReadable {
-		namespaces = bestPracticeStoreUnreadable
+	if namespaces == storeKnown && !i.namespacesReadable {
+		namespaces = storeUnreadable
 	}
 	return bestPracticeReadable{
 		namespaces: namespaces,
@@ -658,14 +641,7 @@ func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeRe
 	}
 }
 
-func registeredState(registered bool) bestPracticeStoreState {
-	if registered {
-		return bestPracticeStoreKnown
-	}
-	return bestPracticeStoreUnreadable
-}
-
-type bestPracticeAccess func(schema.GroupVersionResource, string) bestPracticeStoreState
+type bestPracticeAccess func(schema.GroupVersionResource, string) storeState
 
 // currentAccess is the domain's current access decision for each source. No
 // decision (no permission checker) restricts nothing. It may ask the API
@@ -675,13 +651,13 @@ func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPract
 	if !ok && i.access != nil {
 		decision, err := i.access(ctx)
 		if err != nil {
-			return func(schema.GroupVersionResource, string) bestPracticeStoreState { return bestPracticeStorePending }
+			return func(schema.GroupVersionResource, string) storeState { return storePending }
 		}
 		allowed, ok = decision.AllowedResources, len(decision.AllowedResources) > 0
 	}
-	return func(gvr schema.GroupVersionResource, namespace string) bestPracticeStoreState {
+	return func(gvr schema.GroupVersionResource, namespace string) storeState {
 		if allowed.UnconfirmedInNamespace(gvr.Group, gvr.Resource, namespace) {
-			return bestPracticeStorePending
+			return storePending
 		}
 		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
 	}
@@ -692,18 +668,18 @@ func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPract
 // that has not synced yet, or whose access is unconfirmed, withholds Security
 // findings. The view and Details both decide it from readable (registration
 // and the current access check) and the store, so they agree.
-func (i *clusterBestPracticesIndex) namespaceLevels(readable bestPracticeStoreState, synced bool) bestPracticeStoreState {
+func (i *clusterBestPracticesIndex) namespaceLevels(readable storeState, synced bool) storeState {
 	// Namespaces are cluster-scoped: one partition covers every namespace, and
 	// their sink sees every full relist and tracks the sync itself, which also
 	// rings the first sync.
-	if readable == bestPracticeStorePending {
-		return bestPracticeStorePending
+	if readable == storePending {
+		return storePending
 	}
-	if i.coverage(NamespaceGVR).in("") == bestPracticeStoreUnreadable {
-		return bestPracticeStoreUnreadable
+	if i.coverage(NamespaceGVR).in("") == storeUnreadable {
+		return storeUnreadable
 	}
 	if !synced {
-		return min(readable, bestPracticeStorePending)
+		return min(readable, storePending)
 	}
 	return readable
 }
@@ -711,12 +687,12 @@ func (i *clusterBestPracticesIndex) namespaceLevels(readable bestPracticeStoreSt
 // bestPracticeNamespaceIssues says, in the table's partial-data notice, when
 // Security findings are not matched to each namespace's own level. The notice
 // prefixes each message with its kind ("Namespace: ...").
-func bestPracticeNamespaceIssues(levels bestPracticeStoreState) []ResourceQueryIssue {
+func bestPracticeNamespaceIssues(levels storeState) []ResourceQueryIssue {
 	switch levels {
-	case bestPracticeStorePending:
+	case storePending:
 		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind,
 			Message: "still syncing; Security findings appear once namespace security levels load"}}
-	case bestPracticeStoreUnreadable:
+	case storeUnreadable:
 		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind,
 			Message: "can't be listed, so security levels are unknown; every namespace is held to Baseline"}}
 	default:
@@ -731,16 +707,16 @@ func servedBestPracticeObjects(sources []typedTableResourceSource, access bestPr
 	}
 	return func(ref resourcemodel.ResourceRef) bool {
 		gvr := schema.GroupVersionResource{Group: ref.Group, Version: ref.Version, Resource: ref.Resource}
-		return served[ref.Kind] && access(gvr, ref.Namespace) == bestPracticeStoreKnown
+		return served[ref.Kind] && access(gvr, ref.Namespace) == storeKnown
 	}
 }
 
 // standardFor is the standard a record's namespace is held to.
-func (v bestPracticesView) standardFor(namespace string, levels bestPracticeStoreState) bestpractices.Standard {
+func (v bestPracticesView) standardFor(namespace string, levels storeState) bestpractices.Standard {
 	switch levels {
-	case bestPracticeStorePending:
+	case storePending:
 		return bestpractices.PrivilegedStandard()
-	case bestPracticeStoreUnreadable:
+	case storeUnreadable:
 		return bestpractices.BaselineStandard()
 	}
 	if standard, ok := v.standards[namespace]; ok {
@@ -751,7 +727,7 @@ func (v bestPracticesView) standardFor(namespace string, levels bestPracticeStor
 
 // bestPracticeRows builds the served findings, in the view's default order:
 // worst check first, then name.
-func bestPracticeRows(view bestPracticesView, levels bestPracticeStoreState, join bestPracticeJoin, served func(resourcemodel.ResourceRef) bool) []BestPracticeFinding {
+func bestPracticeRows(view bestPracticesView, levels storeState, join bestPracticeJoin, served func(resourcemodel.ResourceRef) bool) []BestPracticeFinding {
 	ignores := newBestPracticeIgnores(view.ignoreRules)
 	rows := make([]BestPracticeFinding, 0, len(view.records))
 	for _, record := range view.records {
@@ -1001,7 +977,7 @@ func (i *clusterBestPracticesIndex) JoinObjectBestPractices(ctx context.Context,
 		Issues:   slices.Concat(bestPracticeNamespaceIssues(levels), join.issues()),
 	}
 	// Security waits for namespace levels, in both lists.
-	if levels != bestPracticeStorePending {
+	if levels != storePending {
 		details.Restricted = bestPracticeCauses(standard.RestrictedGap(result.Failures))
 	}
 	return details

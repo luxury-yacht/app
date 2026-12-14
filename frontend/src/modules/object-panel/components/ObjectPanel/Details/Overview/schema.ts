@@ -12,6 +12,7 @@
 
 import type { ObjectPanelRef } from '@modules/object-panel/objectPanelRef';
 import type React from 'react';
+import type { ObjectPermissions } from '@/core/refresh/types.generated';
 
 /** DTO keys the renderer's frame consumes directly (ResourceHeader + ResourceMetadata). */
 const FRAME_FIELDS = ['kind', 'name', 'namespace', 'labels', 'annotations'] as const;
@@ -23,7 +24,8 @@ type Dynamic<T, V> = V | ((data: T) => V);
 
 /**
  * Panel context the renderer threads to render/widget fns — values NOT on the DTO: HPA-managed
- * detection, node drain state/handler, and the active cluster identity (for building links).
+ * detection, node drain state/handler, the active cluster identity (for building links), and a
+ * service account's resolved permissions (its binding rows).
  */
 export interface OverviewContext {
   hpaManaged?: boolean;
@@ -32,6 +34,7 @@ export interface OverviewContext {
   clusterId?: string;
   clusterName?: string;
   objectRef?: ObjectPanelRef;
+  permissions?: ObjectPermissions | null;
 }
 
 /** A label/value row, rendered via the shared OverviewItem. */

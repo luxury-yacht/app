@@ -19,8 +19,6 @@ type ResourceRelationshipIndex struct {
 	roleUsedByBindings               map[namespacedName][]ResourceLink
 	clusterRoleUsedByClusterBindings map[string][]ResourceLink
 	clusterRoleUsedByRoleBindings    map[string][]ResourceLink
-	serviceAccountRoleBindings       map[namespacedName][]ResourceLink
-	serviceAccountClusterBindings    map[namespacedName][]ResourceLink
 }
 
 type namespacedName struct {
@@ -37,8 +35,6 @@ func NewResourceRelationshipIndex(clusterID string, options ResourceRelationship
 		roleUsedByBindings:               map[namespacedName][]ResourceLink{},
 		clusterRoleUsedByClusterBindings: map[string][]ResourceLink{},
 		clusterRoleUsedByRoleBindings:    map[string][]ResourceLink{},
-		serviceAccountRoleBindings:       map[namespacedName][]ResourceLink{},
-		serviceAccountClusterBindings:    map[namespacedName][]ResourceLink{},
 	}
 	idx.indexPods(clusterID, options.Pods)
 	idx.indexRoleBindings(clusterID, options.RoleBindings)
@@ -73,14 +69,6 @@ func (idx *ResourceRelationshipIndex) ClusterRoleUsedByClusterBindings(name stri
 
 func (idx *ResourceRelationshipIndex) ClusterRoleUsedByRoleBindings(name string) []ResourceLink {
 	return copyResourceLinks(idx.clusterRoleUsedByRoleBindings[name])
-}
-
-func (idx *ResourceRelationshipIndex) ServiceAccountRoleBindings(namespace, name string) []ResourceLink {
-	return copyResourceLinks(idx.links(idx.serviceAccountRoleBindings, namespace, name))
-}
-
-func (idx *ResourceRelationshipIndex) ServiceAccountClusterRoleBindings(namespace, name string) []ResourceLink {
-	return copyResourceLinks(idx.links(idx.serviceAccountClusterBindings, namespace, name))
 }
 
 func (idx *ResourceRelationshipIndex) links(values map[namespacedName][]ResourceLink, namespace, name string) []ResourceLink {
@@ -125,16 +113,6 @@ func (idx *ResourceRelationshipIndex) indexRoleBindings(clusterID string, bindin
 		case "ClusterRole":
 			idx.clusterRoleUsedByRoleBindings[binding.RoleRef.Name] = append(idx.clusterRoleUsedByRoleBindings[binding.RoleRef.Name], link)
 		}
-		for _, subject := range binding.Subjects {
-			if subject.Kind != "ServiceAccount" || subject.Name == "" {
-				continue
-			}
-			namespace := subject.Namespace
-			if namespace == "" {
-				namespace = binding.Namespace
-			}
-			appendUniqueLink(idx.serviceAccountRoleBindings, namespacedName{namespace: namespace, name: subject.Name}, link)
-		}
 	}
 }
 
@@ -147,12 +125,6 @@ func (idx *ResourceRelationshipIndex) indexClusterRoleBindings(clusterID string,
 		if binding.RoleRef.Kind == "ClusterRole" {
 			idx.clusterRoleUsedByClusterBindings[binding.RoleRef.Name] = append(idx.clusterRoleUsedByClusterBindings[binding.RoleRef.Name], link)
 		}
-		for _, subject := range binding.Subjects {
-			if subject.Kind != "ServiceAccount" || subject.Name == "" || subject.Namespace == "" {
-				continue
-			}
-			appendUniqueLink(idx.serviceAccountClusterBindings, namespacedName{namespace: subject.Namespace, name: subject.Name}, link)
-		}
 	}
 }
 
@@ -162,8 +134,6 @@ func (idx *ResourceRelationshipIndex) sort() {
 	sortNamespacedLinkMap(idx.persistentVolumeClaimMountedBy)
 	sortNamespacedLinkMap(idx.serviceAccountUsedByPods)
 	sortNamespacedLinkMap(idx.roleUsedByBindings)
-	sortNamespacedLinkMap(idx.serviceAccountRoleBindings)
-	sortNamespacedLinkMap(idx.serviceAccountClusterBindings)
 	sortNamedLinkMap(idx.clusterRoleUsedByClusterBindings)
 	sortNamedLinkMap(idx.clusterRoleUsedByRoleBindings)
 }

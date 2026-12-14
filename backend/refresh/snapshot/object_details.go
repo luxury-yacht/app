@@ -14,6 +14,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/serviceaccount"
 )
 
 const (
@@ -122,6 +123,9 @@ type ObjectDetailsBuilder struct {
 	// bestPractices returns the cluster's Best Practices index, or nil when
 	// that domain is not registered.
 	bestPractices func() ObjectBestPracticesJoiner
+	// permissions builds the Permissions section of service accounts; nil
+	// serves none.
+	permissions ObjectPermissionsJoiner
 }
 
 // ObjectDetailsSnapshotPayload is returned to the frontend.
@@ -141,15 +145,19 @@ type ObjectDetailsSnapshotPayload struct {
 	ResourceModel *resourcemodel.ResourceModel `json:"resourceModel,omitempty"`
 	// BestPractices is the Best Practices section, for kinds the view checks.
 	BestPractices *ObjectBestPractices `json:"bestPractices,omitempty"`
+	// Permissions is the Permissions section, for service accounts.
+	Permissions *ObjectPermissions `json:"permissions,omitempty"`
 }
 
 // RegisterObjectDetailsDomain wires the object-details domain into the
 // registry. bestPractices returns the cluster's Best Practices index, or nil
 // when that domain is not registered; a nil func serves no Best Practices.
+// permissions builds service accounts' Permissions section; nil serves none.
 func RegisterObjectDetailsDomain(
 	reg *domain.Registry,
 	provider ObjectDetailProvider,
 	bestPractices func() ObjectBestPracticesJoiner,
+	permissions ObjectPermissionsJoiner,
 ) error {
 	if provider == nil {
 		return fmt.Errorf("object detail provider is required")
@@ -157,6 +165,7 @@ func RegisterObjectDetailsDomain(
 	builder := &ObjectDetailsBuilder{
 		provider:      provider,
 		bestPractices: bestPractices,
+		permissions:   permissions,
 	}
 	// Header metadata (creation + last-modified) resolution is optional: only
 	// wired when the provider supports it, so other providers remain unaffected.
@@ -182,7 +191,7 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 	if b.provider != nil {
 		if detail, err := b.provider.FetchObjectDetails(ctx, gvk, namespace, name); err == nil {
 			meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
-			return b.buildSnapshot(ctx, scope, detail, meta, nil, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
+			return b.buildSnapshot(ctx, scope, detail, meta, nil, b.joins(ctx, identity, meta)), nil
 		} else if !errors.Is(err, ErrObjectDetailNotImplemented) {
 			return nil, err
 		}
@@ -201,7 +210,30 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 	meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
 	resourceModel := genericObjectResourceModel(ClusterMetaFromContext(ctx), gvk, namespace, name)
 	detail := ObjectDetail{Type: GenericObjectDetailType, Details: details}
-	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
+	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel, b.joins(ctx, identity, meta)), nil
+}
+
+// objectDetailsJoins are the sections joined at serve time with data the
+// cached detail read does not hold.
+type objectDetailsJoins struct {
+	bestPractices *ObjectBestPractices
+	permissions   *ObjectPermissions
+}
+
+func (b *ObjectDetailsBuilder) joins(ctx context.Context, identity refresh.ObjectScopeIdentity, meta ObjectHeaderMetadata) objectDetailsJoins {
+	return objectDetailsJoins{
+		bestPractices: b.joinBestPractices(ctx, identity, meta.BestPractices),
+		permissions:   b.joinPermissions(ctx, identity),
+	}
+}
+
+// joinPermissions builds the Permissions section for a service account.
+func (b *ObjectDetailsBuilder) joinPermissions(ctx context.Context, identity refresh.ObjectScopeIdentity) *ObjectPermissions {
+	if b.permissions == nil || identity.GVK != serviceaccount.Identity.GVK() {
+		return nil
+	}
+	section := b.permissions.JoinServiceAccountPermissions(ctx, identity.Namespace, identity.Name)
+	return &section
 }
 
 // joinBestPractices builds the Best Practices section from the live object's
@@ -238,7 +270,7 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 	return value
 }
 
-func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel, practices *ObjectBestPractices) *refresh.Snapshot {
+func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel, joins objectDetailsJoins) *refresh.Snapshot {
 	// The object's resourceVersion is the source clock: a change to the object
 	// (new image tag → new resourceVersion) changes the snapshot Version and thus
 	// the source-version ETag, so the panel refreshes instead of getting a 304.
@@ -256,7 +288,8 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 			Deletion:          meta.Deletion,
 			ManagedBy:         meta.ManagedBy,
 			ResourceModel:     resourceModel,
-			BestPractices:     practices,
+			BestPractices:     joins.bestPractices,
+			Permissions:       joins.permissions,
 		},
 		Stats: refresh.SnapshotStats{
 			ItemCount: 1,

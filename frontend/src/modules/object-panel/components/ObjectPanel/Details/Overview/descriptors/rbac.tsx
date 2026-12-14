@@ -24,6 +24,7 @@ import { StatusChip } from '@shared/components/StatusChip';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import type React from 'react';
+import type { ResourceRef } from '@/core/refresh/types.generated';
 import type { OverviewContext, OverviewDescriptor } from '../schema';
 import { renderUsedByLinks } from './shared';
 import '../shared/OverviewBlocks.css';
@@ -167,11 +168,12 @@ const renderRoleRef = (
  * Renders the backlink list to the bindings that grant a Role/ClusterRole. For Roles the bindings
  * live in the same namespace; for ClusterRoles they're cluster-scoped ClusterRoleBindings.
  * `qualified` prefixes namespaced bindings with their namespace and names each binding's kind, for
- * lists that mix bindings from several namespaces.
+ * lists that mix bindings of both kinds; `namespaced` prefixes the namespace alone, for one kind's
+ * bindings from several namespaces.
  */
 const renderUsedByBindings = (
-  bindings: resourcemodel.ResourceRef[],
-  { qualified = false }: { qualified?: boolean } = {}
+  bindings: readonly resourcemodel.ResourceRef[],
+  { qualified = false, namespaced = qualified }: { qualified?: boolean; namespaced?: boolean } = {}
 ): React.ReactNode => (
   <div className="overview-stacked">
     {withStableListKeys(
@@ -187,7 +189,7 @@ const renderUsedByBindings = (
             version: bindingRef.version,
           }}
         >
-          {qualified && bindingRef.namespace ? `${bindingRef.namespace}/` : ''}
+          {namespaced && bindingRef.namespace ? `${bindingRef.namespace}/` : ''}
           {bindingRef.name ?? bindingRef.kind}
         </ObjectPanelLink>
         {!!qualified && <span className="rbac-binding-kind">{bindingRef.kind}</span>}
@@ -224,6 +226,19 @@ const renderAggregation = (aggregationRule: clusterrole.AggregationRule): React.
   );
 };
 
+// The bindings that name the account itself, by its ServiceAccount subject or its username. Group
+// bindings (every account, every signed-in identity) show only in the Permissions section.
+const namingBindings = (context: OverviewContext, kind: string): ResourceRef[] =>
+  (context.permissions?.bindings ?? [])
+    .filter((match) => match.binding.kind === kind && (!match.via || match.via.kind === 'User'))
+    .map((match) => match.binding);
+
+// Nothing to list collapses the row.
+const renderNamingBindings = (
+  bindings: ResourceRef[],
+  options?: { namespaced?: boolean }
+): React.ReactNode => (bindings.length > 0 ? renderUsedByBindings(bindings, options) : undefined);
+
 export const serviceAccountDescriptor: OverviewDescriptor<ServiceAccountDetails> = {
   displayKind: 'ServiceAccount',
   dtoName: 'ServiceAccountDetails',
@@ -251,19 +266,18 @@ export const serviceAccountDescriptor: OverviewDescriptor<ServiceAccountDetails>
         hidden: (d) => (d.usedByPods?.length ?? 0) === 0,
         render: (d) => renderUsedByLinks(d.usedByPods),
       },
+      // The same bindings the Permissions section resolved, so the panel can't disagree with itself.
       {
-        field: 'roleBindings',
         label: 'Role Bindings',
         fullWidth: true,
-        hidden: (d) => (d.roleBindings?.length ?? 0) === 0,
-        render: (d) => renderUsedByBindings(d.roleBindings ?? []),
+        render: (_d, context) =>
+          renderNamingBindings(namingBindings(context, 'RoleBinding'), { namespaced: true }),
       },
       {
-        field: 'clusterRoleBindings',
         label: 'Cluster Role Bindings',
         fullWidth: true,
-        hidden: (d) => (d.clusterRoleBindings?.length ?? 0) === 0,
-        render: (d) => renderUsedByBindings(d.clusterRoleBindings ?? []),
+        render: (_d, context) =>
+          renderNamingBindings(namingBindings(context, 'ClusterRoleBinding')),
       },
     ],
   },

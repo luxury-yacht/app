@@ -1,0 +1,109 @@
+package snapshot
+
+import (
+	"sort"
+
+	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
+)
+
+// Coverage of the ingest stores a serve-time join reads: whether each store
+// has synced and may be read, as a whole or per namespace. Best Practices and
+// the service account Permissions joiner use it to decide what they can show
+// and what they must report as missing.
+
+// storeState is the state of a store a join reads. The states are ordered, so
+// the lower of two is the one that can be trusted less.
+type storeState int
+
+const (
+	// storeUnreadable: the store can't be listed, so nothing it holds is known.
+	// It is the zero state, so a store nothing reported on is never trusted.
+	storeUnreadable storeState = iota
+	// storePending: the store has not synced, so what depends on it is withheld.
+	storePending
+	// storeKnown: the store has synced.
+	storeKnown
+)
+
+func registeredState(registered bool) storeState {
+	if registered {
+		return storeKnown
+	}
+	return storeUnreadable
+}
+
+// storeCoverage is a store's state in each namespace for one read:
+// one state for every namespace when a cluster-wide partition feeds the
+// store, otherwise each scoped partition's own. A permission-skipped
+// partition is unreadable. The zero coverage is unreadable everywhere.
+type storeCoverage struct {
+	all         storeState
+	byNamespace map[string]storeState
+}
+
+func coverageOf(parts []ingest.PartitionReadiness) storeCoverage {
+	if len(parts) == 0 {
+		return storeCoverage{}
+	}
+	byNamespace := make(map[string]storeState, len(parts))
+	for _, part := range parts {
+		if part.Namespace == "" {
+			return storeCoverage{all: storeStateOf(part.State)}
+		}
+		byNamespace[part.Namespace] = storeStateOf(part.State)
+	}
+	return storeCoverage{byNamespace: byNamespace}
+}
+
+// storeStateOf maps a partition's readiness: loading or degraded past its
+// sync deadline is pending; skipped for permissions is unreadable.
+func storeStateOf(readiness refresh.ResourceReadiness) storeState {
+	switch readiness {
+	case refresh.ResourceReadinessReady:
+		return storeKnown
+	case refresh.ResourceReadinessPending, refresh.ResourceReadinessDegraded:
+		return storePending
+	default:
+		return storeUnreadable
+	}
+}
+
+// in is the store's state in namespace; a namespace no partition reads is
+// unreadable.
+func (c storeCoverage) in(namespace string) storeState {
+	if c.byNamespace == nil {
+		return c.all
+	}
+	if state, ok := c.byNamespace[namespace]; ok {
+		return state
+	}
+	return storeUnreadable
+}
+
+// namespacesIn lists the namespaces in state, sorted; every is true when
+// all of them are, so the notice need not name any.
+func (c storeCoverage) namespacesIn(state storeState) (names []string, every bool) {
+	if c.byNamespace == nil {
+		return nil, c.all == state
+	}
+	for namespace, current := range c.byNamespace {
+		if current == state {
+			names = append(names, namespace)
+		}
+	}
+	sort.Strings(names)
+	return names, len(names) == len(c.byNamespace)
+}
+
+// capped lowers every namespace's state to at most limit.
+func (c storeCoverage) capped(limit storeState) storeCoverage {
+	capped := storeCoverage{all: min(c.all, limit)}
+	if c.byNamespace != nil {
+		capped.byNamespace = make(map[string]storeState, len(c.byNamespace))
+		for namespace, state := range c.byNamespace {
+			capped.byNamespace[namespace] = min(state, limit)
+		}
+	}
+	return capped
+}

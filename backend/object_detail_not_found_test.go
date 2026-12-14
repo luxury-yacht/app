@@ -95,7 +95,7 @@ func newNotFoundDetailCluster(t *testing.T, typed []runtime.Object, live []runti
 func fetchDeploymentDetailsOverRefresh(t *testing.T, gateway *ResourceGateway) (*httptest.ResponseRecorder, errorstatus.Status) {
 	t.Helper()
 	registry := domain.New()
-	require.NoError(t, snapshot.RegisterObjectDetailsDomain(registry, gateway.objectDetailProvider(), nil))
+	require.NoError(t, snapshot.RegisterObjectDetailsDomain(registry, gateway.objectDetailProvider(), nil, nil))
 	service := snapshot.NewServiceWithPermissions(registry, nil, snapshot.ClusterMeta{
 		ClusterID: notFoundDetailClusterID, ClusterName: "ctx",
 	}, nil)

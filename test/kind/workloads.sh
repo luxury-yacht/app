@@ -61,6 +61,12 @@ delete_namespaces() {
     kctl "$env" delete namespace --field-selector "metadata.name=$ns" \
       --selector luxury-yacht.io/fixture=best-practices --ignore-not-found
   done
+  for ns in sa-permissions sa-permissions-other; do
+    kctl "$env" delete namespace --field-selector "metadata.name=$ns" \
+      --selector luxury-yacht.io/fixture=sa-permissions --ignore-not-found
+  done
+  kctl "$env" delete clusterrolebinding,clusterrole \
+    --selector luxury-yacht.io/fixture=sa-permissions --ignore-not-found
 }
 
 # --- Helm workloads ---
@@ -541,19 +547,20 @@ uninstall_stress() {
 
 # A same-named namespace may belong to someone else. Create the ownership
 # label atomically with the namespace so a concurrent create cannot be adopted.
-ensure_best_practices_namespace() {
-  local env="$1" ns="$2" existing policy=""
+# An optional fourth argument adds one more label line.
+ensure_fixture_namespace() {
+  local env="$1" fixture="$2" ns="$3" extra_label="${4:-}" existing
   existing="$(kctl "$env" get namespace "$ns" --ignore-not-found \
     -o 'jsonpath={.metadata.name}{":"}{.metadata.labels.luxury-yacht\.io/fixture}')"
-  if [[ "$existing" == "$ns:best-practices" ]]; then
+  if [[ "$existing" == "$ns:$fixture" ]]; then
     return
   fi
   if [[ -n "$existing" ]]; then
     echo "Refusing to install samples in unowned namespace $ns on $env-cluster" >&2
     return 1
   fi
-  if [[ "$ns" == best-practices-privileged ]]; then
-    policy="    pod-security.kubernetes.io/enforce: privileged"
+  if [[ -n "$extra_label" ]]; then
+    extra_label="    $extra_label"
   fi
   kctl "$env" create -f - <<EOF
 apiVersion: v1
@@ -561,8 +568,8 @@ kind: Namespace
 metadata:
   name: $ns
   labels:
-    luxury-yacht.io/fixture: best-practices
-$policy
+    luxury-yacht.io/fixture: $fixture
+$extra_label
 EOF
 }
 
@@ -575,8 +582,9 @@ install_best_practices() {
     return
   fi
   echo "  Installing Best Practices samples..."
-  ensure_best_practices_namespace "$env" best-practices
-  ensure_best_practices_namespace "$env" best-practices-privileged
+  ensure_fixture_namespace "$env" best-practices best-practices
+  ensure_fixture_namespace "$env" best-practices best-practices-privileged \
+    "pod-security.kubernetes.io/enforce: privileged"
   kctl "$env" apply -f - <<'EOF'
 apiVersion: apps/v1
 kind: DaemonSet
@@ -704,6 +712,111 @@ spec:
 EOF
 }
 
+# Service account Permissions sample: one account in sa-permissions bound
+# directly, from sa-permissions-other, through the namespace's service account
+# group, and to a Role that does not exist. Uninstall removes it with
+# delete_namespaces; the cluster-scoped objects carry the fixture label.
+install_service_account_permissions() {
+  local env="$1"
+  if [[ "${INSTALL_SERVICE_ACCOUNT_PERMISSIONS}" != true ]]; then
+    return
+  fi
+  echo "  Installing service account Permissions sample..."
+  ensure_fixture_namespace "$env" sa-permissions sa-permissions
+  ensure_fixture_namespace "$env" sa-permissions sa-permissions-other
+  kctl "$env" apply -f - <<'EOF'
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: permissions-demo
+  namespace: sa-permissions
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: builder
+  namespace: sa-permissions
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "list", "watch", "create", "update"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list", "watch", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: builder
+  namespace: sa-permissions
+subjects:
+- kind: ServiceAccount
+  name: permissions-demo
+  namespace: sa-permissions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: builder
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cross-namespace-view
+  namespace: sa-permissions-other
+subjects:
+- kind: ServiceAccount
+  name: permissions-demo
+  namespace: sa-permissions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dangling
+  namespace: sa-permissions
+subjects:
+- kind: ServiceAccount
+  name: permissions-demo
+  namespace: sa-permissions
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deploy-tools
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ly-sa-permissions-node-reader
+  labels:
+    luxury-yacht.io/fixture: sa-permissions
+rules:
+- apiGroups: [""]
+  resources: ["nodes"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ly-sa-permissions-node-readers
+  labels:
+    luxury-yacht.io/fixture: sa-permissions
+subjects:
+- kind: Group
+  name: system:serviceaccounts:sa-permissions
+  apiGroup: rbac.authorization.k8s.io
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ly-sa-permissions-node-reader
+EOF
+}
+
 # --- Per-environment install/uninstall ---
 
 # dev: podinfo, cronjob, daemonset
@@ -716,6 +829,7 @@ install_dev() {
   install_daemonset dev
   install_stress dev
   install_best_practices dev
+  install_service_account_permissions dev
   install_addons dev
   echo "Dev workloads installed."
 }
@@ -742,6 +856,7 @@ install_stg() {
   install_rbac stg
   install_stress stg
   install_best_practices stg
+  install_service_account_permissions stg
   install_addons stg
   echo "Stg workloads installed."
 }
@@ -770,6 +885,7 @@ install_prod() {
   install_networkpolicy prod
   install_stress prod
   install_best_practices prod
+  install_service_account_permissions prod
   install_addons prod
   echo "Prod workloads installed."
 }
@@ -791,13 +907,14 @@ uninstall_prod() {
 
 usage() {
   echo "Usage: $0 install {dev|stg|prod|all} [options] | uninstall {dev|stg|prod|all}" >&2
-  echo "Install options: --stress-ng --best-practices --argocd --external-secrets-operator --cert-manager --flux" >&2
+  echo "Install options: --stress-ng --best-practices --service-account-permissions --argocd --external-secrets-operator --cert-manager --flux" >&2
 }
 
 ACTION="${1:-}"
 ENV="${2:-}"
 INSTALL_STRESS_NG=false
 INSTALL_BEST_PRACTICES=false
+INSTALL_SERVICE_ACCOUNT_PERMISSIONS=false
 INSTALL_ARGOCD=false
 INSTALL_EXTERNAL_SECRETS_OPERATOR=false
 INSTALL_CERT_MANAGER=false
@@ -811,6 +928,7 @@ for install_option in "${@:3}"; do
   case "${install_option}" in
     --stress-ng) INSTALL_STRESS_NG=true ;;
     --best-practices) INSTALL_BEST_PRACTICES=true ;;
+    --service-account-permissions) INSTALL_SERVICE_ACCOUNT_PERMISSIONS=true ;;
     --argocd) INSTALL_ARGOCD=true ;;
     --external-secrets-operator) INSTALL_EXTERNAL_SECRETS_OPERATOR=true ;;
     --cert-manager) INSTALL_CERT_MANAGER=true ;;

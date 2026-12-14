@@ -11,6 +11,7 @@ import type {
   ObjectBestPractices,
   ObjectDeletionMetadata,
   ObjectManagerLink,
+  ObjectPermissions,
 } from '@/core/refresh/types.generated';
 import type { ObjectDetailModel } from './objectDetailModel';
 
@@ -25,6 +26,8 @@ export interface DetailsTabProps {
   managedBy?: readonly ObjectManagerLink[];
   /** The Best Practices section; null for kinds the Best Practices view does not check. */
   bestPractices?: ObjectBestPractices | null;
+  /** A service account's Permissions section; null for every other kind. */
+  permissions?: ObjectPermissions | null;
   finalizerRemovalCapabilities: {
     metadata: CapabilityState;
     namespaceSpec: CapabilityState;
