@@ -289,6 +289,22 @@ describe('the service account Permissions section', () => {
     ]);
   });
 
+  it('merges verbs and counts an overlapping named target once per binding', async () => {
+    const binding = rbac('RoleBinding', 'reader', 'team-a');
+    const role = rbac('Role', 'reader', 'team-a');
+    const named = (resourceNames: string[], verb: string) =>
+      grant(binding, role, { ...pods, resourceNames, verbs: [verb] }, { namespace: 'team-a' });
+    await openAccount(
+      permissionsOf({ grants: [named(['a', 'b'], 'get'), named(['b'], 'update')] })
+    );
+    const scope = whereSection('Namespace team-a');
+    expect(scopeCounts('Namespace team-a')).toEqual({ bindings: 1, permissions: 2 });
+    const verbs = [...scope.querySelectorAll('.grid-cell[data-column="verbs"] .rule-verbs')].map(
+      (cell) => [...cell.children].map((chip) => chip.textContent)
+    );
+    expect(verbs).toEqual([['get'], ['get', 'update']]);
+  });
+
   it('distinguishes reading a pod named log from reading logs of all pods', async () => {
     const binding = rbac('RoleBinding', 'reader', 'team-a');
     const role = rbac('Role', 'reader', 'team-a');

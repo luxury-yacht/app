@@ -74,7 +74,8 @@ const own = grants(
     rule(['get', 'list', 'watch'], ['pods', 'pods/log']),
     rule(['get', 'list', 'watch', 'patch', 'update'], ['deployments'], ['apps']),
     rule(['get', 'list', 'watch', 'create', 'update'], ['configmaps']),
-    rule(['get'], ['secrets'], [''], ['builder-registry']),
+    rule(['get'], ['secrets'], [''], ['builder-registry', 'builder-cache']),
+    rule(['update'], ['secrets'], [''], ['builder-cache']),
     rule(['create'], ['pods/exec']),
   ],
   { namespace: 'team-a' }

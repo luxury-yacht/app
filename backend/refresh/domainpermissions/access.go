@@ -225,13 +225,18 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 }
 
 func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {
+	var decision permissions.Decision
+	var err error
 	if trackPartitions {
-		parts, err := checker.ScopedListWatch(ctx, req.Group, req.Resource)
+		parts, reviewErr := checker.ScopedListWatch(ctx, req.Group, req.Resource)
 		if parts != nil {
-			return a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts), err
+			return a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts), reviewErr
 		}
+		// A cluster-wide store also needs a current grant before serving cached rows.
+		decision, err = checker.ConfirmInNamespace(ctx, req.Group, req.Resource, req.Verb, "")
+	} else {
+		decision, err = checker.Can(ctx, req.Group, req.Resource, req.Verb)
 	}
-	decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
 	if err != nil {
 		a[permissions.ResourceKey(req.Group, req.Resource)+"?"] = true
 		return false, err

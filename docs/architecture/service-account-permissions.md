@@ -78,7 +78,8 @@ Bound to names the account or the group it matched through.
 - Rules use the verb chips that Role Permissions also uses.
 - A grant limited to named objects shows one `resource/name (named object)`
   row per object. This distinguishes a pod called `log` from the `pods/log`
-  subresource. Each such row counts as one permission in the scope's count.
+  subresource. Within one binding, rules naming the same object of the same
+  resource and API group contribute their verbs to one row counted once.
 
 - Default grants fold into a collapsed "Every signed-in identity" group.
 - Notices replace silent gaps:

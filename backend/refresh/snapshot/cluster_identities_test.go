@@ -11,6 +11,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resources/clusterrolebinding"
 	"github.com/luxury-yacht/app/backend/resources/rolebinding"
 	"github.com/luxury-yacht/app/backend/resources/serviceaccount"
@@ -25,14 +26,27 @@ func identityTestProjection(d kindspec.Descriptor, obj metav1.Object) objectmapn
 	return objectmapnode.NewNodeProjector(d.Collector.Status, d.Collector.ActionFacts, d.Edges)("cluster-a", obj)
 }
 
-func identityTestBuilder() (*ClusterIdentitiesBuilder, map[schema.GroupVersionResource][]interface{}) {
+func identityTestBuilder(namespaces ...string) (*ClusterIdentitiesBuilder, map[schema.GroupVersionResource][]interface{}) {
 	rows := map[schema.GroupVersionResource][]interface{}{}
 	allowed := domainpermissions.AllowedResources{
 		"core/serviceaccounts":                          true,
 		"rbac.authorization.k8s.io/rolebindings":        true,
 		"rbac.authorization.k8s.io/clusterrolebindings": true,
 	}
-	return &ClusterIdentitiesBuilder{allowed: allowed, projectedRows: func(gvr schema.GroupVersionResource) []interface{} { return rows[gvr] }}, rows
+	return &ClusterIdentitiesBuilder{
+		allowed:       allowed,
+		projectedRows: func(gvr schema.GroupVersionResource) []interface{} { return rows[gvr] },
+		partitions: func(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
+			if gvr != rolebinding.Identity.GVR() || len(namespaces) == 0 {
+				return []ingest.PartitionReadiness{{State: refresh.ResourceReadinessReady}}
+			}
+			var parts []ingest.PartitionReadiness
+			for _, ns := range namespaces {
+				parts = append(parts, ingest.PartitionReadiness{Namespace: ns, State: refresh.ResourceReadinessReady})
+			}
+			return parts
+		},
+	}, rows
 }
 
 func identityTestBuild(t *testing.T, b *ClusterIdentitiesBuilder, ctx context.Context, scope string) ClusterIdentitiesSnapshot {
@@ -91,7 +105,7 @@ func TestClusterIdentitiesDerivesSubjectsAndBindingProvenance(t *testing.T) {
 }
 
 func TestClusterIdentitiesExcludeRevokedBindingNamespaces(t *testing.T) {
-	b, rows := identityTestBuilder()
+	b, rows := identityTestBuilder("team-a", "team-b")
 	for _, ns := range []string{"team-a", "team-b"} {
 		gvr := rolebinding.Identity.GVR()
 		rows[gvr] = append(rows[gvr], identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
@@ -102,10 +116,37 @@ func TestClusterIdentitiesExcludeRevokedBindingNamespaces(t *testing.T) {
 	const key = "rbac.authorization.k8s.io/rolebindings"
 	ctx := domainpermissions.WithAllowedResources(t.Context(), "cluster-identities", domainpermissions.AllowedResources{
 		key: true, key + "@": true, key + "@team-a": true, key + "@team-b": false,
+		"rbac.authorization.k8s.io/clusterrolebindings": true,
 	})
 	result := identityTestBuild(t, b, ctx, "?limit=10")
 	require.Len(t, result.Rows, 1)
 	require.Equal(t, "team-a", result.Rows[0].Name)
+	require.Equal(t, ResourceQueryPartial, result.Completeness)
+	require.False(t, result.TotalIsExact)
+	require.False(t, result.FacetsExact)
+	require.Equal(t, []string{"RoleBinding"}, issueKinds(result.Issues))
+}
+
+func TestClusterIdentitiesExportDetectsCoverageChangeWithoutRowChanges(t *testing.T) {
+	b, _ := identityTestBuilder("team-a", "team-b")
+	build := func(confirmed bool) *refresh.Snapshot {
+		const key = "rbac.authorization.k8s.io/rolebindings"
+		access := domainpermissions.AllowedResources{
+			key: true, key + "@": true, key + "@team-a": true, key + "@team-b": confirmed,
+			"rbac.authorization.k8s.io/clusterrolebindings": true,
+		}
+		if !confirmed {
+			access[key+"@team-b?"] = true
+		}
+		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterIdentitiesDomainName, access)
+		snap, err := b.Build(WithClusterMeta(ctx, ClusterMeta{ClusterID: "cluster-a"}), "cluster-a|?limit=10")
+		require.NoError(t, err)
+		return snap
+	}
+	pending, recovered := build(false), build(true)
+	require.NotEqual(t, pending.SourceVersions["object"], recovered.SourceVersions["object"])
+	require.Equal(t, ResourceQueryPartial, pending.Payload.(ClusterIdentitiesSnapshot).Completeness)
+	require.Equal(t, ResourceQueryComplete, recovered.Payload.(ClusterIdentitiesSnapshot).Completeness)
 }
 
 func TestClusterIdentitiesCoverageDoesNotDependOnServiceAccounts(t *testing.T) {

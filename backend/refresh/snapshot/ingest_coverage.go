@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -12,9 +13,8 @@ import (
 )
 
 // Coverage of the ingest stores a serve-time join reads: whether each store
-// has synced and may be read, as a whole or per namespace. Best Practices and
-// the service account Permissions joiner use it to decide what they can show
-// and what they must report as missing.
+// has synced and may be read, as a whole or per namespace. Best Practices,
+// Identities and service account Permissions use it to report gaps.
 
 // storeState is the state of a store a join reads. The states are ordered, so
 // the lower of two is the one that can be trusted less.
@@ -98,6 +98,20 @@ func (c storeCoverage) namespacesIn(state storeState) (names []string, every boo
 	}
 	sort.Strings(names)
 	return names, len(names) == len(c.byNamespace)
+}
+
+func (c storeCoverage) objectIssues(kind string) []ResourceQueryIssue {
+	var notes []string
+	if denied, _ := c.namespacesIn(storeUnreadable); len(denied) > 0 {
+		notes = append(notes, "unavailable in "+strings.Join(denied, ", "))
+	}
+	if pending, _ := c.namespacesIn(storePending); len(pending) > 0 {
+		notes = append(notes, "still syncing in "+strings.Join(pending, ", "))
+	}
+	if len(notes) == 0 {
+		return nil
+	}
+	return []ResourceQueryIssue{{Kind: kind, Message: strings.Join(notes, "; ")}}
 }
 
 type storeAccess func(schema.GroupVersionResource, string) storeState

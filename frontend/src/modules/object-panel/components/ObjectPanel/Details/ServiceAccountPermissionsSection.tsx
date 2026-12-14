@@ -150,17 +150,14 @@ const columns = cf.withColumnSizing([resourceColumn, verbsColumn], {
   verbs: { autoWidth: true },
 });
 
-// One row per named object, so a grant limited to names reads resource/name
-// and never as a grant on every object of the resource.
+// Expand names before merging verbs so overlapping rules share one row per object.
 const grantRows = (rules: RBACRule[]): PermissionRow[] =>
-  buildPermissionRows(rules).flatMap((row) =>
-    row.resourceNames.length <= 1
-      ? [row]
-      : row.resourceNames.map((name) => ({
-          ...row,
-          key: `${row.key}/${name}`,
-          resourceNames: [name],
-        }))
+  buildPermissionRows(
+    rules.flatMap((rule) =>
+      rule.resourceNames?.length
+        ? rule.resourceNames.map((name) => ({ ...rule, resourceNames: [name] }))
+        : [rule]
+    )
   );
 
 function GrantRules({ group }: Readonly<{ group: GrantGroup }>) {

@@ -47,13 +47,18 @@ type ClusterIdentitiesSnapshot struct {
 type ClusterIdentitiesBuilder struct {
 	allowed       domainpermissions.AllowedResources
 	projectedRows func(schema.GroupVersionResource) []interface{}
+	partitions    func(schema.GroupVersionResource) []ingest.PartitionReadiness
 }
 
 func RegisterClusterIdentitiesDomain(reg *domain.Registry, allowed domainpermissions.AllowedResources, manager *ingest.IngestManager) error {
 	if manager == nil {
 		return fmt.Errorf("cluster identities ingest manager is nil")
 	}
-	builder := &ClusterIdentitiesBuilder{allowed: allowed, projectedRows: manager.ObjectMapRows}
+	builder := &ClusterIdentitiesBuilder{
+		allowed:       allowed,
+		projectedRows: manager.ObjectMapRows,
+		partitions:    manager.PartitionReadinessFor,
+	}
 	return reg.Register(refresh.DomainConfig{Name: clusterIdentitiesDomainName, BuildSnapshot: builder.Build})
 }
 
@@ -70,9 +75,8 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 	if base != "" {
 		return nil, fmt.Errorf("identities scope must be cluster-wide")
 	}
-	sources := b.sources(ctx)
-	access := currentStoreAccess(ctx, clusterIdentitiesDomainName, nil)
-	rows := b.collect(meta.ClusterID, sources, access)
+	sources, issues := b.sources(ctx, query)
+	rows := b.collect(meta.ClusterID, sources)
 	adapter := identitiesQueryAdapter()
 	capabilities := newTypedResourceCapabilities(
 		[]string{"kind", "name", "bindings", "grantScopes"},
@@ -81,8 +85,7 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 	)
 	resolved := resolveTypedSnapshotPageViaStore(clusterIdentitiesDomainName, rows, query, adapter,
 		querypageSchemaFromAdapter(adapter, capabilities.SortableFields),
-		newTypedSnapshotPageConfig(capabilities, 1000, "identities", adapter.Kind,
-			typedTableQueryResourceIssues(ctx, clusterIdentitiesDomainName, query, sources)))
+		newTypedSnapshotPageConfig(capabilities, 1000, "identities", adapter.Kind, issues))
 	return &refresh.Snapshot{
 		Domain: clusterIdentitiesDomainName, Scope: scope,
 		Payload:        ClusterIdentitiesSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: resolved.Envelope, Rows: resolved.Rows},
@@ -93,7 +96,7 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 
 // Fingerprint the full, deterministically ordered subject set and source coverage,
 // before filtering or paging, so exports detect changes between page requests.
-func identitySourceVersion(rows []ClusterIdentity, sources []typedTableResourceSource) string {
+func identitySourceVersion(rows []ClusterIdentity, sources []identitySource) string {
 	hash := fnv.New64a()
 	encoder := json.NewEncoder(hash)
 	_ = encoder.Encode(rows)
@@ -101,16 +104,39 @@ func identitySourceVersion(rows []ClusterIdentity, sources []typedTableResourceS
 	return strconv.FormatUint(hash.Sum64(), 16)
 }
 
-func (b *ClusterIdentitiesBuilder) sources(ctx context.Context) []typedTableResourceSource {
+// Keep the partition states with the source so rows, partial results and the
+// export version all use the same decision, even for an empty namespace.
+type identitySource struct {
+	typedTableResourceSource
+	GVR        schema.GroupVersionResource
+	Namespaces map[string]storeState
+}
+
+func (b *ClusterIdentitiesBuilder) sources(ctx context.Context, query typedTableQuery) ([]identitySource, []ResourceQueryIssue) {
 	resources := domainpermissions.CompositionByDomain()[clusterIdentitiesDomainName].Runtime
-	sources := make([]typedTableResourceSource, 0, len(resources))
-	for _, resource := range resources {
-		sources = append(sources, typedTableResourceSource{
+	tables := make([]typedTableResourceSource, len(resources))
+	for i, resource := range resources {
+		tables[i] = typedTableResourceSource{
 			Kind: resource.Kind, Group: resource.Group, Resource: resource.Resource,
 			State: typedTableSourceState(b.allowed.Allows(resource.Group, resource.Resource)), QueryKinds: []string{"User", "Group"},
-		})
+		}
 	}
-	return withTypedTableResourceReadiness(ctx, clusterIdentitiesDomainName, sources)
+
+	access := currentStoreAccess(ctx, clusterIdentitiesDomainName, nil)
+	sources := make([]identitySource, len(resources))
+	var unscoped []typedTableResourceSource
+	var issues []ResourceQueryIssue
+	for i, source := range withTypedTableResourceReadiness(ctx, clusterIdentitiesDomainName, tables) {
+		gvr := schema.GroupVersionResource{Group: source.Group, Version: resources[i].Version, Resource: source.Resource}
+		coverage := coverageOf(b.partitions(gvr)).restrict(gvr, access)
+		sources[i] = identitySource{typedTableResourceSource: source, GVR: gvr, Namespaces: coverage.byNamespace}
+		if coverage.byNamespace == nil || !source.State.servesRows() {
+			unscoped = append(unscoped, source)
+		} else if typedTableQueryNeedsSource(query, source) {
+			issues = append(issues, coverage.objectIssues(source.Kind)...)
+		}
+	}
+	return sources, append(issues, typedTableQueryResourceIssues(ctx, clusterIdentitiesDomainName, query, unscoped)...)
 }
 
 type identityProjection struct {
@@ -118,20 +144,19 @@ type identityProjection struct {
 	node objectmapnode.Node
 }
 
-func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []typedTableResourceSource, access storeAccess) []identityProjection {
+func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []identitySource) []identityProjection {
 	var result []identityProjection
 	for _, source := range sources {
 		if !source.State.servesRows() {
 			continue
 		}
-		gvr := schema.GroupVersionResource{Group: source.Group, Version: "v1", Resource: source.Resource}
-		for _, value := range b.projectedRows(gvr) {
+		for _, value := range b.projectedRows(source.GVR) {
 			node, ok := value.(objectmapnode.Node)
-			if !ok || node.Name == "" || access(gvr, node.Namespace) != storeKnown {
+			if !ok || node.Name == "" || source.Namespaces != nil && source.Namespaces[node.Namespace] != storeKnown {
 				continue
 			}
 			result = append(result, identityProjection{node: node, ref: resourcemodel.ResourceRef{
-				ClusterID: clusterID, Group: source.Group, Version: "v1", Kind: source.Kind,
+				ClusterID: clusterID, Group: source.Group, Version: source.GVR.Version, Kind: source.Kind,
 				Resource: source.Resource, Namespace: node.Namespace, Name: node.Name, UID: node.UID,
 			}})
 		}
@@ -139,8 +164,8 @@ func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []typed
 	return result
 }
 
-func (b *ClusterIdentitiesBuilder) collect(clusterID string, sources []typedTableResourceSource, access storeAccess) []ClusterIdentity {
-	projections := b.projections(clusterID, sources, access)
+func (b *ClusterIdentitiesBuilder) collect(clusterID string, sources []identitySource) []ClusterIdentity {
+	projections := b.projections(clusterID, sources)
 	identities := map[string]*ClusterIdentity{}
 	for _, projection := range projections {
 		collectIdentityBindings(clusterID, identities, projection)

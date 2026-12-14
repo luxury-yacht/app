@@ -194,6 +194,14 @@ func TestServiceAccountPermissionsOnAScopedCluster(t *testing.T) {
 	seedPermissionsCluster(t, server)
 	h := newReflectorHarness(t, server, "", func(cfg *Config) { cfg.AllowedNamespaces = []string{"team-a", "team-b"} })
 
+	// Even with no User or Group in the denied namespace, Identities cannot
+	// claim its list of subjects is exhaustive.
+	result, err := h.subsystem.SnapshotService.Build(t.Context(), "cluster-identities", "c1|")
+	require.NoError(t, err)
+	identities := result.Payload.(snapshot.ClusterIdentitiesSnapshot)
+	require.Equal(t, snapshot.ResourceQueryPartial, identities.Completeness)
+	require.False(t, identities.TotalIsExact)
+
 	section := h.permissions(t)
 
 	require.Equal(t, []string{":ClusterRoleBinding/every-account"}, grantSources(section))

@@ -201,20 +201,6 @@ func (c storeCoverage) forNamespaces(namespaces []string) storeCoverage {
 	return storeCoverage{byNamespace: selected}
 }
 
-func (c storeCoverage) objectIssues(kind string) []ResourceQueryIssue {
-	var notes []string
-	if denied, _ := c.namespacesIn(storeUnreadable); len(denied) > 0 {
-		notes = append(notes, "unavailable in "+strings.Join(denied, ", "))
-	}
-	if pending, _ := c.namespacesIn(storePending); len(pending) > 0 {
-		notes = append(notes, "still syncing in "+strings.Join(pending, ", "))
-	}
-	if len(notes) == 0 {
-		return nil
-	}
-	return []ResourceQueryIssue{{Kind: kind, Message: strings.Join(notes, "; ")}}
-}
-
 // coverage reads a store's partitions. It takes the store's lock, so it is
 // never called under the index's.
 func (i *clusterBestPracticesIndex) coverage(gvr schema.GroupVersionResource) storeCoverage {

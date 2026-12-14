@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/stretchr/testify/require"
@@ -139,6 +141,38 @@ func TestRuntimeAccessChecksNodePodsWithoutRequiringThem(t *testing.T) {
 				permissions.ResourceKey("", "nodes"): true,
 				permissions.ResourceKey("", "pods"):  tc.wantPods,
 			}, decision.AllowedResources)
+		})
+	}
+}
+
+func TestIdentitiesRequireCurrentClusterWideGrants(t *testing.T) {
+	const group = "rbac.authorization.k8s.io"
+	for _, elapsed := range []time.Duration{time.Minute + time.Nanosecond, time.Hour} {
+		t.Run(elapsed.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				outage := false
+				checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+					if outage && resource == "clusterrolebindings" {
+						return false, context.DeadlineExceeded
+					}
+					return true, nil
+				})
+				read := func() AllowedResources {
+					decision, err := NewRuntimeAccess().Check(t.Context(), "cluster-identities", checker)
+					require.NoError(t, err)
+					require.True(t, decision.Allowed)
+					return decision.AllowedResources
+				}
+				require.True(t, read().Allows(group, "clusterrolebindings"))
+				time.Sleep(elapsed)
+				outage = true
+				during := read()
+				require.True(t, during.Allows(group, "rolebindings"))
+				require.False(t, during.Allows(group, "clusterrolebindings"))
+				require.True(t, during.UnconfirmedInNamespace(group, "clusterrolebindings", ""))
+				outage = false
+				require.True(t, read().Allows(group, "clusterrolebindings"))
+			})
 		})
 	}
 }
