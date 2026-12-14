@@ -297,6 +297,10 @@ func TestResourceChecks(t *testing.T) {
 		{"limits imply requests", corev1.ResourceRequirements{Limits: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi"),
 		}}, nil},
+		{"explicit zero requests override limit defaults", corev1.ResourceRequirements{
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("1Gi")},
+			Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("0"), corev1.ResourceMemory: resource.MustParse("0")},
+		}, []CheckID{CheckNoMemoryRequest, CheckNoCPURequest}},
 		{"CPU request only", corev1.ResourceRequirements{Requests: corev1.ResourceList{
 			corev1.ResourceCPU: resource.MustParse("100m"),
 		}}, []CheckID{CheckNoMemoryLimit, CheckNoMemoryRequest}},

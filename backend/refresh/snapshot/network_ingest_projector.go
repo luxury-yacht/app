@@ -88,7 +88,9 @@ func NewServiceIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
 		}
-		if selectsPods {
+		// Attention still tracks the endpoints of Services that publish
+		// unready addresses, but a readiness probe cannot gate their traffic.
+		if selectsPods && !svc.Spec.PublishNotReadyAddresses {
 			bundle.Practices = bestpractices.PodSelector{Selector: metav1.LabelSelector{MatchLabels: maps.Clone(svc.Spec.Selector)}}
 		}
 		return bundle, nil

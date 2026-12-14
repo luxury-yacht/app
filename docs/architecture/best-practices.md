@@ -46,7 +46,8 @@ Why each of the app's own checks earns its place:
 - **No controller to recreate it**: nothing recreates the pod after node loss or eviction.
 - **No readiness probe behind a Service**: the Service sends the pod traffic
   before it is ready, and keeps sending it while it is broken. One readiness
-  probe on any regular container gates the pod.
+  probe on any regular container gates the pod. Services that publish
+  unready addresses bypass this gate and do not establish this check.
 - **Several replicas, no PodDisruptionBudget**: a node drain can evict every
   replica at once. Only Deployments and StatefulSets with more than one desired
   replica (one when unset) are checked; a drain does not evict DaemonSet pods.
@@ -55,7 +56,8 @@ Why each of the app's own checks earns its place:
 - **Memory limit, memory request, BestEffort, CPU request**: the container can
   take its neighbours' memory, the scheduler reserves nothing so the node is
   overcommitted, BestEffort pods are evicted first, and CPU-based autoscaling
-  can't work.
+  can't work. A limit supplies a default request only when the request
+  key is absent. An explicit zero still reserves nothing.
 
 Left out on purpose: missing CPU limits (limits throttle), missing liveness
 probes (a wrong one causes restart loops), single-replica workloads (usually
@@ -81,11 +83,14 @@ intentional), and requests far above usage (live metrics only, no history).
   namespace, Service and PodDisruptionBudget stores. Namespace levels, Service
   selection and budget coverage are joined when findings are served, so a
   label, Service or budget change needs no re-intake.
-  - Services record their selector on their own Practices half, only when the
-    EndpointSlice controller follows it (a selector, not ExternalName, not
-    deleting). Budgets record theirs through the stream descriptor's
+  - Services record their selector in the Practices projection when the
+    EndpointSlice controller follows it and readiness gates traffic.
+    Budgets record theirs through the stream descriptor's
     `PracticesRow`. Selectors match only in the object's own namespace; in
     policy/v1 an empty budget selector covers every pod and a missing one none.
+    Scoped relists stage selector changes and publish the whole batch at
+    the relist boundary. Readers check partition readiness before copying
+    selectors so an initial empty copy cannot inherit a later ready state.
 - **Namespace level.** Each of the namespace's `enforce`, `audit` and `warn`
   labels is a policy at its `<mode>-version` (latest when unset), and a
   Security finding shows when any policy fails it, as each mode's admission
@@ -125,6 +130,8 @@ re-warm restores only partitions that will relist
 ([data layer](data-layer.md)), so no store holds rows from a namespace that
 can't be listed.
 
+The table reports missing Pod and workload coverage per kind and namespace,
+even for an empty result. The Kind and Namespace filters narrow these notices.
 Each Service, budget or namespace case adds an issue to the table's
 partial-data notice ("Namespace: ...", "Service: ...",
 "PodDisruptionBudget: ..."), naming the namespaces when only some are
@@ -140,10 +147,10 @@ access check (`clusterBestPracticesIndex.readable`). A revoked grant is
 detected by revalidation, but a failed rebuild leaves the old generation
 serving, so registration alone is not enough. The view uses the check the
 snapshot service ran before the build; Details, which build in another
-domain, run the same check. A failed check proves neither access nor
-denial, so Details read none of the three sources and treat them as still
-syncing: Security findings and the join checks wait. A failed check makes
-the view keep its last payload, because the build itself fails.
+domain, run the same check. When a review fails, independent sources
+remain usable. An unconfirmed Namespace review withholds Security findings
+until policy is known. If no source can be confirmed readable and a review
+failed, the table returns the error. Details defer the dependent checks.
 For scoped sources, revalidation tracks each partition's LIST and WATCH
 grants, including denials. Each read checks both verbs in the same namespace
 and includes those decisions in the snapshot cache key. A change in one
@@ -194,7 +201,9 @@ otherwise it says it has no active findings.
   on this object (pinned to its UID), this check in this cluster, or everywhere.
   Each view's Ignored dialog lists and restores only its own types; the
   snapshot's `findingTypes` names every check, so ignored checks no object fails
-  are still labelled.
+  are still labelled. Restored objects cannot supersede UID-specific ignores.
+  Live observations can replace an old UID, and a full list can confirm
+  deletions. Automatic cleanup updates both views through the shared store.
 - The table is a standard query-backed table with the standard filter bar:
   Category and Check facets (options in registry order), Kind, Namespace and
   search. Default sort is each object's first cause by `Precedence` (its worst

@@ -260,3 +260,25 @@ func TestAttentionEventSinkSeedRebuildsRestoredSources(t *testing.T) {
 	sink.DeleteBundle(live)
 	require.Empty(t, findingNames(restored))
 }
+
+func TestAttentionSpillCannotPruneAnIgnoreForANewerPod(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, time.Now)
+	t.Cleanup(index.stopForTest)
+	sink := attentionBundleSink{index: index, owner: PodGVR.String(), source: attentionSourcePod}
+	ref := attentionTestRef("Pod", "apps", "web")
+	ref.UID = "current"
+	rule := AttentionObjectFindingIgnore{Ref: ref, FindingType: "best-practice-image-tag"}
+	index.SetIgnoreRules(AttentionIgnoreRules{ObjectFindings: []AttentionObjectFindingIgnore{rule}})
+	var pruned []resourcemodel.ResourceRef
+	index.SetIgnoredObjectPruner(func(ref resourcemodel.ResourceRef) { pruned = append(pruned, ref) })
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: ref.Namespace, UID: "older"}}
+	project := NewPodIngestProjector(meta, PodOwnerSources{})
+	sink.SeedBundles([]ingest.Bundle{projectedBundle(t, project, pod)})
+	require.Equal(t, []AttentionObjectFindingIgnore{rule}, index.IgnoreRules().ObjectFindings)
+	require.Empty(t, pruned)
+	pod.UID = "newer"
+	sink.ReplaceBundles([]ingest.Bundle{projectedBundle(t, project, pod)})
+	require.Empty(t, index.IgnoreRules().ObjectFindings)
+	require.Equal(t, []resourcemodel.ResourceRef{ref}, pruned)
+}

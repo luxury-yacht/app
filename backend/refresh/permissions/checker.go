@@ -239,6 +239,15 @@ func (c *Checker) CanInNamespace(ctx context.Context, group, resource, verb, nam
 	return c.canInNamespace(ctx, group, resource, verb, namespace, true)
 }
 
+// ConfirmInNamespace requires a current decision before a reflector can
+// restore cached rows. A review failure leaves the partition unconfirmed.
+func (c *Checker) ConfirmInNamespace(ctx context.Context, group, resource, verb, namespace string) (Decision, error) {
+	if c == nil {
+		return Decision{}, fmt.Errorf("permission checker not initialized")
+	}
+	return c.canInNamespace(ctx, group, resource, verb, namespace, false)
+}
+
 // ScopedListWatch checks the same namespace pairs as the partitioned
 // reflectors. An expired grant cannot authorize a cached partition. A nil
 // map means the resource has a single cluster-wide source.
@@ -253,9 +262,9 @@ func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (
 	var firstErr error
 	for _, ns := range scope {
 		wg.Go(func() {
-			decision, err := c.canInNamespace(ctx, group, resource, "list", ns, false)
+			decision, err := c.ConfirmInNamespace(ctx, group, resource, "list", ns)
 			if err == nil && decision.Allowed {
-				decision, err = c.canInNamespace(ctx, group, resource, "watch", ns, false)
+				decision, err = c.ConfirmInNamespace(ctx, group, resource, "watch", ns)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -329,10 +338,21 @@ func (c *Checker) doBackgroundRefresh(ctx context.Context, key, group, resource,
 
 // Foreground and background callers share both the flight and its result type.
 func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, namespace string) (bool, error) {
-	value, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+	ctx = ensureContext(ctx)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	// A restore can join a longer-lived background review. Cancellation
+	// stops this caller waiting without cancelling the other caller's work.
+	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
 		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 	})
-	return value.(bool), err
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case result := <-done:
+		return result.Val.(bool), result.Err
+	}
 }
 
 func (c *Checker) cacheKey(group, resource, verb, namespace string) (string, error) {

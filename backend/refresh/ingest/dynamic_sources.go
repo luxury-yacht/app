@@ -65,7 +65,7 @@ func (m *IngestManager) ReconcileDynamicCatalogSource(spec DynamicCatalogSpec, p
 func (m *IngestManager) completeDynamicAdmission(request *dynamicAdmission, project CatalogProjector) bool {
 	allowed := make([]string, 0, len(request.namespaces))
 	for _, namespace := range request.namespaces {
-		if ingestNamespacePermitted(request.spec.GVR, namespace, request.filter) {
+		if ingestNamespacePermitted(lifecycle.Context(request.runDone), request.spec.GVR, namespace, request.filter) {
 			allowed = append(allowed, namespace)
 		}
 	}

@@ -35,6 +35,12 @@ func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) b
 	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
 }
 
+// Unconfirmed distinguishes a transient review error from a denial. This
+// matters for policy sources where denial selects an explicit fallback.
+func (a AllowedResources) Unconfirmed(group, resource string) bool {
+	return a[permissions.ResourceKey(group, resource)+"?"]
+}
+
 // WithAllowedResources stores the per-resource runtime permission decision for
 // one domain on the request context so snapshot builders can omit revoked
 // resource families without re-running their own SSAR checks.
@@ -185,27 +191,34 @@ func (a RuntimeAccess) Check(ctx context.Context, domainName string, checker *pe
 
 func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, bool, error) {
 	allowedResources := make(AllowedResources, len(policy.Runtime))
-	anyAllowed := false
-	allAllowed := true
+	var reviewErr error
+	anyAllowed, allAllowed := false, true
 	for _, req := range policy.Runtime {
 		allowed, err := allowedResources.check(ctx, checker, req, policy.TrackPartitions)
-		if err != nil {
+		key := permissions.ResourceKey(req.Group, req.Resource)
+		if err != nil && (policy.Mode != ModeAny || ctx.Err() != nil) {
 			return nil, false, err
 		}
-		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
-		anyAllowed = anyAllowed || allowed
-		if !allowed {
-			allAllowed = false
+		if err != nil {
+			reviewErr = err
+			allowedResources[key+"?"] = true
 		}
+		allowedResources[key] = allowed
+		anyAllowed = anyAllowed || allowed
+		allAllowed = allAllowed && allowed
 	}
 	recordOptionalResources(ctx, checker, policy.Optional, allowedResources)
-	if policy.Mode == ModeOptional {
+	switch policy.Mode {
+	case ModeOptional:
 		return allowedResources, true, nil
+	case ModeAny:
+		if anyAllowed {
+			return allowedResources, true, nil
+		}
+		return allowedResources, false, reviewErr
+	default:
+		return allowedResources, allAllowed, nil
 	}
-	if policy.Mode == ModeAny {
-		return allowedResources, anyAllowed, nil
-	}
-	return allowedResources, allAllowed, nil
 }
 
 func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {

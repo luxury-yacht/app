@@ -503,3 +503,36 @@ func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
 	outage = false
 	require.True(t, read()["dev"])
 }
+
+func TestRestoreCanStopWaitingForASharedPermissionReview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+			<-release
+			return true, nil
+		})
+		original := make(chan Decision, 1)
+		go func() {
+			granted, _ := checker.Can(t.Context(), "", "pods", "list")
+			original <- granted
+		}()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := checker.ConfirmInNamespace(ctx, "", "pods", "list", "")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		default:
+			t.Error("cancelled restore is waiting for another caller's review")
+		}
+		close(release)
+		require.True(t, (<-original).Allowed)
+	})
+}

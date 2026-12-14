@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -138,9 +139,12 @@ func (r *Registry) SpillMaintainedStores(dir string) error {
 // added domain) — the normal cold-start case, not an error. Other errors are joined.
 // Restored rows may be stale; the fresh reflectors' relists, and ReconcileMaintainedStores
 // for stores that implement Reconciler, reconcile them after the fresh sync.
-func (r *Registry) RestoreMaintainedStores(dir string) error {
+func (r *Registry) RestoreMaintainedStores(ctx context.Context, dir string) error {
 	var errs []error
 	for _, ns := range r.maintainedSnapshot() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		path := spillFileName(dir, ns.name)
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			continue

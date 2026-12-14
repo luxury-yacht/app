@@ -212,7 +212,7 @@ func (g *permissionGate) registerListDomain(ctx context.Context, cfg listDomainC
 		return cfg.register(g.listAllowedByKey(results))
 	}
 
-	if len(errs) == 0 && allowed {
+	if allowed && (cfg.allowAny || len(errs) == 0) {
 		return cfg.register(g.listAllowedByKey(results))
 	}
 
@@ -255,13 +255,9 @@ func (g *permissionGate) registerListWatchDomain(ctx context.Context, cfg listWa
 func (g *permissionGate) fallbackEligible(cfg listWatchDomainConfig, results []listWatchCheckResult, fallbackResults []listCheckResult) bool {
 	if cfg.fallbackAllowAny {
 		for _, result := range fallbackResults {
-			if result.err != nil || !result.allowed {
-				continue
+			if result.err == nil && result.allowed && g.listWatchErrFor(results, result.check.group, result.check.resource) == nil {
+				return true
 			}
-			if g.listWatchErrFor(results, result.check.group, result.check.resource) != nil {
-				continue
-			}
-			return true
 		}
 		return false
 	}

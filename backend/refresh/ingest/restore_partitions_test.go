@@ -74,12 +74,12 @@ func TestRestoreKeepsOnlyPartitionsThatWillRelist(t *testing.T) {
 	spill := spillScopedConfigMaps(t, "team-a", "team-b", "team-x")
 
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b", "team-c")
-	after.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+	after.SetPermissionFilter(func(_ context.Context, _, resource, namespace string) PartitionAccess {
 		return allowedWhen(resource != "configmaps" || namespace != "team-b")
 	})
 	seeder := &recordingScopedSeeder{}
 	require.True(t, after.AddBundleSink(restoreConfigMaps, seeder))
-	after.RestoreStores(spill)
+	require.NoError(t, after.RestoreStores(t.Context(), spill))
 	require.Equal(t, scopedSeed{namespaces: []string{"team-a"}, rows: 1}, seeder.seed,
 		"only a namespace the spill listed and that will relist is a known baseline")
 
@@ -113,7 +113,7 @@ func TestRestoreOfScopedSpillIntoClusterWideStoreRelists(t *testing.T) {
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
 	seeder := &recordingScopedSeeder{}
 	require.True(t, after.AddBundleSink(restoreConfigMaps, seeder))
-	after.RestoreStores(spill)
+	require.NoError(t, after.RestoreStores(t.Context(), spill))
 
 	store := after.StoreFor(restoreConfigMaps)
 	require.Equal(t, []string{"team-a"}, storedNamespaces(store), "the rows are a valid warm paint")
@@ -132,7 +132,7 @@ func TestRespillOfUncoveredRestoreClaimsNoBaseline(t *testing.T) {
 	respill := func(t *testing.T, spill string, namespaces ...string) string {
 		t.Helper()
 		mgr := NewIngestManager(testMeta, unreachableKube(t), nil, nil, namespaces...)
-		mgr.RestoreStores(spill)
+		require.NoError(t, mgr.RestoreStores(t.Context(), spill))
 		dir := t.TempDir()
 		require.NoError(t, mgr.SpillStores(dir))
 		return dir
@@ -143,7 +143,7 @@ func TestRespillOfUncoveredRestoreClaimsNoBaseline(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			after := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
-			after.RestoreStores(spill)
+			require.NoError(t, after.RestoreStores(t.Context(), spill))
 			require.Equal(t, "", after.entries[restoreConfigMaps].parts[0].resumeRV)
 			require.False(t, after.StoreFor(restoreConfigMaps).HasSynced())
 		})
@@ -211,7 +211,7 @@ func TestRestoreKeepsNothingCachedWhereAccessIsUnconfirmed(t *testing.T) {
 	spill := spillScopedConfigMaps(t, "team-a", "team-b")
 
 	mgr := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b")
-	mgr.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, _, resource, namespace string) PartitionAccess {
 		if resource == "configmaps" && namespace == "team-b" {
 			return PartitionUnconfirmed
 		}
@@ -219,7 +219,7 @@ func TestRestoreKeepsNothingCachedWhereAccessIsUnconfirmed(t *testing.T) {
 	})
 	retainer := &recordingRetainer{}
 	require.True(t, mgr.AddBundleSink(restoreConfigMaps, retainer))
-	mgr.RestoreStores(spill)
+	require.NoError(t, mgr.RestoreStores(t.Context(), spill))
 
 	require.Equal(t, []string{"team-a"}, storedNamespaces(mgr.StoreFor(restoreConfigMaps)))
 	require.Equal(t, map[string]refresh.ResourceReadiness{
@@ -242,7 +242,7 @@ func TestRestoreKeepsNothingCachedWhereAccessIsUnconfirmed(t *testing.T) {
 func TestRestoreTellsSinksWhatTheyMayKeepBeforeStart(t *testing.T) {
 	spill := spillScopedConfigMaps(t, "team-a", "team-b")
 	mgr := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "team-a", "team-b")
-	mgr.SetPermissionFilter(func(_, resource, namespace string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, _, resource, namespace string) PartitionAccess {
 		return allowedWhen(resource != "configmaps" || namespace != "team-b")
 	})
 	spilled := &recordingRetainer{}
@@ -251,8 +251,29 @@ func TestRestoreTellsSinksWhatTheyMayKeepBeforeStart(t *testing.T) {
 	require.True(t, mgr.AddBundleSink(restoreSecrets, unspilled))
 	require.NoError(t, os.Remove(filepath.Join(spill, ingestSpillFileName(restoreSecrets))))
 
-	mgr.RestoreStores(spill)
+	require.NoError(t, mgr.RestoreStores(t.Context(), spill))
 
 	require.Equal(t, [][]string{{"team-a"}}, spilled.calls())
 	require.Equal(t, [][]string{nil}, unspilled.calls())
+}
+
+func TestRestoreCancellationStopsActiveReviewAndSkipsRemainingPartitions(t *testing.T) {
+	spill := spillScopedConfigMaps(t, "a", "b", "c")
+	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil, "a", "b", "c")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	after.SetPermissionFilter(func(review context.Context, _, resource, _ string) PartitionAccess {
+		if resource == "configmaps" {
+			calls++
+			cancel()
+			if review.Err() == nil {
+				t.Error("review remained active after build cancellation")
+			}
+		}
+		return PartitionAllowed
+	})
+	require.ErrorIs(t, after.RestoreStores(ctx, spill), context.Canceled)
+	require.Equal(t, 1, calls)
+	require.Empty(t, after.StoreFor(restoreConfigMaps).ListKeys())
 }

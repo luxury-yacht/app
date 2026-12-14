@@ -269,7 +269,11 @@ func (i *clusterBestPracticesIndex) ringLocked() {
 func (i *clusterBestPracticesIndex) relistEnded(owner, namespace string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if _, seen := i.relisted[owner][namespace]; seen {
+	i.relistEndedLocked(owner, namespace, false)
+}
+
+func (i *clusterBestPracticesIndex) relistEndedLocked(owner, namespace string, changed bool) {
+	if _, seen := i.relisted[owner][namespace]; seen && !changed {
 		return
 	}
 	if i.relisted[owner] == nil {
@@ -567,8 +571,8 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	resolved := resolveTypedSnapshotPageViaStore(clusterBestPracticesDomainName, rows, query, adapter,
 		querypageSchemaFromAdapter(adapter, capabilities.SortableFields),
 		newTypedSnapshotPageConfig(capabilities, config.SnapshotClusterBestPracticesEntryLimit, "findings", adapter.Kind,
-			slices.Concat(typedTableQueryResourceIssues(ctx, clusterBestPracticesDomainName, query, b.sources),
-				bestPracticeNamespaceIssues(levels), join.issues())))
+			slices.Concat(b.objectIssues(ctx, query, readable.access),
+				bestPracticeNamespaceIssues(levels), join.forNamespaces(query.Request.Namespaces).issues())))
 	snapshotScope := ""
 	if query.Enabled {
 		snapshotScope = refresh.JoinClusterScope(clusterID, trimmed)
@@ -586,6 +590,31 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 		},
 		Stats: resolved.Stats,
 	}, nil
+}
+
+// A kind can be ready across all launched reflectors while access to
+// another namespace was skipped or revoked. Check coverage even when the
+// selected namespace supplies no rows.
+func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query typedTableQuery, access bestPracticeAccess) []ResourceQueryIssue {
+	byKind := make(map[string]schema.GroupVersionResource)
+	for _, source := range bestPracticeObjectSources() {
+		byKind[source.kind] = source.gvr
+	}
+	var unscoped []typedTableResourceSource
+	var issues []ResourceQueryIssue
+	for _, source := range b.sources {
+		if !typedTableQueryNeedsSource(query, source) {
+			continue
+		}
+		coverage := b.index.sourceCoverage(byKind[source.Kind], access)
+		if coverage.byNamespace == nil || !source.State.servesRows() {
+			unscoped = append(unscoped, source)
+			continue
+		}
+		coverage = coverage.forNamespaces(query.Request.Namespaces)
+		issues = append(issues, coverage.objectIssues(source.Kind)...)
+	}
+	return append(issues, typedTableQueryResourceIssues(ctx, clusterBestPracticesDomainName, query, unscoped)...)
 }
 
 // bestPracticeReadable is, for each optional source, the most one read may
@@ -606,8 +635,12 @@ type bestPracticeReadable struct {
 // source is unconfirmed: none is read, and what depends on one waits.
 func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
 	access := i.currentAccess(ctx)
+	namespaces := access(NamespaceGVR, "")
+	if namespaces == bestPracticeStoreKnown && !i.namespacesReadable {
+		namespaces = bestPracticeStoreUnreadable
+	}
 	return bestPracticeReadable{
-		namespaces: min(registeredState(i.namespacesReadable), access(NamespaceGVR, "")),
+		namespaces: namespaces,
 		services:   i.selectorCoverage(&i.services, access),
 		budgets:    i.selectorCoverage(&i.budgets, access),
 		access:     access,
@@ -636,6 +669,9 @@ func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPract
 		allowed, ok = decision.AllowedResources, len(decision.AllowedResources) > 0
 	}
 	return func(gvr schema.GroupVersionResource, namespace string) bestPracticeStoreState {
+		if allowed.Unconfirmed(gvr.Group, gvr.Resource) {
+			return bestPracticeStorePending
+		}
 		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
 	}
 }
@@ -649,6 +685,9 @@ func (i *clusterBestPracticesIndex) namespaceLevels(readable bestPracticeStoreSt
 	// Namespaces are cluster-scoped: one partition covers every namespace, and
 	// their sink sees every full relist and tracks the sync itself, which also
 	// rings the first sync.
+	if readable == bestPracticeStorePending {
+		return bestPracticeStorePending
+	}
 	if i.coverage(NamespaceGVR).in("") == bestPracticeStoreUnreadable {
 		return bestPracticeStoreUnreadable
 	}

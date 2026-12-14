@@ -553,27 +553,37 @@ func (i *clusterAttentionIndex) UpsertSource(owner string, record attentionSourc
 		return
 	}
 	i.mu.Lock()
-	pruned := i.upsertSourceLocked(owner, record, i.now())
+	pruned := i.upsertSourceLocked(owner, record, i.now(), true)
 	pruner := i.ignoredObjectPruner
 	i.armTimerLocked()
 	i.mu.Unlock()
 	pruneAttentionRefs(pruner, pruned)
 }
 
+// A live observation can supersede an earlier UID. Only a full LIST
+// additionally proves that a missing object has gone away.
+type attentionObservation uint8
+
+const (
+	attentionRestored attentionObservation = iota
+	attentionObserved
+	attentionListed
+)
+
 func (i *clusterAttentionIndex) ReplaceSource(owner string, records []attentionSourceRecord) {
-	i.replaceSource(owner, records, true)
+	i.replaceSource(owner, records, attentionListed)
 }
 
-func (i *clusterAttentionIndex) replaceSource(owner string, records []attentionSourceRecord, pruneMissingIgnores bool) {
+func (i *clusterAttentionIndex) replaceSource(owner string, records []attentionSourceRecord, observation attentionObservation) {
 	if i == nil || strings.TrimSpace(owner) == "" {
 		return
 	}
 	i.mu.Lock()
-	replacement := newAttentionSourceReplacement(records, i.now(), pruneMissingIgnores)
+	replacement := newAttentionSourceReplacement(records, i.now(), observation)
 	i.upsertReplacementRecords(owner, records, replacement)
 	i.removeMissingReplacementSources(owner, replacement)
 	i.removeMissingReplacementFindings(owner, replacement)
-	if pruneMissingIgnores {
+	if observation == attentionListed {
 		i.pruneMissingReplacementIgnores(owner, replacement)
 	}
 	i.owners[owner] = replacement.want
@@ -584,18 +594,16 @@ func (i *clusterAttentionIndex) replaceSource(owner string, records []attentionS
 }
 
 type attentionSourceReplacement struct {
-	// pruneIgnores is false when an object's absence from the records does not prove it
-	// was deleted, so saved ignores must survive the replacement.
-	pruneIgnores       bool
+	observation        attentionObservation
 	want               map[string]struct{}
 	presentIgnoredKeys map[string]struct{}
 	pruned             []resourcemodel.ResourceRef
 	now                time.Time
 }
 
-func newAttentionSourceReplacement(records []attentionSourceRecord, now time.Time, pruneIgnores bool) *attentionSourceReplacement {
+func newAttentionSourceReplacement(records []attentionSourceRecord, now time.Time, observation attentionObservation) *attentionSourceReplacement {
 	return &attentionSourceReplacement{
-		pruneIgnores:       pruneIgnores,
+		observation:        observation,
 		want:               make(map[string]struct{}, len(records)),
 		presentIgnoredKeys: make(map[string]struct{}, len(records)),
 		pruned:             make([]resourcemodel.ResourceRef, 0),
@@ -615,7 +623,7 @@ func (i *clusterAttentionIndex) upsertReplacementRecords(
 		key := attentionRefKey(record.Ref)
 		replacement.want[key] = struct{}{}
 		replacement.presentIgnoredKeys[attentionIgnoredObjectKey(record.Ref)] = struct{}{}
-		replacement.pruned = append(replacement.pruned, i.upsertSourceLocked(owner, record, replacement.now)...)
+		replacement.pruned = append(replacement.pruned, i.upsertSourceLocked(owner, record, replacement.now, replacement.observation != attentionRestored)...)
 	}
 }
 
@@ -629,7 +637,7 @@ func (i *clusterAttentionIndex) removeMissingReplacementSources(
 		}
 		state := i.sources[key]
 		i.deleteSourceLocked(owner, key)
-		if replacement.pruneIgnores && !i.finalizerConfirmsObjectLocked(state.record.Ref) && i.pruneIgnoredObjectLocked(state.record.Ref) {
+		if replacement.observation == attentionListed && !i.finalizerConfirmsObjectLocked(state.record.Ref) && i.pruneIgnoredObjectLocked(state.record.Ref) {
 			replacement.pruned = append(replacement.pruned, state.record.Ref)
 		}
 	}
@@ -752,7 +760,7 @@ func (i *clusterAttentionIndex) Reconcile() {
 	}
 	i.mu.Unlock()
 	for _, owner := range unavailableOwners {
-		i.replaceSource(owner, nil, false)
+		i.replaceSource(owner, nil, attentionRestored)
 	}
 }
 
@@ -842,7 +850,7 @@ func (i *clusterAttentionIndex) ReplaceReportedStatuses(statuses []objectcatalog
 			ReportedStatuses: status.Statuses, AgeTimestamp: status.CreationTimestamp,
 		})
 	}
-	i.replaceSource(attentionReportedStatusOwner, records, false)
+	i.replaceSource(attentionReportedStatusOwner, records, attentionObserved)
 }
 
 func attentionRefBelongsToCluster(ref resourcemodel.ResourceRef, clusterID string) bool {
@@ -888,13 +896,16 @@ func finalizerAttentionFinding(blocker objectcatalog.FinalizerBlocker) Attention
 	}
 }
 
-func (i *clusterAttentionIndex) upsertSourceLocked(owner string, record attentionSourceRecord, now time.Time) []resourcemodel.ResourceRef {
+func (i *clusterAttentionIndex) upsertSourceLocked(owner string, record attentionSourceRecord, now time.Time, live bool) []resourcemodel.ResourceRef {
 	key := attentionRefKey(record.Ref)
 	previous := i.sources[key]
-	pruned := i.pruneSupersededIgnoresLocked(record.Ref)
-	if previous.owner != "" && attentionIgnoredObjectKey(previous.record.Ref) != attentionIgnoredObjectKey(record.Ref) &&
-		i.pruneIgnoredObjectLocked(previous.record.Ref) {
-		pruned = append(pruned, previous.record.Ref)
+	var pruned []resourcemodel.ResourceRef
+	if live {
+		pruned = i.pruneSupersededIgnoresLocked(record.Ref)
+		if previous.owner != "" && attentionIgnoredObjectKey(previous.record.Ref) != attentionIgnoredObjectKey(record.Ref) &&
+			i.pruneIgnoredObjectLocked(previous.record.Ref) {
+			pruned = append(pruned, previous.record.Ref)
+		}
 	}
 	if previous.owner != "" && previous.owner != owner {
 		delete(i.owners[previous.owner], key)
@@ -1430,7 +1441,7 @@ func (s attentionBundleSink) SeedBundles(bundles []ingest.Bundle) {
 			return
 		}
 	}
-	s.index.replaceSource(s.owner, attentionRecordsFromBundles(s.source, bundles), false)
+	s.index.replaceSource(s.owner, attentionRecordsFromBundles(s.source, bundles), attentionRestored)
 }
 
 // attentionBundleCarriesSource reports whether a stored bundle still holds

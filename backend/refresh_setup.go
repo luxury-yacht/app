@@ -324,7 +324,10 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 	// starts feeding (cross-restart cold-start, Tier 2.5 stage 2). Shared by every build
 	// path — initial start, selection update, and auth/governor re-warm. The start paths call
 	// ReconcileMaintainedStores after Manager.Start returns.
-	a.restoreClusterSpill(clusterMeta.ID, subsystem)
+	if err := a.restoreClusterSpill(buildCtx, clusterMeta.ID, subsystem); err != nil {
+		a.stopRefreshGeneration(clusterMeta.ID, subsystem)
+		return nil, err
+	}
 	return subsystem, nil
 }
 

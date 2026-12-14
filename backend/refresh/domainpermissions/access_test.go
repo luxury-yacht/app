@@ -166,7 +166,7 @@ func TestBestPracticesDoNotCombineListAndWatchAcrossNamespaces(t *testing.T) {
 	}
 }
 
-func TestBestPracticesDoNotAuthorizeAStoreWhenEveryPartitionCheckFails(t *testing.T) {
+func TestBestPracticesKeepOtherStoresWhenOneSourceCannotBeChecked(t *testing.T) {
 	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
 		if resource == "services" {
 			return false, context.DeadlineExceeded
@@ -175,6 +175,16 @@ func TestBestPracticesDoNotAuthorizeAStoreWhenEveryPartitionCheckFails(t *testin
 	})
 	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
 	decision, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	require.True(t, decision.AllowedResources.AllowsInNamespace("", "pods", "dev"))
+	require.False(t, decision.AllowedResources.Allows("", "services"))
+}
+
+func TestBestPracticesAllUnconfirmedIsAnErrorInsteadOfADenial(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(context.Context, string, string, string, string) (bool, error) {
+		return false, context.DeadlineExceeded
+	})
+	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.False(t, decision.Allowed)
 }

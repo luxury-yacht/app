@@ -145,7 +145,7 @@ func TestSpillRestoreStoresSetsResumeRV(t *testing.T) {
 	dstEntry := &entry{store: storeB, example: resumeCM("ex", "0")}
 	dstEntry.parts = []*ingestPart{{namespace: "", view: storeB.PartitionView("")}}
 	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): dstEntry}}
-	dst.RestoreStores(dir)
+	require.NoError(t, dst.RestoreStores(t.Context(), dir))
 
 	require.Equal(t, "11", dstEntry.parts[0].resumeRV, "restore sets resumeRV from the persisted store RV")
 	require.Equal(t, 2, len(storeB.List()), "restore repopulates the store full")
@@ -160,7 +160,7 @@ func TestRestoreStoresNoFileLeavesResumeUnset(t *testing.T) {
 	e.parts = []*ingestPart{{namespace: "", view: store.PartitionView("")}}
 	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): e}}
 
-	dst.RestoreStores(t.TempDir()) // empty dir — no spill file
+	require.NoError(t, dst.RestoreStores(t.Context(), t.TempDir())) // empty dir — no spill file
 
 	require.Equal(t, "", e.parts[0].resumeRV, "no spill file → resumeRV stays empty → full sync")
 	require.False(t, store.HasSynced())
@@ -195,7 +195,7 @@ func TestSpillRestoreStoresKeepsPracticesHalf(t *testing.T) {
 	dstEntry := &entry{store: storeB, example: resumeCM("ex", "0")}
 	dstEntry.parts = []*ingestPart{{namespace: "", view: storeB.PartitionView("")}}
 	dst := &IngestManager{entries: map[schema.GroupVersionResource]*entry{cmGVR(): dstEntry}}
-	dst.RestoreStores(dir)
+	require.NoError(t, dst.RestoreStores(t.Context(), dir))
 
 	require.Equal(t, "10", dstEntry.parts[0].resumeRV)
 	rows := storeB.List()

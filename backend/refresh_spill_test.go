@@ -97,7 +97,7 @@ func TestAppClusterStoresSpillRestoreRoundTrip(t *testing.T) {
 	reg2 := domain.New()
 	target := &spillFake{}
 	reg2.RegisterMaintainedStore("namespace-config", target)
-	app.Refresh.restoreClusterSpill("cluster-1", &system.Subsystem{Registry: reg2, IngestManager: newSpillTestIngestManager()})
+	require.NoError(t, app.Refresh.restoreClusterSpill(t.Context(), "cluster-1", &system.Subsystem{Registry: reg2, IngestManager: newSpillTestIngestManager()}))
 
 	require.Equal(t, []string{"cm-a", "cm-b"}, target.restored, "re-warm restores what Cold spilled")
 }
@@ -116,7 +116,7 @@ func TestAppClusterSpillRestoresNoMaintainedStoreWithoutTheIngestRestore(t *test
 	reg2 := domain.New()
 	target := &spillFake{}
 	reg2.RegisterMaintainedStore("namespace-config", target)
-	app.Refresh.restoreClusterSpill("cluster-1", &system.Subsystem{Registry: reg2})
+	require.NoError(t, app.Refresh.restoreClusterSpill(t.Context(), "cluster-1", &system.Subsystem{Registry: reg2}))
 
 	require.Empty(t, target.restored)
 }
@@ -227,4 +227,18 @@ func TestRetiringGenerationClosesOnlyItsOwnMappings(t *testing.T) {
 	app.Refresh.stopRefreshGeneration("cluster-a", next)
 	require.Equal(t, 1, oldClosed)
 	require.Equal(t, 1, nextClosed)
+}
+
+func TestSpillRejectsPreviousProjectionSchemaWithinSameVersion(t *testing.T) {
+	app := newRefreshCoordinatorTestFixture(t)
+	app.Refresh.spillRoot = t.TempDir()
+	app.Refresh.spillFormat = "dev"
+	require.NoError(t, os.WriteFile(filepath.Join(app.Refresh.spillRoot, spillFormatMarkerFile), []byte("dev"), 0600))
+	dir, err := app.Refresh.clusterIngestSpillDir("cluster-a")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	file := filepath.Join(dir, "core.v1.pods.bundles")
+	require.NoError(t, os.WriteFile(file, []byte("previous schema"), 0600))
+	app.Refresh.resetSpillRootForFormat()
+	require.NoFileExists(t, file)
 }

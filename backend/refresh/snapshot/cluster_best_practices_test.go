@@ -1071,10 +1071,102 @@ func TestBestPracticesFollowNamespaceRevocation(t *testing.T) {
 	after, newKey := read(true)
 	require.NotEqual(t, oldKey, newKey)
 	require.Nil(t, bestPracticeRow(after, "Deployment", "dev-web"))
+	require.Contains(t, bestPracticeIssueKinds(after), "Deployment")
 	want := []string{string(bestpractices.CheckHostNamespaces)}
 	require.Equal(t, want, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "prod-web")))
 	details := f.details(t, prod, DeploymentGVK)
 	require.Equal(t, want, bestPracticeDetailTypes(details.Findings))
 	require.Equal(t, []string{"Service", "PodDisruptionBudget"}, issueKinds(details.Issues))
 	require.Empty(t, f.details(t, dev, DeploymentGVK).Issues)
+}
+
+func TestBestPracticesReadinessDependsOnServicesThatRespectReadiness(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
+	web := joinDeployment("apps", "web", 1, false)
+	f.syncDeployments(t, web)
+	publish := joinService("apps", "discovery", map[string]string{"app": "web"})
+	publish.Spec.PublishNotReadyAddresses = true
+	f.syncServices(t, publish)
+	require.Empty(t, f.build(t, nil, "?limit=50").Rows)
+	require.Empty(t, f.details(t, web, DeploymentGVK).Findings)
+
+	ordinary := joinService("apps", "http", publish.Spec.Selector)
+	f.syncServices(t, publish, ordinary)
+	require.Equal(t, []string{string(bestpractices.CheckNoReadinessProbe)}, bestPracticeDetailTypes(f.details(t, web, DeploymentGVK).Findings))
+}
+
+func TestBestPracticesReportsOnlyMissingCoverageInRequestedNamespacesAndKinds(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t)
+	f.parts[DeploymentGVR] = []ingest.PartitionReadiness{
+		{Namespace: "restricted", State: refresh.ResourceReadinessUnavailable},
+		{Namespace: "ready", State: refresh.ResourceReadinessReady},
+		{Namespace: "loading", State: refresh.ResourceReadinessPending},
+	}
+	all := f.build(t, nil, "?limit=10")
+	require.Empty(t, all.Rows)
+	require.Equal(t, ResourceQueryPartial, all.Completeness)
+	require.False(t, all.TotalIsExact)
+	require.Equal(t, []string{"Deployment"}, bestPracticeIssueKinds(all))
+	require.Contains(t, all.Issues[0].Message, "restricted")
+	require.Contains(t, all.Issues[0].Message, "loading")
+	for _, filter := range []string{"namespaces=ready", "kinds=Pod", "kinds=Pod&namespaces=restricted"} {
+		page := f.build(t, nil, "?limit=10&"+filter)
+		require.Empty(t, page.Issues, filter)
+		require.Equal(t, ResourceQueryComplete, page.Completeness, filter)
+	}
+	for _, ns := range []string{"restricted", "loading"} {
+		page := f.build(t, nil, "?limit=10&kinds=Deployment&namespaces="+ns)
+		require.Equal(t, []string{"Deployment"}, bestPracticeIssueKinds(page))
+		require.Equal(t, ResourceQueryPartial, page.Completeness)
+	}
+	f.parts[ServiceGVR] = f.parts[DeploymentGVR]
+	require.Empty(t, f.build(t, nil, "?limit=10&namespaces=ready").Issues)
+}
+
+func TestBestPracticesReadersNeverSeeHalfASelectorRelist(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t)
+	web := joinDeployment("apps", "web", 3, true)
+	f.syncDeployments(t, web)
+	selector := &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}
+	before := joinBudget("apps", "old", selector)
+	f.syncBudgets(before)
+	sink := f.index.budgetSink()
+	// One read acquired readiness just before the scoped store began replacing
+	// one matching budget with another. It must see a complete selection.
+	sink.BeginRelist("apps")
+	sink.DeleteBundle(f.budgetBundle(before))
+	require.Empty(t, f.build(t, nil, "?limit=10").Rows)
+	require.Empty(t, f.details(t, web, DeploymentGVK).Findings)
+	after := f.budgetBundle(joinBudget("apps", "new", selector))
+	sink.UpsertBundle(after)
+	sink.EndRelist("apps")
+	require.Empty(t, f.build(t, nil, "?limit=10").Rows)
+	sink.BeginRelist("apps")
+	sink.DeleteBundle(after)
+	sink.EndRelist("apps")
+	require.Equal(t, []string{string(bestpractices.CheckNoDisruptionBudget)}, bestPracticeDetailTypes(f.details(t, web, DeploymentGVK).Findings))
+}
+
+func TestBestPracticesMissingNamespaceReviewPreservesIndependentChecks(t *testing.T) {
+	f := newBestPracticesFixture(t, false)
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+		if resource == "namespaces" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+		return domainpermissions.NewRuntimeAccess().Check(ctx, clusterBestPracticesDomainName, checker)
+	}
+	web := joinDeployment("apps", "web", 3, true)
+	web.Spec.Template.Spec.HostNetwork = true
+	f.syncDeployments(t, web)
+	view := f.build(t, nil, "?limit=10")
+	require.Equal(t, []string{"Namespace"}, bestPracticeIssueKinds(view))
+	want := []string{string(bestpractices.CheckNoDisruptionBudget)}
+	require.Equal(t, want, bestPracticeCauseTypes(bestPracticeRow(view, "Deployment", "web")))
+	require.Equal(t, want, bestPracticeDetailTypes(f.details(t, web, DeploymentGVK).Findings))
 }

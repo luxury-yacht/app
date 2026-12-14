@@ -66,7 +66,7 @@ func newBlockingReview(t *testing.T) *blockingReview {
 	return review
 }
 
-func (r *blockingReview) filter(string, string, string) PartitionAccess {
+func (r *blockingReview) filter(context.Context, string, string, string) PartitionAccess {
 	r.reviews.Add(1)
 	if r.armed.CompareAndSwap(true, false) {
 		close(r.entered)
@@ -99,7 +99,7 @@ func TestSlowCRDPermissionDoesNotBlockAnotherDefinition(t *testing.T) {
 	defer once.Do(func() { close(release) })
 	// Both discovery and the lifecycle worker may review widgets; each review
 	// blocks until release.
-	mgr.SetPermissionFilter(func(_, resource, _ string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, _, resource, _ string) PartitionAccess {
 		if resource == "widgets" {
 			enteredOnce.Do(func() { close(entered) })
 			<-release
@@ -174,7 +174,7 @@ func TestDelayedPermissionCannotRestoreAnOlderCRD(t *testing.T) {
 	// admission — this test's, or the setup's queued reconcile running late —
 	// can commit before it.
 	var replaced atomic.Bool
-	mgr.SetPermissionFilter(func(_, _, _ string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, _, _, _ string) PartitionAccess {
 		if !replaced.Load() {
 			enteredOnce.Do(func() { close(entered) })
 			<-release

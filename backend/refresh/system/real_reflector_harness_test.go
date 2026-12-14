@@ -89,8 +89,8 @@ func newUnstartedReflectorHarness(t *testing.T, server *ingesttest.APIServer, re
 	subsystem, err := NewSubsystemWithServices(t.Context(), cfg)
 	require.NoError(t, err)
 	if restoreFrom != "" {
-		require.NoError(t, subsystem.Registry.RestoreMaintainedStores(restoreFrom))
-		subsystem.IngestManager.RestoreStores(restoreFrom)
+		require.NoError(t, subsystem.Registry.RestoreMaintainedStores(t.Context(), restoreFrom))
+		require.NoError(t, subsystem.IngestManager.RestoreStores(t.Context(), restoreFrom))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := false

@@ -580,14 +580,17 @@ func metricsSignalObserver(bell doorbell.Bell) func(metrics.Metadata) {
 // also track the exact grants that launched or skipped each partition.
 func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) ingest.PermissionFilter {
 	check := ingestVerbChecker(checker, grants)
-	return func(group, resource, namespace string) ingest.PartitionAccess {
+	return func(ctx context.Context, group, resource, namespace string) ingest.PartitionAccess {
 		// namespace "" is the cluster-wide part — exactly the pre-scope check.
 		// A scoped part asks about ITS namespace only, so one denied namespace
 		// skips one reflector, never the kind's siblings. A denied list asks
 		// nothing about watch.
 		access := ingest.PartitionAllowed
 		for _, verb := range []string{"list", "watch"} {
-			ok, err := check(group, resource, verb, namespace)
+			if ctx.Err() != nil {
+				return ingest.PartitionUnconfirmed
+			}
+			ok, err := check(ctx, group, resource, verb, namespace)
 			switch {
 			case err != nil:
 				access = ingest.PartitionUnconfirmed
@@ -600,21 +603,15 @@ func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Gr
 }
 
 // ingestVerbChecker selects which admission decisions the generation tracks.
-func ingestVerbChecker(checker *permissions.Checker, grants *permissions.Grants) func(group, resource, verb, namespace string) (bool, error) {
+func ingestVerbChecker(checker *permissions.Checker, grants *permissions.Grants) func(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
 	definitions := apiextensions.Identity
 	tracked := domainpermissions.PartitionResources()
-	return func(group, resource, verb, namespace string) (bool, error) {
-		ctx := context.Background()
-		if namespace != "" && tracked[permissions.ResourceKey(group, resource)] {
+	return func(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+		crd := namespace == "" && group == definitions.Group && resource == definitions.Resource
+		if crd || namespace != "" && tracked[permissions.ResourceKey(group, resource)] {
 			return grants.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
 		}
-		if namespace == "" && group == definitions.Group && resource == definitions.Resource {
-			if verb == "list" {
-				return grants.CanListResource(ctx, group, resource)
-			}
-			return grants.CanWatchResource(ctx, group, resource)
-		}
-		decision, err := checker.CanInNamespace(ctx, group, resource, verb, namespace)
+		decision, err := checker.ConfirmInNamespace(ctx, group, resource, verb, namespace)
 		return decision.Allowed, err
 	}
 }

@@ -44,14 +44,14 @@ func TestRewarmRecoversIncompleteSpill(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte("truncated"), 0600))
 			}
 			after := newUnstartedReflectorHarness(t, server, "", scoped)
-			err := after.subsystem.Registry.RestoreMaintainedStores(dir)
+			err := after.subsystem.Registry.RestoreMaintainedStores(t.Context(), dir)
 			if tc.tableError {
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
 			}
 			manager := after.subsystem.IngestManager
-			manager.RestoreStores(dir)
+			require.NoError(t, manager.RestoreStores(t.Context(), dir))
 			require.True(t, manager.RawHasSyncedFor(snapshot.DeploymentGVR), "independent sources can still resume")
 			require.False(t, manager.RawHasSyncedFor(snapshot.PodGVR), "an incomplete baseline requires a LIST")
 			after.start(t)

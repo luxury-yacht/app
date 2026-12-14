@@ -199,3 +199,16 @@ func TestRegisterListWatchDomainFallbackDefaultStillRequiresAllResources(t *test
 	require.False(t, fallbackRegistered)
 	require.True(t, registry.IsPermissionDenied("test-nodes"))
 }
+
+func TestBestPracticesRegistrationSurvivesFailedOptionalReview(t *testing.T) {
+	gate, registry := permissionGateFixture(t, map[string]bool{"pods/list": true}, map[string]bool{"services/list": true})
+	var registered domainpermissions.AllowedResources
+	cfg := accessListRegistration(domainpermissions.NewRuntimeAccess(), listDomainConfig{
+		name:     "cluster-best-practices",
+		register: func(allowed domainpermissions.AllowedResources) error { registered = allowed; return nil },
+	})
+	require.NoError(t, gate.registerListDomain(t.Context(), *cfg.list))
+	require.True(t, registered.Allows("", "pods"))
+	require.False(t, registered.Allows("", "services"))
+	require.False(t, registry.IsPermissionDenied(cfg.name))
+}

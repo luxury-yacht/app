@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
@@ -52,7 +53,7 @@ func TestIngestPermissionFilterConservative(t *testing.T) {
 				checker := permissions.NewCheckerWithReview("test", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
 					return tc.review(verb)
 				})
-				got := ingestPermissionFilter(checker, permissions.NewGrants(checker))(kind.group, kind.resource, "")
+				got := ingestPermissionFilter(checker, permissions.NewGrants(checker))(t.Context(), kind.group, kind.resource, "")
 				if got != tc.want {
 					t.Fatalf("ingestPermissionFilter = %v, want %v", got, tc.want)
 				}
@@ -70,13 +71,13 @@ func TestIngestPermissionFilterChecksThePartNamespace(t *testing.T) {
 	})
 	filter := ingestPermissionFilter(checker, permissions.NewGrants(checker))
 
-	if filter("g", "r", "prod") != ingest.PartitionDenied {
+	if filter(t.Context(), "g", "r", "prod") != ingest.PartitionDenied {
 		t.Fatal("prod is denied: its part must be skipped")
 	}
-	if filter("g", "r", "dev") != ingest.PartitionAllowed {
+	if filter(t.Context(), "g", "r", "dev") != ingest.PartitionAllowed {
 		t.Fatal("dev is allowed: its part must run")
 	}
-	if filter("g", "r", "") != ingest.PartitionAllowed {
+	if filter(t.Context(), "g", "r", "") != ingest.PartitionAllowed {
 		t.Fatal("cluster-wide part uses the cluster-wide check")
 	}
 }
@@ -88,7 +89,7 @@ func TestSkippedCRDReflectorIsRevalidatedWithoutAPreflight(t *testing.T) {
 	grants := permissions.NewGrants(denied)
 	definitions := apiextensions.Identity
 
-	if ingestPermissionFilter(denied, grants)(definitions.Group, definitions.Resource, "") != ingest.PartitionDenied {
+	if ingestPermissionFilter(denied, grants)(t.Context(), definitions.Group, definitions.Resource, "") != ingest.PartitionDenied {
 		t.Fatal("a denied list must skip the reflector")
 	}
 
@@ -109,7 +110,7 @@ func TestCRDReflectorAdmissionReusesPreflightGrants(t *testing.T) {
 	if err := grants.Prime(t.Context(), subsystemPreflightRequests()); err != nil {
 		t.Fatal(err)
 	}
-	if ingestPermissionFilter(checker, grants)(definitions.Group, definitions.Resource, "") != ingest.PartitionAllowed {
+	if ingestPermissionFilter(checker, grants)(t.Context(), definitions.Group, definitions.Resource, "") != ingest.PartitionAllowed {
 		t.Fatal("CRD admission must use cluster-wide permissions on a namespace-scoped cluster")
 	}
 	got := 0
@@ -132,7 +133,7 @@ func TestCustomResourceAdmissionIsNotHeldForRevalidation(t *testing.T) {
 	checker := permissions.NewCheckerWithReview("test", time.Minute, func(context.Context, string, string, string, string) (bool, error) { return true, nil })
 	grants := permissions.NewGrants(checker)
 
-	if ingestPermissionFilter(checker, grants)("example.com", "widgets", "") != ingest.PartitionAllowed {
+	if ingestPermissionFilter(checker, grants)(t.Context(), "example.com", "widgets", "") != ingest.PartitionAllowed {
 		t.Fatal("an allowed custom resource must be admitted")
 	}
 	if recorded := grants.Snapshot(); len(recorded) != 0 {
@@ -152,10 +153,10 @@ func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	filter := ingestPermissionFilter(checker, grants)
-	if filter("", "configmaps", "prod") != ingest.PartitionDenied {
+	if filter(t.Context(), "", "configmaps", "prod") != ingest.PartitionDenied {
 		t.Fatal("prod is denied: its reflector must be skipped")
 	}
-	if filter("", "configmaps", "dev") != ingest.PartitionAllowed {
+	if filter(t.Context(), "", "configmaps", "dev") != ingest.PartitionAllowed {
 		t.Fatal("dev is allowed: its reflector must run")
 	}
 
@@ -188,11 +189,44 @@ func TestBestPracticesRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 		grants := permissions.NewGrants(start)
 		filter := ingestPermissionFilter(start, grants)
 		for _, ns := range namespaces {
-			filter("", "services", ns)
+			filter(t.Context(), "", "services", ns)
 		}
 		subsystem := &Subsystem{RuntimePerms: checker(tc.after), PermissionGrants: grants}
 		if !subsystem.permissionsChanged(t.Context()) {
 			t.Errorf("denied verb changed from %q to %q in dev while prod remained readable", tc.before, tc.after)
 		}
+	}
+}
+
+func TestIngestRejectsExpiredAccessForRestoration(t *testing.T) {
+	for _, resource := range []string{"configmaps", apiextensions.Identity.Resource} {
+		t.Run(resource, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				group := ""
+				if resource == apiextensions.Identity.Resource {
+					group = apiextensions.Identity.Group
+				}
+				outage := false
+				checker := permissions.NewCheckerWithReview("test", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+					if outage {
+						return false, context.DeadlineExceeded
+					}
+					return true, nil
+				})
+				filter := ingestPermissionFilter(checker, permissions.NewGrants(checker))
+				if filter(t.Context(), group, resource, "") != ingest.PartitionAllowed {
+					t.Fatal("valid baseline must be restorable")
+				}
+				outage = true
+				time.Sleep(time.Minute + time.Nanosecond)
+				if filter(t.Context(), group, resource, "") != ingest.PartitionUnconfirmed {
+					t.Error("an expired grant cannot authorize restore during the grace window")
+				}
+				time.Sleep(time.Hour)
+				if filter(t.Context(), group, resource, "") != ingest.PartitionUnconfirmed {
+					t.Error("a transient failure cannot fall back to an expired grant for restore")
+				}
+			})
+		})
 	}
 }

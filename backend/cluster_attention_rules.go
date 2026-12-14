@@ -114,14 +114,6 @@ func (s *ClusterAttentionService) mutateClusterAttentionIgnoreRules(
 	clusterID string,
 	mutate func(*settingsClusterAttentionRules),
 ) (*snapshot.AttentionIgnoreRules, error) {
-	return s.persistClusterAttentionIgnoreRules(clusterID, mutate, true)
-}
-
-func (s *ClusterAttentionService) persistClusterAttentionIgnoreRules(
-	clusterID string,
-	mutate func(*settingsClusterAttentionRules),
-	applyLive bool,
-) (*snapshot.AttentionIgnoreRules, error) {
 	clusterID = strings.TrimSpace(clusterID)
 	if clusterID == "" {
 		return nil, fmt.Errorf("clusterID is required")
@@ -133,9 +125,7 @@ func (s *ClusterAttentionService) persistClusterAttentionIgnoreRules(
 		return nil, err
 	}
 
-	if applyLive {
-		s.applyAttentionIgnoreRulesToTarget(s.targets[clusterID], effective)
-	}
+	s.applyAttentionIgnoreRulesToTarget(s.targets[clusterID], effective)
 	result := cloneAttentionIgnoreRules(effective)
 	return &result, nil
 }
@@ -186,11 +176,11 @@ func (s *ClusterAttentionService) pruneClusterAttentionIgnoredObject(clusterID s
 	if err := validateAttentionIgnoredObject(clusterID, ref); err != nil {
 		return err
 	}
-	_, err := s.persistClusterAttentionIgnoreRules(clusterID, func(rules *settingsClusterAttentionRules) {
+	_, err := s.mutateClusterAttentionIgnoreRules(clusterID, func(rules *settingsClusterAttentionRules) {
 		rules.ObjectFindings = slices.DeleteFunc(rules.ObjectFindings, func(candidate snapshot.AttentionObjectFindingIgnore) bool {
 			return candidate.Ref == ref
 		})
-	}, false)
+	})
 	return err
 }
 

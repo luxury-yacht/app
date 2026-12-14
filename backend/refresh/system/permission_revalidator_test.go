@@ -169,3 +169,20 @@ func TestPermissionChangesDelegateReplacementBeforeStoppingProducers(t *testing.
 	default:
 	}
 }
+
+func TestPermissionRevalidationRecoversUnresolvedSources(t *testing.T) {
+	outage := true
+	checker := permissions.NewCheckerWithReview("test", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+		if outage {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	grants := permissions.NewGrants(checker)
+	_, err := grants.CanListResource(t.Context(), "", "services")
+	require.Error(t, err)
+	s := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
+	require.False(t, s.permissionsChanged(t.Context()), "a continuing outage must not cause a rebuild loop")
+	outage = false
+	require.True(t, s.permissionsChanged(t.Context()), "the first confirmed grant must rebuild the missing source")
+}

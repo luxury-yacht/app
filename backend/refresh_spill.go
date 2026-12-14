@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -80,14 +81,16 @@ func (a *RefreshCoordinator) resetSpillRoot() {
 	_ = os.RemoveAll(root)
 }
 
-// spillFormatVersion is the version the current build's spill files are written with. A
-// change between sessions (an app upgrade that may have changed a row struct) invalidates
-// the on-disk spill. Tests override the coordinator spillFormat.
+// Bump when retained projections change, even if old bundles can still
+// decode. A resumed watch will not replace unchanged objects.
+const spillProjectionSchema = "2"
+
 func (a *RefreshCoordinator) spillFormatVersion() string {
-	if a.spillFormat != "" {
-		return a.spillFormat
+	version := a.spillFormat
+	if version == "" {
+		version = Version
 	}
-	return Version
+	return version + "/projections-" + spillProjectionSchema
 }
 
 // resetSpillRootForFormat is the session-start spill policy (Tier 2.5 stage 2): if the spill
@@ -142,22 +145,22 @@ func (a *RefreshCoordinator) spillClusterStores(clusterID string, reg *domain.Re
 // together or not at all. Restored rows may be stale; they are reconciled after the
 // subsystem syncs (ReconcileMaintainedStores) and by the reflectors' first lists.
 // Best-effort: a missing or corrupt spill just means a cold (blank-until-synced) start.
-func (a *RefreshCoordinator) restoreClusterSpill(clusterID string, subsystem *system.Subsystem) {
+func (a *RefreshCoordinator) restoreClusterSpill(ctx context.Context, clusterID string, subsystem *system.Subsystem) error {
 	if a == nil || subsystem == nil || subsystem.Registry == nil || subsystem.IngestManager == nil {
-		return
+		return ctx.Err()
 	}
 	dir, err := a.clusterSpillDir(clusterID)
 	if err != nil {
-		return
+		return ctx.Err()
 	}
 	ingestDir, err := a.clusterIngestSpillDir(clusterID)
 	if err != nil {
-		return
+		return ctx.Err()
 	}
-	if err := subsystem.Registry.RestoreMaintainedStores(dir); err != nil && a.logger != nil {
+	if err := subsystem.Registry.RestoreMaintainedStores(ctx, dir); err != nil && ctx.Err() == nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("restore maintained stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
-	subsystem.IngestManager.RestoreStores(ingestDir)
+	return subsystem.IngestManager.RestoreStores(ctx, ingestDir)
 }
 
 // spillClusterIngestStores flushes a cluster's ingest stores (the projected Bundles + their

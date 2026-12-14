@@ -15,12 +15,18 @@ type Grants struct {
 	checker *Checker
 
 	mu        sync.RWMutex
-	decisions map[Grant]bool
+	decisions map[Grant]GrantDecision
 }
 
 // NewGrants returns grant tracking over checker, which must not be nil.
 func NewGrants(checker *Checker) *Grants {
-	return &Grants{checker: checker, decisions: make(map[Grant]bool)}
+	return &Grants{checker: checker, decisions: make(map[Grant]GrantDecision)}
+}
+
+// GrantDecision distinguishes a denial from a review that never completed.
+type GrantDecision struct {
+	Allowed   bool
+	Confirmed bool
 }
 
 type grantScope uint8
@@ -43,7 +49,7 @@ type Grant struct {
 // Revalidate repeats the same permission evaluation that produced the grant.
 func (g Grant) Revalidate(ctx context.Context, checker *Checker) (Decision, error) {
 	if g.scope == grantExactNamespace {
-		return checker.canInNamespace(ctx, g.group, g.resource, g.verb, g.namespace, false)
+		return checker.ConfirmInNamespace(ctx, g.group, g.resource, g.verb, g.namespace)
 	}
 	return checker.Can(ctx, g.group, g.resource, g.verb)
 }
@@ -104,6 +110,9 @@ func (g *Grants) Prime(ctx context.Context, requests []Request) error {
 	if len(requests) == 0 {
 		return nil
 	}
+	if g == nil || g.checker == nil {
+		return fmt.Errorf("permission checker not configured")
+	}
 	unique := make(map[Request]struct{}, len(requests))
 	for _, req := range requests {
 		unique[req] = struct{}{}
@@ -115,7 +124,13 @@ func (g *Grants) Prime(ctx context.Context, requests []Request) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			_, err := g.checkResourceVerb(ctx, req.Group, req.Resource, req.Verb)
+			// A failed preflight has not skipped a source. Only a failure
+			// during actual admission needs to trigger a rebuild on recovery.
+			decision, err := g.checker.Can(ctx, req.Group, req.Resource, req.Verb)
+			if err != nil {
+				return err
+			}
+			_, err = g.record(Grant{group: req.Group, resource: req.Resource, verb: req.Verb}, decision, nil)
 			return err
 		})
 	}
@@ -124,7 +139,7 @@ func (g *Grants) Prime(ctx context.Context, requests []Request) error {
 
 // Snapshot returns recorded decisions at their original evaluation scopes, or
 // nil when none were recorded.
-func (g *Grants) Snapshot() map[Grant]bool {
+func (g *Grants) Snapshot() map[Grant]GrantDecision {
 	if g == nil {
 		return nil
 	}
@@ -133,9 +148,9 @@ func (g *Grants) Snapshot() map[Grant]bool {
 	if len(g.decisions) == 0 {
 		return nil
 	}
-	snapshot := make(map[Grant]bool, len(g.decisions))
-	for grant, allowed := range g.decisions {
-		snapshot[grant] = allowed
+	snapshot := make(map[Grant]GrantDecision, len(g.decisions))
+	for grant, decision := range g.decisions {
+		snapshot[grant] = decision
 	}
 	return snapshot
 }
@@ -153,21 +168,22 @@ func (g *Grants) CheckResourceVerbInNamespace(ctx context.Context, group, resour
 	if g == nil || g.checker == nil {
 		return false, fmt.Errorf("permission checker not configured")
 	}
-	decision, err := g.checker.canInNamespace(ctx, group, resource, verb, namespace, false)
+	decision, err := g.checker.ConfirmInNamespace(ctx, group, resource, verb, namespace)
 	grant := Grant{group: group, resource: resource, verb: verb, namespace: namespace, scope: grantExactNamespace}
+	// A cluster-wide reflector and its unscoped preflight share one grant.
+	if namespace == "" && len(g.checker.scopeFor(group, resource)) == 0 {
+		grant.scope = grantDefaultScope
+	}
 	return g.record(grant, decision, err)
 }
 
-// record keeps the first decision for each grant, denied ones included, so a
-// restored grant is detected on revalidation.
+// Keep the generation's original decision. An unresolved admission needs
+// a new generation on recovery, even if the next decision is a denial.
 func (g *Grants) record(grant Grant, decision Decision, err error) (bool, error) {
-	if err != nil {
-		return false, err
-	}
 	g.mu.Lock()
-	if _, recorded := g.decisions[grant]; !recorded {
-		g.decisions[grant] = decision.Allowed
+	defer g.mu.Unlock()
+	if _, recorded := g.decisions[grant]; !recorded || err != nil {
+		g.decisions[grant] = GrantDecision{Allowed: decision.Allowed, Confirmed: err == nil}
 	}
-	g.mu.Unlock()
-	return decision.Allowed, nil
+	return decision.Allowed, err
 }

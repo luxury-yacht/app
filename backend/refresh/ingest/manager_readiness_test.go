@@ -80,7 +80,7 @@ func TestIngestManagerSkipsDeniedKindsAtStart(t *testing.T) {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
 	// Deny exactly one kind; allow everything else.
-	mgr.SetPermissionFilter(func(group, resource, _ string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, group, resource, _ string) PartitionAccess {
 		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
@@ -117,7 +117,7 @@ func TestIngestManagerPermissionSkippedFor(t *testing.T) {
 	if deniedGVR.Resource == "" || allowedGVR.Resource == "" {
 		t.Fatal("need at least two entries to exercise deny-one/allow-one")
 	}
-	mgr.SetPermissionFilter(func(group, resource, _ string) PartitionAccess {
+	mgr.SetPermissionFilter(func(_ context.Context, group, resource, _ string) PartitionAccess {
 		return allowedWhen(!(group == deniedGVR.Group && resource == deniedGVR.Resource))
 	})
 	mgr.now = func() time.Time { return time.Unix(1_700_000_000, 0) }
@@ -245,8 +245,8 @@ func TestRestoredStoreDeniedAtStartReportsUnavailablePartitions(t *testing.T) {
 
 	after := NewIngestManager(testMeta, unreachableKube(t), nil, nil)
 	// As the subsystem build does, the filter is installed before the restore.
-	after.SetPermissionFilter(func(string, string, string) PartitionAccess { return PartitionDenied })
-	after.RestoreStores(spill)
+	after.SetPermissionFilter(func(context.Context, string, string, string) PartitionAccess { return PartitionDenied })
+	require.NoError(t, after.RestoreStores(t.Context(), spill))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	after.Start(ctx)

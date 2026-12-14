@@ -238,9 +238,17 @@ func sizing(resources *corev1.ResourceRequirements) resourceSizing {
 	memoryLimit := hasQuantity(resources.Limits, corev1.ResourceMemory)
 	return resourceSizing{
 		memoryLimit:   memoryLimit,
-		memoryRequest: memoryLimit || hasQuantity(resources.Requests, corev1.ResourceMemory),
-		cpuRequest:    hasQuantity(resources.Limits, corev1.ResourceCPU) || hasQuantity(resources.Requests, corev1.ResourceCPU),
+		memoryRequest: hasRequest(resources, corev1.ResourceMemory),
+		cpuRequest:    hasRequest(resources, corev1.ResourceCPU),
 	}
+}
+
+// Limits default only omitted requests. An explicit zero reserves nothing.
+func hasRequest(resources *corev1.ResourceRequirements, name corev1.ResourceName) bool {
+	if request, present := resources.Requests[name]; present {
+		return !request.IsZero()
+	}
+	return hasQuantity(resources.Limits, name)
 }
 
 func hasQuantity(list corev1.ResourceList, name corev1.ResourceName) bool {

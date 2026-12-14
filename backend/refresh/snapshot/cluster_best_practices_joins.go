@@ -73,18 +73,22 @@ func (s *bestPracticeSelectors) putLocked(key string, next *bestPracticeSelector
 	return !existed || previous.namespace != next.namespace || previous.selector.String() != next.selector.String()
 }
 
-func (i *clusterBestPracticesIndex) putSelector(selectors *bestPracticeSelectors, bundle ingest.Bundle, deleting bool) {
-	key, selector := i.selectorFromBundle(bundle)
+func (s *bestPracticesSelectorSink) putSelector(bundle ingest.Bundle, deleting bool) {
+	key, selector := s.index.selectorFromBundle(bundle)
 	if key == "" {
 		return
 	}
 	if deleting {
 		selector = nil
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if selectors.putLocked(key, selector) {
-		i.ringLocked()
+	if s.pending != nil {
+		s.pending[key] = selector
+		return
+	}
+	s.index.mu.Lock()
+	defer s.index.mu.Unlock()
+	if s.selectors.putLocked(key, selector) {
+		s.index.ringLocked()
 	}
 }
 
@@ -127,37 +131,51 @@ func (s *bestPracticeSelectors) byNamespaceLocked(namespace string) map[string][
 type bestPracticesSelectorSink struct {
 	index     *clusterBestPracticesIndex
 	selectors *bestPracticeSelectors
+	// The source store serializes sink calls. Readers use the published
+	// selectors until the scoped LIST has delivered all deletes and upserts.
+	pending map[string]*bestPracticeSelector
 }
 
-func (s bestPracticesSelectorSink) UpsertBundle(bundle ingest.Bundle) {
-	s.index.putSelector(s.selectors, bundle, false)
+func (s *bestPracticesSelectorSink) UpsertBundle(bundle ingest.Bundle) {
+	s.putSelector(bundle, false)
 }
-func (s bestPracticesSelectorSink) DeleteBundle(bundle ingest.Bundle) {
-	s.index.putSelector(s.selectors, bundle, true)
+func (s *bestPracticesSelectorSink) DeleteBundle(bundle ingest.Bundle) {
+	s.putSelector(bundle, true)
 }
-func (s bestPracticesSelectorSink) ReplaceBundles(bundles []ingest.Bundle) {
+func (s *bestPracticesSelectorSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.replaceSelectors(s.selectors, bundles)
 }
-func (s bestPracticesSelectorSink) BeginRelist(string) {}
+func (s *bestPracticesSelectorSink) BeginRelist(namespace string) {
+	if namespace != "" {
+		s.pending = make(map[string]*bestPracticeSelector)
+	}
+}
 
 // EndRelist rings a partition's first sync, which an empty store marks with
 // no row change.
-func (s bestPracticesSelectorSink) EndRelist(namespace string) {
-	s.index.relistEnded(s.selectors.gvr.String(), namespace)
+func (s *bestPracticesSelectorSink) EndRelist(namespace string) {
+	s.index.mu.Lock()
+	defer s.index.mu.Unlock()
+	changed := false
+	for key, selector := range s.pending {
+		changed = s.selectors.putLocked(key, selector) || changed
+	}
+	s.pending = nil
+	s.index.relistEndedLocked(s.selectors.gvr.String(), namespace, changed)
 }
 
 // SeedBundles installs the selectors restored from spill: the Practices half
 // is retained and spilled with the store.
-func (s bestPracticesSelectorSink) SeedBundles(bundles []ingest.Bundle) {
+func (s *bestPracticesSelectorSink) SeedBundles(bundles []ingest.Bundle) {
 	s.index.replaceSelectors(s.selectors, bundles)
 }
 
-func (i *clusterBestPracticesIndex) serviceSink() bestPracticesSelectorSink {
-	return bestPracticesSelectorSink{index: i, selectors: &i.services}
+func (i *clusterBestPracticesIndex) serviceSink() *bestPracticesSelectorSink {
+	return &bestPracticesSelectorSink{index: i, selectors: &i.services}
 }
 
-func (i *clusterBestPracticesIndex) budgetSink() bestPracticesSelectorSink {
-	return bestPracticesSelectorSink{index: i, selectors: &i.budgets}
+func (i *clusterBestPracticesIndex) budgetSink() *bestPracticesSelectorSink {
+	return &bestPracticesSelectorSink{index: i, selectors: &i.budgets}
 }
 
 // bestPracticeCoverage is a store's state in each namespace for one read:
@@ -214,6 +232,31 @@ func (c bestPracticeCoverage) within(namespace string) bestPracticeCoverage {
 	return bestPracticeCoverage{all: c.in(namespace)}
 }
 
+func (c bestPracticeCoverage) forNamespaces(namespaces []string) bestPracticeCoverage {
+	if len(namespaces) == 0 || c.byNamespace == nil {
+		return c
+	}
+	selected := make(map[string]bestPracticeStoreState, len(namespaces))
+	for _, ns := range namespaces {
+		selected[ns] = c.in(ns)
+	}
+	return bestPracticeCoverage{byNamespace: selected}
+}
+
+func (c bestPracticeCoverage) objectIssues(kind string) []ResourceQueryIssue {
+	var notes []string
+	if denied, _ := c.namespacesIn(bestPracticeStoreUnreadable); len(denied) > 0 {
+		notes = append(notes, "unavailable in "+strings.Join(denied, ", "))
+	}
+	if pending, _ := c.namespacesIn(bestPracticeStorePending); len(pending) > 0 {
+		notes = append(notes, "still syncing in "+strings.Join(pending, ", "))
+	}
+	if len(notes) == 0 {
+		return nil
+	}
+	return []ResourceQueryIssue{{Kind: kind, Message: strings.Join(notes, "; ")}}
+}
+
 // namespacesIn lists the namespaces in state, sorted; every is true when
 // all of them are, so the notice need not name any.
 func (c bestPracticeCoverage) namespacesIn(state bestPracticeStoreState) (names []string, every bool) {
@@ -245,12 +288,16 @@ func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSele
 	if !selectors.readable {
 		return bestPracticeCoverage{}
 	}
-	coverage := i.coverage(selectors.gvr)
+	return i.sourceCoverage(selectors.gvr, access)
+}
+
+func (i *clusterBestPracticesIndex) sourceCoverage(gvr schema.GroupVersionResource, access bestPracticeAccess) bestPracticeCoverage {
+	coverage := i.coverage(gvr)
 	if coverage.byNamespace == nil {
-		coverage.all = min(coverage.all, access(selectors.gvr, ""))
+		coverage.all = min(coverage.all, access(gvr, ""))
 	}
 	for namespace, state := range coverage.byNamespace {
-		coverage.byNamespace[namespace] = min(state, access(selectors.gvr, namespace))
+		coverage.byNamespace[namespace] = min(state, access(gvr, namespace))
 	}
 	return coverage
 }
@@ -339,6 +386,12 @@ func (j bestPracticeJoin) failures(namespace string, result bestpractices.Result
 		answers.CoveredByBudget = j.budgets.selects(namespace, result.Join.PodLabels)
 	}
 	return result.Joined(answers)
+}
+
+func (j bestPracticeJoin) forNamespaces(namespaces []string) bestPracticeJoin {
+	j.services.coverage = j.services.coverage.forNamespaces(namespaces)
+	j.budgets.coverage = j.budgets.coverage.forNamespaces(namespaces)
+	return j
 }
 
 func (j bestPracticeJoin) issues() []ResourceQueryIssue {

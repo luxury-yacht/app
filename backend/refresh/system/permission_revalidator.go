@@ -46,12 +46,12 @@ func (s *Subsystem) permissionsChanged(ctx context.Context) bool {
 		return false
 	}
 
-	for grant, wasAllowed := range grants {
+	for grant, original := range grants {
 		decision, err := grant.Revalidate(ctx, s.RuntimePerms)
 		if err != nil {
 			continue
 		}
-		if decision.Allowed != wasAllowed {
+		if !original.Confirmed || decision.Allowed != original.Allowed {
 			group, resource, verb := grant.Identity()
 			klog.V(1).Infof("Permission changed for %s/%s verb %s; requesting refresh replacement", group, resource, verb)
 			return true

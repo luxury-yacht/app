@@ -35,7 +35,7 @@ func TestDeniedDynamicWatchRemainsVisibleToReadiness(t *testing.T) {
 	gvr := schema.GroupVersionResource{Group: crd.Spec.Group, Version: "v1", Resource: crd.Spec.Names.Plural}
 	mgr := newStartedDynamicManager(t.Context(), newWidgetDynamicClient(gvr, gvr.GroupVersion().WithKind("Widget")))
 	t.Cleanup(mgr.Stop)
-	mgr.SetPermissionFilter(func(_, _, _ string) PartitionAccess { return PartitionDenied })
+	mgr.SetPermissionFilter(func(_ context.Context, _, _, _ string) PartitionAccess { return PartitionDenied })
 	require.True(t, mgr.ReconcileCustomResourceDefinition(apiextensions.BuildDefinition(crd), "v1", dynamicTestProjector))
 	require.True(t, mgr.PermissionSkippedFor(gvr), "denied dynamic sources must retain their permission state")
 	require.Equal(t, refresh.ResourceReadinessUnavailable, mgr.ResourceReadinessFor(gvr))

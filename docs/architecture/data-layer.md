@@ -105,8 +105,10 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
     covered.
   - Restore keeps only rows whose access is confirmed. The permission filter
     answers each part Allowed, Denied or Unconfirmed (its check failed).
-    `RestoreStores` applies it to each kind it has a spill for, and Start
-    reuses that decision. A Denied part neither runs nor restores. An
+    Only current grants count. `RestoreStores` checks eligible kinds with
+    bounded concurrency under the build context, then seeds shared sinks
+    serially. Cancellation discards the generation. Start reuses each
+    admission decision. A Denied part neither runs nor restores. An
     Unconfirmed part still runs, so a transient failure never excludes it,
     but only its own LIST may fill it: none of its cached rows are restored
     and its watch does not resume. A namespace that left the scope has no
@@ -243,7 +245,9 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
 - **Spill + Cold serving** (`domain/maintained_stores.go`,
   `querypage/columnstore_mmap.go`, `backend/refresh_spill.go`): maintained
   stores spill to a per-cluster cache dir in the columnar format, warm-paint on
-  re-warm (across restarts, format-version-guarded), and reconcile after sync.
+  re-warm across restarts, and reconcile after sync. The spill marker includes
+  the application version and `spillProjectionSchema`. Bump that schema when
+  changing retained projections, including changes older files can decode.
   A Cold cluster serves from read-only mmap-aliased stores (column data
   off-heap, indexes resident) instead of tearing down. Cold clusters run no
   object-catalog discovery, capability checks, or sync loops. Cooling stops

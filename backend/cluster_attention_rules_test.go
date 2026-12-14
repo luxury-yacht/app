@@ -191,4 +191,8 @@ func TestBestPracticesIgnoresUseTheSharedIgnoreStore(t *testing.T) {
 	rules := practices.IgnoreRules()
 	require.Equal(t, []string{"best-practice-privileged"}, rules.ClusterFindingTypes)
 	require.Equal(t, []snapshot.AttentionObjectFindingIgnore{{Ref: ref, FindingType: "best-practice-image-tag"}}, rules.ObjectFindings)
+
+	require.NoError(t, app.Attention.pruneClusterAttentionIgnoredObject("cluster-a", ref))
+	require.Empty(t, practices.IgnoreRules().ObjectFindings)
+	require.Equal(t, rules.ClusterFindingTypes, practices.IgnoreRules().ClusterFindingTypes)
 }
