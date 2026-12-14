@@ -21,7 +21,8 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
-const clusterIdentitiesDomainName = "cluster-identities"
+// ClusterIdentitiesDomainName is the Identities table's refresh domain.
+const ClusterIdentitiesDomainName = "cluster-identities"
 
 // ClusterIdentity is an observed User or Group subject, not a Kubernetes resource.
 // Bindings identify the real source objects that reference the subject.
@@ -59,7 +60,7 @@ func RegisterClusterIdentitiesDomain(reg *domain.Registry, allowed domainpermiss
 		projectedRows: manager.ObjectMapRows,
 		partitions:    manager.PartitionReadinessFor,
 	}
-	return reg.Register(refresh.DomainConfig{Name: clusterIdentitiesDomainName, BuildSnapshot: builder.Build})
+	return reg.Register(refresh.DomainConfig{Name: ClusterIdentitiesDomainName, BuildSnapshot: builder.Build})
 }
 
 func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot, error) {
@@ -68,7 +69,7 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 	if clusterID == "" || clusterID != meta.ClusterID {
 		return nil, fmt.Errorf("identities scope must identify the serving cluster")
 	}
-	base, query, err := parseTypedTableQueryScope(clusterID, tail, clusterIdentitiesDomainName, "")
+	base, query, err := parseTypedTableQueryScope(clusterID, tail, ClusterIdentitiesDomainName, "")
 	if err != nil {
 		return nil, err
 	}
@@ -83,11 +84,11 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 		[]string{"kinds", "identity"}, []string{"kind", "name", "grantScopes", "bindings"},
 		[]string{"User", "Group"},
 	)
-	resolved := resolveTypedSnapshotPageViaStore(clusterIdentitiesDomainName, rows, query, adapter,
+	resolved := resolveTypedSnapshotPageViaStore(ClusterIdentitiesDomainName, rows, query, adapter,
 		querypageSchemaFromAdapter(adapter, capabilities.SortableFields),
 		newTypedSnapshotPageConfig(capabilities, 1000, "identities", adapter.Kind, issues))
 	return &refresh.Snapshot{
-		Domain: clusterIdentitiesDomainName, Scope: scope,
+		Domain: ClusterIdentitiesDomainName, Scope: scope,
 		Payload:        ClusterIdentitiesSnapshot{ClusterMeta: meta, ResourceQueryEnvelope: resolved.Envelope, Rows: resolved.Rows},
 		Stats:          resolved.Stats,
 		SourceVersions: map[string]string{"object": identitySourceVersion(rows, sources)},
@@ -113,7 +114,7 @@ type identitySource struct {
 }
 
 func (b *ClusterIdentitiesBuilder) sources(ctx context.Context, query typedTableQuery) ([]identitySource, []ResourceQueryIssue) {
-	resources := domainpermissions.CompositionByDomain()[clusterIdentitiesDomainName].Runtime
+	resources := domainpermissions.CompositionByDomain()[ClusterIdentitiesDomainName].Runtime
 	tables := make([]typedTableResourceSource, len(resources))
 	for i, resource := range resources {
 		tables[i] = typedTableResourceSource{
@@ -122,11 +123,11 @@ func (b *ClusterIdentitiesBuilder) sources(ctx context.Context, query typedTable
 		}
 	}
 
-	access := currentStoreAccess(ctx, clusterIdentitiesDomainName, nil)
+	access := currentStoreAccess(ctx, ClusterIdentitiesDomainName, nil)
 	sources := make([]identitySource, len(resources))
 	var unscoped []typedTableResourceSource
 	var issues []ResourceQueryIssue
-	for i, source := range withTypedTableResourceReadiness(ctx, clusterIdentitiesDomainName, tables) {
+	for i, source := range withTypedTableResourceReadiness(ctx, ClusterIdentitiesDomainName, tables) {
 		gvr := schema.GroupVersionResource{Group: source.Group, Version: resources[i].Version, Resource: source.Resource}
 		coverage := coverageOf(b.partitions(gvr)).restrict(gvr, access)
 		sources[i] = identitySource{typedTableResourceSource: source, GVR: gvr, Namespaces: coverage.byNamespace}
@@ -136,7 +137,7 @@ func (b *ClusterIdentitiesBuilder) sources(ctx context.Context, query typedTable
 			issues = append(issues, coverage.objectIssues(source.Kind)...)
 		}
 	}
-	return sources, append(issues, typedTableQueryResourceIssues(ctx, clusterIdentitiesDomainName, query, unscoped)...)
+	return sources, append(issues, typedTableQueryResourceIssues(ctx, ClusterIdentitiesDomainName, query, unscoped)...)
 }
 
 type identityProjection struct {

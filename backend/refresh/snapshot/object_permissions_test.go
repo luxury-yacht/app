@@ -372,6 +372,28 @@ func TestServiceAccountPermissionsExcludeClusterResourcesInRoleBindings(t *testi
 	require.Equal(t, []string{"pods/log", "pods"}, grants[1].Rule.Resources)
 }
 
+func TestServiceAccountPermissionsLimitNamespaceAccessToTheBindingNamespace(t *testing.T) {
+	mixed := rbacv1.PolicyRule{
+		APIGroups: []string{""}, Resources: []string{"namespaces", "pods", "nodes", "namespaces/status", "namespaces/finalize"},
+		Verbs: []string{"get", "list", "update"},
+	}
+	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"mixed": mixed}})
+	f.roleBinding("team-b", "local", clusterRole("mixed"), builderSubject)
+	f.clusterRoleBinding("global", clusterRole("mixed"), builderSubject)
+
+	grants := f.join(t).Grants
+	require.Len(t, grants, 3)
+	require.Empty(t, grants[0].Namespace)
+	require.Equal(t, rbacaccess.Rule{APIGroups: mixed.APIGroups, Resources: mixed.Resources, Verbs: mixed.Verbs}, grants[0].Rule)
+	require.Equal(t, "team-b", grants[1].Namespace)
+	require.Equal(t, "team-b", grants[2].Namespace)
+	require.ElementsMatch(t, []rbacaccess.Rule{
+		{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: mixed.Verbs},
+		{APIGroups: []string{""}, Resources: []string{"namespaces", "namespaces/status", "namespaces/finalize"},
+			ResourceNames: []string{"team-b"}, Verbs: []string{"get", "update"}},
+	}, []rbacaccess.Rule{grants[1].Rule, grants[2].Rule})
+}
+
 type timedHeader struct{ deadline time.Time }
 
 func (h *timedHeader) FetchObjectHeaderMetadata(ctx context.Context, _ schema.GroupVersionKind, _, _ string) (ObjectHeaderMetadata, error) {

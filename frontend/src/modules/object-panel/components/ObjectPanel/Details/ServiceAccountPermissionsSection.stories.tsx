@@ -72,6 +72,7 @@ const own = grants(
   rbac('Role', 'builder', 'team-a'),
   [
     rule(['get', 'list', 'watch'], ['pods', 'pods/log']),
+    rule(['update'], ['pods'], [''], ['log']),
     rule(['get', 'list', 'watch', 'patch', 'update'], ['deployments'], ['apps']),
     rule(['get', 'list', 'watch', 'create', 'update'], ['configmaps']),
     rule(['get'], ['secrets'], [''], ['builder-registry', 'builder-cache']),
@@ -85,6 +86,7 @@ const crossNamespace = grants(
   rbac('ClusterRole', 'view'),
   [
     rule(['get', 'list', 'watch'], ['pods', 'services', 'configmaps', 'endpoints']),
+    rule(['get'], ['namespaces'], [''], ['team-b']),
     rule(['get', 'list', 'watch'], ['deployments', 'replicasets', 'statefulsets'], ['apps']),
   ],
   { namespace: 'team-b' }

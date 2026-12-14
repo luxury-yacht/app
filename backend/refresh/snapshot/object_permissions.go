@@ -134,7 +134,7 @@ func NewServiceAccountPermissions(
 
 // JoinServiceAccountPermissions resolves what the account's bindings grant.
 func (p *ServiceAccountPermissions) JoinServiceAccountPermissions(ctx context.Context, namespace, name string) ObjectPermissions {
-	sources, bindings := p.readBindings(currentStoreAccess(ctx, clusterIdentitiesDomainName, p.access))
+	sources, bindings := p.readBindings(currentStoreAccess(ctx, ClusterIdentitiesDomainName, p.access))
 	matches := rbacaccess.MatchServiceAccount(rbacaccess.ServiceAccount{Namespace: namespace, Name: name}, bindings)
 	roles := p.readRoles(ctx, rbacaccess.RoleRefs(matches))
 	var catalog *objectcatalog.Service
@@ -347,6 +347,9 @@ func (s permissionsSignalSink) Delete(interface{}) {
 	s.permissions.signals.record(permissionsSignalKey)
 }
 
-func (s permissionsSignalSink) BeginRelist(string) {}
+func (s permissionsSignalSink) BeginRelist(string) {
+	// The debouncer collects row changes as they arrive. Only EndRelist needs
+	// to signal a completed sync when the partition has no rows.
+}
 
 func (s permissionsSignalSink) EndRelist(string) { s.permissions.signals.record(permissionsSignalKey) }

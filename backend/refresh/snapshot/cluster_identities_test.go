@@ -138,7 +138,7 @@ func TestClusterIdentitiesExportDetectsCoverageChangeWithoutRowChanges(t *testin
 		if !confirmed {
 			access[key+"@team-b?"] = true
 		}
-		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterIdentitiesDomainName, access)
+		ctx := domainpermissions.WithAllowedResources(t.Context(), ClusterIdentitiesDomainName, access)
 		snap, err := b.Build(WithClusterMeta(ctx, ClusterMeta{ClusterID: "cluster-a"}), "cluster-a|?limit=10")
 		require.NoError(t, err)
 		return snap

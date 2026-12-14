@@ -327,8 +327,7 @@ describe('the service account Permissions section', () => {
       })
     );
     const targets = resourceCells(whereSection('Namespace team-a'));
-    expect(targets).toContain('pods/log');
-    expect(new Set(targets).size).toBe(2);
+    expect(targets).toEqual(['pods [name: log]', 'pods/log']);
   });
 
   it('lists a grant limited to named objects as one row per object', async () => {
@@ -352,10 +351,10 @@ describe('the service account Permissions section', () => {
     // A grant on named objects must never read as one on every object of the resource.
     expect(resourceCells(whereSection('Namespace team-a'))).toEqual([
       'pods',
-      'secrets/registry (named object)',
-      'secrets/token (named object)',
-      'secrets.apps/registry (named object)',
-      'secrets.apps/token (named object)',
+      'secrets [name: registry]',
+      'secrets [name: token]',
+      'secrets.apps [name: registry]',
+      'secrets.apps [name: token]',
     ]);
   });
 

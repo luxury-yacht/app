@@ -55,10 +55,11 @@ export const renderWildcard = (value: string): React.ReactNode =>
 const namesLabel = (count: number): string => (count === 1 ? '1 name' : `${count} names`);
 
 /** A grant limited to named objects must not read as a grant on every object. */
-export const renderNamesMarker = (row: PermissionRow): React.ReactNode =>
-  row.resourceNames.length > 0 && (
-    <span className="rbac-permission-names">{namesLabel(row.resourceNames.length)}</span>
-  );
+export const renderNamesMarker = (
+  row: PermissionRow,
+  label = namesLabel(row.resourceNames.length)
+): React.ReactNode =>
+  row.resourceNames.length > 0 && <span className="rbac-permission-names">{label}</span>;
 
 export const renderVerbChips = (verbs: string[]): React.ReactNode => (
   <span className="rule-verbs rule-verbs--nowrap">

@@ -42,8 +42,8 @@ type Binding struct {
 	Subjects []Subject
 }
 
-// Rule is one policy rule exactly as its role wrote it: wildcards,
-// subresources, resource names and non-resource URLs are never expanded.
+// Rule describes a role's policy or the portion granted by a binding.
+// Wildcards and subresources are never expanded.
 type Rule struct {
 	APIGroups       []string `json:"apiGroups,omitempty"`
 	Resources       []string `json:"resources,omitempty"`
@@ -264,7 +264,7 @@ func Resolve(matches []Match, roles map[string]Role, clusterScoped map[schema.Gr
 func matchGrants(match Match, rules []Rule, clusterScoped map[schema.GroupResource]bool) []Grant {
 	namespace := match.Binding.Namespace
 	if namespace != "" {
-		rules = namespaceRules(rules, clusterScoped)
+		rules = namespaceRules(rules, namespace, clusterScoped)
 	}
 	isDefault := isDefaultGrant(match)
 	grants := make([]Grant, 0, len(rules))
@@ -277,37 +277,70 @@ func matchGrants(match Match, rules []Rule, clusterScoped map[schema.GroupResour
 
 // The same plural may have different scopes in different groups. Filter each
 // group's targets independently, preserving wildcard and undiscovered targets.
-func namespaceRules(rules []Rule, clusterScoped map[schema.GroupResource]bool) []Rule {
+func namespaceRules(rules []Rule, namespace string, clusterScoped map[schema.GroupResource]bool) []Rule {
 	var scoped []Rule
 	for _, rule := range rules {
 		if len(rule.Resources) == 0 {
 			continue
 		}
 		rule.NonResourceURLs = nil
-		scoped = append(scoped, filterRuleGroups(rule, clusterScoped)...)
+		scoped = append(scoped, filterRuleGroups(rule, namespace, clusterScoped)...)
 	}
 	return scoped
 }
 
-func filterRuleGroups(rule Rule, clusterScoped map[schema.GroupResource]bool) []Rule {
+func filterRuleGroups(rule Rule, namespace string, clusterScoped map[schema.GroupResource]bool) []Rule {
 	var filtered []Rule
 	changed := false
 	for _, group := range rule.APIGroups {
-		namespaced := rule
-		namespaced.APIGroups = []string{group}
-		namespaced.Resources = slices.DeleteFunc(slices.Clone(rule.Resources), func(resource string) bool {
-			parent, _, _ := strings.Cut(resource, "/")
-			return clusterScoped[schema.GroupResource{Group: group, Resource: parent}]
-		})
-		changed = changed || len(namespaced.Resources) != len(rule.Resources)
-		if len(namespaced.Resources) > 0 {
-			filtered = append(filtered, namespaced)
+		resources, namespaceObjects := namespaceTargets(group, rule.Resources, clusterScoped)
+		changed = changed || len(resources) != len(rule.Resources)
+		scoped := rule
+		scoped.APIGroups = []string{group}
+		if len(resources) > 0 {
+			scoped.Resources = resources
+			filtered = append(filtered, scoped)
+		}
+		if grant, ok := namespaceObjectRule(scoped, namespace, namespaceObjects); ok {
+			filtered = append(filtered, grant)
 		}
 	}
 	if !changed {
 		return []Rule{rule}
 	}
 	return filtered
+}
+
+// Kubernetes sets the request namespace for a named core Namespace and its
+// two subresources. Their access is narrower than for ordinary resources.
+func namespaceTargets(group string, resources []string, clusterScoped map[schema.GroupResource]bool) (namespaced, objects []string) {
+	for _, resource := range resources {
+		parent, _, _ := strings.Cut(resource, "/")
+		if group == "" && parent == "namespaces" {
+			switch resource {
+			case "namespaces", "namespaces/status", "namespaces/finalize":
+				objects = append(objects, resource)
+			}
+			continue
+		}
+		if !clusterScoped[schema.GroupResource{Group: group, Resource: parent}] {
+			namespaced = append(namespaced, resource)
+		}
+	}
+	return namespaced, objects
+}
+
+func namespaceObjectRule(rule Rule, namespace string, resources []string) (Rule, bool) {
+	if len(resources) == 0 || (len(rule.ResourceNames) > 0 && !slices.Contains(rule.ResourceNames, namespace)) {
+		return Rule{}, false
+	}
+	rule.Resources = resources
+	rule.ResourceNames = []string{namespace}
+	// Collection requests have no namespace for the authorizer to look up.
+	rule.Verbs = slices.DeleteFunc(slices.Clone(rule.Verbs), func(verb string) bool {
+		return verb == "list" || verb == "create" || verb == "deletecollection"
+	})
+	return rule, len(rule.Verbs) > 0
 }
 
 func addProblem(problems map[string]*RoleProblem, match Match, state RoleState) {

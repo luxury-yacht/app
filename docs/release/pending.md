@@ -6,9 +6,9 @@
   - Findings can be ignored (like in the Attention view) per object, per cluster, or globally.
   - Pods and workloads also show their findings in the Details tab of the Object Panel.
 - NEW -- First-class support for Flux.
-  - Kustomizations, HelmReleases and their sources show their status and revision.
+  - Kustomizations, HelmReleases, and their sources show their status and revision.
   - Kustomizations and HelmReleases list the objects they deploy, and those objects link back to them.
-  - Reconcile, Suspend and Resume are in the Actions and right-click menus.
+  - Reconcile, Suspend, and Resume are in the Actions and right-click menus.
   - Attention flags Flux objects that aren't ready.
 - NEW -- Service accounts have a Permissions section in the Details tab of the Object Panel, showing what the service account can do, cluster-wide and in each namespace, and which binding and role grant it.
 - IMPROVED -- Argo CD support.

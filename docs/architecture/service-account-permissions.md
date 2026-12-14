@@ -19,13 +19,16 @@ impersonates, and it never asks a SubjectAccessReview.
   A binding counts once, through its most specific subject. Matches are
   sorted by binding kind, namespace and name before they reach the Overview.
 - **Scope:** a RoleBinding grants only in its own namespace, even when it names
-  a ClusterRole. It excludes non-resource URLs and targets the object catalog
-  knows are cluster-scoped. The resolver checks the API group and parent
-  resource of each subresource. It preserves wildcards and targets whose
-  scope discovery has yet to establish. A ClusterRoleBinding grants cluster-wide.
-- **Rules are exact:** wildcards, subresources, `resourceNames` and
-  non-resource URLs stay as the role wrote them. A grant reached twice counts
-  once.
+  a ClusterRole. It excludes non-resource URLs and checks the API group and
+  parent resource against the catalog to exclude cluster-scoped targets.
+  A ClusterRoleBinding grants cluster-wide.
+- **Namespace objects:** Kubernetes looks up RoleBindings in the named
+  Namespace for core `namespaces`, `namespaces/status` and `namespaces/finalize`.
+  The resolver limits those targets to the binding's own Namespace, subject
+  to the role's `resourceNames`. It drops collection verbs (`list`, `create`
+  and `deletecollection`) from those targets alone.
+- **Rule fidelity:** the resolver preserves wildcards, undiscovered targets
+  and the role's other name restrictions. A grant reached twice counts once.
 - **Defaults:** `Grant.Default` marks only grants of the built-in
   discovery ClusterRoles (`system:basic-user`, `system:discovery`,
   `system:public-info-viewer`) made through `system:authenticated`. Any other
@@ -76,10 +79,11 @@ rows. The binding and role links carry their kind and namespace/name, and
 Bound to names the account or the group it matched through.
 
 - Rules use the verb chips that Role Permissions also uses.
-- A grant limited to named objects shows one `resource/name (named object)`
-  row per object. This distinguishes a pod called `log` from the `pods/log`
-  subresource. Within one binding, rules naming the same object of the same
-  resource and API group contribute their verbs to one row counted once.
+- A grant limited to named objects shows one row per object. The Resource
+  column uses the Role table's name marker style to distinguish a pod called
+  `log` (`pods [name: log]`) from the `pods/log` subresource. Within one binding,
+  rules naming the same object of the same resource and API group contribute
+  their verbs to one row counted once.
 
 - Default grants fold into a collapsed "Every signed-in identity" group.
 - Notices replace silent gaps:
@@ -106,7 +110,7 @@ Bound to names the account or the group it matched through.
 - `backend/resources/serviceaccount/details_test.go`: a Details read gets the
   account and lists pods only.
 - `ServiceAccountPermissions.test.tsx` uses the full-app harness. It covers
-  where-grouping, scope counts, the labelled facts with kinds, `resource/name` rows, links
+  where-grouping, scope counts, the labelled facts with kinds, named object rows, links
   that open panels, folded defaults, each notice, each role problem, and the
   Overview binding rows.
 - `test/kind/workloads.sh install <env> --service-account-permissions`

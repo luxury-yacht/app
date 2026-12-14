@@ -6,8 +6,8 @@
  * its grants grouped by where they apply, each scope (cluster-wide, then each
  * namespace) in its own box with a count of what it holds, and each grant under
  * labelled rows naming the binding, the role and the subject the account was
- * bound through. A grant limited to named objects lists each one as
- * resource/name. The discovery grants every signed-in identity gets are folded
+ * bound through. A grant limited to named objects lists each name beside
+ * its resource. The discovery grants every signed-in identity gets are folded
  * below. Everything the section could not show, such as a binding source still
  * loading or a role that does not exist, gets a notice, so a gap never reads as
  * "no permissions".
@@ -33,7 +33,7 @@ import type {
 import { useTableSort } from '@/hooks/useTableSort';
 import { FamilyDetailsSection, OperatorCard } from './Overview/shared/OperatorOverview';
 import { FlowTerm } from './Overview/shared/TrafficFlow';
-import { renderVerbChips, renderWildcard } from './rbacPermissionCells';
+import { renderNamesMarker, renderVerbChips, renderWildcard } from './rbacPermissionCells';
 import { buildPermissionRows, type PermissionRow } from './rbacPermissionRows';
 import './ServiceAccountPermissionsSection.css';
 
@@ -120,7 +120,7 @@ const boundTo = (via?: RBACSubject): React.ReactNode => {
 
 // A pod named "log" and the logs subresource would both read as pods/log.
 const objectSuffix = (row: PermissionRow) =>
-  row.resourceNames.length ? `/${row.resourceNames[0]} (named object)` : '';
+  row.resourceNames.length ? ` [name: ${row.resourceNames[0]}]` : '';
 
 const qualifiedResource = (row: PermissionRow) => {
   const resource = row.apiGroup ? `${row.resource}.${row.apiGroup}` : row.resource;
@@ -133,9 +133,7 @@ const resourceColumn: GridColumnDefinition<PermissionRow> = {
     <span>
       {renderWildcard(row.resource)}
       {!!row.apiGroup && <>.{renderWildcard(row.apiGroup)}</>}
-      {row.resourceNames.length > 0 && (
-        <span className="sa-permissions-object">{objectSuffix(row)}</span>
-      )}
+      {renderNamesMarker(row, objectSuffix(row))}
     </span>
   ),
 };
@@ -203,7 +201,7 @@ const scopeOf = (namespace: string) =>
         chip: 'Namespace',
         title: namespace,
         label: `Namespace ${namespace}`,
-        detail: `Applies only to objects in the ${namespace} namespace.`,
+        detail: `These grants are limited to the ${namespace} namespace and its resources.`,
       }
     : {
         // The chip alone names the cluster scope.

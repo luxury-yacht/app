@@ -185,6 +185,28 @@ func TestResolvePreservesMultiGroupNamespacedRules(t *testing.T) {
 	require.Equal(t, rule, result.Grants[0].Rule)
 }
 
+func TestResolveIntersectsCoreNamespaceGrantsWithRoleRestrictions(t *testing.T) {
+	binding := Binding{Ref: roleBindingRef("team-a", "local"), Role: roleRef("team-a", "reader"),
+		Subjects: []Subject{{Kind: "ServiceAccount", Name: "builder"}}}
+	mixed := Rule{APIGroups: []string{"", "example.io"}, Resources: []string{"namespaces"},
+		ResourceNames: []string{"team-a", "team-b"}, Verbs: []string{"get"}}
+	other := Rule{APIGroups: []string{""}, Resources: []string{"namespaces/status"},
+		ResourceNames: []string{"team-b"}, Verbs: []string{"update"}}
+	collection := Rule{APIGroups: []string{""}, Resources: []string{"namespaces"},
+		Verbs: []string{"create", "list", "deletecollection"}}
+
+	result := resolve(t, []Binding{binding}, map[resourcemodel.ResourceRef]Role{binding.Role: found(mixed, other, collection)})
+
+	var rules []Rule
+	for _, grant := range result.Grants {
+		rules = append(rules, grant.Rule)
+	}
+	require.ElementsMatch(t, []Rule{
+		{APIGroups: []string{""}, Resources: []string{"namespaces"}, ResourceNames: []string{"team-a"}, Verbs: []string{"get"}},
+		{APIGroups: []string{"example.io"}, Resources: []string{"namespaces"}, ResourceNames: mixed.ResourceNames, Verbs: mixed.Verbs},
+	}, rules)
+}
+
 func TestResolveNeverGrantsNonResourceURLsThroughARoleBinding(t *testing.T) {
 	binding := Binding{Ref: roleBindingRef("team-a", "rb"), Role: clusterRoleRef("mixed"),
 		Subjects: []Subject{{Kind: "ServiceAccount", Name: "builder"}}}
