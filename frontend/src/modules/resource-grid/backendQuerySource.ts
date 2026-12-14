@@ -16,6 +16,7 @@
 
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import type {
+  ResourceInventoryCacheKey,
   ResourceInventoryCompleteness,
   ResourceInventorySourceState,
 } from './useResourceInventoryTable';
@@ -40,7 +41,7 @@ export interface BackendQuerySourceInput<T> {
   completeness?: ResourceInventoryCompleteness;
   partialLabel?: string | null;
   /** Per-view identity for the controller's revisit replay cache. */
-  cacheKey?: string;
+  cacheKey?: ResourceInventoryCacheKey;
   /** The rows are retained from an earlier query while the current one is unanswered. */
   pageStale?: boolean;
 }

@@ -197,7 +197,9 @@ func TestDynamicReflectorSkipsDeniedNamespacesWithoutBlockingReadiness(t *testin
 	m := newStartedDynamicManager(ctx, dyn)
 	defer m.Stop()
 	m.scope = []string{"allowed", "denied"}
-	m.SetPermissionFilter(func(_, _, namespace string) bool { return namespace == "allowed" })
+	m.SetPermissionFilter(func(_ context.Context, _, _, namespace string) PartitionAccess {
+		return allowedWhen(namespace == "allowed")
+	})
 
 	require.True(t, m.RegisterDynamicCatalogReflector(gvr, gvk, func(o metav1.Object) interface{} {
 		return dynCatRow{Namespace: o.GetNamespace(), Name: o.GetName()}
@@ -258,7 +260,11 @@ func TestDynamicAdmissionCannotOutliveShutdown(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	defer releaseOnce.Do(func() { close(release) })
-	m.SetPermissionFilter(func(_, _, _ string) bool { close(entered); <-release; return true })
+	m.SetPermissionFilter(func(_ context.Context, _, _, _ string) PartitionAccess {
+		close(entered)
+		<-release
+		return PartitionAllowed
+	})
 	registered := make(chan bool, 1)
 	go func() {
 		registered <- m.RegisterDynamicCatalogReflector(gvr, gvk, dynamicTestProjector(DynamicCatalogSpec{}), true)

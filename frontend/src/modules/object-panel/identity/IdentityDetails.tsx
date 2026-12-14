@@ -153,7 +153,10 @@ export function IdentityDetails({
             error: query.error,
             mode: partial ? 'Local Partial' : 'Local Complete',
             partialLabel: query.filterOptions.partialDataLabel,
-            cacheKey: JSON.stringify([identity.clusterId, identity.kind, identity.name]),
+            cacheKey: {
+              view: JSON.stringify(['identity', identity.kind, identity.name]),
+              clusterIds: [identity.clusterId],
+            },
           })}
           gridTableProps={gridTableProps}
           columns={columns}

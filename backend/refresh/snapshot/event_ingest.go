@@ -6,6 +6,7 @@
 package snapshot
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -195,7 +196,28 @@ type eventTableSink[T any] struct {
 	notifier *EventTableChangeNotifier
 }
 
-var _ ingest.BundleReplacer = (*eventTableSink[EventSummary])(nil)
+var (
+	_ ingest.BundleReplacer    = (*eventTableSink[EventSummary])(nil)
+	_ ingest.PartitionRetainer = (*eventTableSink[EventSummary])(nil)
+)
+
+func (s *eventTableSink[T]) HasRestoredBaseline() bool { return s.store.restored }
+
+// RetainPartitions drops rows of Events outside the namespaces the manager
+// confirmed the identity may read. The table restored them from its own
+// spill, and only a relist the identity may run would replace them. An Event's partition is its own namespace, not its
+// involved object's.
+func (s *eventTableSink[T]) RetainPartitions(namespaces []string) {
+	if slices.Contains(namespaces, "") {
+		return
+	}
+	removed := s.store.removeWhere(func(row T) bool {
+		return !slices.Contains(namespaces, s.summary(row).Ref.Namespace)
+	})
+	for _, row := range removed {
+		s.notifier.changed(s.summary(row).ObjectNamespace)
+	}
+}
 
 func (s *eventTableSink[T]) UpsertBundle(bundle ingest.Bundle) {
 	summary, ok := bundle.Table.(EventSummary)

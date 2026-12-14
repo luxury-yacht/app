@@ -213,6 +213,43 @@ describe('GridTable row detail', () => {
 
   // The same pod can be listed under two open rows (a CronJob and its Job); the
   // page must still carry each DOM id once, so id references stay unambiguous.
+  // The open row is pinned to the left edge; it can only stay put through the
+  // whole sideways scroll if it is no wider than the visible view.
+  it('keeps an open row as wide as the visible view as a panel docks, whatever the columns', async () => {
+    const wideColumns: GridColumnDefinition<Row>[] = [
+      { key: 'name', header: 'Name', width: 500, render: (row: Row) => row.name },
+      { key: 'id', header: 'ID', width: 400, render: (row: Row) => row.id },
+    ];
+    await renderTable(detailFor(['cluster-a|b']), parentRows, { enabled: false }, wideColumns);
+    const detail = () =>
+      requireValue(
+        container.querySelector<HTMLElement>('.parent [data-gridtable-row-detail] section'),
+        'detail region'
+      );
+    // A right-docked panel narrows the table by giving its wrapper a right
+    // margin as wide as the panel (gridtables.css).
+    const layout = async (visibleWidth: number, dockedPanelWidth: number) => {
+      const wrapper = parentWrapper();
+      wrapper.style.marginRight = `${dockedPanelWidth}px`;
+      Object.defineProperty(wrapper, 'clientWidth', { configurable: true, value: visibleWidth });
+      await act(async () => {
+        window.dispatchEvent(new Event('resize'));
+      });
+    };
+
+    const viewWidth = () => detail().style.getPropertyValue('--row-detail-view');
+
+    // 900px of columns in a 600px view: the open row fills the view, no wider.
+    await layout(600, 0);
+    expect(viewWidth()).toBe('600px');
+    // Docking a 250px panel narrows the view, and the open row with it.
+    await layout(350, 250);
+    expect(viewWidth()).toBe('350px');
+    // Closing the panel widens it again.
+    await layout(600, 0);
+    expect(viewWidth()).toBe('600px');
+  });
+
   it('keeps DOM ids unique when open details list the same rows', async () => {
     await renderTable(detailFor(['cluster-a|a', 'cluster-a|b']));
 

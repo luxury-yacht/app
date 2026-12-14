@@ -234,6 +234,34 @@ func TestWorkloadsStoreRelistPreservesOtherKinds(t *testing.T) {
 	require.ElementsMatch(t, []string{"Deployment", "StatefulSet"}, workloadStoreKinds(store))
 }
 
+// Kinds of one store can be listable in different namespaces. When Start
+// tells the Deployments source which namespaces it feeds, only restored
+// Deployments elsewhere go: a StatefulSet there is still fed by its own source.
+func TestWorkloadsStoreRetainDropsOnlyItsOwnKind(t *testing.T) {
+	meta := ClusterMeta{}
+	store := newTypedMaintainedStore(meta, workloadsQuerypageSchema(), workloadTableQueryAdapter())
+	depSink := unpublishedSink(store, "Deployment")
+	stsSink := unpublishedSink(store, "StatefulSet")
+	depSink.UpsertBundle(workloadBundle(t, NewDeploymentIngestProjector(meta), wlDeployment("web", "team-a", "100", 1, 1)))
+	depSink.UpsertBundle(workloadBundle(t, NewDeploymentIngestProjector(meta), wlDeployment("api", "team-b", "101", 1, 1)))
+	stsSink.UpsertBundle(workloadBundle(t, NewStatefulSetIngestProjector(meta), &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "cache", Namespace: "team-a", ResourceVersion: "200"},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptrInt32(1),
+			Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c"}}}},
+		},
+	}))
+
+	depSink.RetainPartitions([]string{"team-b"})
+
+	available := map[string]bool{"Deployment": true, "StatefulSet": true}
+	var keys []string
+	for _, row := range store.rows("", available) {
+		keys = append(keys, row.Ref.Kind+"/"+row.Ref.Namespace+"/"+row.Ref.Name)
+	}
+	require.ElementsMatch(t, []string{"Deployment/team-b/api", "StatefulSet/team-a/cache"}, keys)
+}
+
 func workloadBundle(t *testing.T, project ingest.ProjectFunc, obj interface{}) ingest.Bundle {
 	t.Helper()
 	raw, err := project(obj)

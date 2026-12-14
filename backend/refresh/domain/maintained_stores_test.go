@@ -144,7 +144,7 @@ func TestRegistryMaintainedStoresSpillRestoreReconcile(t *testing.T) {
 	reg2.RegisterMaintainedStore("dom-b", b2)
 	reg2.RegisterMaintainedStore("dom-c", c2)
 
-	require.NoError(t, reg2.RestoreMaintainedStores(dir))
+	require.NoError(t, reg2.RestoreMaintainedStores(t.Context(), dir))
 	require.Equal(t, []string{"a1", "a2"}, a2.restored)
 	require.Equal(t, []string{"b1"}, b2.restored)
 	require.Nil(t, c2.restored, "a store with no spill file is skipped, not errored")

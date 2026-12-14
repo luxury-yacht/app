@@ -3,6 +3,7 @@ import {
   GetAppLogs,
   GetAppLogsSince,
   GetAppSettings,
+  GetClusterFindingIgnores,
   GetCostProviders,
   GetKubeconfigSearchPaths,
   GetKubeconfigs,
@@ -20,6 +21,10 @@ export const readKubeconfigs = () => GetKubeconfigs();
 export const readPanelWorkspace = (windowName: string, clusterId: string) =>
   GetPanelWorkspace(windowName, clusterId);
 export const readAppSettings = () => GetAppSettings();
+export const readClusterFindingIgnores = (
+  clusterId: string,
+  domain: 'cluster-attention' | 'cluster-best-practices'
+) => GetClusterFindingIgnores(clusterId, domain);
 export const readCostProviders = () => GetCostProviders();
 export const readThemes = async () => (await GetThemes()) ?? [];
 export const readZoomLevel = () => GetZoomLevel();

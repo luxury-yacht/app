@@ -5,7 +5,7 @@
  * (its table is the bespoke PodSummary, not the generic StreamRow dispatch), so the
  * IngestManager's StreamDescriptors loop never builds it. NewPodIngestProjector is the
  * bespoke ProjectFunc the system wires onto the manager via RegisterReflector: it
- * projects each reflector-decoded Pod into a four-half ingest.Bundle so one intake
+ * projects each reflector-decoded Pod into a five-half ingest.Bundle so one intake
  * feeds every pod consumer, and the typed Pod is then dropped:
  *
  *   - Table     = the usage-free PodSummary (pods.BuildStreamSummary); serving
@@ -14,7 +14,9 @@
  *                 domains read (projectPodAggregate);
  *   - Catalog   = the object-catalog Summary (objectcatalog.SummaryProjector);
  *   - ObjectMap = the object-map graph node (objectmapnode.NewNodeProjector from the
- *                 pod descriptor's collector + edges).
+ *                 pod descriptor's collector + edges);
+ *   - Practices = the best-practice check results (bestpractices.CheckObject); a pod a
+ *                 workload controller created is delegated to that template.
  *
  * The Table and Aggregate halves both resolve the pod's ReplicaSet->Deployment owner
  * via the SAME ReplicaSet owner lookup, so the owner KIND/name and the metrics-bucketing WorkloadKind
@@ -44,7 +46,7 @@ var (
 )
 
 // NewPodIngestProjector returns the ingest.ProjectFunc that projects a reflector-
-// decoded Pod into the four-half Bundle every pod consumer reads. meta stamps the
+// decoded Pod into the five-half Bundle every pod consumer reads. meta stamps the
 // PodSummary's cluster identity and the catalog Summary / object-map node cluster id;
 // sources.ReplicaSetOwner resolves the ReplicaSet->Deployment owner for the Table half's OwnerKind
 // and the Aggregate half's WorkloadKind (the metrics-bucketing kind). The Table half
@@ -75,6 +77,7 @@ func NewPodIngestProjector(meta ClusterMeta, sources PodOwnerSources) ingest.Pro
 			Aggregate: aggregate,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(pod),
 		}, nil
 	}
 }

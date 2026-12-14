@@ -92,6 +92,10 @@ const doorbellDomainDescriptors = [
   {
     domain: 'cluster-identities',
   },
+  // Rung by the Best Practices index when its served findings change.
+  {
+    domain: 'cluster-best-practices',
+  },
   // Rung when the catalog publishes a changed set of kinds.
   {
     domain: 'cluster-api-resources',

@@ -8,8 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	kubefake "k8s.io/client-go/kubernetes/fake"
 
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 )
 
 // spillFake is a domain.SpillableStore that persists its rows so the App's spill/restore
@@ -94,9 +97,32 @@ func TestAppClusterStoresSpillRestoreRoundTrip(t *testing.T) {
 	reg2 := domain.New()
 	target := &spillFake{}
 	reg2.RegisterMaintainedStore("namespace-config", target)
-	app.Refresh.restoreClusterStores("cluster-1", reg2)
+	require.NoError(t, app.Refresh.restoreClusterSpill(t.Context(), "cluster-1", &system.Subsystem{Registry: reg2, IngestManager: newSpillTestIngestManager()}))
 
 	require.Equal(t, []string{"cm-a", "cm-b"}, target.restored, "re-warm restores what Cold spilled")
+}
+
+// Only the ingest restore tells maintained stores which namespaces the identity may still
+// read, and a published generation serves before its manager starts. So the maintained
+// stores restore nothing when the ingest restore cannot run.
+func TestAppClusterSpillRestoresNoMaintainedStoreWithoutTheIngestRestore(t *testing.T) {
+	app := newRefreshCoordinatorTestFixture(t)
+	app.Refresh.spillRoot = t.TempDir()
+
+	reg := domain.New()
+	reg.RegisterMaintainedStore("namespace-config", &spillFake{rows: []string{"cm-a"}})
+	app.Refresh.spillClusterStores("cluster-1", reg)
+
+	reg2 := domain.New()
+	target := &spillFake{}
+	reg2.RegisterMaintainedStore("namespace-config", target)
+	require.NoError(t, app.Refresh.restoreClusterSpill(t.Context(), "cluster-1", &system.Subsystem{Registry: reg2}))
+
+	require.Empty(t, target.restored)
+}
+
+func newSpillTestIngestManager() *ingest.IngestManager {
+	return ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "cluster-1"}, kubefake.NewClientset(), nil, nil)
 }
 
 // TestAppClusterSpillDirIsPerClusterAndStable proves the spill directory is stable across
@@ -201,4 +227,18 @@ func TestRetiringGenerationClosesOnlyItsOwnMappings(t *testing.T) {
 	app.Refresh.stopRefreshGeneration("cluster-a", next)
 	require.Equal(t, 1, oldClosed)
 	require.Equal(t, 1, nextClosed)
+}
+
+func TestSpillRejectsPreviousProjectionSchemaWithinSameVersion(t *testing.T) {
+	app := newRefreshCoordinatorTestFixture(t)
+	app.Refresh.spillRoot = t.TempDir()
+	app.Refresh.spillFormat = "dev"
+	require.NoError(t, os.WriteFile(filepath.Join(app.Refresh.spillRoot, spillFormatMarkerFile), []byte("dev"), 0600))
+	dir, err := app.Refresh.clusterIngestSpillDir("cluster-a")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	file := filepath.Join(dir, "core.v1.pods.bundles")
+	require.NoError(t, os.WriteFile(file, []byte("previous schema"), 0600))
+	app.Refresh.resetSpillRootForFormat()
+	require.NoFileExists(t, file)
 }

@@ -366,7 +366,7 @@ const GlobalViewClusters: React.FC = () => {
     loading: kubeconfigsLoading && rows.length === 0,
     loaded: !kubeconfigsLoading,
     mode: 'Local Complete',
-    cacheKey: tableOwner.identity,
+    cacheKey: { view: tableOwner.identity, clusterIds: rows.map((row) => row.clusterId) },
   });
 
   return (

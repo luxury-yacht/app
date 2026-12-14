@@ -16,6 +16,7 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import {
   makeClusterAttentionSnapshot,
   makeClusterOverviewSnapshotPayload,
@@ -209,6 +210,56 @@ afterEach(() => {
 });
 
 describe('GlobalViewNamespaces', () => {
+  it('waits for a rechecked cluster while the other namespace lists are denied', async () => {
+    app.snapshots.fail(
+      'namespaces',
+      buildClusterRefreshScope('namespaces', beta.clusterId),
+      makeErrorStatus('Forbidden')
+    );
+    await openGlobalNamespaces();
+    expect(rows().map(rowKey)).toEqual(['alpha/orders', 'alpha/payments']);
+    let release!: () => void;
+    const pending = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined);
+    });
+    app.snapshots.respond(({ domain, scope }) =>
+      domain === 'namespaces' && scope === buildClusterRefreshScope('namespaces', alpha.clusterId)
+        ? pending
+        : undefined
+    );
+    await act(async () => {
+      eventBus.emit('cluster:scope-changed', { clusterId: alpha.clusterId });
+    });
+    await app.settle();
+    expect(rows()).toHaveLength(0);
+    expect(view.container.querySelector('.global-namespaces')?.textContent).toContain(
+      'Loading namespaces'
+    );
+    await act(async () => release());
+    await app.settle();
+    expect(rows().map(rowKey)).toEqual(['alpha/orders', 'alpha/payments']);
+  });
+
+  it('drops the combined page when the last readable namespace lists become forbidden', async () => {
+    vi.useFakeTimers();
+    await openGlobalNamespaces();
+    expect(rows()).toHaveLength(4);
+
+    await act(async () => {
+      for (const cluster of [alpha, beta]) {
+        const scope = buildClusterRefreshScope('namespaces', cluster.clusterId);
+        app.snapshots.fail('namespaces', scope, makeErrorStatus('Forbidden'));
+        app.streams.ring('namespaces', scope, 'object', 'v2');
+      }
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await app.settle();
+    expect(rows()).toHaveLength(0);
+    expect(view.container.querySelector('.global-namespaces')?.textContent).toContain(
+      'Insufficient permissions'
+    );
+  });
+
   it('joins each cluster’s namespaces with its own metrics, listing the rest when one cluster is denied', async () => {
     await openGlobalNamespaces();
 

@@ -3,7 +3,9 @@ package backend
 import (
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
 )
@@ -63,7 +65,7 @@ func TestClusterAttentionIgnoreFindingTypeUsesCentralCatalog(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 
 	_, err := app.Attention.IgnoreClusterAttentionFindingType("cluster-a", "not-a-finding-type")
-	require.ErrorContains(t, err, "unknown Attention finding type")
+	require.ErrorContains(t, err, "unknown finding type")
 	rules, getErr := app.Attention.GetClusterAttentionIgnoreRules("cluster-a")
 	require.NoError(t, getErr)
 	require.Empty(t, rules.ClusterFindingTypes)
@@ -169,4 +171,53 @@ func TestAttentionIgnoreScopesPersistWithExactMeaning(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"warning-event"}, settings.Attention.FindingTypes)
 	require.Equal(t, []string{"replica-mismatch"}, settings.Clusters["cluster-a"].Attention.FindingTypes)
+}
+
+// Best Practices findings are ignored through Attention's store and service:
+// one rule per type or object reaches the cluster's Best Practices view.
+func TestBestPracticesIgnoresUseTheSharedIgnoreStore(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	practices, err := snapshot.RegisterClusterBestPracticesDomain(domain.New(), nil, snapshot.ClusterMeta{ClusterID: "cluster-a"}, nil, snapshot.AttentionIgnoreRules{}, nil, nil)
+	require.NoError(t, err)
+	app.Refresh.setRefreshSubsystem("cluster-a", &system.Subsystem{IgnoreTargets: &snapshot.FindingIgnoreTargets{BestPractices: practices}})
+	ref := attentionIgnoredRef("cluster-a", "uid-a")
+
+	_, err = app.Attention.IgnoreClusterAttentionFindingType("cluster-a", "best-practice-privileged")
+	require.NoError(t, err)
+	_, err = app.Attention.IgnoreClusterAttentionObjectFinding("cluster-a", ref, "best-practice-image-tag")
+	require.NoError(t, err)
+
+	rules := practices.IgnoreRules()
+	require.Equal(t, []string{"best-practice-privileged"}, rules.ClusterFindingTypes)
+	require.Equal(t, []snapshot.AttentionObjectFindingIgnore{{Ref: ref, FindingType: "best-practice-image-tag"}}, rules.ObjectFindings)
+
+	require.NoError(t, app.Attention.pruneClusterAttentionIgnoredObject("cluster-a", ref))
+	require.Empty(t, practices.IgnoreRules().ObjectFindings)
+	require.Equal(t, rules.ClusterFindingTypes, practices.IgnoreRules().ClusterFindingTypes)
+}
+
+func TestClusterFindingIgnoresWithoutTableAccess(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	_, err := app.Attention.IgnoreClusterAttentionFindingType("alpha", "restarts")
+	require.NoError(t, err)
+	alpha, err := app.Attention.GetClusterFindingIgnores("alpha", "cluster-attention")
+	require.NoError(t, err)
+	require.Equal(t, "alpha", alpha.ClusterID)
+	require.Equal(t, []string{"restarts"}, alpha.IgnoreRules.ClusterFindingTypes)
+	require.Equal(t, snapshot.AttentionFindingTypes(), alpha.FindingTypes)
+
+	beta, err := app.Attention.GetClusterFindingIgnores("beta", "cluster-best-practices")
+	require.NoError(t, err)
+	require.Equal(t, "beta", beta.ClusterID)
+	require.Empty(t, beta.IgnoreRules.ClusterFindingTypes)
+	require.NotEmpty(t, beta.FindingTypes)
+	for _, definition := range beta.FindingTypes {
+		require.Contains(t, definition.ID, "best-practice-")
+	}
+	_, err = app.Attention.GetClusterFindingIgnores(" ", "cluster-attention")
+	require.Error(t, err)
+	_, err = app.Attention.GetClusterFindingIgnores("alpha", "namespaces")
+	require.Error(t, err)
 }

@@ -334,7 +334,10 @@ export function CustomResourceGridFrame({
     loaded: catalogLoaded || extraLoaded,
     error: catalogError ?? emptyError ?? null,
     // Per-view identity so a revisit replays the last page instead of a spinner.
-    cacheKey: `${idPrefix}|${parts.selectedClusterId ?? ''}|${cacheKeySuffix}`,
+    cacheKey: {
+      view: JSON.stringify([idPrefix, cacheKeySuffix]),
+      clusterIds: parts.selectedClusterId ? [parts.selectedClusterId] : [],
+    },
     pageStale,
   });
 

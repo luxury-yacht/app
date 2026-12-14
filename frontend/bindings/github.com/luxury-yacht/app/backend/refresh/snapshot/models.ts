@@ -12,6 +12,14 @@ import * as objectaction$0 from "../../objectaction/models.js";
 import * as resourcemodel$0 from "../../resourcemodel/models.js";
 
 /**
+ * AttentionFindingTypeDefinition is one stable type users can suppress.
+ */
+export interface AttentionFindingTypeDefinition {
+    "id": string;
+    "label": string;
+}
+
+/**
  * AttentionIgnoreRules is the effective suppression state for one cluster.
  * ClusterFindingTypes apply only to this cluster; GlobalFindingTypes apply to
  * every cluster, including clusters opened after the rule was persisted.

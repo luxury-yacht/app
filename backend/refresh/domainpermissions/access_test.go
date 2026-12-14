@@ -142,3 +142,61 @@ func TestRuntimeAccessChecksNodePodsWithoutRequiringThem(t *testing.T) {
 		})
 	}
 }
+
+func TestBestPracticesDoNotCombineListAndWatchAcrossNamespaces(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+		switch resource {
+		case "pods":
+			return ns == "dev" && verb == "list" || ns == "prod" && verb == "watch", nil
+		case "services":
+			return ns == "prod", nil
+		default:
+			return false, nil
+		}
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+	decision, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	allowed := decision.AllowedResources
+	require.False(t, allowed.Allows("", "pods"))
+	require.True(t, allowed.AllowsInNamespace("", "services", "prod"))
+	for _, ns := range []string{"dev", "other", ""} {
+		require.False(t, allowed.AllowsInNamespace("", "services", ns))
+	}
+}
+
+func TestBestPracticesKeepOtherStoresWhenOneSourceCannotBeChecked(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+		if resource == "services" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+	decision, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	require.True(t, decision.AllowedResources.AllowsInNamespace("", "pods", "dev"))
+	require.False(t, decision.AllowedResources.Allows("", "services"))
+}
+
+func TestBestPracticesAllUnconfirmedIsAnErrorInsteadOfADenial(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(context.Context, string, string, string, string) (bool, error) {
+		return false, context.DeadlineExceeded
+	})
+	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestBestPracticesUnconfirmedPartitionPreventsFalseDomainDenial(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, ns string) (bool, error) {
+		if ns == "dev" && resource == "pods" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
+	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

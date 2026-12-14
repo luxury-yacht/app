@@ -77,9 +77,12 @@ virtualization, and native table accessibility. Apply the
   one block. An open row and its detail are tinted together: `getGroupClassName`
   adds a kind color slot (`getKindColorClass`, the kind badge's color via
   `--kind-color`) to both, and the detail's padding shows the tint as a band
-  around the nested table; without it the tint is neutral. Its content stays
-  pinned to the visible width and is capped at a share of the table viewport;
-  a nested table renders `embedded`, sizes to its rows up to the cap, then
+  around the nested table; without it the tint is neutral. Its content is
+  pinned where it starts, just past the row's rail, and fills the rest of the
+  visible width (a docked panel narrows it); being no wider than the view keeps
+  it pinned through the whole sideways scroll, so wide parent columns never
+  move it. It is capped at a share of the table viewport's height; a nested
+  table renders `embedded`, sizes to its rows up to the cap, then
   scrolls inside. Opening scrolls that detail into view once, vertically only
   (see the row-reveal rule in `keyboard.md`).
 - The virtualizer adds each detail's measured height to its open row's span, and

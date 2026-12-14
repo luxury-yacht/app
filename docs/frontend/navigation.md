@@ -70,7 +70,7 @@ same slot.
 
 | Scope | Direct links (in order) | Extensions |
 | --- | --- | --- |
-| Cluster: Insights | Overview, Attention, API Resources, Identities | — |
+| Cluster: Insights | Overview, Attention, Best Practices, API Resources, Identities | — |
 | Cluster: Cluster | Browse, Events, Config, Namespaces, Nodes, RBAC, Storage | Custom Resources, then Cert Manager, External Secrets, Karpenter |
 | Namespace | Browse, Events, Map, Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Custom Resources, Argo CD, Cert Manager, External Secrets, Flux, Helm, Prometheus Operator |
 
@@ -84,6 +84,9 @@ same slot.
 - Identities is an observed-subject view, not a resource category, so it sits
   in Insights rather than with the resource views
   ([cluster identities](../architecture/cluster-identities.md)).
+- Best Practices follows Attention without a badge: its findings hold until the
+  spec changes, so a count would never clear
+  ([best practices](../architecture/best-practices.md)).
 - Workloads stays the default namespace view; the default lives in
   `ViewStateContext`, not in descriptor order.
 - `viewRegistry.ts` owns ordered view descriptors and their required
@@ -225,7 +228,9 @@ resource views remain the place to browse and operate on full inventories.
   and future). Object rules key
   on cluster, full GVK, namespace/name, UID, and finding type, so they never
   transfer to a replacement. Another active cause can keep the object visible.
-  The filter bar's Ignored findings control restores all three. Authoritative
+  The filter bar's Ignored findings control restores all three. Best Practices
+  shares this ignore store with distinct finding type IDs, and each view's
+  Ignored dialog lists only its own types. Authoritative
   reflector delete/replace prunes object rules whose UID is gone; unavailable
   inputs never prune (missing permission is not deletion). Type rules persist
   until restored.

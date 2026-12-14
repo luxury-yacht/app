@@ -33,7 +33,7 @@ func (a *RefreshCoordinator) setRefreshSubsystem(clusterID string, subsystem *sy
 	a.refreshSubsystems[clusterID] = subsystem
 	a.refreshSubsystemsMu.Unlock()
 	if a.attention != nil && subsystem != nil {
-		a.attention.RegisterTarget(clusterID, subsystem.AttentionIndex)
+		a.attention.RegisterTarget(clusterID, subsystem.IgnoreTargets)
 	}
 }
 
@@ -61,7 +61,7 @@ func (a *RefreshCoordinator) takeRefreshSubsystem(clusterID string) *system.Subs
 	subsystem := a.refreshSubsystems[clusterID]
 	delete(a.refreshSubsystems, clusterID)
 	if a.attention != nil && subsystem != nil {
-		a.attention.UnregisterTarget(clusterID, subsystem.AttentionIndex)
+		a.attention.UnregisterTarget(clusterID, subsystem.IgnoreTargets)
 	}
 	return subsystem
 }
@@ -86,13 +86,13 @@ func (a *RefreshCoordinator) replaceRefreshSubsystems(next map[string]*system.Su
 	if a.attention != nil {
 		for clusterID, subsystem := range previous {
 			if subsystem != nil {
-				a.attention.UnregisterTarget(clusterID, subsystem.AttentionIndex)
+				a.attention.UnregisterTarget(clusterID, subsystem.IgnoreTargets)
 			}
 		}
 	}
 	for clusterID, subsystem := range next {
 		if a.attention != nil && subsystem != nil {
-			a.attention.RegisterTarget(clusterID, subsystem.AttentionIndex)
+			a.attention.RegisterTarget(clusterID, subsystem.IgnoreTargets)
 		}
 	}
 	return previous

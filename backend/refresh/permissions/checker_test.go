@@ -475,3 +475,69 @@ func TestCheckerBoundsReviewInsideLongerCallerDeadline(t *testing.T) {
 		require.NoError(t, callerCtx.Err(), "the caller's own budget must remain available")
 	})
 }
+
+// Ordinary reads may reuse stale cache entries during a transient outage.
+// A cached partition needs a current decision for both verbs.
+func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
+	now := time.Now()
+	outage := false
+	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, ns string) (bool, error) {
+		if outage && ns == "dev" && verb == "watch" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.now = func() time.Time { return now }
+	checker.SetScope([]string{"prod", "dev"}, scopeAppliesToPods)
+	read := func() (map[string]GrantDecision, error) {
+		return checker.ScopedListWatch(t.Context(), "", "pods")
+	}
+	granted := GrantDecision{Allowed: true, Confirmed: true}
+	parts, err := read()
+	require.NoError(t, err)
+	require.Equal(t, map[string]GrantDecision{"prod": granted, "dev": granted}, parts)
+	outage = true
+	for _, elapsed := range []time.Duration{time.Minute + time.Nanosecond, checker.staleGrace + time.Minute} {
+		now = now.Add(elapsed)
+		parts, err = read()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, map[string]GrantDecision{"prod": granted, "dev": {}}, parts)
+	}
+	outage = false
+	parts, err = read()
+	require.NoError(t, err)
+	require.Equal(t, granted, parts["dev"])
+}
+
+func TestRestoreCanStopWaitingForASharedPermissionReview(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+			<-release
+			return true, nil
+		})
+		original := make(chan Decision, 1)
+		go func() {
+			granted, _ := checker.Can(t.Context(), "", "pods", "list")
+			original <- granted
+		}()
+		synctest.Wait()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := checker.ConfirmInNamespace(ctx, "", "pods", "list", "")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		default:
+			t.Error("cancelled restore is waiting for another caller's review")
+		}
+		close(release)
+		require.True(t, (<-original).Allowed)
+	})
+}

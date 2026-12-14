@@ -32,6 +32,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
@@ -99,10 +100,13 @@ type Subsystem struct {
 	// through it, so ResourceStream.StopProducers is the generation's one
 	// shutdown barrier. NamespaceNotifier gates cooling on workload readiness,
 	// Refresh's response-cache eviction handlers record into ObjectDetailsNotifier, and
-	// the attention service targets AttentionIndex.
+	// the ignore service targets IgnoreTargets, which reaches the Attention
+	// and Best Practices indexes.
 	NamespaceNotifier     *snapshot.NamespaceChangeNotifier
 	ObjectDetailsNotifier *snapshot.ObjectDetailsChangeNotifier
 	AttentionIndex        *snapshot.ClusterAttentionIndex
+	BestPracticesIndex    *snapshot.ClusterBestPracticesIndex
+	IgnoreTargets         *snapshot.FindingIgnoreTargets
 	// NamespacesDoorbell is the post-ring observer slot on the namespaces
 	// doorbell; the app attaches the cluster-Ready self-build hook here (see
 	// app_refresh_setup) once the aggregate service exists.
@@ -436,10 +440,12 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 
 	var namespaceNotifier *snapshot.NamespaceChangeNotifier
 	var attentionIndex *snapshot.ClusterAttentionIndex
+	var bestPracticesIndex *snapshot.ClusterBestPracticesIndex
 	namespacesDoorbell := &NamespacesDoorbellObserver{}
 	deps := registrationDeps{
 		registry:            registry,
 		permissionGrants:    grants,
+		runtimePerms:        runtimePerms,
 		ingestManager:       ingestManager,
 		metricsProvider:     metricsProvider,
 		cfg:                 cfg,
@@ -451,6 +457,17 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		},
 		noteAttentionIndex: func(index *snapshot.ClusterAttentionIndex) {
 			attentionIndex = index
+		},
+		noteBestPracticesIndex: func(index *snapshot.ClusterBestPracticesIndex) {
+			bestPracticesIndex = index
+		},
+		bestPracticesIndex: func() snapshot.ObjectBestPracticesJoiner {
+			// A nil index must stay a nil interface, or Details would join
+			// through it.
+			if bestPracticesIndex == nil {
+				return nil
+			}
+			return bestPracticesIndex
 		},
 	}
 
@@ -481,6 +498,8 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		NamespaceNotifier:     namespaceNotifier,
 		ObjectDetailsNotifier: snapshot.NewObjectDetailsChangeNotifier(resourceManager),
 		AttentionIndex:        attentionIndex,
+		BestPracticesIndex:    bestPracticesIndex,
+		IgnoreTargets:         &snapshot.FindingIgnoreTargets{Attention: attentionIndex, BestPractices: bestPracticesIndex},
 		NamespacesDoorbell:    namespacesDoorbell,
 	}, nil
 }
@@ -548,41 +567,52 @@ func metricsSignalObserver(bell doorbell.Bell) func(metrics.Metadata) {
 	}
 }
 
-// ingestPermissionFilter builds the predicate the ingest manager uses to decide whether
-// to launch each cut kind's reflector. It mirrors the shared factory's permission-skip
-// but conservatively: it skips a kind ONLY on a confirmed denial (allowed==false with no
-// error). On an SSAR error it returns true so the reflector still runs — the per-kind
-// sync-deadline degrade is the backstop, so a transient permission blip never wrongly
-// excludes a kind with no retry.
+// ingestPermissionFilter builds the filter the ingest manager uses to decide each cut
+// kind's parts. It skips a part ONLY on a confirmed denial (allowed==false with no
+// error). On an SSAR error the part is unconfirmed: its reflector still runs — the
+// per-kind sync-deadline degrade is the backstop, so a transient permission blip never
+// wrongly excludes a kind with no retry — but nothing cached for it is restored, since
+// a fresh LIST is the only proof the identity may still read it.
 //
 // The CRD reflector has no domain permission gate of its own. Use the same
 // cluster-wide grants as preflight so revalidation can recover a skipped CRD
-// reflector even if preflight timed out. Other admission checks use the
-// checker's cache directly, keeping partition checks out of revalidation.
-func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) func(group, resource, namespace string) bool {
-	definitions := apiextensions.Identity
-	allowed := func(group, resource, verb, namespace string) (bool, error) {
-		ctx := context.Background()
-		if namespace == "" && group == definitions.Group && resource == definitions.Resource {
-			if verb == "list" {
-				return grants.CanListResource(ctx, group, resource)
-			}
-			return grants.CanWatchResource(ctx, group, resource)
-		}
-		decision, err := checker.CanInNamespace(ctx, group, resource, verb, namespace)
-		return decision.Allowed, err
-	}
-	return func(group, resource, namespace string) bool {
+// reflector even if preflight timed out. Domains serving namespace-specific results
+// also track the exact grants that launched or skipped each partition.
+func ingestPermissionFilter(checker *permissions.Checker, grants *permissions.Grants) ingest.PermissionFilter {
+	check := ingestVerbChecker(checker, grants)
+	return func(ctx context.Context, group, resource, namespace string) ingest.PartitionAccess {
 		// namespace "" is the cluster-wide part — exactly the pre-scope check.
 		// A scoped part asks about ITS namespace only, so one denied namespace
 		// skips one reflector, never the kind's siblings. A denied list asks
 		// nothing about watch.
+		access := ingest.PartitionAllowed
 		for _, verb := range []string{"list", "watch"} {
-			if ok, err := allowed(group, resource, verb, namespace); err == nil && !ok {
-				return false
+			if ctx.Err() != nil {
+				return ingest.PartitionUnconfirmed
+			}
+			ok, err := check(ctx, group, resource, verb, namespace)
+			switch {
+			case err != nil:
+				access = ingest.PartitionUnconfirmed
+			case !ok:
+				return ingest.PartitionDenied
 			}
 		}
-		return true
+		return access
+	}
+}
+
+// ingestVerbChecker selects which admission decisions the generation tracks.
+func ingestVerbChecker(checker *permissions.Checker, grants *permissions.Grants) func(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+	definitions := apiextensions.Identity
+	tracked := domainpermissions.PartitionResources()
+	return func(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
+		crd := namespace == "" && group == definitions.Group && resource == definitions.Resource
+		if crd || namespace != "" && tracked[permissions.ResourceKey(group, resource)] {
+			return grants.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
+		}
+		decision, err := checker.ConfirmInNamespace(ctx, group, resource, verb, namespace)
+		return decision.Allowed, err
 	}
 }
 

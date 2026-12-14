@@ -10,6 +10,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -87,6 +88,24 @@ type ObjectHeaderMetadata struct {
 	// ManagedBy names what deploys and reconciles the object, if anything
 	// recorded it on the object.
 	ManagedBy []ObjectManagerLink
+	// BestPractices is the live object's best-practice check, for kinds the
+	// Best Practices view checks; nil for other kinds.
+	BestPractices *ObjectBestPracticesCheck
+}
+
+// ObjectBestPracticesCheck is a live object's raw best-practice check. It
+// depends on the object alone, so it is cached with the header; the builder
+// joins it with namespace levels and ignore rules when it serves the details.
+// UID pins object ignore rules to this object.
+type ObjectBestPracticesCheck struct {
+	UID    string
+	Result bestpractices.Result
+}
+
+// ObjectBestPracticesJoiner joins a live object's check with what the Best
+// Practices view applies to it: the cluster's Best Practices index.
+type ObjectBestPracticesJoiner interface {
+	JoinObjectBestPractices(ctx context.Context, ref resourcemodel.ResourceRef, result bestpractices.Result) ObjectBestPractices
 }
 
 // ObjectHeaderMetadataProvider optionally resolves the header metadata for an
@@ -100,6 +119,9 @@ type ObjectHeaderMetadataProvider interface {
 type ObjectDetailsBuilder struct {
 	provider         ObjectDetailProvider
 	metadataProvider ObjectHeaderMetadataProvider
+	// bestPractices returns the cluster's Best Practices index, or nil when
+	// that domain is not registered.
+	bestPractices func() ObjectBestPracticesJoiner
 }
 
 // ObjectDetailsSnapshotPayload is returned to the frontend.
@@ -117,18 +139,24 @@ type ObjectDetailsSnapshotPayload struct {
 	Deletion      *ObjectDeletionMetadata      `json:"deletion,omitempty"`
 	ManagedBy     []ObjectManagerLink          `json:"managedBy,omitempty"`
 	ResourceModel *resourcemodel.ResourceModel `json:"resourceModel,omitempty"`
+	// BestPractices is the Best Practices section, for kinds the view checks.
+	BestPractices *ObjectBestPractices `json:"bestPractices,omitempty"`
 }
 
-// RegisterObjectDetailsDomain wires the object-details domain into the registry.
+// RegisterObjectDetailsDomain wires the object-details domain into the
+// registry. bestPractices returns the cluster's Best Practices index, or nil
+// when that domain is not registered; a nil func serves no Best Practices.
 func RegisterObjectDetailsDomain(
 	reg *domain.Registry,
 	provider ObjectDetailProvider,
+	bestPractices func() ObjectBestPracticesJoiner,
 ) error {
 	if provider == nil {
 		return fmt.Errorf("object detail provider is required")
 	}
 	builder := &ObjectDetailsBuilder{
-		provider: provider,
+		provider:      provider,
+		bestPractices: bestPractices,
 	}
 	// Header metadata (creation + last-modified) resolution is optional: only
 	// wired when the provider supports it, so other providers remain unaffected.
@@ -154,7 +182,7 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 	if b.provider != nil {
 		if detail, err := b.provider.FetchObjectDetails(ctx, gvk, namespace, name); err == nil {
 			meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
-			return b.buildSnapshot(ctx, scope, detail, meta, nil), nil
+			return b.buildSnapshot(ctx, scope, detail, meta, nil, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
 		} else if !errors.Is(err, ErrObjectDetailNotImplemented) {
 			return nil, err
 		}
@@ -173,7 +201,27 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 	meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
 	resourceModel := genericObjectResourceModel(ClusterMetaFromContext(ctx), gvk, namespace, name)
 	detail := ObjectDetail{Type: GenericObjectDetailType, Details: details}
-	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel), nil
+	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel, b.joinBestPractices(ctx, identity, meta.BestPractices)), nil
+}
+
+// joinBestPractices builds the Best Practices section from the live object's
+// check, when the view checks its kind and the cluster has a Best Practices
+// index.
+func (b *ObjectDetailsBuilder) joinBestPractices(ctx context.Context, identity refresh.ObjectScopeIdentity, check *ObjectBestPracticesCheck) *ObjectBestPractices {
+	if check == nil || b.bestPractices == nil {
+		return nil
+	}
+	joiner := b.bestPractices()
+	if joiner == nil {
+		return nil
+	}
+	ref := resourcemodel.ResourceRef{
+		ClusterID: ClusterMetaFromContext(ctx).ClusterID,
+		Group:     identity.GVK.Group, Version: identity.GVK.Version, Kind: identity.GVK.Kind,
+		Namespace: identity.Namespace, Name: identity.Name, UID: check.UID,
+	}
+	section := joiner.JoinObjectBestPractices(ctx, ref, check.Result)
+	return &section
 }
 
 // fetchHeaderMetadata resolves the object's header metadata (creation +
@@ -190,7 +238,7 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 	return value
 }
 
-func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel) *refresh.Snapshot {
+func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel, practices *ObjectBestPractices) *refresh.Snapshot {
 	// The object's resourceVersion is the source clock: a change to the object
 	// (new image tag → new resourceVersion) changes the snapshot Version and thus
 	// the source-version ETag, so the panel refreshes instead of getting a 304.
@@ -208,6 +256,7 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 			Deletion:          meta.Deletion,
 			ManagedBy:         meta.ManagedBy,
 			ResourceModel:     resourceModel,
+			BestPractices:     practices,
 		},
 		Stats: refresh.SnapshotStats{
 			ItemCount: 1,

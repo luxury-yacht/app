@@ -5,9 +5,10 @@
    detail keeps a transparent 3px rail so the highlight below never shifts
    its content. */
 .gridtable-row-detail {
+  --row-detail-rail: 3px;
   display: block;
   width: 100%;
-  border-left: 3px solid transparent;
+  border-left: var(--row-detail-rail) solid transparent;
   background-color: var(--grid-bg-primary);
   z-index: 1;
   transition:
@@ -51,11 +52,16 @@
   padding: 0;
 }
 
-/* Pinned to the visible width so a wide parent never slides the content sideways;
-   the inline width and max-height come from the parent's viewport. */
+/* Pinned where it starts, just past the row's rail, so the parent's sideways
+   scroll never moves it. It fills the rest of the parent's visible width, no
+   wider, which keeps it pinned through the whole scroll; a docked panel
+   narrows it. --row-detail-view (the visible width) and max-height come inline
+   from the parent's viewport. Until the first measurement the variable is
+   unset, so the width falls back to auto. */
 .gridtable-row-detail__content {
   position: sticky;
-  left: 0;
+  left: var(--row-detail-rail);
+  width: calc(var(--row-detail-view) - var(--row-detail-rail));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

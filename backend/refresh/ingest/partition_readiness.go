@@ -28,8 +28,10 @@ func (m *IngestManager) PartitionReadinessFor(gvr schema.GroupVersionResource) [
 	defer e.store.mu.RUnlock()
 	states := make([]PartitionReadiness, 0, len(e.parts))
 	for _, part := range e.parts {
+		// Only the partition's own sync counts: a restore can leave the store
+		// synced while a partition it never held has not listed.
 		_, synced := e.store.syncedPartitions[part.namespace]
-		state := partitionReadiness(part.skipped.Load(), e.store.synced || synced, e.degraded.Load())
+		state := partitionReadiness(part.skipped.Load(), synced, e.degraded.Load())
 		states = append(states, PartitionReadiness{Namespace: part.namespace, State: state})
 	}
 	return states

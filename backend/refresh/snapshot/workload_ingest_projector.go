@@ -1,10 +1,12 @@
-// Workload intake projects immutable own fields, catalog metadata and graph nodes.
+// Workload intake projects immutable own fields, catalog metadata, graph nodes
+// and the pod template's best-practice check results.
 // Pod readiness, resources, live metrics and HPA ownership are joined at serving.
 package snapshot
 
 import (
 	"fmt"
 
+	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -20,6 +22,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -90,6 +93,7 @@ func NewDeploymentIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Table:     summary,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(deploy),
 		}, nil
 	}
 }
@@ -109,6 +113,7 @@ func NewStatefulSetIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Table:     summary,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(sts),
 		}, nil
 	}
 }
@@ -128,6 +133,7 @@ func NewDaemonSetIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Table:     summary,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(ds),
 		}, nil
 	}
 }
@@ -148,6 +154,7 @@ func NewJobIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Aggregate: projectJobControllerOwner(meta, job),
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(job),
 		}, nil
 	}
 }
@@ -167,6 +174,7 @@ func NewCronJobIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			Table:     summary,
 			Catalog:   catalogProject(metaObj),
 			ObjectMap: nodeProject(meta.ClusterID, metaObj),
+			Practices: checkedPractices(cron),
 		}, nil
 	}
 }
@@ -227,4 +235,11 @@ func buildCronJobOwnSummary(clusterID string, cron *batchv1.CronJob) WorkloadSum
 	summary := buildWorkloadOwnSummary(cron, cronjob.BuildResourceModel(clusterID, cron), cron.Spec.JobTemplate.Spec.Template.Spec.Containers)
 	summary.Ready = fmt.Sprintf("%d", len(cron.Status.Active))
 	return summary
+}
+
+// checkedPractices is the Practices half: the shared check every intake path
+// and live Details run.
+func checkedPractices(obj runtime.Object) bestpractices.Result {
+	result, _ := bestpractices.CheckObject(obj)
+	return result
 }

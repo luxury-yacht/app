@@ -312,7 +312,9 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     items: NamespaceListItem[];
   } | null>(null);
   const namespaces =
-    namespaceList?.clusterId === activeClusterId ? namespaceList.items : EMPTY_NAMESPACE_LIST;
+    namespaceDomain.data && namespaceList?.clusterId === activeClusterId
+      ? namespaceList.items
+      : EMPTY_NAMESPACE_LIST;
   const allNamespaceItem = useMemo<NamespaceListItem>(
     () => ({
       name: ALL_NAMESPACES_DISPLAY_NAME,
@@ -356,17 +358,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   }, [activeClusterId, namespaceDomain.data, namespaceMetricsDomain.data?.namespaces]);
 
   useEffect(() => {
-    if (!namespaceDomain.data) {
-      if (namespaceDomain.status === 'idle') {
-        updateNamespaces([]);
-      }
-      return;
-    }
-
-    if (!activeClusterId) {
-      updateNamespaces([]);
-      return;
-    }
     if (scopedNamespaces.length === 0) {
       updateNamespaces([]);
       return;
@@ -382,10 +373,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
 
     updateNamespaces([allNamespaceItem, ...mappedNamespaces]);
   }, [
-    activeClusterId,
     allNamespaceItem,
-    namespaceDomain.status,
-    namespaceDomain.data,
     namespaceMetricsDomain.data,
     namespaceMetricsBanner,
     scopedNamespaces,

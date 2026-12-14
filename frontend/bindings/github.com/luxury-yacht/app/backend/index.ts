@@ -33,6 +33,7 @@ export type {
     ClusterCostBreakdown,
     ClusterCostReport,
     ClusterCostRow,
+    ClusterFindingIgnores,
     ClusterHealthEvent,
     ClusterLifecycleEvent,
     ClusterPermissionsChangedEvent,

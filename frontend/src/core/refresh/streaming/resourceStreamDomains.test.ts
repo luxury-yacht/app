@@ -54,6 +54,7 @@ const EXPECTED_DOORBELL_DOMAINS: DoorbellDomain[] = [
   'object-details',
   'cluster-attention',
   'cluster-identities',
+  'cluster-best-practices',
   'cluster-api-resources',
 ];
 

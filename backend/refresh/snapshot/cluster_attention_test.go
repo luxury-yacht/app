@@ -26,6 +26,8 @@ func attentionTestRef(kind, namespace, name string) resourcemodel.ResourceRef {
 	switch kind {
 	case "Pod":
 		resource = "pods"
+	case "Service":
+		resource = "services"
 	case "Node":
 		resource = "nodes"
 	case "Event":

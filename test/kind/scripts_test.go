@@ -315,6 +315,166 @@ func TestWorkloadUninstallAlwaysRemovesStress(test *testing.T) {
 	require.ElementsMatch(test, []string{"dev-cluster", "stg-cluster", "prod-cluster"}, contexts)
 }
 
+// bestPracticeSample is the part of an applied manifest the Best Practices
+// samples are judged by.
+type bestPracticeSample struct {
+	Kind     string
+	Metadata struct {
+		Name      string
+		Namespace string
+		Labels    map[string]string
+	}
+	Spec struct {
+		Replicas   int
+		Selector   map[string]any
+		Containers []bestPracticeSampleContainer
+		Template   struct {
+			Metadata struct{ Labels map[string]string }
+			Spec     struct {
+				Containers []bestPracticeSampleContainer
+			}
+		}
+	}
+}
+
+type bestPracticeSampleContainer struct {
+	Image           string
+	Resources       map[string]any
+	SecurityContext struct{ Privileged bool } `yaml:"securityContext"`
+	ReadinessProbe  map[string]any            `yaml:"readinessProbe"`
+}
+
+func (sample bestPracticeSample) containers() []bestPracticeSampleContainer {
+	return append(sample.Spec.Containers, sample.Spec.Template.Spec.Containers...)
+}
+
+func appliedBestPracticeSamples(test *testing.T, calls []cliCall) map[string][]bestPracticeSample {
+	test.Helper()
+	samples := map[string][]bestPracticeSample{}
+	for _, call := range calls {
+		if !strings.Contains(call.Input, "best-practices") {
+			continue
+		}
+		decoder := yaml.NewDecoder(strings.NewReader(call.Input))
+		for {
+			var sample bestPracticeSample
+			if err := decoder.Decode(&sample); err == io.EOF {
+				break
+			} else {
+				require.NoError(test, err)
+			}
+			context := option(call.Args, "--context")
+			samples[context] = append(samples[context], sample)
+		}
+	}
+	return samples
+}
+
+// The Best Practices samples are opt-in and give each selected cluster one
+// object per finding the view must show, plus a namespace labelled privileged
+// whose privileged workload must show no Security finding.
+func TestWorkloadsBestPracticesSamplesAreOptIn(test *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		test.Run(strconv.FormatBool(enabled), func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			args := []string{"install", "all"}
+			if enabled {
+				args = append(args, "--best-practices")
+			}
+			require.NoError(test, fixture.run("workloads.sh", args...))
+			samples := appliedBestPracticeSamples(test, fixture.calls())
+			if !enabled {
+				require.Empty(test, samples)
+				return
+			}
+			require.ElementsMatch(test, []string{"dev-cluster", "stg-cluster", "prod-cluster"}, slices.Collect(maps.Keys(samples)))
+			for context, applied := range samples {
+				found := map[string]bool{}
+				selected := serviceSelectedApps(applied)
+				for _, sample := range applied {
+					if sample.Kind == "Namespace" {
+						require.Equal(test, "best-practices", sample.Metadata.Labels["luxury-yacht.io/fixture"], sample.Metadata.Name)
+					}
+					containers := sample.containers()
+					switch {
+					case sample.Kind == "Namespace" && sample.Metadata.Labels["pod-security.kubernetes.io/enforce"] == "privileged":
+						found["privileged namespace"] = true
+					case sample.Kind == "DaemonSet" && len(containers) > 0 && containers[0].SecurityContext.Privileged:
+						found["privileged DaemonSet"] = true
+					case sample.Kind == "Pod" && len(containers) > 0 && len(containers[0].Resources) == 0:
+						found["pod with no requests"] = true
+					case sample.Kind == "Deployment" && sample.Spec.Replicas > 1 && len(containers) > 0 && containers[0].ReadinessProbe == nil &&
+						selected[sample.Spec.Template.Metadata.Labels["app"]]:
+						found["replicas behind a Service, no probe or budget"] = true
+					case len(containers) > 0 && strings.HasSuffix(containers[0].Image, ":latest"):
+						found["latest image"] = true
+					}
+				}
+				require.Equal(test, map[string]bool{
+					"privileged namespace": true, "privileged DaemonSet": true, "pod with no requests": true, "latest image": true,
+					"replicas behind a Service, no probe or budget": true,
+				}, found, context)
+				for _, sample := range applied {
+					require.NotEqual(test, "PodDisruptionBudget", sample.Kind, context)
+				}
+			}
+		})
+	}
+}
+
+// serviceSelectedApps are the app labels the samples' Services select.
+func serviceSelectedApps(samples []bestPracticeSample) map[string]bool {
+	selected := map[string]bool{}
+	for _, sample := range samples {
+		if app, ok := sample.Spec.Selector["app"].(string); ok && sample.Kind == "Service" {
+			selected[app] = true
+		}
+	}
+	return selected
+}
+
+func TestWorkloadUninstallOnlyRemovesOwnedBestPracticesNamespaces(test *testing.T) {
+	fixture := newScriptFixture(test)
+	require.NoError(test, fixture.run("workloads.sh", "uninstall", "all"))
+	removed := map[string][]string{}
+	for _, call := range fixture.calls() {
+		if !slices.Contains(call.Args, "delete") || !slices.Contains(call.Args, "namespace") {
+			continue
+		}
+		require.NotContains(test, call.Args, "best-practices")
+		require.NotContains(test, call.Args, "best-practices-privileged")
+		if option(call.Args, "--selector") == "luxury-yacht.io/fixture=best-practices" {
+			context := option(call.Args, "--context")
+			removed[context] = append(removed[context], option(call.Args, "--field-selector"))
+		}
+	}
+	for _, context := range []string{"dev-cluster", "stg-cluster", "prod-cluster"} {
+		require.ElementsMatch(test, []string{"metadata.name=best-practices", "metadata.name=best-practices-privileged"}, removed[context], context)
+	}
+}
+
+func TestWorkloadInstallDoesNotAdoptExistingBestPracticesNamespaces(test *testing.T) {
+	for _, owner := range []string{"", "another-fixture", "best-practices"} {
+		test.Run("owner="+owner, func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			fixture.write("best-practices", owner)
+			fixture.write("best-practices-privileged", owner)
+			err := fixture.run("workloads.sh", "install", "dev", "--best-practices")
+			samples := appliedBestPracticeSamples(test, fixture.calls())
+			if owner != "best-practices" {
+				require.Error(test, err)
+				require.Empty(test, samples)
+				return
+			}
+			require.NoError(test, err)
+			require.NotEmpty(test, samples["dev-cluster"])
+			for _, sample := range samples["dev-cluster"] {
+				require.NotEqual(test, "Namespace", sample.Kind, "an existing namespace must not be relabelled")
+			}
+		})
+	}
+}
+
 func TestWorkloadAddonsAreOptInAndScoped(test *testing.T) {
 	for _, scenario := range []struct {
 		name     string
@@ -657,7 +817,7 @@ func TestKindCLIHelper(test *testing.T) {
 	}
 	separator := slices.Index(os.Args, "--")
 	call := cliCall{Command: os.Args[separator+1], Args: os.Args[separator+2:]}
-	if slices.Contains(call.Args, "apply") && option(call.Args, "-f") == "-" {
+	if (slices.Contains(call.Args, "apply") || slices.Contains(call.Args, "create")) && option(call.Args, "-f") == "-" {
 		input, err := io.ReadAll(os.Stdin)
 		require.NoError(test, err)
 		call.Input = string(input)
@@ -696,6 +856,13 @@ func handleCLI(root string, call cliCall) error {
 	args := call.Args
 	if slices.Contains(args, "config") {
 		return handleKubeconfig(args)
+	}
+	if slices.Contains(args, "get") && strings.HasPrefix(option(args, "namespace"), "best-practices") {
+		name := option(args, "namespace")
+		if owner, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			fmt.Printf("%s:%s", name, owner)
+		}
+		return nil
 	}
 	if slices.Contains(args, "create") && slices.Contains(args, "namespace") {
 		if _, err := os.Stat(filepath.Join(root, "fail-namespace-create")); err == nil {

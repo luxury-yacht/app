@@ -22,6 +22,7 @@ var streamDomains = map[string]struct{}{
 	domainClusterOverview:      {},
 	domainClusterAttention:     {},
 	domainClusterIdentities:    {},
+	domainClusterBestPractices: {},
 	domainClusterAPIResources:  {},
 	domainPods:                 {},
 	domainObjectEvents:         {},

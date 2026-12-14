@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -16,8 +17,8 @@ import (
 // refresh_spill.go wires the querypage maintained-store spill into the governor's
 // Cold/re-warm lifecycle: a Cold cluster's stores are flushed to disk before its heap is
 // reclaimed (spillClusterStores, from teardownClusterSubsystem), and a re-warm re-paints
-// the freshly-built stores from disk before the reflectors feed (restoreClusterStores, from
-// rebuildClusterSubsystem), then reconciles them once the subsystem syncs. The spill is
+// the freshly-built stores from disk before the reflectors feed (restoreClusterSpill, from
+// buildRefreshSubsystemForSelection), then reconciles them once the subsystem syncs. The spill is
 // transient cache (re-warm speed only, never user data) and session-scoped — resetSpillRoot
 // clears it at startup so a re-warm only restores what THIS session wrote.
 
@@ -80,14 +81,16 @@ func (a *RefreshCoordinator) resetSpillRoot() {
 	_ = os.RemoveAll(root)
 }
 
-// spillFormatVersion is the version the current build's spill files are written with. A
-// change between sessions (an app upgrade that may have changed a row struct) invalidates
-// the on-disk spill. Tests override the coordinator spillFormat.
+// Bump when retained projections change, even if old bundles can still
+// decode. A resumed watch will not replace unchanged objects.
+const spillProjectionSchema = "2"
+
 func (a *RefreshCoordinator) spillFormatVersion() string {
-	if a.spillFormat != "" {
-		return a.spillFormat
+	version := a.spillFormat
+	if version == "" {
+		version = Version
 	}
-	return Version
+	return version + "/projections-" + spillProjectionSchema
 }
 
 // resetSpillRootForFormat is the session-start spill policy (Tier 2.5 stage 2): if the spill
@@ -133,22 +136,31 @@ func (a *RefreshCoordinator) spillClusterStores(clusterID string, reg *domain.Re
 	}
 }
 
-// restoreClusterStores re-paints a cluster's freshly-built maintained stores from its spill
-// directory on re-warm, BEFORE the reflectors feed, so the view is instant. Restored rows
-// may be stale; they are reconciled after the subsystem syncs (ReconcileMaintainedStores)
-// and by the fresh reflectors' initial Replace. Best-effort: a restore failure just means a
-// cold (blank-until-synced) re-warm.
-func (a *RefreshCoordinator) restoreClusterStores(clusterID string, reg *domain.Registry) {
-	if a == nil || reg == nil {
-		return
+// restoreClusterSpill re-paints a freshly built subsystem from its cluster's last spill,
+// BEFORE the manager starts feeding, so the views are instant. The maintained stores restore
+// first; the ingest stores follow, restoring only partitions whose access is confirmed and
+// setting each kind's resume RV so Start resumes its watch with a delta instead of a full
+// re-LIST. The ingest restore also tells every sink that restored state of its own which
+// namespaces it may keep, and a published generation can serve before Start, so the two run
+// together or not at all. Restored rows may be stale; they are reconciled after the
+// subsystem syncs (ReconcileMaintainedStores) and by the reflectors' first lists.
+// Best-effort: a missing or corrupt spill just means a cold (blank-until-synced) start.
+func (a *RefreshCoordinator) restoreClusterSpill(ctx context.Context, clusterID string, subsystem *system.Subsystem) error {
+	if a == nil || subsystem == nil || subsystem.Registry == nil || subsystem.IngestManager == nil {
+		return ctx.Err()
 	}
 	dir, err := a.clusterSpillDir(clusterID)
 	if err != nil {
-		return
+		return ctx.Err()
 	}
-	if err := reg.RestoreMaintainedStores(dir); err != nil && a.logger != nil {
+	ingestDir, err := a.clusterIngestSpillDir(clusterID)
+	if err != nil {
+		return ctx.Err()
+	}
+	if err := subsystem.Registry.RestoreMaintainedStores(ctx, dir); err != nil && ctx.Err() == nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("restore maintained stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
+	return subsystem.IngestManager.RestoreStores(ctx, ingestDir)
 }
 
 // spillClusterIngestStores flushes a cluster's ingest stores (the projected Bundles + their
@@ -165,21 +177,6 @@ func (a *RefreshCoordinator) spillClusterIngestStores(clusterID string, im *inge
 	if err := im.SpillStores(dir); err != nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("spill ingest stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
-}
-
-// restoreClusterIngestStores restores a cluster's ingest stores from disk before its reflectors
-// start, setting each kind's resume RV so Start resumes the watch from it. Best-effort: a
-// missing/corrupt spill leaves that kind to full-sync (no regression). Must be called before
-// the manager starts.
-func (a *RefreshCoordinator) restoreClusterIngestStores(clusterID string, im *ingest.IngestManager) {
-	if a == nil || im == nil {
-		return
-	}
-	dir, err := a.clusterIngestSpillDir(clusterID)
-	if err != nil {
-		return
-	}
-	im.RestoreStores(dir)
 }
 
 // clusterCooledMmapDir is the per-cluster directory the cooled maintained stores' mmap column

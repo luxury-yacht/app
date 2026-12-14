@@ -79,6 +79,7 @@
   --badge-green-text: #16a34a;
   --badge-grey-bg: rgba(100, 116, 139, 0.15);
   --badge-grey-text: var(--color-base-600);
+  --badge-grey-border: rgba(100, 116, 139, 0.25);
   --badge-lime-bg: rgba(132, 204, 22, 0.15);
   --badge-lime-text: #65a30d;
   --badge-orange-bg: rgba(249, 115, 22, 0.15);

@@ -496,6 +496,7 @@ describe('refresh domain contract', () => {
             'cluster-overview',
             'cluster-attention',
             'cluster-identities',
+            'cluster-best-practices',
             'cluster-api-resources',
           ]).toContain(entry.domain);
           expect(inventory.behaviorClass).toBe(

@@ -17,6 +17,7 @@
 
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import type {
+  ResourceInventoryCacheKey,
   ResourceInventoryCompleteness,
   ResourceInventorySourceState,
 } from './useResourceInventoryTable';
@@ -36,7 +37,7 @@ export interface BoundedRowsSourceInput<T> {
   /** Copy describing the cap/window; only used in `Local Partial`. */
   partialLabel?: string | null;
   /** Per-view identity for the controller's revisit replay cache. */
-  cacheKey?: string;
+  cacheKey?: ResourceInventoryCacheKey;
 }
 
 /**

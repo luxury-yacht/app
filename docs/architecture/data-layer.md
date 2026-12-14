@@ -101,12 +101,35 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
     or the source records behind Attention's spilled findings, for stores whose
     rows keep what those records read) implements
     `BundleSeeder`. Its seed arrives under the write lock, before any live
-    delta.
-- **Settled is not knowledge.** Two signals look complete without being so:
-  - `HasSyncedFor` is true after a deadline degrade.
-  - `RawHasSyncedFor` is true after a restore whose source the permission
-    filter then skips.
-
+    delta. A `ScopedBundleSeeder` also learns which partitions the spill
+    covered.
+  - Restore keeps only rows whose access is confirmed. The permission filter
+    answers each part Allowed, Denied or Unconfirmed (its check failed).
+    Only current grants count. `RestoreStores` checks eligible kinds with
+    bounded concurrency under the build context, then seeds shared sinks
+    serially. Cancellation discards the generation. Start reuses each
+    admission decision. A Denied part neither runs nor restores. An
+    Unconfirmed part still runs, so a transient failure never excludes it,
+    but only its own LIST may fill it: none of its cached rows are restored
+    and its watch does not resume. A namespace that left the scope has no
+    part.
+  - A sink that restored state from its own spill (maintained tables, Events
+    tables, Attention) implements `PartitionRetainer`. `RestoreStores` tells
+    it which namespaces it may keep, and it drops that kind's rows elsewhere.
+    A missing or unreadable ingest file leaves no keys for a scoped LIST
+    to reconcile. A missing or unreadable table leaves no baseline for a
+    watch to update. Either failure clears that kind's restored rows and
+    forces a fresh LIST. Other kinds can still resume. This happens during
+    the build, before publication, when `restoreClusterSpill`
+    (`backend/refresh_spill.go`) runs both restores together. Attention
+    keeps saved ignore rules and withholds catalog-owned finalizer and
+    reported status findings until the current catalog supplies them.
+- **Settled is not knowledge.** `HasSyncedFor` is true after a deadline
+  degrade. A restore marks synced only the partitions the spill covered, and
+  the store only when it covered every launched partition. A namespace added
+  to the scope therefore reads as syncing until it lists, and so does a
+  cluster-wide reflector restored from a scoped spill, which relists instead
+  of resuming.
   A decision that treats a missing row as an authoritative absence needs
   `Ready` readiness on every partition it covers (`ingestRowsComplete` in
   `snapshot/ingest_readiness.go`). The workloads HPA flag and the object-map
@@ -222,7 +245,9 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
 - **Spill + Cold serving** (`domain/maintained_stores.go`,
   `querypage/columnstore_mmap.go`, `backend/refresh_spill.go`): maintained
   stores spill to a per-cluster cache dir in the columnar format, warm-paint on
-  re-warm (across restarts, format-version-guarded), and reconcile after sync.
+  re-warm across restarts, and reconcile after sync. The spill marker includes
+  the application version and `spillProjectionSchema`. Bump that schema when
+  changing retained projections, including changes older files can decode.
   A Cold cluster serves from read-only mmap-aliased stores (column data
   off-heap, indexes resident) instead of tearing down. Cold clusters run no
   object-catalog discovery, capability checks, or sync loops. Cooling stops
@@ -311,6 +336,10 @@ and access reviews, not object-state queries).
     the consumer still sees the full set;
   - an expired version (`WatchGap`, 410), whose relist reaches the same
     consumer.
+
+  `TestRewarmServesNothingFromNamespacesNoLongerListable` re-warms after a
+  namespace is revoked. It covers a maintained table, an ingest-fed view, and
+  Attention's own spill.
 
   A replacer with removal side effects also has a watch-gap test: an object
   deleted during the gap loses its side effect, and the survivors are

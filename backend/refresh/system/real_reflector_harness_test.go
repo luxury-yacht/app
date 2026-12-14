@@ -57,6 +57,8 @@ func newReflectorAPIServer(t *testing.T) *ingesttest.APIServer {
 type reflectorHarness struct {
 	subsystem *Subsystem
 	stop      func()
+	// ctx is the reflectors' run context; stop cancels it.
+	ctx context.Context
 }
 
 // newReflectorHarness starts a subsystem against server. restoreFrom, when
@@ -64,6 +66,16 @@ type reflectorHarness struct {
 // re-warm does: the maintained stores repaint from it, and each reflector
 // resumes from its spilled resourceVersion.
 func newReflectorHarness(t *testing.T, server *ingesttest.APIServer, restoreFrom string, options ...func(*Config)) *reflectorHarness {
+	t.Helper()
+	h := newUnstartedReflectorHarness(t, server, restoreFrom, options...)
+	h.start(t)
+	return h
+}
+
+// newUnstartedReflectorHarness builds and restores the subsystem but does not
+// start its reflectors: the state a generation can serve from once it
+// publishes, before its manager's asynchronous Start runs.
+func newUnstartedReflectorHarness(t *testing.T, server *ingesttest.APIServer, restoreFrom string, options ...func(*Config)) *reflectorHarness {
 	t.Helper()
 	cfg := Config{
 		KubernetesClient: server.Client(t), APIExtensionsClient: server.APIExtensionsClient(t),
@@ -77,8 +89,8 @@ func newReflectorHarness(t *testing.T, server *ingesttest.APIServer, restoreFrom
 	subsystem, err := NewSubsystemWithServices(t.Context(), cfg)
 	require.NoError(t, err)
 	if restoreFrom != "" {
-		require.NoError(t, subsystem.Registry.RestoreMaintainedStores(restoreFrom))
-		subsystem.IngestManager.RestoreStores(restoreFrom)
+		require.NoError(t, subsystem.Registry.RestoreMaintainedStores(t.Context(), restoreFrom))
+		require.NoError(t, subsystem.IngestManager.RestoreStores(t.Context(), restoreFrom))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	stopped := false
@@ -92,9 +104,14 @@ func newReflectorHarness(t *testing.T, server *ingesttest.APIServer, restoreFrom
 		subsystem.ResourceStream.Stop()
 	}
 	t.Cleanup(stop)
-	subsystem.IngestManager.Start(ctx)
-	require.Eventually(t, subsystem.IngestManager.HasSynced, 10*time.Second, 10*time.Millisecond, "the owned reflectors never synced")
-	return &reflectorHarness{subsystem: subsystem, stop: stop}
+	return &reflectorHarness{subsystem: subsystem, stop: stop, ctx: ctx}
+}
+
+// start runs the owned reflectors and waits for them to sync.
+func (h *reflectorHarness) start(t *testing.T) {
+	t.Helper()
+	h.subsystem.IngestManager.Start(h.ctx)
+	require.Eventually(t, h.subsystem.IngestManager.HasSynced, 10*time.Second, 10*time.Millisecond, "the owned reflectors never synced")
 }
 
 // spill writes the maintained stores and the ingest stores the way Cold does,
