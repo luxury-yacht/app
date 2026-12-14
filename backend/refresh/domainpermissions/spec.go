@@ -467,10 +467,11 @@ var policySpecs = []policySpec{
 		},
 	},
 	{
-		Domain:  "cluster-identities",
-		Mode:    ModeAny,
-		Reason:  "identity source bindings",
-		Runtime: []Resource{fromIdentity(rolebinding.Identity), fromIdentity(clusterrolebinding.Identity)},
+		Domain:          "cluster-identities",
+		TrackPartitions: true,
+		Mode:            ModeAny,
+		Reason:          "identity source bindings",
+		Runtime:         []Resource{fromIdentity(rolebinding.Identity), fromIdentity(clusterrolebinding.Identity)},
 	},
 	{
 		Domain:  "cluster-rbac",

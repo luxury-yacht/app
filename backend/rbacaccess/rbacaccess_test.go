@@ -45,7 +45,7 @@ func resolve(t *testing.T, bindings []Binding, roles map[resourcemodel.ResourceR
 	for ref, role := range roles {
 		keyed[RoleKey(ref)] = role
 	}
-	return Resolve(matches, keyed)
+	return Resolve(matches, keyed, nil)
 }
 
 func TestMatchServiceAccountSubjects(t *testing.T) {
@@ -173,6 +173,16 @@ func TestResolveKeepsRulesExactlyAsWritten(t *testing.T) {
 		rules = append(rules, grant.Rule)
 	}
 	require.Equal(t, []Rule{wildcard, exec, named, healthz}, rules)
+}
+
+func TestResolvePreservesMultiGroupNamespacedRules(t *testing.T) {
+	binding := Binding{Ref: roleBindingRef("team-a", "local"), Role: clusterRoleRef("custom"),
+		Subjects: []Subject{{Kind: "ServiceAccount", Name: "builder"}}}
+	rule := Rule{APIGroups: []string{"apps", "extensions"}, Resources: []string{"deployments/scale"},
+		ResourceNames: []string{"builder"}, Verbs: []string{"update"}}
+	result := resolve(t, []Binding{binding}, map[resourcemodel.ResourceRef]Role{binding.Role: found(rule)})
+	require.Len(t, result.Grants, 1)
+	require.Equal(t, rule, result.Grants[0].Rule)
 }
 
 func TestResolveNeverGrantsNonResourceURLsThroughARoleBinding(t *testing.T) {

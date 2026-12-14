@@ -289,7 +289,33 @@ describe('the service account Permissions section', () => {
     ]);
   });
 
-  it('lists a grant limited to named objects as one resource/name row per object', async () => {
+  it('distinguishes reading a pod named log from reading logs of all pods', async () => {
+    const binding = rbac('RoleBinding', 'reader', 'team-a');
+    const role = rbac('Role', 'reader', 'team-a');
+    await openAccount(
+      permissionsOf({
+        grants: [
+          grant(
+            binding,
+            role,
+            { ...pods, verbs: ['get'], resources: ['pods/log'] },
+            { namespace: 'team-a' }
+          ),
+          grant(
+            binding,
+            role,
+            { ...pods, verbs: ['get'], resourceNames: ['log'] },
+            { namespace: 'team-a' }
+          ),
+        ],
+      })
+    );
+    const targets = resourceCells(whereSection('Namespace team-a'));
+    expect(targets).toContain('pods/log');
+    expect(new Set(targets).size).toBe(2);
+  });
+
+  it('lists a grant limited to named objects as one row per object', async () => {
     const own = rbac('RoleBinding', 'builder', 'team-a');
     const ownRole = rbac('Role', 'builder', 'team-a');
     const named: RBACRule = {
@@ -310,10 +336,10 @@ describe('the service account Permissions section', () => {
     // A grant on named objects must never read as one on every object of the resource.
     expect(resourceCells(whereSection('Namespace team-a'))).toEqual([
       'pods',
-      'secrets/registry',
-      'secrets/token',
-      'secrets.apps/registry',
-      'secrets.apps/token',
+      'secrets/registry (named object)',
+      'secrets/token (named object)',
+      'secrets.apps/registry (named object)',
+      'secrets.apps/token (named object)',
     ]);
   });
 

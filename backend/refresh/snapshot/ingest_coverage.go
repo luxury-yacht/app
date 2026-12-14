@@ -1,9 +1,13 @@
 package snapshot
 
 import (
+	"context"
 	"sort"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 )
 
@@ -96,14 +100,35 @@ func (c storeCoverage) namespacesIn(state storeState) (names []string, every boo
 	return names, len(names) == len(c.byNamespace)
 }
 
-// capped lowers every namespace's state to at most limit.
-func (c storeCoverage) capped(limit storeState) storeCoverage {
-	capped := storeCoverage{all: min(c.all, limit)}
-	if c.byNamespace != nil {
-		capped.byNamespace = make(map[string]storeState, len(c.byNamespace))
-		for namespace, state := range c.byNamespace {
-			capped.byNamespace[namespace] = min(state, limit)
+type storeAccess func(schema.GroupVersionResource, string) storeState
+
+// currentStoreAccess is the domain's current access decision for each source. No
+// decision (no permission checker) restricts nothing. It may ask the API
+// server, so it is never called under a store lock.
+func currentStoreAccess(ctx context.Context, domain string, check func(context.Context) (domainpermissions.AccessDecision, error)) storeAccess {
+	allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, domain)
+	if !ok && check != nil {
+		decision, err := check(ctx)
+		if err != nil {
+			return func(schema.GroupVersionResource, string) storeState { return storePending }
 		}
+		allowed, ok = decision.AllowedResources, !decision.Allowed || len(decision.AllowedResources) > 0
 	}
-	return capped
+	return func(gvr schema.GroupVersionResource, namespace string) storeState {
+		if allowed.UnconfirmedInNamespace(gvr.Group, gvr.Resource, namespace) {
+			return storePending
+		}
+		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
+	}
+}
+
+// restrict applies the current access check separately to each partition of a fresh coverage snapshot.
+func (coverage storeCoverage) restrict(gvr schema.GroupVersionResource, access storeAccess) storeCoverage {
+	if coverage.byNamespace == nil {
+		coverage.all = min(coverage.all, access(gvr, ""))
+	}
+	for namespace, state := range coverage.byNamespace {
+		coverage.byNamespace[namespace] = min(state, access(gvr, namespace))
+	}
+	return coverage
 }

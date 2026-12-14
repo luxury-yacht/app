@@ -17,6 +17,7 @@ import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
 import GridTable, { type GridColumnDefinition } from '@shared/components/tables/GridTable';
+import { buildClusterScopedKey } from '@shared/components/tables/GridTable.utils';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
 import type React from 'react';
 import { useMemo } from 'react';
@@ -117,11 +118,13 @@ const boundTo = (via?: RBACSubject): React.ReactNode => {
   );
 };
 
-// kubectl notation: resource.group with the core group bare, resource/name for
-// a grant on one named object, and a non-resource URL as written.
+// A pod named "log" and the logs subresource would both read as pods/log.
+const objectSuffix = (row: PermissionRow) =>
+  row.resourceNames.length ? `/${row.resourceNames[0]} (named object)` : '';
+
 const qualifiedResource = (row: PermissionRow) => {
   const resource = row.apiGroup ? `${row.resource}.${row.apiGroup}` : row.resource;
-  return row.resourceNames.length ? `${resource}/${row.resourceNames.join(',')}` : resource;
+  return resource + objectSuffix(row);
 };
 
 const resourceColumn: GridColumnDefinition<PermissionRow> = {
@@ -131,7 +134,7 @@ const resourceColumn: GridColumnDefinition<PermissionRow> = {
       {renderWildcard(row.resource)}
       {!!row.apiGroup && <>.{renderWildcard(row.apiGroup)}</>}
       {row.resourceNames.length > 0 && (
-        <span className="sa-permissions-object">/{row.resourceNames.join(',')}</span>
+        <span className="sa-permissions-object">{objectSuffix(row)}</span>
       )}
     </span>
   ),
@@ -147,8 +150,6 @@ const columns = cf.withColumnSizing([resourceColumn, verbsColumn], {
   verbs: { autoWidth: true },
 });
 
-const permissionRowKey = (row: PermissionRow): string => row.key;
-
 // One row per named object, so a grant limited to names reads resource/name
 // and never as a grant on every object of the resource.
 const grantRows = (rules: RBACRule[]): PermissionRow[] =>
@@ -162,8 +163,8 @@ const grantRows = (rules: RBACRule[]): PermissionRow[] =>
         }))
   );
 
-function GrantRules({ rules }: Readonly<{ rules: RBACRule[] }>) {
-  const rows = useMemo(() => grantRows(rules), [rules]);
+function GrantRules({ group }: Readonly<{ group: GrantGroup }>) {
+  const rows = useMemo(() => grantRows(group.rules), [group.rules]);
   const { sortedData, sortConfig, handleSort } = useTableSort(rows, undefined, 'asc', {
     columns,
   });
@@ -172,7 +173,7 @@ function GrantRules({ rules }: Readonly<{ rules: RBACRule[] }>) {
       embedded
       data={sortedData}
       columns={columns}
-      keyExtractor={permissionRowKey}
+      keyExtractor={(row) => buildClusterScopedKey(group.binding, row.key)}
       sortConfig={sortConfig}
       onSort={handleSort}
     />
@@ -194,7 +195,7 @@ function GrantBlock({ group }: Readonly<{ group: GrantGroup }>) {
         <dt>Bound to</dt>
         <dd>{boundTo(group.via)}</dd>
       </dl>
-      <GrantRules rules={group.rules} />
+      <GrantRules group={group} />
     </div>
   );
 }
@@ -327,7 +328,7 @@ const PROBLEMS: Record<
   notLoaded: {
     chip: 'Not loaded',
     variant: 'info',
-    reason: "didn't load in time",
+    reason: "couldn't be loaded",
     outcome: 'grants are unknown until the next refresh',
   },
 };
@@ -440,9 +441,9 @@ const ServiceAccountPermissionsSection = ({
       )}
       <DefaultGrants groups={defaults} />
       <p className="operator-note">
-        A resource covers every object of that kind where the grant applies; resource/name, such as
-        secrets/registry, covers only that object. This is what RBAC grants: other authorizers can
-        allow more, and admission and Pod Security still decide whether a request is accepted.
+        A named object grant covers only the listed object. A subresource such as pods/log covers
+        the logs of all pods in scope unless a name is listed. Other authorizers can allow more than
+        RBAC grants, and admission and Pod Security still decide whether a request is accepted.
       </p>
     </FamilyDetailsSection>
   );

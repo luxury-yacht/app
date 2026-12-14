@@ -71,7 +71,8 @@ func (b *ClusterIdentitiesBuilder) Build(ctx context.Context, scope string) (*re
 		return nil, fmt.Errorf("identities scope must be cluster-wide")
 	}
 	sources := b.sources(ctx)
-	rows := b.collect(meta.ClusterID, sources)
+	access := currentStoreAccess(ctx, clusterIdentitiesDomainName, nil)
+	rows := b.collect(meta.ClusterID, sources, access)
 	adapter := identitiesQueryAdapter()
 	capabilities := newTypedResourceCapabilities(
 		[]string{"kind", "name", "bindings", "grantScopes"},
@@ -117,15 +118,16 @@ type identityProjection struct {
 	node objectmapnode.Node
 }
 
-func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []typedTableResourceSource) []identityProjection {
+func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []typedTableResourceSource, access storeAccess) []identityProjection {
 	var result []identityProjection
 	for _, source := range sources {
 		if !source.State.servesRows() {
 			continue
 		}
-		for _, value := range b.projectedRows(schema.GroupVersionResource{Group: source.Group, Version: "v1", Resource: source.Resource}) {
+		gvr := schema.GroupVersionResource{Group: source.Group, Version: "v1", Resource: source.Resource}
+		for _, value := range b.projectedRows(gvr) {
 			node, ok := value.(objectmapnode.Node)
-			if !ok || node.Name == "" {
+			if !ok || node.Name == "" || access(gvr, node.Namespace) != storeKnown {
 				continue
 			}
 			result = append(result, identityProjection{node: node, ref: resourcemodel.ResourceRef{
@@ -137,8 +139,8 @@ func (b *ClusterIdentitiesBuilder) projections(clusterID string, sources []typed
 	return result
 }
 
-func (b *ClusterIdentitiesBuilder) collect(clusterID string, sources []typedTableResourceSource) []ClusterIdentity {
-	projections := b.projections(clusterID, sources)
+func (b *ClusterIdentitiesBuilder) collect(clusterID string, sources []typedTableResourceSource, access storeAccess) []ClusterIdentity {
+	projections := b.projections(clusterID, sources, access)
 	identities := map[string]*ClusterIdentity{}
 	for _, projection := range projections {
 		collectIdentityBindings(clusterID, identities, projection)

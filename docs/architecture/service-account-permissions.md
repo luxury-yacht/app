@@ -16,10 +16,13 @@ impersonates, and it never asks a SubjectAccessReview.
   - the groups `system:serviceaccounts`, `system:serviceaccounts:<ns>` or
     `system:authenticated`.
 
-  A binding counts once, through its most specific subject.
+  A binding counts once, through its most specific subject. Matches are
+  sorted by binding kind, namespace and name before they reach the Overview.
 - **Scope:** a RoleBinding grants only in its own namespace, even when it names
-  a ClusterRole, and never grants non-resource URLs. A ClusterRoleBinding
-  grants cluster-wide.
+  a ClusterRole. It excludes non-resource URLs and targets the object catalog
+  knows are cluster-scoped. The resolver checks the API group and parent
+  resource of each subresource. It preserves wildcards and targets whose
+  scope discovery has yet to establish. A ClusterRoleBinding grants cluster-wide.
 - **Rules are exact:** wildcards, subresources, `resourceNames` and
   non-resource URLs stay as the role wrote them. A grant reached twice counts
   once.
@@ -40,18 +43,23 @@ object details at serve time, for the ServiceAccount GVK only.
   object-map projections that [Identities](cluster-identities.md) reads, so
   there is no extra LIST. Coverage takes Identities' runtime access check, the
   partitions' readiness and the
-  [namespace scope](namespace-scope.md#the-source-scope-rule). Each source
-  reports its state:
+  [namespace scope](namespace-scope.md#the-source-scope-rule). Only synced,
+  readable partitions supply bindings. Scoped RoleBindings require confirmed
+  LIST and WATCH access in that namespace. Each source reports its state:
   - `ready`, `syncing` or `unreadable`;
   - with a scope set, the scoped namespaces and which of them are unreadable
     or still syncing.
-- **Roles** are read live, one GET per distinct role, in parallel under the
-  shared `ObjectDetailsOptionalReadsTimeout`. A 404 means missing, a denial
-  means unreadable, and anything else, including the deadline, means not
-  loaded.
+- **Roles** are read live, one GET per distinct role. After the primary
+  object read, header metadata and the permissions join run concurrently.
+  The binding review and role GETs share the header's
+  `ObjectDetailsOptionalReadsTimeout` deadline. Only a Kubernetes NotFound
+  identifying the requested group, resource and name means missing. A denial
+  means unreadable. Other errors, including ambiguous 404s and timeouts,
+  leave grants unknown.
 - **Freshness:** RoleBinding, ClusterRoleBinding, Role and ClusterRole store
   changes ring every open service account Details through a debounced doorbell.
-  A change can reach any account through its groups.
+  A change can reach any account through its groups. Changes to the discovered
+  API surface also refresh open accounts to pick up resource scopes.
 - **Details LISTs no bindings.** The ServiceAccount Details DTO keeps only the
   pods that use the account. The Overview's binding rows come from the
   section's `bindings`, so the panel has one source.
@@ -68,9 +76,9 @@ rows. The binding and role links carry their kind and namespace/name, and
 Bound to names the account or the group it matched through.
 
 - Rules use the verb chips that Role Permissions also uses.
-- A grant limited to named objects shows one `resource/name` row per object,
-  so it never reads as a grant on every object of the resource. Each such row
-  counts as one permission in the scope's count.
+- A grant limited to named objects shows one `resource/name (named object)`
+  row per object. This distinguishes a pod called `log` from the `pods/log`
+  subresource. Each such row counts as one permission in the scope's count.
 
 - Default grants fold into a collapsed "Every signed-in identity" group.
 - Notices replace silent gaps:

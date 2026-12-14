@@ -587,12 +587,12 @@ func TestWorkloadUninstallRemovesOnlyLabelledServiceAccountPermissionSample(test
 		if slices.Contains(call.Args, "namespace") {
 			namespaces[context] = append(namespaces[context], option(call.Args, "--field-selector"))
 		} else {
-			clusterScoped[context] = append(clusterScoped[context], option(call.Args, "delete"))
+			clusterScoped[context] = append(clusterScoped[context], option(call.Args, "delete")+"/"+option(call.Args, "--field-selector"))
 		}
 	}
 	for _, context := range []string{"dev-cluster", "stg-cluster", "prod-cluster"} {
 		require.ElementsMatch(test, []string{"metadata.name=sa-permissions", "metadata.name=sa-permissions-other"}, namespaces[context], context)
-		require.Equal(test, []string{"clusterrolebinding,clusterrole"}, clusterScoped[context], context)
+		require.ElementsMatch(test, []string{"clusterrolebinding/metadata.name=ly-sa-permissions-node-readers", "clusterrole/metadata.name=ly-sa-permissions-node-reader"}, clusterScoped[context], context)
 	}
 }
 
@@ -603,6 +603,41 @@ func TestWorkloadInstallDoesNotAdoptAnUnownedServiceAccountPermissionNamespace(t
 	for _, sample := range appliedServiceAccountPermissionSamples(test, fixture.calls())["dev-cluster"] {
 		require.NotContains(test, []string{"RoleBinding", "ClusterRoleBinding"}, sample.Kind, "no binding may be applied")
 		require.NotEqual(test, "sa-permissions-other", sample.Metadata.Name, "an existing namespace must not be relabelled")
+	}
+}
+
+func TestServiceAccountSampleRejectsUnownedClusterRBAC(test *testing.T) {
+	for _, name := range []string{"ly-sa-permissions-node-reader", "ly-sa-permissions-node-readers"} {
+		test.Run(name, func(test *testing.T) {
+			fixture := newScriptFixture(test)
+			fixture.write(name, "someone-else")
+			require.Error(test, fixture.run("workloads.sh", "install", "dev", "--service-account-permissions"))
+			for _, applied := range appliedServiceAccountPermissionSamples(test, fixture.calls())["dev-cluster"] {
+				require.NotEqual(test, name, applied.Metadata.Name)
+			}
+		})
+	}
+}
+
+func TestServiceAccountSampleDoesNotAdoptConcurrentRBACCreate(test *testing.T) {
+	fixture := newScriptFixture(test)
+	fixture.write("concurrent-create", "ly-sa-permissions-node-reader")
+	require.Error(test, fixture.run("workloads.sh", "install", "dev", "--service-account-permissions"))
+	for _, call := range fixture.calls() {
+		if strings.Contains(call.Input, "ly-sa-permissions-node-reader") {
+			require.NotContains(test, call.Args, "apply")
+		}
+	}
+}
+
+func TestServiceAccountSampleCanReuseOwnedClusterRBAC(test *testing.T) {
+	fixture := newScriptFixture(test)
+	for _, name := range []string{"ly-sa-permissions-node-reader", "ly-sa-permissions-node-readers"} {
+		fixture.write(name, "sa-permissions")
+	}
+	require.NoError(test, fixture.run("workloads.sh", "install", "dev", "--service-account-permissions"))
+	for _, call := range fixture.calls() {
+		require.NotContains(test, call.Input, "ly-sa-permissions-node-reader")
 	}
 }
 
@@ -988,9 +1023,14 @@ func handleCLI(root string, call cliCall) error {
 	if slices.Contains(args, "config") {
 		return handleKubeconfig(args)
 	}
-	if slices.Contains(args, "get") && (strings.HasPrefix(option(args, "namespace"), "best-practices") ||
-		strings.HasPrefix(option(args, "namespace"), "sa-permissions")) {
-		name := option(args, "namespace")
+	if slices.Contains(args, "create") && strings.Contains(call.Input, "ly-sa-permissions-node-reader") {
+		if _, err := os.Stat(filepath.Join(root, "concurrent-create")); err == nil {
+			return fmt.Errorf("AlreadyExists")
+		}
+	}
+	kind := option(args, "get")
+	if name := option(args, kind); kind != "" && (strings.HasPrefix(name, "best-practices") ||
+		strings.HasPrefix(name, "sa-permissions") || strings.HasPrefix(name, "ly-sa-permissions-")) {
 		if owner, err := os.ReadFile(filepath.Join(root, name)); err == nil {
 			fmt.Printf("%s:%s", name, owner)
 		}

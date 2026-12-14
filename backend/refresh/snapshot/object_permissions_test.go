@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/clusterrolebinding"
 	"github.com/luxury-yacht/app/backend/resources/rolebinding"
@@ -53,6 +55,10 @@ func (a roleAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resource := schema.GroupResource{Group: rbacv1.GroupName, Resource: parts[len(parts)-2]}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
+	case name == "proxy":
+		http.Error(w, "404 page not found", http.StatusNotFound)
+	case name == "different":
+		writeStatus(w, apierrors.NewNotFound(resource, "another-role"))
 	case a.hang[name]:
 		<-r.Context().Done()
 	case a.forbidden[name]:
@@ -101,8 +107,9 @@ type permissionsFixture struct {
 func newPermissionsFixture(t *testing.T, api roleAPI) *permissionsFixture {
 	t.Helper()
 	f := &permissionsFixture{
-		rows:  map[schema.GroupVersionResource][]interface{}{},
-		parts: map[schema.GroupVersionResource][]ingest.PartitionReadiness{},
+		decision: domainpermissions.AccessDecision{Allowed: true},
+		rows:     map[schema.GroupVersionResource][]interface{}{},
+		parts:    map[schema.GroupVersionResource][]ingest.PartitionReadiness{},
 	}
 	f.permissions = &ServiceAccountPermissions{
 		clusterID: permissionsTestCluster,
@@ -113,9 +120,8 @@ func newPermissionsFixture(t *testing.T, api roleAPI) *permissionsFixture {
 			}
 			return []ingest.PartitionReadiness{{State: refresh.ResourceReadinessReady}}
 		},
-		access:  func(context.Context) (domainpermissions.AccessDecision, error) { return f.decision, f.accessErr },
-		client:  roleAPIClient(t, api),
-		timeout: 500 * time.Millisecond,
+		access: func(context.Context) (domainpermissions.AccessDecision, error) { return f.decision, f.accessErr },
+		client: roleAPIClient(t, api),
 	}
 	return f
 }
@@ -132,7 +138,9 @@ func (f *permissionsFixture) clusterRoleBinding(name string, roleRef rbacv1.Role
 
 func (f *permissionsFixture) join(t *testing.T) ObjectPermissions {
 	t.Helper()
-	return f.permissions.JoinServiceAccountPermissions(context.Background(), "team-a", "builder")
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	return f.permissions.JoinServiceAccountPermissions(ctx, "team-a", "builder")
 }
 
 func clusterRole(name string) rbacv1.RoleRef {
@@ -170,7 +178,7 @@ func TestServiceAccountPermissionsJoinsBindingsWithTheirRolesRules(t *testing.T)
 	section := f.join(t)
 
 	require.Equal(t, []string{":every-account->ClusterRole/view", "team-b:cross-namespace->ClusterRole/view"}, grantedBy(section.Grants))
-	require.Equal(t, []string{"RoleBinding/team-b/cross-namespace", "ClusterRoleBinding//every-account"}, bindingNames(section.Bindings))
+	require.Equal(t, []string{"ClusterRoleBinding//every-account", "RoleBinding/team-b/cross-namespace"}, bindingNames(section.Bindings))
 	require.Equal(t, &rbacaccess.Subject{Kind: "Group", Name: "system:serviceaccounts"}, section.Grants[0].Via)
 	require.Equal(t, rbacaccess.Rule{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list"}}, section.Grants[0].Rule)
 	// Each link opens the exact binding and role objects in this cluster.
@@ -191,6 +199,8 @@ func TestServiceAccountPermissionsReportsRolesItCouldNotRead(t *testing.T) {
 		hang:      map[string]bool{"slow": true},
 	})
 	f.roleBinding("team-a", "dangling", namespacedRole("gone"), builderSubject)
+	f.roleBinding("team-a", "route", namespacedRole("proxy"), builderSubject)
+	f.clusterRoleBinding("other-object", clusterRole("different"), builderSubject)
 	f.clusterRoleBinding("denied", clusterRole("hidden"), builderSubject)
 	f.clusterRoleBinding("timed-out", clusterRole("slow"), builderSubject)
 	f.clusterRoleBinding("readable", clusterRole("view"), builderSubject)
@@ -206,9 +216,11 @@ func TestServiceAccountPermissionsReportsRolesItCouldNotRead(t *testing.T) {
 		states[problem.Role.Kind+"/"+problem.Role.Name] = problem.State
 	}
 	require.Equal(t, map[string]rbacaccess.RoleState{
-		"Role/gone":          rbacaccess.RoleMissing,
-		"ClusterRole/hidden": rbacaccess.RoleUnreadable,
-		"ClusterRole/slow":   rbacaccess.RoleNotLoaded,
+		"Role/gone":             rbacaccess.RoleMissing,
+		"Role/proxy":            rbacaccess.RoleNotLoaded,
+		"ClusterRole/different": rbacaccess.RoleNotLoaded,
+		"ClusterRole/hidden":    rbacaccess.RoleUnreadable,
+		"ClusterRole/slow":      rbacaccess.RoleNotLoaded,
 	}, states)
 }
 
@@ -266,6 +278,18 @@ func TestServiceAccountPermissionsCoverage(t *testing.T) {
 
 		require.Equal(t, ObjectPermissionsSourceSyncing, section.Sources[0].State)
 		require.Equal(t, ObjectPermissionsSourceSyncing, section.Sources[1].State)
+		require.Empty(t, section.Bindings)
+		require.Empty(t, section.Grants)
+	})
+
+	t.Run("denial without individual resource decisions discloses no bindings", func(t *testing.T) {
+		f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"view": permissionsReadPods}})
+		seed(f)
+		f.decision = domainpermissions.AccessDecision{Allowed: false}
+		section := f.join(t)
+		require.Empty(t, section.Bindings)
+		require.Empty(t, section.Grants)
+		require.Equal(t, ObjectPermissionsSourceUnreadable, section.Sources[0].State)
 	})
 
 	t.Run("a scoped cluster names what it read and what it couldn't", func(t *testing.T) {
@@ -298,6 +322,80 @@ func TestServiceAccountPermissionsCoverage(t *testing.T) {
 	})
 }
 
+func TestServiceAccountPermissionsRecheckPreviouslySyncedNamespaces(t *testing.T) {
+	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"view": permissionsReadPods}})
+	namespaces := []string{"team-a", "team-b", "team-c"}
+	for _, ns := range namespaces {
+		f.parts[roleBindingsGVR] = append(f.parts[roleBindingsGVR], ingest.PartitionReadiness{Namespace: ns, State: refresh.ResourceReadinessReady})
+		f.roleBinding(ns, "read", clusterRole("view"), builderSubject)
+	}
+	require.Len(t, f.join(t).Bindings, 3)
+	checker := permissions.NewCheckerWithReview(permissionsTestCluster, 0, func(_ context.Context, _, _, verb, ns string) (bool, error) {
+		if ns == "team-c" {
+			return false, errors.New("review failed")
+		}
+		return ns != "team-b" || verb != "watch", nil
+	})
+	checker.SetScope(namespaces, func(_, resource string) bool { return resource == "rolebindings" })
+	f.permissions.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+		return domainpermissions.NewRuntimeAccess().Check(ctx, "cluster-identities", checker)
+	}
+	section := f.join(t)
+	require.Equal(t, []string{"RoleBinding/team-a/read"}, bindingNames(section.Bindings))
+	require.Equal(t, []string{"team-a:read->ClusterRole/view"}, grantedBy(section.Grants))
+	require.Equal(t, []string{"team-b"}, section.Sources[0].Unreadable)
+	require.Equal(t, []string{"team-c"}, section.Sources[0].Syncing)
+}
+
+func TestServiceAccountPermissionsAreStableAcrossStoreIterationOrders(t *testing.T) {
+	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"view": permissionsReadPods}})
+	f.roleBinding("team-b", "read", clusterRole("view"), builderSubject)
+	f.roleBinding("team-a", "write", clusterRole("view"), builderSubject)
+	f.roleBinding("team-a", "read", clusterRole("view"), builderSubject)
+	f.clusterRoleBinding("two", clusterRole("view"), builderSubject)
+	f.clusterRoleBinding("one", clusterRole("view"), builderSubject)
+	first := f.join(t)
+	for _, rows := range f.rows {
+		slices.Reverse(rows)
+	}
+	require.Equal(t, bindingNames(first.Bindings), bindingNames(f.join(t).Bindings))
+}
+
+func TestServiceAccountPermissionsExcludeClusterResourcesInRoleBindings(t *testing.T) {
+	mixed := rbacv1.PolicyRule{APIGroups: []string{""}, Resources: []string{"nodes", "pods/log", "nodes/proxy", "pods"}, Verbs: []string{"get"}}
+	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"mixed": mixed}})
+	f.roleBinding("team-a", "local", clusterRole("mixed"), builderSubject)
+	f.clusterRoleBinding("global", clusterRole("mixed"), builderSubject)
+	grants := f.join(t).Grants
+	require.Len(t, grants, 2)
+	require.Equal(t, mixed.Resources, grants[0].Rule.Resources)
+	require.Equal(t, []string{"pods/log", "pods"}, grants[1].Rule.Resources)
+}
+
+type timedHeader struct{ deadline time.Time }
+
+func (h *timedHeader) FetchObjectHeaderMetadata(ctx context.Context, _ schema.GroupVersionKind, _, _ string) (ObjectHeaderMetadata, error) {
+	h.deadline, _ = ctx.Deadline()
+	return ObjectHeaderMetadata{}, nil
+}
+
+func TestServiceAccountOptionalReadsShareOneDeadline(t *testing.T) {
+	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"view": permissionsReadPods}})
+	f.clusterRoleBinding("global", clusterRole("view"), builderSubject)
+	header := &timedHeader{}
+	var reviewDeadline time.Time
+	f.permissions.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+		reviewDeadline, _ = ctx.Deadline()
+		return domainpermissions.AccessDecision{Allowed: true}, nil
+	}
+	builder := &ObjectDetailsBuilder{provider: &stubDetailProvider{details: ObjectDetail{Type: "serviceaccount"}}, metadataProvider: header, permissions: f.permissions}
+	snap, err := builder.Build(t.Context(), "cluster-a|team-a:/v1:ServiceAccount:builder")
+	require.NoError(t, err)
+	require.False(t, header.deadline.IsZero())
+	require.Equal(t, header.deadline, reviewDeadline)
+	require.Len(t, snap.Payload.(ObjectDetailsSnapshotPayload).Permissions.Grants, 1)
+}
+
 func TestObjectDetailsJoinsPermissionsOnlyForServiceAccounts(t *testing.T) {
 	f := newPermissionsFixture(t, roleAPI{roles: map[string]rbacv1.PolicyRule{"view": permissionsReadPods}})
 	f.clusterRoleBinding("global", clusterRole("view"), builderSubject)
@@ -320,7 +418,9 @@ func TestServiceAccountPermissionsRingsServiceAccountDetailsOnRBACChanges(t *tes
 	bell := newRecordingBell()
 	t.Cleanup(bell.Stop)
 	permissions := &ServiceAccountPermissions{}
-	permissions.signals = newChangeKeyDebouncer(bell, "permissions", 10*time.Millisecond, permissions.ringDetails(bell))
+	permissions.signals = newChangeKeyDebouncer(bell, "permissions", 10*time.Millisecond, func(version string, _ map[string]struct{}) {
+		RingServiceAccountDetails(bell, version)
+	})
 	sink := permissionsSignalSink{permissions: permissions}
 	summary := func(version string) objectcatalog.Summary {
 		return objectcatalog.Summary{Ref: resourcemodel.ResourceRef{Kind: "RoleBinding", Namespace: "team-a", Name: "rb"}, ResourceVersion: version}

@@ -589,7 +589,7 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 // A kind can be ready across all launched reflectors while access to
 // another namespace was skipped or revoked. Check coverage even when the
 // selected namespace supplies no rows.
-func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query typedTableQuery, access bestPracticeAccess) []ResourceQueryIssue {
+func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query typedTableQuery, access storeAccess) []ResourceQueryIssue {
 	byKind := make(map[string]schema.GroupVersionResource)
 	for _, source := range bestPracticeObjectSources() {
 		byKind[source.kind] = source.gvr
@@ -617,7 +617,7 @@ func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query ty
 type bestPracticeReadable struct {
 	namespaces        storeState
 	services, budgets storeCoverage
-	access            bestPracticeAccess
+	access            storeAccess
 }
 
 // readable decides, for the view and Details alike, how far a read may trust
@@ -628,7 +628,7 @@ type bestPracticeReadable struct {
 // check run now. A failed review leaves its partition pending. A failed
 // domain check without any confirmed access defers every dependent check.
 func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeReadable {
-	access := i.currentAccess(ctx)
+	access := currentStoreAccess(ctx, ClusterBestPracticesDomainName, i.access)
 	namespaces := access(NamespaceGVR, "")
 	if namespaces == storeKnown && !i.namespacesReadable {
 		namespaces = storeUnreadable
@@ -638,28 +638,6 @@ func (i *clusterBestPracticesIndex) readable(ctx context.Context) bestPracticeRe
 		services:   i.selectorCoverage(&i.services, access),
 		budgets:    i.selectorCoverage(&i.budgets, access),
 		access:     access,
-	}
-}
-
-type bestPracticeAccess func(schema.GroupVersionResource, string) storeState
-
-// currentAccess is the domain's current access decision for each source. No
-// decision (no permission checker) restricts nothing. It may ask the API
-// server, so it is never called under mu.
-func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPracticeAccess {
-	allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, ClusterBestPracticesDomainName)
-	if !ok && i.access != nil {
-		decision, err := i.access(ctx)
-		if err != nil {
-			return func(schema.GroupVersionResource, string) storeState { return storePending }
-		}
-		allowed, ok = decision.AllowedResources, len(decision.AllowedResources) > 0
-	}
-	return func(gvr schema.GroupVersionResource, namespace string) storeState {
-		if allowed.UnconfirmedInNamespace(gvr.Group, gvr.Resource, namespace) {
-			return storePending
-		}
-		return registeredState(!ok || allowed.AllowsInNamespace(gvr.Group, gvr.Resource, namespace))
 	}
 }
 
@@ -700,7 +678,7 @@ func bestPracticeNamespaceIssues(levels storeState) []ResourceQueryIssue {
 	}
 }
 
-func servedBestPracticeObjects(sources []typedTableResourceSource, access bestPracticeAccess) func(resourcemodel.ResourceRef) bool {
+func servedBestPracticeObjects(sources []typedTableResourceSource, access storeAccess) func(resourcemodel.ResourceRef) bool {
 	served := make(map[string]bool, len(sources))
 	for _, source := range sources {
 		served[source.Kind] = source.State.servesRows()

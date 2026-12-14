@@ -24,9 +24,11 @@ mise exec -- ./test/kind/clusters.sh stop
   directly, from `sa-permissions-other`, through the group
   `system:serviceaccounts:sa-permissions`, and to a Role that does not exist.
   The namespaces follow the same ownership rule with the label
-  `luxury-yacht.io/fixture=sa-permissions`, and so do the labelled
-  `ly-sa-permissions-*` ClusterRole and ClusterRoleBinding; `uninstall` removes
-  only labelled objects.
+  `luxury-yacht.io/fixture=sa-permissions`. The installer checks ownership of
+  ClusterRole `ly-sa-permissions-node-reader` and ClusterRoleBinding
+  `ly-sa-permissions-node-readers` before installing the sample. It reuses
+  owned objects and creates missing ones. Uninstall requires both the sample
+  name and ownership label for each object.
 - Stress-ng is opt-in: append `--stress-ng` to `install`. Its CPU stressor uses
   one worker at 50% load; its memory stressor uses 1 GiB. Installing without
   the flag leaves existing stress workloads alone; `uninstall` always removes

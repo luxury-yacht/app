@@ -11,6 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
+	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -190,8 +192,7 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 
 	if b.provider != nil {
 		if detail, err := b.provider.FetchObjectDetails(ctx, gvk, namespace, name); err == nil {
-			meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
-			return b.buildSnapshot(ctx, scope, detail, meta, nil, b.joins(ctx, identity, meta)), nil
+			return b.buildSnapshot(ctx, scope, identity, detail, nil), nil
 		} else if !errors.Is(err, ErrObjectDetailNotImplemented) {
 			return nil, err
 		}
@@ -207,33 +208,29 @@ func (b *ObjectDetailsBuilder) Build(ctx context.Context, scope string) (*refres
 		Version:   gvk.Version,
 		Namespace: namespace,
 	}
-	meta := b.fetchHeaderMetadata(ctx, gvk, namespace, name)
 	resourceModel := genericObjectResourceModel(ClusterMetaFromContext(ctx), gvk, namespace, name)
 	detail := ObjectDetail{Type: GenericObjectDetailType, Details: details}
-	return b.buildSnapshot(ctx, scope, detail, meta, &resourceModel, b.joins(ctx, identity, meta)), nil
+	return b.buildSnapshot(ctx, scope, identity, detail, &resourceModel), nil
 }
 
-// objectDetailsJoins are the sections joined at serve time with data the
-// cached detail read does not hold.
-type objectDetailsJoins struct {
-	bestPractices *ObjectBestPractices
-	permissions   *ObjectPermissions
-}
-
-func (b *ObjectDetailsBuilder) joins(ctx context.Context, identity refresh.ObjectScopeIdentity, meta ObjectHeaderMetadata) objectDetailsJoins {
-	return objectDetailsJoins{
-		bestPractices: b.joinBestPractices(ctx, identity, meta.BestPractices),
-		permissions:   b.joinPermissions(ctx, identity),
-	}
-}
-
-// joinPermissions builds the Permissions section for a service account.
-func (b *ObjectDetailsBuilder) joinPermissions(ctx context.Context, identity refresh.ObjectScopeIdentity) *ObjectPermissions {
+// Start the optional budget only after the primary object read. A slow
+// manager lookup must leave the binding checks and role GETs their chance.
+func (b *ObjectDetailsBuilder) optionalReads(ctx context.Context, identity refresh.ObjectScopeIdentity) (ObjectHeaderMetadata, *ObjectPermissions) {
 	if b.permissions == nil || identity.GVK != serviceaccount.Identity.GVK() {
-		return nil
+		return b.fetchHeaderMetadata(ctx, identity.GVK, identity.Namespace, identity.Name), nil
 	}
-	section := b.permissions.JoinServiceAccountPermissions(ctx, identity.Namespace, identity.Name)
-	return &section
+	ctx, cancel := context.WithTimeout(ctx, config.ObjectDetailsOptionalReadsTimeout)
+	defer cancel()
+	var meta ObjectHeaderMetadata
+	var section ObjectPermissions
+	_ = parallel.RunLimited(ctx, 0, func(ctx context.Context) error {
+		meta = b.fetchHeaderMetadata(ctx, identity.GVK, identity.Namespace, identity.Name)
+		return nil
+	}, func(ctx context.Context) error {
+		section = b.permissions.JoinServiceAccountPermissions(ctx, identity.Namespace, identity.Name)
+		return nil
+	})
+	return meta, &section
 }
 
 // joinBestPractices builds the Best Practices section from the live object's
@@ -270,7 +267,8 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 	return value
 }
 
-func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, detail ObjectDetail, meta ObjectHeaderMetadata, resourceModel *resourcemodel.ResourceModel, joins objectDetailsJoins) *refresh.Snapshot {
+func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, identity refresh.ObjectScopeIdentity, detail ObjectDetail, resourceModel *resourcemodel.ResourceModel) *refresh.Snapshot {
+	meta, permissions := b.optionalReads(ctx, identity)
 	// The object's resourceVersion is the source clock: a change to the object
 	// (new image tag → new resourceVersion) changes the snapshot Version and thus
 	// the source-version ETag, so the panel refreshes instead of getting a 304.
@@ -288,8 +286,8 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 			Deletion:          meta.Deletion,
 			ManagedBy:         meta.ManagedBy,
 			ResourceModel:     resourceModel,
-			BestPractices:     joins.bestPractices,
-			Permissions:       joins.permissions,
+			BestPractices:     b.joinBestPractices(ctx, identity, meta.BestPractices),
+			Permissions:       permissions,
 		},
 		Stats: refresh.SnapshotStats{
 			ItemCount: 1,

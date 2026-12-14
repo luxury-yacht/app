@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
@@ -112,8 +114,8 @@ func (sa ServiceAccount) Username() string {
 	return "system:serviceaccount:" + sa.Namespace + ":" + sa.Name
 }
 
-// MatchServiceAccount returns the bindings that apply to the account, in
-// input order, each once, with the most specific subject that named it.
+// MatchServiceAccount returns each applicable binding once with its most
+// specific subject. Order the matches by identity because stores iterate maps.
 func MatchServiceAccount(sa ServiceAccount, bindings []Binding) []Match {
 	matches := make([]Match, 0)
 	seen := make(map[string]bool, len(bindings))
@@ -129,6 +131,7 @@ func MatchServiceAccount(sa ServiceAccount, bindings []Binding) []Match {
 		seen[key] = true
 		matches = append(matches, Match{Binding: binding.Ref, Role: binding.Role, Via: via})
 	}
+	slices.SortFunc(matches, func(a, b Match) int { return compareRefs(a.Binding, b.Binding) })
 	return matches
 }
 
@@ -231,7 +234,7 @@ func RoleKey(ref resourcemodel.ResourceRef) string {
 // scoped to where the binding applies, and every other role becomes a
 // problem. A role absent from roles was never read. Grants are ordered
 // cluster-wide first, then by namespace, binding and the role's rule order.
-func Resolve(matches []Match, roles map[string]Role) Result {
+func Resolve(matches []Match, roles map[string]Role, clusterScoped map[schema.GroupResource]bool) Result {
 	grants := make([]Grant, 0)
 	seen := make(map[string]bool)
 	problems := make(map[string]*RoleProblem)
@@ -244,7 +247,7 @@ func Resolve(matches []Match, roles map[string]Role) Result {
 			addProblem(problems, match, role.State)
 			continue
 		}
-		for _, grant := range matchGrants(match, role.Rules) {
+		for _, grant := range matchGrants(match, role.Rules, clusterScoped) {
 			if key := grantKey(grant); !seen[key] {
 				seen[key] = true
 				grants = append(grants, grant)
@@ -258,21 +261,53 @@ func Resolve(matches []Match, roles map[string]Role) Result {
 // matchGrants scopes a role's rules to where the binding applies. A
 // RoleBinding grants inside its own namespace, even for a ClusterRole, and
 // non-resource URLs never apply there.
-func matchGrants(match Match, rules []Rule) []Grant {
+func matchGrants(match Match, rules []Rule, clusterScoped map[schema.GroupResource]bool) []Grant {
 	namespace := match.Binding.Namespace
+	if namespace != "" {
+		rules = namespaceRules(rules, clusterScoped)
+	}
 	isDefault := isDefaultGrant(match)
 	grants := make([]Grant, 0, len(rules))
 	for _, rule := range rules {
-		if namespace != "" {
-			rule.NonResourceURLs = nil
-			if len(rule.Resources) == 0 {
-				continue
-			}
-		}
 		grants = append(grants, Grant{Rule: rule, Namespace: namespace, Binding: match.Binding, Role: match.Role,
 			Via: match.Via, Default: isDefault})
 	}
 	return grants
+}
+
+// The same plural may have different scopes in different groups. Filter each
+// group's targets independently, preserving wildcard and undiscovered targets.
+func namespaceRules(rules []Rule, clusterScoped map[schema.GroupResource]bool) []Rule {
+	var scoped []Rule
+	for _, rule := range rules {
+		if len(rule.Resources) == 0 {
+			continue
+		}
+		rule.NonResourceURLs = nil
+		scoped = append(scoped, filterRuleGroups(rule, clusterScoped)...)
+	}
+	return scoped
+}
+
+func filterRuleGroups(rule Rule, clusterScoped map[schema.GroupResource]bool) []Rule {
+	var filtered []Rule
+	changed := false
+	for _, group := range rule.APIGroups {
+		namespaced := rule
+		namespaced.APIGroups = []string{group}
+		namespaced.Resources = slices.DeleteFunc(slices.Clone(rule.Resources), func(resource string) bool {
+			parent, _, _ := strings.Cut(resource, "/")
+			return clusterScoped[schema.GroupResource{Group: group, Resource: parent}]
+		})
+		changed = changed || len(namespaced.Resources) != len(rule.Resources)
+		if len(namespaced.Resources) > 0 {
+			filtered = append(filtered, namespaced)
+		}
+	}
+	if !changed {
+		return []Rule{rule}
+	}
+	return filtered
 }
 
 func addProblem(problems map[string]*RoleProblem, match Match, state RoleState) {

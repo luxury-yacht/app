@@ -90,6 +90,24 @@ func TestClusterIdentitiesDerivesSubjectsAndBindingProvenance(t *testing.T) {
 	require.NotContains(t, string(encoded), `"kind":"User","resource"`)
 }
 
+func TestClusterIdentitiesExcludeRevokedBindingNamespaces(t *testing.T) {
+	b, rows := identityTestBuilder()
+	for _, ns := range []string{"team-a", "team-b"} {
+		gvr := rolebinding.Identity.GVR()
+		rows[gvr] = append(rows[gvr], identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: ns},
+			Subjects:   []rbacv1.Subject{{Kind: "User", Name: ns}},
+		}))
+	}
+	const key = "rbac.authorization.k8s.io/rolebindings"
+	ctx := domainpermissions.WithAllowedResources(t.Context(), "cluster-identities", domainpermissions.AllowedResources{
+		key: true, key + "@": true, key + "@team-a": true, key + "@team-b": false,
+	})
+	result := identityTestBuild(t, b, ctx, "?limit=10")
+	require.Len(t, result.Rows, 1)
+	require.Equal(t, "team-a", result.Rows[0].Name)
+}
+
 func TestClusterIdentitiesCoverageDoesNotDependOnServiceAccounts(t *testing.T) {
 	b, rows := identityTestBuilder()
 	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor,

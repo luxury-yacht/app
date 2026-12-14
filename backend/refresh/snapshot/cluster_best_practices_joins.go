@@ -227,22 +227,15 @@ func (i *clusterBestPracticesIndex) coverage(gvr schema.GroupVersionResource) st
 // Read readiness before copying the selectors. A concurrent initial LIST
 // may make this read conservative, but cannot turn an older empty copy into
 // proof that no selector matched. Each partition also needs current access.
-func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors, access bestPracticeAccess) storeCoverage {
+func (i *clusterBestPracticesIndex) selectorCoverage(selectors *bestPracticeSelectors, access storeAccess) storeCoverage {
 	if !selectors.readable {
 		return storeCoverage{}
 	}
 	return i.sourceCoverage(selectors.gvr, access)
 }
 
-func (i *clusterBestPracticesIndex) sourceCoverage(gvr schema.GroupVersionResource, access bestPracticeAccess) storeCoverage {
-	coverage := i.coverage(gvr)
-	if coverage.byNamespace == nil {
-		coverage.all = min(coverage.all, access(gvr, ""))
-	}
-	for namespace, state := range coverage.byNamespace {
-		coverage.byNamespace[namespace] = min(state, access(gvr, namespace))
-	}
-	return coverage
+func (i *clusterBestPracticesIndex) sourceCoverage(gvr schema.GroupVersionResource, access storeAccess) storeCoverage {
+	return i.coverage(gvr).restrict(gvr, access)
 }
 
 // bestPracticeJoinSet is one selecting kind's selectors for one read.

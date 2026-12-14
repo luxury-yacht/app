@@ -65,7 +65,9 @@ delete_namespaces() {
     kctl "$env" delete namespace --field-selector "metadata.name=$ns" \
       --selector luxury-yacht.io/fixture=sa-permissions --ignore-not-found
   done
-  kctl "$env" delete clusterrolebinding,clusterrole \
+  kctl "$env" delete clusterrolebinding --field-selector metadata.name=ly-sa-permissions-node-readers \
+    --selector luxury-yacht.io/fixture=sa-permissions --ignore-not-found
+  kctl "$env" delete clusterrole --field-selector metadata.name=ly-sa-permissions-node-reader \
     --selector luxury-yacht.io/fixture=sa-permissions --ignore-not-found
 }
 
@@ -545,19 +547,24 @@ uninstall_stress() {
   kctl "$env" delete deployment stress-ng -n stress-test --ignore-not-found
 }
 
-# A same-named namespace may belong to someone else. Create the ownership
-# label atomically with the namespace so a concurrent create cannot be adopted.
-# An optional fourth argument adds one more label line.
+# Return the owned object's identity, or nothing for a free name. Callers
+# create missing objects with their label so a concurrent create cannot be adopted.
+fixture_object() {
+  local env="$1" fixture="$2" kind="$3" name="$4" existing
+  existing="$(kctl "$env" get "$kind" "$name" --ignore-not-found \
+    -o 'jsonpath={.metadata.name}{":"}{.metadata.labels.luxury-yacht\.io/fixture}')" || return 1
+  if [[ -n "$existing" && "$existing" != "$name:$fixture" ]]; then
+    echo "Refusing to install samples over unowned $kind $name on $env-cluster" >&2
+    return 1
+  fi
+  printf '%s' "$existing"
+}
+
 ensure_fixture_namespace() {
   local env="$1" fixture="$2" ns="$3" extra_label="${4:-}" existing
-  existing="$(kctl "$env" get namespace "$ns" --ignore-not-found \
-    -o 'jsonpath={.metadata.name}{":"}{.metadata.labels.luxury-yacht\.io/fixture}')"
-  if [[ "$existing" == "$ns:$fixture" ]]; then
-    return
-  fi
+  existing="$(fixture_object "$env" "$fixture" namespace "$ns")"
   if [[ -n "$existing" ]]; then
-    echo "Refusing to install samples in unowned namespace $ns on $env-cluster" >&2
-    return 1
+    return
   fi
   if [[ -n "$extra_label" ]]; then
     extra_label="    $extra_label"
@@ -722,6 +729,9 @@ install_service_account_permissions() {
     return
   fi
   echo "  Installing service account Permissions sample..."
+  local role binding
+  role="$(fixture_object "$env" sa-permissions clusterrole ly-sa-permissions-node-reader)"
+  binding="$(fixture_object "$env" sa-permissions clusterrolebinding ly-sa-permissions-node-readers)"
   ensure_fixture_namespace "$env" sa-permissions sa-permissions
   ensure_fixture_namespace "$env" sa-permissions sa-permissions-other
   kctl "$env" apply -f - <<'EOF'
@@ -788,7 +798,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: deploy-tools
----
+EOF
+  if [[ -z "$role" ]]; then
+    kctl "$env" create -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -799,7 +811,10 @@ rules:
 - apiGroups: [""]
   resources: ["nodes"]
   verbs: ["get", "list", "watch"]
----
+EOF
+  fi
+  if [[ -z "$binding" ]]; then
+    kctl "$env" create -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -815,6 +830,7 @@ roleRef:
   kind: ClusterRole
   name: ly-sa-permissions-node-reader
 EOF
+  fi
 }
 
 # --- Per-environment install/uninstall ---

@@ -690,7 +690,7 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 // service runs before each Identities build. Its change sinks are added here,
 // before ingestion starts. Without an ingest manager it serves no section.
 func serviceAccountPermissions(deps registrationDeps, meta snapshot.ClusterMeta, access domainpermissions.RuntimeAccess) snapshot.ObjectPermissionsJoiner {
-	permissions := snapshot.NewServiceAccountPermissions(meta, deps.ingestManager, deps.cfg.KubernetesClient, deps.bell,
+	permissions := snapshot.NewServiceAccountPermissions(meta, deps.ingestManager, deps.cfg.KubernetesClient, deps.bell, deps.cfg.ObjectCatalogService,
 		func(ctx context.Context) (domainpermissions.AccessDecision, error) {
 			return access.Check(ctx, "cluster-identities", deps.runtimePerms)
 		})

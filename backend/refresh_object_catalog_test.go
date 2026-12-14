@@ -900,11 +900,15 @@ func TestCatalogNamespaceGroupsServesConfiguredScope(t *testing.T) {
 // The API Resources table refetches only on this signal, so a published change
 // to the cluster's kinds must reach a subscriber of that domain, stamped with
 // the catalog's revision.
-func TestAPIResourcesDoorbellBridgeSignalsTheTableDomain(t *testing.T) {
+func TestAPIResourcesDoorbellBridgeSignalsTableAndServiceAccountDetails(t *testing.T) {
 	manager := resourcestream.NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "cluster-a", ClusterName: "Cluster A"}, nil)
 	selector, err := resourcestream.ParseStreamSelector("cluster-a", snapshot.ClusterAPIResourcesDomainName, "")
 	require.NoError(t, err)
 	sub, err := manager.SubscribeSelector(selector)
+	require.NoError(t, err)
+	account, err := resourcestream.ParseStreamSelector("cluster-a", "object-details", "team-a:/v1:ServiceAccount:builder")
+	require.NoError(t, err)
+	details, err := manager.SubscribeSelector(account)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -927,6 +931,14 @@ func TestAPIResourcesDoorbellBridgeSignalsTheTableDomain(t *testing.T) {
 		require.Equal(t, "cluster-a", update.ClusterID)
 	case <-time.After(time.Second):
 		t.Fatal("expected an API resources doorbell update")
+	}
+	select {
+	case update := <-details.Updates:
+		require.Equal(t, "object-details", update.Domain)
+		require.Equal(t, resourcestream.SignalChanged, update.Signal)
+		require.Equal(t, "cluster-a", update.ClusterID)
+	case <-time.After(time.Second):
+		t.Fatal("expected service account permissions to refresh when discovery learns a resource's scope")
 	}
 
 	cancel()

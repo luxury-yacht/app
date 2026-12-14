@@ -619,6 +619,23 @@ func (s *apiResourceStore) subscribe() (<-chan SubsetUpdate, func()) {
 	}
 }
 
+// ClusterScopedResources indexes scope by the version-independent identity used
+// in RBAC rules. Built-ins are known even before the first discovery.
+func (inventory APIResourceInventory) ClusterScopedResources() map[schema.GroupResource]bool {
+	resources := make(map[schema.GroupResource]bool)
+	for _, builtin := range builtinResourceCatalog {
+		if !builtin.Namespaced {
+			resources[builtin.GVR().GroupResource()] = true
+		}
+	}
+	for _, resource := range inventory.Resources {
+		if !resource.Namespaced {
+			resources[resource.groupResource()] = true
+		}
+	}
+	return resources
+}
+
 // APIResources returns the kinds the cluster serves and what is known about
 // that list's completeness.
 func (s *Service) APIResources() APIResourceInventory {

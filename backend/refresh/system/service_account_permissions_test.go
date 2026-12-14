@@ -10,13 +10,55 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/rbacaccess"
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/resources/common"
 )
 
 const builderDetailsScope = "team-a:/v1:ServiceAccount:builder"
+
+func TestServiceAccountRoleBindingUsesDiscoveredResourceScopes(t *testing.T) {
+	client := fake.NewClientset()
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{
+		{GroupVersion: "one.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget"}}},
+		{GroupVersion: "two.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true}}},
+	}
+	catalog := objectcatalog.NewService(objectcatalog.Dependencies{ClusterID: "c1", Common: common.Dependencies{
+		KubernetesClient: client, DynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+	}}, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- catalog.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	require.Eventually(t, func() bool { return catalog.APIResources().Ready }, 3*time.Second, 10*time.Millisecond)
+
+	server := newReflectorAPIServer(t)
+	server.Create(t, &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: "mixed"},
+		Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"one.example", "two.example"}, Resources: []string{"widgets"}, Verbs: []string{"get"}},
+			{APIGroups: []string{"one.example"}, Resources: []string{"widgets/status"}, Verbs: []string{"watch"}},
+			{APIGroups: []string{"*"}, Resources: []string{"*"}, Verbs: []string{"list"}},
+		},
+	})
+	server.Create(t, &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "reader", Namespace: "team-a"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "mixed"},
+		Subjects:   []rbacv1.Subject{builderAccount},
+	})
+	h := newReflectorHarness(t, server, "", func(cfg *Config) { cfg.ObjectCatalogService = func() *objectcatalog.Service { return catalog } })
+	grants := h.permissions(t).Grants
+	require.Len(t, grants, 2)
+	require.Equal(t, []string{"two.example"}, grants[0].Rule.APIGroups)
+	require.Equal(t, []string{"*"}, grants[1].Rule.Resources)
+}
 
 var builderAccount = rbacv1.Subject{Kind: "ServiceAccount", Name: "builder", Namespace: "team-a"}
 
