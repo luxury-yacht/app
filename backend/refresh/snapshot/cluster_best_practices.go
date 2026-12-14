@@ -30,7 +30,8 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/service"
 )
 
-const clusterBestPracticesDomainName = "cluster-best-practices"
+// ClusterBestPracticesDomainName is the Best Practices table's refresh domain.
+const ClusterBestPracticesDomainName = "cluster-best-practices"
 
 // bestPracticeStoreState is the state of a store the findings are joined
 // with: namespaces, which set Security levels, and the Services and budgets
@@ -135,7 +136,7 @@ func RegisterClusterBestPracticesDomain(
 	access func(context.Context) (domainpermissions.AccessDecision, error),
 ) (*ClusterBestPracticesIndex, error) {
 	if reg == nil {
-		return nil, fmt.Errorf("%s registry is nil", clusterBestPracticesDomainName)
+		return nil, fmt.Errorf("%s registry is nil", ClusterBestPracticesDomainName)
 	}
 	index := newClusterBestPracticesIndex(meta, bell)
 	index.access = access
@@ -154,7 +155,7 @@ func RegisterClusterBestPracticesDomain(
 		index.partitions = ingestManager.PartitionReadinessFor
 	}
 	builder := &ClusterBestPracticesBuilder{index: index, sources: clusterBestPracticesSources(fed.Allows)}
-	if err := reg.Register(refresh.DomainConfig{Name: clusterBestPracticesDomainName, BuildSnapshot: builder.Build}); err != nil {
+	if err := reg.Register(refresh.DomainConfig{Name: ClusterBestPracticesDomainName, BuildSnapshot: builder.Build}); err != nil {
 		return nil, err
 	}
 	return index, nil
@@ -259,7 +260,7 @@ func (i *clusterBestPracticesIndex) ringLocked() {
 		return
 	}
 	i.bell.Ring(doorbell.Change{
-		Domain: clusterBestPracticesDomainName,
+		Domain: ClusterBestPracticesDomainName,
 		Source: doorbell.SourceObject,
 		Target: doorbell.Scopes(clusterDoorbellScopes()...),
 	})
@@ -512,7 +513,10 @@ func (s bestPracticesObjectSink) DeleteBundle(bundle ingest.Bundle) {
 func (s bestPracticesObjectSink) ReplaceBundles(bundles []ingest.Bundle) {
 	s.index.replaceObjects(s.owner, bundles)
 }
-func (s bestPracticesObjectSink) BeginRelist(string) {}
+func (s bestPracticesObjectSink) BeginRelist(string) {
+	// Nothing to stage: relisted rows update the index as they arrive, and
+	// EndRelist marks the partition's first sync.
+}
 
 // EndRelist rings a partition's first sync, which an empty store marks with
 // no row change.
@@ -555,19 +559,19 @@ type ClusterBestPracticesBuilder struct {
 
 func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot, error) {
 	if b == nil || b.index == nil {
-		return nil, fmt.Errorf("%s index is nil", clusterBestPracticesDomainName)
+		return nil, fmt.Errorf("%s index is nil", ClusterBestPracticesDomainName)
 	}
 	meta := ClusterMetaFromContext(ctx)
 	clusterID, trimmed := refresh.SplitClusterScope(scope)
 	trimmed = strings.TrimSpace(trimmed)
-	baseScope, query, err := parseTypedTableQueryScope(clusterID, trimmed, clusterBestPracticesDomainName, "")
+	baseScope, query, err := parseTypedTableQueryScope(clusterID, trimmed, ClusterBestPracticesDomainName, "")
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(baseScope) != "" {
-		return nil, fmt.Errorf("%s scope must be cluster-wide", clusterBestPracticesDomainName)
+		return nil, fmt.Errorf("%s scope must be cluster-wide", ClusterBestPracticesDomainName)
 	}
-	sources := withTypedTableResourceReadiness(ctx, clusterBestPracticesDomainName, b.sources)
+	sources := withTypedTableResourceReadiness(ctx, ClusterBestPracticesDomainName, b.sources)
 	readable := b.index.readable(ctx)
 	view := b.index.view()
 	levels := b.index.namespaceLevels(readable.namespaces, view.namespacesSynced)
@@ -575,7 +579,7 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 	rows := bestPracticeRows(view, levels, join, servedBestPracticeObjects(sources, readable.access))
 	capabilities := capabilitiesWithAvailableKinds(clusterBestPracticesQueryCapabilities(), sources)
 	adapter := bestPracticesQueryAdapter()
-	resolved := resolveTypedSnapshotPageViaStore(clusterBestPracticesDomainName, rows, query, adapter,
+	resolved := resolveTypedSnapshotPageViaStore(ClusterBestPracticesDomainName, rows, query, adapter,
 		querypageSchemaFromAdapter(adapter, capabilities.SortableFields),
 		newTypedSnapshotPageConfig(capabilities, config.SnapshotClusterBestPracticesEntryLimit, "findings", adapter.Kind,
 			slices.Concat(b.objectIssues(ctx, query, readable.access),
@@ -585,7 +589,7 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 		snapshotScope = refresh.JoinClusterScope(clusterID, trimmed)
 	}
 	return &refresh.Snapshot{
-		Domain:  clusterBestPracticesDomainName,
+		Domain:  ClusterBestPracticesDomainName,
 		Scope:   snapshotScope,
 		Version: view.revision,
 		Payload: ClusterBestPracticesSnapshot{
@@ -621,7 +625,7 @@ func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query ty
 		coverage = coverage.forNamespaces(query.Request.Namespaces)
 		issues = append(issues, coverage.objectIssues(source.Kind)...)
 	}
-	return append(issues, typedTableQueryResourceIssues(ctx, clusterBestPracticesDomainName, query, unscoped)...)
+	return append(issues, typedTableQueryResourceIssues(ctx, ClusterBestPracticesDomainName, query, unscoped)...)
 }
 
 // bestPracticeReadable combines the cluster-wide Namespace decision with
@@ -667,7 +671,7 @@ type bestPracticeAccess func(schema.GroupVersionResource, string) bestPracticeSt
 // decision (no permission checker) restricts nothing. It may ask the API
 // server, so it is never called under mu.
 func (i *clusterBestPracticesIndex) currentAccess(ctx context.Context) bestPracticeAccess {
-	allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, clusterBestPracticesDomainName)
+	allowed, ok := domainpermissions.AllowedResourcesFromContext(ctx, ClusterBestPracticesDomainName)
 	if !ok && i.access != nil {
 		decision, err := i.access(ctx)
 		if err != nil {

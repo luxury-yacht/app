@@ -230,7 +230,7 @@ describe('ClusterViewBestPractices', () => {
       'ignored findings'
     );
     const dialog = requireValue(ignoredDialog(), 'expected the dialog while loading');
-    expect(dialog.querySelector('[role="status"]')).not.toBeNull();
+    expect(dialog.querySelector('output')?.textContent).toContain('Loading ignored findings');
     await click(buttonNamed('Close', dialog), 'close ignored findings');
     await act(async () => release());
     await app.settle();

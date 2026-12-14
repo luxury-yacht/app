@@ -80,17 +80,14 @@
   transform: rotate(90deg);
 }
 
-/* Indented past the chevron, so the text lines up under the check's name. */
-.best-practice-card__body {
-  padding-left: 1rem;
-}
-
 .best-practice-card__cause {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
 .best-practice-card__body {
+  /* Indented past the chevron, so the text lines up under the check's name. */
+  padding-left: 1rem;
   /* The card spans the panel or table; only its text stops at a readable
      line length. */
   max-width: 70ch;

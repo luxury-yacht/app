@@ -32,7 +32,7 @@ function replayIdentity(key: ResourceInventoryCacheKey | undefined) {
   if (!key?.clusterIds.length || key.clusterIds.some((id) => !id.trim())) {
     return null;
   }
-  return JSON.stringify([key.view, [...key.clusterIds].sort()]);
+  return JSON.stringify([key.view, [...key.clusterIds].sort((a, b) => a.localeCompare(b))]);
 }
 
 // Survives unmount so a revisit can show the last page while the source loads.

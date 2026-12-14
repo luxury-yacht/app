@@ -354,7 +354,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 
 		"cluster-attention": clusterAttentionRegistration(deps, runtimeAccess),
 
-		"cluster-best-practices": clusterBestPracticesRegistration(deps, runtimeAccess),
+		snapshot.ClusterBestPracticesDomainName: clusterBestPracticesRegistration(deps, runtimeAccess),
 
 		"catalog": withSkipUnless(feedIndependentRegistration("catalog", func() error {
 			return snapshot.RegisterCatalogDomain(deps.registry, catalogConfig)
@@ -686,7 +686,7 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 
 func clusterBestPracticesRegistration(deps registrationDeps, access domainpermissions.RuntimeAccess) domainRegistration {
 	return accessListRegistration(access, listDomainConfig{
-		name: "cluster-best-practices",
+		name: snapshot.ClusterBestPracticesDomainName,
 		register: func(allowed domainpermissions.AllowedResources) error {
 			index, err := snapshot.RegisterClusterBestPracticesDomain(
 				deps.registry,
@@ -697,7 +697,7 @@ func clusterBestPracticesRegistration(deps registrationDeps, access domainpermis
 				deps.bell,
 				// The same check the snapshot service runs before each build.
 				func(ctx context.Context) (domainpermissions.AccessDecision, error) {
-					return access.Check(ctx, "cluster-best-practices", deps.runtimePerms)
+					return access.Check(ctx, snapshot.ClusterBestPracticesDomainName, deps.runtimePerms)
 				},
 			)
 			if err == nil && deps.noteBestPracticesIndex != nil {

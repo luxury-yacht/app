@@ -264,11 +264,11 @@ func TestBestPracticesWithholdSecurityFindingsAfterAnUnlistedNamespaceRestore(t 
 	require.Equal(t, []string{"Namespace"}, bestPracticeIssueKinds(before), "the table says Security findings are waiting")
 	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(before, "Deployment", "web")), string(bestpractices.CheckHostNamespaces))
 
-	rings := len(f.ringsFor(clusterBestPracticesDomainName))
+	rings := len(f.ringsFor(ClusterBestPracticesDomainName))
 	privileged := bestPracticesNamespace("apps", map[string]string{"pod-security.kubernetes.io/enforce": "privileged"})
 	require.NoError(t, restored.Replace([]interface{}{privileged}, "5"))
 	f.readiness[NamespaceGVR] = refresh.ResourceReadinessReady
-	require.Greater(t, len(f.ringsFor(clusterBestPracticesDomainName)), rings, "the first LIST rings")
+	require.Greater(t, len(f.ringsFor(ClusterBestPracticesDomainName)), rings, "the first LIST rings")
 	after := f.build(t, nil, "?limit=50")
 	require.Empty(t, bestPracticeIssueKinds(after))
 	require.NotContains(t, bestPracticeCauseTypes(bestPracticeRow(after, "Deployment", "web")), string(bestpractices.CheckHostNamespaces),
@@ -621,7 +621,7 @@ func TestBestPracticesRingOnlyWhenFindingsChange(t *testing.T) {
 	sink := f.index.objectSink(DeploymentGVR)
 	project := NewDeploymentIngestProjector(f.meta)
 	web := bestPracticesDeployment("apps", "web", unsizedSpec())
-	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
+	rings := func() int { return len(f.ringsFor(ClusterBestPracticesDomainName)) }
 
 	sink.UpsertBundle(projectedBundle(t, project, web))
 	require.Equal(t, 1, rings())
@@ -642,8 +642,8 @@ func TestBestPracticesRingOnlyWhenFindingsChange(t *testing.T) {
 	f.index.SetIgnoreRules(rules)
 	require.Equal(t, 4, rings())
 
-	for _, change := range f.ringsFor(clusterBestPracticesDomainName) {
-		require.Equal(t, clusterBestPracticesDomainName, change.Domain)
+	for _, change := range f.ringsFor(ClusterBestPracticesDomainName) {
+		require.Equal(t, ClusterBestPracticesDomainName, change.Domain)
 		require.Equal(t, refresh.ClusterSelector().String(), firstExplicitScope(t, change))
 	}
 }
@@ -944,7 +944,7 @@ func TestBestPracticesDetailsJoinServicesAndBudgets(t *testing.T) {
 // label and status churn on Services never refreshes the table.
 func TestBestPracticesRingWhenASelectorChanges(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
-	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
+	rings := func() int { return len(f.ringsFor(ClusterBestPracticesDomainName)) }
 	services := f.index.serviceSink()
 	project := NewServiceIngestProjector(f.meta)
 	web := joinService("apps", "web", map[string]string{"app": "web"})
@@ -1045,7 +1045,7 @@ func TestBestPracticesDetailsCountIgnoredFindings(t *testing.T) {
 // that change nothing do not ring.
 func TestBestPracticesRingOnEachNamespacesFirstSync(t *testing.T) {
 	f := newBestPracticesFixture(t, true)
-	rings := func() int { return len(f.ringsFor(clusterBestPracticesDomainName)) }
+	rings := func() int { return len(f.ringsFor(ClusterBestPracticesDomainName)) }
 	sinks := []interface {
 		ingest.RelistBoundary
 		ingest.BundleSink
@@ -1088,7 +1088,7 @@ func TestBestPracticesFollowCurrentAccess(t *testing.T) {
 	f.index.access = func(context.Context) (domainpermissions.AccessDecision, error) {
 		return domainpermissions.AccessDecision{Allowed: true, AllowedResources: current}, nil
 	}
-	view := f.build(t, domainpermissions.WithAllowedResources(context.Background(), clusterBestPracticesDomainName, current), "?limit=50")
+	view := f.build(t, domainpermissions.WithAllowedResources(context.Background(), ClusterBestPracticesDomainName, current), "?limit=50")
 	require.Equal(t, []string{"Namespace", "Service", "PodDisruptionBudget"}, bestPracticeIssueKinds(view))
 	causes := bestPracticeCauseTypes(bestPracticeRow(view, "Deployment", "web"))
 	require.Contains(t, causes, string(bestpractices.CheckHostNamespaces), "held to Baseline without namespace levels")
@@ -1143,11 +1143,11 @@ func TestBestPracticesFollowNamespaceRevocation(t *testing.T) {
 		checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
 		access := domainpermissions.NewRuntimeAccess()
 		f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
-			return access.Check(ctx, clusterBestPracticesDomainName, checker)
+			return access.Check(ctx, ClusterBestPracticesDomainName, checker)
 		}
 		decision, err := f.index.access(t.Context())
 		require.NoError(t, err)
-		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterBestPracticesDomainName, decision.AllowedResources)
+		ctx := domainpermissions.WithAllowedResources(t.Context(), ClusterBestPracticesDomainName, decision.AllowedResources)
 		return f.build(t, ctx, "?limit=50"), domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
 	}
 	before, oldKey := read(false)
@@ -1187,11 +1187,11 @@ func TestBestPracticesPartialReviewFailureWithholdsOnlyUnconfirmedPartitions(t *
 		})
 		checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource != "namespaces" })
 		f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
-			return domainpermissions.NewRuntimeAccess().Check(ctx, clusterBestPracticesDomainName, checker)
+			return domainpermissions.NewRuntimeAccess().Check(ctx, ClusterBestPracticesDomainName, checker)
 		}
 		decision, err := f.index.access(t.Context())
 		require.NoError(t, err)
-		ctx := domainpermissions.WithAllowedResources(t.Context(), clusterBestPracticesDomainName, decision.AllowedResources)
+		ctx := domainpermissions.WithAllowedResources(t.Context(), ClusterBestPracticesDomainName, decision.AllowedResources)
 		return f.build(t, ctx, "?limit=50"), domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
 	}
 
@@ -1297,7 +1297,7 @@ func TestBestPracticesMissingNamespaceReviewPreservesIndependentChecks(t *testin
 		return true, nil
 	})
 	f.index.access = func(ctx context.Context) (domainpermissions.AccessDecision, error) {
-		return domainpermissions.NewRuntimeAccess().Check(ctx, clusterBestPracticesDomainName, checker)
+		return domainpermissions.NewRuntimeAccess().Check(ctx, ClusterBestPracticesDomainName, checker)
 	}
 	web := joinDeployment("apps", "web", 3, true)
 	web.Spec.Template.Spec.HostNetwork = true

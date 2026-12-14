@@ -160,7 +160,7 @@ function AttentionIgnoredModal({
         closeDisabled={restoring}
       />
       <div className="attention-ignored-body">
-        {state.status === 'loading' && <p role="status">Loading ignored findings…</p>}
+        {state.status === 'loading' && <output>Loading ignored findings…</output>}
         {state.status === 'error' && (
           <>
             <p role="alert">
