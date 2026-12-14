@@ -7,12 +7,13 @@
  * namespace) in its own box with a count of what it holds, and each grant under
  * labelled rows naming the binding, the role and the subject the account was
  * bound through. A grant limited to named objects lists each name beside
- * its resource. The discovery grants every signed-in identity gets are folded
- * below. Everything the section could not show, such as a binding source still
+ * its resource. The default discovery grants every signed-in identity gets sit
+ * below under a "Show default permissions" toggle. Everything the section could not show, such as a binding source still
  * loading or a role that does not exist, gets a notice, so a gap never reads as
  * "no permissions".
  */
 
+import { ChevronRightIcon } from '@shared/components/icons/SharedIcons';
 import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip, type StatusChipVariant } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
@@ -20,7 +21,7 @@ import GridTable, { type GridColumnDefinition } from '@shared/components/tables/
 import { buildClusterScopedKey } from '@shared/components/tables/GridTable.utils';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
 import type React from 'react';
-import { useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type {
   ObjectPermissions,
   ObjectPermissionsSource,
@@ -374,21 +375,38 @@ function Notices({ permissions }: Readonly<{ permissions: ObjectPermissions }>) 
   );
 }
 
+// The sidebar's group disclosure: the label, then a caret that turns down when open.
 function DefaultGrants({ groups }: Readonly<{ groups: GrantGroup[] }>) {
+  const [open, setOpen] = useState(false);
+  const regionId = useId();
   if (groups.length === 0) {
     return null;
   }
   const { bindings, permissions } = countOf(groups);
   return (
-    <details className="sa-permissions-defaults">
-      <summary>
-        Every signed-in identity · {plural(permissions, 'permission')} from{' '}
-        {plural(bindings, 'default binding')}
-      </summary>
-      {groups.map((group) => (
-        <GrantBlock key={group.key} group={group} />
-      ))}
-    </details>
+    <div className="sa-permissions-defaults">
+      <button
+        type="button"
+        className="sa-permissions-defaults-toggle"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>{open ? 'Hide default permissions' : 'Show default permissions'}</span>
+        <ChevronRightIcon width={14} height={14} className="sa-permissions-defaults-caret" />
+      </button>
+      {open ? (
+        // The same box as a scope card; the toggle above names it.
+        <div id={regionId} className="overview-card">
+          <p className="sa-permissions-where">
+            {plural(permissions, 'permission')} from {plural(bindings, 'built-in binding')}
+          </p>
+          {groups.map((group) => (
+            <GrantBlock key={group.key} group={group} />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -410,9 +428,7 @@ function EmptyMessage({
   }
   return (
     <p className="operator-message operator-secondary">
-      {defaults > 0
-        ? 'No grants beyond the ones every signed-in identity gets.'
-        : 'No grants found.'}
+      {defaults > 0 ? 'No grants beyond the default permissions.' : 'No grants found.'}
     </p>
   );
 }
@@ -435,11 +451,6 @@ const ServiceAccountPermissionsSection = ({
         </div>
       )}
       <DefaultGrants groups={defaults} />
-      <p className="operator-note">
-        A named object grant covers only the listed object. A subresource such as pods/log covers
-        the logs of all pods in scope unless a name is listed. Other authorizers can allow more than
-        RBAC grants, and admission and Pod Security still decide whether a request is accepted.
-      </p>
     </FamilyDetailsSection>
   );
 };

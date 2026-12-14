@@ -85,7 +85,10 @@ Bound to names the account or the group it matched through.
   rules naming the same object of the same resource and API group contribute
   their verbs to one row counted once.
 
-- Default grants fold into a collapsed "Every signed-in identity" group.
+- Default grants fold under a "Show default permissions" toggle with the
+  sidebar's caret on its right (it reads "Hide default permissions" while
+  open), closed at first. Open, they show in a box like a scope's, starting
+  with a count of permissions and built-in bindings.
 - Notices replace silent gaps:
   - syncing, unreadable or scoped sources;
   - missing, unreadable or not-loaded roles, linking the role and its

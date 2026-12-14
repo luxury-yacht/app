@@ -210,7 +210,7 @@ export const RoleBindingsDenied: Story = {
   },
 };
 
-/** An account with nothing beyond what every signed-in identity gets. */
+/** An account with nothing beyond the default permissions every signed-in identity gets. */
 export const DefaultsOnly: Story = {
   args: {
     permissions: { grants: defaults, problems: null, bindings: [], sources: ready },

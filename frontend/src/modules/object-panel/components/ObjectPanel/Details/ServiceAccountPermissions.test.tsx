@@ -4,7 +4,7 @@
  * A service account's Details tab says what the account can do and why: its
  * RBAC grants grouped by where they apply, each naming the binding, the role
  * and the subject it was bound through, the objects each permission covers,
- * the defaults every signed-in identity gets folded apart, a
+ * the default permissions every signed-in identity gets folded apart, a
  * notice for everything it could not show, and Overview binding rows from the
  * same grants. Shaped as backend/refresh/snapshot/object_permissions.go serves
  * them. Rendered inside the real app shell and object panel; only the backend
@@ -277,16 +277,39 @@ describe('the service account Permissions section', () => {
       })
     );
 
-    const folded = requireValue(
-      permissionsSection().querySelector<HTMLDetailsElement>('details'),
-      'expected the folded defaults'
-    );
-    expect(folded.open).toBe(false);
-    expect(linkTexts(folded)).toContain('ClusterRoleBinding system:discovery');
     expect(linkTexts(whereSection('Cluster-wide'))).toEqual([
       'ClusterRoleBinding everyone-admin',
       'ClusterRole cluster-admin',
     ]);
+    // The defaults start collapsed under a toggle that says what clicking it does.
+    const toggle = requireValue(
+      [...permissionsSection().querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Show default permissions'
+      ),
+      'expected the default permissions toggle'
+    );
+    const shown = () =>
+      permissionsSection().querySelector<HTMLElement>(
+        `[id="${toggle.getAttribute('aria-controls')}"]`
+      );
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(shown()).toBeNull();
+
+    const click = async () => {
+      await act(async () => {
+        toggle.click();
+      });
+    };
+    await click();
+    expect(toggle.textContent).toBe('Hide default permissions');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(linkTexts(requireValue(shown(), 'expected the shown defaults'))).toContain(
+      'ClusterRoleBinding system:discovery'
+    );
+
+    await click();
+    expect(toggle.textContent).toBe('Show default permissions');
+    expect(shown()).toBeNull();
   });
 
   it('merges verbs and counts an overlapping named target once per binding', async () => {
