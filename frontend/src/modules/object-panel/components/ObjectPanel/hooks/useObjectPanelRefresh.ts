@@ -22,6 +22,7 @@ import type {
   ObjectDeletionMetadata,
   ObjectDetail,
   ObjectManagerLink,
+  ObjectPermissions,
 } from '@/core/refresh/types.generated';
 
 import { INACTIVE_SCOPE } from '../constants';
@@ -47,6 +48,8 @@ interface ObjectPanelRefreshResult {
   managedBy: ObjectManagerLink[];
   // The Best Practices section; null for kinds the Best Practices view does not check.
   bestPractices: ObjectBestPractices | null;
+  // A service account's Permissions section; null for every other kind.
+  permissions: ObjectPermissions | null;
   detailsLoading: boolean;
   detailsError: RefreshFailure | null;
   fetchResourceDetails: (reason?: DataRequestReason) => Promise<void>;
@@ -66,6 +69,7 @@ const selectDetailSnapshot = (
       deletion: null,
       managedBy: [],
       bestPractices: null,
+      permissions: null,
       detailStatus: 'idle' as const,
       detailsError: null,
     };
@@ -78,6 +82,7 @@ const selectDetailSnapshot = (
     deletion: data?.deletion ?? null,
     managedBy: data?.managedBy ?? [],
     bestPractices: data?.bestPractices ?? null,
+    permissions: data?.permissions ?? null,
     detailStatus: snapshot.status,
     detailsError: snapshot.error ?? null,
   };
@@ -101,6 +106,7 @@ export const useObjectPanelRefresh = ({
     deletion,
     managedBy,
     bestPractices,
+    permissions,
     detailStatus,
     detailsError,
   } = selectDetailSnapshot(detailScope, detailSnapshot);
@@ -143,6 +149,7 @@ export const useObjectPanelRefresh = ({
     deletion,
     managedBy,
     bestPractices,
+    permissions,
     detailsLoading,
     detailsError,
     fetchResourceDetails,

@@ -13,6 +13,7 @@ import BestPracticesSection from './BestPracticesSection';
 import FamilySections from './FamilySections';
 import FinalizersSection from './FinalizersSection';
 import ManagedBySection from './ManagedBySection';
+import ServiceAccountPermissionsSection from './ServiceAccountPermissionsSection';
 import './DetailsTab.css';
 import './DetailsTabData.css';
 
@@ -24,9 +25,13 @@ export type { DetailsTabProps } from './detailsTabTypes';
 const DetailOverview = ({
   objectData,
   detailModel: model,
+  permissions,
   onAfterDelete,
   onAfterAction,
-}: Pick<DetailsTabProps, 'objectData' | 'detailModel' | 'onAfterDelete' | 'onAfterAction'>) => {
+}: Pick<
+  DetailsTabProps,
+  'objectData' | 'detailModel' | 'permissions' | 'onAfterDelete' | 'onAfterAction'
+>) => {
   if (!objectData) {
     return null;
   }
@@ -44,6 +49,7 @@ const DetailOverview = ({
       desiredReplicas={model.desiredScaleReplicas}
       objectKind={objectData.kind}
       portForwardAvailable={model.portForwardAvailable}
+      permissions={permissions}
       onAfterDelete={onAfterDelete}
       onAfterAction={onAfterAction}
     />
@@ -58,6 +64,7 @@ const DetailsTab: React.FC<DetailsTabProps> = ({
   deletion = null,
   managedBy = [],
   bestPractices = null,
+  permissions = null,
   finalizerRemovalCapabilities,
   resourceDeleted = false,
   deletedResourceName = '',
@@ -116,6 +123,7 @@ const DetailsTab: React.FC<DetailsTabProps> = ({
         <DetailOverview
           objectData={objectData}
           detailModel={model}
+          permissions={permissions}
           onAfterDelete={onAfterDelete}
           onAfterAction={onAfterAction}
         />
@@ -143,6 +151,12 @@ const DetailsTab: React.FC<DetailsTabProps> = ({
         {!!bestPractices && (
           <div className="details-section-spaced">
             <BestPracticesSection bestPractices={bestPractices} />
+          </div>
+        )}
+
+        {!!permissions && (
+          <div className="details-section-spaced">
+            <ServiceAccountPermissionsSection permissions={permissions} />
           </div>
         )}
 

@@ -20,6 +20,4 @@ type ServiceAccountDetails struct {
 	Labels                       map[string]string    `json:"labels,omitempty"`
 	Annotations                  map[string]string    `json:"annotations,omitempty"`
 	UsedByPods                   []restypes.ObjectRef `json:"usedByPods,omitempty"`
-	RoleBindings                 []restypes.ObjectRef `json:"roleBindings,omitempty"`
-	ClusterRoleBindings          []restypes.ObjectRef `json:"clusterRoleBindings,omitempty"`
 }

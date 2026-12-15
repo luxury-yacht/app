@@ -175,7 +175,7 @@ func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
 	}
 }
 
-func TestBestPracticesRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
+func TestRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 	namespaces := []string{"dev", "prod"}
 	checker := func(deniedVerb string) *permissions.Checker {
 		c := permissions.NewCheckerWithReview("test", time.Minute, func(_ context.Context, _, _, verb, ns string) (bool, error) {
@@ -184,17 +184,21 @@ func TestBestPracticesRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 		c.SetScope(namespaces, scopedResourcePredicate())
 		return c
 	}
-	for _, tc := range []struct{ before, after string }{{"", "list"}, {"", "watch"}, {"list", ""}, {"watch", ""}} {
-		start := checker(tc.before)
-		grants := permissions.NewGrants(start)
-		filter := ingestPermissionFilter(start, grants)
-		for _, ns := range namespaces {
-			filter(t.Context(), "", "services", ns)
-		}
-		subsystem := &Subsystem{RuntimePerms: checker(tc.after), PermissionGrants: grants}
-		if !subsystem.permissionsChanged(t.Context()) {
-			t.Errorf("denied verb changed from %q to %q in dev while prod remained readable", tc.before, tc.after)
-		}
+	for _, source := range []struct{ group, resource string }{{"", "services"}, {"rbac.authorization.k8s.io", "rolebindings"}} {
+		t.Run(source.resource, func(t *testing.T) {
+			for _, tc := range []struct{ before, after string }{{"", "list"}, {"", "watch"}, {"list", ""}, {"watch", ""}} {
+				start := checker(tc.before)
+				grants := permissions.NewGrants(start)
+				filter := ingestPermissionFilter(start, grants)
+				for _, ns := range namespaces {
+					filter(t.Context(), source.group, source.resource, ns)
+				}
+				subsystem := &Subsystem{RuntimePerms: checker(tc.after), PermissionGrants: grants}
+				if !subsystem.permissionsChanged(t.Context()) {
+					t.Errorf("denied verb changed from %q to %q in dev while prod remained readable", tc.before, tc.after)
+				}
+			}
+		})
 	}
 }
 

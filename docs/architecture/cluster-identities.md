@@ -36,9 +36,11 @@ or effective access.
   subject, provenance, or coverage changes, so the export walker rejects
   mixed-source results.
 - Admission accepts either readable binding source; ServiceAccount permissions
-  and readiness never affect coverage. Each query applies current source
-  permissions and readiness; unavailable sources yield partial coverage, not
-  authoritative absence. Cluster lifecycle owns permission recovery and source
+  and readiness never affect coverage. Each query uses the current access
+  decision and ingest readiness for every scoped RoleBinding namespace.
+  An unavailable or pending namespace makes totals and facets partial even
+  when it contributes no rows. The export revision includes those namespace
+  states. Cluster lifecycle owns permission recovery and source
   startup. Diagnostics uses the `cluster.identities` feature with only the two
   cluster-wide binding `list` checks.
 - Projectors and notification sinks register before ingestion starts. Intake

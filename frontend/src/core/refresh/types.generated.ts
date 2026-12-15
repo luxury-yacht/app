@@ -81,6 +81,10 @@ export type NamespaceQuotaPressure = '' | 'warning' | 'critical';
 
 export type AttentionSeverity = 'info' | 'warning' | 'error';
 
+export type RBACRoleState = 'found' | 'missing' | 'unreadable' | 'notLoaded';
+
+export type ObjectPermissionsSourceState = 'ready' | 'syncing' | 'unreadable';
+
 export type FluxReconcileState = 'Active' | 'Suspended';
 
 export type ResourceQueryAnchorReason = 'filtered' | 'not-found' | 'unlisted' | 'unavailable';
@@ -1858,6 +1862,7 @@ export type ObjectDetailsSnapshotPayload = {
   managedBy?: Array<ObjectManagerLink>;
   resourceModel?: ResourceModel;
   bestPractices?: ObjectBestPractices;
+  permissions?: ObjectPermissions;
 } & ObjectDetail;
 
 export interface ObjectEventSummary {
@@ -1962,6 +1967,21 @@ export interface ObjectMapStatus {
   label: string;
   presentation?: string;
   reason?: string;
+}
+
+export interface ObjectPermissions {
+  grants: Array<RBACGrant> | null;
+  problems: Array<RBACRoleProblem> | null;
+  bindings: Array<RBACBindingMatch> | null;
+  sources: Array<ObjectPermissionsSource> | null;
+}
+
+export interface ObjectPermissionsSource {
+  kind: string;
+  state: ObjectPermissionsSourceState;
+  scope?: Array<string>;
+  unreadable?: Array<string>;
+  syncing?: Array<string>;
 }
 
 export interface ObjectYAMLSnapshotPayload {
@@ -2140,6 +2160,41 @@ export interface QuotaStatus {
   disruptionsAllowed: number;
   currentHealthy: number;
   desiredHealthy: number;
+}
+
+export interface RBACBindingMatch {
+  binding: ResourceRef;
+  role: ResourceRef;
+  via?: RBACSubject;
+}
+
+export interface RBACGrant {
+  rule: RBACRule;
+  namespace?: string;
+  binding: ResourceRef;
+  role: ResourceRef;
+  via?: RBACSubject;
+  default?: boolean;
+}
+
+export interface RBACRoleProblem {
+  role: ResourceRef;
+  state: RBACRoleState;
+  bindings: Array<ResourceRef> | null;
+}
+
+export interface RBACRule {
+  apiGroups?: Array<string>;
+  resources?: Array<string>;
+  resourceNames?: Array<string>;
+  verbs: Array<string> | null;
+  nonResourceURLs?: Array<string>;
+}
+
+export interface RBACSubject {
+  kind: string;
+  name: string;
+  namespace?: string;
 }
 
 export interface RecentEventEntry {

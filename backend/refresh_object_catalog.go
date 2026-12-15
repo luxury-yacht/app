@@ -311,8 +311,7 @@ func runCatalogDoorbellBridge(ctx context.Context, updates <-chan objectcatalog.
 	}
 }
 
-// runAPIResourcesDoorbellBridge rings the API Resources domain each time the
-// catalog publishes a changed API surface, so the table refetches its page.
+// The API Resources table and namespaced RBAC grants depend on discovery.
 func runAPIResourcesDoorbellBridge(ctx context.Context, updates <-chan objectcatalog.SubsetUpdate, bell doorbell.Bell) {
 	if bell == nil {
 		return
@@ -331,6 +330,7 @@ func runAPIResourcesDoorbellBridge(ctx context.Context, updates <-chan objectcat
 				Target:  doorbell.Subscribed(),
 				Version: fmt.Sprintf("%d", update.Revision),
 			})
+			snapshot.RingServiceAccountDetails(bell, fmt.Sprintf("api-resources-%d", update.Revision))
 		}
 	}
 }

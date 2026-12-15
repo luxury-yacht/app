@@ -15,7 +15,7 @@ import { lookupKindFacets } from '@shared/kinds/kindFacets';
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { readWorkloadHPAManagedForRef, requestData } from '@/core/data-access';
-import type { ObjectDetail, ObjectDetailType } from '@/core/refresh/types';
+import type { ObjectDetail, ObjectDetailType, ObjectPermissions } from '@/core/refresh/types';
 import { resolveOverviewDescriptor } from './descriptorRegistry';
 import {
   type GenericOverviewProps as FallbackOverviewProps,
@@ -41,6 +41,8 @@ interface GenericOverviewProps {
   desiredReplicas: number;
   /** The active detail tagged with its type; a registered type renders through its descriptor. */
   activeDetail?: ObjectDetail | null;
+  /** A service account's resolved permissions; its Overview binding rows read them. */
+  permissions?: ObjectPermissions | null;
   [key: string]: unknown; // Allow any additional fields for generic resources
 }
 
@@ -163,6 +165,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
           clusterId,
           clusterName,
           objectRef: objectData ?? undefined,
+          permissions: props.permissions,
         })
       : null;
     if (descriptorOverview) {

@@ -28,11 +28,5 @@ func detailsSummary(facts Facts) string {
 	if len(facts.UsedByPods) > 0 {
 		summary += fmt.Sprintf(", Used by %d pod(s)", len(facts.UsedByPods))
 	}
-	if len(facts.RoleBindings) > 0 {
-		summary += fmt.Sprintf(", RoleBindings: %d", len(facts.RoleBindings))
-	}
-	if len(facts.ClusterRoleBindings) > 0 {
-		summary += fmt.Sprintf(", ClusterRoleBindings: %d", len(facts.ClusterRoleBindings))
-	}
 	return summary
 }

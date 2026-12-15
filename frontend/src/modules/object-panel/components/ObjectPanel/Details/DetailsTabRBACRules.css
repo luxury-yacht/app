@@ -21,7 +21,7 @@
   font-weight: 700;
 }
 
-/* Marks a grant limited to named objects (full list in Resource names). */
+/* Roles show a name count. Service accounts show one name per row. */
 .rbac-permission-names {
   margin-left: var(--spacing-sm);
   color: var(--color-text-secondary);

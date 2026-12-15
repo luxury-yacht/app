@@ -419,8 +419,8 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 			return err
 		}),
 
-		"cluster-identities": accessListRegistration(runtimeAccess, listDomainConfig{
-			name: "cluster-identities",
+		snapshot.ClusterIdentitiesDomainName: accessListRegistration(runtimeAccess, listDomainConfig{
+			name: snapshot.ClusterIdentitiesDomainName,
 			register: func(allowed domainpermissions.AllowedResources) error {
 				return snapshot.RegisterClusterIdentitiesDomain(deps.registry, allowed, deps.ingestManager)
 			},
@@ -573,6 +573,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 				deps.registry,
 				deps.cfg.ObjectDetailsProvider,
 				deps.bestPracticesIndex,
+				serviceAccountPermissions(deps, clusterMeta, runtimeAccess),
 			)
 		}),
 		"object-yaml": withSkipUnless(feedIndependentRegistration("object-yaml", func() error {
@@ -682,6 +683,22 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 		},
 	})
 	return registration
+}
+
+// serviceAccountPermissions joins service accounts' bindings from the stores
+// Identities reads, so it takes Identities' access check: the one the snapshot
+// service runs before each Identities build. Its change sinks are added here,
+// before ingestion starts. Without an ingest manager it serves no section.
+func serviceAccountPermissions(deps registrationDeps, meta snapshot.ClusterMeta, access domainpermissions.RuntimeAccess) snapshot.ObjectPermissionsJoiner {
+	permissions := snapshot.NewServiceAccountPermissions(meta, deps.ingestManager, deps.cfg.KubernetesClient, deps.bell, deps.cfg.ObjectCatalogService,
+		func(ctx context.Context) (domainpermissions.AccessDecision, error) {
+			return access.Check(ctx, snapshot.ClusterIdentitiesDomainName, deps.runtimePerms)
+		})
+	// A nil joiner must stay a nil interface, or Details would join through it.
+	if permissions == nil {
+		return nil
+	}
+	return permissions
 }
 
 func clusterBestPracticesRegistration(deps registrationDeps, access domainpermissions.RuntimeAccess) domainRegistration {

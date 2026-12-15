@@ -17,7 +17,6 @@ import (
 	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -53,32 +52,27 @@ func TestManagerServiceAccountAggregatesRelations(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "builder-pod", Namespace: "team-a"},
 		Spec:       corev1.PodSpec{ServiceAccountName: "builder"},
 	}
-	roleBinding := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "builder-rb", Namespace: "team-a"},
-		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: "reader"},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "builder", Namespace: "team-a"}},
-	}
-	clusterRoleBinding := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "builder-crb"},
-		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "cluster-reader"},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: "builder", Namespace: "team-a"}},
-	}
 
-	manager := newService(fake.NewClientset(sa, pod, roleBinding, clusterRoleBinding))
+	client := fake.NewClientset(sa, pod)
+	manager := newService(client)
 	details, err := manager.ServiceAccount(context.Background(), "team-a", "builder")
 	require.NoError(t, err)
 	require.NotNil(t, details)
 	require.Len(t, details.UsedByPods, 1)
 	requireRef(t, details.UsedByPods, 0, "Pod", "team-a", "builder-pod")
-	require.Len(t, details.RoleBindings, 1)
-	requireRef(t, details.RoleBindings, 0, "RoleBinding", "team-a", "builder-rb")
-	require.Len(t, details.ClusterRoleBindings, 1)
-	requireRef(t, details.ClusterRoleBindings, 0, "ClusterRoleBinding", "", "builder-crb")
 	require.Len(t, details.Secrets, 1)
 	requireRef(t, details.Secrets, 0, "Secret", "team-a", "builder-token")
 	require.Len(t, details.ImagePullSecrets, 1)
 	requireRef(t, details.ImagePullSecrets, 0, "Secret", "team-a", "registry-creds")
 	require.True(t, strings.Contains(details.Details, "Used by 1 pod"))
+
+	// The bindings come from ingest with the Permissions section, so a Details
+	// poll never LISTs RoleBindings or ClusterRoleBindings.
+	var reads []string
+	for _, action := range client.Actions() {
+		reads = append(reads, action.GetVerb()+" "+action.GetResource().Resource)
+	}
+	require.Equal(t, []string{"get serviceaccounts", "list pods"}, reads)
 }
 
 func TestServiceAccountGetError(t *testing.T) {

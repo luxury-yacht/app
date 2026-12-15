@@ -16,6 +16,4 @@ export interface ServiceAccountDetails {
     "labels"?: { [_ in string]?: string } | null;
     "annotations"?: { [_ in string]?: string } | null;
     "usedByPods"?: types$0.ObjectRef[] | null;
-    "roleBindings"?: types$0.ObjectRef[] | null;
-    "clusterRoleBindings"?: types$0.ObjectRef[] | null;
 }

@@ -144,8 +144,6 @@ func benchmarkReverseLinkDetails(
 	clusterRoleClusterBindings := relationships.ClusterRoleUsedByClusterBindings(fixture.ClusterRole.Name)
 	clusterRoleRoleBindings := relationships.ClusterRoleUsedByRoleBindings(fixture.ClusterRole.Name)
 	saUsedByPods := relationships.ServiceAccountUsedByPods(fixture.ServiceAccount.Namespace, fixture.ServiceAccount.Name)
-	saRoleBindings := relationships.ServiceAccountRoleBindings(fixture.ServiceAccount.Namespace, fixture.ServiceAccount.Name)
-	saClusterRoleBindings := relationships.ServiceAccountClusterRoleBindings(fixture.ServiceAccount.Namespace, fixture.ServiceAccount.Name)
 
 	return len(configMapUsedBy) +
 		len(secretUsedBy) +
@@ -153,9 +151,7 @@ func benchmarkReverseLinkDetails(
 		len(roleUsedBy) +
 		len(clusterRoleClusterBindings) +
 		len(clusterRoleRoleBindings) +
-		len(saUsedByPods) +
-		len(saRoleBindings) +
-		len(saClusterRoleBindings)
+		len(saUsedByPods)
 }
 
 func resourceRelationshipIndexOptions(fixture testsupport.ResourceRelationshipFixture) ResourceRelationshipIndexOptions {

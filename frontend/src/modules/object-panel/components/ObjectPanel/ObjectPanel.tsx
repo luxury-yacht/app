@@ -160,6 +160,7 @@ function ObjectPanel({
     deletion,
     managedBy,
     bestPractices,
+    permissions,
     detailsLoading,
     detailsError,
     fetchResourceDetails,
@@ -282,6 +283,7 @@ function ObjectPanel({
     deletion,
     managedBy,
     bestPractices,
+    permissions,
     finalizerRemovalCapabilities: {
       metadata: capabilityStates.removeFinalizer,
       namespaceSpec: capabilityStates.removeNamespaceFinalizer,

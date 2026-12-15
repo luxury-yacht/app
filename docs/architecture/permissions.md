@@ -62,8 +62,11 @@ failure behavior, and diagnostics.
 - The CustomResourceDefinition reflector records admission in the same
   cluster-wide LIST and WATCH grants as preflight. If preflight times out,
   revalidation can still recover a CRD reflector skipped at startup when
-  access is restored. Best Practices tracks exact LIST and WATCH grants per
-  scoped partition. Domain grants drive revalidation for other built-in kinds.
+  access is restored. Best Practices and Identities track exact LIST and WATCH
+  grants per scoped partition. Their cluster-wide sources require a current
+  LIST decision, including when a review times out after a cached grant expires.
+  Service account Permissions uses the Identities decision for bindings.
+  Domain grants drive revalidation for other built-in kinds.
   Every reflector checks its own partition and requires current permission
   before restoring cached rows. Discovery-backed custom sources recheck admission
   during catalog reconciliation.
