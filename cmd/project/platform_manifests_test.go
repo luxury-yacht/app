@@ -99,7 +99,8 @@ func TestRenderedLinuxMetainfoMatchesDesktopEntry(t *testing.T) {
 
 	nfpmConfig := readTestFile(t, repositoryPath("build", "linux", "nfpm", "nfpm.yaml"))
 	require.Contains(t, nfpmConfig, `src: "./bin/build-manifests/linux/app.metainfo.xml"`)
-	require.Contains(t, nfpmConfig, `dst: "/usr/share/metainfo/__APP_BINARY_NAME__.metainfo.xml"`)
+	// AppStream requires the installed file to be named after the component id.
+	require.Contains(t, nfpmConfig, `dst: "/usr/share/metainfo/`+component.ID+`.metainfo.xml"`)
 }
 
 // Windows shows a 0.0.0.0 file version unless the fixed version is numeric.
