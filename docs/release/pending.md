@@ -16,6 +16,7 @@
   - Applications can be refreshed from the Actions and right-click menus, and opened in Argo CD's web UI.
   - Objects deployed by Argo CD link to the Application that manages them.
   - The Argo CD table added an Auto Sync column.
+- NEW -- Linux packages include AppStream metadata, so software centers show the app's icon and screenshots.
 
 ### Changed
 

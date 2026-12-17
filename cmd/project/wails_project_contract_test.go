@@ -190,6 +190,7 @@ func TestPlatformBuildManifestsUseCanonicalProjectMetadata(t *testing.T) {
 		"build/darwin/Info.plist",
 		"build/darwin/Info.dev.plist",
 		"build/linux/desktop",
+		"build/linux/metainfo.xml",
 		"build/linux/nfpm/nfpm.yaml",
 		"build/windows/info.json",
 		"build/windows/wails.exe.manifest",

@@ -26,51 +26,28 @@ type platformManifestSpec struct {
 	sourcePath string
 }
 
+// platformManifest maps a template under build/ to its rendered copy under
+// bin/build-manifests/. Both paths are slash-separated.
+func platformManifest(sourcePath, outputPath string) platformManifestSpec {
+	return platformManifestSpec{
+		sourcePath: filepath.Join("build", filepath.FromSlash(sourcePath)),
+		outputPath: filepath.Join("bin", platformManifestDirectory, filepath.FromSlash(outputPath)),
+	}
+}
+
 var projectPlatformManifestSpecs = []platformManifestSpec{
-	{
-		sourcePath: filepath.Join("build", "darwin", "Info.plist"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "darwin", "Info.plist"),
-	},
-	{
-		sourcePath: filepath.Join("build", "darwin", "Info.dev.plist"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "darwin", "Info.dev.plist"),
-	},
-	{
-		sourcePath: filepath.Join("build", "linux", "nfpm", "nfpm.yaml"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "nfpm.yaml"),
-	},
-	{
-		sourcePath: filepath.Join("build", "linux", "desktop"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "app.desktop"),
-	},
-	{
-		sourcePath: filepath.Join("build", "linux", "nfpm", "install-deb.json"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "install-deb.json"),
-	},
-	{
-		sourcePath: filepath.Join("build", "linux", "nfpm", "install-rpm.json"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "linux", "install-rpm.json"),
-	},
-	{
-		sourcePath: filepath.Join("build", "windows", "wails.exe.manifest"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "windows", "wails.exe.manifest"),
-	},
-	{
-		sourcePath: filepath.Join("build", "windows", "info.json"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "windows", "info.json"),
-	},
-	{
-		sourcePath: filepath.Join("build", "windows", "nsis", "project_metadata.nsh"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "windows", "nsis", "project_metadata.nsh"),
-	},
-	{
-		sourcePath: filepath.Join("build", "windows", "nsis", "install-user.json"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "windows", "nsis", "install-user.json"),
-	},
-	{
-		sourcePath: filepath.Join("build", "windows", "nsis", "install-machine.json"),
-		outputPath: filepath.Join("bin", platformManifestDirectory, "windows", "nsis", "install-machine.json"),
-	},
+	platformManifest("darwin/Info.plist", "darwin/Info.plist"),
+	platformManifest("darwin/Info.dev.plist", "darwin/Info.dev.plist"),
+	platformManifest("linux/nfpm/nfpm.yaml", "linux/nfpm.yaml"),
+	platformManifest("linux/desktop", "linux/app.desktop"),
+	platformManifest("linux/metainfo.xml", "linux/app.metainfo.xml"),
+	platformManifest("linux/nfpm/install-deb.json", "linux/install-deb.json"),
+	platformManifest("linux/nfpm/install-rpm.json", "linux/install-rpm.json"),
+	platformManifest("windows/wails.exe.manifest", "windows/wails.exe.manifest"),
+	platformManifest("windows/info.json", "windows/info.json"),
+	platformManifest("windows/nsis/project_metadata.nsh", "windows/nsis/project_metadata.nsh"),
+	platformManifest("windows/nsis/install-user.json", "windows/nsis/install-user.json"),
+	platformManifest("windows/nsis/install-machine.json", "windows/nsis/install-machine.json"),
 }
 
 type platformManifestReplacement struct {
