@@ -17,9 +17,9 @@ import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceG
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import type { IconBarItem } from '@shared/components/IconBar/IconBar';
 import {
-  ExactPrecisionIcon,
   RefreshIcon,
   SeparateIdleCostIcon,
+  TwoDecimalPlacesIcon,
 } from '@shared/components/icons/SharedIcons';
 import { StatusChip } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
@@ -106,7 +106,7 @@ const costRowSearchText = ({ ref, namespace }: CostRow) => [ref.name ?? '', name
 
 function useCostViewActions({
   config,
-  settings: { separateIdle, exact, changeSeparateIdle, changeExact },
+  settings: { separateIdle, roundToTwoDecimals, changeSeparateIdle, changeRoundToTwoDecimals },
   refreshing,
   refresh,
 }: {
@@ -131,11 +131,11 @@ function useCostViewActions({
         : []),
       {
         type: 'toggle',
-        id: 'cost-exact-precision',
-        icon: <ExactPrecisionIcon width={18} height={18} />,
-        active: exact,
-        title: 'Use exact precision',
-        onClick: () => void changeExact(!exact),
+        id: 'cost-round-two-decimals',
+        icon: <TwoDecimalPlacesIcon width={18} height={18} />,
+        active: roundToTwoDecimals,
+        title: 'Round to two decimal places',
+        onClick: () => void changeRoundToTwoDecimals(!roundToTwoDecimals),
       },
       {
         type: 'action',
@@ -146,7 +146,15 @@ function useCostViewActions({
         disabled: refreshing,
       },
     ],
-    [changeExact, changeSeparateIdle, config.allocated, exact, refresh, refreshing, separateIdle]
+    [
+      changeRoundToTwoDecimals,
+      changeSeparateIdle,
+      config.allocated,
+      refresh,
+      refreshing,
+      roundToTwoDecimals,
+      separateIdle,
+    ]
   );
 }
 

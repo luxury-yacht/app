@@ -123,7 +123,7 @@ describe('an opened panel’s Overview', () => {
     const requests = app.backend.calls('GetNodeCostEstimate');
     expect(requests).not.toHaveLength(0);
     expect(requests).toEqual(requests.map(() => [{ ...target, clusterId: dev.clusterId }]));
-    // Costs round to cents unless exact precision is turned on.
+    // Costs round to two decimal places unless rounding is turned off.
     expect(view.container.textContent).toContain('$0.04 USD/hour');
   });
 

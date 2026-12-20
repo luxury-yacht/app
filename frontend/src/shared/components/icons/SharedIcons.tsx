@@ -612,8 +612,8 @@ export const SeparateIdleCostIcon: React.FC<FixedColorIconProps> = ({
   </svg>
 );
 
-/** A decimal point and two zeros (costs shown with every decimal place). */
-export const ExactPrecisionIcon: React.FC<FixedColorIconProps> = ({
+/** A decimal point and two zeros (costs rounded to two decimal places). */
+export const TwoDecimalPlacesIcon: React.FC<FixedColorIconProps> = ({
   width = 24,
   height = 24,
   className,

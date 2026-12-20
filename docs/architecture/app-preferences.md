@@ -66,10 +66,10 @@ name a deleted key. Any provider change broadcasts `settings:cost-providers-chan
 every window reloads every cluster's cost data. Settings import preserves the
 local providers and their assignments.
 
-Use exact precision (`useExactCostPrecision`) is a display preference, off by
-default: costs round to cents, and turning it on shows up to six decimal
-places. Both format the same underlying cost estimates in the Cost views, the
-Overview Cost card, and Node Overview.
+Round to two decimal places is a display preference, on by default. It is stored
+inverted as `useExactCostPrecision` (off by default); turning rounding off shows
+up to six decimal places. Both format the same underlying cost estimates in the
+Cost views, the Overview Cost card, and Node Overview.
 
 Idle cost is the node capacity no pod requested. Separate idle costs
 (`separateIdleCost`) is off by default: each node's price is split by its
@@ -81,8 +81,10 @@ the cost report), and the toggle picks one. It applies to the allocated views
 
 Settings → Cost Data and the Cost views' toolbars change the same two
 preferences through `useCostDisplaySettings`, so a toolbar change applies
-everywhere and is logged like any other setting. The Nodes view has no Separate
-idle costs button because node prices do not depend on it.
+everywhere and is logged like any other setting. The hook exposes precision as
+Round to two decimal places for both, so the Settings switch and the toolbar's
+".00" button are on together. The Nodes view has no Separate idle costs button
+because node prices do not depend on it.
 
 ## Frontend metadata and rollback
 

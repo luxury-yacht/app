@@ -19,7 +19,7 @@ func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 	writeTestFileWithParents(t, path, []byte(`{"preferences":{}}`), 0o644)
 	before, err := preferences.GetAppSettings()
 	require.NoError(t, err)
-	require.False(t, before.UseExactCostPrecision, "costs are rounded to cents by default")
+	require.False(t, before.UseExactCostPrecision, "costs are rounded to two decimal places by default")
 	require.NoError(t, updatePreference(preferences, "useExactCostPrecision", true))
 	preferences.appSettings = nil
 	ensurePreferencesLoaded(t, preferences)

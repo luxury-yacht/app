@@ -320,7 +320,7 @@ it('does not watch cluster changes when no node can be priced', async () => {
   );
 });
 
-it('rounds every period to cents until exact precision is turned on, using the loaded report', async () => {
+it('rounds every period to two decimal places until rounding is turned off, using the loaded report', async () => {
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -362,20 +362,32 @@ it('rounds every period to cents until exact precision is turned on, using the l
     'Cost Data settings category'
   );
   await act(async () => category.click());
-  const exact = requireValue(
-    document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Use exact precision"]'),
-    'Use exact precision switch'
+  const round = requireValue(
+    document.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Round to two decimal places"]'
+    ),
+    'Round to two decimal places switch'
   );
-  expect(exact.getAttribute('aria-checked')).toBe('false');
-  await act(async () => exact.click());
+  // The Settings switch and the toolbar button are the same control, so they agree.
+  const toolbarPressed = () =>
+    requireValue(
+      view.container.querySelector<HTMLButtonElement>(
+        'button[aria-label^="Round to two decimal places"]:not([role="switch"])'
+      ),
+      'Round to two decimal places toolbar button'
+    ).getAttribute('aria-pressed');
+  expect(round.getAttribute('aria-checked')).toBe('true');
+  expect(toolbarPressed()).toBe('true');
+  await act(async () => round.click());
   await app.settle();
   expect(app.backend.calls('UpdateAppPreferences')).toContainEqual([
     { changes: [{ key: 'useExactCostPrecision', value: true }] },
   ]);
-  expect(exact.getAttribute('aria-checked')).toBe('true');
+  expect(round.getAttribute('aria-checked')).toBe('false');
+  expect(toolbarPressed()).toBe('false');
   expect(firstRowCost(view)).toBe('$0.0765');
 
-  await act(async () => exact.click());
+  await act(async () => round.click());
   await app.settle();
   expect(periodCosts(view)).toEqual(['$0.08', '$1.84', '$55.85']);
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
@@ -533,12 +545,12 @@ it('changes the Cost Data settings from the toolbar, for every Cost view they af
 
   await view.goTo({ clusterView: 'cost-namespaces' });
   expect(pressed('Separate idle costs')).toBe('false');
-  expect(pressed('Use exact precision')).toBe('false');
+  expect(pressed('Round to two decimal places')).toBe('true');
   expect(firstRowCost(view)).toBe('$2.06');
   const reads = app.backend.calls('GetClusterCostReport').length;
 
   await press('Separate idle costs');
-  await press('Use exact precision');
+  await press('Round to two decimal places');
   expect(app.backend.calls('UpdateAppPreferences')).toEqual([
     [{ changes: [{ key: 'separateIdleCost', value: true }] }],
     [{ changes: [{ key: 'useExactCostPrecision', value: true }] }],
@@ -548,7 +560,7 @@ it('changes the Cost Data settings from the toolbar, for every Cost view they af
   for (const clusterView of ['cost-namespaces', 'cost-workloads', 'cost-pods'] as const) {
     await view.goTo({ clusterView });
     expect(pressed('Separate idle costs')).toBe('true');
-    expect(pressed('Use exact precision')).toBe('true');
+    expect(pressed('Round to two decimal places')).toBe('false');
     expect(firstRowCost(view)).toBe('$1.0625');
   }
 
@@ -556,7 +568,7 @@ it('changes the Cost Data settings from the toolbar, for every Cost view they af
   await view.goTo({ clusterView: 'cost-nodes' });
   expect(view.container.querySelector('button[aria-label="Separate idle costs"]')).toBeNull();
   expect(firstRowCost(view)).toBe('$2.0625');
-  await press('Use exact precision');
+  await press('Round to two decimal places');
   expect(firstRowCost(view)).toBe('$2.06');
   expect(app.backend.calls('GetClusterCostReport')).toHaveLength(reads);
 });
