@@ -76,10 +76,13 @@ Idle cost is the node capacity no pod requested. Separate idle costs
 pods' requests, so its idle capacity is shared among them. Turned on, pods
 are charged for the part of the node they request and the rest shows as idle.
 The backend computes both breakdowns (`requestBased` and `capacityBased` in
-the cost report), and the toggle picks one. It is set in Settings → Cost
-Data, not in the views, applies to the allocated views (Namespaces,
-Workloads, Pods) and the Overview card, and a change is logged like other
-Settings.
+the cost report), and the toggle picks one. It applies to the allocated views
+(Namespaces, Workloads, Pods) and the Overview card.
+
+Settings → Cost Data and the Cost views' toolbars change the same two
+preferences through `useCostDisplaySettings`, so a toolbar change applies
+everywhere and is logged like any other setting. The Nodes view has no Separate
+idle costs button because node prices do not depend on it.
 
 ## Frontend metadata and rollback
 

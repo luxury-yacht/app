@@ -14,8 +14,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import './CustomMetadataColumnEditor.css';
 
 export type CustomMetadataColumnEditorState =
-  | { mode: 'create' }
-  | { mode: 'edit'; definition: CustomMetadataColumnDefinition };
+  { mode: 'create' } | { mode: 'edit'; definition: CustomMetadataColumnDefinition };
 
 interface CustomMetadataColumnEditorProps {
   state: CustomMetadataColumnEditorState | null;

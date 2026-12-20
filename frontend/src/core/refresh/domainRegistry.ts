@@ -49,11 +49,7 @@ export type RefreshBehaviorClass =
 export type RefreshCachePolicy = GeneratedRefreshCachePolicy;
 
 export type RefreshStreamSemantic =
-  | 'change-signal'
-  | 'complete-resync'
-  | 'snapshot-replace'
-  | 'line-stream'
-  | 'none';
+  'change-signal' | 'complete-resync' | 'snapshot-replace' | 'line-stream' | 'none';
 
 export type RefreshCoverageContract =
   | 'snapshot-table-payload'

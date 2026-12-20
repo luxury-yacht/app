@@ -15,9 +15,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/release"
-	releasetime "helm.sh/helm/v3/pkg/time"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -26,7 +26,7 @@ import (
 	secretpkg "github.com/luxury-yacht/app/backend/resources/secret"
 )
 
-func newHelmRelease(name, namespace string, version int, status release.Status, now time.Time) *release.Release {
+func newHelmRelease(name, namespace string, version int, status releasecommon.Status, now time.Time) *release.Release {
 	return &release.Release{
 		Name:      name,
 		Namespace: namespace,
@@ -40,8 +40,8 @@ func newHelmRelease(name, namespace string, version int, status release.Status, 
 		},
 		Info: &release.Info{
 			Status:        status,
-			FirstDeployed: releasetime.Time{Time: now.Add(-2 * time.Hour)},
-			LastDeployed:  releasetime.Time{Time: now.Add(-30 * time.Minute)},
+			FirstDeployed: now.Add(-2 * time.Hour),
+			LastDeployed:  now.Add(-30 * time.Minute),
 			Description:   "Deployed successfully",
 		},
 	}
@@ -77,7 +77,7 @@ func helmReleaseSecret(t *testing.T, rls *release.Release) *corev1.Secret {
 	}
 }
 
-func corruptHelmSecret(name, namespace string, version int, status release.Status) *corev1.Secret {
+func corruptHelmSecret(name, namespace string, version int, status releasecommon.Status) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      fmt.Sprintf("sh.helm.release.v1.%s.v%d", name, version),
@@ -130,10 +130,10 @@ func TestNamespaceHelmBuilder(t *testing.T) {
 	builder := syncedHelmBuilder(t,
 		// Older revision is corrupt on purpose: only the latest revision per
 		// release may be decoded.
-		corruptHelmSecret("app", "default", 1, release.StatusSuperseded),
-		helmReleaseSecret(t, newHelmRelease("app", "default", 2, release.StatusDeployed, now)),
+		corruptHelmSecret("app", "default", 1, releasecommon.StatusSuperseded),
+		helmReleaseSecret(t, newHelmRelease("app", "default", 2, releasecommon.StatusDeployed, now)),
 		// A release in another namespace must not leak into the scope.
-		helmReleaseSecret(t, newHelmRelease("other", "staging", 1, release.StatusDeployed, now)),
+		helmReleaseSecret(t, newHelmRelease("other", "staging", 1, releasecommon.StatusDeployed, now)),
 		// Non-helm secrets are ignored.
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "plain", Namespace: "default"},
@@ -164,7 +164,7 @@ func TestNamespaceHelmBuilder(t *testing.T) {
 }
 
 func TestMapHelmReleaseCarriesCanonicalRef(t *testing.T) {
-	row, ok := mapHelmRelease(newHelmRelease("app", "default", 2, release.StatusDeployed, time.Now()), "default", ClusterMeta{ClusterID: "cluster-a"})
+	row, ok := mapHelmRelease(newHelmRelease("app", "default", 2, releasecommon.StatusDeployed, time.Now()), "default", ClusterMeta{ClusterID: "cluster-a"})
 	require.True(t, ok)
 	require.Equal(t, resourcemodel.ResourceRef{
 		ClusterID: "cluster-a", Group: "helm.sh", Version: "v3", Kind: "HelmRelease",
@@ -176,11 +176,11 @@ func TestNamespaceHelmBuilderAllNamespaces(t *testing.T) {
 	now := time.Now()
 
 	builder := syncedHelmBuilder(t,
-		helmReleaseSecret(t, newHelmRelease("app-default", "default", 1, release.StatusDeployed, now)),
+		helmReleaseSecret(t, newHelmRelease("app-default", "default", 1, releasecommon.StatusDeployed, now)),
 		// In-flight operations are current state and must appear.
-		helmReleaseSecret(t, newHelmRelease("app-staging", "staging", 2, release.StatusPendingUpgrade, now)),
+		helmReleaseSecret(t, newHelmRelease("app-staging", "staging", 2, releasecommon.StatusPendingUpgrade, now)),
 		// A release whose LATEST record is uninstalled (kept history) is gone.
-		helmReleaseSecret(t, newHelmRelease("app-gone", "staging", 3, release.StatusUninstalled, now)),
+		helmReleaseSecret(t, newHelmRelease("app-gone", "staging", 3, releasecommon.StatusUninstalled, now)),
 	)
 
 	snapshot, err := builder.Build(context.Background(), "namespace:all")
@@ -203,7 +203,7 @@ func TestNamespaceHelmBuilderAllNamespacesCapsRows(t *testing.T) {
 	now := time.Now()
 	secrets := make([]*corev1.Secret, 0, config.SnapshotNamespaceHelmEntryLimit+1)
 	for i := 0; i < config.SnapshotNamespaceHelmEntryLimit+1; i++ {
-		rls := newHelmRelease(fmt.Sprintf("app-%04d", i), fmt.Sprintf("ns-%04d", i), 1, release.StatusDeployed, now)
+		rls := newHelmRelease(fmt.Sprintf("app-%04d", i), fmt.Sprintf("ns-%04d", i), 1, releasecommon.StatusDeployed, now)
 		secrets = append(secrets, helmReleaseSecret(t, rls))
 	}
 
@@ -224,8 +224,8 @@ func TestNamespaceHelmBuilderQueryPage(t *testing.T) {
 	now := time.Now()
 
 	builder := syncedHelmBuilder(t,
-		helmReleaseSecret(t, newHelmRelease("alpha", "default", 1, release.StatusDeployed, now)),
-		helmReleaseSecret(t, newHelmRelease("beta", "default", 1, release.StatusDeployed, now)),
+		helmReleaseSecret(t, newHelmRelease("alpha", "default", 1, releasecommon.StatusDeployed, now)),
+		helmReleaseSecret(t, newHelmRelease("beta", "default", 1, releasecommon.StatusDeployed, now)),
 	)
 
 	snapshot, err := builder.Build(
@@ -244,8 +244,8 @@ func TestNamespaceHelmBuilderSkipsCorruptLatestRecord(t *testing.T) {
 	now := time.Now()
 
 	builder := syncedHelmBuilder(t,
-		corruptHelmSecret("broken", "default", 1, release.StatusDeployed),
-		helmReleaseSecret(t, newHelmRelease("healthy", "default", 1, release.StatusDeployed, now)),
+		corruptHelmSecret("broken", "default", 1, releasecommon.StatusDeployed),
+		helmReleaseSecret(t, newHelmRelease("healthy", "default", 1, releasecommon.StatusDeployed, now)),
 	)
 
 	snapshot, err := builder.Build(context.Background(), "namespace:default")

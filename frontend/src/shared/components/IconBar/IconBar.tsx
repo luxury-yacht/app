@@ -91,12 +91,7 @@ export interface IconBarSeparator {
 }
 
 export type IconBarItem =
-  | IconBarToggle
-  | IconBarSplit
-  | IconBarDisclosure
-  | IconBarAction
-  | IconBarMenu
-  | IconBarSeparator;
+  IconBarToggle | IconBarSplit | IconBarDisclosure | IconBarAction | IconBarMenu | IconBarSeparator;
 
 interface IconBarProps {
   items: IconBarItem[];

@@ -10,12 +10,7 @@ import { createContext } from 'react';
 
 /** Where the keyboard goes when it leaves a nested table for the parent's rows. */
 export type RowDetailExit =
-  | 'up'
-  | 'down'
-  | 'home'
-  | 'end'
-  | 'previous-parent-row'
-  | 'next-parent-row';
+  'up' | 'down' | 'home' | 'end' | 'previous-parent-row' | 'next-parent-row';
 
 /** How a parent moves the keyboard into the table nested in one of its details. */
 export interface RowDetailNestedTable {

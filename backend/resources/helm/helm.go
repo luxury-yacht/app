@@ -9,9 +9,15 @@ package helm
 
 import (
 	"github.com/luxury-yacht/app/backend/resources/common"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/kube"
 )
+
+// Helm writes objects as the field manager named here, or as the program's own
+// name when it is empty. The helm CLI sets this name, and the cluster refuses a
+// rollback that changes another manager's fields.
+func init() { kube.ManagedFieldsManager = "helm" }
 
 type Dependencies struct {
 	Common common.Dependencies

@@ -52,9 +52,9 @@ and [data-freshness](data-freshness.md).
 A node's hourly price is shared by its pods' CPU and memory requests: each
 pod's share is the average of its CPU and memory fractions. Request-based
 allocation (the default) divides by the pods' total requests, so only nodes
-without pods are idle. Capacity-based allocation (Settings → Cost Data →
-Separate idle costs) divides by the node's allocatable resources, or the
-requests if larger, and the remainder is idle. Fargate nodes bill their whole
+without pods are idle. Capacity-based allocation (Separate idle costs, in
+Settings → Cost Data or a Cost view's toolbar) divides by the node's
+allocatable resources, or the requests if larger, and the remainder is idle. Fargate nodes bill their whole
 price to their pod in both modes. A pod's workload is its controlling owner,
 with ReplicaSets rolled up to their Deployment and Jobs to their CronJob; the owner's scope comes
 from the catalog, so a Node that controls mirror pods in several namespaces gets

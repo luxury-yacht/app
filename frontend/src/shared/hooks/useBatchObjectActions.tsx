@@ -65,14 +65,7 @@ import { errorHandler } from '@/utils/errorHandler';
 import { errorStatusOf } from '@/utils/errorStatus';
 
 export type BatchObjectActionId =
-  | 'restart'
-  | 'scale'
-  | 'suspend'
-  | 'resume'
-  | 'cordon'
-  | 'uncordon'
-  | 'drain'
-  | 'delete';
+  'restart' | 'scale' | 'suspend' | 'resume' | 'cordon' | 'uncordon' | 'drain' | 'delete';
 
 // A few requests at a time keeps a large selection from flooding the API server.
 const BATCH_CONCURRENCY = 5;

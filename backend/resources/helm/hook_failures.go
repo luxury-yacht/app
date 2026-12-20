@@ -6,88 +6,81 @@ import (
 	"slices"
 	"time"
 
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/kube"
-	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage/driver"
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/kube"
+	"helm.sh/helm/v4/pkg/release"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 )
 
-// uninstallKubeClient is the kube client an uninstall uses, including the
-// optional interfaces Helm finds by type assertion, so a wrapper keeps them.
-type uninstallKubeClient interface {
-	kube.Interface
-	kube.InterfaceExt
-	kube.InterfaceLogs
-	kube.InterfaceDeletionPropagation
-}
-
 // uninstallFailureRecorder passes an uninstall's kube and storage calls
-// through and keeps their errors, typed, before Helm flattens them into text.
-// In an uninstall only chart hooks create objects or wait for them, so those
+// through and keeps their errors, including those Helm only logs. In an
+// uninstall only chart hooks create objects or wait for them, so those
 // errors are hooks that failed in this run (a hook keeps the failed phase of
 // an earlier run until it runs again); every other error is kept apart.
+//
+// Helm asks a kube client for a waiter with options when it offers one. The
+// recorder does not, so every waiter comes from GetWaiter; the app sets no
+// wait options to lose.
 type uninstallFailureRecorder struct {
-	uninstallKubeClient
+	kube.Interface
 	hookFailures  []error
 	otherFailures []error
 }
 
 // recordUninstallFailures makes cfg's kube client and release storage record
-// their failures. A kube client without the full uninstall interface is left
-// as it is, and nothing is recorded.
+// their failures.
 func recordUninstallFailures(cfg *action.Configuration) *uninstallFailureRecorder {
-	client, ok := cfg.KubeClient.(uninstallKubeClient)
-	if !ok {
-		return nil
-	}
-	recorder := &uninstallFailureRecorder{uninstallKubeClient: client}
+	recorder := &uninstallFailureRecorder{Interface: cfg.KubeClient}
 	cfg.KubeClient = recorder
-	if cfg.Releases != nil {
-		releases := *cfg.Releases
-		releases.Driver = recordingReleaseDriver{Driver: releases.Driver, recorder: recorder}
-		cfg.Releases = &releases
-	}
+	cfg.Releases.Driver = recordingReleaseDriver{Driver: cfg.Releases.Driver, recorder: recorder}
 	return recorder
 }
 
-func (r *uninstallFailureRecorder) Create(resources kube.ResourceList) (*kube.Result, error) {
-	result, err := r.uninstallKubeClient.Create(resources)
+func (r *uninstallFailureRecorder) Create(resources kube.ResourceList, options ...kube.ClientCreateOption) (*kube.Result, error) {
+	result, err := r.Interface.Create(resources, options...)
 	r.hookFailures = appendFailure(r.hookFailures, err)
 	return result, err
 }
 
-func (r *uninstallFailureRecorder) WatchUntilReady(resources kube.ResourceList, timeout time.Duration) error {
-	err := r.uninstallKubeClient.WatchUntilReady(resources, timeout)
-	r.hookFailures = appendFailure(r.hookFailures, err)
-	return err
-}
-
 func (r *uninstallFailureRecorder) Build(reader io.Reader, validate bool) (kube.ResourceList, error) {
-	resources, err := r.uninstallKubeClient.Build(reader, validate)
+	resources, err := r.Interface.Build(reader, validate)
 	r.otherFailures = appendFailure(r.otherFailures, err)
 	return resources, err
 }
 
-func (r *uninstallFailureRecorder) Delete(resources kube.ResourceList) (*kube.Result, []error) {
-	result, errs := r.uninstallKubeClient.Delete(resources)
+func (r *uninstallFailureRecorder) Delete(resources kube.ResourceList, policy metav1.DeletionPropagation) (*kube.Result, []error) {
+	result, errs := r.Interface.Delete(resources, policy)
 	r.otherFailures = append(r.otherFailures, errs...)
 	return result, errs
 }
 
-func (r *uninstallFailureRecorder) DeleteWithPropagationPolicy(
-	resources kube.ResourceList, policy metav1.DeletionPropagation,
-) (*kube.Result, []error) {
-	result, errs := r.uninstallKubeClient.DeleteWithPropagationPolicy(resources, policy)
-	r.otherFailures = append(r.otherFailures, errs...)
-	return result, errs
+func (r *uninstallFailureRecorder) GetWaiter(strategy kube.WaitStrategy) (kube.Waiter, error) {
+	waiter, err := r.Interface.GetWaiter(strategy)
+	if err != nil {
+		r.otherFailures = append(r.otherFailures, err)
+		return nil, err
+	}
+	return recordingWaiter{Waiter: waiter, recorder: r}, nil
 }
 
-func (r *uninstallFailureRecorder) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
-	err := r.uninstallKubeClient.WaitForDelete(resources, timeout)
-	r.otherFailures = appendFailure(r.otherFailures, err)
+// recordingWaiter records the failures of an uninstall's waits.
+type recordingWaiter struct {
+	kube.Waiter
+	recorder *uninstallFailureRecorder
+}
+
+func (w recordingWaiter) WatchUntilReady(resources kube.ResourceList, timeout time.Duration) error {
+	err := w.Waiter.WatchUntilReady(resources, timeout)
+	w.recorder.hookFailures = appendFailure(w.recorder.hookFailures, err)
+	return err
+}
+
+func (w recordingWaiter) WaitForDelete(resources kube.ResourceList, timeout time.Duration) error {
+	err := w.Waiter.WaitForDelete(resources, timeout)
+	w.recorder.otherFailures = appendFailure(w.recorder.otherFailures, err)
 	return err
 }
 
@@ -98,7 +91,7 @@ type recordingReleaseDriver struct {
 	recorder *uninstallFailureRecorder
 }
 
-func (d recordingReleaseDriver) Delete(key string) (*release.Release, error) {
+func (d recordingReleaseDriver) Delete(key string) (release.Releaser, error) {
 	rel, err := d.Driver.Delete(key)
 	d.recorder.otherFailures = appendFailure(d.recorder.otherFailures, err)
 	return rel, err
@@ -117,7 +110,7 @@ func appendFailure(failures []error, err error) []error {
 // typed in the chain under Helm's message, so a rejection of how the app built
 // a request stays reportable.
 func chartHookOutcome(err error, recorder *uninstallFailureRecorder) error {
-	if recorder == nil || len(recorder.hookFailures) == 0 {
+	if len(recorder.hookFailures) == 0 {
 		return err
 	}
 	failures := append(append([]error{err}, recorder.hookFailures...), recorder.otherFailures...)

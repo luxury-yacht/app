@@ -30,12 +30,7 @@ export interface OverviewMetricItem {
 }
 
 export type OverviewPodStatusFilter =
-  | 'none'
-  | 'starting'
-  | 'failing'
-  | 'terminating'
-  | 'restarts'
-  | 'not-ready';
+  'none' | 'starting' | 'failing' | 'terminating' | 'restarts' | 'not-ready';
 
 export interface OverviewPodStatusItem extends OverviewMetricItem {
   filter: OverviewPodStatusFilter;

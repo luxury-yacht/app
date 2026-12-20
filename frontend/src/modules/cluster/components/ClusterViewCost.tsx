@@ -1,8 +1,8 @@
 /**
  * The Cost views: one GridTable per breakdown (nodes, namespaces, workloads,
  * pods) of the selected cluster's cost report, with hourly, daily, and monthly
- * cost columns and the view's hourly totals on the left of the footer. Whether
- * the allocated views share idle cost is chosen in Settings → Cost Data.
+ * cost columns and the view's hourly totals on the left of the footer. The
+ * toolbar changes the same settings as Settings → Cost Data.
  */
 
 import './ClusterViewCost.css';
@@ -16,7 +16,11 @@ import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTabl
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import type { IconBarItem } from '@shared/components/IconBar/IconBar';
-import { RefreshIcon } from '@shared/components/icons/SharedIcons';
+import {
+  ExactPrecisionIcon,
+  RefreshIcon,
+  SeparateIdleCostIcon,
+} from '@shared/components/icons/SharedIcons';
 import { StatusChip } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
@@ -29,6 +33,7 @@ import {
   buildRequiredObjectReference,
 } from '@shared/utils/objectIdentity';
 import { AddCostProviderMessage } from '@ui/settings/AddCostProviderMessage';
+import { useCostDisplaySettings } from '@ui/settings/useCostDisplaySettings';
 import type React from 'react';
 import { useCallback, useMemo } from 'react';
 import {
@@ -100,14 +105,38 @@ const costRowNamespace = ({ namespace }: CostRow) => namespace;
 const costRowSearchText = ({ ref, namespace }: CostRow) => [ref.name ?? '', namespace];
 
 function useCostViewActions({
+  config,
+  settings: { separateIdle, exact, changeSeparateIdle, changeExact },
   refreshing,
   refresh,
 }: {
+  config: CostViewConfig;
+  settings: ReturnType<typeof useCostDisplaySettings>;
   refreshing: boolean;
   refresh: () => void;
 }): IconBarItem[] {
   return useMemo(
     () => [
+      ...(config.allocated
+        ? [
+            {
+              type: 'toggle' as const,
+              id: 'cost-separate-idle',
+              icon: <SeparateIdleCostIcon width={16} height={16} />,
+              active: separateIdle,
+              title: 'Separate idle costs',
+              onClick: () => void changeSeparateIdle(!separateIdle),
+            },
+          ]
+        : []),
+      {
+        type: 'toggle',
+        id: 'cost-exact-precision',
+        icon: <ExactPrecisionIcon width={18} height={18} />,
+        active: exact,
+        title: 'Use exact precision',
+        onClick: () => void changeExact(!exact),
+      },
       {
         type: 'action',
         id: 'cost-refresh',
@@ -117,7 +146,7 @@ function useCostViewActions({
         disabled: refreshing,
       },
     ],
-    [refresh, refreshing]
+    [changeExact, changeSeparateIdle, config.allocated, exact, refresh, refreshing, separateIdle]
   );
 }
 
@@ -299,8 +328,8 @@ function ClusterCostTable({
 }>) {
   const config = COST_VIEWS[breakdown];
   const { state, refresh } = useClusterCostReport(clusterId);
-  const separateIdle = usePreference('separateIdleCost');
-  const exact = usePreference('useExactCostPrecision');
+  const settings = useCostDisplaySettings();
+  const { separateIdle, exact } = settings;
   const preferredPageSize = usePreference('defaultTablePageSize');
   const report = readyCostReport(state);
   const loading = isCostReportLoading(state);
@@ -310,6 +339,8 @@ function ClusterCostTable({
   );
   const { columns, openCostObject } = useCostColumns({ config, report, exact });
   const viewActions = useCostViewActions({
+    config,
+    settings,
     refreshing: loading,
     refresh,
   });

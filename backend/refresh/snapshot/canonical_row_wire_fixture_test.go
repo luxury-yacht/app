@@ -21,9 +21,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/release"
-	releasetime "helm.sh/helm/v3/pkg/time"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -202,9 +202,9 @@ func canonicalRowWireFixtures(t *testing.T) canonicalRowWireFixtureDocument {
 		Name: "release-wire", Namespace: namespace, Version: 2,
 		Chart: &chart.Chart{Metadata: &chart.Metadata{Name: "chart-wire", Version: "1.2.3", AppVersion: "2.0.0"}},
 		Info: &release.Info{
-			Status:        release.StatusDeployed,
-			FirstDeployed: releasetime.Time{Time: created.Time.Add(-time.Hour)},
-			LastDeployed:  releasetime.Time{Time: created.Time},
+			Status:        releasecommon.StatusDeployed,
+			FirstDeployed: created.Time.Add(-time.Hour),
+			LastDeployed:  created.Time,
 		},
 	}
 	helmRow, ok := mapHelmRelease(helmRelease, namespace, meta)

@@ -26,6 +26,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import type { BackendArgs, BackendResult } from '@/test-utils/appState/transport';
+import { hoverTooltip } from '@/test-utils/hoverTooltip';
 import { requireValue } from '@/test-utils/requireValue';
 import { useKeyboardContext } from '@/ui/shortcuts/context';
 import NodeLogsTab from './NodeLogsTab';
@@ -671,34 +672,7 @@ describe('NodeLogsTab', () => {
     const indicator = container().querySelector<HTMLElement>(
       '.logs-viewer-controls [aria-label="Log buffer is full"]'
     );
-    if (!indicator) {
-      return null;
-    }
-    const wasFake = vi.isFakeTimers();
-    if (!wasFake) {
-      // Only the tooltip's delays. jsdom runs animation frames on a setInterval it
-      // starts on demand; faking that here can leave jsdom holding a fake interval
-      // once real timers return, so no later test in this file gets a frame.
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    }
-    try {
-      await act(async () => {
-        indicator.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      });
-      await act(async () => {
-        vi.advanceTimersByTime(250);
-      });
-      const message = document.body.querySelector('.tooltip')?.textContent;
-      await act(async () => {
-        indicator.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
-        vi.advanceTimersByTime(250);
-      });
-      return message;
-    } finally {
-      if (!wasFake) {
-        vi.useRealTimers();
-      }
-    }
+    return indicator ? hoverTooltip(indicator) : null;
   };
 
   // Same indicator as Container Logs: a warning icon beside the toolbar whose

@@ -213,9 +213,7 @@ export type OpenPanelTarget =
  * namespace's view, or a view across clusters.
  */
 export type SidebarTarget =
-  | { clusterView: string }
-  | { namespace: string; view: string }
-  | { globalView: string };
+  { clusterView: string } | { namespace: string; view: string } | { globalView: string };
 
 export interface MountedApp {
   container: HTMLElement;

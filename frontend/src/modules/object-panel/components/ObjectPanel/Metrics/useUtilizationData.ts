@@ -41,9 +41,7 @@ interface StandardMetricSource {
 }
 
 type WorkloadDetails =
-  | deployment.DeploymentDetails
-  | daemonset.DaemonSetDetails
-  | statefulset.StatefulSetDetails;
+  deployment.DeploymentDetails | daemonset.DaemonSetDetails | statefulset.StatefulSetDetails;
 
 interface UseUtilizationDataParams {
   objectData: ObjectPanelRef | null | undefined;
