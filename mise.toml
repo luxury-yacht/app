@@ -2,7 +2,7 @@
 # Canonical tool versions. Compatibility metadata in go.mod and
 # frontend/package.json must mirror these values.
 go = "1.27.5"
-node = "26.15.0"
+node = "26.15.1"
 npm = "12.2.3"
 "go:honnef.co/go/tools/cmd/staticcheck" = "0.8.2"
 trivy = "0.77.0"
