@@ -8,4 +8,6 @@
 ### Fixed
 
 - Helm releases are always read and changed on the selected cluster, even when `HELM_KUBEAPISERVER`, `HELM_KUBETOKEN` or similar variables are set.
+- Confirmation dialogs for actions such as delete and rollback show that the action is running and can't be confirmed a second time.
+- Clusters opened after launch are named as on their tab in confirmations and notices, instead of by their internal ID.
 - Linux packages include AppStream metadata, so software centers show the app's icon and screenshots.

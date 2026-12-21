@@ -58,6 +58,7 @@ type ClusterHealthEvent struct {
 
 type ClusterLifecycleEvent struct {
 	ClusterID     string                `json:"clusterId"`
+	ClusterName   string                `json:"clusterName"`
 	State         ClusterLifecycleState `json:"state"`
 	PreviousState string                `json:"previousState"`
 }

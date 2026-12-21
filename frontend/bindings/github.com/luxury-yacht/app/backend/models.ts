@@ -340,6 +340,7 @@ export enum ClusterHealthState {
 
 export interface ClusterLifecycleEvent {
     "clusterId": string;
+    "clusterName": string;
     "state": ClusterLifecycleState;
     "previousState": string;
 }

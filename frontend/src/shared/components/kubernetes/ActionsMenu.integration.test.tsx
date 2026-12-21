@@ -359,4 +359,76 @@ describe('ActionsMenu + real permission store', () => {
     expect(notice).toContain(dev.clusterName);
     expect(warnings[0].context).toEqual(expect.objectContaining({ clusterId: dev.clusterId }));
   });
+
+  // A chart hook can keep a delete running for minutes, and a second confirm
+  // would start another uninstall of the same release.
+  it('runs a delete once however often it is confirmed or reopened while it runs', async () => {
+    const dev = app.cluster({ name: 'dev', context: 'alpha' });
+    app.namespaces(dev, ['team-a']);
+    app.startScreen(dev);
+    const release = app.servePanel(
+      dev,
+      { group: 'helm.sh', version: 'v3', kind: 'HelmRelease', namespace: 'team-a', name: 'shop' },
+      objectDetailOf('helmrelease', { name: 'shop', namespace: 'team-a', revision: 3 })
+    );
+    let finishDelete: () => void = () => undefined;
+    app.backend.answer(
+      'RunObjectAction',
+      () =>
+        new Promise((resolve) => {
+          finishDelete = () => resolve({});
+        })
+    );
+    const view = await app.mountApp();
+    await act(async () => {
+      view.owners().objectPanel.openWithObject(release.ref);
+    });
+    await app.settle();
+    const dialog = () => document.body.querySelector<HTMLElement>('.confirmation-modal');
+    const confirmButton = () =>
+      requireValue(
+        dialog()?.querySelector<HTMLButtonElement>('.confirmation-modal-footer .button.danger'),
+        'expected the confirm button'
+      );
+    const openDelete = async () => {
+      await act(async () => {
+        requireValue(
+          view.container.querySelector<HTMLButtonElement>(
+            '.object-panel-body .actions-menu-button'
+          ),
+          'expected the release panel’s Actions menu'
+        ).click();
+      });
+      await act(async () => {
+        requireValue(
+          document.body.querySelector<HTMLButtonElement>(
+            `[role="menu"] .context-menu-item[data-context-action-id="${OBJECT_ACTION_IDS.delete}"]`
+          ),
+          'expected the Delete menu item'
+        ).click();
+      });
+    };
+
+    await openDelete();
+    await act(async () => confirmButton().click());
+    expect(confirmButton().disabled).toBe(true);
+    await act(async () => confirmButton().click());
+
+    // The user can leave the dialog; the delete is still running when they return.
+    await act(async () => {
+      requireValue(
+        dialog()?.querySelector<HTMLButtonElement>('.modal-close'),
+        'expected the close button'
+      ).click();
+    });
+    expect(dialog()).toBeNull();
+    await openDelete();
+    expect(confirmButton().disabled).toBe(true);
+    await act(async () => confirmButton().click());
+    expect(app.backend.calls('RunObjectAction')).toHaveLength(1);
+
+    await act(async () => finishDelete());
+    await app.settle();
+    expect(dialog()).toBeNull();
+  });
 });
