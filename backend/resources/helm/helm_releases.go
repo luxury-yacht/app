@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
@@ -213,36 +214,47 @@ func IsReleaseNotFound(err error) bool {
 // Deletes and rollbacks wait as `helm uninstall` and `helm rollback` do by
 // default: for chart hooks, each for up to five minutes, and not for the
 // release's other objects. Helm refuses an unset strategy and reads a zero
-// timeout as 30 seconds.
+// timeout as 30 seconds. They also wait for a deleted hook to be gone before
+// creating it again, as Helm v3 did (hookDeletionWait).
 const (
 	waitForHooksOnly = kube.HookOnlyStrategy
 	hookTimeout      = 5 * time.Minute
 )
 
-// DeleteRelease removes a Helm release.
-func (s *Service) DeleteRelease(namespace, name string) error {
+// DeleteRelease removes a Helm release. It returns a message for the user
+// naming the objects Helm left in the cluster, or "" when it left none.
+func (s *Service) DeleteRelease(namespace, name string) (string, error) {
 	failure := fmt.Sprintf("Failed to delete Helm release %s/%s", namespace, name)
 	if err := s.ensureClient(); err != nil {
-		return s.logDeleteError(err, failure, name)
+		return "", s.logDeleteError(err, failure, name)
 	}
 
 	settings := s.helmSettings(namespace)
 	actionConfig, err := s.initActionConfig(settings, namespace)
 	if err != nil {
-		return s.logDeleteError(err, failure, name)
+		return "", s.logDeleteError(err, failure, name)
 	}
 
 	client := action.NewUninstall(actionConfig)
 	client.WaitStrategy = waitForHooksOnly
 	client.Timeout = hookTimeout
+	waitForHookDeletion(actionConfig)
 	failures := recordUninstallFailures(actionConfig)
-	if _, err := client.Run(name); err != nil {
+	res, err := client.Run(name)
+	if err != nil {
 		err = s.logDeleteError(chartHookOutcome(err, failures), failure, name)
-		return fmt.Errorf("failed to delete Helm release: %w", err)
+		return "", fmt.Errorf("failed to delete Helm release: %w", err)
 	}
 
 	s.logInfo(fmt.Sprintf("Deleted Helm release %s/%s", namespace, name))
-	return nil
+	// Helm lists what it kept: objects the chart keeps by policy, objects no
+	// longer owned by the release, and objects it couldn't read to check. It
+	// removes the release's history either way.
+	if res == nil || strings.TrimSpace(res.Info) == "" {
+		return "", nil
+	}
+	return fmt.Sprintf("Deleted Helm release %s/%s, but some of its objects are still in the cluster.\n\n%s",
+		namespace, name, strings.TrimSpace(res.Info)), nil
 }
 
 // ReleaseRevision is one stored revision of a release: what rolling back to it
@@ -295,6 +307,7 @@ func (s *Service) RollbackRelease(namespace, name string, revision int) error {
 	if err != nil {
 		return err
 	}
+	waitForHookDeletion(actionConfig)
 	client := action.NewRollback(actionConfig)
 	client.Version = revision
 	client.WaitStrategy = waitForHooksOnly
@@ -324,14 +337,21 @@ func (s *Service) ensureClient() error {
 // helmSettings targets the release namespace as `helm -n` does: Helm builds
 // manifest objects that name no namespace into it, so without it a rollback
 // or uninstall changes the kubeconfig context namespace's objects.
+//
+// cli.New also reads the helm command line's HELM_KUBE* overrides for the
+// cluster address, credentials, identity and TLS checks. The app acts only on
+// the selected kubeconfig context, so those are cleared.
 func (s *Service) helmSettings(namespace string) *cli.EnvSettings {
 	settings := cli.New()
-	if cfg := s.deps.Common.SelectedKubeconfig; cfg != "" {
-		settings.KubeConfig = cfg
-	}
-	if ctx := s.deps.Common.SelectedContext; ctx != "" {
-		settings.KubeContext = ctx
-	}
+	settings.KubeConfig = s.deps.Common.SelectedKubeconfig
+	settings.KubeContext = s.deps.Common.SelectedContext
+	settings.KubeAPIServer = ""
+	settings.KubeToken = ""
+	settings.KubeAsUser = ""
+	settings.KubeAsGroups = nil
+	settings.KubeCaFile = ""
+	settings.KubeTLSServerName = ""
+	settings.KubeInsecureSkipTLSVerify = false
 	settings.SetNamespace(namespace)
 	return settings
 }

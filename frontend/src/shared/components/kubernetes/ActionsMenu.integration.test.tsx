@@ -5,7 +5,8 @@
  * the panel queries its namespace's permissions on open, and the menu looks
  * them up under the same keys. Pins the spec-emit ↔ lookup key agreement for
  * pod actions — the contract behind "pod Details menu is missing Port Forward
- * / Delete" regressions — and the Helm release rollback the menu leads to.
+ * / Delete" regressions — and the Helm release rollback and delete the menu
+ * leads to.
  * Runs the full app with real panels and the real permission store over a
  * faked backend (test-utils/appState).
  */
@@ -287,5 +288,72 @@ describe('ActionsMenu + real permission store', () => {
         }),
       ],
     ]);
+  });
+
+  // Helm deletes a release's history even when it leaves some of its objects
+  // in the cluster, so a successful delete has to tell the user what is left.
+  it('tells the user which objects a Helm release delete left in the cluster', async () => {
+    const dev = app.cluster({ name: 'dev', context: 'alpha' });
+    app.namespaces(dev, ['team-a']);
+    app.startScreen(dev);
+    const release = app.servePanel(
+      dev,
+      { group: 'helm.sh', version: 'v3', kind: 'HelmRelease', namespace: 'team-a', name: 'shop' },
+      objectDetailOf('helmrelease', { name: 'shop', namespace: 'team-a', revision: 3 })
+    );
+    const leftBehind =
+      'Deleted Helm release team-a/shop, but some of its objects are still in the cluster.';
+    app.backend.answer('RunObjectAction', () => ({ warning: leftBehind }));
+    const view = await app.mountApp();
+    await act(async () => {
+      view.owners().objectPanel.openWithObject(release.ref);
+    });
+    await app.settle();
+
+    await act(async () => {
+      requireValue(
+        view.container.querySelector<HTMLButtonElement>('.object-panel-body .actions-menu-button'),
+        'expected the release panel’s Actions menu'
+      ).click();
+    });
+    await act(async () => {
+      requireValue(
+        document.body.querySelector<HTMLButtonElement>(
+          `[role="menu"] .context-menu-item[data-context-action-id="${OBJECT_ACTION_IDS.delete}"]`
+        ),
+        'expected the Delete menu item'
+      ).click();
+    });
+    await act(async () => {
+      buttonNamed(
+        requireValue(
+          document.body.querySelector('.confirmation-modal'),
+          'expected the confirmation'
+        ),
+        'Delete'
+      ).click();
+    });
+    await app.settle();
+
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        expect.objectContaining({
+          action: 'delete',
+          target: expect.objectContaining({
+            clusterId: dev.clusterId,
+            group: 'helm.sh',
+            version: 'v3',
+            kind: 'HelmRelease',
+            namespace: 'team-a',
+            name: 'shop',
+          }),
+        }),
+      ],
+    ]);
+    expect(
+      app.errors
+        .take((record) => record.kinds.includes('warning'))
+        .map((record) => (record.error as Error).message)
+    ).toEqual([leftBehind]);
   });
 });

@@ -443,7 +443,7 @@ func TestDeleteReleaseEnsureClientError(t *testing.T) {
 		EnsureClient: func(string) error { return fmt.Errorf("ensure") },
 	}})
 
-	err := service.DeleteRelease("default", "demo")
+	_, err := service.DeleteRelease("default", "demo")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "ensure")
 }
@@ -483,7 +483,7 @@ func TestDeleteReleaseReportsSetupFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logger := &recordingHelmLogger{}
-			err := NewService(tt.deps(logger)).DeleteRelease("default", "demo")
+			_, err := NewService(tt.deps(logger)).DeleteRelease("default", "demo")
 
 			require.ErrorIs(t, err, setupErr)
 			require.ErrorIs(t, logger.cause, setupErr, "the setup failure is reported")
@@ -509,7 +509,7 @@ func TestDeleteReleaseRemovesRelease(t *testing.T) {
 		},
 	})
 
-	err := service.DeleteRelease("default", "demo")
+	_, err := service.DeleteRelease("default", "demo")
 	require.NoError(t, err)
 
 	_, err = store.Get("demo", 1)
@@ -532,7 +532,7 @@ func TestDeleteReleaseMissingReturnsError(t *testing.T) {
 		},
 	})
 
-	err := service.DeleteRelease("default", "missing")
+	_, err := service.DeleteRelease("default", "missing")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to delete Helm release")
 	require.Error(t, logger.cause)
@@ -625,7 +625,7 @@ func TestReleaseDeleteFailedByChartHookIsNotAnAppError(t *testing.T) {
 			service := helmServiceOver(store, hooksFailWith(jobFailed))
 			service.deps.Common.Logger = logger
 
-			err := service.DeleteRelease("default", "demo")
+			_, err := service.DeleteRelease("default", "demo")
 
 			require.ErrorIs(t, err, jobFailed)
 			require.True(t, errorstatus.Classify(err).Expected, "chart hook failure reported as an app error")
@@ -660,7 +660,7 @@ func TestReleaseDeleteHookCreateFailureKeepsItsVerdict(t *testing.T) {
 				service := helmServiceOver(store, failingHookKubeClient{createErr: tt.createErr})
 				service.deps.Common.Logger = logger
 
-				err := service.DeleteRelease("default", "demo")
+				_, err := service.DeleteRelease("default", "demo")
 
 				require.ErrorIs(t, err, tt.createErr)
 				require.Equal(t, tt.expected, errorstatus.Classify(err).Expected)
@@ -707,7 +707,7 @@ func TestReleaseDeleteHookFailureKeepsPurgeFailureVerdict(t *testing.T) {
 			service := helmServiceOver(store, tt.hooks)
 			service.deps.Common.Logger = logger
 
-			err := service.DeleteRelease("default", "demo")
+			_, err := service.DeleteRelease("default", "demo")
 
 			require.Error(t, err)
 			require.Equal(t, tt.expected, errorstatus.Classify(err).Expected)
@@ -732,7 +732,7 @@ func TestReleaseDeleteFailureBeforeItsHookRunsStaysReportable(t *testing.T) {
 			rel.Hooks[0].LastRun = release.HookExecution{Phase: release.HookPhaseFailed}
 			require.NoError(t, store.Create(rel))
 
-			err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
 
 			require.Error(t, err)
 			require.False(t, errorstatus.Classify(err).Expected)
@@ -866,7 +866,8 @@ func TestReleaseDeleteGivesHooksTheHelmCLITimeout(t *testing.T) {
 			var hookTimeouts []time.Duration
 			kubeClient := fakeKubeClient{waiter: fakeWaiter{hookTimeouts: &hookTimeouts}}
 
-			require.NoError(t, helmServiceOver(store, kubeClient).DeleteRelease("default", "demo"))
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			require.NoError(t, err)
 
 			require.Equal(t, []time.Duration{5 * time.Minute}, hookTimeouts)
 		})
@@ -905,7 +906,10 @@ current-context: ctx
 `), 0o600))
 	changes := map[string]func(*Service) error{
 		"rollback": func(s *Service) error { return s.RollbackRelease("shop-ns", "demo", 1) },
-		"delete":   func(s *Service) error { return s.DeleteRelease("shop-ns", "demo") },
+		"delete": func(s *Service) error {
+			_, err := s.DeleteRelease("shop-ns", "demo")
+			return err
+		},
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {

@@ -17,6 +17,7 @@ import {
 import {
   buildObjectActionTarget,
   type FinalizerPath,
+  type ObjectActionResponse,
   runCronJobSuspend,
   runCronJobTrigger,
   runObjectDelete,
@@ -496,7 +497,8 @@ const buildNavigationHandlers = ({
 interface ActionExecutionOptions {
   object: ObjectActionData;
   action: string;
-  execute: () => Promise<unknown>;
+  // null when the panel's mutation guard held the action back.
+  execute: () => Promise<ObjectActionResponse | null>;
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
   onSettled?: () => void;
 }
@@ -509,8 +511,17 @@ const executeObjectAction = async ({
   onSettled,
 }: ActionExecutionOptions): Promise<void> => {
   try {
-    await execute();
+    const response = await execute();
     onAfterAction?.(object, action);
+    // The action succeeded but left work undone, such as objects a Helm
+    // release delete left in the cluster; the user has to read it.
+    if (response?.warning) {
+      errorHandler.warn(response.warning, {
+        title: 'Completed with warnings',
+        autoDismiss: false,
+        context: { action, kind: object.kind, name: object.name },
+      });
+    }
   } catch (error) {
     errorHandler.handle(error, { action, kind: object.kind, name: object.name });
   } finally {
