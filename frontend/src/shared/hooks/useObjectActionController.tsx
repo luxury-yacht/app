@@ -68,6 +68,7 @@ import {
   queryPermissionChecks,
   useUserPermissions,
 } from '@/core/capabilities';
+import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
 import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuard';
 import type { KubernetesObjectReference } from '@/types/view-state';
@@ -501,6 +502,7 @@ interface ActionExecutionOptions {
   execute: () => Promise<ObjectActionResponse | null>;
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
   onSettled?: () => void;
+  resolveClusterName: (clusterId: string) => string | undefined;
 }
 
 const executeObjectAction = async ({
@@ -509,17 +511,21 @@ const executeObjectAction = async ({
   execute,
   onAfterAction,
   onSettled,
+  resolveClusterName,
 }: ActionExecutionOptions): Promise<void> => {
   try {
     const response = await execute();
     onAfterAction?.(object, action);
     // The action succeeded but left work undone, such as objects a Helm
-    // release delete left in the cluster; the user has to read it.
+    // release delete left in the cluster; the user has to read it. The notice
+    // stays until dismissed, and objects with the same name can exist on
+    // several clusters, so it names the cluster.
     if (response?.warning) {
-      errorHandler.warn(response.warning, {
+      const cluster = resolveClusterName(object.clusterId) ?? object.clusterId;
+      errorHandler.warn(`On cluster ${cluster}: ${response.warning}`, {
         title: 'Completed with warnings',
         autoDismiss: false,
-        context: { action, kind: object.kind, name: object.name },
+        context: { action, clusterId: object.clusterId, kind: object.kind, name: object.name },
       });
     }
   } catch (error) {
@@ -539,6 +545,7 @@ interface DefaultHandlerSetters {
   setFileCopyTarget: (target: FileCopyTarget) => void;
   setTriggerTarget: (object: ObjectActionData) => void;
   executeMutation: (execute: () => Promise<unknown>) => Promise<unknown>;
+  resolveClusterName: (clusterId: string) => string | undefined;
 }
 
 const buildDefaultActionHandlers = (
@@ -568,6 +575,7 @@ const buildDefaultActionHandlers = (
           action: 'scale',
           execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       ),
     onDelete: () => setters.setDeleteTarget(object),
@@ -591,6 +599,7 @@ const buildDefaultActionHandlers = (
           action: 'familyAction',
           execute: () => runObjectFamilyAction(familyActionTargetFor(object), familyActionId),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       ),
     onSuspendToggle: () => {
@@ -602,6 +611,7 @@ const buildDefaultActionHandlers = (
           action,
           execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       );
     },
@@ -680,6 +690,7 @@ export const useObjectActionController = ({
   const panelWindowRole = usePanelWindowRole();
   const { available: navigateToViewAvailable, navigateToView } = useNavigateToView();
   const navigateFallbackAvailable = panelWindowRole === null || navigateToViewAvailable;
+  const resolveClusterName = useClusterNameResolver();
   const [restartTarget, setRestartTarget] = useState<ObjectActionData | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ObjectActionData | null>(null);
   const [triggerTarget, setTriggerTarget] = useState<ObjectActionData | null>(null);
@@ -745,6 +756,7 @@ export const useObjectActionController = ({
             setFileCopyTarget,
             setTriggerTarget,
             executeMutation,
+            resolveClusterName,
           },
         }),
         permissions,
@@ -768,6 +780,7 @@ export const useObjectActionController = ({
       navigateFallbackAvailable,
       useDefaultHandlers,
       executeMutation,
+      resolveClusterName,
     ]
   );
 
@@ -782,8 +795,9 @@ export const useObjectActionController = ({
       execute: () => executeMutation(() => runObjectRestart(actionTargetFor(object, 'restart'))),
       onAfterAction,
       onSettled: () => setRestartTarget(null),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, restartTarget]);
+  }, [executeMutation, onAfterAction, resolveClusterName, restartTarget]);
 
   const confirmDelete = useCallback(async () => {
     const object = deleteTarget;
@@ -799,8 +813,9 @@ export const useObjectActionController = ({
         onAfterAction?.(object, 'delete');
       },
       onSettled: () => setDeleteTarget(null),
+      resolveClusterName,
     });
-  }, [deleteTarget, executeMutation, onAfterAction, onAfterDelete]);
+  }, [deleteTarget, executeMutation, onAfterAction, onAfterDelete, resolveClusterName]);
 
   const confirmTrigger = useCallback(async () => {
     const object = triggerTarget;
@@ -813,8 +828,9 @@ export const useObjectActionController = ({
       execute: () => executeMutation(() => runCronJobTrigger(actionTargetFor(object, 'trigger'))),
       onAfterAction,
       onSettled: () => setTriggerTarget(null),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, triggerTarget]);
+  }, [executeMutation, onAfterAction, resolveClusterName, triggerTarget]);
 
   const applyScaleValue = useCallback(
     async (replicas: number) => {
@@ -853,8 +869,9 @@ export const useObjectActionController = ({
         executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas)),
       onAfterAction,
       onSettled: () => setScaleConfirmation(null),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, scaleConfirmation]);
+  }, [executeMutation, onAfterAction, resolveClusterName, scaleConfirmation]);
 
   const requestFinalizerRemoval = useCallback(
     (
@@ -883,8 +900,9 @@ export const useObjectActionController = ({
         ),
       onAfterAction,
       onSettled: () => setFinalizerRemovalTarget(null),
+      resolveClusterName,
     });
-  }, [executeMutation, finalizerRemovalTarget, onAfterAction]);
+  }, [executeMutation, finalizerRemovalTarget, onAfterAction, resolveClusterName]);
 
   const confirmation = useMemo((): ConfirmationSpec | null => {
     if (finalizerRemovalTarget) {

@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +30,9 @@ import (
 	"helm.sh/helm/v4/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -737,6 +740,122 @@ func TestReleaseDeleteFailureBeforeItsHookRunsStaysReportable(t *testing.T) {
 			require.Error(t, err)
 			require.False(t, errorstatus.Classify(err).Expected)
 		})
+	}
+}
+
+// After a post-delete hook fails, Helm has already deleted the release's
+// objects and still removes its history, so the failure is the only place
+// left to say which objects it kept in the cluster.
+func TestReleaseDeleteFailureNamesObjectsItLeftBehind(t *testing.T) {
+	store := storage.Init(driver.NewMemory())
+	rel := buildTestRelease("demo", "default", 1, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+	rel.Manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n  annotations:\n    helm.sh/resource-policy: keep\n"
+	hookedRelease(rel, release.HookPostDelete)
+	require.NoError(t, store.Create(rel))
+	jobFailed := errors.New("job demo-hook failed: BackoffLimitExceeded")
+
+	_, err := helmServiceOver(store, hooksFailWith(jobFailed)).DeleteRelease("default", "demo")
+
+	require.ErrorIs(t, err, jobFailed)
+	status := errorstatus.Classify(err)
+	require.Contains(t, status.Message, jobFailed.Error())
+	require.Contains(t, status.Message, "[ConfigMap] demo")
+	require.True(t, status.Expected, "chart hook failure reported as an app error")
+}
+
+// slowHookKubeClient stands in for a cluster where a chart hook outlasts
+// Helm's wait for it: its job never finishes (finishErr is Helm's error), or
+// the copy an earlier run left is still being deleted when Helm recreates it
+// (deletionErr is the polling waiter's error).
+type slowHookKubeClient struct {
+	fakeKubeClient
+	finishErr   error
+	deletionErr error
+}
+
+// Build returns the hook's object for the hook's manifest; a release's own
+// manifest builds to nothing, as fakeKubeClient's does.
+func (c slowHookKubeClient) Build(reader io.Reader, _ bool) (kube.ResourceList, error) {
+	manifest, err := io.ReadAll(reader)
+	if err != nil || !strings.Contains(string(manifest), "demo-hook") {
+		return kube.ResourceList{}, err
+	}
+	hook := &unstructured.Unstructured{}
+	hook.SetAPIVersion("batch/v1")
+	hook.SetKind("Job")
+	hook.SetNamespace("default")
+	hook.SetName("demo-hook")
+	hook.SetAnnotations(map[string]string{release.HookAnnotation: "pre-delete,pre-rollback"})
+	jobs := &meta.RESTMapping{
+		Resource:         schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"},
+		GroupVersionKind: schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"},
+		Scope:            meta.RESTScopeNamespace,
+	}
+	return kube.ResourceList{{Name: "demo-hook", Namespace: "default", Object: hook, Mapping: jobs}}, nil
+}
+
+func (c slowHookKubeClient) GetWaiter(strategy kube.WaitStrategy) (kube.Waiter, error) {
+	switch strategy {
+	case kube.HookOnlyStrategy:
+		return fakeWaiter{hookErr: c.finishErr}, nil
+	case kube.LegacyStrategy:
+		return deletionWaiter{err: c.deletionErr}, nil
+	}
+	return nil, fmt.Errorf("unexpected wait strategy %q", strategy)
+}
+
+// deletionWaiter reports its deletion wait ending with err.
+type deletionWaiter struct {
+	fakeWaiter
+	err error
+}
+
+func (w deletionWaiter) WaitForDelete(kube.ResourceList, time.Duration) error { return w.err }
+
+// A chart hook that outlasts Helm's wait fails the delete or rollback as the
+// chart's outcome, saying what did not happen in time. Helm's error carries its
+// own deadline: left in, the delete action reads it as the cluster not
+// answering, and the UI shows a generic timeout instead of Helm's message.
+func TestReleaseActionsReportAHookThatOutlastsHelmsWait(t *testing.T) {
+	stillRunning := errors.Join(
+		errors.New("resource Job/default/demo-hook not ready. status: InProgress, message: Job in progress"),
+		context.DeadlineExceeded)
+	actions := map[string]func(*testing.T, kube.Interface) error{
+		"delete": func(t *testing.T, kubeClient kube.Interface) error {
+			store := storage.Init(driver.NewMemory())
+			rel := buildTestRelease("demo", "default", 1, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+			hookedRelease(rel, release.HookPreDelete)
+			require.NoError(t, store.Create(rel))
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			return err
+		},
+		"rollback": func(t *testing.T, kubeClient kube.Interface) error {
+			store := storage.Init(driver.NewMemory())
+			revisions := buildRevisionChain(t, store, 2)
+			hookedRelease(revisions[0], release.HookPreRollback)
+			require.NoError(t, store.Update(revisions[0]))
+			return helmServiceOver(store, kubeClient).RollbackRelease("default", "demo", 1)
+		},
+	}
+	for name, tt := range map[string]struct {
+		kubeClient slowHookKubeClient
+		shows      string
+	}{
+		"hook never finishes":              {slowHookKubeClient{finishErr: stillRunning}, "status: InProgress"},
+		"earlier hook still being deleted": {slowHookKubeClient{deletionErr: context.DeadlineExceeded}, "Job default/demo-hook"},
+	} {
+		for action, run := range actions {
+			t.Run(name+"/"+action, func(t *testing.T) {
+				err := run(t, tt.kubeClient)
+
+				require.Error(t, err)
+				require.NotErrorIs(t, err, context.DeadlineExceeded, "read as the cluster not answering")
+				status := errorstatus.Classify(err)
+				require.NotEqual(t, errorstatus.CategoryTimeout, status.Category, "shown as a generic timeout")
+				require.Contains(t, status.Message, tt.shows)
+				require.True(t, status.Expected, "chart hook outcome reported as an app error")
+			})
+		}
 	}
 }
 

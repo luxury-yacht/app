@@ -350,10 +350,13 @@ describe('ActionsMenu + real permission store', () => {
         }),
       ],
     ]);
-    expect(
-      app.errors
-        .take((record) => record.kinds.includes('warning'))
-        .map((record) => (record.error as Error).message)
-    ).toEqual([leftBehind]);
+    const warnings = app.errors.take((record) => record.kinds.includes('warning'));
+    expect(warnings).toHaveLength(1);
+    const notice = (warnings[0].error as Error).message;
+    expect(notice).toContain(leftBehind);
+    // Releases with the same name can exist on several clusters, and the
+    // notice stays until dismissed, so it says which cluster it is about.
+    expect(notice).toContain(dev.clusterName);
+    expect(warnings[0].context).toEqual(expect.objectContaining({ clusterId: dev.clusterId }));
   });
 });

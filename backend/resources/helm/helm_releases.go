@@ -215,7 +215,8 @@ func IsReleaseNotFound(err error) bool {
 // default: for chart hooks, each for up to five minutes, and not for the
 // release's other objects. Helm refuses an unset strategy and reads a zero
 // timeout as 30 seconds. They also wait for a deleted hook to be gone before
-// creating it again, as Helm v3 did (hookDeletionWait).
+// creating it again, as Helm v3 did, and report a hook that outlasts a wait
+// as the chart's outcome (hookWait).
 const (
 	waitForHooksOnly = kube.HookOnlyStrategy
 	hookTimeout      = 5 * time.Minute
@@ -238,23 +239,38 @@ func (s *Service) DeleteRelease(namespace, name string) (string, error) {
 	client := action.NewUninstall(actionConfig)
 	client.WaitStrategy = waitForHooksOnly
 	client.Timeout = hookTimeout
-	waitForHookDeletion(actionConfig)
+	waitForHooks(actionConfig)
 	failures := recordUninstallFailures(actionConfig)
 	res, err := client.Run(name)
+	left := objectsLeft(res)
 	if err != nil {
 		err = s.logDeleteError(chartHookOutcome(err, failures), failure, name)
-		return "", fmt.Errorf("failed to delete Helm release: %w", err)
+		err = fmt.Errorf("failed to delete Helm release: %w", err)
+		if left == "" {
+			return "", err
+		}
+		return "", errorstatus.WithMessage(
+			fmt.Sprintf("%s\n\nSome of the release's objects are still in the cluster.\n\n%s", err.Error(), left), err)
 	}
 
 	s.logInfo(fmt.Sprintf("Deleted Helm release %s/%s", namespace, name))
-	// Helm lists what it kept: objects the chart keeps by policy, objects no
-	// longer owned by the release, and objects it couldn't read to check. It
-	// removes the release's history either way.
-	if res == nil || strings.TrimSpace(res.Info) == "" {
+	if left == "" {
 		return "", nil
 	}
 	return fmt.Sprintf("Deleted Helm release %s/%s, but some of its objects are still in the cluster.\n\n%s",
-		namespace, name, strings.TrimSpace(res.Info)), nil
+		namespace, name, left), nil
+}
+
+// objectsLeft is Helm's list of the release's objects an uninstall left in the
+// cluster: objects the chart keeps by policy, objects no longer owned by the
+// release, and objects it couldn't read to check. Helm can return it with an
+// error, such as a post-delete hook's failure after the objects were deleted,
+// and removes the release's history either way.
+func objectsLeft(res *releaseapi.UninstallReleaseResponse) string {
+	if res == nil {
+		return ""
+	}
+	return strings.TrimSpace(res.Info)
 }
 
 // ReleaseRevision is one stored revision of a release: what rolling back to it
@@ -307,7 +323,7 @@ func (s *Service) RollbackRelease(namespace, name string, revision int) error {
 	if err != nil {
 		return err
 	}
-	waitForHookDeletion(actionConfig)
+	waitForHooks(actionConfig)
 	client := action.NewRollback(actionConfig)
 	client.Version = revision
 	client.WaitStrategy = waitForHooksOnly

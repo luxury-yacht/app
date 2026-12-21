@@ -344,7 +344,11 @@ expected and never reported.
   Producers: a node debug pod that never starts or whose debugger exits; a
   shell stream that fails (its writers never fail, so the failure is the remote
   shell's, the container runtime's, or the connection's); a Helm delete during
-  which a chart hook failed. During an uninstall only hooks create objects or
+  which a chart hook failed; a chart hook that outlasts Helm's wait during a
+  delete or rollback (its job never finishes, or the copy an earlier run left
+  is still being deleted). That last one names the hook and what Helm last saw
+  of it, without Helm's own deadline in the chain: a deadline would read as the
+  cluster not answering, both to the delete action's time bound and in the UI. During an uninstall only hooks create objects or
   wait for them, so the uninstall's kube client records those calls' errors:
   evidence from this run (a hook's stored phase can be an earlier run's), kept
   typed in the chain. Helm reports a hook failure together with the failures
@@ -352,7 +356,8 @@ expected and never reported.
   records those too (kube calls and the storage driver). If any of them is reportable on its own, the producer marks the
   whole failure `errorstatus.ApplicationFailure`, which is reported: a
   Kubernetes answer inside it would otherwise make it expected. A rollback's
-  failed hook is not recognized, so it stays reportable.
+  failed hook, other than one that outlasts the wait, is not recognized, so it
+  stays reportable.
 - Resource services call `LogResourceRequestFailure` /
   `LogDynamicResourceRequestFailure` (via
   `common.Dependencies.LogRequestFailure`): cancellation logs at `DEBUG`, other

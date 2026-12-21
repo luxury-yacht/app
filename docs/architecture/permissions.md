@@ -153,7 +153,8 @@ failure behavior, and diagnostics.
   stays until dismissed. Producer: a Helm release delete, with the objects
   Helm left in the cluster (kept by resource policy, no longer owned by the
   release, or unreadable to the user); Helm removes the release's history
-  either way.
+  either way. A delete that fails after Helm deleted the objects, such as on
+  a failed post-delete hook, lists them in its error message instead.
 - Family actions are the object actions an add-on family declares
   (`objectaction.FamilyActionDefinition`: ID, label, kinds, availability over
   the live object, and a JSON merge patch), aggregated in
