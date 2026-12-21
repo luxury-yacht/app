@@ -63,7 +63,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^31.3.0",
-    "knip": "^6.55.0",
+    "knip": "^6.56.0",
     "react-docgen": "^8.0.5",
     "storybook": "^11.0.5",
     "typescript": "^7.0.2",
