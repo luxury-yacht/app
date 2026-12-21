@@ -158,12 +158,10 @@ export type PendingClusterReadinessRequest = {
 };
 
 export type ScopedReadinessState =
-  | { status: 'ready' }
-  | { status: 'waiting'; request: PendingClusterReadinessRequest };
+  { status: 'ready' } | { status: 'waiting'; request: PendingClusterReadinessRequest };
 
 export type ScopedReadinessEvent =
-  | { type: 'request-deferred'; request: PendingClusterReadinessRequest }
-  | { type: 'cluster-ready' };
+  { type: 'request-deferred'; request: PendingClusterReadinessRequest } | { type: 'cluster-ready' };
 
 export const transitionScopedReadinessState = (
   state: ScopedReadinessState,
@@ -189,9 +187,7 @@ export const transitionScopedReadinessState = (
 };
 
 export type ScopedPermissionState =
-  | { status: 'unknown' }
-  | { status: 'allowed' }
-  | { status: 'denied' };
+  { status: 'unknown' } | { status: 'allowed' } | { status: 'denied' };
 
 export type ScopedPermissionEvent =
   | { type: 'permission-allowed' }
@@ -233,8 +229,7 @@ type StreamConnectionState =
   | { status: 'starting'; task: StreamStartTask; cancellationRequested: boolean }
   | { status: 'active'; cancellationRequested: boolean };
 type StreamHealthState =
-  | { status: 'unknown' }
-  | { status: 'known'; payload: AppEvents['refresh:resource-stream-health'] };
+  { status: 'unknown' } | { status: 'known'; payload: AppEvents['refresh:resource-stream-health'] };
 // A failed start waits for its backed-off retry here. `failures` counts
 // consecutive failed starts, so each retry waits longer; a start that
 // succeeds, or a stop, resets it. The orchestrator owns the timer.
@@ -490,8 +485,7 @@ export const transitionScopedStreamState = (
 // The scope's next scheduled poll. The orchestrator owns the timer; the record
 // holds its handle so release, pause, and teardown can cancel it.
 export type ScopedPollingState =
-  | { status: 'idle' }
-  | { status: 'scheduled'; timer: ReturnType<typeof setTimeout> };
+  { status: 'idle' } | { status: 'scheduled'; timer: ReturnType<typeof setTimeout> };
 
 type ScopedRefreshState = {
   domain: RefreshDomain;

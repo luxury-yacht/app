@@ -1,24 +1,13 @@
-import { setSeparateIdleCost, setUseExactCostPrecision } from '@core/settings/appPreferences';
-import { usePreference } from '@core/settings/usePreference';
 import ToggleSwitch from '@shared/components/ToggleSwitch';
 import { useId } from 'react';
+import { useCostDisplaySettings } from '../useCostDisplaySettings';
 import { CostProviders } from './CostProviders';
-import { SettingRow, usePreferenceToggle } from './SettingsControls';
+import { SettingRow } from './SettingsControls';
 
 export default function CostDataSection() {
   const elementIdPrefix = useId();
-  const useExactPrecision = usePreference('useExactCostPrecision');
-  const separateIdle = usePreference('separateIdleCost');
-  const handleExactPrecisionToggle = usePreferenceToggle({
-    action: 'setUseExactCostPrecision',
-    valueKey: 'exact',
-    persist: setUseExactCostPrecision,
-  });
-  const handleSeparateIdleToggle = usePreferenceToggle({
-    action: 'setSeparateIdleCost',
-    valueKey: 'separate',
-    persist: setSeparateIdleCost,
-  });
+  const { separateIdle, roundToTwoDecimals, changeSeparateIdle, changeRoundToTwoDecimals } =
+    useCostDisplaySettings();
   return (
     <div className="settings-panel">
       <h2 className="settings-panel-title">Cost Data</h2>
@@ -47,19 +36,19 @@ export default function CostDataSection() {
         <ToggleSwitch
           id={`${elementIdPrefix}-separate-idle-cost`}
           checked={separateIdle}
-          onChange={handleSeparateIdleToggle}
+          onChange={changeSeparateIdle}
           ariaLabel="Separate idle costs"
         />
       </SettingRow>
       <SettingRow
-        title="Use exact precision"
-        help="Show costs with up to six decimal places of precision instead of rounding."
+        title="Round to two decimal places"
+        help="When disabled, costs are shown with up to six decimal places of precision."
       >
         <ToggleSwitch
-          id={`${elementIdPrefix}-exact-cost-precision`}
-          checked={useExactPrecision}
-          onChange={handleExactPrecisionToggle}
-          ariaLabel="Use exact precision"
+          id={`${elementIdPrefix}-round-cost-two-decimals`}
+          checked={roundToTwoDecimals}
+          onChange={changeRoundToTwoDecimals}
+          ariaLabel="Round to two decimal places"
         />
       </SettingRow>
 

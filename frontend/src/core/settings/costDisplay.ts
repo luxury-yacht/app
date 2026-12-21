@@ -12,7 +12,7 @@ const exactUSD = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 6,
 });
 
-/** Formats in cents, or to six decimal places when exact precision is on. */
+/** Formats to two decimal places, or to six when `exact` is set. */
 export const formatCostUSD = (amount: number, exact: boolean): string =>
   (exact ? exactUSD : roundedUSD).format(amount);
 

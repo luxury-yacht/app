@@ -489,8 +489,7 @@ const requestPreparedYamlMerge = async ({
 // A YAML conflict (the object changed or was replaced) is an outcome the user
 // resolves in the editor, so it arrives as data, never as an error.
 type PreparedYamlMergeResult =
-  | { kind: 'conflict'; conflict: ObjectYamlConflict }
-  | { kind: 'merged'; merge: PreparedYamlMerge };
+  { kind: 'conflict'; conflict: ObjectYamlConflict } | { kind: 'merged'; merge: PreparedYamlMerge };
 
 // The message and field causes of a failed request, read from the backend
 // status when there is one.

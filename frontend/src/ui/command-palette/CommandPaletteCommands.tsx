@@ -779,9 +779,7 @@ const buildSavedWorkspaceCommand = (entry: panelwindow.NamedWorkspaceEntry): Com
 
 /** The saved workspaces as the palette has them: still reading, unreadable, or listed. */
 export type SavedWorkspaceCommands =
-  | { status: 'loading' }
-  | { status: 'failed' }
-  | { status: 'ready'; commands: Command[] };
+  { status: 'loading' } | { status: 'failed' } | { status: 'ready'; commands: Command[] };
 
 const LOADING: SavedWorkspaceCommands = { status: 'loading' };
 

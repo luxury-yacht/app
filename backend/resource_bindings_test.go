@@ -51,7 +51,8 @@ func TestResourceActionsRequireClient(t *testing.T) {
 			return err
 		}},
 		{"HelmDelete", func() error {
-			return app.gateway.deleteHelmReleaseAction(objectActionTarget(clusterID, "helm.sh", "v3", "HelmRelease", "ns", "rel"))
+			_, err := app.gateway.deleteHelmReleaseAction(objectActionTarget(clusterID, "helm.sh", "v3", "HelmRelease", "ns", "rel"))
+			return err
 		}},
 		{"Cordon", func() error {
 			return app.gateway.cordonNodeAction(context.Background(), objectActionTarget(clusterID, "", "v1", "Node", "", "node"))
@@ -208,7 +209,8 @@ func TestPodAndHelmOperationsRequireClient(t *testing.T) {
 			return err
 		}},
 		{"HelmDelete", func() error {
-			return app.gateway.deleteHelmReleaseAction(objectActionTarget(clusterID, "helm.sh", "v3", "HelmRelease", "ns", "rel"))
+			_, err := app.gateway.deleteHelmReleaseAction(objectActionTarget(clusterID, "helm.sh", "v3", "HelmRelease", "ns", "rel"))
+			return err
 		}},
 	}
 
@@ -264,13 +266,16 @@ func TestActionWrappersRequireTargetIdentity(t *testing.T) {
 			return err
 		}, "pod name is required"},
 		{"HelmDelete namespace", func() error {
-			return app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "helm.sh", "v3", "HelmRelease", "", "release"))
+			_, err := app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "helm.sh", "v3", "HelmRelease", "", "release"))
+			return err
 		}, "namespace is required"},
 		{"HelmDelete name", func() error {
-			return app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "helm.sh", "v3", "HelmRelease", "ns", ""))
+			_, err := app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "helm.sh", "v3", "HelmRelease", "ns", ""))
+			return err
 		}, "name is required"},
 		{"HelmDelete target", func() error {
-			return app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "apps", "v1", "Deployment", "ns", "release"))
+			_, err := app.gateway.deleteHelmReleaseAction(objectActionTarget("cluster-a", "apps", "v1", "Deployment", "ns", "release"))
+			return err
 		}, "delete requires helm.sh/v3 HelmRelease target, got apps/v1 Deployment"},
 		{"Cordon name", func() error {
 			return app.gateway.cordonNodeAction(context.Background(), objectActionTarget("cluster-a", "", "v1", "Node", "", ""))

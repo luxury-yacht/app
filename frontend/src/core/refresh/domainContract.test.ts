@@ -36,11 +36,7 @@ const app = installAppStateHarness();
 type DomainCategory = 'system' | 'cluster' | 'namespace';
 type DiagnosticsStream = 'resources' | 'container-logs';
 type OrchestratorKind =
-  | 'snapshot'
-  | 'doorbell-snapshot'
-  | 'resource-stream'
-  | 'catalog-stream'
-  | 'container-logs-stream';
+  'snapshot' | 'doorbell-snapshot' | 'resource-stream' | 'catalog-stream' | 'container-logs-stream';
 
 type ContractDomain = {
   domain: RefreshDomain;

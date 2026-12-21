@@ -147,7 +147,14 @@ failure behavior, and diagnostics.
   there, including derived ids that reuse one backend mutation (fixed-replica
   scale variants), and exposes denied/pending reasons.
 - `RunObjectAction` is the execution chokepoint. The generated manifest
-  coordinates presentation and request shape; it replaces no evaluator.
+  coordinates presentation and request shape; it replaces no evaluator. An
+  action that succeeds but leaves work undone says so in its response's
+  `warning`, which the action controller shows as an advisory notice that
+  stays until dismissed. Producer: a Helm release delete, with the objects
+  Helm left in the cluster (kept by resource policy, no longer owned by the
+  release, or unreadable to the user); Helm removes the release's history
+  either way. A delete that fails after Helm deleted the objects, such as on
+  a failed post-delete hook, lists them in its error message instead.
 - Family actions are the object actions an add-on family declares
   (`objectaction.FamilyActionDefinition`: ID, label, kinds, availability over
   the live object, and a JSON merge patch), aggregated in

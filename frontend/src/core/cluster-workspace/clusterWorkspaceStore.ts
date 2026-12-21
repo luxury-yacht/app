@@ -233,7 +233,7 @@ const mergeWireCluster = (
       lifecycle: lifecycleIsLive ? previous?.lifecycle : parsedLifecycle,
       auth: liveFields?.has('auth')
         ? (previous?.auth ?? DEFAULT_CLUSTER_AUTH_STATE)
-        : authStateFromWire(raw.auth ?? { state: 'unknown' }, raw.clusterName || clusterId),
+        : authStateFromWire(raw.auth ?? { state: 'unknown' }, clusterName),
       health: resolveWireHealth(raw.health, previous, liveFields?.has('health') ?? false),
       scopeRevision: liveFields?.has('scope')
         ? (previous?.scopeRevision ?? 0)
@@ -499,17 +499,26 @@ export class ClusterWorkspaceStore {
     if (!payload?.clusterId || !lifecycle) {
       return;
     }
-    this.applyLifecycleState(payload.clusterId, lifecycle);
+    this.applyLifecycleState(payload.clusterId, lifecycle, payload.clusterName);
     eventBus.emit('cluster:lifecycle', { clusterId: payload.clusterId, state: lifecycle });
   }
 
-  applyLifecycleState(clusterId: string, lifecycle: ClusterLifecycleState): void {
+  // The first event for a cluster opened after launch creates its entry, so the
+  // event has to name it; an event without a name keeps the one already known.
+  applyLifecycleState(
+    clusterId: string,
+    lifecycle: ClusterLifecycleState,
+    eventClusterName?: string
+  ): void {
     if (!clusterId) {
       return;
     }
-    this.updateCluster(clusterId, 'lifecycle', (current) =>
-      current.lifecycle === lifecycle ? current : { ...current, lifecycle }
-    );
+    this.updateCluster(clusterId, 'lifecycle', (current) => {
+      const clusterName = eventClusterName || current.clusterName;
+      return current.lifecycle === lifecycle && current.clusterName === clusterName
+        ? current
+        : { ...current, lifecycle, clusterName };
+    });
   }
 
   private handleAuthFailed(payload: DesktopEventPayload<'cluster:auth:failed'>): void {

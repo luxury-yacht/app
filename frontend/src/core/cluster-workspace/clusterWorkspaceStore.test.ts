@@ -161,6 +161,37 @@ describe('ClusterWorkspaceStore', () => {
     }
   );
 
+  it('names a cluster opened after launch from its lifecycle event', async () => {
+    const runtime = createWailsRuntimeHarness();
+    const store = new ClusterWorkspaceStore({
+      read: async () => emptyState(),
+      onEvent: runtime.onEvent,
+    });
+    const release = store.acquire();
+    try {
+      await store.hydrate();
+      runtime.emit('cluster:lifecycle', {
+        clusterId: 'config:prod',
+        clusterName: 'prod',
+        state: 'connecting',
+      });
+      expect(store.getCluster('config:prod')?.clusterName).toBe('prod');
+
+      // A backend that cannot name the cluster yet does not take the name away.
+      runtime.emit('cluster:lifecycle', {
+        clusterId: 'config:prod',
+        clusterName: '',
+        state: 'ready',
+      });
+      expect(store.getCluster('config:prod')).toMatchObject({
+        clusterName: 'prod',
+        lifecycle: 'ready',
+      });
+    } finally {
+      release();
+    }
+  });
+
   it('bridges permission recovery without changing namespace scope revisions', async () => {
     const runtime = createWailsRuntimeHarness();
     const store = new ClusterWorkspaceStore({

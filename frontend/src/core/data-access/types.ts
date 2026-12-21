@@ -12,11 +12,7 @@ import type { DomainPayloadMap, RefreshDomain } from '@/core/refresh/types';
 // deferral and replay (core/refresh/refreshIntent.ts).
 export type DataRequestReason = RefreshIntent;
 export type DataAccessAdapter =
-  | 'refresh-domain'
-  | 'context-refresh'
-  | 'rpc-read'
-  | 'permission-read'
-  | 'capability-read';
+  'refresh-domain' | 'context-refresh' | 'rpc-read' | 'permission-read' | 'capability-read';
 
 export type DataBlockedReason = 'auto-refresh-disabled';
 

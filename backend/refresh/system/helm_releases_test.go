@@ -11,8 +11,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/release"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,13 +27,13 @@ var secretGVR = corev1.SchemeGroupVersion.WithResource("secrets")
 
 // helmRevision is the Secret Helm's storage driver writes for one revision of
 // a release.
-func helmRevision(namespace, name string, version int, status release.Status) *corev1.Secret {
+func helmRevision(namespace, name string, version int, status releasecommon.Status) *corev1.Secret {
 	return helmRevisionStoredAs(namespace, "sh.helm.release.v1."+name+".v"+strconv.Itoa(version), name, version, status)
 }
 
 // helmRevisionStoredAs is helmRevision under an explicit Secret name, so a
 // test can move one Secret between releases.
-func helmRevisionStoredAs(namespace, secretName, name string, version int, status release.Status) *corev1.Secret {
+func helmRevisionStoredAs(namespace, secretName, name string, version int, status releasecommon.Status) *corev1.Secret {
 	payload, _ := json.Marshal(&release.Release{
 		Name: name, Namespace: namespace, Version: version,
 		Info:  &release.Info{Status: status, Description: "revision " + strconv.Itoa(version)},
@@ -90,19 +91,19 @@ func TestHelmReleaseLifecycleReachesTheReleaseTable(t *testing.T) {
 	scope := "namespace:team-a"
 	sub := h.subscribe(t, "namespace-helm", scope)
 
-	server.Create(t, helmRevision("team-a", "web", 1, release.StatusDeployed))
+	server.Create(t, helmRevision("team-a", "web", 1, releasecommon.StatusDeployed))
 	awaitHelmRows(t, h, sub, scope, map[string]string{"team-a/web": "1 deployed"})
 
-	server.Update(t, helmRevision("team-a", "web", 1, release.StatusSuperseded))
-	server.Create(t, helmRevision("team-a", "web", 2, release.StatusDeployed))
+	server.Update(t, helmRevision("team-a", "web", 1, releasecommon.StatusSuperseded))
+	server.Create(t, helmRevision("team-a", "web", 2, releasecommon.StatusDeployed))
 	awaitHelmRows(t, h, sub, scope, map[string]string{"team-a/web": "2 deployed"})
 
-	server.Update(t, helmRevision("team-a", "web", 2, release.StatusSuperseded))
-	server.Create(t, helmRevision("team-a", "web", 3, release.StatusDeployed))
+	server.Update(t, helmRevision("team-a", "web", 2, releasecommon.StatusSuperseded))
+	server.Create(t, helmRevision("team-a", "web", 3, releasecommon.StatusDeployed))
 	awaitHelmRows(t, h, sub, scope, map[string]string{"team-a/web": "3 deployed"})
 
 	for version := 1; version <= 3; version++ {
-		server.Delete(t, helmRevision("team-a", "web", version, release.StatusSuperseded))
+		server.Delete(t, helmRevision("team-a", "web", version, releasecommon.StatusSuperseded))
 	}
 	awaitHelmRows(t, h, sub, scope, map[string]string{})
 }
@@ -113,12 +114,12 @@ func TestHelmRevisionMovingBetweenReleasesUpdatesBoth(t *testing.T) {
 	h := newIngestHarness(t)
 	secrets := h.store(t, secretGVR)
 	sub := h.subscribe(t, "namespace-helm", "namespace:team-a")
-	stored := helmRevisionStoredAs("team-a", "release-record", "web", 1, release.StatusDeployed)
+	stored := helmRevisionStoredAs("team-a", "release-record", "web", 1, releasecommon.StatusDeployed)
 	stored.ResourceVersion = "1"
 	require.NoError(t, secrets.Add(stored))
 	awaitHelmRows(t, h, sub, "namespace:team-a", map[string]string{"team-a/web": "1 deployed"})
 
-	moved := helmRevisionStoredAs("team-a", "release-record", "api", 1, release.StatusDeployed)
+	moved := helmRevisionStoredAs("team-a", "release-record", "api", 1, releasecommon.StatusDeployed)
 	moved.ResourceVersion = "2"
 	require.NoError(t, secrets.Update(moved))
 	awaitHelmRows(t, h, sub, "namespace:team-a", map[string]string{"team-a/api": "1 deployed"})
@@ -131,20 +132,20 @@ func TestHelmRevisionMovingBetweenReleasesUpdatesBoth(t *testing.T) {
 func TestHelmRelistRingsEachAffectedScopeOnce(t *testing.T) {
 	server := newReflectorAPIServer(t)
 	h := newReflectorHarness(t, server, "").ingestHarness()
-	server.Create(t, helmRevision("team-a", "web", 1, release.StatusDeployed))
-	server.Create(t, helmRevision("team-b", "db", 1, release.StatusSuperseded))
-	server.Create(t, helmRevision("team-b", "db", 2, release.StatusDeployed))
-	server.Create(t, helmRevision("team-c", "cache", 1, release.StatusDeployed))
+	server.Create(t, helmRevision("team-a", "web", 1, releasecommon.StatusDeployed))
+	server.Create(t, helmRevision("team-b", "db", 1, releasecommon.StatusSuperseded))
+	server.Create(t, helmRevision("team-b", "db", 2, releasecommon.StatusDeployed))
+	server.Create(t, helmRevision("team-c", "cache", 1, releasecommon.StatusDeployed))
 	require.Eventually(t, func() bool { return len(helmRows(t, h, "namespace:all")) == 3 }, 10*time.Second, 20*time.Millisecond)
 	teamA := h.subscribe(t, "namespace-helm", "namespace:team-a")
 	teamB := h.subscribe(t, "namespace-helm", "namespace:team-b")
 	teamC := h.subscribe(t, "namespace-helm", "namespace:team-c")
 
 	server.WatchGap(t, func() {
-		server.Update(t, helmRevision("team-a", "web", 1, release.StatusSuperseded))
-		server.Create(t, helmRevision("team-a", "web", 2, release.StatusDeployed))
-		server.Delete(t, helmRevision("team-b", "db", 1, release.StatusSuperseded))
-		server.Delete(t, helmRevision("team-b", "db", 2, release.StatusDeployed))
+		server.Update(t, helmRevision("team-a", "web", 1, releasecommon.StatusSuperseded))
+		server.Create(t, helmRevision("team-a", "web", 2, releasecommon.StatusDeployed))
+		server.Delete(t, helmRevision("team-b", "db", 1, releasecommon.StatusSuperseded))
+		server.Delete(t, helmRevision("team-b", "db", 2, releasecommon.StatusDeployed))
 	})
 
 	for _, ring := range []struct {
@@ -172,8 +173,8 @@ func TestHelmRelistRingsEachAffectedScopeOnce(t *testing.T) {
 // serves every unchanged release.
 func TestHelmReleasesSurviveARewarmWithoutSecretChanges(t *testing.T) {
 	server := newReflectorAPIServer(t)
-	server.Create(t, helmRevision("team-a", "web", 1, release.StatusDeployed))
-	server.Create(t, helmRevision("team-b", "db", 1, release.StatusDeployed))
+	server.Create(t, helmRevision("team-a", "web", 1, releasecommon.StatusDeployed))
+	server.Create(t, helmRevision("team-b", "db", 1, releasecommon.StatusDeployed))
 	before := newReflectorHarness(t, server, "")
 	require.Eventually(t, func() bool { return len(helmRows(t, before.ingestHarness(), "namespace:all")) == 2 }, 10*time.Second, 20*time.Millisecond)
 	spill := t.TempDir()
@@ -190,16 +191,16 @@ func TestHelmReleasesSurviveARewarmWithoutSecretChanges(t *testing.T) {
 func TestHelmRewarmAfterExpiredVersionServesTheRelistedReleases(t *testing.T) {
 	server := newReflectorAPIServer(t)
 	before := newReflectorHarness(t, server, "")
-	server.Create(t, helmRevision("team-a", "web", 1, release.StatusDeployed))
-	server.Create(t, helmRevision("team-b", "db", 1, release.StatusDeployed))
+	server.Create(t, helmRevision("team-a", "web", 1, releasecommon.StatusDeployed))
+	server.Create(t, helmRevision("team-b", "db", 1, releasecommon.StatusDeployed))
 	require.Eventually(t, func() bool { return len(helmRows(t, before.ingestHarness(), "namespace:all")) == 2 }, 10*time.Second, 20*time.Millisecond)
 	spill := t.TempDir()
 	require.NoError(t, before.subsystem.IngestManager.SpillStores(spill))
 	before.stop()
 	server.WatchGap(t, func() {
-		server.Update(t, helmRevision("team-a", "web", 1, release.StatusSuperseded))
-		server.Create(t, helmRevision("team-a", "web", 2, release.StatusDeployed))
-		server.Delete(t, helmRevision("team-b", "db", 1, release.StatusDeployed))
+		server.Update(t, helmRevision("team-a", "web", 1, releasecommon.StatusSuperseded))
+		server.Create(t, helmRevision("team-a", "web", 2, releasecommon.StatusDeployed))
+		server.Delete(t, helmRevision("team-b", "db", 1, releasecommon.StatusDeployed))
 	})
 
 	after := newReflectorHarness(t, server, spill)
@@ -218,7 +219,7 @@ func TestScopedIdentitySeesHelmReleasesInItsNamespaces(t *testing.T) {
 		return true
 	}, "team-a")
 	secrets := h.store(t, secretGVR)
-	stored := helmRevision("team-a", "web", 1, release.StatusDeployed)
+	stored := helmRevision("team-a", "web", 1, releasecommon.StatusDeployed)
 	stored.ResourceVersion = "1"
 	require.NoError(t, secrets.PartitionView("team-a").Replace([]interface{}{stored}, "1"))
 

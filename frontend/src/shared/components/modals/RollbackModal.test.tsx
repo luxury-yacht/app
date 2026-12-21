@@ -303,6 +303,33 @@ describe('RollbackModal', () => {
     expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('rolls back once when confirmed again while the rollback runs', async () => {
+    backendMocks.GetRevisionHistory.mockResolvedValue([
+      makeRevision(2, true),
+      makeRevision(1, false),
+    ]);
+    let finishRollback: () => void = () => undefined;
+    backendMocks.RunObjectAction.mockReturnValue(
+      new Promise((resolve) => {
+        finishRollback = () => resolve({});
+      })
+    );
+    await renderModal();
+    const click = async (selector: string) => {
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>(selector)?.click();
+      });
+    };
+    await click('.rollback-modal-footer .button.warning');
+
+    await click('.confirmation-modal-footer .button.warning');
+    await click('.confirmation-modal-footer .button.warning');
+    expect(backendMocks.RunObjectAction).toHaveBeenCalledTimes(1);
+
+    await act(async () => finishRollback());
+    expect(defaultProps.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('does not name a current revision when the history marks none', async () => {
     backendMocks.GetRevisionHistory.mockResolvedValue([
       makeRevision(2, false),

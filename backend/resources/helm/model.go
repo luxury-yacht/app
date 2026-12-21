@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
-	"helm.sh/helm/v3/pkg/release"
+	release "helm.sh/helm/v4/pkg/release/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -58,7 +58,7 @@ func BuildResourceModel(
 		if rel.Info != nil {
 			state, description = rel.Info.Status.String(), rel.Info.Description
 			if !rel.Info.FirstDeployed.IsZero() {
-				created = metav1.NewTime(rel.Info.FirstDeployed.Time)
+				created = metav1.NewTime(rel.Info.FirstDeployed)
 			}
 		}
 	}
@@ -101,7 +101,7 @@ func populateReleaseFacts(facts *Facts, rel *release.Release) {
 	if rel.Info != nil {
 		facts.RawStatus = rel.Info.Status.String()
 		if !rel.Info.LastDeployed.IsZero() {
-			updated := metav1.NewTime(rel.Info.LastDeployed.Time)
+			updated := metav1.NewTime(rel.Info.LastDeployed)
 			facts.Updated = &updated
 		}
 		facts.Description = rel.Info.Description
@@ -138,7 +138,7 @@ func helmRevisionFacts(revision *release.Release) HelmRevisionFacts {
 		facts.Status = revision.Info.Status.String()
 		facts.Description = revision.Info.Description
 		if !revision.Info.LastDeployed.IsZero() {
-			updated := metav1.NewTime(revision.Info.LastDeployed.Time)
+			updated := metav1.NewTime(revision.Info.LastDeployed)
 			facts.Updated = &updated
 		}
 	}

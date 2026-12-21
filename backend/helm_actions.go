@@ -16,16 +16,18 @@ import (
 	"github.com/luxury-yacht/app/backend/resources/helm"
 )
 
-func (g *ResourceGateway) deleteHelmReleaseAction(target ObjectActionTargetRef) error {
+// deleteHelmReleaseAction uninstalls a release. It returns a message naming
+// the objects Helm left in the cluster, or "" when it left none.
+func (g *ResourceGateway) deleteHelmReleaseAction(target ObjectActionTargetRef) (string, error) {
 	if !resourcemodel.IsHelmReleaseGVK(objectActionTargetGVK(target)) {
-		return errUnsupportedActionTarget(ObjectActionDelete, target, resourcemodel.HelmReleaseGVK.GroupVersion().String(), resourcemodel.HelmReleaseGVK.Kind)
+		return "", errUnsupportedActionTarget(ObjectActionDelete, target, resourcemodel.HelmReleaseGVK.GroupVersion().String(), resourcemodel.HelmReleaseGVK.Kind)
 	}
 	if err := requireNamespacedObject(target.Namespace, target.Name); err != nil {
-		return err
+		return "", err
 	}
 	deps, selectionKey, err := g.resolveClusterDependencies(target.ClusterID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ctx := g.CtxOrBackground()
 	if err := requireAnyResourcePermission(ctx, deps,
@@ -42,13 +44,14 @@ func (g *ResourceGateway) deleteHelmReleaseAction(target ObjectActionTargetRef) 
 			Verb:      "delete",
 		},
 	); err != nil {
-		return err
+		return "", err
 	}
-	if err := helm.NewService(helm.Dependencies{Common: deps}).DeleteRelease(target.Namespace, target.Name); err != nil {
-		return err
+	leftBehind, err := helm.NewService(helm.Dependencies{Common: deps}).DeleteRelease(target.Namespace, target.Name)
+	if err != nil {
+		return "", err
 	}
 	g.invalidateHelmCache(selectionKey, target.Namespace, target.Name)
-	return nil
+	return leftBehind, nil
 }
 
 // rollbackHelmReleaseAction rolls a release back to a stored revision. Helm

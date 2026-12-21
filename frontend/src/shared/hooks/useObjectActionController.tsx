@@ -17,6 +17,7 @@ import {
 import {
   buildObjectActionTarget,
   type FinalizerPath,
+  type ObjectActionResponse,
   runCronJobSuspend,
   runCronJobTrigger,
   runObjectDelete,
@@ -42,7 +43,6 @@ import type {
 } from '@shared/actions/objectActionPolicy';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import ConfirmationModal, {
-  type ConfirmationModalTarget,
   type ConfirmationModalTargetDetail,
 } from '@shared/components/modals/ConfirmationModal';
 import RollbackModal from '@shared/components/modals/RollbackModal';
@@ -60,6 +60,7 @@ import {
   type ObjectActionHandlers,
 } from '@shared/hooks/useObjectActions';
 import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
+import { buildCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
 import { useCallback, useMemo, useState } from 'react';
 import {
   type PermissionCheck,
@@ -67,6 +68,7 @@ import {
   queryPermissionChecks,
   useUserPermissions,
 } from '@/core/capabilities';
+import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
 import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuard';
 import type { KubernetesObjectReference } from '@/types/view-state';
@@ -112,14 +114,19 @@ interface ScaleState {
   error: string | null;
 }
 
+type ConfirmedAction = 'restart' | 'delete' | 'trigger' | 'scale' | 'removeFinalizer';
+
 interface ConfirmationSpec {
+  action: ConfirmedAction;
   title: string;
-  target: ConfirmationModalTarget;
+  target: ObjectActionData;
   targetDetail?: ConfirmationModalTargetDetail;
   message?: string;
   notice?: string;
   warning?: string;
   confirmText: string;
+  /** Replaces confirmText while the confirmed action runs. */
+  runningText: string;
   confirmButtonClass?: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -130,10 +137,12 @@ const restartConfirmation = (
   onConfirm: () => void,
   onCancel: () => void
 ): ConfirmationSpec => ({
+  action: 'restart',
   title: `Restart ${target.kind || 'Workload'}`,
   target,
   message: 'This will perform a rolling restart of all pods.',
   confirmText: 'Restart',
+  runningText: 'Restarting…',
   confirmButtonClass: 'danger',
   onConfirm,
   onCancel,
@@ -159,11 +168,13 @@ const deleteConfirmation = (
   onCancel: () => void
 ): ConfirmationSpec => {
   return {
+    action: 'delete',
     title: `Delete ${target.kind || 'Resource'}`,
     target,
     message: 'This action cannot be undone.',
     warning: nodeRemovalWarning(isDrainableNode(target) ? 1 : 0),
     confirmText: 'Delete',
+    runningText: 'Deleting…',
     confirmButtonClass: 'danger',
     onConfirm,
     onCancel,
@@ -175,10 +186,12 @@ const triggerConfirmation = (
   onConfirm: () => void,
   onCancel: () => void
 ): ConfirmationSpec => ({
+  action: 'trigger',
   title: 'Trigger CronJob',
   target,
   message: 'This will create a new Job immediately.',
   confirmText: 'Trigger',
+  runningText: 'Triggering…',
   confirmButtonClass: undefined,
   onConfirm,
   onCancel,
@@ -189,10 +202,12 @@ const scaleToZeroConfirmation = (
   onConfirm: () => void,
   onCancel: () => void
 ): ConfirmationSpec => ({
+  action: 'scale',
   title: 'Scale to 0',
   target: object,
   warning: 'This will stop currently running pods for this workload.',
   confirmText: 'Scale to 0',
+  runningText: 'Scaling…',
   confirmButtonClass: 'danger',
   onConfirm,
   onCancel,
@@ -227,6 +242,7 @@ const finalizerRemovalConfirmation = (
   onConfirm: () => void,
   onCancel: () => void
 ): ConfirmationSpec => ({
+  action: 'removeFinalizer',
   title: 'Remove Finalizer',
   target: object,
   targetDetail: { label: 'Finalizer', value: finalizer },
@@ -236,6 +252,7 @@ const finalizerRemovalConfirmation = (
   warning:
     'This may leave objects in an unknown or bad state. Only continue if the responsible controller cannot complete cleanup.',
   confirmText: 'Remove',
+  runningText: 'Removing…',
   confirmButtonClass: 'danger',
   onConfirm,
   onCancel,
@@ -496,9 +513,11 @@ const buildNavigationHandlers = ({
 interface ActionExecutionOptions {
   object: ObjectActionData;
   action: string;
-  execute: () => Promise<unknown>;
+  // null when the panel's mutation guard held the action back.
+  execute: () => Promise<ObjectActionResponse | null>;
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
   onSettled?: () => void;
+  resolveClusterName: (clusterId: string) => string | undefined;
 }
 
 const executeObjectAction = async ({
@@ -507,16 +526,64 @@ const executeObjectAction = async ({
   execute,
   onAfterAction,
   onSettled,
+  resolveClusterName,
 }: ActionExecutionOptions): Promise<void> => {
   try {
-    await execute();
+    const response = await execute();
     onAfterAction?.(object, action);
+    // The action succeeded but left work undone, such as objects a Helm
+    // release delete left in the cluster; the user has to read it. The notice
+    // stays until dismissed, and objects with the same name can exist on
+    // several clusters, so it names the cluster.
+    if (response?.warning) {
+      const cluster = resolveClusterName(object.clusterId) ?? object.clusterId;
+      errorHandler.warn(`On cluster ${cluster}: ${response.warning}`, {
+        title: 'Completed with warnings',
+        autoDismiss: false,
+        context: { action, clusterId: object.clusterId, kind: object.kind, name: object.name },
+      });
+    }
   } catch (error) {
     errorHandler.handle(error, { action, kind: object.kind, name: object.name });
   } finally {
     onSettled?.();
   }
 };
+
+const runningActionKey = (action: ConfirmedAction, object: ObjectActionData): string =>
+  `${action}:${buildCanonicalObjectRowKey(object)}`;
+
+/**
+ * Runs confirmed actions and says which are still running. An action can take
+ * minutes (a Helm chart hook) and its dialog can be closed and opened again
+ * meanwhile, so the running state belongs to the object and not to the dialog.
+ */
+const useConfirmedActions = () => {
+  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set());
+  const runConfirmedAction = useCallback(
+    async (options: ActionExecutionOptions & { action: ConfirmedAction }): Promise<void> => {
+      const key = runningActionKey(options.action, options.object);
+      setRunning((current) => new Set(current).add(key));
+      try {
+        await executeObjectAction(options);
+      } finally {
+        setRunning((current) => new Set([...current].filter((entry) => entry !== key)));
+      }
+    },
+    []
+  );
+  return { running, runConfirmedAction };
+};
+
+/** Closes the dialog of a finished action, unless it now asks about another object. */
+const closeDialogFor =
+  <T,>(object: ObjectActionData, objectOf: (target: T) => ObjectActionData) =>
+  (current: T | null): T | null =>
+    current && buildCanonicalObjectRowKey(objectOf(current)) !== buildCanonicalObjectRowKey(object)
+      ? current
+      : null;
+
+const itself = (object: ObjectActionData): ObjectActionData => object;
 
 interface DefaultHandlerSetters {
   setRestartTarget: (object: ObjectActionData) => void;
@@ -528,6 +595,7 @@ interface DefaultHandlerSetters {
   setFileCopyTarget: (target: FileCopyTarget) => void;
   setTriggerTarget: (object: ObjectActionData) => void;
   executeMutation: (execute: () => Promise<unknown>) => Promise<unknown>;
+  resolveClusterName: (clusterId: string) => string | undefined;
 }
 
 const buildDefaultActionHandlers = (
@@ -557,6 +625,7 @@ const buildDefaultActionHandlers = (
           action: 'scale',
           execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       ),
     onDelete: () => setters.setDeleteTarget(object),
@@ -580,6 +649,7 @@ const buildDefaultActionHandlers = (
           action: 'familyAction',
           execute: () => runObjectFamilyAction(familyActionTargetFor(object), familyActionId),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       ),
     onSuspendToggle: () => {
@@ -591,6 +661,7 @@ const buildDefaultActionHandlers = (
           action,
           execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
           onAfterAction,
+          resolveClusterName: setters.resolveClusterName,
         })
       );
     },
@@ -669,6 +740,7 @@ export const useObjectActionController = ({
   const panelWindowRole = usePanelWindowRole();
   const { available: navigateToViewAvailable, navigateToView } = useNavigateToView();
   const navigateFallbackAvailable = panelWindowRole === null || navigateToViewAvailable;
+  const resolveClusterName = useClusterNameResolver();
   const [restartTarget, setRestartTarget] = useState<ObjectActionData | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ObjectActionData | null>(null);
   const [triggerTarget, setTriggerTarget] = useState<ObjectActionData | null>(null);
@@ -688,6 +760,8 @@ export const useObjectActionController = ({
     panelId,
     actionLoading
   );
+
+  const { running, runConfirmedAction } = useConfirmedActions();
 
   const closeScale = useCallback(() => {
     if (scaleState.loading) {
@@ -734,6 +808,7 @@ export const useObjectActionController = ({
             setFileCopyTarget,
             setTriggerTarget,
             executeMutation,
+            resolveClusterName,
           },
         }),
         permissions,
@@ -757,6 +832,7 @@ export const useObjectActionController = ({
       navigateFallbackAvailable,
       useDefaultHandlers,
       executeMutation,
+      resolveClusterName,
     ]
   );
 
@@ -765,21 +841,22 @@ export const useObjectActionController = ({
     if (!object) {
       return;
     }
-    await executeObjectAction({
+    await runConfirmedAction({
       object,
       action: 'restart',
       execute: () => executeMutation(() => runObjectRestart(actionTargetFor(object, 'restart'))),
       onAfterAction,
-      onSettled: () => setRestartTarget(null),
+      onSettled: () => setRestartTarget(closeDialogFor(object, itself)),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, restartTarget]);
+  }, [executeMutation, onAfterAction, resolveClusterName, restartTarget, runConfirmedAction]);
 
   const confirmDelete = useCallback(async () => {
     const object = deleteTarget;
     if (!object) {
       return;
     }
-    await executeObjectAction({
+    await runConfirmedAction({
       object,
       action: 'delete',
       execute: () => executeMutation(() => runObjectDelete(actionTargetFor(object, 'delete'))),
@@ -787,23 +864,32 @@ export const useObjectActionController = ({
         onAfterDelete?.(object);
         onAfterAction?.(object, 'delete');
       },
-      onSettled: () => setDeleteTarget(null),
+      onSettled: () => setDeleteTarget(closeDialogFor(object, itself)),
+      resolveClusterName,
     });
-  }, [deleteTarget, executeMutation, onAfterAction, onAfterDelete]);
+  }, [
+    deleteTarget,
+    executeMutation,
+    onAfterAction,
+    onAfterDelete,
+    resolveClusterName,
+    runConfirmedAction,
+  ]);
 
   const confirmTrigger = useCallback(async () => {
     const object = triggerTarget;
     if (!object) {
       return;
     }
-    await executeObjectAction({
+    await runConfirmedAction({
       object,
       action: 'trigger',
       execute: () => executeMutation(() => runCronJobTrigger(actionTargetFor(object, 'trigger'))),
       onAfterAction,
-      onSettled: () => setTriggerTarget(null),
+      onSettled: () => setTriggerTarget(closeDialogFor(object, itself)),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, triggerTarget]);
+  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, triggerTarget]);
 
   const applyScaleValue = useCallback(
     async (replicas: number) => {
@@ -835,15 +921,16 @@ export const useObjectActionController = ({
       return;
     }
     const { object, replicas } = confirmation;
-    await executeObjectAction({
+    await runConfirmedAction({
       object,
       action: 'scale',
       execute: () =>
         executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas)),
       onAfterAction,
-      onSettled: () => setScaleConfirmation(null),
+      onSettled: () => setScaleConfirmation(closeDialogFor(object, (scale) => scale.object)),
+      resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, scaleConfirmation]);
+  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, scaleConfirmation]);
 
   const requestFinalizerRemoval = useCallback(
     (
@@ -863,7 +950,7 @@ export const useObjectActionController = ({
       return;
     }
     const { object, finalizer, path } = target;
-    await executeObjectAction({
+    await runConfirmedAction({
       object,
       action: 'removeFinalizer',
       execute: () =>
@@ -871,9 +958,17 @@ export const useObjectActionController = ({
           runObjectFinalizerRemoval(actionTargetFor(object, 'remove finalizer'), finalizer, path)
         ),
       onAfterAction,
-      onSettled: () => setFinalizerRemovalTarget(null),
+      onSettled: () =>
+        setFinalizerRemovalTarget(closeDialogFor(object, (removal) => removal.object)),
+      resolveClusterName,
     });
-  }, [executeMutation, finalizerRemovalTarget, onAfterAction]);
+  }, [
+    executeMutation,
+    finalizerRemovalTarget,
+    onAfterAction,
+    resolveClusterName,
+    runConfirmedAction,
+  ]);
 
   const confirmation = useMemo((): ConfirmationSpec | null => {
     if (finalizerRemovalTarget) {
@@ -909,6 +1004,10 @@ export const useObjectActionController = ({
     triggerTarget,
   ]);
 
+  const confirming =
+    confirmation !== null &&
+    running.has(runningActionKey(confirmation.action, confirmation.target));
+
   const modals = useMemo(
     () => (
       <>
@@ -920,7 +1019,10 @@ export const useObjectActionController = ({
           message={confirmation?.message}
           notice={confirmation?.notice}
           warning={confirmation?.warning}
-          confirmText={confirmation?.confirmText ?? 'Confirm'}
+          confirmText={
+            (confirming ? confirmation?.runningText : confirmation?.confirmText) ?? 'Confirm'
+          }
+          busy={confirming}
           cancelText="Cancel"
           confirmButtonClass={confirmation?.confirmButtonClass}
           onConfirm={confirmation?.onConfirm ?? (() => undefined)}
@@ -971,6 +1073,7 @@ export const useObjectActionController = ({
     [
       closeScale,
       confirmation,
+      confirming,
       confirmScale,
       fileCopyTarget,
       portForwardTarget,

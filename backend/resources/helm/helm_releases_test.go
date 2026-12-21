@@ -14,22 +14,25 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/kube"
-	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage"
-	"helm.sh/helm/v3/pkg/storage/driver"
-	helmTime "helm.sh/helm/v3/pkg/time"
+	"helm.sh/helm/v4/pkg/action"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/kube"
+	releaseapi "helm.sh/helm/v4/pkg/release"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -81,45 +84,66 @@ var helmTestResourceResolver = testResourceResolver{
 	},
 }
 
-type fakeKubeClient struct{}
-
-func (fakeKubeClient) Create(kube.ResourceList) (*kube.Result, error) { return &kube.Result{}, nil }
-func (fakeKubeClient) Wait(kube.ResourceList, time.Duration) error    { return nil }
-func (fakeKubeClient) WaitWithJobs(kube.ResourceList, time.Duration) error {
-	return nil
+// fakeKubeClient accepts every change. waiter, when set, replaces the waiter
+// that reports hooks done at once.
+type fakeKubeClient struct {
+	waiter kube.Waiter
 }
-func (fakeKubeClient) Delete(kube.ResourceList) (*kube.Result, []error) {
+
+func (fakeKubeClient) Get(kube.ResourceList, bool) (map[string][]runtime.Object, error) {
+	return map[string][]runtime.Object{}, nil
+}
+func (fakeKubeClient) Create(kube.ResourceList, ...kube.ClientCreateOption) (*kube.Result, error) {
 	return &kube.Result{}, nil
 }
-func (fakeKubeClient) WatchUntilReady(kube.ResourceList, time.Duration) error { return nil }
-func (fakeKubeClient) Update(kube.ResourceList, kube.ResourceList, bool) (*kube.Result, error) {
+func (fakeKubeClient) Delete(kube.ResourceList, metav1.DeletionPropagation) (*kube.Result, []error) {
+	return &kube.Result{}, nil
+}
+func (fakeKubeClient) Update(kube.ResourceList, kube.ResourceList, ...kube.ClientUpdateOption) (*kube.Result, error) {
 	return &kube.Result{}, nil
 }
 func (fakeKubeClient) Build(io.Reader, bool) (kube.ResourceList, error) {
 	return kube.ResourceList{}, nil
 }
-func (fakeKubeClient) WaitAndGetCompletedPodPhase(string, time.Duration) (corev1.PodPhase, error) {
-	return corev1.PodSucceeded, nil
+func (fakeKubeClient) BuildTable(io.Reader, bool) (kube.ResourceList, error) {
+	return kube.ResourceList{}, nil
 }
-func (fakeKubeClient) IsReachable() error                                   { return nil }
-func (fakeKubeClient) WaitForDelete(kube.ResourceList, time.Duration) error { return nil }
-func (fakeKubeClient) UpdateThreeWayMerge(kube.ResourceList, kube.ResourceList, bool) (*kube.Result, error) {
-	return &kube.Result{}, nil
-}
+func (fakeKubeClient) IsReachable() error { return nil }
 func (fakeKubeClient) GetPodList(string, metav1.ListOptions) (*corev1.PodList, error) {
 	return &corev1.PodList{}, nil
 }
 func (fakeKubeClient) OutputContainerLogsForPodList(*corev1.PodList, string, func(string, string, string) io.Writer) error {
 	return nil
 }
-func (fakeKubeClient) DeleteWithPropagationPolicy(kube.ResourceList, metav1.DeletionPropagation) (*kube.Result, []error) {
-	return &kube.Result{}, nil
+
+// GetWaiter refuses every strategy but the one the helm CLI defaults to: the
+// others hold a delete or rollback until every object is gone or ready, and
+// Helm's own client refuses an unset one.
+func (c fakeKubeClient) GetWaiter(strategy kube.WaitStrategy) (kube.Waiter, error) {
+	if strategy != kube.HookOnlyStrategy {
+		return nil, fmt.Errorf("unexpected wait strategy %q", strategy)
+	}
+	if c.waiter != nil {
+		return c.waiter, nil
+	}
+	return fakeWaiter{}, nil
 }
-func (fakeKubeClient) Get(kube.ResourceList, bool) (map[string][]runtime.Object, error) {
-	return map[string][]runtime.Object{}, nil
+
+// fakeWaiter reports every hook finished with hookErr, recording how long Helm
+// would have waited for it.
+type fakeWaiter struct {
+	hookErr      error
+	hookTimeouts *[]time.Duration
 }
-func (fakeKubeClient) BuildTable(io.Reader, bool) (kube.ResourceList, error) {
-	return kube.ResourceList{}, nil
+
+func (fakeWaiter) Wait(kube.ResourceList, time.Duration) error          { return nil }
+func (fakeWaiter) WaitWithJobs(kube.ResourceList, time.Duration) error  { return nil }
+func (fakeWaiter) WaitForDelete(kube.ResourceList, time.Duration) error { return nil }
+func (w fakeWaiter) WatchUntilReady(_ kube.ResourceList, timeout time.Duration) error {
+	if w.hookTimeouts != nil {
+		*w.hookTimeouts = append(*w.hookTimeouts, timeout)
+	}
+	return w.hookErr
 }
 
 func TestExtractResourcesFromManifestDoesNotDefaultClusterScopedNamespace(t *testing.T) {
@@ -171,7 +195,7 @@ metadata:
 	current.Labels = map[string]string{"owner": "platform"}
 
 	previous := buildTestRelease("demo", "default", 1, now.Add(-6*time.Hour), now.Add(-5*time.Hour))
-	previous.Info.Status = release.StatusSuperseded
+	previous.Info.Status = releasecommon.StatusSuperseded
 	previous.Info.Description = "Initial install"
 	previous.Manifest = current.Manifest
 
@@ -230,7 +254,6 @@ func TestReleaseDetailsReturnsErrorWhenReleaseMissing(t *testing.T) {
 			return &action.Configuration{
 				Releases:   store,
 				KubeClient: &fakeKubeClient{},
-				Log:        func(string, ...interface{}) {},
 			}, nil
 		},
 	})
@@ -316,7 +339,6 @@ func newHelmServiceWithReleases(t *testing.T, namespace string, releases ...*rel
 		return &action.Configuration{
 			Releases:   store,
 			KubeClient: &fakeKubeClient{},
-			Log:        func(string, ...interface{}) {},
 		}, nil
 	}
 
@@ -356,9 +378,9 @@ func buildTestRelease(name, namespace string, version int, first, last time.Time
 		Manifest: "",
 		Version:  version,
 		Info: &release.Info{
-			FirstDeployed: helmTime.Time{Time: first},
-			LastDeployed:  helmTime.Time{Time: last},
-			Status:        release.StatusDeployed,
+			FirstDeployed: first,
+			LastDeployed:  last,
+			Status:        releasecommon.StatusDeployed,
 			Description:   "Deploy succeeded",
 			Notes:         "Chart deployed",
 		},
@@ -393,7 +415,7 @@ func TestReleaseManifestInitError(t *testing.T) {
 
 	_, _, err := service.ReleaseManifest("default", "web")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "Kubernetes cluster unreachable")
+	require.Contains(t, err.Error(), "cluster unreachable")
 }
 
 func TestReleaseDetailsEnsureClientError(t *testing.T) {
@@ -424,7 +446,7 @@ func TestDeleteReleaseEnsureClientError(t *testing.T) {
 		EnsureClient: func(string) error { return fmt.Errorf("ensure") },
 	}})
 
-	err := service.DeleteRelease("default", "demo")
+	_, err := service.DeleteRelease("default", "demo")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "ensure")
 }
@@ -464,7 +486,7 @@ func TestDeleteReleaseReportsSetupFailures(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logger := &recordingHelmLogger{}
-			err := NewService(tt.deps(logger)).DeleteRelease("default", "demo")
+			_, err := NewService(tt.deps(logger)).DeleteRelease("default", "demo")
 
 			require.ErrorIs(t, err, setupErr)
 			require.ErrorIs(t, logger.cause, setupErr, "the setup failure is reported")
@@ -485,13 +507,12 @@ func TestDeleteReleaseRemovesRelease(t *testing.T) {
 		ActionConfigFactory: func(*cli.EnvSettings, string) (*action.Configuration, error) {
 			return &action.Configuration{
 				Releases:   store,
-				Log:        func(string, ...interface{}) {},
 				KubeClient: &fakeKubeClient{},
 			}, nil
 		},
 	})
 
-	err := service.DeleteRelease("default", "demo")
+	_, err := service.DeleteRelease("default", "demo")
 	require.NoError(t, err)
 
 	_, err = store.Get("demo", 1)
@@ -509,13 +530,12 @@ func TestDeleteReleaseMissingReturnsError(t *testing.T) {
 		ActionConfigFactory: func(*cli.EnvSettings, string) (*action.Configuration, error) {
 			return &action.Configuration{
 				Releases:   store,
-				Log:        func(string, ...interface{}) {},
 				KubeClient: &fakeKubeClient{},
 			}, nil
 		},
 	})
 
-	err := service.DeleteRelease("default", "missing")
+	_, err := service.DeleteRelease("default", "missing")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to delete Helm release")
 	require.Error(t, logger.cause)
@@ -540,7 +560,6 @@ func TestReleaseManifestReturnsContent(t *testing.T) {
 		ActionConfigFactory: func(*cli.EnvSettings, string) (*action.Configuration, error) {
 			return &action.Configuration{
 				Releases:   store,
-				Log:        func(string, ...interface{}) {},
 				KubeClient: &fakeKubeClient{},
 			}, nil
 		},
@@ -552,26 +571,18 @@ func TestReleaseManifestReturnsContent(t *testing.T) {
 	require.Equal(t, 6, revision)
 }
 
-// hookWaitRecorder records how long Helm may wait for a hook to finish.
-type hookWaitRecorder struct {
-	fakeKubeClient
-	hookTimeouts []time.Duration
-}
-
-func (r *hookWaitRecorder) WatchUntilReady(_ kube.ResourceList, timeout time.Duration) error {
-	r.hookTimeouts = append(r.hookTimeouts, timeout)
-	return nil
-}
-
 // failingHookKubeClient stands in for a cluster where building a manifest
-// fails with buildErr, creating a chart hook's objects with createErr, every
-// hook job with hookErr, and deleting objects with deleteErr.
+// fails with buildErr, creating a chart hook's objects with createErr, and
+// deleting objects with deleteErr. A failing hook job is its waiter's.
 type failingHookKubeClient struct {
 	fakeKubeClient
 	buildErr  error
 	createErr error
-	hookErr   error
 	deleteErr error
+}
+
+func hooksFailWith(err error) failingHookKubeClient {
+	return failingHookKubeClient{fakeKubeClient: fakeKubeClient{waiter: fakeWaiter{hookErr: err}}}
 }
 
 func (c failingHookKubeClient) Build(reader io.Reader, validate bool) (kube.ResourceList, error) {
@@ -581,18 +592,14 @@ func (c failingHookKubeClient) Build(reader io.Reader, validate bool) (kube.Reso
 	return c.fakeKubeClient.Build(reader, validate)
 }
 
-func (c failingHookKubeClient) Create(resources kube.ResourceList) (*kube.Result, error) {
+func (c failingHookKubeClient) Create(resources kube.ResourceList, options ...kube.ClientCreateOption) (*kube.Result, error) {
 	if c.createErr != nil {
 		return nil, c.createErr
 	}
-	return c.fakeKubeClient.Create(resources)
+	return c.fakeKubeClient.Create(resources, options...)
 }
 
-func (c failingHookKubeClient) WatchUntilReady(kube.ResourceList, time.Duration) error {
-	return c.hookErr
-}
-
-func (c failingHookKubeClient) Delete(kube.ResourceList) (*kube.Result, []error) {
+func (c failingHookKubeClient) Delete(kube.ResourceList, metav1.DeletionPropagation) (*kube.Result, []error) {
 	if c.deleteErr != nil {
 		return &kube.Result{}, []error{c.deleteErr}
 	}
@@ -618,10 +625,10 @@ func TestReleaseDeleteFailedByChartHookIsNotAnAppError(t *testing.T) {
 			hookedRelease(rel, event)
 			require.NoError(t, store.Create(rel))
 			logger := &recordingHelmLogger{}
-			service := helmServiceOver(store, failingHookKubeClient{hookErr: jobFailed})
+			service := helmServiceOver(store, hooksFailWith(jobFailed))
 			service.deps.Common.Logger = logger
 
-			err := service.DeleteRelease("default", "demo")
+			_, err := service.DeleteRelease("default", "demo")
 
 			require.ErrorIs(t, err, jobFailed)
 			require.True(t, errorstatus.Classify(err).Expected, "chart hook failure reported as an app error")
@@ -632,8 +639,7 @@ func TestReleaseDeleteFailedByChartHookIsNotAnAppError(t *testing.T) {
 
 // A hook whose objects the cluster refuses to create fails the delete, before
 // or after the release's objects go. The refusal is the cluster's answer, but
-// a request only the app could have built wrong stays reportable, even after
-// Helm flattens a post-delete failure into text.
+// a request only the app could have built wrong stays reportable.
 func TestReleaseDeleteHookCreateFailureKeepsItsVerdict(t *testing.T) {
 	jobs := schema.GroupResource{Group: "batch", Resource: "jobs"}
 	for _, event := range []release.HookEvent{release.HookPreDelete, release.HookPostDelete} {
@@ -643,8 +649,8 @@ func TestReleaseDeleteHookCreateFailureKeepsItsVerdict(t *testing.T) {
 		}{
 			"denied by the cluster":            {apierrors.NewForbidden(jobs, "demo-hook", errors.New("quota exceeded")), true},
 			"request the server cannot accept": {apierrors.NewGenericServerResponse(415, "create", jobs, "demo-hook", "", 0, false), false},
-			// Helm's kube client aggregates one failure per resource with go-multierror.
-			"one of two resources the server cannot accept": {multierror.Append(nil,
+			// Helm's kube client joins one failure per resource.
+			"one of two resources the server cannot accept": {errors.Join(
 				apierrors.NewForbidden(jobs, "demo-hook", errors.New("quota exceeded")),
 				apierrors.NewGenericServerResponse(415, "create", jobs, "demo-hook-config", "", 0, false)), false},
 		} {
@@ -657,7 +663,7 @@ func TestReleaseDeleteHookCreateFailureKeepsItsVerdict(t *testing.T) {
 				service := helmServiceOver(store, failingHookKubeClient{createErr: tt.createErr})
 				service.deps.Common.Logger = logger
 
-				err := service.DeleteRelease("default", "demo")
+				_, err := service.DeleteRelease("default", "demo")
 
 				require.ErrorIs(t, err, tt.createErr)
 				require.Equal(t, tt.expected, errorstatus.Classify(err).Expected)
@@ -673,14 +679,14 @@ type failingDeleteDriver struct {
 	err error
 }
 
-func (d failingDeleteDriver) Delete(string) (*release.Release, error) { return nil, d.err }
+func (d failingDeleteDriver) Delete(string) (releaseapi.Releaser, error) { return nil, d.err }
 
 // After a post-delete hook fails, Helm still purges the release's records and
 // reports both failures as one. The hook's failure is the chart's, but a purge
 // that failed for the app's own reason stays reportable.
 func TestReleaseDeleteHookFailureKeepsPurgeFailureVerdict(t *testing.T) {
 	secrets := schema.GroupResource{Resource: "secrets"}
-	jobFailed := failingHookKubeClient{hookErr: errors.New("job demo-hook failed: BackoffLimitExceeded")}
+	jobFailed := hooksFailWith(errors.New("job demo-hook failed: BackoffLimitExceeded"))
 	// A hook the cluster refused is a Kubernetes answer, which alone would make
 	// the whole failure look expected.
 	hookDenied := failingHookKubeClient{createErr: apierrors.NewForbidden(schema.GroupResource{Group: "batch", Resource: "jobs"}, "demo-hook", errors.New("quota exceeded"))}
@@ -704,7 +710,7 @@ func TestReleaseDeleteHookFailureKeepsPurgeFailureVerdict(t *testing.T) {
 			service := helmServiceOver(store, tt.hooks)
 			service.deps.Common.Logger = logger
 
-			err := service.DeleteRelease("default", "demo")
+			_, err := service.DeleteRelease("default", "demo")
 
 			require.Error(t, err)
 			require.Equal(t, tt.expected, errorstatus.Classify(err).Expected)
@@ -729,11 +735,127 @@ func TestReleaseDeleteFailureBeforeItsHookRunsStaysReportable(t *testing.T) {
 			rel.Hooks[0].LastRun = release.HookExecution{Phase: release.HookPhaseFailed}
 			require.NoError(t, store.Create(rel))
 
-			err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
 
 			require.Error(t, err)
 			require.False(t, errorstatus.Classify(err).Expected)
 		})
+	}
+}
+
+// After a post-delete hook fails, Helm has already deleted the release's
+// objects and still removes its history, so the failure is the only place
+// left to say which objects it kept in the cluster.
+func TestReleaseDeleteFailureNamesObjectsItLeftBehind(t *testing.T) {
+	store := storage.Init(driver.NewMemory())
+	rel := buildTestRelease("demo", "default", 1, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+	rel.Manifest = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n  annotations:\n    helm.sh/resource-policy: keep\n"
+	hookedRelease(rel, release.HookPostDelete)
+	require.NoError(t, store.Create(rel))
+	jobFailed := errors.New("job demo-hook failed: BackoffLimitExceeded")
+
+	_, err := helmServiceOver(store, hooksFailWith(jobFailed)).DeleteRelease("default", "demo")
+
+	require.ErrorIs(t, err, jobFailed)
+	status := errorstatus.Classify(err)
+	require.Contains(t, status.Message, jobFailed.Error())
+	require.Contains(t, status.Message, "[ConfigMap] demo")
+	require.True(t, status.Expected, "chart hook failure reported as an app error")
+}
+
+// slowHookKubeClient stands in for a cluster where a chart hook outlasts
+// Helm's wait for it: its job never finishes (finishErr is Helm's error), or
+// the copy an earlier run left is still being deleted when Helm recreates it
+// (deletionErr is the polling waiter's error).
+type slowHookKubeClient struct {
+	fakeKubeClient
+	finishErr   error
+	deletionErr error
+}
+
+// Build returns the hook's object for the hook's manifest; a release's own
+// manifest builds to nothing, as fakeKubeClient's does.
+func (c slowHookKubeClient) Build(reader io.Reader, _ bool) (kube.ResourceList, error) {
+	manifest, err := io.ReadAll(reader)
+	if err != nil || !strings.Contains(string(manifest), "demo-hook") {
+		return kube.ResourceList{}, err
+	}
+	hook := &unstructured.Unstructured{}
+	hook.SetAPIVersion("batch/v1")
+	hook.SetKind("Job")
+	hook.SetNamespace("default")
+	hook.SetName("demo-hook")
+	hook.SetAnnotations(map[string]string{release.HookAnnotation: "pre-delete,pre-rollback"})
+	jobs := &meta.RESTMapping{
+		Resource:         schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"},
+		GroupVersionKind: schema.GroupVersionKind{Group: "batch", Version: "v1", Kind: "Job"},
+		Scope:            meta.RESTScopeNamespace,
+	}
+	return kube.ResourceList{{Name: "demo-hook", Namespace: "default", Object: hook, Mapping: jobs}}, nil
+}
+
+func (c slowHookKubeClient) GetWaiter(strategy kube.WaitStrategy) (kube.Waiter, error) {
+	switch strategy {
+	case kube.HookOnlyStrategy:
+		return fakeWaiter{hookErr: c.finishErr}, nil
+	case kube.LegacyStrategy:
+		return deletionWaiter{err: c.deletionErr}, nil
+	}
+	return nil, fmt.Errorf("unexpected wait strategy %q", strategy)
+}
+
+// deletionWaiter reports its deletion wait ending with err.
+type deletionWaiter struct {
+	fakeWaiter
+	err error
+}
+
+func (w deletionWaiter) WaitForDelete(kube.ResourceList, time.Duration) error { return w.err }
+
+// A chart hook that outlasts Helm's wait fails the delete or rollback as the
+// chart's outcome, saying what did not happen in time. Helm's error carries its
+// own deadline: left in, the delete action reads it as the cluster not
+// answering, and the UI shows a generic timeout instead of Helm's message.
+func TestReleaseActionsReportAHookThatOutlastsHelmsWait(t *testing.T) {
+	stillRunning := errors.Join(
+		errors.New("resource Job/default/demo-hook not ready. status: InProgress, message: Job in progress"),
+		context.DeadlineExceeded)
+	actions := map[string]func(*testing.T, kube.Interface) error{
+		"delete": func(t *testing.T, kubeClient kube.Interface) error {
+			store := storage.Init(driver.NewMemory())
+			rel := buildTestRelease("demo", "default", 1, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+			hookedRelease(rel, release.HookPreDelete)
+			require.NoError(t, store.Create(rel))
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			return err
+		},
+		"rollback": func(t *testing.T, kubeClient kube.Interface) error {
+			store := storage.Init(driver.NewMemory())
+			revisions := buildRevisionChain(t, store, 2)
+			hookedRelease(revisions[0], release.HookPreRollback)
+			require.NoError(t, store.Update(revisions[0]))
+			return helmServiceOver(store, kubeClient).RollbackRelease("default", "demo", 1)
+		},
+	}
+	for name, tt := range map[string]struct {
+		kubeClient slowHookKubeClient
+		shows      string
+	}{
+		"hook never finishes":              {slowHookKubeClient{finishErr: stillRunning}, "status: InProgress"},
+		"earlier hook still being deleted": {slowHookKubeClient{deletionErr: context.DeadlineExceeded}, "Job default/demo-hook"},
+	} {
+		for action, run := range actions {
+			t.Run(name+"/"+action, func(t *testing.T) {
+				err := run(t, tt.kubeClient)
+
+				require.Error(t, err)
+				require.NotErrorIs(t, err, context.DeadlineExceeded, "read as the cluster not answering")
+				status := errorstatus.Classify(err)
+				require.NotEqual(t, errorstatus.CategoryTimeout, status.Category, "shown as a generic timeout")
+				require.Contains(t, status.Message, tt.shows)
+				require.True(t, status.Expected, "chart hook outcome reported as an app error")
+			})
+		}
 	}
 }
 
@@ -746,7 +868,6 @@ func helmServiceOver(store *storage.Storage, kubeClient kube.Interface) *Service
 			return &action.Configuration{
 				Releases:   store,
 				KubeClient: kubeClient,
-				Log:        func(string, ...interface{}) {},
 			}, nil
 		},
 	})
@@ -763,9 +884,9 @@ func buildRevisionChain(t *testing.T, store *storage.Storage, n int) []*release.
 		rel := buildTestRelease("demo", "default", version, start, deployed)
 		rel.Manifest = fmt.Sprintf("kind: ConfigMap\nmetadata:\n  name: demo\ndata:\n  revision: %q\n", fmt.Sprint(version))
 		rel.Config = map[string]interface{}{"revision": version}
-		rel.Info.Status = release.StatusSuperseded
+		rel.Info.Status = releasecommon.StatusSuperseded
 		if version == n {
-			rel.Info.Status = release.StatusDeployed
+			rel.Info.Status = releasecommon.StatusDeployed
 		}
 		require.NoError(t, store.Create(rel))
 		revisions = append(revisions, rel)
@@ -779,9 +900,9 @@ func buildRevisionChain(t *testing.T, store *storage.Storage, n int) []*release.
 func TestReleaseHistoryReturnsEachRevisionManifestNewestFirst(t *testing.T) {
 	store := storage.Init(driver.NewMemory())
 	revisions := buildRevisionChain(t, store, 3)
-	revisions[1].Info.Status = release.StatusDeployed
+	revisions[1].Info.Status = releasecommon.StatusDeployed
 	revisions[1].Info.Description = "Upgrade complete"
-	revisions[2].Info.Status = release.StatusFailed
+	revisions[2].Info.Status = releasecommon.StatusFailed
 	revisions[2].Info.Description = "Upgrade failed"
 	require.NoError(t, store.Update(revisions[1]))
 	require.NoError(t, store.Update(revisions[2]))
@@ -794,7 +915,7 @@ func TestReleaseHistoryReturnsEachRevisionManifestNewestFirst(t *testing.T) {
 		source := revisions[len(revisions)-1-index]
 		require.Equal(t, source.Version, entry.Revision)
 		require.Equal(t, source.Manifest, entry.Manifest)
-		require.True(t, source.Info.LastDeployed.Time.Equal(entry.Deployed), "revision %d deploy time", entry.Revision)
+		require.True(t, source.Info.LastDeployed.Equal(entry.Deployed), "revision %d deploy time", entry.Revision)
 		require.Equal(t, source.Info.Description, entry.Description)
 		require.Equal(t, index == 0, entry.Current, "revision %d current", entry.Revision)
 	}
@@ -819,20 +940,57 @@ func TestRollbackReleaseReinstatesTheChosenRevision(t *testing.T) {
 		Events:   []release.HookEvent{release.HookPreRollback},
 	}}
 	require.NoError(t, store.Update(revisions[0]))
-	kubeClient := &hookWaitRecorder{}
+	var hookTimeouts []time.Duration
+	kubeClient := fakeKubeClient{waiter: fakeWaiter{hookTimeouts: &hookTimeouts}}
 
 	require.NoError(t, helmServiceOver(store, kubeClient).RollbackRelease("default", "demo", 1))
 
-	latest, err := store.Last("demo")
-	require.NoError(t, err)
-	require.Equal(t, 3, latest.Version)
-	require.Equal(t, release.StatusDeployed, latest.Info.Status)
+	latest := storedRevision(t, store, 3)
+	require.Equal(t, 3, lastRevision(t, store))
+	require.Equal(t, releasecommon.StatusDeployed, latest.Info.Status)
 	require.Equal(t, revisions[0].Manifest, latest.Manifest)
 	require.Equal(t, revisions[0].Config, latest.Config)
-	replaced, err := store.Get("demo", 2)
+	require.Equal(t, releasecommon.StatusSuperseded, storedRevision(t, store, 2).Info.Status)
+	require.Equal(t, []time.Duration{5 * time.Minute}, hookTimeouts)
+}
+
+func storedRevision(t *testing.T, store *storage.Storage, version int) *release.Release {
+	t.Helper()
+	record, err := store.Get("demo", version)
 	require.NoError(t, err)
-	require.Equal(t, release.StatusSuperseded, replaced.Info.Status)
-	require.Equal(t, []time.Duration{5 * time.Minute}, kubeClient.hookTimeouts)
+	rel, err := storedRelease(record)
+	require.NoError(t, err)
+	return rel
+}
+
+func lastRevision(t *testing.T, store *storage.Storage) int {
+	t.Helper()
+	record, err := store.Last("demo")
+	require.NoError(t, err)
+	rel, err := storedRelease(record)
+	require.NoError(t, err)
+	return rel.Version
+}
+
+// A delete waits for its hooks as long as `helm uninstall` does. Helm reads a
+// zero timeout as 30 seconds, which would fail a delete whose hook backs up
+// data or drains connections first.
+func TestReleaseDeleteGivesHooksTheHelmCLITimeout(t *testing.T) {
+	for _, event := range []release.HookEvent{release.HookPreDelete, release.HookPostDelete} {
+		t.Run(string(event), func(t *testing.T) {
+			store := storage.Init(driver.NewMemory())
+			rel := buildTestRelease("demo", "default", 1, time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
+			hookedRelease(rel, event)
+			require.NoError(t, store.Create(rel))
+			var hookTimeouts []time.Duration
+			kubeClient := fakeKubeClient{waiter: fakeWaiter{hookTimeouts: &hookTimeouts}}
+
+			_, err := helmServiceOver(store, kubeClient).DeleteRelease("default", "demo")
+			require.NoError(t, err)
+
+			require.Equal(t, []time.Duration{5 * time.Minute}, hookTimeouts)
+		})
+	}
 }
 
 // Helm reads revision 0 as "the previous revision"; the dialog always names
@@ -847,9 +1005,7 @@ func TestRollbackReleaseRejectsRevisionsNotInHistory(t *testing.T) {
 			err := helmServiceOver(store, &fakeKubeClient{}).RollbackRelease("default", "demo", revision)
 
 			require.Error(t, err)
-			latest, lastErr := store.Last("demo")
-			require.NoError(t, lastErr)
-			require.Equal(t, 2, latest.Version)
+			require.Equal(t, 2, lastRevision(t, store))
 		})
 	}
 }
@@ -869,7 +1025,10 @@ current-context: ctx
 `), 0o600))
 	changes := map[string]func(*Service) error{
 		"rollback": func(s *Service) error { return s.RollbackRelease("shop-ns", "demo", 1) },
-		"delete":   func(s *Service) error { return s.DeleteRelease("shop-ns", "demo") },
+		"delete": func(s *Service) error {
+			_, err := s.DeleteRelease("shop-ns", "demo")
+			return err
+		},
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
@@ -887,7 +1046,7 @@ current-context: ctx
 				},
 				ActionConfigFactory: func(settings *cli.EnvSettings, _ string) (*action.Configuration, error) {
 					objectNamespace = settings.Namespace()
-					return &action.Configuration{Releases: store, KubeClient: &fakeKubeClient{}, Log: func(string, ...interface{}) {}}, nil
+					return &action.Configuration{Releases: store, KubeClient: &fakeKubeClient{}}, nil
 				},
 			})
 

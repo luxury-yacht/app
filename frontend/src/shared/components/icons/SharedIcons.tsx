@@ -586,6 +586,58 @@ export const CostIcon: React.FC<IconProps> = ({
     <path d="M4.41085 14.5258L7.81249 11.1241L10.6409 13.9526L13.7978 10.7957L12.0049 9.00281H17.0049V14.0028L15.212 12.2099L10.6409 16.781L7.81249 13.9526L5.33834 16.4267C6.77158 18.5822 9.22233 20.0028 12.0049 20.0028C16.4232 20.0028 20.0049 16.4211 20.0049 12.0028C20.0049 7.58453 16.4232 4.00281 12.0049 4.00281C7.5866 4.00281 4.00488 7.58453 4.00488 12.0028C4.00488 12.8844 4.14747 13.7326 4.41085 14.5258ZM2.87288 16.084L2.86275 16.0739L2.86662 16.07C2.31276 14.8274 2.00488 13.4511 2.00488 12.0028C2.00488 6.47996 6.48204 2.00281 12.0049 2.00281C17.5277 2.00281 22.0049 6.47996 22.0049 12.0028C22.0049 17.5257 17.5277 22.0028 12.0049 22.0028C7.93574 22.0028 4.43426 19.5724 2.87288 16.084Z" />
   </svg>
 );
+
+/** Pie chart with one slice pulled out (idle cost kept separate). */
+export const SeparateIdleCostIcon: React.FC<FixedColorIconProps> = ({
+  width = 24,
+  height = 24,
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth={2}
+    width={width}
+    height={height}
+  >
+    <path d="M10 5a8.5 8.5 0 1 0 8.5 8.5H10Z" />
+    <path d="M14.5 2.5a7 7 0 0 1 7 7h-7Z" />
+  </svg>
+);
+
+/** A decimal point and two zeros (costs rounded to two decimal places). */
+export const TwoDecimalPlacesIcon: React.FC<FixedColorIconProps> = ({
+  width = 24,
+  height = 24,
+  className,
+}) => (
+  <svg
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth={2}
+    width={width}
+    height={height}
+  >
+    <path d="M2.5 18h.01" />
+    <rect x="6.5" y="6" width="6" height="12" rx="3" />
+    <rect x="16" y="6" width="6" height="12" rx="3" />
+  </svg>
+);
+
 /** Browse view: lines with a magnifier, for searching the object inventory. */
 export const BrowseIcon: React.FC<IconProps> = ({
   width = 24,

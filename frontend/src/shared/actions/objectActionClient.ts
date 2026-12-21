@@ -50,6 +50,8 @@ export interface ObjectActionResponse {
   jobId?: string;
   sessionId?: string;
   debugContainer?: unknown;
+  // Set when the action succeeded but left work undone.
+  warning?: string;
 }
 
 const normalizeRequired = (

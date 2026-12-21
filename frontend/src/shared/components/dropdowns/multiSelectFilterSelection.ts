@@ -1,9 +1,7 @@
 import type { DropdownOption } from './Dropdown/types';
 
 export type MultiSelectFilterSelection =
-  | { mode: 'all' }
-  | { mode: 'none' }
-  | { mode: 'some'; values: string[] };
+  { mode: 'all' } | { mode: 'none' } | { mode: 'some'; values: string[] };
 
 export const ALL_MULTISELECT_FILTER: MultiSelectFilterSelection = Object.freeze({ mode: 'all' });
 export const NONE_MULTISELECT_FILTER: MultiSelectFilterSelection = Object.freeze({ mode: 'none' });

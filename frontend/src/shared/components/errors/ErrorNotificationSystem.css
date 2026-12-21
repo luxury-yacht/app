@@ -244,6 +244,8 @@
   line-height: 1.6;
   font-size: 14px;
   font-weight: 400;
+  /* Keep the line breaks of a message that lists items. */
+  white-space: pre-line;
 }
 
 .error-notification-suggestions {

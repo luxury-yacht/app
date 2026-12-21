@@ -169,6 +169,9 @@ type ObjectActionResponse struct {
 	JobID          string                  `json:"jobId,omitempty"`
 	SessionID      string                  `json:"sessionId,omitempty"`
 	DebugContainer *DebugContainerResponse `json:"debugContainer,omitempty"`
+	// Warning tells the user about an action that succeeded but left work
+	// undone, such as objects a Helm release delete left in the cluster.
+	Warning string `json:"warning,omitempty"`
 }
 
 func objectActionTarget(clusterID, group, version, kind, namespace, name string) ObjectActionTargetRef {
@@ -226,23 +229,25 @@ func errUnsupportedActionTarget(action string, target ObjectActionTargetRef, api
 	return errorstatus.BadRequest(fmt.Errorf("%s requires %s %s target, got %s %s", action, apiVersion, kind, objectActionTargetGVK(target).GroupVersion().String(), target.Kind))
 }
 
-func (g *ResourceGateway) deleteObjectAction(ctx context.Context, target ObjectActionTargetRef, force bool) error {
-	return g.confirmDeletedObjectAbsence(ctx, target, g.dispatchObjectDelete(ctx, target, force))
+func (g *ResourceGateway) deleteObjectAction(ctx context.Context, target ObjectActionTargetRef, force bool) (ObjectActionResponse, error) {
+	response, err := g.dispatchObjectDelete(ctx, target, force)
+	return response, g.confirmDeletedObjectAbsence(ctx, target, err)
 }
 
-func (g *ResourceGateway) dispatchObjectDelete(ctx context.Context, target ObjectActionTargetRef, force bool) error {
+func (g *ResourceGateway) dispatchObjectDelete(ctx context.Context, target ObjectActionTargetRef, force bool) (ObjectActionResponse, error) {
 	switch {
 	case target.Group == "" && target.Version == "v1" && target.Kind == pods.Identity.Kind:
-		return g.deletePodAction(ctx, target)
+		return ObjectActionResponse{}, g.deletePodAction(ctx, target)
 	case target.Group == "" && target.Version == "v1" && target.Kind == nodes.Identity.Kind:
-		return g.deleteNodeAction(ctx, target, force)
+		return ObjectActionResponse{}, g.deleteNodeAction(ctx, target, force)
 	case resourcemodel.IsHelmReleaseGVK(objectActionTargetGVK(target)):
-		return g.deleteHelmReleaseAction(target)
+		leftBehind, err := g.deleteHelmReleaseAction(target)
+		return ObjectActionResponse{Warning: leftBehind}, err
 	default:
 		if force {
-			return errorstatus.BadRequest(fmt.Errorf("force delete is only supported for core/v1 Node"))
+			return ObjectActionResponse{}, errorstatus.BadRequest(fmt.Errorf("force delete is only supported for core/v1 Node"))
 		}
-		return g.deleteGenericResourceAction(ctx, target)
+		return ObjectActionResponse{}, g.deleteGenericResourceAction(ctx, target)
 	}
 }
 
@@ -308,7 +313,7 @@ func objectActionStatusRef(target ObjectActionTargetRef) errorstatus.ObjectRef {
 }
 
 func runDeleteObjectAction(ctx context.Context, invocation objectActionInvocation) (ObjectActionResponse, error) {
-	return ObjectActionResponse{}, invocation.gateway.deleteObjectAction(ctx, invocation.target, false)
+	return invocation.gateway.deleteObjectAction(ctx, invocation.target, false)
 }
 
 func runRemoveFinalizerObjectAction(invocation objectActionInvocation) (ObjectActionResponse, error) {
@@ -330,7 +335,7 @@ func runRemoveFinalizerObjectAction(invocation objectActionInvocation) (ObjectAc
 }
 
 func runForceDeleteObjectAction(ctx context.Context, invocation objectActionInvocation) (ObjectActionResponse, error) {
-	return ObjectActionResponse{}, invocation.gateway.deleteObjectAction(ctx, invocation.target, true)
+	return invocation.gateway.deleteObjectAction(ctx, invocation.target, true)
 }
 
 func runRestartObjectAction(ctx context.Context, invocation objectActionInvocation) (ObjectActionResponse, error) {

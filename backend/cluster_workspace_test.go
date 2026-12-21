@@ -142,6 +142,27 @@ func TestClusterWorkspaceStateCombinesClusterFacts(t *testing.T) {
 	require.Equal(t, uint64(1), state.Clusters["cluster-a"].ScopeRevision)
 }
 
+// A tab opens before its cluster has clients; the interface names the cluster in
+// confirmations and notices from then on, so it cannot fall back to the ID.
+func TestConnectingClusterIsReportedByItsDisplayName(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "prod"}}
+	var events []ClusterLifecycleEvent
+	app.ClusterRuntime.emitEvent = func(name string, args ...interface{}) {
+		if name == clusterLifecycleEventName {
+			events = append(events, args[0].(ClusterLifecycleEvent))
+		}
+	}
+	app.ClusterRuntime.initializeClusterLifecycle()
+
+	app.ClusterRuntime.setClusterLifecycleState("config:prod", ClusterStateConnecting)
+
+	require.Equal(t, "prod", app.Workspace.GetClusterWorkspaceState().Clusters["config:prod"].ClusterName)
+	require.Equal(t, []ClusterLifecycleEvent{{
+		ClusterID: "config:prod", ClusterName: "prod", State: ClusterStateConnecting,
+	}}, events)
+}
+
 func TestClusterWorkspaceStateProjectsVisibleClusterPerPeerWindow(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	app.Refresh.governorMu.Lock()

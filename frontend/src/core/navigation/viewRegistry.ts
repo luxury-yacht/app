@@ -482,9 +482,7 @@ export type GlobalViewType = GlobalViewDescriptor['id'];
 export type ClusterViewType = ClusterViewDescriptor['id'];
 export type NamespaceViewType = NamespaceViewDescriptor['id'];
 export type RegisteredViewDescriptor =
-  | GlobalViewDescriptor
-  | ClusterViewDescriptor
-  | NamespaceViewDescriptor;
+  GlobalViewDescriptor | ClusterViewDescriptor | NamespaceViewDescriptor;
 
 export const getViewDescriptor = (
   scope: ViewScope,

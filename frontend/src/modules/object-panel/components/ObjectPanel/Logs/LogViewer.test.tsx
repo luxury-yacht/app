@@ -44,8 +44,7 @@ import type { ParsedLogEntry } from './logOptionsReducer';
 
 vi.mock('@shared/components/dropdowns/Dropdown', () => {
   type MenuActions =
-    | React.ReactNode
-    | ((context: { closeDropdown: () => void }) => React.ReactNode);
+    React.ReactNode | ((context: { closeDropdown: () => void }) => React.ReactNode);
   // The menu's extra actions (Log Levels: the Markers toggle), shown beside the options.
   const MenuActions = ({ actions }: { actions?: MenuActions }) =>
     typeof actions === 'function' ? actions({ closeDropdown: () => undefined }) : (actions ?? null);

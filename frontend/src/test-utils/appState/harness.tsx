@@ -213,9 +213,7 @@ export type OpenPanelTarget =
  * namespace's view, or a view across clusters.
  */
 export type SidebarTarget =
-  | { clusterView: string }
-  | { namespace: string; view: string }
-  | { globalView: string };
+  { clusterView: string } | { namespace: string; view: string } | { globalView: string };
 
 export interface MountedApp {
   container: HTMLElement;
@@ -402,7 +400,7 @@ const applyClusterChange = (
   if (change.lifecycle) {
     events.push([
       'cluster:lifecycle',
-      { clusterId: state.clusterId, state: change.lifecycle, previousState: state.lifecycle },
+      { ...identity, state: change.lifecycle, previousState: state.lifecycle },
     ]);
     next = { ...next, lifecycle: change.lifecycle };
   }

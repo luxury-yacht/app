@@ -340,6 +340,7 @@ export enum ClusterHealthState {
 
 export interface ClusterLifecycleEvent {
     "clusterId": string;
+    "clusterName": string;
     "state": ClusterLifecycleState;
     "previousState": string;
 }
@@ -1086,6 +1087,12 @@ export interface ObjectActionResponse {
     "jobId"?: string;
     "sessionId"?: string;
     "debugContainer"?: DebugContainerResponse | null;
+
+    /**
+     * Warning tells the user about an action that succeeded but left work
+     * undone, such as objects a Helm release delete left in the cluster.
+     */
+    "warning"?: string;
 }
 
 /**

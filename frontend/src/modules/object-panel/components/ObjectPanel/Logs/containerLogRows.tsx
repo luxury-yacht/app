@@ -47,8 +47,7 @@ type LogContainerRef = { name: string; kind: LogContainerKind };
  * pod, and the container too when there is more than one.
  */
 type ContainerLogSource =
-  | { pod: null; container: LogContainerRef }
-  | { pod: string; container: LogContainerRef | null };
+  { pod: null; container: LogContainerRef } | { pod: string; container: LogContainerRef | null };
 
 type ContainerLogRowMetadata = { timestamp: string; source: ContainerLogSource | null };
 

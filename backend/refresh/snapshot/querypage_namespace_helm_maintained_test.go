@@ -7,8 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/release"
+	chartcommon "helm.sh/helm/v4/pkg/chart/common"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -21,20 +22,20 @@ func TestHelmReleaseRowsMatchTheirFullReleases(t *testing.T) {
 	full := func(rls *release.Release) *release.Release {
 		rls.Manifest = "kind: ConfigMap"
 		rls.Config = map[string]interface{}{"replicas": 3}
-		rls.Chart.Templates = []*chart.File{{Name: "templates/cm.yaml", Data: []byte("kind: ConfigMap")}}
+		rls.Chart.Templates = []*chartcommon.File{{Name: "templates/cm.yaml", Data: []byte("kind: ConfigMap")}}
 		rls.Chart.Values = map[string]interface{}{"image": "nginx"}
 		rls.Chart.Metadata.Annotations = map[string]string{"category": "web"}
 		rls.Info.Notes = "thanks for installing"
 		return rls
 	}
-	appV2 := full(newHelmRelease("app", "default", 2, release.StatusDeployed, now))
-	db := full(newHelmRelease("db", "default", 1, release.StatusFailed, now))
+	appV2 := full(newHelmRelease("app", "default", 2, releasecommon.StatusDeployed, now))
+	db := full(newHelmRelease("db", "default", 1, releasecommon.StatusFailed, now))
 	secrets := []*corev1.Secret{
-		helmReleaseSecret(t, full(newHelmRelease("app", "default", 1, release.StatusSuperseded, now))),
+		helmReleaseSecret(t, full(newHelmRelease("app", "default", 1, releasecommon.StatusSuperseded, now))),
 		helmReleaseSecret(t, appV2),
 		helmReleaseSecret(t, db),
-		helmReleaseSecret(t, full(newHelmRelease("svc", "staging", 2, release.StatusSuperseded, now))),
-		helmReleaseSecret(t, full(newHelmRelease("svc", "staging", 3, release.StatusUninstalled, now))),
+		helmReleaseSecret(t, full(newHelmRelease("svc", "staging", 2, releasecommon.StatusSuperseded, now))),
+		helmReleaseSecret(t, full(newHelmRelease("svc", "staging", 3, releasecommon.StatusUninstalled, now))),
 	}
 	builder := syncedHelmBuilder(t, secrets...)
 
@@ -64,8 +65,8 @@ func TestHelmReleaseRowsMatchTheirFullReleases(t *testing.T) {
 // revision, and deleting the last revision removes the row.
 func TestHelmReleaseRowRevertsWhenItsLatestRevisionIsDeleted(t *testing.T) {
 	now := time.Now()
-	v1 := helmReleaseSecret(t, newHelmRelease("app", "default", 1, release.StatusDeployed, now))
-	v2 := helmReleaseSecret(t, newHelmRelease("app", "default", 2, release.StatusDeployed, now))
+	v1 := helmReleaseSecret(t, newHelmRelease("app", "default", 1, releasecommon.StatusDeployed, now))
+	v2 := helmReleaseSecret(t, newHelmRelease("app", "default", 2, releasecommon.StatusDeployed, now))
 	builder, feed := fedHelmBuilder(t, v1, v2)
 	require.Equal(t, []int{2}, helmRevisions(builder))
 

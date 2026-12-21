@@ -64,7 +64,19 @@ func (a *WorkspaceCoordinator) buildClusterWorkspaceState(windowID string) Clust
 	health, revisions := a.clusterWorkspace.clusterWorkspaceRuntimeState()
 	mergeClusterHealthStates(state.Clusters, health)
 	mergeClusterScopeRevisions(state.Clusters, revisions)
+	a.nameConnectingClusters(state.Clusters)
 	return state
+}
+
+// nameConnectingClusters names the clusters whose clients, which normally carry
+// the name, do not exist yet.
+func (a *WorkspaceCoordinator) nameConnectingClusters(clusters map[string]ClusterWorkspaceClusterState) {
+	for clusterID, cluster := range clusters {
+		if cluster.ClusterName == "" {
+			cluster.ClusterName = a.clusterRuntime.clusterNameForID(clusterID)
+			clusters[clusterID] = cluster
+		}
+	}
 }
 
 func (a *WorkspaceCoordinator) ensureWorkspaceSelections(windowID string) {

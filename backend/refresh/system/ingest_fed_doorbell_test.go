@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v3/pkg/release"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
@@ -274,7 +274,7 @@ func ingestFedCases() []ingestFedCase {
 		{
 			name: "Helm release", gvr: secretGVR, domain: "namespace-helm", scope: "namespace:team-a", rowName: "web", heldRing: true,
 			object: func(rv string, deleting bool) interface{} {
-				secret := helmRevision("team-a", "web", 1, release.StatusDeployed)
+				secret := helmRevision("team-a", "web", 1, releasecommon.StatusDeployed)
 				secret.ResourceVersion = rv
 				markDeleting(&secret.ObjectMeta, deleting)
 				return secret

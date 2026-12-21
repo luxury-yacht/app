@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
@@ -20,12 +21,14 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/luxury-yacht/app/backend/resources/types"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage/driver"
+	"helm.sh/helm/v4/pkg/action"
+	chartutil "helm.sh/helm/v4/pkg/chart/common/util"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/kube"
+	releaseapi "helm.sh/helm/v4/pkg/release"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -37,7 +40,7 @@ func (s *Service) ReleaseDetails(ctx context.Context, namespace, name string) (*
 	}
 
 	historyClient := action.NewHistory(actionConfig)
-	history, err := historyClient.Run(name)
+	history, err := releaseHistory(historyClient, name)
 	if err != nil {
 		s.logWarn(fmt.Sprintf("Failed to get Helm history for %s/%s: %v", namespace, name, err))
 	}
@@ -155,7 +158,7 @@ func (s *Service) getRelease(namespace, name string) (*action.Configuration, *re
 	if err != nil {
 		return nil, nil, err
 	}
-	value, err := action.NewGet(actionConfig).Run(name)
+	value, err := latestRelease(actionConfig, name)
 	if err != nil {
 		err = fmt.Errorf("failed to get release %s: %w", name, err)
 		if IsReleaseNotFound(err) {
@@ -166,34 +169,108 @@ func (s *Service) getRelease(namespace, name string) (*action.Configuration, *re
 	return actionConfig, value, nil
 }
 
+// latestRelease reads a release's latest stored revision.
+func latestRelease(actionConfig *action.Configuration, name string) (*release.Release, error) {
+	record, err := action.NewGet(actionConfig).Run(name)
+	if err != nil {
+		return nil, err
+	}
+	return storedRelease(record)
+}
+
+// releaseHistory reads every stored revision of a release.
+func releaseHistory(client *action.History, name string) ([]*release.Release, error) {
+	records, err := client.Run(name)
+	if err != nil {
+		return nil, err
+	}
+	history := make([]*release.Release, 0, len(records))
+	for _, record := range records {
+		revision, err := storedRelease(record)
+		if err != nil {
+			return nil, err
+		}
+		history = append(history, revision)
+	}
+	return history, nil
+}
+
+// storedRelease unwraps the record Helm returns as an untyped interface. Helm's
+// storage keeps v1 releases, so any other type is a format this app can't read.
+func storedRelease(record releaseapi.Releaser) (*release.Release, error) {
+	rel, ok := record.(*release.Release)
+	if !ok || rel == nil {
+		return nil, fmt.Errorf("unsupported Helm release record %T", record)
+	}
+	return rel, nil
+}
+
 // IsReleaseNotFound reports that Helm storage has no record of the release:
 // it was uninstalled. Failures reaching the cluster, even API 404s, are not.
 func IsReleaseNotFound(err error) bool {
 	return errors.Is(err, driver.ErrReleaseNotFound)
 }
 
-// DeleteRelease removes a Helm release.
-func (s *Service) DeleteRelease(namespace, name string) error {
+// Deletes and rollbacks wait as `helm uninstall` and `helm rollback` do by
+// default: for chart hooks, each for up to five minutes, and not for the
+// release's other objects. Helm refuses an unset strategy and reads a zero
+// timeout as 30 seconds. They also wait for a deleted hook to be gone before
+// creating it again, as Helm v3 did, and report a hook that outlasts a wait
+// as the chart's outcome (hookWait).
+const (
+	waitForHooksOnly = kube.HookOnlyStrategy
+	hookTimeout      = 5 * time.Minute
+)
+
+// DeleteRelease removes a Helm release. It returns a message for the user
+// naming the objects Helm left in the cluster, or "" when it left none.
+func (s *Service) DeleteRelease(namespace, name string) (string, error) {
 	failure := fmt.Sprintf("Failed to delete Helm release %s/%s", namespace, name)
 	if err := s.ensureClient(); err != nil {
-		return s.logDeleteError(err, failure, name)
+		return "", s.logDeleteError(err, failure, name)
 	}
 
 	settings := s.helmSettings(namespace)
 	actionConfig, err := s.initActionConfig(settings, namespace)
 	if err != nil {
-		return s.logDeleteError(err, failure, name)
+		return "", s.logDeleteError(err, failure, name)
 	}
 
 	client := action.NewUninstall(actionConfig)
+	client.WaitStrategy = waitForHooksOnly
+	client.Timeout = hookTimeout
+	waitForHooks(actionConfig)
 	failures := recordUninstallFailures(actionConfig)
-	if _, err := client.Run(name); err != nil {
+	res, err := client.Run(name)
+	left := objectsLeft(res)
+	if err != nil {
 		err = s.logDeleteError(chartHookOutcome(err, failures), failure, name)
-		return fmt.Errorf("failed to delete Helm release: %w", err)
+		err = fmt.Errorf("failed to delete Helm release: %w", err)
+		if left == "" {
+			return "", err
+		}
+		return "", errorstatus.WithMessage(
+			fmt.Sprintf("%s\n\nSome of the release's objects are still in the cluster.\n\n%s", err.Error(), left), err)
 	}
 
 	s.logInfo(fmt.Sprintf("Deleted Helm release %s/%s", namespace, name))
-	return nil
+	if left == "" {
+		return "", nil
+	}
+	return fmt.Sprintf("Deleted Helm release %s/%s, but some of its objects are still in the cluster.\n\n%s",
+		namespace, name, left), nil
+}
+
+// objectsLeft is Helm's list of the release's objects an uninstall left in the
+// cluster: objects the chart keeps by policy, objects no longer owned by the
+// release, and objects it couldn't read to check. Helm can return it with an
+// error, such as a post-delete hook's failure after the objects were deleted,
+// and removes the release's history either way.
+func objectsLeft(res *releaseapi.UninstallReleaseResponse) string {
+	if res == nil {
+		return ""
+	}
+	return strings.TrimSpace(res.Info)
 }
 
 // ReleaseRevision is one stored revision of a release: what rolling back to it
@@ -214,7 +291,7 @@ func (s *Service) ReleaseHistory(namespace, name string) ([]ReleaseRevision, err
 	if err != nil {
 		return nil, err
 	}
-	history, err := action.NewHistory(actionConfig).Run(name)
+	history, err := releaseHistory(action.NewHistory(actionConfig), name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get history for release %s: %w", name, err)
 	}
@@ -222,7 +299,7 @@ func (s *Service) ReleaseHistory(namespace, name string) ([]ReleaseRevision, err
 	for _, rel := range history {
 		revision := ReleaseRevision{Revision: rel.Version, Current: rel.Version == latest.Version, Manifest: rel.Manifest}
 		if rel.Info != nil {
-			revision.Deployed = rel.Info.LastDeployed.Time
+			revision.Deployed = rel.Info.LastDeployed
 			revision.Description = rel.Info.Description
 		}
 		revisions = append(revisions, revision)
@@ -230,10 +307,6 @@ func (s *Service) ReleaseHistory(namespace, name string) ([]ReleaseRevision, err
 	slices.SortFunc(revisions, func(a, b ReleaseRevision) int { return b.Revision - a.Revision })
 	return revisions, nil
 }
-
-// rollbackHookTimeout bounds each hook wait as `helm rollback` does by default;
-// Helm treats a zero timeout as no deadline.
-const rollbackHookTimeout = 5 * time.Minute
 
 // RollbackRelease rolls a release back to a stored revision with `helm
 // rollback`'s defaults. Helm reads revision 0 as "the previous revision", so a
@@ -250,9 +323,11 @@ func (s *Service) RollbackRelease(namespace, name string, revision int) error {
 	if err != nil {
 		return err
 	}
+	waitForHooks(actionConfig)
 	client := action.NewRollback(actionConfig)
 	client.Version = revision
-	client.Timeout = rollbackHookTimeout
+	client.WaitStrategy = waitForHooksOnly
+	client.Timeout = hookTimeout
 	client.MaxHistory = settings.MaxHistory
 	if err := client.Run(name); err != nil {
 		err = fmt.Errorf("failed to roll back release %s to revision %d: %w", name, revision, err)
@@ -278,14 +353,21 @@ func (s *Service) ensureClient() error {
 // helmSettings targets the release namespace as `helm -n` does: Helm builds
 // manifest objects that name no namespace into it, so without it a rollback
 // or uninstall changes the kubeconfig context namespace's objects.
+//
+// cli.New also reads the helm command line's HELM_KUBE* overrides for the
+// cluster address, credentials, identity and TLS checks. The app acts only on
+// the selected kubeconfig context, so those are cleared.
 func (s *Service) helmSettings(namespace string) *cli.EnvSettings {
 	settings := cli.New()
-	if cfg := s.deps.Common.SelectedKubeconfig; cfg != "" {
-		settings.KubeConfig = cfg
-	}
-	if ctx := s.deps.Common.SelectedContext; ctx != "" {
-		settings.KubeContext = ctx
-	}
+	settings.KubeConfig = s.deps.Common.SelectedKubeconfig
+	settings.KubeContext = s.deps.Common.SelectedContext
+	settings.KubeAPIServer = ""
+	settings.KubeToken = ""
+	settings.KubeAsUser = ""
+	settings.KubeAsGroups = nil
+	settings.KubeCaFile = ""
+	settings.KubeTLSServerName = ""
+	settings.KubeInsecureSkipTLSVerify = false
 	settings.SetNamespace(namespace)
 	return settings
 }
@@ -294,8 +376,8 @@ func (s *Service) initActionConfig(settings *cli.EnvSettings, namespace string) 
 	if s.deps.ActionConfigFactory != nil {
 		return s.deps.ActionConfigFactory(settings, namespace)
 	}
-	actionConfig := new(action.Configuration)
-	if err := actionConfig.Init(settings.RESTClientGetter(), namespace, "secret", s.logDebugf); err != nil {
+	actionConfig := action.NewConfiguration(action.ConfigurationSetLogger(logHandler{logger: s.deps.Common.Logger}))
+	if err := actionConfig.Init(settings.RESTClientGetter(), namespace, "secret"); err != nil {
 		return nil, fmt.Errorf("failed to initialize Helm configuration: %w", err)
 	}
 	return actionConfig, nil
@@ -333,10 +415,6 @@ func helmUpdatedAge(updated *metav1.Time) string {
 
 func (s *Service) logDebug(msg string) {
 	applog.Debug(s.deps.Common.Logger, msg, logsources.Helm)
-}
-
-func (s *Service) logDebugf(format string, args ...interface{}) {
-	applog.Debug(s.deps.Common.Logger, fmt.Sprintf(format, args...), logsources.Helm)
 }
 
 func (s *Service) logWarn(msg string) {

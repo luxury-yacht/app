@@ -12,9 +12,10 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resources/helm"
 	"github.com/stretchr/testify/require"
-	"helm.sh/helm/v3/pkg/chart"
-	"helm.sh/helm/v3/pkg/release"
-	"helm.sh/helm/v3/pkg/storage/driver"
+	chart "helm.sh/helm/v4/pkg/chart/v2"
+	releasecommon "helm.sh/helm/v4/pkg/release/common"
+	release "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/clientcmd"
@@ -29,7 +30,7 @@ func TestObjectDetailProviderHelmContentCacheAndClusterIsolation(t *testing.T) {
 			rel := &release.Release{
 				Name: "demo", Namespace: "default", Version: 7,
 				Manifest: "# demo manifest",
-				Info:     &release.Info{Status: release.StatusDeployed},
+				Info:     &release.Info{Status: releasecommon.StatusDeployed},
 				Chart: &chart.Chart{
 					Metadata: &chart.Metadata{Name: "demo", Version: "1.0.0"},
 					Values:   map[string]interface{}{"replicas": float64(1)},
