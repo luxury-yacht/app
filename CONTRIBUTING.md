@@ -22,7 +22,7 @@ Before you submit a bug report:
 
 #### Reporting Security Vulnerabilities
 
-In order to keep our community of users safe, **please do not report security issues or vulnerabilities in a bug report, or elsewhere in public.** Instead, email [security@luxury-yacht.app](mailto:security@luxury-yacht.app). We will disclose the vulnerabilty as part of the release notes when the patch is released.
+In order to keep our community of users safe, **please do not report security issues or vulnerabilities in a bug report, or elsewhere in public.** Instead, email [security@luxury-yacht.app](mailto:security@luxury-yacht.app). We will disclose the vulnerability as part of the release notes when the patch is released.
 
 #### Submit a Bug Report
 
