@@ -25,7 +25,7 @@ import {
   requestGridTableFilters,
   setPendingGridTableFilterRequest,
 } from '@shared/components/tables/hooks/gridTableFilterRequest';
-import { act, useLayoutEffect } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   installAppStateHarness,
@@ -38,6 +38,7 @@ import {
   computeClusterHash,
   type GridTableFilterPersistenceOptions,
   type GridTablePersistedState,
+  restoreSavedClusterTableState,
 } from './gridTablePersistence';
 import {
   type UseGridTablePersistenceParams,
@@ -123,6 +124,11 @@ const ownerColumn: CustomMetadataColumnDefinition = createCustomMetadataColumnDe
   metadataKey: 'app.kubernetes.io/owner',
   header: 'Owner',
 });
+
+const requestedNamespaces: GridTableFilterState = {
+  ...DEFAULT_GRID_TABLE_FILTER_STATE,
+  namespaces: { mode: 'some', values: ['payments'] },
+};
 
 // Saved table state hydrates once, at startup: save it before starting.
 const start = async () => {
@@ -233,6 +239,97 @@ describe('useGridTablePersistence', () => {
     expect(table().customColumns).toEqual([ownerColumn]);
   });
 
+  it('saves a choice made just before leaving the view', async () => {
+    await start();
+    vi.useFakeTimers();
+    await view.show(<Table viewId="left-view" isNamespaceScoped={false} />);
+    await letSavesRun();
+
+    await act(async () => table().setSortConfig({ key: 'age', direction: 'desc' }));
+    view.clear();
+
+    expect(savedTables.get(await storageKey('left-view'))).toMatchObject({
+      sort: { key: 'age', direction: 'desc' },
+    });
+  });
+
+  it('saves a choice made just before another namespace to the entry it was made in', async () => {
+    app.preferences({ gridTablePersistenceMode: 'namespaced' });
+    await saveTable('namespace-pods', 'team-b', { sort: { key: 'name', direction: 'asc' } });
+    await start();
+    vi.useFakeTimers();
+    await view.show(<Table namespace="team-a" />);
+    await letSavesRun();
+
+    await act(async () => table().setSortConfig({ key: 'age', direction: 'desc' }));
+    await view.show(<Table namespace="team-b" />);
+    await letSavesRun();
+
+    expect(savedTables.get(await storageKey('namespace-pods', 'team-a'))).toMatchObject({
+      sort: { key: 'age', direction: 'desc' },
+    });
+    expect(savedTables.get(await storageKey('namespace-pods', 'team-b'))).toMatchObject({
+      sort: { key: 'name', direction: 'asc' },
+    });
+  });
+
+  it.each([
+    ['another namespace', 'team-c'],
+    ['another view', null],
+  ])('leaves an entry alone that is only passed on the way to %s', async (_name, destination) => {
+    app.preferences({ gridTablePersistenceMode: 'namespaced' });
+    await saveTable('namespace-pods', 'team-a', { sort: { key: 'age', direction: 'desc' } });
+    await saveTable('namespace-pods', 'team-b', { sort: { key: 'name', direction: 'asc' } });
+    await start();
+    vi.useFakeTimers();
+    let setShown: ((namespace: string | null) => void) | undefined;
+    const goTo = (namespace: string | null) =>
+      requireValue(setShown, 'expected the view')(namespace);
+    const Namespace = () => {
+      const [namespace, setNamespace] = useState<string | null>('team-a');
+      setShown = setNamespace;
+      return namespace ? <Table namespace={namespace} /> : null;
+    };
+    await view.show(<Namespace />);
+    await letSavesRun();
+    expect(table().sortConfig).toEqual({ key: 'age', direction: 'desc' });
+
+    // Not awaited: team-b's saved state has no time to load.
+    act(() => goTo('team-b'));
+    act(() => goTo(destination));
+    await letSavesRun();
+
+    expect(savedTables.get(await storageKey('namespace-pods', 'team-b'))).toMatchObject({
+      sort: { key: 'name', direction: 'asc' },
+    });
+    expect(savedTables.has(await storageKey('namespace-pods', 'team-c'))).toBe(false);
+  });
+
+  it('saves the state a restored workspace gives a table, without another choice', async () => {
+    const changed = await storageKey('cluster-nodes');
+    const cleared = await storageKey('cluster-rbac');
+    const namespaces = await storageKey('shared-namespace-filter');
+    await saveTable('cluster-nodes', undefined, { sort: { key: 'name', direction: 'asc' } });
+    await saveTable('cluster-rbac', undefined, { sort: { key: 'name', direction: 'asc' } });
+    await start();
+    vi.useFakeTimers();
+
+    await restoreSavedClusterTableState(dev.clusterId, {
+      [changed]: { version: 3, sort: { key: 'age', direction: 'desc' } },
+      [namespaces]: { version: 3, filters: requestedNamespaces },
+    });
+    await view.show(
+      <Table viewId="cluster-nodes" isNamespaceScoped={false} shareNamespaceFilter />
+    );
+    await letSavesRun();
+    await view.show(<Table key="cleared" viewId="cluster-rbac" isNamespaceScoped={false} />);
+    await letSavesRun();
+
+    expect(savedTables.get(changed)).toMatchObject({ sort: { key: 'age', direction: 'desc' } });
+    expect(savedTables.get(namespaces)).toMatchObject({ filters: requestedNamespaces });
+    expect(savedTables.has(cleared)).toBe(false);
+  });
+
   it('resets custom column presentation and keeps their definitions saved', async () => {
     const ownerKey = ownerColumn.key;
     await saveTable('namespace-pods', '__shared__', {
@@ -292,6 +389,7 @@ describe('useGridTablePersistence', () => {
       expect(hydratedFilters.length).toBeGreaterThan(0);
       expect(hydratedFilters).toEqual(hydratedFilters.map(() => requested));
 
+      await act(async () => table().setFilters(DEFAULT_GRID_TABLE_FILTER_STATE));
       await view.show(null);
       await view.show(<AttentionTable />);
       expect(table().filters).toEqual(DEFAULT_GRID_TABLE_FILTER_STATE);

@@ -215,6 +215,42 @@ describe('node maintenance panel lifecycle', () => {
     }
   );
 
+  it('leaves another node’s dialog open and usable when an earlier cordon finishes', async () => {
+    const requests = pendingActions();
+    await start();
+    await act(async () => maintenance().openCordonFor(target()));
+    await app.settle();
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
+    await app.settle();
+
+    await requests.settle(0);
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('worker-2');
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    expect(app.backend.calls('RunObjectAction')[1]?.[0].target.name).toBe('worker-2');
+    await requests.settle(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('cordons another node while an earlier cordon is still running', async () => {
+    const requests = pendingActions();
+    await start();
+    await act(async () => maintenance().openCordonFor(target()));
+    await app.settle();
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
+    await app.settle();
+
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+
+    expect(requests.count()).toBe(2);
+    await requests.settle(0);
+    await requests.settle(1);
+  });
+
   it('releases the panel after a refused cordon without reporting success', async () => {
     const requests = pendingActions();
     await start();

@@ -15,15 +15,16 @@ func (a *WorkspaceCoordinator) CloseClusterView(windowID, clusterID string) erro
 	remaining := slices.DeleteFunc(slices.Clone(current), func(selection string) bool {
 		return a.clusterIDForSelection(selection) == clusterID
 	})
+	policy := selectionOrdered
 	if len(remaining) != len(current) {
-		a.cancelObsoleteWorkspaceConnection(windowID, remaining)
+		policy = a.workspaceSelectionPolicy(windowID, remaining)
 	}
 	// Closing removes the runtime that names the cluster.
 	label, name := a.clusterRuntime.clusterLabelForID(clusterID), a.clusterRuntime.clusterNameForID(clusterID)
 	accepted := make(chan error, 1)
 	go func() {
 		committed := false
-		err := a.runOrderedSelectionMutation("close-cluster-view", func(mutation *selectionMutation) error {
+		err := a.runSelectionMutationWithQueuePolicy("close-cluster-view", policy, func(mutation *selectionMutation) error {
 			intent, err := a.commitClusterViewClose(mutation, windowID, clusterID)
 			if err != nil {
 				return err
@@ -66,13 +67,7 @@ func (a *WorkspaceCoordinator) removeClusterView(mutation *selectionMutation, wi
 	union := a.aggregateWorkspaceSelectionsLocked()
 	var intent *selectionChangeIntent
 	if !selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
-		prepared, err := a.prepareKubeconfigSelection(mutation, union)
-		if err != nil {
-			// No reader can observe a rejected removal while this lock is held.
-			a.setWorkspaceSelectionsLocked(windowID, current)
-			return nil, err
-		}
-		intent = &prepared
+		intent = a.ownedSelectionIntent(mutation, union)
 	}
 	a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, clusterID)
 	return intent, nil

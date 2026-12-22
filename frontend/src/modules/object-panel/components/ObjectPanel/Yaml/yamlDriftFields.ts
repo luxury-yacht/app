@@ -10,8 +10,8 @@
  */
 
 import * as YAML from 'yaml';
+import { parseKubernetesYaml, printKubernetesYaml } from './kubernetesYaml';
 import { sanitizeYamlForSemanticCompare } from './yamlFieldPolicy';
-import { YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
 
 /** A path step: an object key, or the list item with this name. */
 export type DriftPathStep = string | { name: string };
@@ -89,7 +89,7 @@ const flatten = (value: unknown, path: DriftPathStep[], leaves: Map<string, Leaf
 };
 
 const leavesOf = (yaml: string): Map<string, Leaf> | null => {
-  const doc = YAML.parseDocument(sanitizeYamlForSemanticCompare(yaml));
+  const doc = parseKubernetesYaml(sanitizeYamlForSemanticCompare(yaml));
   if (doc.errors.length > 0) {
     return null;
   }
@@ -98,8 +98,14 @@ const leavesOf = (yaml: string): Map<string, Leaf> | null => {
   return leaves;
 };
 
+// JSON with whole numbers (BigInt) written out in full: each is marked, then unquoted.
+const jsonText = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, item: unknown) =>
+    typeof item === 'bigint' ? `\u0000${item}` : item
+  )?.replace(/"\\u0000(-?\d+)"/g, '$1');
+
 const sameValue = (left?: Leaf, right?: Leaf): boolean =>
-  JSON.stringify(left?.value) === JSON.stringify(right?.value);
+  jsonText(left?.value) === jsonText(right?.value);
 
 const display = (leaf?: Leaf): string | undefined => {
   if (!leaf) {
@@ -109,7 +115,7 @@ const display = (leaf?: Leaf): string | undefined => {
   if (typeof value === 'string') {
     return value;
   }
-  return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return value !== null && typeof value === 'object' ? jsonText(value) : String(value);
 };
 
 /** The fields someone else changed since the edit began, in the live document's order. */
@@ -300,8 +306,8 @@ export const copyDriftField = (
   sourceYaml: string,
   path: DriftFieldPath
 ): string => {
-  const target = YAML.parseDocument(targetYaml);
-  const source = YAML.parseDocument(sourceYaml);
+  const target = parseKubernetesYaml(targetYaml);
+  const source = parseKubernetesYaml(sourceYaml);
   if (target.errors.length > 0 || source.errors.length > 0) {
     return targetYaml;
   }
@@ -309,7 +315,7 @@ export const copyDriftField = (
   const oneSided = firstOneSidedItem(roots.target, roots.source, path);
   if (oneSided) {
     copyWholeItem(target, roots, oneSided.prefix, oneSided.inSource);
-    return target.toString(YAML_STRINGIFY_OPTIONS);
+    return printKubernetesYaml(target);
   }
   const targetPath = concretePath(roots.target, path, true);
   if (!targetPath) {
@@ -321,5 +327,5 @@ export const copyDriftField = (
   } else {
     target.deleteIn(targetPath);
   }
-  return target.toString(YAML_STRINGIFY_OPTIONS);
+  return printKubernetesYaml(target);
 };

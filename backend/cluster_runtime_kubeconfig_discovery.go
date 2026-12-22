@@ -148,14 +148,22 @@ func (m *ClusterRuntimeManager) appendKubeconfigFromFile(path string, name strin
 	}
 }
 
+// refreshKubeconfigDiscoveryAndWatch retargets the watcher, because search
+// paths change and directories appear after launch, then rediscovers. Watching
+// first leaves no gap in which a new file is neither read nor reported.
 func (m *ClusterRuntimeManager) refreshKubeconfigDiscoveryAndWatch() error {
-	if err := m.discoverKubeconfigs(); err != nil {
-		return err
+	if watcher := m.currentKubeconfigWatcher(); watcher != nil {
+		if err := watcher.updateWatchedPaths(m.resolvedKubeconfigWatchPaths()); err != nil {
+			m.logger.Warn(fmt.Sprintf("Failed to watch the kubeconfig folders: %v", err), logsources.KubeconfigWatcher)
+		}
 	}
-	if m.kubeconfigWatcher == nil {
-		return nil
-	}
-	return m.kubeconfigWatcher.updateWatchedPaths(m.resolvedKubeconfigWatchPaths())
+	return m.discoverKubeconfigs()
+}
+
+func (m *ClusterRuntimeManager) currentKubeconfigWatcher() *kubeconfigWatcher {
+	m.kubeconfigWatcherMu.Lock()
+	defer m.kubeconfigWatcherMu.Unlock()
+	return m.kubeconfigWatcher
 }
 
 // GetKubeconfigs returns the available kubeconfigs and the current discovery state.
@@ -187,7 +195,7 @@ func (m *ClusterRuntimeManager) GetKubeconfigs() (KubeconfigDiscoveryResult, err
 
 // startKubeconfigWatcher creates and starts the kubeconfig directory watcher.
 func (m *ClusterRuntimeManager) startKubeconfigWatcher() error {
-	if m.kubeconfigWatcher != nil {
+	if m.currentKubeconfigWatcher() != nil {
 		return nil
 	}
 
@@ -201,7 +209,9 @@ func (m *ClusterRuntimeManager) startKubeconfigWatcher() error {
 	if err != nil {
 		return err
 	}
+	m.kubeconfigWatcherMu.Lock()
 	m.kubeconfigWatcher = w
+	m.kubeconfigWatcherMu.Unlock()
 
 	watchPaths := m.resolvedKubeconfigWatchPaths()
 	if err := w.updateWatchedPaths(watchPaths); err != nil {
@@ -214,11 +224,13 @@ func (m *ClusterRuntimeManager) startKubeconfigWatcher() error {
 
 // stopKubeconfigWatcher stops the kubeconfig directory watcher if running.
 func (m *ClusterRuntimeManager) stopKubeconfigWatcher() {
-	if m.kubeconfigWatcher == nil {
-		return
-	}
-	m.kubeconfigWatcher.stop()
+	m.kubeconfigWatcherMu.Lock()
+	watcher := m.kubeconfigWatcher
 	m.kubeconfigWatcher = nil
+	m.kubeconfigWatcherMu.Unlock()
+	if watcher != nil {
+		watcher.stop()
+	}
 }
 
 // resolvedKubeconfigWatchPaths returns watchedPath entries for configured search paths.
@@ -238,22 +250,6 @@ func (m *ClusterRuntimeManager) resolvedKubeconfigWatchPaths() []watchedPath {
 	}
 
 	return kubeconfigWatchedPaths(dirMap)
-}
-
-func (m *ClusterRuntimeManager) affectedKubeconfigClusters(changedPaths map[string]struct{}) []string {
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	var affected []string
-	for id, clients := range m.clusterClients {
-		if clients == nil {
-			continue
-		}
-		pathKey := kubeconfigPathKey(filepath.Clean(clients.kubeconfigPath))
-		if _, changed := changedPaths[pathKey]; changed {
-			affected = append(affected, id)
-		}
-	}
-	return affected
 }
 
 func (m *ClusterRuntimeManager) availableKubeconfigCount() int {

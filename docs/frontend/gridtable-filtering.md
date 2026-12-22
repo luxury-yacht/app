@@ -68,7 +68,7 @@ zoom follow [interaction boundaries](gridtable-interaction.md#interaction-bounda
 - All Namespaces tables showing the Namespaces filter share one selection per
   cluster: `useGridTablePersistence({ shareNamespaceFilter })` keeps it in the
   cluster's `shared-namespace-filter` entry, saved immediately rather than
-  debounced because navigation unmounts the table; the table's own entry stores
+  debounced so the next table to share it reads it; the table's own entry stores
   Namespaces as `all`. Single-namespace and cluster views never read the shared
   selection.
 - An All Namespaces table without a Namespaces control applies no Namespaces

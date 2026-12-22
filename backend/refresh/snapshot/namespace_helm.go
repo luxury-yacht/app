@@ -55,13 +55,9 @@ func namespaceHelmQueryCapabilities() ResourceQueryCapabilities {
 
 // helmQuerypageSchema derives the querypage Schema for the helm table from its
 // typed-table adapter (reusing the adapter's exact sort encoder + row key), so the
-// engine orders rows byte-identically to the live executor. The sort-field names are
-// lowercased to match how applyTypedTableQueryViaStore looks them up
-// (strings.ToLower(SortField)); "appversion" is the only field whose request name is
-// camelCase ("appVersion"), so a verbatim key would miss and the engine would fall
-// back to name order.
+// engine orders rows byte-identically to the live executor.
 func helmQuerypageSchema() querypage.Schema[NamespaceHelmSummary] {
-	return querypageSchemaFromAdapter(helmTableQueryAdapter(), lowerTrimAll(namespaceHelmQueryCapabilities().SortableFields))
+	return querypageSchemaFromAdapter(helmTableQueryAdapter(), namespaceHelmQueryCapabilities().SortableFields)
 }
 
 // helmAvailableKinds is the single-kind availability set the maintained store filters by:

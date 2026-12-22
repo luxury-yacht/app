@@ -18,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	podresource "k8s.io/component-helpers/resource"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 )
@@ -173,79 +174,19 @@ func (s *Service) buildPodDetailInfo(pod corev1.Pod, podMetrics map[string]*metr
 	}
 }
 
-type podResourceTotals struct {
-	cpuRequest    resource.Quantity
-	cpuLimit      resource.Quantity
-	memoryRequest resource.Quantity
-	memoryLimit   resource.Quantity
+// CalculatePodResources returns the CPU and memory Kubernetes reserves for the
+// pod: its containers and sidecars together, or the peak while its init
+// containers run when that is higher, plus pod-level resources and overhead.
+func CalculatePodResources(pod corev1.Pod) (cpuRequest, cpuLimit, memoryRequest, memoryLimit *resource.Quantity) {
+	requests := podresource.PodRequests(&pod, podresource.PodResourcesOptions{})
+	limits := podresource.PodLimits(&pod, podresource.PodResourcesOptions{})
+	return requests.Cpu(), limits.Cpu(), requests.Memory(), limits.Memory()
 }
 
-func newPodResourceTotals() podResourceTotals {
-	return podResourceTotals{
-		cpuRequest:    *resource.NewQuantity(0, resource.DecimalSI),
-		cpuLimit:      *resource.NewQuantity(0, resource.DecimalSI),
-		memoryRequest: *resource.NewQuantity(0, resource.BinarySI),
-		memoryLimit:   *resource.NewQuantity(0, resource.BinarySI),
-	}
-}
-
-func (totals *podResourceTotals) add(requirements corev1.ResourceRequirements) {
-	addResourceQuantity(&totals.cpuRequest, requirements.Requests, corev1.ResourceCPU)
-	addResourceQuantity(&totals.cpuLimit, requirements.Limits, corev1.ResourceCPU)
-	addResourceQuantity(&totals.memoryRequest, requirements.Requests, corev1.ResourceMemory)
-	addResourceQuantity(&totals.memoryLimit, requirements.Limits, corev1.ResourceMemory)
-}
-
-func addResourceQuantity(total *resource.Quantity, resources corev1.ResourceList, name corev1.ResourceName) {
-	if quantity, ok := resources[name]; ok {
-		total.Add(quantity)
-	}
-}
-
-func (totals *podResourceTotals) maximize(requirements corev1.ResourceRequirements) {
-	maximizeResourceQuantity(&totals.cpuRequest, requirements.Requests, corev1.ResourceCPU)
-	maximizeResourceQuantity(&totals.cpuLimit, requirements.Limits, corev1.ResourceCPU)
-	maximizeResourceQuantity(&totals.memoryRequest, requirements.Requests, corev1.ResourceMemory)
-	maximizeResourceQuantity(&totals.memoryLimit, requirements.Limits, corev1.ResourceMemory)
-}
-
-func maximizeResourceQuantity(current *resource.Quantity, resources corev1.ResourceList, name corev1.ResourceName) {
-	quantity, ok := resources[name]
-	if ok && quantity.Cmp(*current) > 0 {
-		*current = quantity
-	}
-}
-
-func (totals *podResourceTotals) maximizeWith(other podResourceTotals) {
-	maximizeQuantity(&totals.cpuRequest, other.cpuRequest)
-	maximizeQuantity(&totals.cpuLimit, other.cpuLimit)
-	maximizeQuantity(&totals.memoryRequest, other.memoryRequest)
-	maximizeQuantity(&totals.memoryLimit, other.memoryLimit)
-}
-
-func maximizeQuantity(current *resource.Quantity, candidate resource.Quantity) {
-	if candidate.Cmp(*current) > 0 {
-		*current = candidate
-	}
-}
-
-func (totals *podResourceTotals) quantities() (*resource.Quantity, *resource.Quantity, *resource.Quantity, *resource.Quantity) {
-	return &totals.cpuRequest, &totals.cpuLimit, &totals.memoryRequest, &totals.memoryLimit
-}
-
-// CalculatePodResources sums regular-container resources, then takes the
-// per-dimension maximum against the sequential init-container requirements.
-func CalculatePodResources(pod corev1.Pod) (*resource.Quantity, *resource.Quantity, *resource.Quantity, *resource.Quantity) {
-	totals := newPodResourceTotals()
-	for _, container := range pod.Spec.Containers {
-		totals.add(container.Resources)
-	}
-	initMaximums := newPodResourceTotals()
-	for _, container := range pod.Spec.InitContainers {
-		initMaximums.maximize(container.Resources)
-	}
-	totals.maximizeWith(initMaximums)
-	return totals.quantities()
+// Finished reports whether the pod has ended. Kubernetes no longer reserves
+// anything for it.
+func Finished(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 }
 
 // getPodMetrics fetches metrics from the metrics-server API

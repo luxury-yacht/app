@@ -48,7 +48,7 @@ type NamespaceAutoscalingSnapshot struct {
 
 func namespaceAutoscalingQueryCapabilities() ResourceQueryCapabilities {
 	return newTypedResourceCapabilities(
-		[]string{"name", "kind", "namespace", "target", "min", "max", "current", "age"},
+		[]string{"name", "kind", "namespace", "scaleTarget", "replicas", "current", "age"},
 		[]string{"kinds", "namespaces"},
 		[]string{"kind", "name", "namespace", "target", "targetApiVersion"},
 		[]string{hpa.Identity.Kind},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
@@ -12,7 +13,6 @@ import (
 )
 
 type workspaceClusterRuntime interface {
-	affectedKubeconfigClusters(map[string]struct{}) []string
 	availableKubeconfigCount() int
 	buildClusterClientsWithContext(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error)
 	buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error)
@@ -29,7 +29,6 @@ type workspaceClusterRuntime interface {
 	clusterWorkspaceAuthStates() map[string]ClusterWorkspaceClusterState
 	createClusterClients(context.Context, []clusterClientCreateTask, clusterClientBuilder) error
 	desiredClusterClientSelections([]kubeconfigSelection) map[string]kubeconfigSelection
-	discoverKubeconfigs() error
 	discoverableKubeconfigSelections() map[kubeconfigSelectionKey]struct{}
 	ensureClusterClientsForSelections(context.Context, []kubeconfigSelection) error
 	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
@@ -44,7 +43,6 @@ type workspaceClusterRuntime interface {
 	resourceDependenciesForSelection(kubeconfigSelection, *clusterClients, string) common.Dependencies
 	runClusterOperation(context.Context, string, func(context.Context) error) error
 	runQueuedClusterOperation(context.Context, string, func(context.Context) error) error
-	selectionsForClusterIDs([]string) []kubeconfigSelection
 	setClusterLifecycleState(string, ClusterLifecycleState)
 	snapshotClusterIDs() []string
 	startHeartbeatLoop(context.Context)
@@ -126,11 +124,25 @@ type WorkspaceCoordinator struct {
 
 	kubeconfigChangeMu  sync.Mutex
 	selectionGeneration atomic.Uint64
-	selectionGenCtxMu   sync.Mutex
-	selectionGenCancel  context.CancelFunc
-	selectionDiag       selectionDiagnosticsState
-	clusterIntentMu     sync.Mutex
-	clusterIntentLatest map[clusterRuntimeIntentKey]uint64
+	// selectionWaiting counts the mutations waiting for selectionMutationMu.
+	selectionWaiting atomic.Int32
+	// connectionDue is set while open clusters may lack a connection that
+	// nothing else is about to make; see queueOpenClusterConnections.
+	connectionDue    atomic.Bool
+	connectionQueued atomic.Bool
+	// changedKubeconfigs holds the changed paths that no queued work has handled.
+	changedKubeconfigsMu sync.Mutex
+	changedKubeconfigs   map[string]struct{}
+	// connectionRestarts holds when a change of each path last restarted its connection.
+	connectionRestarts map[string]time.Time
+	// selectionReplacements counts tab-set replacement requests, so a queued one
+	// can tell that a newer one makes it obsolete.
+	selectionReplacements atomic.Uint64
+	selectionGenCtxMu     sync.Mutex
+	selectionGenCancel    context.CancelFunc
+	selectionDiag         selectionDiagnosticsState
+	clusterIntentMu       sync.Mutex
+	clusterIntentLatest   map[clusterRuntimeIntentKey]uint64
 
 	requestClusterScopeRebuildFn func(clusterID string)
 	scopeRebuildQueued           sync.Map

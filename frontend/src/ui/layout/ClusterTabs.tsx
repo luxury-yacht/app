@@ -1,3 +1,4 @@
+import { readAppContentRect } from '@shared/utils/appZoom';
 import { getWindowIdentity } from '@/core/desktop-runtime';
 import { requestClusterTabTransfer } from '@/core/panel-windows';
 import { ClusterPanelsMenu } from '@/core/panel-windows/ClusterPanelsMenu';
@@ -272,7 +273,7 @@ const ClusterTabs: React.FC<ClusterTabsProps> = ({ onOpenCluster }) => {
 
     const root = document.documentElement;
     const updateHeight = () => {
-      const height = tabsRef.current?.getBoundingClientRect().height ?? 0;
+      const height = tabsRef.current ? readAppContentRect(tabsRef.current).height : 0;
       root.style.setProperty('--cluster-tabs-height', `${Math.round(height)}px`);
     };
 

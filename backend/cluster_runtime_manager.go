@@ -18,6 +18,7 @@ type ClusterRuntimeManager struct {
 	discoveryMu              sync.RWMutex
 	availableKubeconfigs     []KubeconfigInfo
 	kubeconfigDiscoveryState KubeconfigDiscoveryState
+	kubeconfigWatcherMu      sync.Mutex
 	kubeconfigWatcher        *kubeconfigWatcher
 	discoveryRepository      kubeconfigDiscoveryRepository
 	logger                   *Logger

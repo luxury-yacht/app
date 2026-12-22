@@ -69,8 +69,10 @@ func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ow
 		// exactly this string via BuildResourceModel(...).Status.Presentation).
 		StatusPresentation: podres.BuildResourceModel("", pod).Status.Presentation,
 	}
-	agg.CPURequestMilli, agg.CPULimitMilli, agg.MemRequestBytes, agg.MemLimitBytes = sumContainerResources(pod.Spec.Containers)
-	agg.InitCPURequestMilli, agg.InitCPULimitMilli, agg.InitMemRequestBytes, agg.InitMemLimitBytes = sumContainerResources(pod.Spec.InitContainers)
+	if !podres.Finished(pod) {
+		agg.CPURequestMilli, agg.CPULimitMilli = ownerSummary.CPURequestMilli, ownerSummary.CPULimitMilli
+		agg.MemRequestBytes, agg.MemLimitBytes = ownerSummary.MemoryRequestBytes, ownerSummary.MemoryLimitBytes
+	}
 
 	// Readiness + the BuildFacts restart total (container + init + ephemeral).
 	facts := podres.BuildFacts(pod)
@@ -99,24 +101,6 @@ func podAggregateOwnerKey(pod *corev1.Pod, sources PodOwnerSources, summary stre
 		ownerKey = ownerKeyForPod(pod)
 	}
 	return ownerKey
-}
-
-func sumContainerResources(containers []corev1.Container) (cpuRequests, cpuLimits, memoryRequests, memoryLimits int64) {
-	for _, container := range containers {
-		if cpu := container.Resources.Requests.Cpu(); cpu != nil {
-			cpuRequests += cpu.MilliValue()
-		}
-		if cpu := container.Resources.Limits.Cpu(); cpu != nil {
-			cpuLimits += cpu.MilliValue()
-		}
-		if memory := container.Resources.Requests.Memory(); memory != nil {
-			memoryRequests += memory.Value()
-		}
-		if memory := container.Resources.Limits.Memory(); memory != nil {
-			memoryLimits += memory.Value()
-		}
-	}
-	return cpuRequests, cpuLimits, memoryRequests, memoryLimits
 }
 
 func sumContainerRestarts(statuses []corev1.ContainerStatus) int32 {

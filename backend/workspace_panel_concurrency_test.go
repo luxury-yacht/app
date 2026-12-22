@@ -42,8 +42,10 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 			pending := &pendingPanelSiblingRuntime{workspaceClusterRuntime: w.clusterRuntime, started: make(chan context.Context, 1)}
 			w.clusterRuntime = pending
 			result := make(chan error, 1)
+			running, quit := context.WithCancel(context.Background())
+			setTestAppRuntimeReady(t, app.Lifecycle, running)
 			t.Cleanup(func() {
-				w.cancelActiveSelectionGeneration()
+				quit()
 				require.True(t, w.waitForSelectionMutationIdle(time.Second))
 			})
 			admitted := w.ApplyClusterWorkspace(ClusterWorkspaceCommand{

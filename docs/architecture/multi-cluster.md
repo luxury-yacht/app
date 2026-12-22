@@ -81,8 +81,9 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   methods; it owns no clients, selections, or refresh subsystem.
 - Watcher, auth, and transport producers publish typed `ClusterRuntimeIntent`
   values to an owner-local queue, non-blocking and coalesced by intent kind plus
-  `clusterId`. Workspace, the single consumer, rejects stale generations per
-  kind/cluster and routes accepted work through the serialized selection
+  `clusterId`; a coalesced kubeconfig intent keeps the changed paths of every
+  intent it replaced. Workspace, the single consumer, rejects stale generations
+  per kind/cluster and routes accepted work through the serialized selection
   boundary. Shutdown stops the consumer before auth recovery and the watcher can
   publish more.
 - `ClusterRuntimeManager` stores pushed QPS/burst for future clients and retimes
@@ -144,6 +145,25 @@ Owner map and dependency directions: [backend-services](backend-services.md).
 
 ### Open and selection ordering
 
+- Commands in the selection queue follow one of four policies
+  (`kubeconfig_selection_coordinator.go`). *Replacing* the process tab set
+  cancels the connection in progress, and only a newer replacement may drop it
+  while it waits. *Preempting* settings commands (search paths) also cancel it
+  but always run. A window's *tab changes* run in order and cancel it only when
+  they change the process tab set. Other *ordered* work (kubeconfig file changes,
+  transport rebuilds) waits its turn and always runs.
+- Connection work that is cut short queues the rest itself
+  (`executeSelectionChangeWork`), so no command has to. It is cut short when it is
+  cancelled, when a newer command makes it obsolete, or when a command is already
+  waiting as it starts, so opening or closing a tab never waits for a slow
+  cluster. One such job is queued at a time, and it does nothing once another
+  command has connected the open clusters. Startup connects outside the queue: it
+  queues that job when it is cancelled, but only work in the queue may decide that
+  nothing is left to connect. A connection that failed, rather than being cut
+  short, is not retried.
+- A cluster operation's time limit covers its work, not its wait for another
+  operation on the same cluster; queued work therefore still runs after a slow
+  one.
 - Selection acknowledgement follows the membership and restart-selection
   commit, before connecting; the connection work after it stays inside the
   serialized mutation and shutdown drain.
@@ -206,10 +226,24 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   selection diagnostics. Client construction records failure per cluster and
   collects batch errors without cancelling healthy siblings; open, close,
   release, pruning, and startup share that failure owner.
+- Discovery checks a tab when a window opens it. An open tab stays valid when
+  its kubeconfig later goes missing or unreadable, so it never blocks opening or
+  closing another cluster.
+- A kubeconfig file change is matched to open tabs, not to connected clients.
+  Discovery runs at once under its own lock; then, in the queue, tabs whose
+  context is gone close, connected clusters that read the file rebuild, and
+  open tabs without a client connect. Replacing or renaming the file's folder
+  counts as a change to the file. The queued part runs in the background, so a
+  slow connection holds up no other cluster event, and changes that arrive while
+  it waits are handled together. It preempts instead of waiting when the tab it
+  affects is itself connecting, at most once every
+  `KubeconfigConnectionRestartInterval` for each file, because a credential
+  helper can write its file on every attempt. A second edit within that time
+  waits for the attempt to end.
 - Refresh publication proceeds with the installed clients when another build
   fails; with none left it retires the previous refresh runtime. Failed tabs stay
-  admitted and unavailable; guidance is close and reopen, since refreshing
-  cannot rebuild missing clients.
+  admitted and unavailable until their kubeconfig file changes, or until they are
+  closed and reopened; refreshing cannot rebuild missing clients.
 - Discovery and preflight propagate the connection context so cancellation
   drains their HTTP requests.
 - Closing a canceled connection removes lifecycle and API-diagnostics entries
@@ -226,10 +260,14 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   so a newer selection can cancel it without waiting on an unreachable API
   server; success re-enters the boundary before publishing refresh and catalog
   state. Startup connection work never holds the native runtime-ready callback.
-- Search-path changes persist first, have Cluster Runtime rediscover and
-  retarget the watcher, classify removed selections, then reconcile refresh,
+- Search-path changes persist first, have Cluster Runtime retarget the watcher
+  and rediscover, classify removed selections, then reconcile refresh,
   selections, clients/auth, operations, projection state, and the persisted
   remainder.
+- Every rediscovery retargets the watcher first, so a folder created after
+  launch is watched before it is read. A watched folder that was removed or
+  renamed starts a new fsnotify watcher, because on macOS the old one keeps
+  following the renamed folder's files.
 
 ### Frontend store
 

@@ -437,6 +437,10 @@ const (
 
 	// KubeconfigWatcherDebounceInterval coalesces kubeconfig filesystem events.
 	KubeconfigWatcherDebounceInterval = 500 * time.Millisecond
+
+	// KubeconfigConnectionRestartInterval is how often a change of one kubeconfig
+	// may cancel the connection that is reading it.
+	KubeconfigConnectionRestartInterval = 10 * time.Second
 )
 
 // Port forward settings.

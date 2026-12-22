@@ -1,6 +1,8 @@
+import { useKeyboardSurface } from '@ui/shortcuts';
 import { useId, useRef, useState } from 'react';
 import { isHexColor } from '@/core/settings/appPreferences';
 import { SettingRow } from './SettingsControls';
+import { useValueEditorFocus } from './SettingsReorderList';
 
 export default function AppearanceColorControl({
   title,
@@ -21,6 +23,7 @@ export default function AppearanceColorControl({
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const { valueButtonRef, markEndedByBlur } = useValueEditorFocus(isEditing);
 
   const startEditing = () => {
     setDraft(value || defaultColor);
@@ -43,6 +46,15 @@ export default function AppearanceColorControl({
   };
 
   const cancelEditing = () => setIsEditing(false);
+  useKeyboardSurface({
+    kind: 'editor',
+    rootRef: inputRef,
+    active: isEditing,
+    onEscape: () => {
+      cancelEditing();
+      return true;
+    },
+  });
 
   return (
     <SettingRow title={title} help={help} controlId={colorInputId}>
@@ -65,18 +77,19 @@ export default function AppearanceColorControl({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 commitDraft();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                cancelEditing();
-              } else {
+              } else if (e.key !== 'Escape') {
                 e.stopPropagation();
               }
             }}
-            onBlur={cancelEditing}
+            onBlur={() => {
+              markEndedByBlur();
+              cancelEditing();
+            }}
             maxLength={7}
           />
         ) : (
           <button
+            ref={valueButtonRef}
             type="button"
             className="color-swatch-value palette-hex-clickable"
             onClick={startEditing}

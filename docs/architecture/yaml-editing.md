@@ -35,7 +35,16 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    `EnforceFieldPolicy`/`PreserveFields` enforce `reject`/`strip`/`preserve`/
    `allow`; the frontend renders the same entries as protected ranges and
    semantic-compare filters. Change Go rules and JSON together.
-5. **The ownership check is advisory, dry-run, and fail-open.**
+5. **The frontend reads and prints YAML as the API server does.** Object YAML
+   goes through `ObjectPanel/Yaml/kubernetesYaml.ts`, never `yaml` directly. It
+   follows `sigs.k8s.io/yaml`: YAML 1.1, where an unquoted `yes` is true and
+   `0644` is octal, except that dates and times such as `10:30` are strings.
+   Printing a string the server would read as something else quotes it. Text such
+   as `123e456` that the server doesn't read as a number stays text. Whole
+   numbers are BigInt, so large ones keep every digit; `JSON.stringify` rejects
+   them. The read-only view prints the parsed document, not JavaScript objects,
+   which would lose quotes.
+6. **The ownership check is advisory, dry-run, and fail-open.**
    `CheckObjectYamlOwnership` sends the sanitized draft (without
    `resourceVersion` and `status`, so rv churn cannot surface) as a
    server-side apply dry run (`force=false`); the API server reports per-field
@@ -47,7 +56,7 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    proceeds without a prompt; it must never block saving. An identity change
    found by the check comes back as `yamlConflict` and is likewise ignored;
    Apply reports it.
-6. **Drift is watched while editing, never enforced.**
+7. **Drift is watched while editing, never enforced.**
    - The tab keeps its `object-yaml` lease while it is active, also while
      editing. Live snapshots never touch the draft or its baseline; only
      editor actions set them.
@@ -99,7 +108,7 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      never errors, so the live YAML cannot reach toasts, history, or
      telemetry. Real API rejections stay errors whose status carries the field
      causes.
-7. **An edit belongs to its panel, not to the mounted tab.**
+8. **An edit belongs to its panel, not to the mounted tab.**
    - It ends only when the user saves or discards it, or the panel closes or
      moves to another window. Showing another cluster unmounts the tab and
      keeps the edit; a save or merge already running still finishes.
@@ -111,7 +120,7 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      recreated object is offered as a replaced object.
    - A merge replaces the draft, so the editor is locked while one runs, as it
      is during a save.
-8. **Every save is verified.** The editor re-fetches the live object,
+9. **Every save is verified.** The editor re-fetches the live object,
    semantic-compares it with the submission, and shows a diff when
    controllers or concurrent writers changed the stored result.
    Save, Reload & Merge, and post-save re-read failures are shown in the

@@ -15,12 +15,15 @@ import (
 
 	"github.com/robfig/cron/v3"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	cgofake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -190,6 +193,7 @@ func TestCronJobServiceCollectsJobs(t *testing.T) {
 		UID:        cron.UID,
 		Controller: ptrTo(true),
 	}}
+	completedJob.Status.Active = 0
 	completedJob.Status.Succeeded = 1
 	completedJob.Status.StartTime = &metav1.Time{Time: timeNow().Add(-10 * time.Minute)}
 	completedJob.Status.CompletionTime = &metav1.Time{Time: timeNow().Add(-8 * time.Minute)}
@@ -264,4 +268,71 @@ func timeNow() time.Time {
 
 func ptrTo(val bool) *bool {
 	return &val
+}
+
+// The controller reads a schedule without a time zone in its own zone, which is
+// UTC on managed clusters. The zone of this computer has no part in it.
+func TestCronJobNextScheduleIgnoresTheLocalTimeZone(t *testing.T) {
+	previous := time.Local
+	time.Local = time.FixedZone("away", -7*60*60)
+	t.Cleanup(func() { time.Local = previous })
+
+	next := func(timeZone *string) string {
+		cronJob := testsupport.CronJobFixture("default", "nightly")
+		cronJob.Spec.Schedule = "0 12 * * *"
+		cronJob.Spec.TimeZone = timeZone
+		detail, err := cronjob.NewService(newDeps(t, cgofake.NewClientset(cronJob.DeepCopy()))).CronJob(context.Background(), "default", "nightly")
+		require.NoError(t, err)
+		return detail.NextScheduleTime
+	}
+	parsed, err := time.Parse(time.RFC3339, next(nil))
+	require.NoError(t, err)
+	require.Equal(t, 12, parsed.UTC().Hour())
+	require.Empty(t, next(ptr.To("Mars/Olympus")), "Kubernetes never runs a CronJob whose time zone it does not know")
+}
+
+func TestCronJobReportsOnlyJobsThatFailed(t *testing.T) {
+	cronJob := testsupport.CronJobFixture("default", "nightly")
+	cronJob.UID = types.UID("cron-nightly")
+	started := time.Now().Add(-3 * time.Hour)
+	run := func(name string, status batchv1.JobStatus) *batchv1.Job {
+		owned := testsupport.JobFixture("default", name)
+		owned.UID = types.UID(name)
+		owned.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: cronJob.Name, UID: cronJob.UID, Controller: ptrTo(true)}}
+		owned.Spec.BackoffLimit = ptr.To(int32(1))
+		status.StartTime = &metav1.Time{Time: started}
+		owned.Status = status
+		return owned
+	}
+	retried := run("retried", batchv1.JobStatus{Failed: 1, Succeeded: 1, CompletionTime: &metav1.Time{Time: started.Add(time.Minute)},
+		Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}})
+	describe := func(jobs ...runtime.Object) *cronjob.CronJobDetails {
+		client := cgofake.NewClientset(append(jobs, cronJob.DeepCopy())...)
+		detail, err := cronjob.NewService(newDeps(t, client)).CronJob(context.Background(), "default", "nightly")
+		require.NoError(t, err)
+		return detail
+	}
+	require.Nil(t, describe(retried).LastFailureTime, "a Job that succeeded on a retry did not fail")
+
+	failedAt := metav1.NewTime(started.Add(5 * time.Minute).Truncate(time.Second))
+	detail := describe(retried, run("failed", batchv1.JobStatus{Failed: 2,
+		Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: failedAt}}}))
+	require.True(t, failedAt.Equal(detail.LastFailureTime))
+	for _, owned := range detail.Jobs {
+		if owned.Name == "failed" {
+			require.InDelta(t, 300, owned.DurationSeconds, 1, "a failed Job must not look as if it were still running")
+		}
+	}
+}
+
+// Job names become a pod label, which holds 63 characters. CronJob names go to 52.
+func TestTriggerManualJobKeepsLongNamesValid(t *testing.T) {
+	for _, name := range []string{"nightly", "a-cronjob-with-a-name-as-long-as-kubernetes-allows52", "cronjob-name-whose-cut-would-end-on-a-da-sh-character"[:52]} {
+		client := cgofake.NewClientset(testsupport.CronJobFixture("default", name))
+		created, err := cronjob.TriggerManualJob(context.Background(), client, "default", name)
+		require.NoError(t, err)
+		require.Empty(t, validation.IsDNS1123Label(created), created)
+		require.Contains(t, created, "-manual-")
+		require.NotContains(t, created, "--")
+	}
 }

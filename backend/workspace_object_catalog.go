@@ -8,11 +8,7 @@ import (
 
 // catalogTargets returns the ordered set of cluster selections to catalogue.
 func (a *WorkspaceCoordinator) catalogTargets() []catalogTarget {
-	selections, err := a.selectedKubeconfigSelections()
-	if err != nil {
-		selections = nil
-	}
-
+	selections := a.openSelections()
 	if len(selections) == 0 {
 		return nil
 	}

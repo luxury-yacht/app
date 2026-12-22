@@ -11,6 +11,7 @@
  * Shared layout constants and helpers for dockable panel sizing/positioning.
  */
 
+import { getAppZoomFactor, readAppContentRect } from '@shared/utils/appZoom';
 import type { PanelRegistration } from './tabGroupTypes';
 
 /** Utility tabs supply first-use sizes; object tabs use the destination's settings. */
@@ -86,12 +87,8 @@ export function getPanelSizeConstraints(panel?: HTMLElement | null): PanelSizeCo
 }
 
 /**
- * Return the bounding rect of the `.content` element in CSS-pixel space.
- *
- * getBoundingClientRect() already returns CSS coordinates (zoom-adjusted),
- * so no zoom conversion is needed — same pattern as Tooltip and ContextMenu.
- * Only the window.innerWidth/Height fallback needs division by zoomFactor
- * because those values are in unzoomed/visual coordinates.
+ * Return the bounding rect of the `.content` element in the zoomed app's CSS
+ * pixels, the space panel sizes and positions are set in.
  *
  * Falls back to the full viewport if `.content` is not found (e.g. tests / SSR).
  */
@@ -102,21 +99,14 @@ export interface ContentBounds {
   height: number;
 }
 
-export function getContentBounds(zoomFactor = 1): ContentBounds {
+export function getContentBounds(zoomFactor = getAppZoomFactor()): ContentBounds {
   if (typeof document === 'undefined') {
     return { left: 0, top: 0, width: 800, height: 600 };
   }
   const el = document.querySelector('.content');
   if (el) {
-    // getBoundingClientRect values are already in CSS coordinate space —
-    // no zoom conversion needed (see ZoomContext docs).
-    const rect = el.getBoundingClientRect();
-    return {
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-    };
+    const { left, top, width, height } = readAppContentRect(el, zoomFactor);
+    return { left, top, width, height };
   }
   // Fallback: window dimensions are unzoomed, convert to CSS space.
   return {

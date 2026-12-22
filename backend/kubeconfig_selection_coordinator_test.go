@@ -78,25 +78,6 @@ func TestRunSelectionMutationSupersededGenerationCancelsPriorContext(t *testing.
 	require.NoError(t, <-firstErrCh)
 }
 
-func TestHandleKubeconfigChangeUsesSelectionMutationBoundary(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
-	before := app.Workspace.selectionGeneration.Load()
-
-	app.Workspace.handleKubeconfigChange([]string{"/tmp/non-existent-kubeconfig"})
-
-	require.Equal(t, before+1, app.Workspace.selectionGeneration.Load())
-}
-
-func TestRunClusterTransportRebuildUsesSelectionMutationBoundary(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-	before := app.Workspace.selectionGeneration.Load()
-
-	app.Workspace.runClusterTransportRebuild("cluster-a", "unit-test", nil)
-
-	require.Equal(t, before+1, app.Workspace.selectionGeneration.Load())
-}
-
 func TestHandleClusterAuthStateChangeUsesSelectionMutationBoundary(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	before := app.Workspace.selectionGeneration.Load()

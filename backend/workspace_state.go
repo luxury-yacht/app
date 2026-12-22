@@ -249,12 +249,9 @@ func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 	if selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
 		return nil, nil
 	}
-	intent, err := a.prepareKubeconfigSelection(mutation, union)
-	if err != nil {
-		return nil, err
-	}
-	a.commitKubeconfigSelection(mutation, &intent)
-	return &intent, nil
+	intent := a.ownedSelectionIntent(mutation, union)
+	a.commitKubeconfigSelection(mutation, intent)
+	return intent, nil
 }
 
 // ReleaseWorkspaceWindow relinquishes both foreground demand and every cluster

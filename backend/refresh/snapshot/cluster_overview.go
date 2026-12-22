@@ -582,10 +582,10 @@ func (a *clusterOverviewAccumulator) addPod(aggregate streamrows.PodAggregate) {
 	if podCountsAsNotReadySignal(aggregate.Phase, aggregate.ReadyContainers, aggregate.TotalContainers) {
 		a.overview.NotReadyPods++
 	}
-	a.cpuRequestsMilli += aggregate.CPURequestMilli + aggregate.InitCPURequestMilli
-	a.cpuLimitsMilli += aggregate.CPULimitMilli + aggregate.InitCPULimitMilli
-	a.memRequestsBytes += aggregate.MemRequestBytes + aggregate.InitMemRequestBytes
-	a.memLimitsBytes += aggregate.MemLimitBytes + aggregate.InitMemLimitBytes
+	a.cpuRequestsMilli += aggregate.CPURequestMilli
+	a.cpuLimitsMilli += aggregate.CPULimitMilli
+	a.memRequestsBytes += aggregate.MemRequestBytes
+	a.memLimitsBytes += aggregate.MemLimitBytes
 	if aggregate.RestartCountFacts > 0 {
 		a.overview.RestartedPods++
 	}

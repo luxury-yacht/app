@@ -11,6 +11,7 @@ package pods
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -61,40 +62,57 @@ func statusPresentation(pod *corev1.Pod) resourcemodel.ResourceStatusPresentatio
 	if pod.Status.Phase == corev1.PodFailed && pod.Status.Reason == "Evicted" {
 		return resourcemodel.ObjectSourceStatus("Evicted", state, "Evicted", "", "error", signals, lifecycle)
 	}
-	if label, reason, presentation, ok := initContainerStatusPresentation(pod); ok {
-		return resourcemodel.ObjectSourceStatus(label, state, reason, "", presentation, signals, lifecycle)
+	// Once the pod is initialized its containers speak for it. Only a sidecar can
+	// still have something to report among the init containers.
+	sources := []func(*corev1.Pod) (string, string, string, bool){initContainerStatusPresentation, containerStatusPresentation}
+	if podInitialized(pod) {
+		slices.Reverse(sources)
 	}
-	if label, reason, presentation, ok := containerStatusPresentation(pod); ok {
-		return resourcemodel.ObjectSourceStatus(label, state, reason, "", presentation, signals, lifecycle)
+	for _, source := range sources {
+		if label, reason, presentation, ok := source(pod); ok {
+			return resourcemodel.ObjectSourceStatus(label, state, reason, "", presentation, signals, lifecycle)
+		}
 	}
 	return resourcemodel.ObjectSourceStatus(state, state, "", "", phasePresentation(pod.Status.Phase, facts), signals, lifecycle)
 }
 
-func readinessFacts(pod *corev1.Pod) (ready int32, total int32, restarts int32) {
-	expectedContainers := make(map[string]struct{}, len(pod.Spec.Containers))
-	for _, container := range pod.Spec.Containers {
-		expectedContainers[container.Name] = struct{}{}
-		total++
-	}
-	countFromSpec := total > 0
+func podInitialized(pod *corev1.Pod) bool {
+	return pod.Status.Phase == corev1.PodSucceeded || slices.ContainsFunc(pod.Status.Conditions, func(condition corev1.PodCondition) bool {
+		return condition.Type == corev1.PodInitialized && condition.Status == corev1.ConditionTrue
+	})
+}
 
-	for _, status := range pod.Status.ContainerStatuses {
-		if !countFromSpec {
-			total++
+// readinessContainers names the containers Kubernetes counts in the pod's
+// readiness: the regular ones and the sidecars, which are init containers that
+// keep running. A pod without a spec falls back to the containers it reports.
+func readinessContainers(pod *corev1.Pod) map[string]struct{} {
+	names := map[string]struct{}{}
+	for _, container := range pod.Spec.Containers {
+		names[container.Name] = struct{}{}
+	}
+	for _, container := range pod.Spec.InitContainers {
+		if container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			names[container.Name] = struct{}{}
 		}
-		_, expected := expectedContainers[status.Name]
-		if status.Ready && (!countFromSpec || expected) {
+	}
+	if len(pod.Spec.Containers) == 0 {
+		for _, status := range pod.Status.ContainerStatuses {
+			names[status.Name] = struct{}{}
+		}
+	}
+	return names
+}
+
+func readinessFacts(pod *corev1.Pod) (ready int32, total int32, restarts int32) {
+	counted := readinessContainers(pod)
+	statuses := slices.Concat(pod.Status.ContainerStatuses, pod.Status.InitContainerStatuses, pod.Status.EphemeralContainerStatuses)
+	for _, status := range statuses {
+		if _, counts := counted[status.Name]; counts && status.Ready {
 			ready++
 		}
 		restarts += status.RestartCount
 	}
-	for _, status := range pod.Status.InitContainerStatuses {
-		restarts += status.RestartCount
-	}
-	for _, status := range pod.Status.EphemeralContainerStatuses {
-		restarts += status.RestartCount
-	}
-	return ready, total, restarts
+	return ready, int32(len(counted)), restarts
 }
 
 func statusSignals(pod *corev1.Pod, facts Facts) []resourcemodel.ResourceStatusSignal {
@@ -122,7 +140,7 @@ func initContainerStatusPresentation(pod *corev1.Pod) (label, reason, presentati
 			if reason == "" {
 				reason = "Error"
 			}
-			return "Init:" + reason, reason, reasonPresentation(reason), true
+			return "Init:" + reason, reason, "error", true
 		}
 		if status.State.Waiting != nil && status.State.Waiting.Reason != "" && status.State.Waiting.Reason != "PodInitializing" {
 			reason := status.State.Waiting.Reason
@@ -138,12 +156,29 @@ func containerStatusPresentation(pod *corev1.Pod) (label, reason, presentation s
 			reason := status.State.Waiting.Reason
 			return reason, reason, reasonPresentation(reason), true
 		}
-		if status.State.Terminated != nil && status.State.Terminated.Reason != "" {
-			reason := status.State.Terminated.Reason
-			return reason, reason, reasonPresentation(reason), true
+		if terminated := status.State.Terminated; terminated != nil && terminated.Reason != "" && terminated.Reason != completedReason {
+			presentation := reasonPresentation(terminated.Reason)
+			if terminated.ExitCode != 0 {
+				presentation = "error"
+			}
+			return terminated.Reason, terminated.Reason, presentation, true
 		}
 	}
+	if allContainersCompleted(pod) {
+		return completedReason, completedReason, "ready", true
+	}
 	return "", "", "", false
+}
+
+const completedReason = "Completed"
+
+// allContainersCompleted is false while another container of the pod runs: a
+// finished container then says nothing about the pod.
+func allContainersCompleted(pod *corev1.Pod) bool {
+	statuses := pod.Status.ContainerStatuses
+	return pod.Status.Phase != corev1.PodFailed && len(statuses) > 0 && !slices.ContainsFunc(statuses, func(status corev1.ContainerStatus) bool {
+		return status.State.Terminated == nil || status.State.Terminated.Reason != completedReason
+	})
 }
 
 func phaseState(pod *corev1.Pod) string {
@@ -176,8 +211,6 @@ func phasePresentation(phase corev1.PodPhase, facts Facts) string {
 func reasonPresentation(reason string) string {
 	normalized := strings.ToLower(reason)
 	switch normalized {
-	case "completed":
-		return "ready"
 	case "containercreating", "podinitializing":
 		return "warning"
 	}

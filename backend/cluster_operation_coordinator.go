@@ -146,14 +146,19 @@ func (m *ClusterRuntimeManager) runClusterOperationWithAdmission(ctx context.Con
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	opCtx, cancel := context.WithTimeout(ctx, config.ClusterOperationTimeout)
-	defer cancel()
+	// The limit covers the work, not the wait for another operation on the
+	// cluster: queued work that expired while waiting would never run.
+	limited := func(opCtx context.Context) error {
+		opCtx, cancel := context.WithTimeout(opCtx, config.ClusterOperationTimeout)
+		defer cancel()
+		return fn(opCtx)
+	}
 
 	var err error
 	if m == nil || m.clusterOps == nil {
-		err = fn(opCtx)
+		err = limited(ctx)
 	} else {
-		err = m.clusterOps.runWithAdmission(opCtx, clusterID, fn, admission)
+		err = m.clusterOps.runWithAdmission(ctx, clusterID, limited, admission)
 	}
 	if errors.Is(err, context.Canceled) {
 		return nil

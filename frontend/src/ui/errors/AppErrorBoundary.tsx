@@ -25,7 +25,7 @@ export const AppErrorBoundary: React.FC<AppErrorBoundaryProps> = ({ children }) 
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            minHeight: '100vh',
+            minHeight: 'calc(100vh / var(--app-zoom-factor, 1))',
             background: 'linear-gradient(135deg, #0d0d0d 0%, #1a1a1a 100%)',
             color: '#f5f5f5',
             padding: '2rem',

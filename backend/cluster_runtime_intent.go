@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 
@@ -35,8 +36,9 @@ type clusterRuntimeIntentKey struct {
 }
 
 // clusterRuntimeIntentQueue stores only the latest pending intent for each
-// kind/cluster pair. The single buffered wakeup makes Publish non-blocking while
-// retaining pending state until the consumer drains it.
+// kind/cluster pair, with the changed paths of every intent it replaced. The
+// single buffered wakeup makes Publish non-blocking while retaining pending
+// state until the consumer drains it.
 type clusterRuntimeIntentQueue struct {
 	mu      sync.Mutex
 	pending map[clusterRuntimeIntentKey]ClusterRuntimeIntent
@@ -69,7 +71,13 @@ func (q *clusterRuntimeIntentQueue) Publish(intent ClusterRuntimeIntent) {
 		q.mu.Unlock()
 		return
 	}
-	q.pending[clusterRuntimeIntentKey{kind: intent.Kind, clusterID: intent.ClusterID}] = intent
+	key := clusterRuntimeIntentKey{kind: intent.Kind, clusterID: intent.ClusterID}
+	for _, path := range q.pending[key].Paths {
+		if !slices.Contains(intent.Paths, path) {
+			intent.Paths = append(intent.Paths, path)
+		}
+	}
+	q.pending[key] = intent
 	q.mu.Unlock()
 	select {
 	case q.wakeup <- struct{}{}:

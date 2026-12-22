@@ -34,6 +34,14 @@ func (a *WorkspaceCoordinator) connectSelectedClustersAtStartup(ctx context.Cont
 	if ctx == nil {
 		ctx = a.CtxOrBackground()
 	}
+	// Startup connects outside the queue, so a command can cancel it at any time.
+	// The queue then continues. Finished startup leaves connectionDue alone: work
+	// in the queue may have set it for a tab whose connection had failed here.
+	defer func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			a.queueOpenClusterConnections()
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -64,10 +72,7 @@ func (a *WorkspaceCoordinator) connectSelectedClustersAtStartup(ctx context.Cont
 func (a *WorkspaceCoordinator) preflightSelectedClusterClients(ctx context.Context) ([]kubeconfigSelection, error) {
 	a.logger.Info("Initializing Kubernetes client", logsources.KubernetesClient)
 
-	selections, err := a.selectedKubeconfigSelections()
-	if err != nil {
-		return nil, err
-	}
+	selections := a.openSelections()
 	if len(selections) == 0 {
 		return nil, fmt.Errorf("no kubeconfig selections available")
 	}

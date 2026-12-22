@@ -5,8 +5,10 @@
  * Normalizes YAML and strips noisy metadata fields for diffing.
  */
 
-import { YAML_STRINGIFY_OPTIONS } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlTabConfig';
-import * as YAML from 'yaml';
+import {
+  parseKubernetesYaml,
+  printKubernetesYaml,
+} from '@modules/object-panel/components/ObjectPanel/Yaml/kubernetesYaml';
 
 // Ignored fields are removed entirely; muted fields remain but render dimmed in the diff.
 const IGNORED_METADATA_FIELDS = new Set(['managedFields']);
@@ -19,7 +21,7 @@ export const sanitizeYamlForDiff = (raw: string): string => {
   }
 
   try {
-    const doc = YAML.parseDocument(raw);
+    const doc = parseKubernetesYaml(raw);
     if (doc.errors.length > 0) {
       throw doc.errors[0];
     }
@@ -29,7 +31,7 @@ export const sanitizeYamlForDiff = (raw: string): string => {
       doc.deleteIn(['metadata', field]);
     });
 
-    return doc.toString(YAML_STRINGIFY_OPTIONS);
+    return printKubernetesYaml(doc);
   } catch {
     return raw;
   }

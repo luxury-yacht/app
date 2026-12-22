@@ -6,11 +6,15 @@
  * optional pinned row always stays last.
  */
 
+import { useKeyboardSurface } from '@ui/shortcuts';
 import {
   type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
   useState,
 } from 'react';
 
@@ -181,19 +185,82 @@ export function SettingsList({
   return <div className="settings-list">{children}</div>;
 }
 
-/** In a row editor's text field, Enter saves and Escape cancels; other keys stay in the field. */
+/** In a row editor's text field, Enter saves; keys other than Escape stay in the field. */
 export function handleRowEditorKeyDown(
   event: ReactKeyboardEvent<HTMLInputElement>,
-  onSave: () => void,
-  onCancel: () => void
+  onSave: () => void
 ) {
   if (event.key === 'Enter') {
     onSave();
-    return;
+  } else if (event.key !== 'Escape') {
+    event.stopPropagation();
   }
-  if (event.key === 'Escape') {
-    onCancel();
-    return;
+}
+
+/** Closing an editor removes the focused field; focus goes on from `target` then. */
+function restoreLostFocus(target: HTMLElement | null | undefined) {
+  if (document.activeElement === null || document.activeElement === document.body) {
+    target?.focus();
   }
-  event.stopPropagation();
+}
+
+/**
+ * For a value shown as a button that turns into a field. A key that ends the
+ * edit returns focus to the button. A blur also ends it, but then focus is
+ * moving to what was clicked, and taking it back would stop that.
+ */
+export function useValueEditorFocus(editing: boolean) {
+  const valueButtonRef = useRef<HTMLButtonElement>(null);
+  const endedByBlurRef = useRef(false);
+  useEffect(() => {
+    if (!editing) {
+      return;
+    }
+    endedByBlurRef.current = false;
+    return () => {
+      if (!endedByBlurRef.current) {
+        restoreLostFocus(valueButtonRef.current);
+      }
+    };
+  }, [editing]);
+  const markEndedByBlur = () => {
+    endedByBlurRef.current = true;
+  };
+  return { valueButtonRef, markEndedByBlur };
+}
+
+// What a row editor was opened with: its row's edit button, or the list's add button.
+const editorOpener = (row: HTMLElement | null, list: HTMLElement | null) =>
+  row?.isConnected
+    ? row.querySelector<HTMLElement>('[data-row-editor-opener]')
+    : list?.querySelector<HTMLElement>(':scope > [data-row-editor-opener]');
+
+/**
+ * While a row is being edited, Escape in the Settings content cancels the edit
+ * instead of closing Settings. Closing the editor returns focus to the button
+ * marked data-row-editor-opener. Returns the ref for the editor's fields.
+ */
+export function useRowEditor(onCancel: () => void) {
+  const contentRef = useRef<HTMLElement | null>(null);
+  const rowRef = useRef<HTMLElement | null>(null);
+  useKeyboardSurface({
+    kind: 'editor',
+    rootRef: contentRef,
+    active: true,
+    // With focus nowhere, Escape goes to the newest blocking surface.
+    blocking: true,
+    onEscape: () => {
+      onCancel();
+      return true;
+    },
+  });
+  useEffect(() => {
+    const row = rowRef.current;
+    const list = row?.parentElement ?? null;
+    return () => restoreLostFocus(editorOpener(row, list));
+  }, []);
+  return useCallback((fields: HTMLElement | null) => {
+    rowRef.current = fields?.closest<HTMLElement>('.settings-list-row') ?? null;
+    contentRef.current = fields?.closest<HTMLElement>('.settings-modal-content') ?? rowRef.current;
+  }, []);
 }

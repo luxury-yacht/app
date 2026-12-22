@@ -18,3 +18,14 @@
 - Rolling back a StatefulSet during a rollout offers the revision before the one being rolled out.
 - Copy and Cut work on text selected in text and number fields, from the keyboard, the Edit menu and the right-click menu. Paste works in number fields too, and a Settings field no longer changes its value when you open its right-click menu.
 - Escape closes a right-click menu opened inside a dialog, instead of closing the dialog.
+- Changing a kubeconfig folder no longer leaves a cluster stuck on "connecting", a missing or unreadable kubeconfig no longer stops you opening or closing other clusters, and changes to kubeconfig files are always picked up. A cluster that couldn't connect tries again when its kubeconfig is repaired.
+- On the Global tab, Close no longer closes a cluster you can't see. Choosing a cluster with a shortcut or the command palette takes you to it.
+- CPU and memory totals leave out finished pods and include sidecar containers.
+- Pod, Job and CronJob statuses match what is happening, such as a Job between retries or a pod with one finished container. READY counts sidecars, and OOMKilled shows as an error.
+- Tables sort correctly by capacity, node version, storage class, access modes, grant scope, and autoscaling target and replicas. RBAC objects whose names differ only by case are listed separately.
+- Resizing, maximizing, tooltips, long logs, diffs, the object map and selecting text in the shell work at every zoom level.
+- YAML keeps quotes and very large numbers exactly as the cluster stores them.
+- The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
+- "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
+- A table's sort, filter and column changes are saved even if you leave the view right away.
+- Smaller fixes: the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, webhooks show expression-based namespace filters, log colors reset correctly, and cordoning one node no longer closes another node's dialog.

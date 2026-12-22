@@ -8,6 +8,7 @@
  */
 
 import { CloseIcon } from '@shared/components/icons/SharedIcons';
+import { getAppZoomFactor } from '@shared/utils/appZoom';
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -46,9 +47,10 @@ const nextDebugOverlayZIndex = () => {
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
-const getViewportSize = () => ({
-  width: typeof window === 'undefined' ? 1440 : window.innerWidth,
-  height: typeof window === 'undefined' ? 900 : window.innerHeight,
+// In the zoomed app's CSS pixels, like the overlay's own size and position.
+const getViewportSize = (zoom = getAppZoomFactor()) => ({
+  width: typeof window === 'undefined' ? 1440 : window.innerWidth / zoom,
+  height: typeof window === 'undefined' ? 900 : window.innerHeight / zoom,
 });
 
 const getDefaultLayout = (testId?: string): OverlayLayout => {
@@ -118,17 +120,20 @@ export const DebugOverlay: React.FC<DebugOverlayProps> = ({
         return;
       }
 
-      const viewport = getViewportSize();
+      const zoom = getAppZoomFactor();
+      const viewport = getViewportSize(zoom);
+      const movedX = (event.clientX - interaction.startX) / zoom;
+      const movedY = (event.clientY - interaction.startY) / zoom;
 
       if (interaction.kind === 'drag') {
         setLayout((current) => {
           const nextX = clamp(
-            interaction.layout.x + (event.clientX - interaction.startX),
+            interaction.layout.x + movedX,
             0,
             Math.max(0, viewport.width - current.width)
           );
           const nextY = clamp(
-            interaction.layout.y + (event.clientY - interaction.startY),
+            interaction.layout.y + movedY,
             0,
             Math.max(0, viewport.height - current.height)
           );
@@ -141,12 +146,12 @@ export const DebugOverlay: React.FC<DebugOverlayProps> = ({
         setLayout({
           ...interaction.layout,
           width: clamp(
-            interaction.layout.width + (event.clientX - interaction.startX),
+            interaction.layout.width + movedX,
             DEBUG_OVERLAY_MIN_WIDTH,
             Math.max(DEBUG_OVERLAY_MIN_WIDTH, viewport.width - interaction.layout.x)
           ),
           height: clamp(
-            interaction.layout.height + (event.clientY - interaction.startY),
+            interaction.layout.height + movedY,
             DEBUG_OVERLAY_MIN_HEIGHT,
             Math.max(DEBUG_OVERLAY_MIN_HEIGHT, viewport.height - interaction.layout.y)
           ),

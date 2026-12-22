@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -165,6 +166,7 @@ func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameF
 	// Remove only one context from the shared file.
 	writeMultiContextKubeconfig(t, configPath, []string{"ctx-keep"})
 	app.Workspace.handleKubeconfigChange([]string{configPath})
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(5*time.Second))
 
 	selected := app.Workspace.GetSelectedKubeconfigs()
 	assert.Equal(t, []string{configPath + ":ctx-keep"}, selected)
@@ -238,27 +240,22 @@ func TestInspectKubeconfigFileClassifiesDiskState(t *testing.T) {
 
 func TestClassifyChangedKubeconfigClusterCoversEveryDisposition(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	clients := &clusterClients{
-		meta:           ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-		kubeconfigPath: "/tmp/config", kubeconfigContext: "ctx-a",
-	}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{"cluster-a": clients}
+	selection := kubeconfigSelection{Path: "/tmp/config", Context: "ctx-a"}
 	inspector := &kubeconfigFileInspector{cache: map[string]kubeconfigFileInspection{
-		kubeconfigPathKey(filepath.Clean(clients.kubeconfigPath)): {loadErr: os.ErrPermission},
+		kubeconfigPathKey(selection.Path): {loadErr: os.ErrPermission},
 	}}
 
-	require.Equal(t, changedKubeconfigKeep, app.Workspace.classifyChangedKubeconfigCluster("missing", nil, inspector))
-	require.Equal(t, changedKubeconfigRebuild, app.Workspace.classifyChangedKubeconfigCluster(
-		"cluster-a",
-		map[kubeconfigSelectionKey]struct{}{newKubeconfigSelectionKey(clients.kubeconfigPath, clients.kubeconfigContext): {}},
+	require.Equal(t, changedKubeconfigReconnect, app.Workspace.classifyChangedKubeconfig(
+		selection,
+		map[kubeconfigSelectionKey]struct{}{newKubeconfigSelectionKey(selection.Path, selection.Context): {}},
 		inspector,
 	))
-	require.Equal(t, changedKubeconfigKeep, app.Workspace.classifyChangedKubeconfigCluster("cluster-a", nil, inspector))
-	require.Equal(t, changedKubeconfigDeselect, app.Workspace.classifyInspectedKubeconfig(clients, kubeconfigFileInspection{missing: true}))
-	require.Equal(t, changedKubeconfigRebuild, app.Workspace.classifyInspectedKubeconfig(clients, kubeconfigFileInspection{
+	require.Equal(t, changedKubeconfigKeep, app.Workspace.classifyChangedKubeconfig(selection, nil, inspector))
+	require.Equal(t, changedKubeconfigDeselect, app.Workspace.classifyInspectedKubeconfig("ctx-a", kubeconfigFileInspection{missing: true}))
+	require.Equal(t, changedKubeconfigReconnect, app.Workspace.classifyInspectedKubeconfig("ctx-a", kubeconfigFileInspection{
 		contexts: map[string]struct{}{"ctx-a": {}},
 	}))
-	require.Equal(t, changedKubeconfigDeselect, app.Workspace.classifyInspectedKubeconfig(clients, kubeconfigFileInspection{
+	require.Equal(t, changedKubeconfigDeselect, app.Workspace.classifyInspectedKubeconfig("ctx-a", kubeconfigFileInspection{
 		contexts: map[string]struct{}{"ctx-b": {}},
 	}))
 }
@@ -273,13 +270,13 @@ func TestDeselectClusters_AbortsOnReconciliationFailure(t *testing.T) {
 	app.Workspace.selectedKubeconfigs = []string{"/path/a:ctx-a", "/path/b:ctx-b"}
 	app.Workspace.kubeconfigsMu.Unlock()
 
-	app.ClusterRuntime.clusterClients["a:ctx-a"] = &clusterClients{
-		meta:              ClusterMeta{ID: "a:ctx-a", Name: "a"},
+	app.ClusterRuntime.clusterClients[clusterIDOf("/path/a:ctx-a")] = &clusterClients{
+		meta:              ClusterMeta{ID: clusterIDOf("/path/a:ctx-a"), Name: "a"},
 		kubeconfigPath:    "/path/a",
 		kubeconfigContext: "ctx-a",
 	}
-	app.ClusterRuntime.clusterClients["b:ctx-b"] = &clusterClients{
-		meta:              ClusterMeta{ID: "b:ctx-b", Name: "b"},
+	app.ClusterRuntime.clusterClients[clusterIDOf("/path/b:ctx-b")] = &clusterClients{
+		meta:              ClusterMeta{ID: clusterIDOf("/path/b:ctx-b"), Name: "b"},
 		kubeconfigPath:    "/path/b",
 		kubeconfigContext: "ctx-b",
 	}
@@ -296,12 +293,12 @@ func TestDeselectClusters_AbortsOnReconciliationFailure(t *testing.T) {
 	t.Cleanup(func() { newRefreshSubsystemWithServices = originalBuilder })
 
 	app.Workspace.selectionMutationMu.Lock()
-	app.Workspace.deselectClusters([]string{"b:ctx-b"})
+	app.Workspace.deselectClusters([]string{clusterIDOf("/path/b:ctx-b")})
 	app.Workspace.selectionMutationMu.Unlock()
 
 	assert.Equal(t, []string{"/path/a:ctx-a", "/path/b:ctx-b"}, app.Workspace.GetSelectedKubeconfigs())
-	_, aOK := app.ClusterRuntime.clusterClients["a:ctx-a"]
-	_, bOK := app.ClusterRuntime.clusterClients["b:ctx-b"]
+	_, aOK := app.ClusterRuntime.clusterClients[clusterIDOf("/path/a:ctx-a")]
+	_, bOK := app.ClusterRuntime.clusterClients[clusterIDOf("/path/b:ctx-b")]
 	assert.True(t, aOK)
 	assert.True(t, bOK)
 	require.Len(t, app.Preferences.appSettings.SelectedKubeconfigs, 2)
@@ -331,4 +328,56 @@ func TestKubeconfigWatcherMergedSearchPathsPreserveFilenameAdmission(t *testing.
 			require.False(t, watcher.acceptsEventPath(second), "whole-directory watches retain filename heuristics")
 		})
 	}
+}
+
+// A folder can only be watched while the app may still open files. Discovery
+// must go on without the watcher.
+func TestKubeconfigDiscoveryRunsWithoutAWatcher(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	require.NoError(t, app.ClusterRuntime.startKubeconfigWatcher())
+	t.Cleanup(app.ClusterRuntime.stopKubeconfigWatcher)
+	original := newFSWatcher
+	newFSWatcher = func() (*fsnotify.Watcher, error) { return nil, errors.New("too many open files") }
+	t.Cleanup(func() { newFSWatcher = original })
+	watcher := app.ClusterRuntime.currentKubeconfigWatcher()
+	watcher.mu.Lock()
+	watcher.directoryLost = true
+	watcher.mu.Unlock()
+
+	dir := filepath.Join(os.Getenv("HOME"), ".kube")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	writeMultiContextKubeconfig(t, filepath.Join(dir, "config"), []string{"found"})
+	require.NoError(t, app.ClusterRuntime.refreshKubeconfigDiscoveryAndWatch())
+	require.Equal(t, 1, app.ClusterRuntime.availableKubeconfigCount())
+}
+
+// Discovery can still be running when the app quits.
+func TestStoppedKubeconfigWatcherOpensNoOther(t *testing.T) {
+	watcher, err := newKubeconfigWatcher(nil, func([]string) {})
+	require.NoError(t, err)
+	watcher.directoryLost = true
+	watcher.stop()
+	opened := 0
+	original := newFSWatcher
+	newFSWatcher = func() (*fsnotify.Watcher, error) { opened++; return original() }
+	t.Cleanup(func() { newFSWatcher = original })
+	require.NoError(t, watcher.updateWatchedPaths([]watchedPath{{dir: t.TempDir()}}))
+	require.Zero(t, opened, "nothing would close it")
+}
+
+// Windows reports a write to a folder whenever a file in it changes. Taking that
+// for a replaced folder would reconnect every cluster whose file is in it.
+func TestKubeconfigWatcherIgnoresWritesToAFolder(t *testing.T) {
+	root := t.TempDir()
+	folder, file := filepath.Join(root, "clusters"), filepath.Join(root, "config")
+	require.NoError(t, os.Mkdir(folder, 0o755))
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	watcher, err := newKubeconfigWatcher(nil, func([]string) {})
+	require.NoError(t, err)
+	t.Cleanup(watcher.stop)
+	require.NoError(t, watcher.updateWatchedPaths([]watchedPath{{dir: root}, {dir: folder}}))
+	require.False(t, watcher.acceptsEvent(fsnotify.Event{Name: folder, Op: fsnotify.Write}))
+	require.True(t, watcher.acceptsEvent(fsnotify.Event{Name: folder, Op: fsnotify.Create}))
+	require.True(t, watcher.acceptsEvent(fsnotify.Event{Name: file, Op: fsnotify.Write}))
 }

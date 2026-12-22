@@ -12,7 +12,7 @@
   right: 20px;
   z-index: var(--z-index-overlay);
   width: min(500px, calc(100% - 32px));
-  max-height: 80vh;
+  max-height: calc(80vh / var(--app-zoom-factor, 1));
   overflow-y: visible;
   pointer-events: none;
   --notification-card-height: 15rem;

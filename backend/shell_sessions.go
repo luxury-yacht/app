@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	podspkg "github.com/luxury-yacht/app/backend/resources/pods"
@@ -186,10 +187,12 @@ func (q *terminalSizeQueue) Set(width, height uint16) {
 	if q.closed {
 		return
 	}
+	// Only the latest size matters: replace one the stream has not read yet.
 	select {
-	case q.ch <- remotecommand.TerminalSize{Width: width, Height: height}:
+	case <-q.ch:
 	default:
 	}
+	q.ch <- remotecommand.TerminalSize{Width: width, Height: height}
 }
 
 func (q *terminalSizeQueue) Close() {
@@ -207,6 +210,8 @@ type shellEventWriter struct {
 	clusterID   string
 	stream      string
 	session     *shellSession
+	// partial holds the first bytes of a character whose rest has not arrived.
+	partial []byte
 }
 
 type shellLaunch struct {
@@ -225,13 +230,35 @@ func (w *shellEventWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 || w.coordinator == nil {
 		return len(p), nil
 	}
-	chunk := string(p)
 	if w.session != nil {
 		w.session.touchActivity()
+	}
+	chunk := w.wholeCharacters(p)
+	if chunk == "" {
+		return len(p), nil
+	}
+	if w.session != nil {
 		w.session.appendBacklog(chunk)
 	}
 	w.coordinator.shellSessionLifecycle().emitOutput(w.sessionID, w.clusterID, w.stream, chunk)
 	return len(p), nil
+}
+
+// wholeCharacters returns the output up to the last complete character and keeps
+// the rest for the next write: the stream splits output at any byte.
+func (w *shellEventWriter) wholeCharacters(p []byte) string {
+	data := append(w.partial, p...)
+	end := len(data)
+	for start := len(data) - 1; start >= max(0, len(data)-utf8.UTFMax+1); start-- {
+		if utf8.RuneStart(data[start]) {
+			if !utf8.FullRune(data[start:]) {
+				end = start
+			}
+			break
+		}
+	}
+	w.partial = append([]byte(nil), data[end:]...)
+	return string(data[:end])
 }
 
 // StartShellSession launches a kubectl exec session and begins streaming data back to the frontend.

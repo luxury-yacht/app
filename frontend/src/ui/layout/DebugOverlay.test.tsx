@@ -1,6 +1,8 @@
 import { act } from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
+import { requireValue } from '@/test-utils/requireValue';
 import { DebugOverlay } from './DebugOverlay';
 
 describe('DebugOverlay', () => {
@@ -51,5 +53,33 @@ describe('DebugOverlay', () => {
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the pointer when the app is zoomed', () => {
+    zoomApp(2);
+    vi.stubGlobal('innerWidth', 4_000);
+    renderOverlay();
+    const overlay = requireValue(
+      document.body.querySelector<HTMLElement>('[data-testid="debug-overlay-under-test"]'),
+      'debug overlay'
+    );
+    const header = requireValue(
+      overlay.querySelector<HTMLElement>('.debug-overlay__header'),
+      'debug overlay header'
+    );
+    const left = () => Number.parseFloat(overlay.style.left);
+    const initial = left();
+
+    act(() => {
+      header.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: 100 })
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: 140 }));
+    });
+
+    expect(left()).toBe(initial + 20);
+    vi.unstubAllGlobals();
   });
 });

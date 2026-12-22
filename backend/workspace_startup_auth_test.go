@@ -32,11 +32,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 			started := make(chan struct{}, 2)
 			resume := make(chan struct{})
 			app.Workspace.kubeClientInitializer = func(ctx context.Context) error {
-				selected, err := app.Workspace.selectedKubeconfigSelections()
-				if err != nil {
-					return err
-				}
-				return app.Workspace.syncClusterClientPoolWithBuilder(ctx, selected,
+				return app.Workspace.syncClusterClientPoolWithBuilder(ctx, app.Workspace.openSelections(),
 					func(_ context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
 						started <- struct{}{}
 						<-resume

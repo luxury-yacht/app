@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -239,7 +240,7 @@ func TestCalculatePodResourcesVariants(t *testing.T) {
 			want: [4]string{"250m", "300m", "160Mi", "192Mi"},
 		},
 		{
-			name: "independent init and sidecar maxima",
+			name: "sidecar runs beside the containers, init container before them",
 			pod: corev1.Pod{Spec: corev1.PodSpec{
 				Containers: []corev1.Container{{Resources: testResourceRequirements("50m", "50m", "32Mi", "32Mi")}},
 				InitContainers: []corev1.Container{
@@ -247,7 +248,7 @@ func TestCalculatePodResourcesVariants(t *testing.T) {
 					{RestartPolicy: &restartAlways, Resources: testResourceRequirements("200m", "600m", "256Mi", "128Mi")},
 				},
 			}},
-			want: [4]string{"400m", "600m", "256Mi", "512Mi"},
+			want: [4]string{"400m", "650m", "288Mi", "512Mi"},
 		},
 		{
 			name: "missing resource dimensions stay zero",
@@ -262,6 +263,11 @@ func TestCalculatePodResourcesVariants(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cpuReq, cpuLim, memReq, memLim := CalculatePodResources(tt.pod)
 			require.Equal(t, tt.want, [4]string{cpuReq.String(), cpuLim.String(), memReq.String(), memLim.String()})
+			row := BuildStreamSummaryFromRSMap(streamrows.ClusterMeta{}, &tt.pod, nil)
+			require.Equal(t,
+				[4]int64{cpuReq.MilliValue(), cpuLim.MilliValue(), memReq.Value(), memLim.Value()},
+				[4]int64{row.CPURequestMilli, row.CPULimitMilli, row.MemoryRequestBytes, row.MemoryLimitBytes},
+				"the Pods table and the pod's own panel must agree")
 		})
 	}
 }

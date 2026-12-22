@@ -69,14 +69,7 @@ func clusterEventsQueryCapabilities() ResourceQueryCapabilities {
 // row key), so the engine orders rows byte-identically to the live executor. The
 // sort fields mirror the sortable fields published by clusterEventsQueryCapabilities.
 func clusterEventsQuerypageSchema() querypage.Schema[ClusterEventEntry] {
-	// Sort field names are lowercased to match the engine's lowercased sort-field
-	// lookup (applyTypedTableQueryViaStore lowercases the request field before
-	// indexing SortKeys); the adapter's SortValue lowercases the field internally,
-	// so "objecttype"/"objectname" still resolve to the right encoders.
-	return querypageSchemaFromAdapter(
-		clusterEventTableQueryAdapter(),
-		lowerTrimAll(clusterEventsQueryCapabilities().SortableFields),
-	)
+	return querypageSchemaFromAdapter(clusterEventTableQueryAdapter(), clusterEventsQueryCapabilities().SortableFields)
 }
 
 // ClusterEventEntry is the Cluster Events table row: the shared Events table row

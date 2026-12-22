@@ -124,13 +124,11 @@ const terminalMocks = vi.hoisted(() => {
 });
 
 const fitAddonMocks = vi.hoisted(() => {
-  class FitAddonInstance {
-    fit = vi.fn();
-  }
+  const fit = vi.fn();
   const FitAddon = vi.fn(function FitAddonConstructor() {
-    return new FitAddonInstance();
+    return { fit };
   });
-  return { FitAddon };
+  return { FitAddon, fit };
 });
 
 const clipboardAddonMocks = vi.hoisted(() => {
@@ -285,6 +283,12 @@ describe('ShellTab', () => {
       }
     }
     globalThis.ResizeObserver = TestResizeObserver;
+    // jsdom has no layout: the terminal is 800px wide unless it is hidden.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.closest('.shell-tab__terminal:not(.shell-tab__terminal--hidden)') ? 800 : 0;
+    });
     vi.mocked(Clipboard.Text).mockReset().mockResolvedValue('');
     vi.mocked(Clipboard.SetText).mockReset().mockResolvedValue(undefined);
     const clipboardMock = {
@@ -408,6 +412,16 @@ describe('ShellTab', () => {
       data: 'hello',
     });
     expect(terminal?.write).toHaveBeenCalledWith('hello');
+  });
+
+  it('tells the shell the size of its panel as soon as it opens', async () => {
+    await renderShellTab();
+    await clickConnectButton();
+
+    const terminal = requireValue(getLatestTerminal(), 'terminal');
+    expect(app.backend.calls('ResizeShellSession')).toEqual([
+      ['sess-1', terminal.cols, terminal.rows],
+    ]);
   });
 
   it('uses the shared iTerm2 ANSI palette for the terminal theme', async () => {
@@ -670,6 +684,32 @@ describe('ShellTab', () => {
     expect(app.backend.calls('CloseShellSession')).toEqual([]);
   });
 
+  it('keeps the shell the size of its panel when the app zoom changes', async () => {
+    app.backend.answer('GetZoomLevel', () => 150);
+    app.backend.answer('SetZoomLevel', () => undefined);
+    onTestFinished(() => {
+      document.body.style.removeProperty('zoom');
+      document.documentElement.style.removeProperty('--app-zoom-factor');
+    });
+    await renderShellTab();
+    await clickConnectButton();
+    const terminal = requireValue(getLatestTerminal(), 'terminal');
+    const smaller = Number(terminal.options.fontSize);
+
+    // Larger text leaves room for fewer columns and rows.
+    fitAddonMocks.fit.mockImplementation(() => {
+      const larger = Number(terminal.options.fontSize) > smaller;
+      Object.assign(terminal, larger ? { cols: 80, rows: 24 } : { cols: 120, rows: 40 });
+    });
+    onTestFinished(() => {
+      fitAddonMocks.fit.mockReset();
+    });
+    await emitEvent('zoom-in', undefined);
+
+    expect(Number(terminal.options.fontSize) / smaller).toBeCloseTo(160 / 150);
+    expect(last(app.backend.calls('ResizeShellSession'))).toEqual(['sess-1', 80, 24]);
+  });
+
   it('reattaches to an existing tracked shell session for the same pod', async () => {
     trackSessions(tracked('existing-1', alpha));
 
@@ -678,6 +718,37 @@ describe('ShellTab', () => {
     expect(container().querySelector('.shell-tab__controls')).toBeNull();
     expect(container().querySelector('[id$="-shell-tab-debug-toggle"]')).toBeNull();
     expect(app.backend.calls('StartShellSession')).toEqual([]);
+  });
+
+  it('tells a shell it reattaches to the size of its panel', async () => {
+    trackSessions(tracked('existing-1', alpha));
+
+    await renderShellTab();
+
+    const terminal = requireValue(getLatestTerminal(), 'terminal');
+    expect(app.backend.calls('ResizeShellSession')).toEqual([
+      ['existing-1', terminal.cols, terminal.rows],
+    ]);
+  });
+
+  it('never sizes a shell to a terminal that is still hidden', async () => {
+    trackSessions(tracked('existing-1', alpha));
+    // What the real add-on makes of a hidden terminal.
+    fitAddonMocks.fit.mockImplementation(() => {
+      const hidden = document.querySelector('.shell-tab__terminal--hidden') !== null;
+      Object.assign(
+        requireValue(getLatestTerminal(), 'terminal'),
+        hidden ? { cols: 11, rows: 5 } : { cols: 123, rows: 28 }
+      );
+    });
+    onTestFinished(() => {
+      fitAddonMocks.fit.mockReset();
+    });
+
+    await renderShellTab();
+
+    const sizes = app.backend.calls('ResizeShellSession').map(([, cols, rows]) => [cols, rows]);
+    expect(new Set(sizes.map(String))).toEqual(new Set(['123,28']));
   });
 
   it('closes a late start after the tab becomes inactive', async () => {
@@ -1102,7 +1173,7 @@ describe('ShellTab', () => {
     terminal.rows = 40;
 
     const terminalElement = requireValue(
-      container().querySelector<HTMLDivElement>('.shell-tab__terminal'),
+      container().querySelector<HTMLDivElement>('.shell-tab__terminal-wrapper'),
       'expected the terminal element'
     );
     Object.defineProperty(terminalElement, 'clientHeight', {

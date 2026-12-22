@@ -29,6 +29,7 @@ import {
   type GridTableFilterPersistenceOptions,
   type GridTablePersistenceKeyParts,
   hydrateGridTablePersistence,
+  isRestoredStateUnsaved,
   loadPersistedState,
   loadSharedNamespaceFilter,
   prunePersistedState,
@@ -104,14 +105,16 @@ interface GridTablePersistenceState {
   customColumns: CustomMetadataColumnDefinition[];
   filters: GridTableFilterState;
   pageSize: number | null;
-  hydrated: boolean;
+  // The entry this state was loaded from. A render that still holds another
+  // entry's state is not hydrated, and must not be saved into the new one.
+  hydratedKey: string | null;
   // The shared Namespaces entry this state was hydrated from. A render that
   // still holds another cluster's state must not write into the new entry.
   sharedNamespaceKey: string | null;
 }
 
 type GridTablePersistenceUpdate = Partial<
-  Omit<GridTablePersistenceState, 'hydrated' | 'sharedNamespaceKey'>
+  Omit<GridTablePersistenceState, 'hydratedKey' | 'sharedNamespaceKey'>
 >;
 
 interface SharedNamespaceFilter {
@@ -120,9 +123,10 @@ interface SharedNamespaceFilter {
 }
 
 type GridTablePersistenceAction =
-  | { type: 'scopeChanged'; transient: boolean }
+  | { type: 'scopeChanged' }
   | {
       type: 'hydrated';
+      storageKey: string;
       persisted: ReturnType<typeof prunePersistedState>;
       sharedNamespaceFilter: SharedNamespaceFilter | null;
       requestedFilters: GridTableFilterState | null;
@@ -138,11 +142,12 @@ const createPendingPersistenceState = (): GridTablePersistenceState => ({
   customColumns: [],
   filters: DEFAULT_GRID_TABLE_FILTER_STATE,
   pageSize: null,
-  hydrated: false,
+  hydratedKey: null,
   sharedNamespaceKey: null,
 });
 
 const hydratePersistenceState = (
+  storageKey: string,
   persisted: ReturnType<typeof prunePersistedState>,
   sharedNamespaceFilter: SharedNamespaceFilter | null
 ): GridTablePersistenceState => {
@@ -158,7 +163,7 @@ const hydratePersistenceState = (
       ? { ...filters, namespaces: sharedNamespaceFilter.namespaces }
       : filters,
     pageSize: persisted?.pageSize ?? null,
-    hydrated: true,
+    hydratedKey: storageKey,
     sharedNamespaceKey: sharedNamespaceFilter?.key ?? null,
   };
 };
@@ -169,10 +174,13 @@ const gridTablePersistenceReducer = (
 ): GridTablePersistenceState => {
   switch (action.type) {
     case 'scopeChanged':
-      // In-memory state has nothing to load, so it is ready immediately.
-      return { ...createPendingPersistenceState(), hydrated: action.transient };
+      return createPendingPersistenceState();
     case 'hydrated': {
-      const hydratedState = hydratePersistenceState(action.persisted, action.sharedNamespaceFilter);
+      const hydratedState = hydratePersistenceState(
+        action.storageKey,
+        action.persisted,
+        action.sharedNamespaceFilter
+      );
       return action.requestedFilters
         ? { ...hydratedState, filters: action.requestedFilters }
         : hydratedState;
@@ -183,7 +191,7 @@ const gridTablePersistenceReducer = (
         customColumns: state.customColumns,
         columnVisibility: {},
         columnWidths: {},
-        hydrated: state.hydrated,
+        hydratedKey: state.hydratedKey,
         sharedNamespaceKey: state.sharedNamespaceKey,
       };
     case 'update':
@@ -215,13 +223,12 @@ export function useGridTablePersistence<T>({
   filterRequestClusterId,
 }: UseGridTablePersistenceParams<T>): UseGridTablePersistenceResult {
   const filterOptions = useStableSelectedValue(requestedFilterOptions);
-  const [clusterHash, setClusterHash] = useState<string>('');
-  const [storageKey, setStorageKey] = useState<string | null>(null);
+  const [hashedCluster, setHashedCluster] = useState({ identity: '', hash: '' });
   const persistenceMode = usePreference('gridTablePersistenceMode');
   const [persistenceState, dispatchPersistence] = useReducer(
     gridTablePersistenceReducer,
-    transient,
-    (isTransient: boolean) => ({ ...createPendingPersistenceState(), hydrated: isTransient })
+    undefined,
+    createPendingPersistenceState
   );
   const {
     sortConfig,
@@ -231,7 +238,7 @@ export function useGridTablePersistence<T>({
     customColumns,
     filters,
     pageSize,
-    hydrated,
+    hydratedKey,
     sharedNamespaceKey: hydratedSharedNamespaceKey,
   } = persistenceState;
   const persistenceSetters = useMemo(
@@ -254,16 +261,19 @@ export function useGridTablePersistence<T>({
     []
   );
 
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSavePayloadRef = useRef<string>('');
-  const lastHydratedPayloadRef = useRef<string>('');
+  // The save waiting out its delay, for the entry it was made in.
+  const pendingSaveRef = useRef<(() => void) | null>(null);
+  // What the entry holds, as loaded or last saved; an unchanged table is not
+  // saved again. Null for a restored entry, which is not saved yet.
+  const storedPayloadRef = useRef<string | null>('');
 
   useEffect(() => {
     let cancelled = false;
     const computeHash = async () => {
-      const hash = await computeClusterHash(clusterIdentity ?? '');
+      const identity = clusterIdentity ?? '';
+      const hash = await computeClusterHash(identity);
       if (!cancelled) {
-        setClusterHash(hash);
+        setHashedCluster({ identity, hash });
       }
     };
     void computeHash();
@@ -272,21 +282,21 @@ export function useGridTablePersistence<T>({
     };
   }, [clusterIdentity]);
 
-  useEffect(() => {
-    let persistenceNamespace: string | null | undefined = namespace ?? null;
-    if (isNamespaceScoped && persistenceMode === 'shared') {
-      persistenceNamespace = '__shared__';
-    } else if (isNamespaceScoped) {
-      persistenceNamespace = namespace;
-    }
+  // The key always belongs to this render's cluster, view, and namespace, so
+  // nothing is saved under one entry with another's columns or filters.
+  const clusterHash = hashedCluster.identity === (clusterIdentity ?? '') ? hashedCluster.hash : '';
+  const storageKey = useMemo(() => {
+    const sharedEntry = isNamespaceScoped && persistenceMode === 'shared';
     const keyParts: GridTablePersistenceKeyParts = {
       clusterHash,
       viewId,
-      namespace: persistenceNamespace,
+      namespace: sharedEntry ? '__shared__' : namespace,
     };
-    const key = enabled && !transient ? buildGridTableStorageKey(keyParts) : null;
-    setStorageKey(key);
+    return enabled && !transient ? buildGridTableStorageKey(keyParts) : null;
   }, [clusterHash, viewId, namespace, isNamespaceScoped, enabled, transient, persistenceMode]);
+
+  // In-memory state has nothing to load, so it is ready immediately.
+  const hydrated = transient || (storageKey !== null && hydratedKey === storageKey);
 
   const sharedNamespaceKey = useMemo(
     () =>
@@ -299,14 +309,17 @@ export function useGridTablePersistence<T>({
   useEffect(() => {
     void storageKey;
     void sharedNamespaceKey;
+    void transient;
     // Force re-hydration when the storage key changes (e.g., namespace switch).
-    lastSavePayloadRef.current = '';
-    dispatchPersistence({ type: 'scopeChanged', transient });
+    storedPayloadRef.current = '';
+    dispatchPersistence({ type: 'scopeChanged' });
+    // Leaving the entry, or the view, saves a choice still waiting out its delay.
+    return () => pendingSaveRef.current?.();
   }, [storageKey, sharedNamespaceKey, transient]);
 
   useEffect(() => {
     let active = true;
-    if (!storageKey || hydrated === true) {
+    if (!storageKey || hydrated) {
       return () => {
         active = false;
       };
@@ -327,9 +340,11 @@ export function useGridTablePersistence<T>({
         pageSizeOptions,
       });
 
-      lastHydratedPayloadRef.current = pruned ? JSON.stringify(pruned) : '';
+      const storedPayload = pruned ? JSON.stringify(pruned) : '';
+      storedPayloadRef.current = isRestoredStateUnsaved(storageKey) ? null : storedPayload;
       dispatchPersistence({
         type: 'hydrated',
+        storageKey,
         persisted: pruned,
         sharedNamespaceFilter: sharedNamespaceKey
           ? { key: sharedNamespaceKey, namespaces: loadSharedNamespaceFilter(sharedNamespaceKey) }
@@ -377,8 +392,8 @@ export function useGridTablePersistence<T>({
     if (storageKey) {
       clearPersistedState(storageKey);
     }
-    lastSavePayloadRef.current = '';
-    lastHydratedPayloadRef.current = '';
+    pendingSaveRef.current = null;
+    storedPayloadRef.current = '';
     dispatchPersistence({ type: 'reset' });
   }, [storageKey]);
 
@@ -387,8 +402,8 @@ export function useGridTablePersistence<T>({
     return unsubscribe;
   }, [resetLocalState]);
 
-  // Saved immediately rather than debounced: moving to another view unmounts
-  // this table before a debounced save would run.
+  // Saved immediately rather than debounced, so the next table to share the
+  // selection reads this one.
   const namespaceFilter = filters.namespaces;
   useEffect(() => {
     if (sharedNamespaceKey && hydratedSharedNamespaceKey === sharedNamespaceKey) {
@@ -408,7 +423,7 @@ export function useGridTablePersistence<T>({
     }
 
     const save = () => {
-      saveTimerRef.current = null;
+      pendingSaveRef.current = null;
       const state = buildPersistedStateForSave({
         columns,
         customColumns,
@@ -426,33 +441,29 @@ export function useGridTablePersistence<T>({
       });
 
       if (!state) {
-        if (lastSavePayloadRef.current !== '' || lastHydratedPayloadRef.current !== '') {
+        if (storedPayloadRef.current !== '') {
           clearPersistedState(storageKey);
-          lastSavePayloadRef.current = '';
+          storedPayloadRef.current = '';
         }
         return;
       }
 
       const serialized = JSON.stringify(state);
-      if (serialized === lastSavePayloadRef.current) {
+      if (serialized === storedPayloadRef.current) {
         return;
       }
-      lastSavePayloadRef.current = serialized;
+      storedPayloadRef.current = serialized;
       savePersistedState(storageKey, state);
     };
 
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-    }
+    pendingSaveRef.current = save;
     const unregisterSave = registerPendingGridTableSave(storageKey, save);
-    saveTimerRef.current = setTimeout(save, SAVE_DEBOUNCE_MS);
+    const saveTimer = setTimeout(save, SAVE_DEBOUNCE_MS);
 
     return () => {
+      pendingSaveRef.current = null;
       unregisterSave();
-      if (saveTimerRef.current) {
-        clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
+      clearTimeout(saveTimer);
     };
   }, [
     storageKey,

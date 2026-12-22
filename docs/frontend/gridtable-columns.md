@@ -6,6 +6,11 @@ columns. Apply the [shared GridTable contract](gridtable.md).
 ## Column definitions
 
 - Column keys are durable persistence identifiers; renaming one is a migration.
+- Table state saves after a short delay. Leaving the view, cluster, or namespace
+  saves a waiting change to the entry it was made in, and a table that matches
+  what its entry holds is not saved again. A table saves only after it has read
+  its own entry, so passing through a view never writes to it. State restored
+  with a window is not in storage yet, so the first hydration saves it.
 - Persisted order reconciles against declared columns (`reconcileColumnOrder`):
   stale keys drop; a never-seen column enters after its nearest declared
   predecessor, never after the user's trailing column.

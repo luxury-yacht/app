@@ -134,6 +134,10 @@ close sequences: [dockable-panels.md](../frontend/dockable-panels.md).
   zoom scales: convert with `getAppZoomFactor()` or `readAppContentRect()`
   (`shared/utils/appZoom.ts`) before positioning body content or mixing them
   with `clientWidth`, `scrollTop`, or CSS tokens (overlay scrollbars included).
+  Libraries that read the pointer themselves need their own correction: object-map
+  panning divides by the zoom (`objectMapG6Behaviors.ts`), and the shell terminal
+  is laid out outside the zoom at a zoomed font size (`ShellTab.tsx`).
+  Viewport units (`vh`, `vw`) don't zoom, so divide them by `--app-zoom-factor`.
 - Linux draws a theme-aware inset outline at the header boundary (Wails removes
   GTK decorations and has no shadow option). Linux panel windows clear the
   framework's initial internal-name title. Known gap: pinned Wails GTK

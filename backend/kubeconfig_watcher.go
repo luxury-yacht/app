@@ -3,6 +3,7 @@ package backend
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,6 +24,9 @@ type kubeconfigWatchDebounce struct {
 	changedPaths map[string]struct{}
 }
 
+// newFSWatcher is replaced in tests.
+var newFSWatcher = fsnotify.NewWatcher
+
 type kubeconfigWatcher struct {
 	logger    *Logger
 	watcher   *fsnotify.Watcher
@@ -30,13 +34,15 @@ type kubeconfigWatcher struct {
 	stopCh    chan struct{}
 	stoppedCh chan struct{}
 
-	mu          sync.Mutex
-	watched     []watchedPath
-	fileFilters map[string]map[string]struct{}
+	mu sync.Mutex
+	// directoryLost is set when a watched directory was removed or renamed.
+	directoryLost bool
+	watched       []watchedPath
+	fileFilters   map[string]map[string]struct{}
 }
 
 func newKubeconfigWatcher(logger *Logger, onChange func([]string)) (*kubeconfigWatcher, error) {
-	fsWatcher, err := fsnotify.NewWatcher()
+	fsWatcher, err := newFSWatcher()
 	if err != nil {
 		return nil, err
 	}
@@ -59,24 +65,22 @@ func (w *kubeconfigWatcher) eventLoop() {
 	debounce := newKubeconfigWatchDebounce()
 
 	for {
+		// A replaced watcher closes its channels, which brings the loop back here.
+		watcher := w.currentWatcher()
 		select {
 		case <-w.stopCh:
 			debounce.stop()
 			return
 
-		case event, ok := <-w.watcher.Events:
-			if !ok {
-				return
-			}
-			if isRelevantFSEvent(event) && w.acceptsEventPath(event.Name) {
+		case event, ok := <-watcher.Events:
+			if ok && isRelevantFSEvent(event) && w.acceptsEvent(event) {
 				debounce.record(event.Name)
 			}
 
-		case _, ok := <-w.watcher.Errors:
-			if !ok {
-				return
+		case _, ok := <-watcher.Errors:
+			if ok {
+				w.logWatcherError()
 			}
-			w.logWatcherError()
 
 		case <-debounce.timerChannel:
 			debounce.flush(w.onChange)
@@ -123,6 +127,29 @@ func (d *kubeconfigWatchDebounce) stop() {
 	}
 }
 
+func (w *kubeconfigWatcher) currentWatcher() *fsnotify.Watcher {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.watcher
+}
+
+func (w *kubeconfigWatcher) acceptsEvent(event fsnotify.Event) bool {
+	if event.Op == fsnotify.Write && isDirectory(event.Name) {
+		// Windows reports this when a file in the folder changes. The file has its own event.
+		return false
+	}
+	if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
+		w.mu.Lock()
+		lost := slices.ContainsFunc(w.watched, func(watched watchedPath) bool { return watched.dir == event.Name })
+		w.directoryLost = w.directoryLost || lost
+		w.mu.Unlock()
+		if lost {
+			return true
+		}
+	}
+	return w.acceptsEventPath(event.Name)
+}
+
 func (w *kubeconfigWatcher) acceptsEventPath(path string) bool {
 	filename := filepath.Base(path)
 	dir := filepath.Dir(path)
@@ -137,6 +164,11 @@ func (w *kubeconfigWatcher) acceptsEventPath(path string) bool {
 	return accepted
 }
 
+func isDirectory(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 func isRelevantFSEvent(event fsnotify.Event) bool {
 	return event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0
 }
@@ -144,12 +176,35 @@ func isRelevantFSEvent(event fsnotify.Event) bool {
 func (w *kubeconfigWatcher) updateWatchedPaths(paths []watchedPath) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.stopped() {
+		return nil
+	}
 
 	currentDirs := watchedPathDirectories(w.watched)
+	if w.directoryLost {
+		if err := w.replaceWatcher(); err != nil {
+			return err
+		}
+		currentDirs = nil
+	}
 	merged := mergeWatchedPaths(paths)
 	desiredDirs := mergedWatchedPathDirectories(merged)
 	w.reconcileWatchedDirectories(currentDirs, desiredDirs)
 	w.replaceWatchedPaths(merged)
+	return nil
+}
+
+// replaceWatcher starts over with a new fsnotify watcher. On macOS the old one
+// still follows the files of a renamed directory under their old names, and
+// reports nothing for new files of the same name. The caller holds w.mu.
+func (w *kubeconfigWatcher) replaceWatcher() error {
+	replacement, err := newFSWatcher()
+	if err != nil {
+		return err
+	}
+	old := w.watcher
+	w.watcher, w.directoryLost = replacement, false
+	_ = old.Close()
 	return nil
 }
 
@@ -209,13 +264,24 @@ func (w *kubeconfigWatcher) replaceWatchedPaths(merged map[string]*kubeconfigWat
 	}
 }
 
-func (w *kubeconfigWatcher) stop() {
+func (w *kubeconfigWatcher) stopped() bool {
 	select {
 	case <-w.stopCh:
-		return
+		return true
 	default:
-		close(w.stopCh)
+		return false
 	}
+}
+
+// stop holds the lock while it closes the watcher, so that none replaces it.
+func (w *kubeconfigWatcher) stop() {
+	w.mu.Lock()
+	if w.stopped() {
+		w.mu.Unlock()
+		return
+	}
+	close(w.stopCh)
 	_ = w.watcher.Close()
+	w.mu.Unlock()
 	<-w.stoppedCh
 }

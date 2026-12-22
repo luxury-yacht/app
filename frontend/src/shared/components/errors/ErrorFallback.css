@@ -134,7 +134,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 50vh;
+  min-height: calc(50vh / var(--app-zoom-factor, 1));
   padding: 2rem;
 }
 

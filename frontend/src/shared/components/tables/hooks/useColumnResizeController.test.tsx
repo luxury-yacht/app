@@ -10,6 +10,7 @@ import { useColumnResizeController } from '@shared/components/tables/hooks/useCo
 import React, { act, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
 import { installWailsDragRuntime } from '@/test-utils/wailsDragRuntime.test.helpers';
 
 type SampleRow = {
@@ -356,6 +357,29 @@ describe('useColumnResizeController', () => {
 
     expect(handle.getWidths()).toEqual(initial);
     expect(handle.getManualKeys()).toHaveLength(0);
+    await harness.unmount();
+  });
+
+  it('keeps the column edge under the pointer when the app is zoomed', async () => {
+    zoomApp(2);
+    const harness = await renderHarness();
+    await act(async () => {
+      harness.getHandle().beginResize(
+        {
+          clientX: 400,
+          preventDefault: vi.fn(),
+          stopPropagation: vi.fn(),
+        } as unknown as React.MouseEvent,
+        'name',
+        'kind'
+      );
+    });
+    await act(async () => {
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 480 }));
+      document.dispatchEvent(new MouseEvent('mouseup', { clientX: 480 }));
+    });
+
+    expect(harness.getHandle().getWidths().name).toBe(260);
     await harness.unmount();
   });
 });

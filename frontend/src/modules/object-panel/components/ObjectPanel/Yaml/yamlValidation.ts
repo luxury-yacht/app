@@ -2,7 +2,8 @@
  * frontend/src/modules/object-panel/components/ObjectPanel/Yaml/yamlValidation.ts
  */
 
-import * as YAML from 'yaml';
+import type * as YAML from 'yaml';
+import { parseKubernetesYamlDocuments } from './kubernetesYaml';
 
 export interface ObjectIdentity {
   apiVersion: string;
@@ -59,7 +60,7 @@ export const parseObjectIdentity = (yamlContent: string): ObjectIdentity | null 
     return null;
   }
 
-  const docs = YAML.parseAllDocuments(yamlContent);
+  const docs = parseKubernetesYamlDocuments(yamlContent);
   if (docs.length === 0) {
     return null;
   }
@@ -110,7 +111,7 @@ const parseSingleYamlDocument = (draft: string): ParsedDocumentResult => {
   if (!ensureNonEmptyString(draft)) {
     return validationFailure('YAML content is required.');
   }
-  const documents = YAML.parseAllDocuments(draft);
+  const documents = parseKubernetesYamlDocuments(draft);
   if (documents.length === 0) {
     return validationFailure('YAML content cannot be empty.');
   }

@@ -22,6 +22,7 @@ import {
 import { readPodContainers, requestData } from '@/core/data-access';
 import '@xterm/xterm/css/xterm.css';
 import { types } from '@core/backend-api/models';
+import { useZoom } from '@core/contexts/ZoomContext';
 import {
   type DesktopEventPayload,
   onEvent,
@@ -40,7 +41,12 @@ import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { useAppearanceChange } from '@shared/hooks/useAppearanceChange';
 import { useVirtualScrollbar } from '@shared/scrollbars/useVirtualScrollbar';
-import { resolveTerminalTheme, toXtermThemeDefinition } from '@shared/terminal/terminalTheme';
+import {
+  resolveTerminalTheme,
+  type TerminalThemeColors,
+  toXtermThemeDefinition,
+} from '@shared/terminal/terminalTheme';
+import { getAppZoomFactor } from '@shared/utils/appZoom';
 import { buildCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
 import { useKeyboardSurface } from '@ui/shortcuts';
 import { errorHandler } from '@utils/errorHandler';
@@ -58,6 +64,17 @@ import ShellConnectionControls from './ShellConnectionControls';
 import { CUSTOM_OPTION_VALUE } from './ShellControlFields';
 import ShellSessionBar from './ShellSessionBar';
 import './ShellTab.css';
+
+// xterm compares the pointer's position on screen with its own layout, so ShellTab.css
+// keeps the terminal out of the app zoom and its sizes follow the zoom here instead.
+const terminalStyle = (theme: TerminalThemeColors) => {
+  const zoom = getAppZoomFactor();
+  return {
+    fontSize: 12 * zoom,
+    overviewRuler: { width: theme.scrollbarWidth * zoom },
+    theme: toXtermThemeDefinition(theme),
+  };
+};
 
 // Complete identity of the object: a Pod to exec into, or a Node for a node shell.
 type ShellTargetRef = ResourceRef & { name: string };
@@ -353,7 +370,6 @@ const ShellTab: React.FC<ShellTabProps> = ({
   const pendingReplayRef = useRef<PendingReplayState | null>(null);
   const sessionOpenedAtRef = useRef<number | null>(null);
   const sessionOutputBufferRef = useRef('');
-  const skipNextResizeRef = useRef(false);
   const renderedSessionIdRef = useRef<string | null>(null);
   const attachInFlightRef = useRef<ShellTarget | null>(null);
   const [terminalReady, setTerminalReady] = useState(false);
@@ -441,7 +457,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
     return true;
   }, []);
 
-  const getShellScrollbarHost = useCallback(() => terminalContainerRef.current, []);
+  const getShellScrollbarHost = useCallback(() => terminalWrapperRef.current, []);
 
   const getShellScrollbarMetrics = useCallback(() => {
     const terminal = terminalRef.current;
@@ -515,55 +531,61 @@ const ShellTab: React.FC<ShellTabProps> = ({
       terminalContainerRef.current.innerHTML = '';
     }
     renderedSessionIdRef.current = null;
-    skipNextResizeRef.current = false;
     setTerminalReady(false);
   }, [resetShellScrollbar]);
 
-  const applyTerminalTheme = useCallback(() => {
+  const applyTerminalStyle = useCallback(() => {
     const terminal = terminalRef.current as
-      | (Xterm.Terminal & {
-          options?: {
-            theme?: ReturnType<typeof toXtermThemeDefinition>;
-            overviewRuler?: { width?: number };
-          };
-          refresh?: (start: number, end: number) => void;
-        })
+      | (Xterm.Terminal & { refresh?: (start: number, end: number) => void })
       | null;
     if (!terminal?.options) {
       return;
     }
 
-    const theme = resolveThemeColors();
-    terminal.options.theme = toXtermThemeDefinition(theme);
-    terminal.options.overviewRuler = {
-      width: theme.scrollbarWidth,
-    };
+    Object.assign(terminal.options, terminalStyle(resolveThemeColors()));
     terminal.refresh?.(0, Math.max(0, terminal.rows - 1));
   }, [resolveThemeColors]);
+
+  const sendTerminalSize = useCallback(() => {
+    const terminal = terminalRef.current;
+    if (!terminal || !sessionIdRef.current || statusRef.current !== 'open') {
+      return;
+    }
+    void ResizeShellSession(sessionIdRef.current, terminal.cols, terminal.rows).catch(() => {
+      /* ignore */
+    });
+  }, []);
+
+  // A hidden terminal has no size to fit to. Showing it calls this again.
+  const fitTerminal = useCallback(() => {
+    if (!terminalContainerRef.current?.clientWidth) {
+      return;
+    }
+    fitAddonRef.current?.fit();
+    updateShellScrollbarGeometry();
+    sendTerminalSize();
+  }, [sendTerminalSize, updateShellScrollbarGeometry]);
 
   const ensureTerminal = useCallback(() => {
     if (terminalRef.current || !terminalContainerRef.current) {
       return;
     }
 
-    const theme = resolveThemeColors();
     const terminal = new Xterm.Terminal({
       cursorBlink: true,
       cursorStyle: 'underline',
       scrollback: 5000,
       fontFamily: "'JetBrains Mono', 'SFMono-Regular', Consolas, monospace",
-      fontSize: 12,
       lineHeight: 1.2,
-      overviewRuler: {
-        width: theme.scrollbarWidth,
-      },
-      theme: toXtermThemeDefinition(theme),
+      ...terminalStyle(resolveThemeColors()),
     });
     const fitAddon = new XtermFit.FitAddon();
     terminal.loadAddon(fitAddon);
     // Enable OSC 52 clipboard integration for in-terminal apps (tmux/vim/etc).
     terminal.loadAddon(new XtermClipboard.ClipboardAddon());
     terminal.open(terminalContainerRef.current);
+    // Still hidden, so this only makes it tiny. A terminal that grows once it
+    // shows stays on its last line; one that shrinks can lose its place.
     fitAddon.fit();
     terminal.focus();
 
@@ -590,19 +612,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
       updateShellScrollbarGeometry();
     });
 
-    const resizeObserver = new ResizeObserver(() => {
-      fitAddon.fit();
-      updateShellScrollbarGeometry();
-      if (sessionIdRef.current && statusRef.current === 'open') {
-        if (skipNextResizeRef.current) {
-          skipNextResizeRef.current = false;
-          return;
-        }
-        void ResizeShellSession(sessionIdRef.current, terminal.cols, terminal.rows).catch(() => {
-          /* ignore */
-        });
-      }
-    });
+    const resizeObserver = new ResizeObserver(fitTerminal);
     resizeObserver.observe(terminalContainerRef.current);
 
     terminalRef.current = terminal;
@@ -612,6 +622,7 @@ const ShellTab: React.FC<ShellTabProps> = ({
     setTerminalReady(true);
   }, [
     copyTerminalSelection,
+    fitTerminal,
     pasteClipboardToTerminal,
     resolveThemeColors,
     showShellScrollbar,
@@ -647,7 +658,14 @@ const ShellTab: React.FC<ShellTabProps> = ({
     };
   }, [disposeTerminal]);
 
-  useAppearanceChange(applyTerminalTheme);
+  useAppearanceChange(applyTerminalStyle);
+
+  const { zoomLevel } = useZoom();
+  useEffect(() => {
+    void zoomLevel;
+    applyTerminalStyle();
+    fitTerminal();
+  }, [zoomLevel, applyTerminalStyle, fitTerminal]);
 
   useEffect(() => {
     if (!terminalReady || !isActive) {
@@ -655,6 +673,15 @@ const ShellTab: React.FC<ShellTabProps> = ({
     }
     terminalRef.current?.focus();
   }, [terminalReady, isActive]);
+
+  // A session starts at a default size, and one being reattached may have been
+  // sized by another panel. The shell only hears of a size that differs.
+  useEffect(() => {
+    void session;
+    void status;
+    void terminalReady;
+    fitTerminal();
+  }, [session, status, terminalReady, fitTerminal]);
 
   const activeContainer = containerOverride ?? session?.container ?? '';
 
@@ -674,7 +701,6 @@ const ShellTab: React.FC<ShellTabProps> = ({
   const initiateConnection = useCallback(() => {
     pendingReplayRef.current = null;
     renderedSessionIdRef.current = null;
-    skipNextResizeRef.current = false;
     sessionOpenedAtRef.current = null;
     sessionOutputBufferRef.current = '';
     setStatusReason(null);
@@ -1009,9 +1035,6 @@ const ShellTab: React.FC<ShellTabProps> = ({
   const installTrackedSession = useCallback(
     (tracked: TrackedShellSession) => {
       sessionIdRef.current = tracked.sessionId;
-      // Reattach should not immediately send a resize event because many shells
-      // redraw the prompt, which duplicates the backlog tail prompt.
-      skipNextResizeRef.current = true;
       setSession(attachedShellSession(tracked));
       setContainerOverride(tracked.container || null);
       setStatus('open');

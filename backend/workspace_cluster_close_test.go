@@ -147,22 +147,6 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 	require.Equal(t, []string{clusterIDOf("/tmp/config:stage")}, workspace.WindowClusterIDs("app-a"))
 }
 
-func TestCloseClusterViewRejectsInvalidRemainingSelectionWithoutRevokingTheView(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
-	workspace := app.Workspace
-	selections := []string{"/tmp/config:prod", "/tmp/config:missing"}
-	workspace.selectedKubeconfigs = selections
-	workspace.GetClusterWorkspaceStateForWindow("app-a")
-	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: clusterIDOf("/tmp/config:prod"), Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
-	_, _, err := workspace.PanelWorkspaceDirectory().Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: "app-a", GroupID: "right"})
-	require.NoError(t, err)
-	require.Error(t, workspace.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
-	require.Equal(t, selections, workspace.GetClusterWorkspaceStateForWindow("app-a").SelectedKubeconfigs)
-	require.Equal(t, selections, workspace.GetSelectedKubeconfigs())
-	require.Equal(t, panelwindow.PanelLocationDocked, workspace.PanelWorkspaceDirectory().Snapshot(clusterIDOf("/tmp/config:prod")).Panels[0].Location.Kind)
-}
-
 func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)

@@ -595,6 +595,15 @@ describe('YamlTab', () => {
     expect(codeMirrorState.value).toContain('managedFields');
   });
 
+  it('shows strings and large integers as the cluster stores them', async () => {
+    serveYaml(YAML.replace('spec:', 'spec:\n  priority: 9007199254740993\n  hostname: "yes"'));
+
+    await renderYamlTab();
+
+    expect(codeMirrorState.value).toContain('priority: 9007199254740993');
+    expect(codeMirrorState.value).toContain('hostname: "yes"');
+  });
+
   it('wraps YAML lines by default from the toggle next to managedFields', async () => {
     const { container } = await renderYamlTab();
     const toolbarButtons = Array.from(

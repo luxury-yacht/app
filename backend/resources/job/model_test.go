@@ -51,6 +51,40 @@ func TestBuildResourceModelStatus(t *testing.T) {
 			wantLabel:        "Suspended",
 			wantPresentation: "warning",
 		},
+		{
+			name: "work queue with workers still running",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Spec:       batchv1.JobSpec{Parallelism: ptrInt32(3)},
+				Status:     batchv1.JobStatus{Succeeded: 1, Active: 2},
+			},
+			wantState:        "2",
+			wantLabel:        "Running",
+			wantPresentation: "ready",
+		},
+		{
+			name: "waiting to retry a failed pod",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Status:     batchv1.JobStatus{Failed: 1},
+			},
+			wantState:        "1",
+			wantLabel:        "Retrying",
+			wantPresentation: "warning",
+		},
+		{
+			name: "out of retries",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Status: batchv1.JobStatus{
+					Failed:     1,
+					Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}},
+				},
+			},
+			wantState:        "True",
+			wantLabel:        "Failed",
+			wantPresentation: "error",
+		},
 	}
 
 	for _, tt := range tests {

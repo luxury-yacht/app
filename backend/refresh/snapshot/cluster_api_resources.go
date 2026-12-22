@@ -137,7 +137,7 @@ func (b *ClusterAPIResourcesBuilder) Build(ctx context.Context, scope string) (*
 	}
 	capabilities := clusterAPIResourcesQueryCapabilities()
 	resolved := resolveTypedSnapshotPageViaStore(ClusterAPIResourcesDomainName, rows, query, adapter,
-		querypageSchemaFromAdapter(adapter, lowerTrimAll(capabilities.SortableFields)),
+		querypageSchemaFromAdapter(adapter, capabilities.SortableFields),
 		newTypedSnapshotPageConfig(capabilities, config.SnapshotClusterAPIResourcesEntryLimit, "API resources", adapter.Kind, issues))
 	if result := resolved.Envelope.Anchor; result != nil && result.Reason == ResourceQueryAnchorNotFound {
 		result.Reason = miss

@@ -6,6 +6,7 @@
  */
 
 import type { ObjectMapReference } from '@core/refresh/types';
+import { pointInAppElement } from '@shared/utils/appZoom';
 import { findObjectMapG6Node } from './objectMapG6RendererOptions';
 import type { ObjectMapLayout, PositionedNode } from './objectMapLayout';
 import {
@@ -163,11 +164,8 @@ export const objectMapG6TooltipPoint = (
   yOffset: number
 ): { x: number; y: number } => {
   const client = objectMapG6EventClientPoint(event);
-  const rect = container.getBoundingClientRect();
-  return {
-    x: client.x - rect.left,
-    y: client.y - rect.top + yOffset - OBJECT_MAP_TOOLTIP_LIFT_Y,
-  };
+  const { x, y } = pointInAppElement(client.x, client.y, container);
+  return { x, y: y + yOffset - OBJECT_MAP_TOOLTIP_LIFT_Y };
 };
 
 export const handleObjectMapG6NodeClick = (

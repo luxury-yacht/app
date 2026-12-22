@@ -155,8 +155,7 @@ func TestWorkspaceSelectionResolutionPreservesRestoreAndCommandPolicies(t *testi
 	want := []string{"/tmp/alpha:dev", "/tmp/beta:dev", "/tmp/alpha:dev"}
 	require.Equal(t, want, app.Workspace.GetSelectedKubeconfigs())
 	require.Equal(t, want, app.Preferences.SelectedKubeconfigs())
-	resolved, err := app.Workspace.selectedKubeconfigSelections()
-	require.NoError(t, err)
+	resolved := app.Workspace.openSelections()
 	require.Len(t, resolved, 3)
 	require.Equal(t, "dev", resolved[0].Context)
 	require.Equal(t, "/tmp/beta", resolved[1].Path)

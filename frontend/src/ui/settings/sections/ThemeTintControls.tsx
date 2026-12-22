@@ -7,6 +7,7 @@
  * Tint slider) also gives it medium strength, so the change shows.
  */
 
+import { useKeyboardSurface } from '@ui/shortcuts';
 import {
   MAX_BRIGHTNESS_OFFSET,
   MAX_SATURATION,
@@ -19,6 +20,7 @@ import { repairThemeFieldValue } from '@/core/settings/appPreferences';
 import { THEME_FIELD_SPECS, type ThemeFieldValues } from '@/core/settings/appPreferences.generated';
 import { type ThemeMode, themeFieldKeys } from '@/core/settings/themeFields';
 import { SettingRow, SettingsChoiceButtons } from './SettingsControls';
+import { useValueEditorFocus } from './SettingsReorderList';
 
 /** Slider drags and color-picker moves save once they pause this long. */
 export const SAVE_DELAY_MS = 300;
@@ -106,6 +108,16 @@ function PaletteValue({
   const [draft, setDraft] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const editing = draft !== null;
+  const { valueButtonRef, markEndedByBlur } = useValueEditorFocus(editing);
+  useKeyboardSurface({
+    kind: 'editor',
+    rootRef: inputRef,
+    active: editing,
+    onEscape: () => {
+      setDraft(null);
+      return true;
+    },
+  });
 
   useEffect(() => {
     if (editing) {
@@ -134,20 +146,21 @@ function PaletteValue({
           if (e.key === 'Enter') {
             e.preventDefault();
             commit();
-          } else if (e.key === 'Escape') {
-            e.preventDefault();
-            setDraft(null);
-          } else {
+          } else if (e.key !== 'Escape') {
             e.stopPropagation();
           }
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          markEndedByBlur();
+          setDraft(null);
+        }}
         maxLength={4}
       />
     );
   }
   return (
     <button
+      ref={valueButtonRef}
       type="button"
       className="palette-slider-value palette-hex-clickable"
       onClick={() => setDraft(String(value))}

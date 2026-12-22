@@ -237,7 +237,7 @@ type changedKubeconfigAction uint8
 
 const (
 	changedKubeconfigKeep changedKubeconfigAction = iota
-	changedKubeconfigRebuild
+	changedKubeconfigReconnect
 	changedKubeconfigDeselect
 )
 

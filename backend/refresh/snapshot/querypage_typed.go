@@ -25,7 +25,8 @@ import (
 func querypageSchemaFromAdapter[T any](adapter typedTableQueryAdapter[T], sortFields []string) querypage.Schema[T] {
 	sortKeys := make(map[string]func(T) string, len(sortFields))
 	for _, f := range sortFields {
-		field := f
+		// Requests are matched in lower case (typedEngineQuery).
+		field := strings.ToLower(f)
 		sortKeys[field] = func(row T) string {
 			return typedTableComparableSortValue(row, field, adapter)
 		}

@@ -213,6 +213,7 @@ function ProviderRow({
           <button
             type="button"
             className="settings-list-action"
+            data-row-editor-opener
             onClick={() => onEdit(provider.id)}
             aria-label="Edit provider"
             title="Edit provider"
@@ -380,6 +381,7 @@ export function CostProviders() {
             <button
               type="button"
               className="button generic settings-add-button"
+              data-row-editor-opener
               disabled={!current || clouds.length === 0}
               onClick={() => {
                 setSaveFailure(null);

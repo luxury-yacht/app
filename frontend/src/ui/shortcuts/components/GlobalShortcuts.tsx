@@ -5,6 +5,7 @@
  * Handles rendering and interactions for the shared components.
  */
 
+import { useViewState } from '@core/contexts/ViewStateContext';
 import { onEvent } from '@core/desktop-runtime';
 import {
   getClusterTabOrder,
@@ -39,6 +40,7 @@ export function GlobalShortcuts({
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const { selectedKubeconfig, selectedKubeconfigs, setActiveKubeconfig, closeKubeconfig } =
     useKubeconfig();
+  const { viewType, activateClusterWorkspace } = useViewState();
   const [clusterTabOrder, setClusterTabOrder] = useState<string[]>(() => getClusterTabOrder());
 
   useEffect(() => {
@@ -78,13 +80,14 @@ export function GlobalShortcuts({
 
   const handleCloseClusterTab = useCallback(() => {
     void closeActiveClusterOrWindow({
+      viewType,
       selectedKubeconfig,
       selectedKubeconfigs,
       closeKubeconfig,
     }).catch((err) => {
       console.warn('Failed to close cluster tab or window:', err);
     });
-  }, [closeKubeconfig, selectedKubeconfig, selectedKubeconfigs]);
+  }, [closeKubeconfig, selectedKubeconfig, selectedKubeconfigs, viewType]);
 
   const orderedClusterSelections = useMemo(() => {
     // Follow the persisted tab order to mirror the visible cluster tabs.
@@ -93,21 +96,26 @@ export function GlobalShortcuts({
 
   const handleSwitchClusterTab = useCallback(
     (direction: 'prev' | 'next') => {
-      if (!selectedKubeconfig || orderedClusterSelections.length < 2) {
-        return;
-      }
       const currentIndex = orderedClusterSelections.indexOf(selectedKubeconfig);
-      if (currentIndex < 0) {
+      if (orderedClusterSelections.length < 2 || currentIndex < 0) {
         return;
       }
-      const nextIndex = direction === 'prev' ? currentIndex - 1 : currentIndex + 1;
-      const nextSelection = orderedClusterSelections[nextIndex];
+      // Global is the tab before the first cluster.
+      const shownIndex = viewType === 'global' ? -1 : currentIndex;
+      const nextSelection = orderedClusterSelections[shownIndex + (direction === 'prev' ? -1 : 1)];
       if (!nextSelection) {
         return;
       }
+      activateClusterWorkspace();
       setActiveKubeconfig(nextSelection);
     },
-    [orderedClusterSelections, selectedKubeconfig, setActiveKubeconfig]
+    [
+      activateClusterWorkspace,
+      orderedClusterSelections,
+      selectedKubeconfig,
+      setActiveKubeconfig,
+      viewType,
+    ]
   );
 
   const macPlatform = isMacPlatform();

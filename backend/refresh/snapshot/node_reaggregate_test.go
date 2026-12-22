@@ -57,7 +57,6 @@ func TestReaggregateNodeSummaryMatchesFullBuild(t *testing.T) {
 			CPULimitMilli:              200,
 			MemRequestBytes:            1 << 20,
 			MemLimitBytes:              2 << 20,
-			InitCPURequestMilli:        10,
 			RestartCountContainersInit: 3,
 		},
 		{

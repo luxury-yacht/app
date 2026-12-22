@@ -8,6 +8,7 @@ import {
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { zoomApp } from '@/test-utils/appZoom';
 import { DockablePanelTestHost } from '@/test-utils/DockablePanelTestHost';
 import { requireValue } from '@/test-utils/requireValue';
 import DockablePanel from './DockablePanel';
@@ -377,6 +378,71 @@ describe('DockablePanel docked behaviour', () => {
       }
     }
   );
+
+  it('keeps a panel edge under the pointer when the app is zoomed', async () => {
+    zoomApp(2);
+    // The content area is as wide as the window: 1000 app pixels at this zoom.
+    vi.stubGlobal('innerWidth', 2_000);
+    const unmount = await renderPanel(
+      <DockablePanel panelId="zoomed" defaultPosition="right" isOpen>
+        <div>panel</div>
+      </DockablePanel>
+    );
+    const initial = panelState('zoomed').rightSize.width;
+    const handle = document.querySelector<HTMLElement>('[aria-label="Resize panel width"]');
+    const dragTo = async (clientX: number) => {
+      await act(async () => {
+        window.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX }));
+      });
+      return panelState('zoomed').rightSize.width;
+    };
+
+    await act(async () => {
+      handle?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 700 }));
+    });
+    expect(await dragTo(620)).toBe(initial + 40);
+    expect(await dragTo(-5_000)).toBe(1_000);
+
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await unmount();
+    vi.unstubAllGlobals();
+  });
+
+  it('maximizes over the content area when the app is zoomed', async () => {
+    zoomApp(2);
+    const content = document.createElement('div');
+    content.className = 'content';
+    content.getBoundingClientRect = () => new DOMRect(400, 100, 1_600, 1_200);
+    const body = document.createElement('div');
+    body.className = 'content-body';
+    body.getBoundingClientRect = () => new DOMRect(420, 180, 1_560, 1_100);
+    content.append(body);
+    document.body.append(content);
+    const unmount = await renderPanel(
+      <DockablePanel panelId="zoomed-maximize" defaultPosition="right" allowMaximize isOpen>
+        <div>panel</div>
+      </DockablePanel>
+    );
+
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('[aria-label="Maximize panel"]')?.click()
+    );
+
+    const { left, top, width, height } = requireValue(
+      document.querySelector<HTMLElement>('.dockable-panel--maximized'),
+      'maximized panel'
+    ).style;
+    expect({ left, top, width, height }).toEqual({
+      left: '10px',
+      top: '40px',
+      width: '780px',
+      height: '550px',
+    });
+    await unmount();
+    content.remove();
+  });
 
   it('maximizes docked content and restores its prior edge and size', async () => {
     const unmount = await renderPanel(

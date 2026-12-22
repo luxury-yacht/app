@@ -971,11 +971,12 @@ function Sidebar() {
   }, [resolvedSelectionClusterId, selectedNamespace]);
 
   const getCurrentSelectionTarget = useCallback((): SidebarCursorTarget | null => {
-    if (sidebarSelection?.type === 'overview') {
-      return { kind: 'overview' };
-    }
+    // Global keeps the cluster's own selection, so it is checked first.
     if (viewState.viewType === 'global') {
       return { kind: 'global-view', view: viewState.activeGlobalTab };
+    }
+    if (sidebarSelection?.type === 'overview') {
+      return { kind: 'overview' };
     }
     if (viewState.viewType === 'cluster' && viewState.activeClusterTab) {
       return { kind: 'cluster-view', view: viewState.activeClusterTab };

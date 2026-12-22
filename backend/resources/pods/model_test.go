@@ -72,6 +72,22 @@ func TestBuildResourceModelStatus(t *testing.T) {
 			wantReason:       "CrashLoopBackOff",
 		},
 		{
+			name: "failed in an init container",
+			pod: func() *corev1.Pod {
+				pod := podWithRegularContainer(corev1.PodFailed, false, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "PodInitializing"}})
+				pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{Type: corev1.PodInitialized, Status: corev1.ConditionFalse})
+				pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{
+					Name:  "init",
+					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1}},
+				}}
+				return pod
+			}(),
+			wantLabel:        "Init:Error",
+			wantState:        "Failed",
+			wantPresentation: "error",
+			wantReason:       "Error",
+		},
+		{
 			name:             "image pull",
 			pod:              podWithRegularContainer(corev1.PodPending, false, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull"}}),
 			wantLabel:        "ErrImagePull",
@@ -86,6 +102,52 @@ func TestBuildResourceModelStatus(t *testing.T) {
 			wantState:        "Succeeded",
 			wantPresentation: "ready",
 			wantReason:       "Completed",
+		},
+		{
+			name:             "one container finished, another running",
+			pod:              podWithTwoContainers(corev1.PodRunning, completedState, runningState),
+			wantLabel:        "Running",
+			wantState:        "Running",
+			wantPresentation: "warning",
+		},
+		{
+			name:             "one container finished, another crashing",
+			pod:              podWithTwoContainers(corev1.PodRunning, completedState, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}),
+			wantLabel:        "CrashLoopBackOff",
+			wantState:        "Running",
+			wantPresentation: "error",
+			wantReason:       "CrashLoopBackOff",
+		},
+		{
+			name:             "succeeded although its sidecar was killed",
+			pod:              withSidecar(podWithRegularContainer(corev1.PodSucceeded, false, completedState), false, corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 137}}),
+			wantLabel:        "Completed",
+			wantState:        "Succeeded",
+			wantPresentation: "ready",
+			wantReason:       "Completed",
+		},
+		{
+			name:             "running with a crashing sidecar",
+			pod:              withSidecar(podWithRegularContainer(corev1.PodRunning, true, runningState), false, corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}),
+			wantLabel:        "Init:CrashLoopBackOff",
+			wantState:        "Running",
+			wantPresentation: "error",
+			wantReason:       "CrashLoopBackOff",
+		},
+		{
+			name:             "out of memory",
+			pod:              podWithRegularContainer(corev1.PodFailed, false, corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}),
+			wantLabel:        "OOMKilled",
+			wantState:        "Failed",
+			wantPresentation: "error",
+			wantReason:       "OOMKilled",
+		},
+		{
+			name:             "failed although its container finished",
+			pod:              podWithRegularContainer(corev1.PodFailed, false, completedState),
+			wantLabel:        "Failed",
+			wantState:        "Failed",
+			wantPresentation: "error",
 		},
 		{
 			name: "terminating overrides waiting container reason and preserves source phase",
@@ -149,6 +211,47 @@ func TestBuildFactsUseSpecContainersAsReadinessDenominator(t *testing.T) {
 		Name:   "containers",
 		Status: "1/2",
 	})
+}
+
+// kubectl counts a sidecar in READY, so a pod whose sidecar is down is not ready.
+func TestBuildFactsCountSidecarsInReadiness(t *testing.T) {
+	up := BuildFacts(withSidecar(podWithRegularContainer(corev1.PodRunning, true, runningState), true, runningState))
+	require.Equal(t, [2]int32{2, 2}, [2]int32{up.ReadyContainers, up.TotalContainers})
+
+	down := withSidecar(podWithRegularContainer(corev1.PodRunning, true, runningState), false, runningState)
+	facts := BuildFacts(down)
+	require.Equal(t, [2]int32{1, 2}, [2]int32{facts.ReadyContainers, facts.TotalContainers})
+	require.Equal(t, "warning", BuildResourceModel("cluster-a", down).Status.Presentation)
+
+	setup := podWithRegularContainer(corev1.PodRunning, true, runningState)
+	setup.Spec.InitContainers = []corev1.Container{{Name: "setup"}}
+	setup.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "setup", Ready: true, State: completedState}}
+	require.Equal(t, int32(1), BuildFacts(setup).TotalContainers, "an init container that has finished is not counted")
+}
+
+var (
+	runningState   = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	completedState = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}}
+)
+
+func podWithTwoContainers(phase corev1.PodPhase, first, second corev1.ContainerState) *corev1.Pod {
+	pod := basePod(phase)
+	pod.Spec.Containers = []corev1.Container{{Name: "first"}, {Name: "second"}}
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{
+		{Name: "first", Ready: first.Running != nil, State: first},
+		{Name: "second", Ready: second.Running != nil, State: second},
+	}
+	return pod
+}
+
+// withSidecar adds a native sidecar: an init container that keeps running.
+func withSidecar(pod *corev1.Pod, ready bool, state corev1.ContainerState) *corev1.Pod {
+	always := corev1.ContainerRestartPolicyAlways
+	started := state.Running != nil
+	pod.Spec.InitContainers = []corev1.Container{{Name: "sidecar", RestartPolicy: &always}}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "sidecar", Ready: ready, Started: &started, State: state}}
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{Type: corev1.PodInitialized, Status: corev1.ConditionTrue})
+	return pod
 }
 
 func TestBuildResourceModelCopiesMetadata(t *testing.T) {

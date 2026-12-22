@@ -95,14 +95,8 @@ func buildJobDetails(clusterID string, job *batchv1.Job, podsList []corev1.Pod, 
 		details.PodMetricsSummary = podSummary
 	}
 
-	// Duration is a display computation over the start/completion facts.
-	if details.StartTime != nil {
-		if details.CompletionTime != nil {
-			duration := details.CompletionTime.Time.Sub(details.StartTime.Time)
-			details.Duration = common.FormatAge(time.Now().Add(-duration))
-		} else {
-			details.Duration = common.FormatAge(details.StartTime.Time)
-		}
+	if duration, started := RunTime(job); started {
+		details.Duration = common.FormatAge(time.Now().Add(-duration))
 	}
 
 	details.Details = summarizeJob(details)

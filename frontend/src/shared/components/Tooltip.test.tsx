@@ -19,9 +19,10 @@ vi.mock('react-dom', async () => {
   };
 });
 
-// Mock ZoomContext to return a stable 100% zoom
+const zoom = vi.hoisted(() => ({ level: 100 }));
+// The app's zoom, 100% unless a test changes it
 vi.mock('@core/contexts/ZoomContext', () => ({
-  useZoom: () => ({ zoomLevel: 100 }),
+  useZoom: () => ({ zoomLevel: zoom.level }),
 }));
 
 import Tooltip from './Tooltip';
@@ -575,5 +576,26 @@ describe('Tooltip', () => {
 
     cleanup();
     vi.useRealTimers();
+  });
+
+  it('sits on its trigger when the app is zoomed', async () => {
+    vi.useFakeTimers();
+    zoom.level = 200;
+    const { container, cleanup } = await renderTooltip({ content: 'Tip', placement: 'bottom' });
+    const trigger = container.querySelector('.tooltip-trigger') as HTMLElement;
+    trigger.getBoundingClientRect = () => new DOMRect(400, 200, 80, 40);
+
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(250);
+    });
+
+    // Centred on x = 440 screen pixels and 6 below y = 240, in the app's pixels.
+    const { left, top } = (container.querySelector('.tooltip') as HTMLElement).style;
+    expect({ left, top }).toEqual({ left: '220px', top: '126px' });
+    zoom.level = 100;
+    cleanup();
   });
 });

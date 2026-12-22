@@ -1,3 +1,4 @@
+import { readAppContentRect } from '@shared/utils/appZoom';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface VirtualizedLogRowsOptions<T> {
@@ -77,7 +78,7 @@ export function useVirtualizedLogRows<T>({
       }
 
       const measure = () => {
-        const height = node.getBoundingClientRect().height;
+        const { height } = readAppContentRect(node);
         if (!Number.isFinite(height) || height <= 0) {
           return;
         }

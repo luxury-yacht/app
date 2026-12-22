@@ -17,3 +17,14 @@ export const readAppContentRect = (element: Element, zoom = getAppZoomFactor()):
   const rect = element.getBoundingClientRect();
   return new DOMRect(rect.left / zoom, rect.top / zoom, rect.width / zoom, rect.height / zoom);
 };
+
+/** Where a pointer event's client position falls in an element, in those same CSS pixels. */
+export const pointInAppElement = (
+  clientX: number,
+  clientY: number,
+  element: Element,
+  zoom = getAppZoomFactor()
+): { x: number; y: number } => {
+  const rect = element.getBoundingClientRect();
+  return { x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom };
+};

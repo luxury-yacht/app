@@ -591,8 +591,8 @@ func isUnhealthyStatusPresentation(presentation string) bool {
 //     ageTimestamp, and port-forward availability are read from the PodSummary (the
 //     Table half), which carries exactly the same values BuildResourceModel/BuildFacts/
 //     common.HasForwardableContainerPorts produced from the typed pod;
-//   - the cpu/mem request/limit reservations are the PodAggregate's regular-container
-//     int64 sums, matching aggregateWorkloadPodResources;
+//   - the cpu/mem request/limit reservations are the PodAggregate's effective totals,
+//     matching aggregateWorkloadPodResources;
 //   - cpu/mem usage are the fresh metrics sample (a zero sample stays zero), absent when
 //     the pod has no valid sample under the Pods-table rule (metricSampleValid).
 //
@@ -613,11 +613,11 @@ func buildStandalonePodSummaryFromRows(podSummary streamrows.PodSummary, agg str
 		Age:                  podSummary.Age,
 		AgeTimestamp:         podSummary.AgeTimestamp,
 		CPUUsageMilli:        sampledUsage(sample.CPUUsageMilli, sampled),
-		CPURequestMilli:      agg.CPURequestMilli,
-		CPULimitMilli:        agg.CPULimitMilli,
+		CPURequestMilli:      podSummary.CPURequestMilli,
+		CPULimitMilli:        podSummary.CPULimitMilli,
 		MemoryUsageBytes:     sampledUsage(sample.MemoryUsageBytes, sampled),
-		MemoryRequestBytes:   agg.MemRequestBytes,
-		MemoryLimitBytes:     agg.MemLimitBytes,
+		MemoryRequestBytes:   podSummary.MemoryRequestBytes,
+		MemoryLimitBytes:     podSummary.MemoryLimitBytes,
 		PortForwardAvailable: podSummary.PortForwardAvailable,
 	}
 }
@@ -644,8 +644,6 @@ func aggregateWorkloadPodResources(pods []streamrows.PodAggregate, usage map[str
 
 		totals.Restarts += agg.RestartCountFacts
 
-		// Workloads sum REGULAR containers only (init containers excluded), which
-		// the regular-container fields of the aggregate carry.
 		totals.CPURequestMilli += agg.CPURequestMilli
 		totals.MemoryRequestBytes += agg.MemRequestBytes
 		totals.CPULimitMilli += agg.CPULimitMilli

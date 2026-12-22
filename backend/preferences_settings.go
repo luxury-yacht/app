@@ -578,7 +578,7 @@ func (p *PreferencesService) SaveWindowSettingsForWindow(windowName string) erro
 	if err != nil {
 		return fmt.Errorf("read window %q geometry: %w", windowName, err)
 	}
-	p.windowSettings = &WindowSettings{
+	window := WindowSettings{
 		X:         geometry.X,
 		Y:         geometry.Y,
 		Width:     geometry.Width,
@@ -594,7 +594,8 @@ func (p *PreferencesService) SaveWindowSettingsForWindow(windowName string) erro
 		return err
 	}
 
-	settings.UI.Window = *p.windowSettings
+	p.windowSettings = &window
+	settings.UI.Window = window
 	if p.appSettings != nil {
 		settings.Kubeconfig.Selected = append([]string(nil), p.appSettings.SelectedKubeconfigs...)
 	}
@@ -613,7 +614,9 @@ func (p *PreferencesService) LoadWindowSettings() (*WindowSettings, error) {
 		window.Height = 800
 	}
 
+	p.settingsMu.Lock()
 	p.windowSettings = &window
+	p.settingsMu.Unlock()
 	return &window, nil
 }
 
@@ -792,6 +795,9 @@ func (p *PreferencesService) GetZoomLevel() int {
 // SetZoomLevel persists the zoom level, clamped to the zoom bounds.
 func (p *PreferencesService) SetZoomLevel(level int) error {
 	level = min(max(level, preferenceschema.MinZoomLevel), preferenceschema.MaxZoomLevel)
+
+	p.settingsMu.Lock()
+	defer p.settingsMu.Unlock()
 
 	settings, err := p.loadSettingsFile()
 	if err != nil {

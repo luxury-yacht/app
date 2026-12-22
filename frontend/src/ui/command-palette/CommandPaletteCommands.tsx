@@ -208,8 +208,7 @@ const buildKubeconfigCommand = (
   file: string,
   selectedKubeconfigs: string[],
   favoriteClusters: readonly string[],
-  setActiveKubeconfig: KubeconfigContextValue['setActiveKubeconfig'],
-  openKubeconfig: KubeconfigContextValue['openKubeconfig']
+  showCluster: (selection: string) => void
 ): Command => {
   const configValue = kubeconfigSelection(config);
   const isActive = selectedKubeconfigs.includes(configValue);
@@ -225,11 +224,7 @@ const buildKubeconfigCommand = (
       if (config.invalid) {
         return;
       }
-      if (isActive) {
-        setActiveKubeconfig(configValue);
-        return;
-      }
-      void openKubeconfig(configValue);
+      showCluster(configValue);
     },
     keywords: ['kubeconfig', 'context', file, config.context],
   };
@@ -259,6 +254,20 @@ export function useCommandPaletteCommands() {
   const dimInactiveNamespaces = usePreference('dimInactiveNamespaces');
   const exclusiveNamespaces = usePreference('exclusiveNamespaces');
 
+  const { activateClusterWorkspace } = viewState;
+  // Choosing a cluster leaves Global, as clicking its tab does.
+  const showCluster = useCallback(
+    (selection: string) => {
+      activateClusterWorkspace();
+      if (selectedKubeconfigs.includes(selection)) {
+        setActiveKubeconfig(selection);
+      } else {
+        void openKubeconfig(selection);
+      }
+    },
+    [activateClusterWorkspace, openKubeconfig, selectedKubeconfigs, setActiveKubeconfig]
+  );
+
   const openClusterTab = useCallback(
     (tab: ClusterViewType) => {
       viewState.onClusterObjectsClick();
@@ -283,10 +292,8 @@ export function useCommandPaletteCommands() {
   );
 
   const closeCurrentClusterTab = useCallback(() => {
-    if (viewState.viewType === 'global') {
-      return;
-    }
     void closeActiveClusterOrWindow({
+      viewType: viewState.viewType,
       selectedKubeconfig,
       selectedKubeconfigs,
       closeKubeconfig,
@@ -709,8 +716,7 @@ export function useCommandPaletteCommands() {
         kubeconfigFileName(kubeconfigSelection(config), selections),
         selectedKubeconfigs,
         favoriteClusters,
-        setActiveKubeconfig,
-        openKubeconfig
+        showCluster
       );
       if (command.category !== 'Favorite Clusters') {
         return [command];
@@ -718,7 +724,7 @@ export function useCommandPaletteCommands() {
       // A favorite also keeps its place in the full list.
       return [command, { ...command, id: `listed-${command.id}`, category: 'Clusters' }];
     });
-  }, [favoriteClusters, kubeconfigs, openKubeconfig, selectedKubeconfigs, setActiveKubeconfig]);
+  }, [favoriteClusters, kubeconfigs, selectedKubeconfigs, showCluster]);
 
   // Build commands from saved favorites so they appear as a searchable group.
   const favoriteCommands: Command[] = useMemo(

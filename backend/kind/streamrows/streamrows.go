@@ -54,10 +54,9 @@ func (m ClusterMeta) Validate() error {
 // snapshot package (snapshot.projectPodAggregate); keeping the type in this leaf
 // lets a later ingest step feed these rows without importing snapshot.
 //
-// Regular-container and init-container resource sums are kept SEPARATE because
-// the consumers differ: overview and nodes add regular+init together, while
-// namespace-workloads sums regular containers only. Likewise two restart totals
-// are carried: RestartCountFacts mirrors pods.BuildFacts (container + init +
+// Requests and limits are one effective total per pod, counted as the scheduler
+// does (sidecars added, other init containers only where they need more). Two
+// restart totals are carried: RestartCountFacts mirrors pods.BuildFacts (container + init +
 // ephemeral statuses) used by workloads/overview, and RestartCountContainersInit
 // mirrors the node/overview-hasRestarts sum (container + init statuses only).
 type PodAggregate struct {
@@ -73,17 +72,12 @@ type PodAggregate struct {
 	ContainerCount     int
 	InitContainerCount int
 
-	// Regular-container resource sums (cpu in milli, memory in bytes).
+	// What Kubernetes reserves for the pod (cpu in milli, memory in bytes): see
+	// pods.CalculatePodResources. Zero once the pod has finished.
 	CPURequestMilli int64
 	CPULimitMilli   int64
 	MemRequestBytes int64
 	MemLimitBytes   int64
-
-	// Init-container resource sums, kept separate from the regular sums above.
-	InitCPURequestMilli int64
-	InitCPULimitMilli   int64
-	InitMemRequestBytes int64
-	InitMemLimitBytes   int64
 
 	// Readiness facts (pods.BuildFacts): ready/total container counts.
 	ReadyContainers int32

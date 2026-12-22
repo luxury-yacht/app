@@ -21,7 +21,6 @@ import { useShortcut } from '@ui/shortcuts';
 import { errorHandler } from '@utils/errorHandler';
 import type React from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import * as YAML from 'yaml';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import { useRefreshScopedDomain } from '@/core/refresh/store';
@@ -37,7 +36,7 @@ import type { DriftField } from './yamlDriftFields';
 import { useYamlEditRequest } from './yamlEditRequests';
 import { useYamlEditSession, useYamlEditState } from './yamlEditSession';
 import { resolveProtectedYamlRanges } from './yamlFieldPolicy';
-import { INACTIVE_SCOPE, LARGE_MANIFEST_THRESHOLD, YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
+import { INACTIVE_SCOPE, LARGE_MANIFEST_THRESHOLD } from './yamlTabConfig';
 import type { YamlTabProps } from './yamlTabTypes';
 import { prepareDraftYaml } from './yamlTabUtils';
 import {
@@ -932,25 +931,10 @@ const YamlTab: React.FC<YamlTabProps> = ({
     };
   }, [session]);
 
-  const displayYaml = useMemo(() => {
-    if (!effectiveYamlContent) {
-      return effectiveYamlContent;
-    }
-
-    try {
-      const doc = YAML.parseDocument(effectiveYamlContent);
-      const obj = doc.toJSON();
-
-      if (!showManagedFields && obj?.metadata?.managedFields) {
-        obj.metadata.managedFields = undefined;
-      }
-
-      return YAML.stringify(obj, YAML_STRINGIFY_OPTIONS);
-    } catch (e) {
-      errorHandler.handle(e, { action: 'processYAML' });
-      return effectiveYamlContent;
-    }
-  }, [effectiveYamlContent, showManagedFields]);
+  const displayYaml = useMemo(
+    () => effectiveYamlContent && prepareDraftYaml(effectiveYamlContent, showManagedFields),
+    [effectiveYamlContent, showManagedFields]
+  );
 
   const yamlView = getYamlViewModel({
     isEditing,

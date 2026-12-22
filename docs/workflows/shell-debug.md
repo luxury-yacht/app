@@ -26,6 +26,11 @@ runtime operations ([operation-lifecycle.md](operation-lifecycle.md)).
   the `ended` `ShellSessionStatus`, so a Shell tab in any window treats it as a
   normal close, never a failed connection, even right after connecting.
 - Reattach and backlog stay scoped to the originating cluster and session.
+- The Shell tab sends its terminal's size when a session opens and when it
+  reattaches, not only when the panel is resized. A hidden terminal has no size,
+  so nothing is sent until it shows. The backend keeps the latest
+  size until the stream reads it, and holds back an incomplete multi-byte
+  character until the rest of it arrives.
 - Ephemeral debug containers persist on the Pod until Pod deletion; the app
   does not remove them.
 - Node shell (`StartNodeShellSession`) is `kubectl debug node/<name>

@@ -4,6 +4,7 @@
  * Pointer-state helper for dragging the object-map legend within the canvas.
  */
 
+import { getAppZoomFactor, readAppContentRect } from '@shared/utils/appZoom';
 import type { PointerEvent, RefObject } from 'react';
 import { useCallback, useRef, useState } from 'react';
 
@@ -128,14 +129,15 @@ export const useObjectMapLegendDrag = (canvasRef: RefObject<HTMLElement | null>)
       }
 
       const legend = event.currentTarget;
+      const zoom = getAppZoomFactor();
       const result = beginObjectMapLegendDrag({
         pointerId: event.pointerId,
         button: event.button,
         target: event.target,
-        clientX: event.clientX,
-        clientY: event.clientY,
-        canvasRect: canvas.getBoundingClientRect(),
-        legendRect: legend.getBoundingClientRect(),
+        clientX: event.clientX / zoom,
+        clientY: event.clientY / zoom,
+        canvasRect: readAppContentRect(canvas, zoom),
+        legendRect: readAppContentRect(legend, zoom),
       });
       if (!result) {
         return;
@@ -163,13 +165,14 @@ export const useObjectMapLegendDrag = (canvasRef: RefObject<HTMLElement | null>)
         return;
       }
 
+      const zoom = getAppZoomFactor();
       const position = moveObjectMapLegendDrag(
         drag,
         event.pointerId,
-        event.clientX,
-        event.clientY,
-        canvas.getBoundingClientRect(),
-        event.currentTarget.getBoundingClientRect()
+        event.clientX / zoom,
+        event.clientY / zoom,
+        readAppContentRect(canvas, zoom),
+        readAppContentRect(event.currentTarget, zoom)
       );
       if (position) {
         setLegendPosition(position);

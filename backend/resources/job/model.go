@@ -10,10 +10,12 @@ package job
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // BuildResourceModel builds the Job resource model. Facts are owned by this
@@ -88,7 +90,9 @@ func BuildStatusPresentation(job *batchv1.Job) resourcemodel.ResourceStatusPrese
 	if complete := findCondition(job, batchv1.JobComplete); complete != nil && complete.Status == corev1.ConditionTrue {
 		return resourcemodel.WorkloadConditionStatus(resourcemodel.ConditionFacts{Type: string(batchv1.JobComplete), Status: string(complete.Status), Reason: complete.Reason, Message: complete.Message}, "Completed", "ready", signals, lifecycle)
 	}
-	if facts.Succeeded >= facts.DesiredReplicas && facts.DesiredReplicas > 0 {
+	// Without a completion count the Job is done only when its workers have ended.
+	workersRunning := job.Spec.Completions == nil && facts.Active > 0
+	if facts.Succeeded >= facts.DesiredReplicas && facts.DesiredReplicas > 0 && !workersRunning {
 		return resourcemodel.ObjectSourceStatus("Completed", strconv.FormatInt(int64(facts.Succeeded), 10), "", "", "ready", signals, lifecycle)
 	}
 	if facts.Suspended {
@@ -98,9 +102,39 @@ func BuildStatusPresentation(job *batchv1.Job) resourcemodel.ResourceStatusPrese
 		return resourcemodel.ObjectSourceStatus("Running", strconv.FormatInt(int64(facts.Active), 10), "", "", "ready", signals, lifecycle)
 	}
 	if facts.Failed > 0 {
-		return resourcemodel.ObjectSourceStatus("Failed", strconv.FormatInt(int64(facts.Failed), 10), "", "", "error", signals, lifecycle)
+		// A Job that is out of retries has the Failed condition, handled above.
+		return resourcemodel.ObjectSourceStatus("Retrying", strconv.FormatInt(int64(facts.Failed), 10), "", "", "warning", signals, lifecycle)
 	}
 	return resourcemodel.ObjectSourceStatus("Pending", strconv.FormatInt(int64(facts.Active), 10), "", "", "warning", signals, lifecycle)
+}
+
+// FailedAt returns when the Job ran out of retries or time, or nil if it has not.
+func FailedAt(job *batchv1.Job) *metav1.Time {
+	failed := findCondition(job, batchv1.JobFailed)
+	if failed == nil || failed.Status != corev1.ConditionTrue {
+		return nil
+	}
+	if failed.LastTransitionTime.IsZero() {
+		return job.Status.StartTime
+	}
+	return &failed.LastTransitionTime
+}
+
+// RunTime returns how long the Job ran, or has been running so far. It is false
+// for a Job that has not started.
+func RunTime(job *batchv1.Job) (time.Duration, bool) {
+	if job.Status.StartTime == nil {
+		return 0, false
+	}
+	started := job.Status.StartTime.Time
+	// Kubernetes sets a completion time only on success.
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime.Sub(started), true
+	}
+	if failedAt := FailedAt(job); failedAt != nil {
+		return failedAt.Sub(started), true
+	}
+	return time.Since(started), true
 }
 
 func jobSignals(facts Facts) []resourcemodel.ResourceStatusSignal {

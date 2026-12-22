@@ -8,17 +8,16 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 )
 
-// runClusterTransportRebuild performs a transport rebuild for a specific cluster.
-// It uses the existing rebuildClusterSubsystem which rebuilds only that cluster.
+// runClusterTransportRebuild queues a transport rebuild for a specific cluster.
+// It uses the existing rebuildClusterSubsystem which rebuilds only that cluster,
+// and waits its turn so that another cluster's connection is not cancelled.
 func (a *WorkspaceCoordinator) runClusterTransportRebuild(clusterID, reason string, cause error) {
-	if err := a.runSelectionMutation(
+	a.runSelectionMutationAsync(
 		fmt.Sprintf("cluster-transport-rebuild:%s", a.clusterRuntime.clusterLabelForID(clusterID)),
 		func(_ *selectionMutation) error {
 			return a.rebuildClusterTransport(clusterID, reason, cause)
 		},
-	); err != nil {
-		a.logger.Warn(fmt.Sprintf("Transport rebuild coordination failed for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.KubernetesClient, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
-	}
+	)
 }
 
 func (a *WorkspaceCoordinator) rebuildClusterTransport(clusterID, reason string, cause error) error {

@@ -82,7 +82,11 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
 ## Rules By Surface
 
 - Modals trap focus and own `Escape` unless explicitly delegated; the palette
-  owns its navigation while open.
+  owns its navigation while open. An inline editor inside a modal registers as an
+  `editor` surface while it is open, so Escape cancels the edit and only the next
+  one closes the modal. In Settings, `useRowEditor` does this for every row
+  editor: Escape works wherever focus is in the Settings content, and closing an
+  editor returns focus to the button that opened it.
 - Dropdowns, menus, table rows, and tab strips own list keys while the
   list/combobox has focus; child action buttons keep their Enter/Space.
 - Searchable dropdowns give search, Select all, Select none, and the list

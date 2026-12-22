@@ -96,23 +96,6 @@ func (m *ClusterRuntimeManager) snapshotClusterIDs() []string {
 	return ids
 }
 
-func (m *ClusterRuntimeManager) selectionsForClusterIDs(clusterIDs []string) []kubeconfigSelection {
-	if m == nil {
-		return nil
-	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	selections := make([]kubeconfigSelection, 0, len(clusterIDs))
-	for _, clusterID := range clusterIDs {
-		clients := m.clusterClients[clusterID]
-		if clients == nil {
-			continue
-		}
-		selections = append(selections, kubeconfigSelection{Path: clients.kubeconfigPath, Context: clients.kubeconfigContext})
-	}
-	return selections
-}
-
 func (m *ClusterRuntimeManager) removeClusterLifecycleState(clusterID string) {
 	if m != nil && m.clusterLifecycle != nil {
 		m.clusterLifecycle.Remove(clusterID)

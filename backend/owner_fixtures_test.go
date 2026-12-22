@@ -259,7 +259,7 @@ func newSettingsEffectsTestFixture(t testing.TB, reporters ...sentryreporting.Re
 		AppLogs: fixture.AppLogs, DesktopShell: fixture.DesktopShell,
 		RuntimeAvailable: fixture.signals.runtimeAvailable, Context: fixture.signals.CtxOrBackground,
 		WorkspaceMutation: func(name string, action func() error) error {
-			return fixture.Workspace.runSelectionMutation(name, func(_ *selectionMutation) error { return action() })
+			return fixture.Workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
 		ResetRuntime: func() error {
 			if err := fixture.Workspace.clearKubeconfigSelection(true); err != nil {

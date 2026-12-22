@@ -785,7 +785,7 @@ type namespaceResourceReservations struct {
 }
 
 // namespaceWorkloadRollupsFromIngest computes namespace workload presence,
-// health, and active-pod regular-container reservations from retained ingest
+// health, and active-pod reservations from retained ingest
 // projections. Controller health comes from the object-map half. Pod health
 // counts only non-terminal ownerless pods because controller-owned pods are
 // folded into their workload row; reservations include every non-terminal pod

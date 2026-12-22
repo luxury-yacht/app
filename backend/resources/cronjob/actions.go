@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/resources/common"
 	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -24,7 +26,7 @@ func TriggerManualJob(ctx context.Context, client kubernetes.Interface, namespac
 		return "", fmt.Errorf("cannot trigger suspended cronjob %s/%s", namespace, name)
 	}
 
-	jobName := fmt.Sprintf("%s-manual-%s", name, time.Now().UTC().Format("20060102150405"))
+	jobName := manualJobName(name, time.Now())
 	controller := true
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -53,6 +55,16 @@ func TriggerManualJob(ctx context.Context, client kubernetes.Interface, namespac
 		return "", fmt.Errorf("failed to create job from cronjob %s/%s: %w", namespace, name, err)
 	}
 	return createdJob.Name, nil
+}
+
+// manualJobName shortens the CronJob's name when needed: Kubernetes copies a
+// Job's name into a pod label and rejects a Job whose name does not fit there.
+func manualJobName(cronJobName string, at time.Time) string {
+	suffix := "-manual-" + at.UTC().Format("20060102150405")
+	if room := validation.LabelValueMaxLength - len(suffix); len(cronJobName) > room {
+		cronJobName = strings.TrimRight(cronJobName[:room], "-.")
+	}
+	return cronJobName + suffix
 }
 
 // SetSuspend patches the named CronJob's spec.suspend. A non-empty uid limits it to

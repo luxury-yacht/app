@@ -150,7 +150,7 @@
   right: auto;
   width: max-content;
   min-width: 100%;
-  max-width: calc(100vw - 1rem);
+  max-width: calc(100vw / var(--app-zoom-factor, 1) - 1rem);
   box-sizing: border-box;
   padding: 0;
   max-height: 400px;

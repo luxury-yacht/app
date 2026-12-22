@@ -28,7 +28,7 @@ import Tooltip from '@shared/components/Tooltip';
 import { errorHandler } from '@utils/errorHandler';
 import {
   type Dispatch,
-  type Ref,
+  Fragment,
   type SetStateAction,
   useEffect,
   useId,
@@ -61,6 +61,7 @@ import {
   ReorderHandle,
   SettingsList,
   useListReorder,
+  useRowEditor,
 } from './SettingsReorderList';
 import { type ChangeThemeFields, SAVE_DELAY_MS, ThemeTintControls } from './ThemeTintControls';
 import { useThemeAutosave } from './useThemeAutosave';
@@ -375,14 +376,16 @@ function useThemeNameEditor(
 type ThemeEditorProps = ThemeEditorFields & {
   onSave: () => void;
   errorId: string;
-  nameInputRef?: Ref<HTMLInputElement>;
 };
 
 const ThemeEditor = (props: ThemeEditorProps) => {
+  const fieldsRef = useRowEditor(props.onCancel);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => nameRef.current?.focus(), []);
   return (
-    <div className="theme-fields">
+    <div ref={fieldsRef} className="theme-fields">
       <input
-        ref={props.nameInputRef}
+        ref={nameRef}
         className="settings-list-input theme-name-input"
         value={props.themeDraft.name}
         onChange={(event) =>
@@ -390,7 +393,7 @@ const ThemeEditor = (props: ThemeEditorProps) => {
         }
         placeholder="Name"
         aria-label="Theme name"
-        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave, props.onCancel)}
+        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave)}
       />
       <input
         className="settings-list-input theme-pattern-input"
@@ -406,7 +409,7 @@ const ThemeEditor = (props: ThemeEditorProps) => {
         aria-label="Cluster name pattern"
         aria-invalid={props.themePatternError ? 'true' : undefined}
         aria-describedby={props.themePatternError ? props.errorId : undefined}
-        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave, props.onCancel)}
+        onKeyDown={(event) => handleRowEditorKeyDown(event, props.onSave)}
       />
       {props.themePatternError ? (
         <div id={props.errorId} className="theme-pattern-error">
@@ -453,6 +456,7 @@ const ThemeRowFields = ({
   );
 };
 
+// The keys keep a focused Cancel button from turning into Delete.
 const ThemeRowActions = ({
   theme,
   isEdited,
@@ -462,7 +466,7 @@ const ThemeRowActions = ({
   if (nameEditor.renamingThemeId === theme.id) {
     const { themeDraft, onCancel } = nameEditor.fields;
     return (
-      <>
+      <Fragment key="editing">
         <button
           type="button"
           className="settings-list-action"
@@ -484,14 +488,15 @@ const ThemeRowActions = ({
         >
           <CloseIcon width={14} height={14} />
         </button>
-      </>
+      </Fragment>
     );
   }
   return (
-    <>
+    <Fragment key="viewing">
       <button
         type="button"
         className={`settings-list-action${isEdited ? ' settings-list-action--active' : ''}`}
+        data-row-editor-opener
         onClick={() => nameEditor.edit(theme)}
         aria-label="Edit theme"
         title="Edit theme"
@@ -511,7 +516,7 @@ const ThemeRowActions = ({
           <DeleteIcon width={16} height={16} />
         </button>
       )}
-    </>
+    </Fragment>
   );
 };
 
@@ -557,13 +562,6 @@ function SavedThemes({
   );
   const [deleteConfirmThemeId, setDeleteConfirmThemeId] = useState<string | null>(null);
   const [deletingTheme, setDeletingTheme] = useState(false);
-  const newThemeNameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (nameEditor.creatingTheme) {
-      newThemeNameInputRef.current?.focus();
-    }
-  }, [nameEditor.creatingTheme]);
 
   // The dialog stays open, its buttons disabled, until the delete (which waits
   // for queued edits to save) finishes.
@@ -620,7 +618,6 @@ function SavedThemes({
               <span className="settings-list-drag-handle settings-list-drag-handle--placeholder" />
               <ThemeEditor
                 {...nameEditor.fields}
-                nameInputRef={newThemeNameInputRef}
                 errorId={`${elementIdPrefix}-theme-pattern-error-new`}
                 onSave={nameEditor.saveNew}
               />
@@ -647,6 +644,7 @@ function SavedThemes({
             <button
               type="button"
               className="button generic settings-add-button"
+              data-row-editor-opener
               onClick={nameEditor.startNew}
             >
               <PlusIcon width={12} height={12} />

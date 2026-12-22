@@ -171,9 +171,12 @@
 .shell-tab__terminal-wrapper {
   position: relative;
   flex: 1;
+  min-height: 0;
 }
 
+/* ShellTab.tsx sizes the terminal for the app zoom; see terminalStyle. */
 .shell-tab__terminal {
+  zoom: calc(1 / var(--app-zoom-factor, 1));
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -196,8 +199,8 @@
 }
 
 .shell-tab__terminal .xterm {
-  padding-top: 0.5rem;
-  padding-left: 0.5rem;
+  padding-top: calc(0.5rem * var(--app-zoom-factor, 1));
+  padding-left: calc(0.5rem * var(--app-zoom-factor, 1));
   height: 100%;
   box-sizing: border-box;
 }

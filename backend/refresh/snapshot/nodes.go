@@ -533,11 +533,10 @@ func formatAge(t time.Time) string {
 
 func aggregatePodResources(pods []streamrows.PodAggregate) (cpuReq, cpuLim, memReq, memLim int64, restarts int32) {
 	for _, agg := range pods {
-		// Node capacity accounting sums regular AND init container reservations.
-		cpuReq += agg.CPURequestMilli + agg.InitCPURequestMilli
-		cpuLim += agg.CPULimitMilli + agg.InitCPULimitMilli
-		memReq += agg.MemRequestBytes + agg.InitMemRequestBytes
-		memLim += agg.MemLimitBytes + agg.InitMemLimitBytes
+		cpuReq += agg.CPURequestMilli
+		cpuLim += agg.CPULimitMilli
+		memReq += agg.MemRequestBytes
+		memLim += agg.MemLimitBytes
 		// Node restart total counts container + init statuses only (no ephemeral),
 		// which RestartCountContainersInit carries.
 		restarts += agg.RestartCountContainersInit

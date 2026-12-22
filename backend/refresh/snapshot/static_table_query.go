@@ -3,12 +3,14 @@ package snapshot
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	nodespkg "github.com/luxury-yacht/app/backend/resources/nodes"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // numericAgeSortValue reports the numeric sort value for an age column. Age is
@@ -38,6 +40,26 @@ func nodePodsUsedSortValue(pods string) (float64, bool) {
 		return math.Inf(-1), true
 	}
 	return value, true
+}
+
+// capacitySortValue orders storage sizes by amount. An unknown size sorts first
+// ascending, and the field stays numeric for every row.
+func capacitySortValue(capacity string) (float64, bool) {
+	quantity, err := resource.ParseQuantity(strings.TrimSpace(capacity))
+	if err != nil {
+		return math.Inf(-1), true
+	}
+	return quantity.AsApproximateFloat64(), true
+}
+
+var versionNumbers = regexp.MustCompile(`\d+`)
+
+// versionSortValue pads the numbers in a version so that text order is version
+// order: v1.9 comes before v1.10.
+func versionSortValue(version string) string {
+	return versionNumbers.ReplaceAllStringFunc(version, func(number string) string {
+		return fmt.Sprintf("%020s", number)
+	})
 }
 
 func configTableQueryAdapter() typedTableQueryAdapter[ConfigSummary] {
@@ -149,10 +171,14 @@ func storageTableQueryAdapter() typedTableQueryAdapter[StorageSummary] {
 			}
 		},
 		NumericSort: func(row StorageSummary, field string) (float64, bool) {
-			if strings.EqualFold(field, "age") {
+			switch strings.ToLower(field) {
+			case "capacity":
+				return capacitySortValue(row.Capacity)
+			case "age":
 				return numericAgeSortValue(row.AgeTimestamp)
+			default:
+				return 0, false
 			}
-			return 0, false
 		},
 	}
 }
@@ -176,14 +202,8 @@ func autoscalingTableQueryAdapter() typedTableQueryAdapter[AutoscalingSummary] {
 				return row.Ref.Kind
 			case "namespace":
 				return row.Ref.Namespace
-			case "target", "scaletarget":
+			case "scaletarget":
 				return row.Target
-			case "min", "minreplicas", "replicas":
-				return strconv.Itoa(int(row.Min))
-			case "max", "maxreplicas":
-				return strconv.Itoa(int(row.Max))
-			case "current", "currentreplicas":
-				return strconv.Itoa(int(row.Current))
 			case "age":
 				return row.Age
 			default:
@@ -192,11 +212,10 @@ func autoscalingTableQueryAdapter() typedTableQueryAdapter[AutoscalingSummary] {
 		},
 		NumericSort: func(row AutoscalingSummary, field string) (float64, bool) {
 			switch strings.ToLower(field) {
-			case "min", "minreplicas", "replicas":
-				return float64(row.Min), true
-			case "max", "maxreplicas":
-				return float64(row.Max), true
-			case "current", "currentreplicas":
+			case "replicas":
+				// The column shows Min/Max: order by the minimum, then the maximum.
+				return float64(row.Min) + float64(row.Max)/(math.MaxInt32+1), true
+			case "current":
 				return float64(row.Current), true
 			case "age":
 				return numericAgeSortValue(row.AgeTimestamp)
@@ -493,7 +512,7 @@ func nodeTableQueryAdapter() typedTableQueryAdapter[NodeSummary] {
 			case "roles":
 				return row.Roles
 			case "version":
-				return row.Version
+				return versionSortValue(row.Version)
 			case "pods":
 				return row.Pods
 			case "restarts":
@@ -589,10 +608,14 @@ func clusterStorageTableQueryAdapter() typedTableQueryAdapter[ClusterStorageEntr
 			}
 		},
 		NumericSort: func(row ClusterStorageEntry, field string) (float64, bool) {
-			if strings.EqualFold(field, "age") {
+			switch strings.ToLower(field) {
+			case "capacity":
+				return capacitySortValue(row.Capacity)
+			case "age":
 				return numericAgeSortValue(row.AgeTimestamp)
+			default:
+				return 0, false
 			}
-			return 0, false
 		},
 	}
 }
@@ -629,12 +652,13 @@ func clusterRBACTableQueryAdapter() typedTableQueryAdapter[ClusterRBACEntry] {
 	}
 }
 
+// Row keys keep the case of the name: RBAC objects may differ by nothing else.
 func namespacedTableKey(kind, namespace, name string) string {
-	return fmt.Sprintf("%s/%s/%s", strings.ToLower(kind), strings.ToLower(namespace), strings.ToLower(name))
+	return fmt.Sprintf("%s/%s/%s", strings.ToLower(kind), strings.ToLower(namespace), name)
 }
 
 func clusterTableKey(kind, name string) string {
-	return fmt.Sprintf("%s/%s", strings.ToLower(kind), strings.ToLower(name))
+	return fmt.Sprintf("%s/%s", strings.ToLower(kind), name)
 }
 
 // keyFromCatalog derives a maintained-store row's adapter key from the object-catalog

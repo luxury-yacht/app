@@ -205,7 +205,7 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		AppLogs: appLogs, DesktopShell: desktopShell,
 		RuntimeAvailable: signals.runtimeAvailable, Context: signals.CtxOrBackground,
 		WorkspaceMutation: func(name string, action func() error) error {
-			return workspace.runSelectionMutation(name, func(_ *selectionMutation) error { return action() })
+			return workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
 		ResetRuntime: func() error {
 			if err := workspace.clearKubeconfigSelection(true); err != nil {

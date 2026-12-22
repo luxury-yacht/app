@@ -321,6 +321,19 @@ describe('navigation commands', () => {
     expect(kubeconfig().selectedKubeconfigs).toEqual([dev.selection, prod.selection]);
   });
 
+  it('leaves Global for the cluster chosen in the palette', async () => {
+    dev = openCluster('dev', 'alpha');
+    const prod = openCluster('prod', 'beta');
+    await showPalette();
+    vi.useFakeTimers();
+    await run('Global', 'Global - Namespaces');
+
+    await run('beta', 'betaprod');
+
+    expect(viewState().viewType).not.toBe('global');
+    expect(kubeconfig().selectedClusterId).toBe(prod.clusterId);
+  });
+
   it('closes the active cluster tab and keeps the others', async () => {
     dev = openCluster('dev', 'alpha');
     const prod = openCluster('prod', 'beta');
