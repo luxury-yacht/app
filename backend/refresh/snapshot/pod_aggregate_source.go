@@ -33,12 +33,12 @@ type podWorkloadsIndexReader interface {
 // podAggregateIngestSource supplies the projected per-pod aggregation rows from the
 // owned pod reflector, which keeps no typed Pod.
 // *ingest.IngestManager satisfies it (its AggregateRows returns the Bundle Aggregate
-// halves; StoreResourceVersion returns the store's latest list/watch RV). It is the
+// halves; StoreRevision counts the store's changes). It is the
 // read path the feed-backed aggregation domains use instead of a typed pod lister,
 // mirroring the objectMapRowsProvider the object map already uses.
 type podAggregateIngestSource interface {
 	AggregateRows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
 // namespacePodRowsFromIngest reads the cut pod kind's projected bundles from the

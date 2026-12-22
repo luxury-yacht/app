@@ -6,6 +6,7 @@
  */
 
 import { type ErrorNotification, useErrorContext } from '@contexts/ErrorContext';
+import { nameClustersInText } from '@core/cluster-workspace/clusterDisplayName';
 import { writeClipboardText } from '@core/desktop-runtime';
 import { CopyIcon } from '@shared/components/icons/LogIcons';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
@@ -142,8 +143,12 @@ const ErrorNotificationItem: React.FC<ErrorNotificationItemProps> = ({
           <details className="error-notification-details">
             <summary>Technical Details</summary>
             <div className="technical-details">
-              <p className="technical-message">{error.technicalMessage}</p>
-              <pre className="error-context">{JSON.stringify(error.context, null, 2)}</pre>
+              <p className="technical-message">
+                {nameClustersInText(error.technicalMessage ?? '')}
+              </p>
+              <pre className="error-context">
+                {nameClustersInText(JSON.stringify(error.context, null, 2))}
+              </pre>
             </div>
           </details>
         )}

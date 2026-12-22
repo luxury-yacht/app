@@ -83,7 +83,7 @@ func testRestoredClustersPublishRealAuthFailureAndRecovery(t *testing.T, failure
 		}
 		app.ClusterRuntime.availableKubeconfigs = append(app.ClusterRuntime.availableKubeconfigs,
 			KubeconfigInfo{Name: mode, Path: path, Context: "test"})
-		ids[mode] = app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: path, Context: "test"}).ID
+		ids[mode] = clusterMetaForSelection(kubeconfigSelection{Path: path, Context: "test"}).ID
 		selections = append(selections, path+":test")
 	}
 	settings := defaultSettingsFile()

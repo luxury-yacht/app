@@ -599,7 +599,7 @@ func runtimeOperationFromShellSession(sess *shellSession) RuntimeOperation {
 // its cluster was removed or the app is quitting.
 func (o *OperationsCoordinator) logShellReleaseFailure(sess *shellSession, err error) {
 	if err != nil && o.logger != nil {
-		o.logger.Warn(fmt.Sprintf("Shell session %s on cluster %s: %v", sess.id, sess.clusterID, err), logsources.ShellSession)
+		o.logger.Warn(fmt.Sprintf("Shell session %s on cluster %s: %v", sess.id, sess.clusterName, err), logsources.ShellSession, sess.clusterID, sess.clusterName)
 	}
 }
 

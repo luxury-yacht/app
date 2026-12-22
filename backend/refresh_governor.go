@@ -371,7 +371,7 @@ func (e *refreshGovernorExecutor) ensureRunning(clusterID string) bool {
 	}
 	if err := a.ensureObjectCatalogForCluster(clusterID); err != nil {
 		if a.logger != nil {
-			a.logger.Warn(fmt.Sprintf("Governor could not complete live tier for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+			a.logger.Warn(fmt.Sprintf("Governor could not complete live tier for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 		}
 		return false
 	}
@@ -407,7 +407,7 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 			if a.logger != nil {
 				a.logger.Warn(fmt.Sprintf(
 					"Governor cold preparation for cluster %s remained unsettled for %s under sustained memory pressure; forcing full teardown (heap in use: %d bytes)",
-					clusterID,
+					a.clusterRuntime.clusterLabelForID(clusterID),
 					pendingFor.Round(time.Second),
 					heapInuse,
 				), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
@@ -560,7 +560,7 @@ func (a *RefreshCoordinator) coolClusterToMmapServing(clusterID string) {
 	if err := a.installCooledStores(clusterID, subsystem); err != nil {
 		// Retire and spill any partially swapped stores before releasing their mappings.
 		if a.logger != nil {
-			a.logger.Warn(fmt.Sprintf("Governor cool failed for cluster %s, falling back to full teardown: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+			a.logger.Warn(fmt.Sprintf("Governor cool failed for cluster %s, falling back to full teardown: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 		}
 		a.teardownClusterSubsystem(clusterID)
 		message = "Governor cooled cluster %s (heap reclaimed)"
@@ -571,7 +571,7 @@ func (a *RefreshCoordinator) coolClusterToMmapServing(clusterID string) {
 	runtime.GC()
 	debug.FreeOSMemory()
 	if a.logger != nil {
-		a.logger.Info(fmt.Sprintf(message, clusterID), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+		a.logger.Info(fmt.Sprintf(message, a.clusterRuntime.clusterLabelForID(clusterID)), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 }
 

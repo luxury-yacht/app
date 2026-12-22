@@ -10,6 +10,7 @@ package pods
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -47,11 +48,11 @@ func (s *Service) fetchSinglePodFull(ctx context.Context, namespace, name string
 	}
 
 	// Add containers
-	for i, container := range pod.Spec.Containers {
-		details.Containers = append(details.Containers, buildContainerDetails(container, pod.Status.ContainerStatuses, i))
+	for _, container := range pod.Spec.Containers {
+		details.Containers = append(details.Containers, buildContainerDetails(container, pod.Status.ContainerStatuses))
 	}
-	for i, container := range pod.Spec.InitContainers {
-		details.InitContainers = append(details.InitContainers, buildContainerDetails(container, pod.Status.InitContainerStatuses, i))
+	for _, container := range pod.Spec.InitContainers {
+		details.InitContainers = append(details.InitContainers, buildContainerDetails(container, pod.Status.InitContainerStatuses))
 	}
 
 	// Add formatted fields
@@ -469,7 +470,7 @@ func buildSecurityContextMap(sc *corev1.PodSecurityContext) map[string]any {
 }
 
 // buildContainerDetails builds detailed container information
-func buildContainerDetails(container corev1.Container, statuses []corev1.ContainerStatus, index int) types.PodDetailInfoContainer {
+func buildContainerDetails(container corev1.Container, statuses []corev1.ContainerStatus) types.PodDetailInfoContainer {
 	detail := types.PodDetailInfoContainer{
 		Name:            container.Name,
 		Image:           container.Image,
@@ -481,7 +482,7 @@ func buildContainerDetails(container corev1.Container, statuses []corev1.Contain
 	detail.Ports = formatContainerPorts(container.Ports)
 	detail.VolumeMounts = formatContainerVolumeMounts(container.VolumeMounts)
 	detail.Environment = formatContainerEnvironment(container.Env)
-	applyContainerStatus(&detail, statuses, index)
+	applyContainerStatus(&detail, statuses)
 	return detail
 }
 
@@ -562,8 +563,11 @@ func containerEnvironmentValue(variable corev1.EnvVar) (string, bool) {
 	}
 }
 
-func applyContainerStatus(detail *types.PodDetailInfoContainer, statuses []corev1.ContainerStatus, index int) {
-	if index >= len(statuses) {
+// applyContainerStatus fills in the status reported under the container's name:
+// the kubelet sorts statuses by name, not in the spec's order.
+func applyContainerStatus(detail *types.PodDetailInfoContainer, statuses []corev1.ContainerStatus) {
+	index := slices.IndexFunc(statuses, func(status corev1.ContainerStatus) bool { return status.Name == detail.Name })
+	if index < 0 {
 		return
 	}
 	status := statuses[index]

@@ -9,7 +9,7 @@ func (a *WorkspaceCoordinator) dispatchClusterAuthMutation(intent ClusterRuntime
 	if command.mutation == clusterAuthMutationNone {
 		return
 	}
-	reason := fmt.Sprintf("cluster-auth-%s:%s", command.mutation, command.clusterID)
+	reason := fmt.Sprintf("cluster-auth-%s:%s", command.mutation, a.clusterRuntime.clusterLabelForID(command.clusterID))
 	a.runSelectionMutationAsync(reason, func(_ *selectionMutation) error {
 		if !a.clusterRuntimeIntentIsCurrent(intent) {
 			return nil

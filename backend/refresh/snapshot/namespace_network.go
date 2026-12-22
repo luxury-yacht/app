@@ -174,6 +174,12 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 	// It is read from ingest exactly as before, so the re-joined Service row stays byte-
 	// identical. The join needs the slices' ready counts even when EndpointSlice itself is not
 	// a permitted source row, matching the typed path.
+	//
+	// The version folds both stores the rows come from, read before the rows themselves.
+	version := ingestStoreRevision(b.networkIngest, EndpointSliceGVR)
+	if b.maintained != nil {
+		version += b.maintained.snapshotVersion()
+	}
 	readyCounts := namespaceEndpointSliceReadyCounts(b.networkIngest, namespace)
 
 	descriptorSources := collectDescriptorSources(ctx, namespaceNetworkDomainName, b.available)
@@ -185,12 +191,10 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 	// with no store wired) yields no own-rows — the SAME no-fallback contract nodes/workloads use;
 	// the network tests seed the store via the Sink (seedNetworkMaintained).
 	var ownRows []NetworkSummary
-	var version uint64
 	if b.maintained != nil {
 		ownRows = b.maintained.rows(namespace, b.servedKinds(
 			servicesAvailable, endpointSlicesAvailable, ingressesAvailable, networkPoliciesAvailable, descriptorSources,
 		))
-		version = b.maintained.snapshotVersion()
 	}
 
 	resources := make([]NetworkSummary, 0, len(ownRows))
@@ -203,14 +207,6 @@ func (b *NamespaceNetworkBuilder) Build(ctx context.Context, scope string) (*ref
 			continue
 		}
 		resources = append(resources, own)
-	}
-
-	// The projected network rows carry no per-object RV (the typed objects are gone), so the
-	// cut stores' latest RV is folded into the version watermark (which starts from the
-	// maintained store / descriptor rows' max RV) to keep refetch identity advancing on
-	// changes — mirroring how the prior code folded each typed object's resourceVersion.
-	if wlVersion := namespaceNetworkIngestVersion(b.networkIngest, ServiceGVR, EndpointSliceGVR, IngressGVR, NetworkPolicyGVR); wlVersion > version {
-		version = wlVersion
 	}
 
 	sortNetworkSummaries(resources)

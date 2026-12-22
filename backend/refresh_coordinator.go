@@ -23,10 +23,9 @@ type refreshClusterRuntime interface {
 	buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error)
 	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clusterClientsForID(string) *clusterClients
-	clusterClientsForSelection(kubeconfigSelection) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
-	clusterMetaForSelection(kubeconfigSelection) ClusterMeta
 	clusterNameForID(string) string
+	clusterLabelForID(string) string
 	ensureClusterClientsForSelections(context.Context, []kubeconfigSelection) error
 	replaceClusterClient(string, *clusterClients)
 	replayClusterLifecycle(string)
@@ -243,7 +242,7 @@ func (r *RefreshCoordinator) refreshAllowedNamespaces(clusterID string) []string
 	namespaces, err := r.allowedNamespaces(clusterID)
 	if err != nil {
 		r.logger.Warn(
-			fmt.Sprintf("Could not read allowed namespaces for cluster %s (running cluster-wide): %v", clusterID, err),
+			fmt.Sprintf("Could not read allowed namespaces for cluster %s (running cluster-wide): %v", r.clusterRuntime.clusterLabelForID(clusterID), err),
 			logsources.Settings, clusterID, r.clusterRuntime.clusterNameForID(clusterID),
 		)
 		return nil

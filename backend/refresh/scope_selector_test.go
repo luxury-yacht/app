@@ -53,8 +53,7 @@ func TestParseScopeDecodesSelectorIdentity(t *testing.T) {
 	}
 }
 
-// Cluster IDs are "<kubeconfig file>:<context>" and either part may contain a
-// comma, so the scope prefix is one opaque cluster ID, never a list.
+// The scope prefix is one opaque cluster ID, never a list.
 func TestParseScopeKeepsCommasInClusterID(t *testing.T) {
 	got, err := ParseScope("prod,eu.yaml:ctx|namespace:prod", podScopeGrammar)
 	require.NoError(t, err)

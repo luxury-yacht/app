@@ -33,7 +33,11 @@ import { getWindowIdentity } from '@/core/window-identity';
 import { statusError } from '@/utils/errorStatus';
 import {
   buildSelectionTransitionPlan,
+  clusterFileLabel,
+  type KnownKubeconfig,
   normalizeSelections,
+  openKubeconfigs,
+  rememberKubeconfigs,
   resolveClusterMeta,
   resolveNextActiveSelection,
   retainedActiveSelection,
@@ -73,7 +77,7 @@ async function prepareClusterClose(
       preparations.push(preparation);
     }
     if (!preparations.some((preparation) => preparation.committedClusterId === clusterId)) {
-      throw new Error(`Native cluster close was not committed for ${clusterId}`);
+      throw new Error('Native cluster close was not committed');
     }
     return { committedClusterId: clusterId, release };
   } catch (error) {
@@ -93,7 +97,10 @@ const resolveKubeconfigDiscoveryState = (
 };
 
 interface KubeconfigContextType {
+  /** The contexts that can be opened: the latest discovery. */
   kubeconfigs: types.KubeconfigInfo[];
+  /** Every context seen since launch, including open ones discovery cannot list. */
+  knownKubeconfigs: readonly KnownKubeconfig[];
   kubeconfigDiscoveryState: KubeconfigDiscoveryState;
   kubeconfigSearchPaths: string[];
   selectedKubeconfigs: string[];
@@ -128,6 +135,15 @@ interface KubeconfigProviderProps {
   children: ReactNode;
 }
 
+/** Each kubeconfig context seen since launch by its cluster ID, for naming clusters. */
+export const useKubeconfigsByClusterId = (): ReadonlyMap<string, KnownKubeconfig> => {
+  const { knownKubeconfigs } = useKubeconfig();
+  return useMemo(
+    () => new Map(knownKubeconfigs.map((config) => [config.clusterId, config])),
+    [knownKubeconfigs]
+  );
+};
+
 interface FixedClusterProviderProps {
   children: ReactNode;
   clusterId: string;
@@ -147,6 +163,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
   const value = useMemo<KubeconfigContextType>(
     () => ({
       kubeconfigs: [],
+      knownKubeconfigs: [],
       kubeconfigDiscoveryState: 'available',
       kubeconfigSearchPaths: [],
       selectedKubeconfigs: [clusterId],
@@ -188,7 +205,10 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const [committedSelectedKubeconfigs, setCommittedSelectedKubeconfigs] = useState<string[]>([]);
   const [kubeconfigsLoading, setKubeconfigsLoading] = useState(true);
   const [discoveryRefreshPending, setDiscoveryRefreshPending] = useState(false);
-  const kubeconfigsRef = useRef<types.KubeconfigInfo[]>([]);
+  // Every context seen since launch. An open cluster keeps its ID, and with it
+  // its panels and data, when its file is missing from a later discovery.
+  const [knownKubeconfigs, setKnownKubeconfigs] = useState<KnownKubeconfig[]>([]);
+  const knownKubeconfigsRef = useRef<KnownKubeconfig[]>([]);
   const selectedKubeconfigsRef = useRef<string[]>([]);
   const selectedKubeconfigRef = useRef<string>('');
   const committedSelectionsRef = useRef<string[]>([]);
@@ -218,13 +238,9 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   // Public selection follows the active tab immediately so cluster-scoped UI
   // cannot keep rendering the previous cluster while activation is pending.
   const selectedClusterMeta = useMemo(
-    () => resolveClusterMeta(selectedKubeconfig, kubeconfigs),
-    [selectedKubeconfig, kubeconfigs]
+    () => resolveClusterMeta(selectedKubeconfig, knownKubeconfigs),
+    [selectedKubeconfig, knownKubeconfigs]
   );
-
-  useEffect(() => {
-    kubeconfigsRef.current = kubeconfigs;
-  }, [kubeconfigs]);
 
   useEffect(() => {
     selectedKubeconfigsRef.current = selectedKubeconfigs;
@@ -235,21 +251,21 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   }, [selectedKubeconfig]);
 
   const getClusterMeta = useCallback(
-    (selection: string) => resolveClusterMeta(selection, kubeconfigs),
-    [kubeconfigs]
+    (selection: string) => resolveClusterMeta(selection, knownKubeconfigs),
+    [knownKubeconfigs]
   );
 
   const managedClusterIds = useMemo(
-    () => selectedClusterIdsFor(selectedKubeconfigs, kubeconfigs),
-    [kubeconfigs, selectedKubeconfigs]
+    () => selectedClusterIdsFor(selectedKubeconfigs, knownKubeconfigs),
+    [knownKubeconfigs, selectedKubeconfigs]
   );
   const visibleSelections = useMemo(
     () => selectedKubeconfigs.filter((selection) => !closingSelections.has(selection)),
     [selectedKubeconfigs, closingSelections]
   );
   const selectedClusterIds = useMemo(
-    () => selectedClusterIdsFor(visibleSelections, kubeconfigs),
-    [kubeconfigs, visibleSelections]
+    () => selectedClusterIdsFor(visibleSelections, knownKubeconfigs),
+    [knownKubeconfigs, visibleSelections]
   );
   const visibleSelectionsFor = useCallback(
     (selections: string[]) =>
@@ -266,8 +282,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   }, []);
 
   const committedSelectedClusterIds = useMemo(
-    () => selectedClusterIdsFor(committedSelectedKubeconfigs, kubeconfigs),
-    [committedSelectedKubeconfigs, kubeconfigs]
+    () => selectedClusterIdsFor(committedSelectedKubeconfigs, knownKubeconfigs),
+    [committedSelectedKubeconfigs, knownKubeconfigs]
   );
 
   // The open cluster set: a cluster that leaves it loses its refresh runtime.
@@ -349,19 +365,19 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       setSelectedKubeconfigState(config);
       if (!config || committedSelectionsRef.current.includes(config)) {
         committedActiveRef.current = config;
-        activateVisibleCluster(resolveClusterMeta(config, kubeconfigsRef.current).id);
+        activateVisibleCluster(resolveClusterMeta(config, knownKubeconfigsRef.current).id);
       }
     },
     [activateVisibleCluster]
   );
 
   const hydrateSelection = useCallback(
-    (selections: string[], configs: types.KubeconfigInfo[]) => {
+    (selections: string[]) => {
       const normalized = normalizeSelections(selections);
       const active = retainedActiveSelection(normalized, selectedKubeconfigRef.current);
       applyVisibleSelection(normalized, active);
       applyCommittedSelection(normalized, active);
-      const meta = resolveClusterMeta(active, configs);
+      const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
       if (meta.id) {
         activateVisibleCluster(meta.id, true);
       }
@@ -384,6 +400,11 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         ]);
 
         const configs = discovery.kubeconfigs || [];
+        knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
+          ...configs,
+          ...openKubeconfigs(currentSelection?.clusters),
+        ]);
+        setKnownKubeconfigs(knownKubeconfigsRef.current);
         setKubeconfigs(configs);
         setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
         setKubeconfigSearchPaths(discovery.searchPaths || []);
@@ -395,7 +416,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           setDiscoveryRefreshPending(true);
           return;
         }
-        hydrateSelection(currentSelection?.selectedKubeconfigs || [], configs);
+        hydrateSelection(currentSelection?.selectedKubeconfigs || []);
       } catch (error) {
         errorHandler.handle(
           error,
@@ -445,7 +466,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       }
       selectionPendingRef.current = false;
       applyCommittedSelection(confirmedSelections, confirmedActive);
-      const confirmedMeta = resolveClusterMeta(confirmedActive, kubeconfigsRef.current);
+      const confirmedMeta = resolveClusterMeta(confirmedActive, knownKubeconfigsRef.current);
       if (visibilityQueueRef.current || confirmedMeta.id !== visibleClusterId) {
         activateVisibleCluster(confirmedMeta.id);
       }
@@ -489,7 +510,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         previousActive,
         normalizedSelections,
         activeSelection,
-        kubeconfigsRef.current
+        knownKubeconfigsRef.current
       );
 
       try {
@@ -616,7 +637,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         selectedKubeconfigRef.current,
         remaining,
         selectedKubeconfigRef.current,
-        kubeconfigsRef.current
+        knownKubeconfigsRef.current
       );
       ++latestSelectionRequestIdRef.current;
       // Native close already committed this removal. Replacing membership here
@@ -629,7 +650,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         clusterWorkspaceStore.getSnapshot().visibleClusterId
       );
       refreshOrchestrator.setConnectedClusters(
-        selectedClusterIdsFor(remaining, kubeconfigsRef.current)
+        selectedClusterIdsFor(remaining, knownKubeconfigsRef.current)
       );
     },
     [beginSelectionTransition, completeSelectionTransition]
@@ -646,14 +667,14 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         if (selection === target) {
           return true;
         }
-        return resolveClusterMeta(selection, kubeconfigsRef.current).id === target;
+        return resolveClusterMeta(selection, knownKubeconfigsRef.current).id === target;
       });
       if (!targetSelection) {
         return Promise.resolve();
       }
       // A second close can supersede a reopen still waiting for the first close.
       pendingOpenIntentsRef.current.delete(targetSelection);
-      const targetClusterId = resolveClusterMeta(targetSelection, kubeconfigsRef.current).id;
+      const targetClusterId = resolveClusterMeta(targetSelection, knownKubeconfigsRef.current).id;
       const existing = closingClustersRef.current.get(targetClusterId);
       if (existing) {
         return existing;
@@ -701,7 +722,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         errorHandler.handle(
           error,
           { context: 'closeKubeconfig', clusterId: targetClusterId },
-          `Failed to close cluster "${targetClusterId}".`
+          `Failed to close cluster "${clusterFileLabel(targetSelection, selectedKubeconfigsRef.current)}".`
         );
         throw error;
       });
@@ -764,10 +785,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   useEffect(() => {
     const runGC = async () => {
       const identities = new Set<string>();
-      kubeconfigs.forEach((config) => {
-        if (config.name && config.context) {
-          identities.add(`${config.name}:${config.context}`);
-        }
+      knownKubeconfigs.forEach((config) => {
+        identities.add(config.clusterId);
       });
       selectedClusterIds.forEach((id) => {
         identities.add(id);
@@ -777,12 +796,13 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     };
 
     void runGC();
-  }, [kubeconfigs, selectedClusterIds]);
+  }, [knownKubeconfigs, selectedClusterIds]);
 
   // Memoize context value
   const contextValue = useMemo(
     () => ({
       kubeconfigs,
+      knownKubeconfigs,
       kubeconfigDiscoveryState,
       kubeconfigSearchPaths,
       selectedKubeconfigs: visibleSelections,
@@ -804,6 +824,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     }),
     [
       kubeconfigs,
+      knownKubeconfigs,
       kubeconfigDiscoveryState,
       kubeconfigSearchPaths,
       visibleSelections,

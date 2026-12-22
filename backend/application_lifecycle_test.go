@@ -178,7 +178,7 @@ func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
 		Context: "selection",
 	}}
 	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:selection"}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: "/tmp/config", Context: "selection"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: "/tmp/config", Context: "selection"}).ID
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "selection"},
@@ -319,7 +319,7 @@ users:
 		Context: "test",
 	}}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":test"}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test"}).ID
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "test"},

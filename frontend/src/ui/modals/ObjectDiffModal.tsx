@@ -13,6 +13,7 @@ import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector
 import type { DomainStatus } from '@core/refresh/store';
 import type { CatalogItem, CatalogSnapshotPayload } from '@core/refresh/types';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
+import { clusterLabels } from '@modules/kubernetes/config/kubeconfigSelection';
 import {
   CLUSTER_SCOPE,
   INACTIVE_SCOPE,
@@ -299,18 +300,11 @@ const buildClusterOptions = (
   selectedKubeconfigs: KubeconfigContextValue['selectedKubeconfigs'],
   getClusterMeta: KubeconfigContextValue['getClusterMeta']
 ): DropdownOption[] => {
-  const seen = new Map<string, string>();
-  selectedKubeconfigs.forEach((selection) => {
-    const meta = getClusterMeta(selection);
-    if (!meta.id) {
-      return;
-    }
-    const label = meta.name?.trim() || meta.id;
-    if (!seen.has(meta.id)) {
-      seen.set(meta.id, label);
-    }
+  const labels = clusterLabels(selectedKubeconfigs);
+  return selectedKubeconfigs.flatMap((selection) => {
+    const { id } = getClusterMeta(selection);
+    return id ? [{ value: id, label: labels.get(selection) ?? selection }] : [];
   });
-  return Array.from(seen.entries()).map(([value, label]) => ({ value, label }));
 };
 
 const resolveSelectedObject = (

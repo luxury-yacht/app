@@ -134,6 +134,8 @@ beforeEach(async () => {
   providers = [];
   app.cluster({ name: 'prod', context: 'alpha', open: false });
   app.cluster({ name: 'staging', context: 'beta', open: false });
+  app.cluster({ name: 'work', context: 'shared', open: false });
+  app.cluster({ name: 'home', context: 'shared', open: false });
   app.backend.answer('GetCostProviders', () => ({
     providers: providers.map((provider) => ({ ...provider })),
     clouds: [
@@ -165,6 +167,15 @@ beforeEach(async () => {
 });
 
 describe('CostDataSection providers', () => {
+  it('assigns the chosen one of two clusters that share a name', async () => {
+    await click(buttonWithText('Add provider'));
+    await fill({ Name: 'billing', 'AWS profile': 'billing-sso' });
+    await toggleCluster('home:shared');
+    await click(labeled('Save provider'));
+
+    expect(savedRequests()[0]?.clusterIds).toEqual(['id-home-shared']);
+  });
+
   it('adds providers in their rows, with the clusters that always use them', async () => {
     await click(buttonWithText('Add provider'));
     await fill({ Name: 'billing', 'AWS profile': 'billing-sso' });
@@ -187,7 +198,7 @@ describe('CostDataSection providers', () => {
         cloud: AWS,
         method: PROFILE,
         profile: 'billing-sso',
-        clusterIds: ['prod:alpha'],
+        clusterIds: ['id-prod-alpha'],
       },
       {
         id: '',
@@ -225,7 +236,7 @@ describe('CostDataSection providers', () => {
         cloud: AZURE,
         method: PUBLIC,
         profile: '',
-        clusterIds: ['prod:alpha'],
+        clusterIds: ['id-prod-alpha'],
       },
     ]);
     const group = labeled('Azure providers');
@@ -276,12 +287,12 @@ describe('CostDataSection providers', () => {
 
   it('edits a provider without resending its saved access key, and cancels without saving', async () => {
     providers = [
-      { id: 'keys', name: 'keys', cloud: AWS, method: ACCESS_KEY, clusterIds: ['config:removed'] },
+      { id: 'keys', name: 'keys', cloud: AWS, method: ACCESS_KEY, clusterIds: ['id-removed'] },
     ];
     await view.show(<CostDataSection key="reloaded" />);
     await app.settle();
     // An assigned cluster whose context no longer exists is still listed.
-    expect(providerRow('keys').textContent).toContain('config:removed');
+    expect(providerRow('keys').textContent).toContain('id-removed');
 
     await click(
       requireValue(
@@ -300,7 +311,7 @@ describe('CostDataSection providers', () => {
         cloud: AWS,
         method: ACCESS_KEY,
         profile: '',
-        clusterIds: ['config:removed', 'staging:beta'],
+        clusterIds: ['id-removed', 'id-staging-beta'],
       },
     ]);
 

@@ -232,16 +232,13 @@ func (a *RefreshCoordinator) buildRefreshSubsystems(
 }
 
 func (a *RefreshCoordinator) buildRefreshSubsystemOutcome(buildCtx context.Context, selection kubeconfigSelection) (subsystemBuildOutcome, error) {
-	clusterMeta := a.clusterRuntime.clusterMetaForSelection(selection)
+	clusterMeta := clusterMetaForSelection(selection)
 	if clusterMeta.ID == "" {
 		return subsystemBuildOutcome{}, fmt.Errorf("cluster identifier missing for selection %s", selection.String())
 	}
 	clients := a.clusterRuntime.clusterClientsForID(clusterMeta.ID)
 	if clients == nil {
-		clients = a.clusterRuntime.clusterClientsForSelection(selection)
-	}
-	if clients == nil {
-		return subsystemBuildOutcome{}, fmt.Errorf("cluster clients unavailable for %s", clusterMeta.ID)
+		return subsystemBuildOutcome{}, fmt.Errorf("cluster clients unavailable for %s", clusterMeta.Name)
 	}
 	clusterMeta = clients.meta
 	if !a.clusterClientsAllowRefresh(clients, clusterMeta) {
@@ -297,7 +294,7 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 		AttentionIgnoreRules:       a.attention.attentionIgnoreRulesForCluster(clusterMeta.ID),
 		AttentionIgnoredObjectPruner: func(ref resourcemodel.ResourceRef) {
 			if err := a.attention.pruneClusterAttentionIgnoredObject(clusterMeta.ID, ref); err != nil {
-				a.logger.Warn(fmt.Sprintf("Could not prune obsolete Attention ignore for cluster %s: %v", clusterMeta.ID, err), logsources.Settings, clusterMeta.ID, clusterMeta.Name)
+				a.logger.Warn(fmt.Sprintf("Could not prune obsolete Attention ignore for cluster %s: %v", clusterMeta.Name, err), logsources.Settings, clusterMeta.ID, clusterMeta.Name)
 			}
 		},
 	}

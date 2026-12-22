@@ -488,7 +488,7 @@ func availableWorkspaceLayout(snapshot panelwindow.NamedWorkspace, available []s
 	next.PanelWindows = slices.DeleteFunc(slices.Clone(snapshot.PanelWindows), func(panel panelwindow.NamedWorkspacePanelWindow) bool { return !keep(panel.Group.ClusterID) })
 	unavailable := make([]string, 0, len(missing))
 	for id := range missing {
-		unavailable = append(unavailable, id)
+		unavailable = append(unavailable, cmp.Or(snapshot.ClusterLabels[id], id))
 	}
 	slices.Sort(unavailable)
 	return next, unavailable

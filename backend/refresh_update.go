@@ -55,11 +55,10 @@ func (a *RefreshCoordinator) planRefreshSelectionUpdate(selections []kubeconfigS
 		metaByID:     make(map[string]ClusterMeta, len(selections)),
 	}
 	for _, selection := range selections {
-		meta := a.clusterRuntime.clusterMetaForSelection(selection)
+		meta := clusterMetaForSelection(selection)
 		if meta.ID == "" {
 			return refreshSelectionPlan{}, fmt.Errorf("cluster identifier missing for selection %s", selection.String())
 		}
-		meta = a.canonicalClusterMeta(selection, meta)
 		if _, exists := plan.desired[meta.ID]; exists {
 			continue
 		}
@@ -68,16 +67,6 @@ func (a *RefreshCoordinator) planRefreshSelectionUpdate(selections []kubeconfigS
 		plan.clusterOrder = append(plan.clusterOrder, meta.ID)
 	}
 	return plan, nil
-}
-
-func (a *RefreshCoordinator) canonicalClusterMeta(selection kubeconfigSelection, meta ClusterMeta) ClusterMeta {
-	if clients := a.clusterRuntime.clusterClientsForID(meta.ID); clients != nil {
-		return clients.meta
-	}
-	if clients := a.clusterRuntime.clusterClientsForSelection(selection); clients != nil {
-		return clients.meta
-	}
-	return meta
 }
 
 type refreshSelectionUpdate struct {
@@ -141,7 +130,7 @@ func (a *RefreshCoordinator) ensureClusterClients(ctx context.Context, id string
 	}
 	clients = a.clusterRuntime.clusterClientsForID(id)
 	if clients == nil {
-		return nil, fmt.Errorf("cluster clients unavailable for %s", id)
+		return nil, fmt.Errorf("cluster clients unavailable for %s", a.clusterRuntime.clusterLabelForID(id))
 	}
 	return clients, nil
 }

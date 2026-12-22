@@ -27,8 +27,8 @@ func TestNamedWorkspaceSwitchWritesTheRestartSelectionOnce(t *testing.T) {
 	w.setSelectedKubeconfigsLocked(current)
 	w.kubeconfigsMu.Unlock()
 	// Two windows, one cluster each.
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("first", []string{"config:prod"}, ""))
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("second", []string{"config:stage"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("first", []string{clusterIDOf("/tmp/config:prod")}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("second", []string{clusterIDOf("/tmp/config:stage")}, ""))
 	defer func() {
 		w.cancelActiveSelectionGeneration()
 		require.True(t, w.waitForSelectionMutationIdle(5*time.Second))
@@ -37,14 +37,14 @@ func TestNamedWorkspaceSwitchWritesTheRestartSelectionOnce(t *testing.T) {
 	// A switch that is refused after it claimed the saved cluster leaves what
 	// the next launch opens as it was.
 	app.Lifecycle.HoldRestartSelection()
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("refused", []string{"config:dev"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("refused", []string{clusterIDOf("/tmp/config:dev")}, ""))
 	w.ReleaseWorkspaceWindow("refused")
 	app.Lifecycle.PersistRestartSelection()
 	require.ElementsMatch(t, current, app.Preferences.SelectedKubeconfigs())
 
 	app.Lifecycle.HoldRestartSelection()
 	// "dev" has no owner yet, so the seed goes through the selection mutation.
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("restore", []string{"config:dev"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("restore", []string{clusterIDOf("/tmp/config:dev")}, ""))
 	require.Len(t, w.GetSelectedKubeconfigs(), 3, "the saved cluster is claimed")
 	require.Equal(t, current, app.Preferences.SelectedKubeconfigs(), "an abandoned switch must not change the next launch")
 	// Once the new workspace is on screen the user can quit, so its clusters
@@ -61,12 +61,12 @@ func TestNamedWorkspaceSwitchWritesTheRestartSelectionOnce(t *testing.T) {
 	require.Equal(t, []string{"/tmp/config:dev"}, app.Preferences.SelectedKubeconfigs())
 
 	// Once the switch is over, a change is written as it happens again.
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("later", []string{"config:dev", "config:stage"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("later", []string{clusterIDOf("/tmp/config:dev"), clusterIDOf("/tmp/config:stage")}, ""))
 	require.ElementsMatch(t, []string{"/tmp/config:dev", "/tmp/config:stage"}, app.Preferences.SelectedKubeconfigs())
 
 	// A workspace of floating panel windows alone still shows a cluster, and
 	// that is what the next launch opens.
-	require.NoError(t, w.RetainPanelCluster("panel-1", "config:stage"))
+	require.NoError(t, w.RetainPanelCluster("panel-1", clusterIDOf("/tmp/config:stage")))
 	w.ReleaseWorkspaceWindow("restore")
 	w.ReleaseWorkspaceWindow("later")
 	require.Equal(t, []string{"/tmp/config:stage"}, w.GetSelectedKubeconfigs())
@@ -101,12 +101,12 @@ func TestNamedWorkspacePartialRestorePersistsTheSurvivingPanelCluster(t *testing
 	w.kubeconfigsMu.Lock()
 	w.setSelectedKubeconfigsLocked(current)
 	w.kubeconfigsMu.Unlock()
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("previous", []string{"config:app", "config:panel"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("previous", []string{clusterIDOf("/tmp/config:app"), clusterIDOf("/tmp/config:panel")}, ""))
 
 	app.Lifecycle.HoldRestartSelection()
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("restore", []string{"config:app", "config:panel"}, ""))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("restore", []string{clusterIDOf("/tmp/config:app"), clusterIDOf("/tmp/config:panel")}, ""))
 	// The saved app window failed to open, but the floating panel took ownership of its cluster.
-	require.NoError(t, w.RetainPanelCluster("panel-1", "config:panel"))
+	require.NoError(t, w.RetainPanelCluster("panel-1", clusterIDOf("/tmp/config:panel")))
 	want := []string{"/tmp/config:panel"}
 	app.Lifecycle.WriteRestartSelectionOf("panel-1")
 	assert.Equal(t, want, app.Preferences.SelectedKubeconfigs(), "quitting while cleanup runs should open the presented selection")

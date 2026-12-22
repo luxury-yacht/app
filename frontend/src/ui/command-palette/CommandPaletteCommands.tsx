@@ -15,6 +15,7 @@ import {
 } from '@core/navigation/useAvailableResourceViews';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { KubeconfigContextLabel } from '@modules/kubernetes/config/KubeconfigContextLabel';
+import { kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
 import { isAllNamespaces } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { FavoriteGenericIcon, FavoritePinIcon } from '@shared/components/icons/FavoriteIcons';
@@ -186,11 +187,11 @@ const runSettingsCommand = async (action: string, update: () => Promise<void>): 
 type KubeconfigContextValue = ReturnType<typeof useKubeconfig>;
 type KubeconfigEntry = KubeconfigContextValue['kubeconfigs'][number];
 
-const getKubeconfigDescription = (config: KubeconfigEntry) => {
+const getKubeconfigDescription = (config: KubeconfigEntry, file: string) => {
   if (config.invalid) {
     return `Invalid: ${config.invalidReason || 'unusable context'}`;
   }
-  return config.name !== config.context ? `From ${config.name}` : 'Switch to this context';
+  return file !== config.context ? `From ${file}` : 'Switch to this context';
 };
 
 const kubeconfigSelection = (config: KubeconfigEntry) => `${config.path}:${config.context}`;
@@ -204,6 +205,7 @@ const sortKubeconfigs = (kubeconfigs: KubeconfigEntry[]): KubeconfigEntry[] =>
 
 const buildKubeconfigCommand = (
   config: KubeconfigEntry,
+  file: string,
   selectedKubeconfigs: string[],
   favoriteClusters: readonly string[],
   setActiveKubeconfig: KubeconfigContextValue['setActiveKubeconfig'],
@@ -214,9 +216,9 @@ const buildKubeconfigCommand = (
   const isFavorite = favoriteClusters.includes(configValue);
   return {
     id: `kubeconfig-${configValue}`,
-    label: `${config.name}:${config.context}`,
-    renderLabel: <KubeconfigContextLabel config={config} favorite={isFavorite} />,
-    description: getKubeconfigDescription(config),
+    label: `${file}:${config.context}`,
+    renderLabel: <KubeconfigContextLabel config={config} file={file} favorite={isFavorite} />,
+    description: getKubeconfigDescription(config, file),
     category: isFavorite ? 'Favorite Clusters' : 'Clusters',
     icon: !config.invalid && isActive ? '✓' : undefined,
     action: () => {
@@ -229,7 +231,7 @@ const buildKubeconfigCommand = (
       }
       void openKubeconfig(configValue);
     },
-    keywords: ['kubeconfig', 'context', config.name, config.context],
+    keywords: ['kubeconfig', 'context', file, config.context],
   };
 };
 
@@ -700,9 +702,11 @@ export function useCommandPaletteCommands() {
       return [];
     }
 
+    const selections = kubeconfigs.map(kubeconfigSelection);
     return sortKubeconfigs(kubeconfigs).flatMap((config) => {
       const command = buildKubeconfigCommand(
         config,
+        kubeconfigFileName(kubeconfigSelection(config), selections),
         selectedKubeconfigs,
         favoriteClusters,
         setActiveKubeconfig,

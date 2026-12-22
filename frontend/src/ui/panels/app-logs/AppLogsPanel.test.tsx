@@ -280,7 +280,10 @@ describe('AppLogsPanel', () => {
     expect(rows()).toEqual([]);
   });
 
-  it('filters by cluster, with lines from no cluster under Global', async () => {
+  it('filters by cluster, named by kubeconfig file, with lines from no cluster under Global', async () => {
+    const bravo = app.cluster({ name: 'kube-bravo', context: 'bravo', open: false });
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
     backendLines([
       logLine(1, 'Settings loaded', { source: 'Settings' }),
       logLine(2, 'Cluster A ready', {
@@ -290,8 +293,7 @@ describe('AppLogsPanel', () => {
       }),
       logLine(3, 'Cluster B ready', {
         source: 'Auth',
-        clusterId: 'kube-bravo:bravo',
-        clusterName: 'bravo',
+        clusterId: bravo.clusterId,
       }),
     ]);
     await openPanel();

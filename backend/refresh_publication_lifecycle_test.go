@@ -44,7 +44,7 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 	ids := make([]string, len(selections))
 	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
 	for i, selection := range selections {
-		meta := app.ClusterRuntime.clusterMetaForSelection(selection)
+		meta := clusterMetaForSelection(selection)
 		ids[i] = meta.ID
 		app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
 			meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context,
@@ -139,7 +139,7 @@ func TestFailedRefreshPublicationDoesNotAdvertiseLoading(t *testing.T) {
 				setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 			}
 			selection := kubeconfigSelection{Path: "/config/a", Context: "a"}
-			meta := app.ClusterRuntime.clusterMetaForSelection(selection)
+			meta := clusterMetaForSelection(selection)
 			clients := &clusterClients{
 				meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context,
 				client: cgofake.NewClientset(), authFailedOnInit: failure == "authentication",

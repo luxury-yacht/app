@@ -14,6 +14,8 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
   `@yaml-field-policy-contract`; `field_policy_test.go` keeps them in sync.
 - Edit transaction state machine:
   `frontend/src/modules/object-panel/components/ObjectPanel/Yaml/yamlTransaction.ts`
+- The edit itself (draft, baseline, save and merge state):
+  `yamlEditSession.ts` beside it, keyed by panel id
 
 ## Invariants
 
@@ -97,7 +99,19 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      never errors, so the live YAML cannot reach toasts, history, or
      telemetry. Real API rejections stay errors whose status carries the field
      causes.
-7. **Every save is verified.** The editor re-fetches the live object,
+7. **An edit belongs to its panel, not to the mounted tab.**
+   - It ends only when the user saves or discards it, or the panel closes or
+     moves to another window. Showing another cluster unmounts the tab and
+     keeps the edit; a save or merge already running still finishes.
+   - Closing or moving the panel, its cluster, or the window asks the edit
+     (`useYamlPanelGuard`), so a draft in a background cluster also blocks. The
+     blocked action brings that cluster and its YAML tab forward.
+   - The editor stays on screen while editing. A failed live read shows its
+     error above the editor. A deleted object's panel keeps polling, so the
+     recreated object is offered as a replaced object.
+   - A merge replaces the draft, so the editor is locked while one runs, as it
+     is during a save.
+8. **Every save is verified.** The editor re-fetches the live object,
    semantic-compares it with the submission, and shows a diff when
    controllers or concurrent writers changed the stored result.
    Save, Reload & Merge, and post-save re-read failures are shown in the

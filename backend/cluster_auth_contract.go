@@ -92,7 +92,7 @@ func (r clusterSubsystemRebuild) run() {
 	if !r.activateSubsystem(newClients, subsystem) {
 		return
 	}
-	r.refresh.logger.Info(fmt.Sprintf("Successfully rebuilt subsystem for cluster %s", r.clusterID), logsources.Auth, r.clusterID, r.clusterName)
+	r.refresh.logger.Info(fmt.Sprintf("Successfully rebuilt subsystem for cluster %s", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 }
 
 func (r clusterSubsystemRebuild) activateSubsystem(newClients *clusterClients, subsystem *system.Subsystem) bool {
@@ -186,7 +186,7 @@ func (r clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterCl
 		return nil, false
 	}
 	if clusterClientsAuthInvalid(clients) {
-		r.refresh.logger.Warn(fmt.Sprintf("Skipping subsystem rebuild for cluster %s: auth not valid after client rebuild", r.clusterID), logsources.Auth, r.clusterID, r.clusterName)
+		r.refresh.logger.Warn(fmt.Sprintf("Skipping subsystem rebuild for cluster %s: auth not valid after client rebuild", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return nil, false
 	}
 	r.failures.clear("clients")
@@ -212,7 +212,7 @@ func (r clusterSubsystemRebuild) reportBuildError(component string, err error) {
 		return
 	}
 	r.refresh.logger.ErrorWithCause(
-		err, fmt.Sprintf("Failed to rebuild %s for cluster %s", component, r.clusterID),
+		err, fmt.Sprintf("Failed to rebuild %s for cluster %s", component, r.clusterName),
 		logsources.Auth, r.clusterID, r.clusterName,
 	)
 }
@@ -230,7 +230,7 @@ func (r clusterSubsystemRebuild) updateRefreshRouting(subsystems map[string]*sys
 		return r.bootstrapRefreshRouting(subsystems, clusterOrder)
 	}
 	if err := r.refresh.refreshAggregates.Load().Update(clusterOrder, subsystems); err != nil {
-		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to update aggregates for cluster %s", r.clusterID), logsources.Auth, r.clusterID, r.clusterName)
+		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to update aggregates for cluster %s", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return false
 	}
 	return true
@@ -239,18 +239,18 @@ func (r clusterSubsystemRebuild) updateRefreshRouting(subsystems map[string]*sys
 func (r clusterSubsystemRebuild) bootstrapRefreshRouting(subsystems map[string]*system.Subsystem, clusterOrder []string) bool {
 	mux, aggregates, err := r.refresh.buildRefreshMux(subsystems, clusterOrder)
 	if err != nil {
-		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to build refresh mux after cluster %s recovery", r.clusterID), logsources.Auth, r.clusterID, r.clusterName)
+		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to build refresh mux after cluster %s recovery", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return false
 	}
 	r.refresh.refreshAggregates.Store(aggregates)
 	r.refresh.publishRefreshService(mux, subsystems)
-	r.refresh.logger.Info(fmt.Sprintf("Published refresh service after cluster %s recovery", r.clusterID), logsources.Auth, r.clusterID, r.clusterName)
+	r.refresh.logger.Info(fmt.Sprintf("Published refresh service after cluster %s recovery", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 	return true
 }
 
 func (r clusterSubsystemRebuild) startObjectCatalog(clients *clusterClients) {
 	target := catalogTarget{selection: r.selection, meta: clients.meta}
 	if err := r.refresh.startObjectCatalogForTarget(target); err != nil {
-		r.refresh.logger.Warn(fmt.Sprintf("Object catalog skipped for %s: %v", r.clusterID, err), logsources.Auth, r.clusterID, r.clusterName)
+		r.refresh.logger.Warn(fmt.Sprintf("Object catalog skipped for cluster %s: %v", r.clusterName, err), logsources.Auth, r.clusterID, r.clusterName)
 	}
 }

@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -45,7 +44,7 @@ func (h *aggregateContainerLogsStreamHandler) Handle(
 	h.mu.RUnlock()
 	if handler == nil {
 		// Its refresh subsystem is being rebuilt; a reconnect can succeed.
-		return errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", targetID))
+		return errorstatus.ClusterNotReady(errors.New("the cluster is not active"))
 	}
 	handler.Handle(ctx, conn, request)
 	return nil

@@ -24,6 +24,7 @@ import {
 } from '@shared/hooks/nodeActionPermissions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useUserPermissions } from '@/core/capabilities';
+import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import {
   acquireRefreshDomainLease,
   releaseRefreshDomainLease,
@@ -99,6 +100,7 @@ export const useNodeMaintenanceActions = ({
   const [drainTarget, setDrainTarget] = useState<NodeActionTarget | null>(null);
   const [cordonPending, setCordonPending] = useState(false);
   const permissionMap = useUserPermissions();
+  const resolveClusterName = useClusterNameResolver();
   const { executeMutation, onMutationChange } = usePanelMutationGuard(panelId ?? null);
 
   const watchedClusterIds = useMemo(
@@ -260,7 +262,7 @@ export const useNodeMaintenanceActions = ({
         <DrainNodeModal
           isOpen
           clusterId={drainTarget.clusterId}
-          clusterName={drainTarget.clusterName}
+          clusterName={resolveClusterName(drainTarget.clusterId) ?? drainTarget.clusterName}
           nodeName={drainTarget.name}
           permissions={getDrainPermissions(drainTarget.clusterId)}
           onClose={() => setDrainTarget(null)}

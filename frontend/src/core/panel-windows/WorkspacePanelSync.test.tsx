@@ -320,14 +320,22 @@ const recordCloseAndOpen = (closeAnswers: Array<'land' | 'fail'>) => {
   return timeline;
 };
 
+/** A kubeconfig context found after launch, announced as the backend does. */
+const discoverStaging = async () => {
+  const staging = app.cluster({ name: 'dev', context: 'staging', open: false });
+  serveCluster(staging);
+  await act(async () => app.events.emit('kubeconfig:available-changed'));
+  await app.settle();
+  return staging;
+};
+
 const takeReports = (action: string) =>
   app.errors.take((record) => record.context?.action === action);
 
 describe('in the workspace window', () => {
   it('waits for confirmed tab membership before panel reads and opens, then resumes on admission', async () => {
     await start({ open: [] });
-    const staging = app.cluster({ name: 'dev', context: 'staging', open: false });
-    serveCluster(staging);
+    const staging = await discoverStaging();
     // The user opens a cluster tab; the backend has not admitted it yet.
     const admit = app.backend.hold('ApplyClusterWorkspace');
     act(() => {
@@ -412,8 +420,7 @@ describe('in the workspace window', () => {
 
   it('rejects stale menu reads and object opens after the cluster selection commits', async () => {
     await start({ open: [] });
-    const staging = app.cluster({ name: 'dev', context: 'staging', open: false });
-    serveCluster(staging);
+    const staging = await discoverStaging();
     await act(async () => {
       await view.owners().kubeconfig.openKubeconfig(staging.selection);
     });

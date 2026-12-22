@@ -7,7 +7,6 @@
  */
 
 import { writeClipboardText } from '@core/desktop-runtime';
-import { useOptionalObjectPanelState } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import { useCurrentObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import ClusterDataPausedState from '@shared/components/ClusterDataPausedState';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
@@ -23,7 +22,6 @@ import { errorHandler } from '@utils/errorHandler';
 import type React from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import * as YAML from 'yaml';
-import { usePanelLifecycleGuard } from '@/core/panel-windows/panelLifecycleGuards';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import { useRefreshScopedDomain } from '@/core/refresh/store';
@@ -37,8 +35,8 @@ import {
 import { failureMessage } from '@/core/refresh/refreshFailure';
 import type { DriftField } from './yamlDriftFields';
 import { useYamlEditRequest } from './yamlEditRequests';
+import { useYamlEditSession, useYamlEditState } from './yamlEditSession';
 import { resolveProtectedYamlRanges } from './yamlFieldPolicy';
-import { getYamlPanelBlockReason } from './yamlPanelGuard';
 import { INACTIVE_SCOPE, LARGE_MANIFEST_THRESHOLD, YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
 import type { YamlTabProps } from './yamlTabTypes';
 import { prepareDraftYaml } from './yamlTabUtils';
@@ -135,6 +133,7 @@ const getManagedFieldsLabels = (
 const buildYamlEditItems = ({
   isEditing,
   isSaving,
+  isBusy,
   hasUnsavedEdits,
   disableSave,
   saveBlockedReason,
@@ -146,6 +145,7 @@ const buildYamlEditItems = ({
 }: {
   isEditing: boolean;
   isSaving: boolean;
+  isBusy: boolean;
   /** Lights Save green and Cancel red: there is something to save or lose. */
   hasUnsavedEdits: boolean;
   disableSave: boolean;
@@ -166,7 +166,7 @@ const buildYamlEditItems = ({
         onClick: cancelEdit,
         title: 'Cancel edit',
         ariaLabel: 'Cancel edit',
-        disabled: isSaving,
+        disabled: isBusy,
         tone: hasUnsavedEdits ? 'error' : null,
       },
       {
@@ -253,6 +253,12 @@ const buildYamlToolbarItems = ({
 const isYamlSnapshotLoading = (status: string, yamlContent: string): boolean =>
   status === 'loading' || status === 'initialising' || (status === 'updating' && !yamlContent);
 
+const YamlReadError = ({ message }: { message: string }) => (
+  <div className="error-message">
+    Error loading YAML: <ErrorSurface kind="reported" message={message} />
+  </div>
+);
+
 const renderYamlBlockingState = ({
   loading,
   paused,
@@ -284,9 +290,7 @@ const renderYamlBlockingState = ({
     return (
       <div className="object-panel-tab-content">
         <div className="yaml-display-error">
-          <div className="error-message">
-            Error loading YAML: <ErrorSurface kind="reported" message={error} />
-          </div>
+          <YamlReadError message={error} />
         </div>
       </div>
     );
@@ -331,7 +335,7 @@ const driftHeadline = (kind: YamlDriftNoticeKind, saveFailed: boolean): string =
 };
 
 type YamlDriftChoiceProps = {
-  isSaving: boolean;
+  isBusy: boolean;
   choices: ReadonlyMap<string, DriftChoiceView>;
   onChooseTheirs: (field: DriftField) => void;
   onChooseYours: (field: DriftField) => void;
@@ -412,7 +416,7 @@ type DriftTableProps = YamlDriftChoiceProps & {
 const DriftFieldRow = ({
   field,
   choosable,
-  isSaving,
+  isBusy,
   choices,
   onChooseTheirs,
   onChooseYours,
@@ -435,7 +439,7 @@ const DriftFieldRow = ({
     offersChoice
       ? {
           state: stateOf(choice),
-          disabled: isSaving,
+          disabled: isBusy,
           label: `${choice === 'theirs' ? 'Use the external edit' : 'Keep your edit'} for ${field.key}: ${value ?? 'absent'}`,
           onChoose: stateOf(choice) === 'chosen' ? undefined : onChoose,
         }
@@ -495,7 +499,7 @@ type YamlDriftNoticeProps = YamlDriftChoiceProps & {
 
 const DriftNoticeActions = ({
   replaced,
-  isSaving,
+  isBusy,
   mergeBlockedReason,
   reasonId,
   onMerge,
@@ -504,7 +508,7 @@ const DriftNoticeActions = ({
   onEditNewObject,
 }: Pick<
   YamlDriftNoticeProps,
-  'isSaving' | 'mergeBlockedReason' | 'onMerge' | 'onDiscard' | 'onCopyDraft' | 'onEditNewObject'
+  'isBusy' | 'mergeBlockedReason' | 'onMerge' | 'onDiscard' | 'onCopyDraft' | 'onEditNewObject'
 > & { replaced: boolean; reasonId: string }) => (
   <div className="yaml-drift-notice-actions">
     {replaced ? (
@@ -512,19 +516,19 @@ const DriftNoticeActions = ({
         <button type="button" className="button generic" onClick={onCopyDraft}>
           Copy draft
         </button>
-        <button type="button" className="button action" onClick={onEditNewObject}>
+        <button type="button" className="button action" disabled={isBusy} onClick={onEditNewObject}>
           Edit the new object
         </button>
       </>
     ) : (
       <>
-        <button type="button" className="button generic" disabled={isSaving} onClick={onDiscard}>
+        <button type="button" className="button generic" disabled={isBusy} onClick={onDiscard}>
           Cancel edit
         </button>
         <button
           type="button"
           className="button action"
-          disabled={isSaving || Boolean(mergeBlockedReason)}
+          disabled={isBusy || Boolean(mergeBlockedReason)}
           aria-describedby={mergeBlockedReason ? reasonId : undefined}
           onClick={onMerge}
         >
@@ -541,7 +545,7 @@ const YamlDriftNotice = ({
   saveFailed,
   fields,
   choices,
-  isSaving,
+  isBusy,
   onChooseTheirs,
   onChooseYours,
   mergeBlockedReason,
@@ -573,7 +577,7 @@ const YamlDriftNotice = ({
           fields={visibleFields}
           choosable={!replaced}
           choices={choices}
-          isSaving={isSaving}
+          isBusy={isBusy}
           onChooseTheirs={onChooseTheirs}
           onChooseYours={onChooseYours}
         />
@@ -589,7 +593,7 @@ const YamlDriftNotice = ({
       )}
       <DriftNoticeActions
         replaced={replaced}
-        isSaving={isSaving}
+        isBusy={isBusy}
         mergeBlockedReason={mergeBlockedReason}
         reasonId={reasonId}
         {...actions}
@@ -600,23 +604,27 @@ const YamlDriftNotice = ({
 
 const YamlValidationNotice = ({
   isEditing,
+  readError,
   lintError,
   actionError,
   actionDetails,
   protectedEditMessage,
 }: {
   isEditing: boolean;
+  /** Why the live YAML could not be read. */
+  readError: string | null;
   lintError: string | null;
   actionError: string | null;
   actionDetails: string[];
   protectedEditMessage: string | null;
 }) => {
-  const hasMessage = Boolean(lintError || actionError || protectedEditMessage);
+  const hasMessage = Boolean(readError || lintError || actionError || protectedEditMessage);
   if (!isEditing || !hasMessage) {
     return null;
   }
   return (
     <div className="yaml-validation-message">
+      {!!readError && <YamlReadError message={readError} />}
       {!!lintError && (
         <p>
           <ErrorSurface kind="validation" message={lintError} />
@@ -691,15 +699,11 @@ const YamlPostApplyNoticeView = ({
   );
 };
 
-const canUseYamlEditShortcut = (isEditing: boolean, isSaving: boolean): boolean =>
-  isEditing && !isSaving;
+const canUseYamlEditShortcut = (isEditing: boolean, isBusy: boolean): boolean =>
+  isEditing && !isBusy;
 
-const runYamlEditShortcut = (
-  isEditing: boolean,
-  isSaving: boolean,
-  action: () => void
-): boolean => {
-  if (!canUseYamlEditShortcut(isEditing, isSaving)) {
+const runYamlEditShortcut = (isEditing: boolean, isBusy: boolean, action: () => void): boolean => {
+  if (!canUseYamlEditShortcut(isEditing, isBusy)) {
     return false;
   }
   action();
@@ -735,7 +739,7 @@ const getYamlViewModel = ({
   displayYaml,
   lintError,
   hasServerYamlError,
-  isSaving,
+  isBusy,
   saveBlockedReason,
   postApplyNotice,
   ...drift
@@ -744,7 +748,7 @@ const getYamlViewModel = ({
   displayYaml: string | null | undefined;
   lintError: string | null;
   hasServerYamlError: boolean;
-  isSaving: boolean;
+  isBusy: boolean;
   saveBlockedReason: string | null;
   postApplyNotice: ReturnType<typeof useYamlTransaction>['postApplyNotice'];
 }) => {
@@ -753,7 +757,7 @@ const getYamlViewModel = ({
   const hasYamlError = Boolean(lintError) || hasServerYamlError;
   return {
     activeYaml,
-    disableSave: isSaving || hasYamlError || Boolean(saveBlockedReason),
+    disableSave: isBusy || hasYamlError || Boolean(saveBlockedReason),
     driftNotice: resolveDriftNotice(drift),
     postApplyDiffKey: postApplyNotice ? `post-apply-${postApplyNotice.kind}` : 'post-apply',
     isLargeManifest: activeYaml.length > LARGE_MANIFEST_THRESHOLD,
@@ -768,7 +772,7 @@ type YamlEditorSurfaceProps = {
   value: string;
   onChange: (value: string) => void;
   isEditing: boolean;
-  isSaving: boolean;
+  isBusy: boolean;
   isActive: boolean;
   wrapLines: boolean;
   setProtectedEditMessage: (message: string | null) => void;
@@ -785,7 +789,7 @@ const YamlEditorSurface = ({
   value,
   onChange,
   isEditing,
-  isSaving,
+  isBusy,
   isActive,
   wrapLines,
   setProtectedEditMessage,
@@ -802,7 +806,7 @@ const YamlEditorSurface = ({
       value={value}
       onChange={onChange}
       editable={isEditing}
-      disabled={isSaving}
+      disabled={isBusy}
       active={isActive}
       shortcutLabel="YAML tab search"
       shortcutPriority={30}
@@ -817,7 +821,7 @@ const YamlEditorSurface = ({
           : null
       }
       toolbarActions={<IconBar items={yamlToolbarItems} />}
-      onEscape={() => runYamlEditShortcut(isEditing, isSaving, cancelEdit)}
+      onEscape={() => runYamlEditShortcut(isEditing, isBusy, cancelEdit)}
     />
     <ConfirmationModal
       isOpen={Boolean(pendingOwnershipConflicts?.length)}
@@ -851,12 +855,12 @@ const YamlTab: React.FC<YamlTabProps> = ({
   clusterId,
 }) => {
   const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
-  const [showManagedFields, setShowManagedFields] = useState(false);
   const [wrapLines, setWrapLines] = useState(true);
   const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
   const yamlEditorRef = useRef<YamlEditorHandle>(null);
   const { panelId } = useCurrentObjectPanel();
-  const objectPanelState = useOptionalObjectPanelState();
+  const session = useYamlEditSession(panelId);
+  const { showManagedFields } = useYamlEditState(session);
 
   const effectiveScope = scope ?? INACTIVE_SCOPE;
   const snapshot = useRefreshScopedDomain('object-yaml', effectiveScope);
@@ -886,6 +890,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
     protectedEditMessage,
     setProtectedEditMessage,
     isSaving,
+    isBusy,
     effectiveYamlContent,
     hasRemoteDrift,
     driftForced,
@@ -911,6 +916,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
     confirmOwnershipAndSave,
     cancelOwnershipWarning,
   } = useYamlTransaction({
+    session,
     scope,
     isActive,
     canEdit,
@@ -919,21 +925,12 @@ const YamlTab: React.FC<YamlTabProps> = ({
     prepareVisibleDraftYaml,
   });
 
-  usePanelLifecycleGuard(panelId, () => {
-    const reason = getYamlPanelBlockReason({ isEditing, isSaving, hasUnsavedEdits });
-    if (!reason) {
-      return null;
-    }
-    return {
-      reason,
-      focus: () => {
-        if (panelId && clusterId) {
-          objectPanelState?.setObjectPanelActiveTab(clusterId, panelId, 'yaml');
-        }
-        window.requestAnimationFrame(() => yamlEditorRef.current?.focus());
-      },
+  useEffect(() => {
+    session.focusEditor = () => yamlEditorRef.current?.focus();
+    return () => {
+      session.focusEditor = null;
     };
-  });
+  }, [session]);
 
   const displayYaml = useMemo(() => {
     if (!effectiveYamlContent) {
@@ -961,7 +958,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
     displayYaml,
     lintError,
     hasServerYamlError,
-    isSaving,
+    isBusy,
     saveBlockedReason,
     hasRemoteDrift,
     backendDriftCurrentYaml,
@@ -984,8 +981,8 @@ const YamlTab: React.FC<YamlTabProps> = ({
   }, []);
 
   const handleToggleManagedFields = useCallback(() => {
-    setShowManagedFields((prev) => !prev);
-  }, []);
+    session.update((current) => ({ showManagedFields: !current.showManagedFields }));
+  }, [session]);
 
   const handleToggleLineWrapping = useCallback(() => {
     setWrapLines((current) => !current);
@@ -1024,9 +1021,9 @@ const YamlTab: React.FC<YamlTabProps> = ({
       if (!isActive || isEditing) {
         return false;
       }
-      setShowManagedFields((prev) => !prev);
+      handleToggleManagedFields();
       return true;
-    }, [isActive, isEditing]),
+    }, [handleToggleManagedFields, isActive, isEditing]),
     description: 'Toggle managedFields',
     category: 'YAML',
     helpOrder: 30,
@@ -1037,32 +1034,32 @@ const YamlTab: React.FC<YamlTabProps> = ({
   useShortcut({
     key: 's',
     modifiers: { meta: true },
-    handler: () => runYamlEditShortcut(isEditing, isSaving, handleSaveClick),
+    handler: () => runYamlEditShortcut(isEditing, isBusy, handleSaveClick),
     description: 'Save YAML changes',
     category: 'YAML',
     helpOrder: 10,
-    enabled: canUseYamlEditShortcut(isEditing, isSaving),
+    enabled: canUseYamlEditShortcut(isEditing, isBusy),
     priority: 30,
   });
 
   useShortcut({
     key: 's',
     modifiers: { ctrl: true },
-    handler: () => runYamlEditShortcut(isEditing, isSaving, handleSaveClick),
+    handler: () => runYamlEditShortcut(isEditing, isBusy, handleSaveClick),
     description: 'Save YAML changes',
     category: 'YAML',
     helpOrder: 11,
-    enabled: canUseYamlEditShortcut(isEditing, isSaving),
+    enabled: canUseYamlEditShortcut(isEditing, isBusy),
     priority: 30,
   });
 
   useShortcut({
     key: 'Escape',
-    handler: () => runYamlEditShortcut(isEditing, isSaving, handleCancelClick),
+    handler: () => runYamlEditShortcut(isEditing, isBusy, handleCancelClick),
     description: 'Cancel YAML edit',
     category: 'YAML',
     helpOrder: 20,
-    enabled: canUseYamlEditShortcut(isEditing, isSaving),
+    enabled: canUseYamlEditShortcut(isEditing, isBusy),
     priority: 30,
   });
 
@@ -1075,6 +1072,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
         toggleManagedFields: handleToggleManagedFields,
         toggleLineWrapping: handleToggleLineWrapping,
         isSaving,
+        isBusy,
         hasUnsavedEdits,
         disableSave: yamlView.disableSave,
         saveBlockedReason,
@@ -1094,6 +1092,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
       handleSaveClick,
       handleToggleLineWrapping,
       handleToggleManagedFields,
+      isBusy,
       isEditing,
       isSaving,
       saveBlockedReason,
@@ -1102,12 +1101,16 @@ const YamlTab: React.FC<YamlTabProps> = ({
     ]
   );
 
-  const blockingState = renderYamlBlockingState({
-    loading: yamlLoading,
-    paused: showPausedYamlState,
-    error: yamlError,
-    hasContent: Boolean(yamlContent),
-  });
+  // An edit stays on screen whatever the live read does; a failed read shows
+  // above it.
+  const blockingState = isEditing
+    ? null
+    : renderYamlBlockingState({
+        loading: yamlLoading,
+        paused: showPausedYamlState,
+        error: yamlError,
+        hasContent: Boolean(yamlContent),
+      });
 
   useYamlEditRequest({
     panelId,
@@ -1130,7 +1133,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
           saveFailed={hasServerYamlError}
           fields={driftFields}
           choices={driftChoices}
-          isSaving={isSaving}
+          isBusy={isBusy}
           mergeBlockedReason={mergeBlockedReason}
           onChooseTheirs={chooseTheirs}
           onChooseYours={chooseYours}
@@ -1141,6 +1144,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
         />
         <YamlValidationNotice
           isEditing={isEditing}
+          readError={yamlError}
           lintError={lintError}
           actionError={actionError}
           actionDetails={actionDetails}
@@ -1159,7 +1163,7 @@ const YamlTab: React.FC<YamlTabProps> = ({
           value={yamlView.activeYaml}
           onChange={handleEditorChange}
           isEditing={isEditing}
-          isSaving={isSaving}
+          isBusy={isBusy}
           isActive={isActive}
           wrapLines={wrapLines}
           setProtectedEditMessage={setProtectedEditMessage}

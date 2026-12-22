@@ -10,6 +10,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -266,7 +267,7 @@ func (g *ResourceGateway) evaluatePermissionQuery(
 	diagnostic := batch.nsDiag[prepared.diagnosticKey]
 	ssrrResult, ok := ssrrResults[prepared.diagnosticKey]
 	if !ok {
-		ssrrResult.err = fmt.Errorf("SSRR result missing for cluster %s namespace %s", query.ClusterId, query.Namespace)
+		ssrrResult.err = fmt.Errorf("SSRR result missing for namespace %s", query.Namespace)
 	}
 	if ssrrResult.err != nil {
 		diagnostic.method = "ssar"
@@ -339,13 +340,13 @@ func (g *ResourceGateway) fetchSSRRRulesForNamespaces(
 		cache := g.getOrCreateSSRRCache(fetch.key.clusterID)
 		if cache == nil {
 			results[fetch.index] = ssrrNamespaceResult{
-				err: fmt.Errorf("failed to create SSRR cache for cluster %s", fetch.key.clusterID),
+				err: errors.New("failed to create the SSRR cache"),
 			}
 			return nil
 		}
 		status, err := cache.GetRules(ctx, fetch.key.namespace)
 		if err == nil && status == nil {
-			err = fmt.Errorf("SSRR returned no status for cluster %s namespace %s", fetch.key.clusterID, fetch.key.namespace)
+			err = fmt.Errorf("SSRR returned no status for namespace %s", fetch.key.namespace)
 		}
 		results[fetch.index] = ssrrNamespaceResult{
 			status: status,

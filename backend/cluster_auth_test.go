@@ -97,7 +97,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 	}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":test-context"}
 
-	meta := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test-context"})
+	meta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test-context"})
 	require.NotEmpty(t, meta.ID)
 
 	originalMgr := authstate.New(authstate.Config{MaxAttempts: 0})

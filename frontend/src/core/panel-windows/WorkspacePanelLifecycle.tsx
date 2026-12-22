@@ -1,8 +1,8 @@
 import { useCallback, useEffect } from 'react';
 import { focusWindow, getWindowIdentity } from '@/core/desktop-runtime';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
+import { useYamlPanelGuard } from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlPanelGuard';
 import { useObjectPanelState } from '@/modules/object-panel/contexts/ObjectPanelStateContext';
-import { useDockablePanelContext } from '@/ui/dockable';
 import { reportOperationalError } from '@/utils/errorHandler';
 import {
   acknowledgeWorkspaceWindowClose,
@@ -11,13 +11,15 @@ import {
 } from './index';
 import { preparePanelClose, usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { useApplicationQuitPreflight } from './useApplicationQuitPreflight';
+import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
 export function WorkspacePanelLifecycle() {
   const windowName = getWindowIdentity();
   const { managedClusterIds, registerClusterClosePreflight } = useKubeconfig();
   const { panelIdsForCluster } = useObjectPanelState();
-  const { focusPanel } = useDockablePanelContext();
+  const focusPanelBlocker = useFocusPanelBlocker();
+  useYamlPanelGuard();
   const guards = usePanelLifecycleGuardRegistry();
   const { flush, quiesceCluster } = usePanelWorkspaceSync();
   const preflight = useCallback(
@@ -37,10 +39,7 @@ export function WorkspacePanelLifecycle() {
         clusterId,
         flush: prepare,
         focusBlocker: (blocker) => {
-          if (blocker.panelId) {
-            focusPanel(blocker.panelId);
-          }
-          blocker.focus();
+          focusPanelBlocker(blocker);
           void focusWindow(windowName).catch((error) =>
             reportOperationalError(error, {
               source: 'WorkspacePanelLifecycle',
@@ -50,7 +49,7 @@ export function WorkspacePanelLifecycle() {
         },
       });
     },
-    [panelIdsForCluster, guards, focusPanel, windowName, flush]
+    [panelIdsForCluster, guards, focusPanelBlocker, windowName, flush]
   );
 
   const closeCluster = useCallback(

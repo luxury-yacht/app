@@ -200,6 +200,7 @@ describe('cluster readiness', () => {
                 [clusterId]: {
                   clusterId,
                   clusterName: 'New cluster',
+                  kubeconfig: '',
                   lifecycle: 'loading',
                   auth: { state: 'valid' },
                   health: 'healthy',

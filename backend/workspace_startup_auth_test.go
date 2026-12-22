@@ -26,7 +26,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 			require.NoError(t, err)
 			app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1")
 			if action == "release-retained" {
-				app.Workspace.panelSelections = map[string]string{"panel-workspace:config:expired": selections[0]}
+				app.Workspace.panelSelections = map[string]string{"panel-workspace:" + clusterIDOf("/tmp/config:expired"): selections[0]}
 			}
 
 			started := make(chan struct{}, 2)
@@ -63,7 +63,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 			switch action {
 			case "auth-recovering":
 				app.Workspace.consumeClusterRuntimeIntent(ClusterRuntimeIntent{
-					Kind: ClusterRuntimeIntentAuthRebuild, ClusterID: "config:expired", Generation: 1,
+					Kind: ClusterRuntimeIntentAuthRebuild, ClusterID: clusterIDOf("/tmp/config:expired"), Generation: 1,
 					AuthState: authstate.StateRecovering,
 				})
 				require.Eventually(t, func() bool {
@@ -72,7 +72,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 					return app.Workspace.selectionMutationPending > 0
 				}, time.Second, time.Millisecond)
 			case "retain":
-				err = app.Workspace.RetainPanelCluster("panel-workspace:config:expired", "config:expired")
+				err = app.Workspace.RetainPanelCluster("panel-workspace:"+clusterIDOf("/tmp/config:expired"), clusterIDOf("/tmp/config:expired"))
 			case "open-peer":
 				result := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 					WindowID: "workspace-2", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: selections,
@@ -82,16 +82,16 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 				app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
 				app.Workspace.ReleaseWorkspaceWindow("workspace-1")
 			case "move-cluster", "cancel-move":
-				_, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", "config:expired")
+				_, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"))
 				if err == nil && action == "move-cluster" {
-					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", "config:expired"); err == nil {
-						err = app.Workspace.CommitClusterViewTransfer("workspace-1", "workspace-2", "config:expired", "move-cluster")
+					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired")); err == nil {
+						err = app.Workspace.CommitClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"), "move-cluster")
 					}
 				} else if err == nil {
-					err = app.Workspace.CancelClusterViewTransfer("workspace-2", "config:expired")
+					err = app.Workspace.CancelClusterViewTransfer("workspace-2", clusterIDOf("/tmp/config:expired"))
 				}
 			default:
-				err = app.Workspace.ReleasePanelCluster("panel-workspace:config:expired")
+				err = app.Workspace.ReleasePanelCluster("panel-workspace:" + clusterIDOf("/tmp/config:expired"))
 			}
 			close(resume)
 			connectionErr := <-connected
@@ -101,9 +101,9 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 			require.NoError(t, connectionErr, "panel bookkeeping must not discard startup authentication results")
 			state := app.Workspace.GetClusterWorkspaceState()
 			require.Equal(t, selections, state.SelectedKubeconfigs)
-			require.Equal(t, "invalid", state.Clusters["config:expired"].Auth.State)
-			require.Equal(t, "SSO token has expired", state.Clusters["config:expired"].Auth.Reason)
-			require.Equal(t, "valid", state.Clusters["config:healthy"].Auth.State)
+			require.Equal(t, "invalid", state.Clusters[clusterIDOf("/tmp/config:expired")].Auth.State)
+			require.Equal(t, "SSO token has expired", state.Clusters[clusterIDOf("/tmp/config:expired")].Auth.Reason)
+			require.Equal(t, "valid", state.Clusters[clusterIDOf("/tmp/config:healthy")].Auth.State)
 		})
 	}
 }
@@ -136,6 +136,6 @@ func TestRemovingStartupSelectionCancelsBuildAndRejectsItsLateClient(t *testing.
 	require.Empty(t, result.Error)
 	require.ErrorIs(t, startupCtx.Err(), context.Canceled)
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
-	require.NotContains(t, app.Workspace.GetClusterWorkspaceState().Clusters, "config:removed")
+	require.NotContains(t, app.Workspace.GetClusterWorkspaceState().Clusters, clusterIDOf("/tmp/config:removed"))
 	require.Empty(t, app.ClusterRuntime.clusterClients)
 }

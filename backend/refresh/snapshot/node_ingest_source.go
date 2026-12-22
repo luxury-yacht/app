@@ -5,15 +5,14 @@
  * factory no longer caches the typed *corev1.Node. The nodes domain now serves each node's
  * projected OWN-fields NodeSummary (the Bundle Table half) from a per-cluster maintained store
  * fed by the node reflector's Sink (see RegisterNodeDomain), NOT through this source; what the
- * nodes domain still reads here is only the node store RV for its version watermark. The
+ * nodes domain still reads here is only the node store's revision for its version. The
  * cluster-overview domain reads each node's nodeOverviewFact (the Bundle Aggregate half) keyed
  * off NodeGVR via nodeOverviewFactsFromIngest. The nodes domain re-joins per-node pod aggregates
  * + metrics onto the own-rows at serve (reaggregateNodeSummary), reproducing the pre-cut node
  * row byte for byte; the overview sums the facts.
  *
- * Each kind's per-object Table half also carries the object's resourceVersion through the
- * ingest store's watermark, so a domain folds the store RV into its version watermark in place
- * of the per-object RV it can no longer read from the dropped typed objects.
+ * The projected rows carry no per-object resourceVersion, so a domain folds the store's
+ * revision (its change count) into its version instead.
  */
 
 package snapshot
@@ -24,14 +23,14 @@ import (
 )
 
 // nodeIngestSource supplies the cut node kind's projected rows the cluster-overview domain reads
-// (the Aggregate-half facts via Rows) and the node store RV the nodes domain folds into its
-// version watermark. Rows returns each node's per-object bundle in one consistent store read;
-// StoreResourceVersion gives the store's latest list/watch RV for the version watermark;
+// (the Aggregate-half facts via Rows) and the node store revision the nodes domain folds into its
+// version. Rows returns each node's per-object bundle in one consistent store read;
+// StoreRevision counts the store's changes for the version;
 // HasSyncedFor reports whether the node store has completed its initial relist (the overview's
 // node-sync gate). *ingest.IngestManager satisfies it.
 type nodeIngestSource interface {
 	Rows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 	HasSyncedFor(gvr schema.GroupVersionResource) bool
 }
 

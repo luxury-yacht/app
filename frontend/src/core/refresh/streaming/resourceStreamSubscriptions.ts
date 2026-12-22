@@ -1,3 +1,4 @@
+import type { AppLogsClusterMeta } from '@/core/logging/appLogsClient';
 import {
   buildRefreshScope,
   encodeScopeSelector,
@@ -72,11 +73,14 @@ const tryResolveSubscriptionScope = (
 
 export class ResourceStreamSubscriptionStore {
   private readonly unsubscribeDebounceMs: number;
-  private readonly logInfo: (message: string) => void;
+  private readonly logInfo: (message: string, cluster: AppLogsClusterMeta) => void;
   private readonly subscriptions = new Map<string, StreamSubscription>();
   private readonly pendingUnsubscribes = new Map<string, PendingUnsubscribe>();
 
-  constructor(unsubscribeDebounceMs: number, logInfo: (message: string) => void) {
+  constructor(
+    unsubscribeDebounceMs: number,
+    logInfo: (message: string, cluster: AppLogsClusterMeta) => void
+  ) {
     this.unsubscribeDebounceMs = unsubscribeDebounceMs;
     this.logInfo = logInfo;
   }
@@ -143,7 +147,8 @@ export class ResourceStreamSubscriptionStore {
     }, this.unsubscribeDebounceMs);
     this.pendingUnsubscribes.set(subscription.key, { timerId });
     this.logInfo(
-      `[resource-stream] debounce unsubscribe domain=${subscription.domain} scope=${subscription.storeScope} delayMs=${this.unsubscribeDebounceMs}`
+      `[resource-stream] debounce unsubscribe domain=${subscription.domain} scope=${subscription.normalizedScope} delayMs=${this.unsubscribeDebounceMs}`,
+      { clusterId: subscription.clusterId }
     );
   }
 
@@ -155,7 +160,8 @@ export class ResourceStreamSubscriptionStore {
     window.clearTimeout(pending.timerId);
     this.pendingUnsubscribes.delete(subscription.key);
     this.logInfo(
-      `[resource-stream] debounce cancel domain=${subscription.domain} scope=${subscription.storeScope}`
+      `[resource-stream] debounce cancel domain=${subscription.domain} scope=${subscription.normalizedScope}`,
+      { clusterId: subscription.clusterId }
     );
   }
 
@@ -236,7 +242,8 @@ export class ResourceStreamSubscriptionStore {
     };
     this.subscriptions.set(key, subscription);
     this.logInfo(
-      `[resource-stream] subscription created domain=${subscription.domain} scope=${subscription.storeScope}`
+      `[resource-stream] subscription created domain=${subscription.domain} scope=${subscription.normalizedScope}`,
+      { clusterId: subscription.clusterId }
     );
     return subscription;
   }

@@ -19,7 +19,7 @@ func (a *WorkspaceCoordinator) catalogTargets() []catalogTarget {
 
 	targets := make([]catalogTarget, 0, len(selections))
 	for _, selection := range selections {
-		meta := a.clusterRuntime.clusterMetaForSelection(selection)
+		meta := clusterMetaForSelection(selection)
 		if meta.ID == "" {
 			continue
 		}
@@ -40,7 +40,7 @@ func (a *WorkspaceCoordinator) startObjectCatalog() {
 
 	for _, target := range targets {
 		if err := a.refresh.ensureObjectCatalogForCluster(target.meta.ID); err != nil {
-			a.logger.Warn(fmt.Sprintf("Object catalog skipped for %s: %v", target.meta.ID, err), logsources.ObjectCatalog, target.meta.ID, target.meta.Name)
+			a.logger.Warn(fmt.Sprintf("Object catalog skipped for cluster %s: %v", target.meta.Name, err), logsources.ObjectCatalog, target.meta.ID, target.meta.Name)
 			continue
 		}
 	}

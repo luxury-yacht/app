@@ -22,6 +22,7 @@ import {
   clearYamlEditRequest,
   requestYamlEdit,
 } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditRequests';
+import { clearYamlEditSession } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { getObjectPanelScopeEvictions } from '@modules/object-panel/objectPanelRef';
 import type React from 'react';
 import {
@@ -115,6 +116,7 @@ const evictRemovedPanelCaches = (
         clearLogViewerPrefs(panelId);
         clearHelmValuesView(panelId);
         clearYamlEditRequest(panelId);
+        clearYamlEditSession(panelId);
       }
     }
   }
@@ -211,8 +213,6 @@ export const useObjectPanelState = () => {
   }
   return context;
 };
-
-export const useOptionalObjectPanelState = () => useContext(ObjectPanelStateContext);
 
 /**
  * Volatile context carrying only the per-panel active-tab map. Kept separate

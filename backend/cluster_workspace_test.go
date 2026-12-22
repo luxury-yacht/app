@@ -155,12 +155,29 @@ func TestConnectingClusterIsReportedByItsDisplayName(t *testing.T) {
 	}
 	app.ClusterRuntime.initializeClusterLifecycle()
 
-	app.ClusterRuntime.setClusterLifecycleState("config:prod", ClusterStateConnecting)
+	app.ClusterRuntime.setClusterLifecycleState(clusterIDOf("/tmp/config:prod"), ClusterStateConnecting)
 
-	require.Equal(t, "prod", app.Workspace.GetClusterWorkspaceState().Clusters["config:prod"].ClusterName)
+	connecting := app.Workspace.GetClusterWorkspaceState().Clusters[clusterIDOf("/tmp/config:prod")]
+	require.Equal(t, "prod", connecting.ClusterName)
+	// Panel windows tell same-named clusters apart by it.
+	require.Equal(t, "/tmp/config:prod", connecting.Kubeconfig)
 	require.Equal(t, []ClusterLifecycleEvent{{
-		ClusterID: "config:prod", ClusterName: "prod", State: ClusterStateConnecting,
+		ClusterID: clusterIDOf("/tmp/config:prod"), ClusterName: "prod", Kubeconfig: "/tmp/config:prod",
+		State: ClusterStateConnecting,
 	}}, events)
+}
+
+// A tab stays open while its kubeconfig cannot be read, so discovery does not
+// list it. A window opened then has only this state to learn the tab's cluster.
+func TestEveryOpenTabIsReportedWithItsCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:prod"}
+
+	open := app.Workspace.GetClusterWorkspaceState().Clusters[clusterIDOf("/tmp/config:prod")]
+
+	require.Equal(t, clusterIDOf("/tmp/config:prod"), open.ClusterID)
+	require.Equal(t, "prod", open.ClusterName)
+	require.Equal(t, "/tmp/config:prod", open.Kubeconfig)
 }
 
 func TestClusterWorkspaceStateProjectsVisibleClusterPerPeerWindow(t *testing.T) {

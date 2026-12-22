@@ -178,6 +178,7 @@ describe('startup and discovery', () => {
           name: 'config',
           path: 'C:\\Users\\John\\.kube\\config',
           context: 'minikube',
+          clusterId: 'config:minikube',
           isDefault: true,
           isCurrentContext: true,
           invalid: false,
@@ -247,6 +248,46 @@ describe('switching tabs', () => {
     await app.settle();
 
     expect(kube().selectedKubeconfig).toBe(sel('beta'));
+  });
+
+  // Panels, unsaved YAML, and refresh data belong to the cluster ID.
+  it.each(['a failed reload', 'a reload that no longer lists them'])(
+    'keeps open clusters open through %s',
+    async (reload) => {
+      await start(['alpha', 'beta']);
+      app.backend.answer('GetKubeconfigs', () => {
+        if (reload === 'a failed reload') {
+          throw new Error('permission denied');
+        }
+        return {
+          kubeconfigs: [],
+          state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateAvailable,
+          searchPaths: ['/kube'],
+        };
+      });
+
+      await act(async () => {
+        app.events.emit('kubeconfig:available-changed');
+      });
+      await app.settle();
+
+      app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+      expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
+    }
+  );
+
+  // The backend keeps a cluster open while its kubeconfig cannot be read.
+  it('starts a window whose open cluster is missing from the kubeconfig list', async () => {
+    app.backend.answer('GetKubeconfigs', () => ({
+      kubeconfigs: [],
+      state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateNoKubeconfigs,
+      searchPaths: ['/kube'],
+    }));
+    await start(['alpha', 'beta']);
+
+    expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
+    await finish(begin((owner) => owner.closeKubeconfig(sel('beta'))));
+    expect(kube().selectedKubeconfigs).toEqual(sels('alpha'));
   });
 });
 

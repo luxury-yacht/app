@@ -39,7 +39,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 	go func() {
 		opened <- w.ApplyClusterWorkspace(ClusterWorkspaceCommand{
 			WindowID: "app-a", UpdateSelectedKubeconfigs: true,
-			SelectedKubeconfigs: []string{selection}, VisibleClusterID: "config:slow",
+			SelectedKubeconfigs: []string{selection}, VisibleClusterID: clusterIDOf("/tmp/config:slow"),
 		})
 	}()
 	<-runtime.started
@@ -51,7 +51,7 @@ func TestWorkspaceTabAdmissionAndCloseDoNotWaitForConnection(t *testing.T) {
 		t.Fatal("opening the tab waited for the cluster connection")
 	}
 	closed := make(chan error, 1)
-	go func() { closed <- w.CloseClusterView("app-a", "config:slow") }()
+	go func() { closed <- w.CloseClusterView("app-a", clusterIDOf("/tmp/config:slow")) }()
 	select {
 	case err := <-closed:
 		require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestAcceptedTabConnectionFailureLeavesAnUnavailableTabWithDiagnostics(t *te
 	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
 	state := app.Workspace.GetClusterWorkspaceStateForWindow("app-a")
 	require.Equal(t, []string{"/tmp/missing-tab-config:dev"}, state.SelectedKubeconfigs)
-	require.Equal(t, ClusterStateDisconnected, state.Clusters["missing:dev"].Lifecycle)
+	require.Equal(t, ClusterStateDisconnected, state.Clusters[clusterIDOf("/tmp/missing-tab-config:dev")].Lifecycle)
 	diagnostics, err := app.Workspace.GetSelectionDiagnostics()
 	require.NoError(t, err)
 	require.NotEmpty(t, diagnostics.LastError)

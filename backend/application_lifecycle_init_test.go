@@ -46,7 +46,7 @@ func TestStartupClusterConnectionUsesExistingClusterClients(t *testing.T) {
 		Context: "ctx",
 	}}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":ctx"}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"}).ID
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {
 			meta:              ClusterMeta{ID: clusterID, Name: "ctx"},
@@ -103,7 +103,7 @@ users:
 	if err := app.Workspace.connectSelectedClustersAtStartup(context.Background()); err != nil {
 		t.Fatalf("expected kubeconfig initialization to succeed, got %v", err)
 	}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: file, Context: "test"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: file, Context: "test"}).ID
 	clients := app.ClusterRuntime.clusterClientsForID(clusterID)
 	if clients == nil || clients.client == nil || clients.restConfig == nil {
 		t.Fatalf("expected cluster clients and restConfig to be initialized")

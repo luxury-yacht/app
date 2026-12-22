@@ -11,6 +11,7 @@ import type { CatalogItem } from '@core/refresh/types';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getScopedDomainState } from '@/core/refresh/store';
+import { useYamlEditSession } from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { useYamlTransaction } from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlTransaction';
 import { installAppStateHarness, setAutoRefresh } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
@@ -25,6 +26,7 @@ function YamlTabAndDiff({
   diffOpen,
 }: Readonly<{ item: CatalogItem; scope: string; diffOpen: boolean }>) {
   useYamlTransaction({
+    session: useYamlEditSession(null),
     scope,
     isActive: true,
     canEdit: false,

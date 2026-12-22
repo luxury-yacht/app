@@ -55,9 +55,11 @@ Tab rendering and drag payloads: [tabs.md](tabs.md). Keyboard:
 - Panel windows reuse workspace chrome: `WindowHeader` is the drag/maximize
   surface; `DockablePanelHeader` holds only tab and panel controls. Workspace
   status, favorites, and command palette never render there.
-- Every panel header shows its cluster name (else cluster ID; duplicate names
-  add the ID), with full identity in a tooltip when truncated.
-- Transient unmounts (such as cluster switches) preserve panel refresh state.
+- Every panel header shows its cluster name, or its kubeconfig file and context
+  when another open cluster has the same name, with the full text in a tooltip
+  when truncated.
+- Transient unmounts (such as cluster switches) preserve panel refresh state and
+  an unsaved YAML edit.
   Tab close evicts the current renderer's caches; a committed native handoff
   evicts the source's caches after the destination reconstructs. Evict after
   React commits the removal, outside state updaters; replayed renders must not

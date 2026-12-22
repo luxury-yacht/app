@@ -417,6 +417,15 @@ describe('saving a favorite', () => {
 });
 
 describe('the favorite form', () => {
+  it('says which of two clusters that share a name the favorite opens', async () => {
+    app.cluster({ name: 'other', context: 'prod', open: false });
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
+    await show(makeProps());
+
+    expect(clusterControl().textContent).toContain('config:prod');
+  });
+
   it('offers no invalid kubeconfig context as the favorite’s cluster', async () => {
     app.backend.answer('GetKubeconfigs', () => ({
       kubeconfigs: [
@@ -424,6 +433,7 @@ describe('the favorite form', () => {
           name: 'config',
           path: '/kube/config',
           context: 'prod',
+          clusterId: 'config:prod',
           isDefault: false,
           isCurrentContext: false,
           invalid: false,
@@ -433,6 +443,7 @@ describe('the favorite form', () => {
           name: 'broken',
           path: '/kube/broken',
           context: 'broken-context',
+          clusterId: 'broken:broken-context',
           isDefault: false,
           isCurrentContext: false,
           invalid: true,

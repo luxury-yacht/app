@@ -366,7 +366,7 @@ func TestRequestPanelViewRefusesARequestThePanelCannotTake(t *testing.T) {
 		request  panelwindow.PanelViewRequest
 		contains string
 	}{
-		{"from a window that does not show the cluster", "workspace-other", object, panelwindow.PanelViewRequest{View: "map"}, "does not display cluster"},
+		{"from a window that does not show the cluster", "workspace-other", object, panelwindow.PanelViewRequest{View: "map"}, "label of cluster-1"},
 		{"without a view", "", object, panelwindow.PanelViewRequest{}, "requires a view"},
 		{"to edit YAML on another view", "", object, panelwindow.PanelViewRequest{View: "map", EditYAML: true}, "yaml view"},
 		{"for a view its kind of panel lacks", "", identity, panelwindow.PanelViewRequest{View: "yaml"}, `cannot show view "yaml"`},

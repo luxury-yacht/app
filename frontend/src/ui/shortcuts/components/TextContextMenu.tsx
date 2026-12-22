@@ -11,8 +11,8 @@
 import { readClipboardText, writeClipboardText } from '@core/desktop-runtime';
 import ContextMenu, { type ContextMenuItem } from '@shared/components/ContextMenu';
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { deriveCopyText } from '../context';
+import { useCallback, useEffect, useState } from 'react';
+import { selectedTextFor } from '../context';
 
 interface TextContextMenuState {
   position: { x: number; y: number };
@@ -64,115 +64,99 @@ function selectNodeContents(root: HTMLElement): void {
   selection.addRange(range);
 }
 
+function focusTarget(target: Element | null): void {
+  if (target instanceof HTMLElement) {
+    target.focus();
+  }
+}
+
+function selectAllIn(target: Element): void {
+  const logs = getLogSelectionRoot(target);
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    target.focus();
+    target.select();
+  } else if (logs) {
+    logs.focus();
+    selectNodeContents(logs);
+  } else {
+    document.execCommand('selectAll');
+  }
+}
+
+/** Whether a right-click on the target opens this menu. */
+function hasTextToActOn(target: Element, selectedText: string | null): boolean {
+  return Boolean(
+    selectedText ||
+      (target instanceof HTMLInputElement && isTextualInput(target)) ||
+      target instanceof HTMLTextAreaElement ||
+      target.closest('[contenteditable="true"]') ||
+      getLogSelectionRoot(target)
+  );
+}
+
+function buildTextMenuItems(target: Element, selectedText: string | null): ContextMenuItem[] {
+  const copy = () => {
+    if (selectedText) {
+      void writeClipboardText(selectedText);
+    }
+  };
+  const copyItem: ContextMenuItem = { label: 'Copy', disabled: !selectedText, onClick: copy };
+  const selectAllItems: ContextMenuItem[] = [
+    { divider: true },
+    { label: 'Select All', onClick: () => selectAllIn(target) },
+  ];
+  if (!isEditableTarget(target)) {
+    return [copyItem, ...selectAllItems];
+  }
+  return [
+    {
+      label: 'Cut',
+      disabled: !selectedText,
+      onClick: () => {
+        copy();
+        focusTarget(target);
+        document.execCommand('delete');
+      },
+    },
+    copyItem,
+    {
+      label: 'Paste',
+      onClick: () => {
+        focusTarget(target);
+        readClipboardText()
+          .then((text) => {
+            if (text) {
+              document.execCommand('insertText', false, text);
+            }
+          })
+          .catch(() => undefined);
+      },
+    },
+    ...selectAllItems,
+  ];
+}
+
 const TextContextMenu: React.FC = () => {
   const [menu, setMenu] = useState<TextContextMenuState | null>(null);
-  const targetRef = useRef<Element | null>(null);
-  const selectedTextRef = useRef<string | null>(null);
-
-  const handleClose = useCallback(() => {
-    setMenu(null);
-    targetRef.current = null;
-    selectedTextRef.current = null;
-  }, []);
+  const handleClose = useCallback(() => setMenu(null), []);
 
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent) => {
+      const { target } = event;
       // Skip if already handled (e.g., GridTable or CodeMirror context menus).
-      if (event.defaultPrevented) {
+      // CodeMirror editors have their own handler in YamlTab.
+      if (event.defaultPrevented || !(target instanceof Element) || target.closest('.cm-editor')) {
         return;
       }
-
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target) {
+      const selectedText = selectedTextFor(target);
+      if (!hasTextToActOn(target, selectedText)) {
         return;
       }
-
-      // CodeMirror editors have their own handler in YamlTab — skip here.
-      if (target.closest('.cm-editor')) {
-        return;
-      }
-
-      // Only show on text-relevant targets.
-      const isInput =
-        (target instanceof HTMLInputElement && isTextualInput(target)) ||
-        target instanceof HTMLTextAreaElement;
-      const isContentEditable = !!target.closest('[contenteditable="true"]');
-      const logSelectionRoot = getLogSelectionRoot(target);
-      const selectedText = deriveCopyText(window.getSelection());
-      const hasSelection = !!selectedText;
-
-      if (!isInput && !isContentEditable && !hasSelection && !logSelectionRoot) {
-        return;
-      }
-
       event.preventDefault();
-      targetRef.current = target;
-      selectedTextRef.current = selectedText;
-
-      const editable = isEditableTarget(target);
-      const items: ContextMenuItem[] = [];
-
-      if (editable) {
-        items.push({
-          label: 'Cut',
-          disabled: !hasSelection,
-          onClick: () => {
-            if (!selectedTextRef.current) {
-              return;
-            }
-            void writeClipboardText(selectedTextRef.current);
-            focusTarget(targetRef.current);
-            document.execCommand('delete');
-          },
-        });
-      }
-
-      items.push({
-        label: 'Copy',
-        disabled: !hasSelection,
-        onClick: () => {
-          if (selectedTextRef.current) {
-            void writeClipboardText(selectedTextRef.current);
-          }
-        },
+      setMenu({
+        position: { x: event.clientX, y: event.clientY },
+        items: buildTextMenuItems(target, selectedText),
       });
-
-      if (editable) {
-        items.push({
-          label: 'Paste',
-          onClick: () => {
-            focusTarget(targetRef.current);
-            readClipboardText()
-              .then((text) => {
-                if (text) {
-                  document.execCommand('insertText', false, text);
-                }
-              })
-              .catch(() => undefined);
-          },
-        });
-      }
-
-      items.push(
-        { divider: true },
-        {
-          label: 'Select All',
-          onClick: () => {
-            const el = targetRef.current;
-            if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-              el.focus();
-              el.select();
-            } else if (logSelectionRoot) {
-              logSelectionRoot.focus();
-              selectNodeContents(logSelectionRoot);
-            } else {
-              document.execCommand('selectAll');
-            }
-          },
-        }
-      );
-
-      setMenu({ position: { x: event.clientX, y: event.clientY }, items });
     };
 
     document.addEventListener('contextmenu', handleContextMenu);
@@ -185,11 +169,5 @@ const TextContextMenu: React.FC = () => {
 
   return <ContextMenu items={menu.items} position={menu.position} onClose={handleClose} />;
 };
-
-function focusTarget(target: Element | null): void {
-  if (target instanceof HTMLElement) {
-    target.focus();
-  }
-}
 
 export default TextContextMenu;

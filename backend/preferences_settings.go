@@ -53,8 +53,7 @@ type settingsClusterAttentionRules struct {
 }
 
 // settingsClusterSection captures per-cluster persisted settings, keyed by
-// clusterId (kubeconfigName:context — the same identity favorites and cluster
-// tabs use).
+// clusterId (clusterIDFor).
 type settingsClusterSection struct {
 	// AllowedNamespaces is the cluster's namespace scope
 	// (docs/architecture/namespace-scope.md). Empty means no scope: every namespaced

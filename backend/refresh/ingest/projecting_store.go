@@ -210,6 +210,11 @@ type ProjectingStore struct {
 	// LastStoreSyncResourceVersion — the reflector's relist/resume bookkeeping.
 	rv string
 
+	// revision counts every change to the stored rows. Unlike rv, which moves
+	// only on a relist or bookmark, it changes with each watch event, so a
+	// reader can tell whether rows it built from are still current.
+	revision uint64
+
 	// synced flips true the first time Replace runs — i.e. when the reflector's
 	// initial relist has landed — and stays true. The ingest manager gates
 	// readiness on it (HasSynced), mirroring a SharedInformer's HasSynced.
@@ -564,6 +569,7 @@ func (s *ProjectingStore) projectAndStore(obj interface{}) error {
 // Both watch updates and owner corrections deliver the full row before retention
 // strips its Table half. Callers hold the store's write lock throughout.
 func (s *ProjectingStore) storeProjectedRow(key string, projected interface{}) {
+	s.revision++
 	// Fan the FULL projected value (Table half present) to the sinks BEFORE dropping the
 	// Table half from the stored copy, so the maintained store is fed the row even though
 	// the store no longer keeps it.
@@ -611,11 +617,13 @@ func (s *ProjectingStore) Delete(obj interface{}) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored, existed := s.rows[key]
-	delete(s.rows, key)
-	if existed {
-		s.removeIndexesForKey(key, stored)
+	if !existed {
+		return nil
 	}
-	if existed && s.hasSinks() {
+	s.revision++
+	delete(s.rows, key)
+	s.removeIndexesForKey(key, stored)
+	if s.hasSinks() {
 		s.emitDelete(stored)
 	}
 	return nil
@@ -801,6 +809,7 @@ func (s *ProjectingStore) Replace(list []interface{}, resourceVersion string) er
 		return err
 	}
 	prev := s.rows
+	s.revision++
 	s.rv = resourceVersion
 	s.markSyncedLocked()
 	s.markPartitionSyncedLocked("")
@@ -1049,6 +1058,7 @@ func (s *ProjectingStore) RestoreBundles(path string, restorable, launched []str
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.revision++
 	s.rows = snap.rowsIn(restorable)
 	s.rebuildIndexesLocked()
 	// A restore that covered nothing has no baseline: keeping the spill's
@@ -1238,6 +1248,15 @@ func (s *ProjectingStore) SyncedAt() time.Time {
 // mutation paths.
 func (s *ProjectingStore) Resync() error {
 	return nil
+}
+
+// Revision returns the number of changes made to the stored rows. Read it
+// before the rows: a change that lands in between then shows as a newer
+// revision instead of being missed.
+func (s *ProjectingStore) Revision() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.revision
 }
 
 // LastStoreSyncResourceVersion returns the latest resource version the store has

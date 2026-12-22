@@ -55,6 +55,7 @@ func (s *ProjectingStore) ReplacePartition(namespace string, list []interface{},
 		return err
 	}
 	prefix := namespace + "/"
+	s.revision++
 	s.emitRelistBoundary(true, namespace)
 	s.emitPartitionChanges(prefix, next)
 	s.replacePartitionRows(prefix, next)

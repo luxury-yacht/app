@@ -24,6 +24,7 @@ type ClusterWorkspaceAuthState struct {
 type ClusterWorkspaceClusterState struct {
 	ClusterID     string                    `json:"clusterId"`
 	ClusterName   string                    `json:"clusterName"`
+	Kubeconfig    string                    `json:"kubeconfig"` // the "path:context" selection it opens
 	Lifecycle     ClusterLifecycleState     `json:"lifecycle"`
 	Auth          ClusterWorkspaceAuthState `json:"auth"`
 	Health        ClusterHealthState        `json:"health"`

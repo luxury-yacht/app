@@ -21,11 +21,11 @@ type workspaceClusterRuntime interface {
 	clusterAuthDisplayName(string) string
 	clusterClientCreateTasks(map[string]kubeconfigSelection) []clusterClientCreateTask
 	clusterClientsForID(string) *clusterClients
-	clusterClientsForSelection(kubeconfigSelection) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
 	clusterLifecycleStates() map[string]ClusterLifecycleState
-	clusterMetaForSelection(kubeconfigSelection) ClusterMeta
 	clusterNameForID(string) string
+	clusterLabelForID(string) string
+	clusterSelectionForID(string) (kubeconfigSelection, bool)
 	clusterWorkspaceAuthStates() map[string]ClusterWorkspaceClusterState
 	createClusterClients(context.Context, []clusterClientCreateTask, clusterClientBuilder) error
 	desiredClusterClientSelections([]kubeconfigSelection) map[string]kubeconfigSelection

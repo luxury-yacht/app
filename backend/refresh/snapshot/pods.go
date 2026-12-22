@@ -371,14 +371,17 @@ func podHealthCounts(rows []PodSummary, adapter typedTableQueryAdapter[PodSummar
 }
 
 // collectSummariesFromStore filters intake-projected rows by the requested scope.
-// The store's version changes on intake updates, independently of metrics.
+// The store's version changes on intake updates, independently of metrics. It is
+// read before the rows: an update in between then shows as a newer version
+// instead of being missed.
 func (b *PodBuilder) collectSummariesFromStore(baseScope string) ([]PodSummary, uint64, error) {
+	version := b.maintained.snapshotVersion()
 	all := b.maintained.rows("", map[string]bool{podres.Identity.Kind: true})
 	rows, err := filterPodRowsByScope(all, baseScope)
 	if err != nil {
 		return nil, 0, err
 	}
-	return rows, b.maintained.snapshotVersion(), nil
+	return rows, version, nil
 }
 
 // filterPodRowsByScope matches node and namespace scopes against projected rows,

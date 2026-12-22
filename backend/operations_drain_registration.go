@@ -46,7 +46,7 @@ func (o *OperationsCoordinator) CancelDrainNodeJob(clusterID, jobID string) erro
 	}
 	job, ok := o.drainStore.JobForCluster(trimmedJobID, deps.ClusterID)
 	if !ok {
-		return fmt.Errorf("drain job %s not found for cluster %s", trimmedJobID, deps.ClusterID)
+		return fmt.Errorf("drain job %s not found for cluster %s", trimmedJobID, deps.ClusterName)
 	}
 	ctx := o.operationContext()
 	if err := o.permissions.Require(ctx, deps, OperationsPermissionCheck{

@@ -460,8 +460,8 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	app.Workspace.kubeconfigsMu.Unlock()
 	app.Preferences.appSettings.SelectedKubeconfigs = []string{selectionA, selectionB}
 
-	metaA := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
-	metaB := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
+	metaA := clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
+	metaB := clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
 
 	app.ClusterRuntime.clusterClients[metaA.ID] = &clusterClients{
 		meta:              metaA,

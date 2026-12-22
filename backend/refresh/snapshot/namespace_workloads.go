@@ -62,7 +62,7 @@ type NamespaceWorkloadsPermissions struct {
 type NamespaceWorkloadsBuilder struct {
 	podIngest           podWorkloadsIngestSource
 	includePods         bool
-	workloadIngest      storeResourceVersioner
+	workloadIngest      storeRevisioner
 	includeDeployments  bool
 	includeStatefulSets bool
 	includeDaemonSets   bool
@@ -97,20 +97,20 @@ type NamespaceWorkloadsBuilder struct {
 // domain reads. Rows returns the per-object bundles (Table + Aggregate halves) in ONE
 // consistent store read, so the standalone row's PodSummary and its PodAggregate always
 // belong to the same pod (a separate AggregateRows/TableRows pair could desync across a
-// concurrent reflector mutation). StoreResourceVersion gives the pod store's RV for the
-// version watermark. *ingest.IngestManager satisfies it.
+// concurrent reflector mutation). StoreRevision counts the pod store's changes for the
+// version. *ingest.IngestManager satisfies it.
 type podWorkloadsIngestSource interface {
 	Rows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
 // hpaTargetSource supplies the HPA store's projected scale targets, its
-// partitions' availability, and its resourceVersion for the version watermark.
+// partitions' availability, and its revision for the version.
 // *ingest.IngestManager satisfies it.
 type hpaTargetSource interface {
 	partitionReadinessReporter
 	AggregateRows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
 // NamespaceWorkloadsSnapshot is returned to the frontend. Rows carry live usage joined
@@ -197,7 +197,7 @@ func RegisterNamespaceWorkloadsDomain(
 	maintained := newTypedMaintainedStore(clusterMeta, workloadsQuerypageSchema(), workloadTableQueryAdapter())
 	feedWorkloadStoreFromIngest(ingestManager, maintained, bell)
 	builder := &NamespaceWorkloadsBuilder{
-		// workloadIngest supplies only the workload stores' RVs for the version watermark; the
+		// workloadIngest supplies only the workload stores' revisions for the version; the
 		// own-rows come from the Sink-fed maintained store.
 		workloadIngest:      ingestManager,
 		workloadsMaintained: maintained,
@@ -249,17 +249,20 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 	}
 	namespace := parsedScope.Namespace
 	issues := b.queryIssues(ctx, query)
+	version := b.storeRevisions()
 
 	// The workload OWN-rows come from the Sink-fed maintained store, scope-filtered to the
 	// namespace ("" = all namespaces) and the kinds this request is permitted to read — the
 	// SAME per-kind runtime gate the typed path applied.
-	ownRows := b.workloadOwnRows(ctx, namespace)
+	allowedKinds := b.allowedWorkloadKinds(ctx)
+	ownRows := b.workloadOwnRows(namespace, allowedKinds)
 
 	var (
 		podAggregates []streamrows.PodAggregate
 		podSummaries  map[string]streamrows.PodSummary
 	)
-	if b.includePods && b.podIngest != nil && runtimeResourceAllowed(ctx, namespaceWorkloadsDomainName, "", "pods") {
+	joinsPods := b.includePods && b.podIngest != nil && runtimeResourceAllowed(ctx, namespaceWorkloadsDomainName, "", "pods")
+	if joinsPods {
 		if parsedScope.AllNamespaces {
 			podAggregates, podSummaries = workloadOwnerPodRowsFromIngest(b.podIngest, ownRows)
 		} else {
@@ -272,7 +275,7 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 	hpaKnown := ingestRowsComplete(b.hpaSource, HPAGVR, namespace)
 
 	return b.buildSnapshot(meta, refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed)), namespaceWorkloadSnapshotInputs{
-		query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
+		version: version, access: fmt.Sprintf("kinds=%v pods=%t", allowedKinds, joinsPods), query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
 		hpaTargets: b.hpaTargets(namespace, hpaKnown), hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
 	})
 }
@@ -280,14 +283,17 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 // workloadOwnRows returns the workload OWN-rows from the Sink-fed maintained store for the request
 // namespace ("" = all namespaces), restricted to the kinds this request is permitted to read. A
 // nil store (a unit test with no store wired) yields no rows.
-func (b *NamespaceWorkloadsBuilder) workloadOwnRows(ctx context.Context, namespace string) []WorkloadSummary {
+func (b *NamespaceWorkloadsBuilder) workloadOwnRows(namespace string, allowedKinds map[string]bool) []WorkloadSummary {
 	if b.workloadsMaintained == nil {
 		return nil
 	}
-	return b.workloadsMaintained.rows(namespace, b.allowedWorkloadKinds(ctx))
+	return b.workloadsMaintained.rows(namespace, allowedKinds)
 }
 
 type namespaceWorkloadSnapshotInputs struct {
+	version uint64
+	// access is what the request may read; it changes the rows but not version.
+	access          string
 	query           typedTableQuery
 	podAggregates   []streamrows.PodAggregate
 	podSummaries    map[string]streamrows.PodSummary
@@ -300,12 +306,9 @@ type namespaceWorkloadSnapshotInputs struct {
 }
 
 func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string, inputs namespaceWorkloadSnapshotInputs) (*refresh.Snapshot, error) {
-	items, version := assembleWorkloadRows(workloadRowInputs{
+	items := assembleWorkloadRows(workloadRowInputs{
 		podAggregates: inputs.podAggregates, podSummaries: inputs.podSummaries, ownRows: inputs.ownRows,
 		hpaTargets: inputs.hpaTargets, hpaKnown: inputs.hpaKnown, podUsage: inputs.podUsage,
-		workloadIngestVersion: maxIngestStoreVersion(b.workloadIngest, DeploymentGVR, StatefulSetGVR, DaemonSetGVR, JobGVR, CronJobGVR),
-		hpaIngestVersion:      b.hpaVersion(inputs.hpaKnown),
-		podIngestVersion:      ingestStoreVersion(b.podIngest, PodGVR),
 	})
 	// Sort ONLY for the window branch, which truncates input order. The query
 	// branch re-sorts via the engine and ignores this order — sorting the full
@@ -328,13 +331,13 @@ func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string
 			func(r WorkloadSummary) string { return r.Ref.Kind },
 			inputs.issues,
 		),
-		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)),
+		withPerBuildCache(b.perBuild, fmt.Sprintf("%d hpa=%t %s", inputs.version, inputs.hpaKnown, inputs.access)),
 	)
 
 	return &refresh.Snapshot{
 		Domain:         namespaceWorkloadsDomainName,
 		Scope:          scope,
-		Version:        version,
+		Version:        inputs.version,
 		SourceVersions: metricSourceVersions(metricRevisionFromMetadata(inputs.metricsMetadata)),
 		Payload: NamespaceWorkloadsSnapshot{
 			ClusterMeta:           meta,
@@ -351,47 +354,37 @@ func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string
 // aggregates/summaries, HPA targets, and the fresh pod metrics sample. The standalone-pod
 // synthesis emits one row per non-terminal pod that has no controller owner; an owned pod is folded
 // into its workload (never its own row), regardless of whether that workload is in the emitted set.
-// workloadIngestVersion/podIngestVersion are the
-// cut stores' watermarks, folded into the returned version only when a workload / standalone-pod
-// row is actually emitted (matching the prior per-object RV fold). hpaIngestVersion is folded
-// whenever a row carries a known HPA ownership flag, so an HPA change refreshes cached pages.
 type workloadRowInputs struct {
-	podAggregates         []streamrows.PodAggregate
-	podSummaries          map[string]streamrows.PodSummary
-	ownRows               []WorkloadSummary
-	hpaTargets            []hpapkg.ScaleTarget
-	hpaKnown              bool
-	podUsage              map[string]metrics.PodUsage
-	workloadIngestVersion uint64
-	podIngestVersion      uint64
-	hpaIngestVersion      uint64
+	podAggregates []streamrows.PodAggregate
+	podSummaries  map[string]streamrows.PodSummary
+	ownRows       []WorkloadSummary
+	hpaTargets    []hpapkg.ScaleTarget
+	hpaKnown      bool
+	podUsage      map[string]metrics.PodUsage
 }
 
-func assembleWorkloadRows(inputs workloadRowInputs) ([]WorkloadSummary, uint64) {
+func assembleWorkloadRows(inputs workloadRowInputs) []WorkloadSummary {
 	assembler := workloadRowAssembler{
 		hpaTargets:   buildHPATargetSet(inputs.hpaTargets),
 		hpaKnown:     inputs.hpaKnown,
-		hpaVersion:   inputs.hpaIngestVersion,
 		podUsage:     inputs.podUsage,
 		podSummaries: inputs.podSummaries,
 		podsByOwner:  groupPodAggregatesByOwner(inputs.podAggregates),
 	}
-	assembler.appendWorkloads(inputs.ownRows, inputs.workloadIngestVersion)
-	assembler.appendStandalonePods(inputs.podAggregates, inputs.podIngestVersion)
+	assembler.appendWorkloads(inputs.ownRows)
+	assembler.appendStandalonePods(inputs.podAggregates)
 	// Ordering is the caller's concern: buildSnapshot sorts only for the window
 	// branch (the query branch's engine ignores input order).
-	return assembler.items, assembler.version
+	return assembler.items
 }
 
 type workloadRowAssembler struct {
 	hpaTargets   map[string]struct{}
 	hpaKnown     bool
-	hpaVersion   uint64
 	podUsage     map[string]metrics.PodUsage
 	podSummaries map[string]streamrows.PodSummary
 	podsByOwner  map[string][]streamrows.PodAggregate
 	items        []WorkloadSummary
-	version      uint64
 }
 
 func groupPodAggregatesByOwner(aggregates []streamrows.PodAggregate) map[string][]streamrows.PodAggregate {
@@ -409,35 +402,24 @@ func (a *workloadRowAssembler) append(summary WorkloadSummary) {
 	if a.hpaKnown {
 		_, managed := a.hpaTargets[workloadHPATargetKey(summary)]
 		summary.HPAManaged = &managed
-		if a.hpaVersion > a.version {
-			a.version = a.hpaVersion
-		}
 	}
 	a.items = append(a.items, summary)
 }
 
-func (a *workloadRowAssembler) appendWorkloads(rows []WorkloadSummary, version uint64) {
+func (a *workloadRowAssembler) appendWorkloads(rows []WorkloadSummary) {
 	for _, row := range rows {
 		key := workloadOwnerKey(row.Ref.Kind, row.Ref.Namespace, row.Ref.Name)
 		a.append(reaggregateWorkloadSummary(row, a.podsByOwner[key], a.podUsage))
 	}
-	if len(rows) > 0 && version > a.version {
-		a.version = version
-	}
 }
 
-func (a *workloadRowAssembler) appendStandalonePods(aggregates []streamrows.PodAggregate, version uint64) {
-	emitted := false
+func (a *workloadRowAssembler) appendStandalonePods(aggregates []streamrows.PodAggregate) {
 	for _, aggregate := range aggregates {
 		if !standaloneWorkloadPod(aggregate) {
 			continue
 		}
 		summary := buildStandalonePodSummaryFromRows(a.podSummaries[aggregate.Namespace+"/"+aggregate.Name], aggregate, a.podUsage)
 		a.append(summary)
-		emitted = true
-	}
-	if emitted && version > a.version {
-		a.version = version
 	}
 }
 
@@ -748,13 +730,12 @@ func (b *NamespaceWorkloadsBuilder) hpaTargets(namespace string, known bool) []h
 	return targets
 }
 
-// hpaVersion is the HPA store's resourceVersion watermark while its data is
-// known, so an HPA change advances the snapshot version.
-func (b *NamespaceWorkloadsBuilder) hpaVersion(known bool) uint64 {
-	if !known {
-		return 0
-	}
-	return ingestStoreVersion(b.hpaSource, HPAGVR)
+// storeRevisions is the snapshot version: a change to any store the rows join
+// (the workloads, their pods, the HPAs that scale them) moves it.
+func (b *NamespaceWorkloadsBuilder) storeRevisions() uint64 {
+	return ingestStoreRevision(b.workloadIngest, DeploymentGVR, StatefulSetGVR, DaemonSetGVR, JobGVR, CronJobGVR) +
+		ingestStoreRevision(b.podIngest, PodGVR) +
+		ingestStoreRevision(b.hpaSource, HPAGVR)
 }
 
 // buildHPATargetSet returns the keys of the workloads targeted by a

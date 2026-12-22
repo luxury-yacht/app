@@ -18,9 +18,9 @@ import (
 // fakeHPASource is the HPA ingest store's projected scale targets and the
 // availability of each of its partitions.
 type fakeHPASource struct {
-	targets []hpapkg.ScaleTarget
-	parts   []ingest.PartitionReadiness
-	rv      string
+	targets  []hpapkg.ScaleTarget
+	parts    []ingest.PartitionReadiness
+	revision uint64
 }
 
 func (s fakeHPASource) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
@@ -41,11 +41,11 @@ func (s fakeHPASource) PartitionReadinessFor(gvr schema.GroupVersionResource) []
 	return s.parts
 }
 
-func (s fakeHPASource) StoreResourceVersion(gvr schema.GroupVersionResource) string {
+func (s fakeHPASource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 	if gvr != HPAGVR {
-		return ""
+		return 0
 	}
-	return s.rv
+	return s.revision
 }
 
 func readyEverywhere() []ingest.PartitionReadiness {
@@ -120,11 +120,11 @@ func TestWorkloadHPAKnowledgeFollowsTheRequestedPartition(t *testing.T) {
 // version is unchanged, so an HPA change must advance the version or the page
 // keeps the old "HPA managed" flag.
 func TestWorkloadQueryPageShowsHPAChange(t *testing.T) {
-	builder := hpaWorkloadsBuilder(t, fakeHPASource{parts: readyEverywhere(), rv: "20"})
+	builder := hpaWorkloadsBuilder(t, fakeHPASource{parts: readyEverywhere(), revision: 20})
 	scope := "namespace:default?limit=50"
 	require.Equal(t, ptrTo(false), webHPAManaged(t, builder, scope))
 
-	builder.hpaSource = fakeHPASource{targets: []hpapkg.ScaleTarget{appsWebTarget}, parts: readyEverywhere(), rv: "21"}
+	builder.hpaSource = fakeHPASource{targets: []hpapkg.ScaleTarget{appsWebTarget}, parts: readyEverywhere(), revision: 21}
 	require.Equal(t, ptrTo(true), webHPAManaged(t, builder, scope))
 }
 

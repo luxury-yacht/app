@@ -166,7 +166,7 @@ func (a *WorkspaceCoordinator) clusterIDForSelection(selection string) string {
 	if err != nil {
 		return ""
 	}
-	return a.clusterIDForParsedSelection(parsed)
+	return clusterMetaForSelection(parsed).ID
 }
 
 // buildSelectionChangeIntent parses and validates a requested selection set.
@@ -464,16 +464,9 @@ func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []
 			result.remainingParsed = append(result.remainingParsed, parsed)
 			continue
 		}
-		appendUniqueClusterID(&result.removedClusterIDs, removedSeen, a.clusterIDForParsedSelection(parsed))
+		appendUniqueClusterID(&result.removedClusterIDs, removedSeen, clusterMetaForSelection(parsed).ID)
 	}
 	return result
-}
-
-func (a *WorkspaceCoordinator) clusterIDForParsedSelection(selection kubeconfigSelection) string {
-	if clients := a.clusterRuntime.clusterClientsForSelection(selection); clients != nil && clients.meta.ID != "" {
-		return clients.meta.ID
-	}
-	return a.clusterRuntime.clusterMetaForSelection(selection).ID
 }
 
 // applySelectionPrune commits an already-computed selection prune and tears down removed cluster state.

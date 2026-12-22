@@ -84,6 +84,7 @@ type installationMetricRegistrationScheduler interface {
 
 type lifecycleClusterRuntime interface {
 	GetKubeconfigs() (KubeconfigDiscoveryResult, error)
+	clusterLabelForID(string) string
 	consumeIntents(context.Context, func(ClusterRuntimeIntent))
 	discoverKubeconfigs() error
 	initializeClusterLifecycle()
@@ -446,6 +447,11 @@ func (a *ApplicationLifecycle) NamedWorkspaceAvailableClusters() ([]string, erro
 	return slices.Sorted(maps.Keys(selections)), err
 }
 
+// ClusterLabel names a cluster in text people read.
+func (a *ApplicationLifecycle) ClusterLabel(clusterID string) string {
+	return a.clusterRuntime.clusterLabelForID(clusterID)
+}
+
 // PersistRestartSelection writes the clusters the next launch opens, once a
 // workspace switch has committed.
 func (a *ApplicationLifecycle) PersistRestartSelection() {
@@ -478,7 +484,7 @@ func (a *ApplicationLifecycle) SeedNamedWorkspaceWindow(window string, clusters 
 	for _, id := range clusters {
 		selection, exists := selectionByID[id]
 		if !exists {
-			return fmt.Errorf("saved cluster %q is no longer available", id)
+			return errors.New("a saved cluster is no longer available")
 		}
 		selections = append(selections, selection)
 	}

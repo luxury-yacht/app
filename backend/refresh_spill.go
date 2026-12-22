@@ -132,7 +132,7 @@ func (a *RefreshCoordinator) spillClusterStores(clusterID string, reg *domain.Re
 		return
 	}
 	if err := reg.SpillMaintainedStores(dir); err != nil && a.logger != nil {
-		a.logger.Warn(fmt.Sprintf("spill maintained stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+		a.logger.Warn(fmt.Sprintf("spill maintained stores for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 }
 
@@ -158,7 +158,7 @@ func (a *RefreshCoordinator) restoreClusterSpill(ctx context.Context, clusterID 
 		return ctx.Err()
 	}
 	if err := subsystem.Registry.RestoreMaintainedStores(ctx, dir); err != nil && ctx.Err() == nil && a.logger != nil {
-		a.logger.Warn(fmt.Sprintf("restore maintained stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+		a.logger.Warn(fmt.Sprintf("restore maintained stores for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 	return subsystem.IngestManager.RestoreStores(ctx, ingestDir)
 }
@@ -175,7 +175,7 @@ func (a *RefreshCoordinator) spillClusterIngestStores(clusterID string, im *inge
 		return
 	}
 	if err := im.SpillStores(dir); err != nil && a.logger != nil {
-		a.logger.Warn(fmt.Sprintf("spill ingest stores for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+		a.logger.Warn(fmt.Sprintf("spill ingest stores for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 }
 
@@ -229,7 +229,7 @@ func (a *RefreshCoordinator) closeCooledClosers(clusterID string, subsystem *sys
 			continue
 		}
 		if err := closer(); err != nil && a.logger != nil {
-			a.logger.Warn(fmt.Sprintf("close cooled mmap for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+			a.logger.Warn(fmt.Sprintf("close cooled mmap for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 		}
 	}
 }

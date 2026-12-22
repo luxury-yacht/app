@@ -130,9 +130,13 @@ func (r *Registry) abortReadyPanelWindow(descriptor PanelWindowDescriptor) error
 	return cleanup
 }
 
+func (r *Registry) clusterNotDisplayed(windowName, clusterID string) error {
+	return fmt.Errorf("window %q does not display cluster %q", windowName, r.backend.ClusterLabel(clusterID))
+}
+
 func (r *Registry) GetPanelWorkspace(windowName, clusterID string) (panelwindow.WorkspaceSnapshot, error) {
 	if !r.windowHasCluster(windowName, clusterID) {
-		return panelwindow.WorkspaceSnapshot{}, fmt.Errorf("window %q does not display cluster %q", windowName, clusterID)
+		return panelwindow.WorkspaceSnapshot{}, r.clusterNotDisplayed(windowName, clusterID)
 	}
 	if restore := r.activeRestore.Load(); restore != nil && slices.Contains(restore.previous, windowName) {
 		return r.workspace.SnapshotForPreviousWorkspace(clusterID), nil
@@ -142,7 +146,7 @@ func (r *Registry) GetPanelWorkspace(windowName, clusterID string) (panelwindow.
 
 func (r *Registry) OpenPanelWorkspaceObject(windowName string, tab panelwindow.TabSnapshot) (panelwindow.PanelOpenResult, error) {
 	if !r.windowHasCluster(windowName, tab.ClusterID()) {
-		return panelwindow.PanelOpenResult{}, fmt.Errorf("window %q does not display cluster %q", windowName, tab.ClusterID())
+		return panelwindow.PanelOpenResult{}, r.clusterNotDisplayed(windowName, tab.ClusterID())
 	}
 	reservation := r.workspace.ReserveCluster(tab.ClusterID())
 	defer r.releasePanelReservation(reservation, tab.ClusterID())
@@ -199,7 +203,7 @@ func (r *Registry) releasePanelReservation(reservation *panelwindow.WorkspaceRes
 // or retained until an app view claims it) has no view to switch.
 func (r *Registry) RequestPanelView(windowName, clusterID, panelID string, request panelwindow.PanelViewRequest) error {
 	if !r.windowHasCluster(windowName, clusterID) {
-		return fmt.Errorf("window %q does not display cluster %q", windowName, clusterID)
+		return r.clusterNotDisplayed(windowName, clusterID)
 	}
 	r.workspaceMu.Lock()
 	defer r.workspaceMu.Unlock()
@@ -292,7 +296,7 @@ func (r *Registry) validateDockedPublication(windowName string, groups []panelwi
 	clusterIDs := r.backend.WindowClusterIDs(windowName)
 	for _, group := range groups {
 		if !slices.Contains(clusterIDs, group.ClusterID) {
-			return nil, fmt.Errorf("window %q does not display cluster %q", windowName, group.ClusterID)
+			return nil, r.clusterNotDisplayed(windowName, group.ClusterID)
 		}
 	}
 	return clusterIDs, nil

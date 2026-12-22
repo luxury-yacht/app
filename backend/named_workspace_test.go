@@ -89,10 +89,10 @@ func TestDesktopNamedWorkspaceSaveKeepsPreviousSnapshotOnCaptureFailure(t *testi
 	require.NoError(t, err)
 	require.Equal(t, windows.state.AppWindows, saved.AppWindows)
 
-	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: "config:prod"}
+	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: clusterIDOf("/tmp/config:prod")}
 	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, ""))
 	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable"))
-	require.Equal(t, "config:prod", windows.reply.SelectedClusterID)
+	require.Equal(t, clusterIDOf("/tmp/config:prod"), windows.reply.SelectedClusterID)
 	require.Equal(t, "tables unavailable", windows.failure)
 
 	require.Error(t, service.OpenNamedWorkspace(ctx, "another-window", "Triage", revision))
@@ -311,11 +311,11 @@ func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T
 	app.Workspace.GetClusterWorkspaceStateForWindow("current")
 	available, err := app.Lifecycle.NamedWorkspaceAvailableClusters()
 	require.NoError(t, err)
-	require.Equal(t, []string{"config:prod", "config:stage"}, available)
-	require.Error(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{"config:invalid"}, "config:invalid"))
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{"config:stage"}, "config:stage"))
-	require.Equal(t, []string{"config:stage"}, app.Workspace.WindowClusterIDs("new"))
-	require.Equal(t, []string{"config:prod", "config:stage"}, app.Workspace.WindowClusterIDs("current"))
+	require.ElementsMatch(t, []string{clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")}, available)
+	require.Error(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{clusterIDOf("/tmp/config:invalid")}, clusterIDOf("/tmp/config:invalid")))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{clusterIDOf("/tmp/config:stage")}, clusterIDOf("/tmp/config:stage")))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:stage")}, app.Workspace.WindowClusterIDs("new"))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")}, app.Workspace.WindowClusterIDs("current"))
 	require.Equal(t, selections, app.Workspace.GetSelectedKubeconfigs())
 }
 
@@ -326,7 +326,7 @@ func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
-	selection, clusterID := "/tmp/config:closing", "config:closing"
+	selection, clusterID := "/tmp/config:closing", clusterIDOf("/tmp/config:closing")
 	w.selectedKubeconfigs = []string{selection}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "closing"}}
 	w.GetClusterWorkspaceStateForWindow("workspace-1")

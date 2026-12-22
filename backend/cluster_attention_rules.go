@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -190,7 +191,7 @@ func (s *ClusterAttentionService) syncTarget(clusterID string, target attentionI
 	rules, err := s.GetClusterAttentionIgnoreRules(clusterID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn(fmt.Sprintf("Could not read Attention ignores for cluster %s: %v", clusterID, err), logsources.Settings, clusterID, s.clusterName(clusterID))
+			s.logger.Warn(fmt.Sprintf("Could not read Attention ignores for cluster %s: %v", cmp.Or(s.clusterName(clusterID), clusterID), err), logsources.Settings, clusterID, s.clusterName(clusterID))
 		}
 		return
 	}
@@ -213,7 +214,7 @@ func (s *ClusterAttentionService) attentionIgnoreRulesForCluster(clusterID strin
 	rules, err := s.GetClusterAttentionIgnoreRules(clusterID)
 	if err != nil {
 		if s.logger != nil {
-			s.logger.Warn(fmt.Sprintf("Could not read Attention ignores for cluster %s: %v", clusterID, err), logsources.Settings, clusterID, s.clusterName(clusterID))
+			s.logger.Warn(fmt.Sprintf("Could not read Attention ignores for cluster %s: %v", cmp.Or(s.clusterName(clusterID), clusterID), err), logsources.Settings, clusterID, s.clusterName(clusterID))
 		}
 		return snapshot.AttentionIgnoreRules{}
 	}
@@ -273,7 +274,7 @@ func validateAttentionIgnoredObject(clusterID string, ref resourcemodel.Resource
 		return errorstatus.BadRequest(fmt.Errorf("clusterID is required"))
 	}
 	if ref.ClusterID != clusterID {
-		return errorstatus.BadRequest(fmt.Errorf("object clusterId %q does not match clusterID %q", ref.ClusterID, clusterID))
+		return errorstatus.BadRequest(fmt.Errorf("the object's clusterId belongs to a different cluster"))
 	}
 	for field, value := range map[string]string{
 		"version": ref.Version, "kind": ref.Kind, "resource": ref.Resource, "name": ref.Name, "uid": ref.UID,

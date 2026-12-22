@@ -24,7 +24,7 @@ func (a *WorkspaceCoordinator) retainRemovedClusterViewsLocked(windowID string, 
 		}
 		parsed, err := parseKubeconfigSelection(previous)
 		if err == nil {
-			a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, a.clusterRuntime.clusterMetaForSelection(parsed).ID)
+			a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, clusterMetaForSelection(parsed).ID)
 		}
 	}
 }
@@ -37,7 +37,7 @@ func (a *WorkspaceCoordinator) WindowClusterIDs(windowID string) []string {
 	for _, selection := range selections {
 		parsed, err := parseKubeconfigSelection(selection)
 		if err == nil {
-			ids = append(ids, a.clusterRuntime.clusterMetaForSelection(parsed).ID)
+			ids = append(ids, clusterMetaForSelection(parsed).ID)
 		}
 	}
 	return ids
@@ -60,7 +60,7 @@ func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string)
 	return a.runOrderedSelectionMutation("retain-panel-cluster", func(_ *selectionMutation) error {
 		selection := a.selectionForOpenCluster(clusterID)
 		if selection == "" {
-			return fmt.Errorf("panel cluster %q is not open", clusterID)
+			return fmt.Errorf("panel cluster %q is not open", a.clusterRuntime.clusterLabelForID(clusterID))
 		}
 		a.workspaceSelectionsMu.Lock()
 		defer a.workspaceSelectionsMu.Unlock()
@@ -111,7 +111,7 @@ func (a *WorkspaceCoordinator) selectionHasOwnerLocked(selection, excludedRefere
 func (a *WorkspaceCoordinator) selectionForOpenCluster(clusterID string) string {
 	for _, selection := range a.GetSelectedKubeconfigs() {
 		parsed, err := parseKubeconfigSelection(selection)
-		if err == nil && a.clusterRuntime.clusterMetaForSelection(parsed).ID == clusterID {
+		if err == nil && clusterMetaForSelection(parsed).ID == clusterID {
 			return selection
 		}
 	}

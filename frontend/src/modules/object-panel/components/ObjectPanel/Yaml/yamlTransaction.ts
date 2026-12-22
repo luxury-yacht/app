@@ -11,7 +11,7 @@ import type { DiffLine } from '@shared/components/diff/lineDiff';
 import { computeBudgetedLineDiff } from '@shared/components/diff/lineDiff';
 import { errorHandler } from '@utils/errorHandler';
 import { errorStatusOf } from '@utils/errorStatus';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   readObjectYAMLForRef,
   requestData,
@@ -19,6 +19,7 @@ import {
   useScopedRefreshDomainLifecycle,
 } from '@/core/data-access';
 import { compareDriftFields, copyDriftField, type DriftField } from './yamlDriftFields';
+import { useYamlEditState, type YamlEditSession, type YamlEditState } from './yamlEditSession';
 import { hasUnsavedYamlEdits } from './yamlPanelGuard';
 import { LINT_DEBOUNCE_MS } from './yamlTabConfig';
 import {
@@ -55,20 +56,14 @@ export type VerifiedPostApplyState = {
   semanticYaml: string;
 };
 
-export type RecentVerifiedSemanticEntry = {
-  reference: string;
-  semanticYaml: string;
-};
+/** YAML read by a save or merge, shown until the watched object is as new. */
+export type ManualYamlOverride = { yaml: string };
 
-type ManualYamlOverride = {
-  yaml: string;
-};
-
-type YamlEditBaseline = { identity: ObjectIdentity; yaml: string };
+export type YamlEditBaseline = { identity: ObjectIdentity; yaml: string };
 
 // A save held back by the ownership warning. The dialog is modal, so the
 // captured validated payload cannot go stale while it is open.
-type PendingOwnershipWarning = {
+export type PendingOwnershipWarning = {
   conflicts: ObjectYamlOwnershipConflict[];
   identity: ObjectIdentity;
   validation: ValidationSuccess;
@@ -76,6 +71,8 @@ type PendingOwnershipWarning = {
 };
 
 export interface UseYamlTransactionArgs {
+  /** Holds the edit, so it outlives the tab (yamlEditSession.ts). */
+  session: YamlEditSession;
   scope: string | null;
   isActive: boolean;
   canEdit: boolean;
@@ -93,6 +90,8 @@ export interface UseYamlTransactionResult {
   protectedEditMessage: string | null;
   setProtectedEditMessage: (message: string | null) => void;
   isSaving: boolean;
+  /** A save or merge is running: the editor and its actions are locked. */
+  isBusy: boolean;
   effectiveYamlContent: string;
   hasRemoteDrift: boolean;
   driftForced: boolean;
@@ -135,92 +134,19 @@ const isSameObjectReference = (left: ObjectIdentity, right: ObjectIdentity): boo
   (left.uid && right.uid ? left.uid === right.uid : true) &&
   (left.namespace ?? '') === (right.namespace ?? '');
 
-const buildObjectReferenceKey = (identity: ObjectIdentity): string =>
-  [
-    identity.apiVersion,
-    identity.kind,
-    identity.namespace ?? '',
-    identity.name,
-    identity.uid ?? '',
-  ].join('|');
+const RESOURCE_VERSION_PATTERN = /^[1-9]\d*$/;
 
-export const matchesVerifiedSnapshot = (
-  snapshotYaml: string,
-  verifiedPostApply: VerifiedPostApplyState,
-  recentVerifiedSemanticYamls: RecentVerifiedSemanticEntry[]
-): boolean => {
-  const snapshotSemanticYaml = sanitizeYamlForSemanticCompare(snapshotYaml);
-  if (snapshotSemanticYaml === verifiedPostApply.semanticYaml) {
-    return true;
-  }
-  const currentObjectReference = buildObjectReferenceKey(verifiedPostApply.identity);
-  return recentVerifiedSemanticYamls.some(
-    (entry) =>
-      entry.reference === currentObjectReference && entry.semanticYaml === snapshotSemanticYaml
-  );
-};
-
-const shouldClearSameObjectOverride = ({
-  snapshotYaml,
-  snapshotIdentity,
-  latestObjectIdentity,
-  pendingSnapshotAdoptionYaml,
-  verifiedPostApply,
-  recentVerifiedSemanticYamls,
-}: {
-  snapshotYaml: string;
-  snapshotIdentity: ObjectIdentity;
-  latestObjectIdentity: ObjectIdentity;
-  pendingSnapshotAdoptionYaml: string | null;
-  verifiedPostApply: VerifiedPostApplyState | null;
-  recentVerifiedSemanticYamls: RecentVerifiedSemanticEntry[];
-}): boolean => {
-  if (pendingSnapshotAdoptionYaml === snapshotYaml) {
-    return false;
-  }
-  if (snapshotIdentity.resourceVersion === latestObjectIdentity.resourceVersion) {
-    return Boolean(snapshotIdentity.resourceVersion);
-  }
-  if (verifiedPostApply) {
-    return !matchesVerifiedSnapshot(snapshotYaml, verifiedPostApply, recentVerifiedSemanticYamls);
-  }
-  return Boolean(pendingSnapshotAdoptionYaml);
-};
-
-const shouldClearManualYamlOverride = ({
-  snapshotYaml,
-  snapshotIdentity,
-  overrideIdentity,
-  latestObjectIdentity,
-  pendingSnapshotAdoptionYaml,
-  verifiedPostApply,
-  recentVerifiedSemanticYamls,
-}: {
-  snapshotYaml: string;
-  snapshotIdentity: ObjectIdentity | null;
-  overrideIdentity: ObjectIdentity | null;
-  latestObjectIdentity: ObjectIdentity;
-  pendingSnapshotAdoptionYaml: string | null;
-  verifiedPostApply: VerifiedPostApplyState | null;
-  recentVerifiedSemanticYamls: RecentVerifiedSemanticEntry[];
-}): boolean => {
-  if (
-    snapshotIdentity &&
-    overrideIdentity &&
-    isSameObjectReference(snapshotIdentity, overrideIdentity)
-  ) {
-    return shouldClearSameObjectOverride({
-      snapshotYaml,
-      snapshotIdentity,
-      latestObjectIdentity,
-      pendingSnapshotAdoptionYaml,
-      verifiedPostApply,
-      recentVerifiedSemanticYamls,
-    });
-  }
-  return Boolean(
-    snapshotIdentity?.resourceVersion &&
-      snapshotIdentity.resourceVersion === latestObjectIdentity.resourceVersion
+/**
+ * Kubernetes orders the versions of one resource
+ * (k8s.io/apimachinery/pkg/util/resourceversion). A version it cannot order is
+ * never older, so the watched object is not held back forever.
+ */
+const isOlderVersion = (snapshot: ObjectIdentity, shown: ObjectIdentity | null): boolean => {
+  const [older, newer] = [snapshot.resourceVersion ?? '', shown?.resourceVersion ?? ''];
+  return (
+    RESOURCE_VERSION_PATTERN.test(older) &&
+    RESOURCE_VERSION_PATTERN.test(newer) &&
+    BigInt(older) < BigInt(newer)
   );
 };
 
@@ -242,13 +168,13 @@ const isReplacementOf = (baseline: ObjectIdentity | null, live: ObjectIdentity |
   Boolean(baseline?.uid && live?.uid && baseline.uid !== live.uid);
 
 /** A conflict's live object, and the watched snapshot when the conflict arrived. */
-type ConflictLiveObject = { yaml: string; watchedYaml: string };
+export type ConflictLiveObject = { yaml: string; watchedYaml: string };
 
 // The live YAML the drift notice compares with: a conflict's live object until
 // the watched snapshot changes, or the watched snapshot once it has drifted
 // from the baseline or been replaced. A conflict starts a read that cancels
 // any read already out, so the watched snapshot changes only with a read sent
-// after the conflict. (resourceVersions are opaque, so they are not ordered.)
+// after the conflict.
 const driftLiveYamlOf = ({
   isEditing,
   conflictLiveObject,
@@ -279,7 +205,7 @@ export type DriftChoiceView = { choice: DriftChoice; yours: string | undefined }
  * A choice on a field both sides changed, made while their value was `now`.
  * `yoursDraftYaml` is a draft holding your value, to restore it from.
  */
-type ConflictChoice = DriftChoiceView & { now: string | undefined; yoursDraftYaml: string };
+export type ConflictChoice = DriftChoiceView & { now: string | undefined; yoursDraftYaml: string };
 
 // A choice holds while their value is unchanged and the draft still matches
 // it: theirs while the draft has their value, yours while it has another.
@@ -504,26 +430,6 @@ const describeRequestFailure = (error: unknown, fallback: string) => {
   };
 };
 
-const addRecentVerifiedYaml = (
-  current: RecentVerifiedSemanticEntry[],
-  verified: VerifiedPostApplyState | null
-): RecentVerifiedSemanticEntry[] => {
-  if (!verified) {
-    return current;
-  }
-  const candidate = {
-    reference: buildObjectReferenceKey(verified.identity),
-    semanticYaml: verified.semanticYaml,
-  };
-  return [
-    candidate,
-    ...current.filter(
-      (entry) =>
-        entry.reference !== candidate.reference || entry.semanticYaml !== candidate.semanticYaml
-    ),
-  ].slice(0, 4);
-};
-
 const buildPostApplyDiffNotice = (
   submittedYaml: string,
   storedYaml: string
@@ -552,7 +458,7 @@ type PreparedSaveRequest =
 
 const prepareSaveRequest = ({
   isEditing,
-  isSaving,
+  isBusy,
   effectiveIdentity,
   draftYaml,
   baselineMergeYaml,
@@ -560,14 +466,14 @@ const prepareSaveRequest = ({
   prepareVisibleDraftYaml,
 }: {
   isEditing: boolean;
-  isSaving: boolean;
+  isBusy: boolean;
   effectiveIdentity: ObjectIdentity | null;
   draftYaml: string;
   baselineMergeYaml: string;
   sourceYaml: string;
   prepareVisibleDraftYaml: (rawYaml: string) => string;
 }): PreparedSaveRequest => {
-  if (!isEditing || isSaving) {
+  if (!isEditing || isBusy) {
     return { kind: 'ignore' };
   }
   if (!effectiveIdentity) {
@@ -647,7 +553,31 @@ const buildYamlTransactionDiff = (before: string, after: string): YamlTransactio
   });
 };
 
+// A field where yours was chosen starts from their value, so the merge applies
+// yours instead of stopping on it.
+const withTheirValues = (
+  baselineYaml: string,
+  liveYaml: string | null,
+  fields: DriftField[]
+): string =>
+  liveYaml
+    ? fields.reduce((yaml, field) => copyDriftField(yaml, liveYaml, field.path), baselineYaml)
+    : baselineYaml;
+
+// What starting an edit, leaving it, and merging into it clear.
+const CLEARED_EDIT = {
+  lintError: null,
+  actionError: null,
+  actionDetails: [],
+  hasRemoteDrift: false,
+  driftForced: false,
+  conflictLiveObject: null,
+  replacedByConflict: false,
+  hasServerYamlError: false,
+} satisfies Partial<YamlEditState>;
+
 export const useYamlTransaction = ({
+  session,
   scope,
   isActive,
   canEdit,
@@ -655,37 +585,32 @@ export const useYamlTransaction = ({
   yamlContent,
   prepareVisibleDraftYaml,
 }: UseYamlTransactionArgs): UseYamlTransactionResult => {
-  const [isEditing, setIsEditing] = useState(false);
-  // Live snapshot adoption must not replace edits; only editor actions own the draft.
-  const [draftYaml, setDraftYaml] = useState('');
-  const [lintError, setLintError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionDetails, setActionDetails] = useState<string[]>([]);
-  const [protectedEditMessage, setProtectedEditMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [editBaseline, setEditBaseline] = useState<YamlEditBaseline | null>(null);
-  const [hasRemoteDrift, setHasRemoteDrift] = useState(false);
-  const [driftForced, setDriftForced] = useState(false);
-  const [conflictLiveObject, setConflictLiveObject] = useState<ConflictLiveObject | null>(null);
-  const [replacedByConflict, setReplacedByConflict] = useState(false);
-  // Choices on fields both sides changed, by field key.
-  const [conflictChoices, setConflictChoices] = useState<ReadonlyMap<string, ConflictChoice>>(
-    () => new Map()
-  );
-  // Set by Edit the new object: edit again once the snapshot is a new object.
-  const [restartFrom, setRestartFrom] = useState<{ uid: string | null } | null>(null);
-  const [postApplyNotice, setPostApplyNotice] = useState<YamlPostApplyNotice | null>(null);
-  const [pendingOwnershipWarning, setPendingOwnershipWarning] =
-    useState<PendingOwnershipWarning | null>(null);
-  const [verifiedPostApply, setVerifiedPostApply] = useState<VerifiedPostApplyState | null>(null);
-  const [pendingSnapshotAdoptionYaml, setPendingSnapshotAdoptionYaml] = useState<string | null>(
-    null
-  );
-  const [latestObjectIdentity, setLatestObjectIdentity] = useState<ObjectIdentity | null>(null);
-  const [manualYamlOverride, setManualYamlOverride] = useState<ManualYamlOverride | null>(null);
-  const [hasServerYamlError, setHasServerYamlError] = useState(false);
+  const {
+    isEditing,
+    draftYaml,
+    lintError,
+    actionError,
+    actionDetails,
+    protectedEditMessage,
+    isSaving,
+    isMerging,
+    editBaseline,
+    hasRemoteDrift,
+    driftForced,
+    conflictLiveObject,
+    replacedByConflict,
+    conflictChoices,
+    restartFrom,
+    postApplyNotice,
+    pendingOwnershipWarning,
+    verifiedPostApply,
+    latestObjectIdentity,
+    manualYamlOverride,
+    hasServerYamlError,
+  } = useYamlEditState(session);
+  const { update } = session;
+  const isBusy = isSaving || isMerging;
 
-  const recentVerifiedSemanticYamlsRef = useRef<RecentVerifiedSemanticEntry[]>([]);
   const previousScopeRef = useRef(scope);
 
   const resolvedClusterId = clusterId?.trim() ?? '';
@@ -747,50 +672,30 @@ export const useYamlTransaction = ({
     if (!objectIdentity) {
       return;
     }
-    setLatestObjectIdentity((prev) => {
-      if (manualYamlOverride) {
-        return prev ?? objectIdentity;
-      }
-      return objectIdentity;
-    });
-  }, [manualYamlOverride, objectIdentity]);
+    update((current) => ({
+      latestObjectIdentity: manualYamlOverride
+        ? (current.latestObjectIdentity ?? objectIdentity)
+        : objectIdentity,
+    }));
+  }, [manualYamlOverride, objectIdentity, update]);
 
   useEffect(() => {
-    if (!manualYamlOverride || !latestObjectIdentity) {
+    if (!manualYamlOverride) {
       return;
     }
-    const snapshotNormalizedYaml = normalizeYamlString(yamlContent);
-    const snapshotIdentity = parseObjectIdentity(snapshotNormalizedYaml);
-    const overrideIdentity = parseObjectIdentity(manualYamlOverride.yaml);
-    if (
-      !shouldClearManualYamlOverride({
-        snapshotYaml: snapshotNormalizedYaml,
-        snapshotIdentity,
-        overrideIdentity,
-        latestObjectIdentity,
-        pendingSnapshotAdoptionYaml,
-        verifiedPostApply,
-        recentVerifiedSemanticYamls: recentVerifiedSemanticYamlsRef.current,
-      })
-    ) {
-      return;
+    const watched = parseObjectIdentity(yamlContent);
+    const shown = parseObjectIdentity(manualYamlOverride.yaml);
+    if (watched && (isReplacementOf(shown, watched) || !isOlderVersion(watched, shown))) {
+      update({ manualYamlOverride: null });
     }
-    setManualYamlOverride(null);
-    setPendingSnapshotAdoptionYaml(null);
-  }, [
-    latestObjectIdentity,
-    manualYamlOverride,
-    pendingSnapshotAdoptionYaml,
-    verifiedPostApply,
-    yamlContent,
-  ]);
+  }, [manualYamlOverride, update, yamlContent]);
 
   useEffect(() => {
     if (postApplyNotice?.kind !== 'warning' || manualYamlOverride) {
       return;
     }
-    setPostApplyNotice(null);
-  }, [manualYamlOverride, postApplyNotice]);
+    update({ postApplyNotice: null });
+  }, [manualYamlOverride, postApplyNotice, update]);
 
   useEffect(() => {
     const decision = classifyPostApplySnapshot({
@@ -802,17 +707,15 @@ export const useYamlTransaction = ({
     if (decision.kind === 'ignore') {
       return;
     }
-    if (decision.kind === 'reset') {
-      setVerifiedPostApply(null);
-      setPostApplyNotice(clearStalePostApplyNotice);
+    if (decision.kind === 'stale') {
+      update({ postApplyNotice: decision.notice });
       return;
     }
-    if (decision.kind === 'clear-stale') {
-      setPostApplyNotice(clearStalePostApplyNotice);
-      return;
-    }
-    setPostApplyNotice(decision.notice);
-  }, [isEditing, manualYamlOverride, verifiedPostApply, yamlContent]);
+    update((current) => ({
+      postApplyNotice: clearStalePostApplyNotice(current.postApplyNotice),
+      ...(decision.kind === 'reset' ? { verifiedPostApply: null } : {}),
+    }));
+  }, [isEditing, manualYamlOverride, update, verifiedPostApply, yamlContent]);
 
   const hydrateLatestObject = useCallback(
     async (identity: ObjectIdentity) => {
@@ -842,42 +745,39 @@ export const useYamlTransaction = ({
         identity.resourceVersion
       );
 
-      setLatestObjectIdentity(resolvedIdentity);
-      setManualYamlOverride({
-        yaml: normalizedYaml,
+      update({
+        latestObjectIdentity: resolvedIdentity,
+        manualYamlOverride: { yaml: normalizedYaml },
       });
       return { latestIdentity: resolvedIdentity, normalizedYaml };
     },
-    [resolvedClusterId]
+    [resolvedClusterId, update]
   );
 
   useEffect(() => {
     if (!isEditing) {
-      setHasRemoteDrift(false);
-      setConflictLiveObject(null);
-      setDriftForced(false);
+      update({ hasRemoteDrift: false, conflictLiveObject: null, driftForced: false });
       return;
     }
 
     if (driftForced) {
-      setHasRemoteDrift(true);
+      update({ hasRemoteDrift: true });
       return;
     }
 
     const currentVersion =
       latestObjectIdentity?.resourceVersion ?? objectIdentity?.resourceVersion ?? null;
     if (!baselineResourceVersion || !currentVersion) {
-      setHasRemoteDrift(false);
-      setConflictLiveObject(null);
+      update({ hasRemoteDrift: false, conflictLiveObject: null });
       return;
     }
     const driftDetected =
       currentVersion !== baselineResourceVersion &&
       differsFromBaseline(baselineMergeYaml, effectiveYamlContent);
-    setHasRemoteDrift(driftDetected);
-    if (!driftDetected) {
-      setConflictLiveObject(null);
-    }
+    update({
+      hasRemoteDrift: driftDetected,
+      ...(driftDetected ? {} : { conflictLiveObject: null }),
+    });
   }, [
     baselineMergeYaml,
     baselineResourceVersion,
@@ -886,11 +786,12 @@ export const useYamlTransaction = ({
     isEditing,
     latestObjectIdentity,
     objectIdentity,
+    update,
   ]);
 
   useEffect(() => {
     if (!isEditing) {
-      setLintError(null);
+      update({ lintError: null });
       return;
     }
     const timeout = window.setTimeout(() => {
@@ -898,28 +799,22 @@ export const useYamlTransaction = ({
         draftYaml,
         baselineIdentity ?? latestObjectIdentity ?? objectIdentity ?? null
       );
-      setLintError(validation.isValid ? null : validation.message);
+      update({ lintError: validation.isValid ? null : validation.message });
     }, LINT_DEBOUNCE_MS);
     return () => window.clearTimeout(timeout);
-  }, [baselineIdentity, draftYaml, isEditing, latestObjectIdentity, objectIdentity]);
+  }, [baselineIdentity, draftYaml, isEditing, latestObjectIdentity, objectIdentity, update]);
 
   const exitEditMode = useCallback(() => {
-    setIsEditing(false);
-    setDraftYaml('');
-    setEditBaseline(null);
-    setLintError(null);
-    setActionError(null);
-    setActionDetails([]);
-    setHasRemoteDrift(false);
-    setDriftForced(false);
-    setConflictLiveObject(null);
-    setReplacedByConflict(false);
-    setConflictChoices(new Map());
-    setIsSaving(false);
-    setHasServerYamlError(false);
-    setPendingSnapshotAdoptionYaml(null);
-    setPendingOwnershipWarning(null);
-  }, []);
+    update({
+      ...CLEARED_EDIT,
+      isEditing: false,
+      draftYaml: '',
+      editBaseline: null,
+      conflictChoices: new Map(),
+      isSaving: false,
+      pendingOwnershipWarning: null,
+    });
+  }, [update]);
 
   useEffect(() => {
     const previousScope = previousScopeRef.current;
@@ -936,23 +831,25 @@ export const useYamlTransaction = ({
     // `scope` is falsy here (the guard above returned otherwise), so only the
     // transition out of a previous scope matters.
     if (previousScope) {
-      setPostApplyNotice(null);
+      update({ postApplyNotice: null });
       exitEditMode();
     }
-  }, [exitEditMode, isEditing, scope]);
+  }, [exitEditMode, isEditing, scope, update]);
 
   const handleEditorChange = useCallback(
     (value: string) => {
       if (!isEditing) {
         return;
       }
-      setDraftYaml(value);
-      setActionError(null);
-      setActionDetails([]);
-      setProtectedEditMessage(null);
-      setHasServerYamlError(false);
+      update({
+        draftYaml: value,
+        actionError: null,
+        actionDetails: [],
+        protectedEditMessage: null,
+        hasServerYamlError: false,
+      });
     },
-    [isEditing]
+    [isEditing, update]
   );
 
   const handleEnterEdit = useCallback(() => {
@@ -961,67 +858,57 @@ export const useYamlTransaction = ({
     }
     const identityForEditing = latestObjectIdentity ?? objectIdentity ?? null;
     if (!identityForEditing) {
-      setActionError('Unable to resolve object identity. Reload the tab and try again.');
-      setActionDetails([]);
+      update({
+        actionError: 'Unable to resolve object identity. Reload the tab and try again.',
+        actionDetails: [],
+      });
       return;
     }
 
-    const seedYaml = manualYamlOverride?.yaml ?? effectiveYamlContent ?? '';
-    const normalizedSeedYaml = normalizeYamlString(seedYaml);
-    const preparedDraft = prepareVisibleDraftYaml(normalizedSeedYaml);
+    const preparedDraft = prepareVisibleDraftYaml(normalizeYamlString(effectiveYamlContent));
 
-    setDraftYaml(preparedDraft);
-    setEditBaseline({ identity: identityForEditing, yaml: preparedDraft });
-    setLintError(null);
-    setActionError(null);
-    setActionDetails([]);
-    setProtectedEditMessage(null);
-    setHasRemoteDrift(false);
-    setDriftForced(false);
-    setConflictLiveObject(null);
-    setReplacedByConflict(false);
-    setConflictChoices(new Map());
-    setPostApplyNotice(null);
-    setPendingSnapshotAdoptionYaml(null);
-    setHasServerYamlError(false);
-    setLatestObjectIdentity(identityForEditing);
-    setManualYamlOverride(
-      (current) =>
-        current ?? {
-          yaml: normalizedSeedYaml,
-        }
-    );
-    setIsEditing(true);
+    update({
+      ...CLEARED_EDIT,
+      isEditing: true,
+      draftYaml: preparedDraft,
+      editBaseline: { identity: identityForEditing, yaml: preparedDraft },
+      protectedEditMessage: null,
+      conflictChoices: new Map(),
+      postApplyNotice: null,
+      latestObjectIdentity: identityForEditing,
+    });
   }, [
     canEdit,
     effectiveYamlContent,
     latestObjectIdentity,
-    manualYamlOverride,
     objectIdentity,
     prepareVisibleDraftYaml,
+    update,
   ]);
 
   const handleCancelClick = useCallback(() => {
-    if (isSaving) {
+    if (isBusy) {
       return;
     }
-    setPostApplyNotice(null);
+    update({ postApplyNotice: null });
     exitEditMode();
-  }, [exitEditMode, isSaving]);
+  }, [exitEditMode, isBusy, update]);
 
   // A conflict carries the live object: show the draft's drift from it, and
   // note a replaced object, which cannot be merged into.
   const adoptConflictLiveObject = useCallback(
     (conflict: ObjectYamlConflict) => {
-      setHasRemoteDrift(true);
-      setDriftForced(true);
-      if (conflict.code === OBJECT_REPLACED_CONFLICT_CODE) {
-        setReplacedByConflict(true);
-      }
+      update({
+        hasRemoteDrift: true,
+        driftForced: true,
+        ...(conflict.code === OBJECT_REPLACED_CONFLICT_CODE ? { replacedByConflict: true } : {}),
+      });
       if (conflict.currentYaml) {
-        setConflictLiveObject({
-          yaml: prepareVisibleDraftYaml(normalizeYamlString(conflict.currentYaml)),
-          watchedYaml: watchedYamlRef.current,
+        update({
+          conflictLiveObject: {
+            yaml: prepareVisibleDraftYaml(normalizeYamlString(conflict.currentYaml)),
+            watchedYaml: watchedYamlRef.current,
+          },
         });
         // A user read cancels a read already out, so the next watched snapshot
         // is at least as new as the conflict's object.
@@ -1030,51 +917,50 @@ export const useYamlTransaction = ({
         }
       }
     },
-    [prepareVisibleDraftYaml, scope]
+    [prepareVisibleDraftYaml, scope, update]
   );
 
   // A replaced object is explained by the drift notice; other conflicts keep
   // the backend's message and causes.
-  const showConflictText = useCallback((conflict: ObjectYamlConflict) => {
-    if (conflict.code === OBJECT_REPLACED_CONFLICT_CODE) {
-      return;
-    }
-    setActionError(conflict.message);
-    setActionDetails(conflict.causes ?? []);
-  }, []);
+  const showConflictText = useCallback(
+    (conflict: ObjectYamlConflict) => {
+      if (conflict.code === OBJECT_REPLACED_CONFLICT_CODE) {
+        return;
+      }
+      update({ actionError: conflict.message, actionDetails: conflict.causes ?? [] });
+    },
+    [update]
+  );
 
   const handleReloadMergeConflict = useCallback(
     (conflict: ObjectYamlConflict) => {
       showConflictText(conflict);
-      setHasServerYamlError(false);
+      update({ hasServerYamlError: false });
       adoptConflictLiveObject(conflict);
     },
-    [adoptConflictLiveObject, showConflictText]
+    [adoptConflictLiveObject, showConflictText, update]
   );
 
-  const handleReloadMergeError = useCallback((caughtError: unknown) => {
-    const failure = describeRequestFailure(caughtError, 'Failed to reload latest YAML.');
-    setActionError(failure.message);
-    setActionDetails(failure.causes);
-    errorHandler.handleInline(caughtError, { action: 'reloadAndMerge' });
-  }, []);
+  const handleReloadMergeError = useCallback(
+    (caughtError: unknown) => {
+      const failure = describeRequestFailure(caughtError, 'Failed to reload latest YAML.');
+      update({ actionError: failure.message, actionDetails: failure.causes });
+      errorHandler.handleInline(caughtError, { action: 'reloadAndMerge' });
+    },
+    [update]
+  );
 
   const handleReloadAndMerge = useCallback(async () => {
-    if (isSaving || !effectiveIdentity || mergeBlockedReason) {
+    if (isBusy || !effectiveIdentity || mergeBlockedReason) {
       return;
     }
 
+    // The merge replaces the draft, so nothing may be typed into it meanwhile.
+    update({ isMerging: true });
     try {
       const result = await requestPreparedYamlMerge({
         clusterId: resolvedClusterId,
-        // A field where yours was chosen starts from their value, so the
-        // merge applies yours instead of stopping on it.
-        baselineMergeYaml: driftLiveYaml
-          ? yoursFields.reduce(
-              (yaml, field) => copyDriftField(yaml, driftLiveYaml, field.path),
-              baselineMergeYaml
-            )
-          : baselineMergeYaml,
+        baselineMergeYaml: withTheirValues(baselineMergeYaml, driftLiveYaml, yoursFields),
         sourceYaml: manualYamlOverride?.yaml ?? yamlContent,
         draftYaml,
         effectiveIdentity,
@@ -1087,35 +973,26 @@ export const useYamlTransaction = ({
       const { normalizedLatestYaml, preparedLatestYaml, mergedDraftYaml, latestIdentity } =
         result.merge;
 
-      setEditBaseline({ identity: latestIdentity, yaml: preparedLatestYaml });
-      setDraftYaml(mergedDraftYaml);
-      setLatestObjectIdentity(latestIdentity);
-      setManualYamlOverride({
-        yaml: normalizedLatestYaml,
+      update({
+        ...CLEARED_EDIT,
+        isMerging: false,
+        editBaseline: { identity: latestIdentity, yaml: preparedLatestYaml },
+        draftYaml: mergedDraftYaml,
+        latestObjectIdentity: latestIdentity,
+        manualYamlOverride: { yaml: normalizedLatestYaml },
+        protectedEditMessage: null,
+        conflictChoices: new Map(),
+        postApplyNotice: null,
+        verifiedPostApply: null,
       });
-      setLintError(null);
-      setActionError(null);
-      setActionDetails([]);
-      setProtectedEditMessage(null);
-      setHasRemoteDrift(false);
-      setDriftForced(false);
-      setConflictLiveObject(null);
-      setReplacedByConflict(false);
-      setConflictChoices(new Map());
-      setPostApplyNotice(null);
-      setVerifiedPostApply(null);
-      setPendingSnapshotAdoptionYaml(null);
-      setHasServerYamlError(false);
 
       if (scope) {
-        await requestRefreshDomain({
-          domain: 'object-yaml',
-          scope,
-          reason: 'user',
-        });
+        void requestRefreshDomain({ domain: 'object-yaml', scope, reason: 'user' });
       }
     } catch (error) {
       handleReloadMergeError(error);
+    } finally {
+      update({ isMerging: false });
     }
   }, [
     baselineMergeYaml,
@@ -1124,12 +1001,13 @@ export const useYamlTransaction = ({
     effectiveIdentity,
     handleReloadMergeConflict,
     handleReloadMergeError,
-    isSaving,
+    isBusy,
     manualYamlOverride,
     mergeBlockedReason,
     prepareVisibleDraftYaml,
     resolvedClusterId,
     scope,
+    update,
     yamlContent,
     yoursFields,
   ]);
@@ -1140,27 +1018,24 @@ export const useYamlTransaction = ({
         const { latestIdentity, normalizedYaml } = await hydrateLatestObject(identity);
         const submittedYaml = sanitizeYamlForSemanticCompare(immediateYaml);
         const storedYaml = sanitizeYamlForSemanticCompare(normalizedYaml);
-        recentVerifiedSemanticYamlsRef.current = addRecentVerifiedYaml(
-          recentVerifiedSemanticYamlsRef.current,
-          verifiedPostApply
-        );
-        setVerifiedPostApply({
-          identity: latestIdentity,
-          semanticYaml: storedYaml,
+        update({
+          verifiedPostApply: { identity: latestIdentity, semanticYaml: storedYaml },
+          postApplyNotice: buildPostApplyDiffNotice(submittedYaml, storedYaml),
         });
-        setPostApplyNotice(buildPostApplyDiffNotice(submittedYaml, storedYaml));
       } catch (error) {
-        setVerifiedPostApply(null);
-        setPostApplyNotice({
-          kind: 'warning',
-          message:
-            'YAML applied, but the editor could not reload the final live object. The manifest shown here is the submitted YAML with the returned resourceVersion, not a verified live read.',
-          diff: null,
+        update({
+          verifiedPostApply: null,
+          postApplyNotice: {
+            kind: 'warning',
+            message:
+              'YAML applied, but the editor could not reload the final live object. The manifest shown here is the submitted YAML with the returned resourceVersion, not a verified live read.',
+            diff: null,
+          },
         });
         errorHandler.handleInline(error, { action: 'loadLatestObjectYAML' });
       }
     },
-    [hydrateLatestObject, verifiedPostApply]
+    [hydrateLatestObject, update]
   );
 
   // The object was replaced since editing began: keep the draft and editing
@@ -1168,33 +1043,32 @@ export const useYamlTransaction = ({
   const handleSaveConflict = useCallback(
     (conflict: ObjectYamlConflict) => {
       showConflictText(conflict);
-      setHasServerYamlError(true);
-      setPendingSnapshotAdoptionYaml(null);
+      update({ hasServerYamlError: true });
       adoptConflictLiveObject(conflict);
     },
-    [adoptConflictLiveObject, showConflictText]
+    [adoptConflictLiveObject, showConflictText, update]
   );
 
-  const handleSaveError = useCallback((caughtError: unknown) => {
-    const failure = describeRequestFailure(caughtError, 'Failed to save YAML changes.');
-    setActionError(failure.message);
-    setActionDetails(failure.causes);
-    setPostApplyNotice(null);
-    setVerifiedPostApply(null);
-    setPendingSnapshotAdoptionYaml(null);
-    setHasServerYamlError(failure.rejectsYaml);
-    errorHandler.handleInline(caughtError, { action: 'saveObjectYAML' });
-  }, []);
+  const handleSaveError = useCallback(
+    (caughtError: unknown) => {
+      const failure = describeRequestFailure(caughtError, 'Failed to save YAML changes.');
+      update({
+        actionError: failure.message,
+        actionDetails: failure.causes,
+        postApplyNotice: null,
+        verifiedPostApply: null,
+        hasServerYamlError: failure.rejectsYaml,
+      });
+      errorHandler.handleInline(caughtError, { action: 'saveObjectYAML' });
+    },
+    [update]
+  );
 
   const performSave = useCallback(
     async (identity: ObjectIdentity, validation: ValidationSuccess, baselineYaml: string) => {
-      setIsSaving(true);
-      setActionError(null);
-      setProtectedEditMessage(null);
+      update({ isSaving: true, actionError: null, protectedEditMessage: null });
 
       try {
-        const snapshotYamlBeforeSave = normalizeYamlString(yamlContent);
-        setPendingSnapshotAdoptionYaml(snapshotYamlBeforeSave);
         const applyResponse = await applyYamlOnServer(
           resolvedClusterId,
           baselineYaml,
@@ -1216,29 +1090,21 @@ export const useYamlTransaction = ({
           validation.normalizedYAML,
           appliedResourceVersion
         );
-        setLatestObjectIdentity({
-          ...identity,
-          resourceVersion: appliedResourceVersion,
-        });
-        setManualYamlOverride({
-          yaml: immediateYaml,
+        update({
+          latestObjectIdentity: { ...identity, resourceVersion: appliedResourceVersion },
+          manualYamlOverride: { yaml: immediateYaml },
         });
 
         await verifyAppliedYaml(identity, immediateYaml);
         exitEditMode();
-        setPendingSnapshotAdoptionYaml(snapshotYamlBeforeSave);
+        // Not awaited: the save is over, and the next one may start before this lands.
         if (scope) {
-          await requestRefreshDomain({
-            domain: 'object-yaml',
-            scope,
-            reason: 'user',
-          });
+          void requestRefreshDomain({ domain: 'object-yaml', scope, reason: 'user' });
         }
-        setActionDetails([]);
       } catch (error) {
         handleSaveError(error);
       } finally {
-        setIsSaving(false);
+        update({ isSaving: false });
       }
     },
     [
@@ -1248,8 +1114,8 @@ export const useYamlTransaction = ({
       handleSaveError,
       resolvedClusterId,
       scope,
+      update,
       verifyAppliedYaml,
-      yamlContent,
     ]
   );
 
@@ -1259,7 +1125,7 @@ export const useYamlTransaction = ({
     }
     const request = prepareSaveRequest({
       isEditing,
-      isSaving,
+      isBusy,
       effectiveIdentity,
       draftYaml,
       baselineMergeYaml,
@@ -1270,16 +1136,16 @@ export const useYamlTransaction = ({
       return;
     }
     if (request.kind === 'identity-error') {
-      setActionError('Unable to resolve object identity. Reload and try again.');
+      update({ actionError: 'Unable to resolve object identity. Reload and try again.' });
       return;
     }
     if (request.kind === 'validation-error') {
-      setLintError(request.message);
+      update({ lintError: request.message });
       return;
     }
     // Advisory ownership check: warn before taking ownership of fields that
     // controllers or operators manage. Never let a failed check block saving.
-    setIsSaving(true);
+    update({ isSaving: true });
     const ownershipConflicts = await checkYamlOwnershipFailOpen({
       clusterId: resolvedClusterId,
       baselineYaml: request.baselineYaml,
@@ -1288,12 +1154,14 @@ export const useYamlTransaction = ({
       resourceVersion: baselineResourceVersion ?? request.identity.resourceVersion ?? '',
     });
     if (ownershipConflicts.length > 0) {
-      setIsSaving(false);
-      setPendingOwnershipWarning({
-        conflicts: ownershipConflicts,
-        identity: request.identity,
-        validation: request.validation,
-        baselineYaml: request.baselineYaml,
+      update({
+        isSaving: false,
+        pendingOwnershipWarning: {
+          conflicts: ownershipConflicts,
+          identity: request.identity,
+          validation: request.validation,
+          baselineYaml: request.baselineYaml,
+        },
       });
       return;
     }
@@ -1303,13 +1171,14 @@ export const useYamlTransaction = ({
     baselineResourceVersion,
     draftYaml,
     effectiveIdentity,
+    isBusy,
     isEditing,
-    isSaving,
     manualYamlOverride,
     performSave,
     prepareVisibleDraftYaml,
     resolvedClusterId,
     saveBlockedReason,
+    update,
     yamlContent,
   ]);
 
@@ -1318,31 +1187,41 @@ export const useYamlTransaction = ({
       if (!driftLiveYaml) {
         return;
       }
-      setConflictChoices((current) => withChoice(current, field, 'theirs', draftYaml));
-      setDraftYaml((current) => copyDriftField(current, driftLiveYaml, field.path));
+      update((current) => ({
+        conflictChoices: withChoice(current.conflictChoices, field, 'theirs', current.draftYaml),
+        draftYaml: copyDriftField(current.draftYaml, driftLiveYaml, field.path),
+      }));
     },
-    [draftYaml, driftLiveYaml]
+    [driftLiveYaml, update]
   );
 
   const chooseYours = useCallback(
     (field: DriftField) => {
-      const recorded = conflictChoices.get(field.key);
-      if (!field.conflict && recorded) {
-        // Theirs is in the draft: put yours back.
-        setDraftYaml((current) => copyDriftField(current, recorded.yoursDraftYaml, field.path));
-      }
-      setConflictChoices((current) => withChoice(current, field, 'yours', draftYaml));
+      update((current) => {
+        const recorded = current.conflictChoices.get(field.key);
+        return {
+          conflictChoices: withChoice(current.conflictChoices, field, 'yours', current.draftYaml),
+          // Theirs is in the draft: put yours back.
+          draftYaml:
+            !field.conflict && recorded
+              ? copyDriftField(current.draftYaml, recorded.yoursDraftYaml, field.path)
+              : current.draftYaml,
+        };
+      });
     },
-    [conflictChoices, draftYaml]
+    [update]
   );
 
   const editNewObject = useCallback(() => {
-    setRestartFrom({ uid: baselineIdentity?.uid ?? null });
+    if (isBusy) {
+      return;
+    }
+    update({ restartFrom: { uid: baselineIdentity?.uid ?? null } });
     exitEditMode();
     if (scope) {
       void requestRefreshDomain({ domain: 'object-yaml', scope, reason: 'user' });
     }
-  }, [baselineIdentity?.uid, exitEditMode, scope]);
+  }, [baselineIdentity?.uid, exitEditMode, isBusy, scope, update]);
 
   // Edit the new object once the snapshot shows it (a uid other than the one
   // the discarded draft was edited from).
@@ -1354,26 +1233,31 @@ export const useYamlTransaction = ({
     if (restartFrom.uid && liveUid === restartFrom.uid) {
       return;
     }
-    setRestartFrom(null);
+    update({ restartFrom: null });
     handleEnterEdit();
-  }, [handleEnterEdit, isEditing, latestObjectIdentity, objectIdentity, restartFrom]);
+  }, [handleEnterEdit, isEditing, latestObjectIdentity, objectIdentity, restartFrom, update]);
 
   const confirmOwnershipAndSave = useCallback(async () => {
-    if (!pendingOwnershipWarning || isSaving) {
+    if (!pendingOwnershipWarning || isBusy) {
       return;
     }
     const { identity, validation, baselineYaml } = pendingOwnershipWarning;
-    setPendingOwnershipWarning(null);
+    update({ pendingOwnershipWarning: null });
     await performSave(identity, validation, baselineYaml);
-  }, [isSaving, pendingOwnershipWarning, performSave]);
+  }, [isBusy, pendingOwnershipWarning, performSave, update]);
 
   const cancelOwnershipWarning = useCallback(() => {
-    setPendingOwnershipWarning(null);
-  }, []);
+    update({ pendingOwnershipWarning: null });
+  }, [update]);
 
   const dismissPostApplyNotice = useCallback(() => {
-    setPostApplyNotice(null);
-  }, []);
+    update({ postApplyNotice: null });
+  }, [update]);
+
+  const setProtectedEditMessage = useCallback(
+    (message: string | null) => update({ protectedEditMessage: message }),
+    [update]
+  );
 
   return {
     isEditing,
@@ -1384,6 +1268,7 @@ export const useYamlTransaction = ({
     protectedEditMessage,
     setProtectedEditMessage,
     isSaving,
+    isBusy,
     effectiveYamlContent,
     hasRemoteDrift,
     driftForced,

@@ -605,7 +605,7 @@ describe('ShellTab', () => {
       truncated: false,
       detailsAvailable: true,
     }));
-    await renderShellTab({ clusterName: 'panel-cluster-name' });
+    await renderShellTab();
     // Without a session there is no container to copy from yet.
     expect(findCopyFilesButton()).toBeUndefined();
     await clickConnectButton();
@@ -614,8 +614,9 @@ describe('ShellTab', () => {
     await act(async () => requireValue(findCopyFilesButton(), 'expected Copy Files').click());
     await flush();
 
-    // The dialog names the cluster as the panel that opened it does.
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('panel-cluster-name');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      `Cluster ${alpha.clusterName}`
+    );
     // The browser opens on the shell's own pod and container, cluster included.
     expect(last(app.backend.calls('ListContainerDirectory'))).toEqual([
       { target: podTarget(alpha), container: 'app', path: '' },

@@ -45,13 +45,13 @@ func (a *RefreshCoordinator) startRefreshGeneration(
 		return nil, fmt.Errorf("refresh coordinator is nil")
 	}
 	if ctx == nil {
-		return nil, fmt.Errorf("refresh runtime unavailable for cluster %s", clusterID)
+		return nil, fmt.Errorf("refresh runtime unavailable for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID))
 	}
 	if clusterID == "" {
 		return nil, fmt.Errorf("refresh generation cluster identifier is empty")
 	}
 	if subsystem == nil || subsystem.Manager == nil {
-		return nil, fmt.Errorf("refresh manager unavailable for cluster %s", clusterID)
+		return nil, fmt.Errorf("refresh manager unavailable for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID))
 	}
 
 	clusterName := subsystem.ClusterMeta.ClusterName
@@ -83,7 +83,7 @@ func (a *RefreshCoordinator) runRefreshGenerationManager(
 	registry *domain.Registry,
 ) {
 	if err := manager.Start(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		a.logger.Warn(fmt.Sprintf("Refresh manager for cluster %s stopped: %v", clusterID, err), logsources.Refresh, clusterID, clusterName)
+		a.logger.Warn(fmt.Sprintf("Refresh manager for cluster %s stopped: %v", clusterName, err), logsources.Refresh, clusterID, clusterName)
 		return
 	}
 	// Start blocks until the reflector stores settle. Remove rows
@@ -323,10 +323,10 @@ func (a *RefreshCoordinator) shutdownRefreshGenerationManager(
 	select {
 	case err := <-done:
 		if err != nil {
-			a.logger.Warn(fmt.Sprintf("Failed to shutdown refresh manager for cluster %s: %v", clusterID, err), logsources.Refresh, clusterID, subsystem.ClusterMeta.ClusterName)
+			a.logger.Warn(fmt.Sprintf("Failed to shutdown refresh manager for cluster %s: %v", subsystem.ClusterMeta.ClusterName, err), logsources.Refresh, clusterID, subsystem.ClusterMeta.ClusterName)
 		}
 	case <-timer.C:
-		a.logger.Warn(fmt.Sprintf("Timed out waiting for refresh manager shutdown for cluster %s", clusterID), logsources.Refresh, clusterID, subsystem.ClusterMeta.ClusterName)
+		a.logger.Warn(fmt.Sprintf("Timed out waiting for refresh manager shutdown for cluster %s", subsystem.ClusterMeta.ClusterName), logsources.Refresh, clusterID, subsystem.ClusterMeta.ClusterName)
 	}
 }
 
@@ -341,7 +341,7 @@ func (a *RefreshCoordinator) rebuildForPermissionChange(ctx context.Context, clu
 		return nil
 	})
 	if err != nil {
-		a.logger.Warn(fmt.Sprintf("Permission refresh replacement for cluster %s failed: %v", clusterID, err), logsources.Refresh, clusterID, expected.ClusterMeta.ClusterName)
+		a.logger.Warn(fmt.Sprintf("Permission refresh replacement for cluster %s failed: %v", expected.ClusterMeta.ClusterName, err), logsources.Refresh, clusterID, expected.ClusterMeta.ClusterName)
 	}
 }
 

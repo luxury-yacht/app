@@ -123,7 +123,7 @@ func TestCloseClusterCleansRuntimeOperationsAndUpdatesSelection(t *testing.T) {
 		Path:    selection.Path,
 		Context: selection.Context,
 	}}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(selection).ID
+	clusterID := clusterMetaForSelection(selection).ID
 	app.Workspace.selectedKubeconfigs = []string{selection.String()}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {

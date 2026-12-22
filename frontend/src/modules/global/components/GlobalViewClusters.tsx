@@ -1,3 +1,4 @@
+import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
 import { isConfirmedAuthFailure, useAuthError } from '@core/contexts/AuthErrorContext';
 import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import type { ClusterLifecycleState } from '@core/contexts/clusterLifecycleState';
@@ -7,6 +8,7 @@ import { useScopedRefreshDomainLifecycle } from '@core/data-access/useScopedRefr
 import { canActivateClusterOverviewRefresh } from '@core/refresh/clusterOverviewLifecycle';
 import { clusterOverviewCpuValue, clusterOverviewMemoryValue } from '@core/resource-metrics';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
+import { clusterFileLabel } from '@modules/kubernetes/config/kubeconfigSelection';
 import { boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
@@ -159,9 +161,24 @@ const createClusterResourceColumn = (
   };
 };
 
+/** The cells an unread overview leaves empty. */
+const overviewCells = (overview: ClusterOverviewPayload | undefined) => ({
+  clusterType: overview?.clusterType || '—',
+  clusterVersion: overview?.clusterVersion || '—',
+  readyNodes: overview?.readyNodes ?? null,
+  totalNodes: overview?.totalNodes ?? null,
+  notReadyNodes: overview?.notReadyNodes ?? null,
+  readyPods: overview?.readyPods ?? null,
+  totalPods: overview?.totalPods ?? null,
+  failingPods: overview?.failingPods ?? null,
+  pendingPods: overview?.pendingPods ?? null,
+  totalNamespaces: overview?.totalNamespaces ?? null,
+});
+
 const GlobalViewClusters: React.FC = () => {
   const { selectedKubeconfigs, kubeconfigsLoading, getClusterMeta, setActiveKubeconfig } =
     useKubeconfig();
+  const resolveClusterName = useClusterNameResolver();
   const { getClusterState } = useClusterLifecycle();
   const { getClusterAuthState } = useAuthError();
   const { setClusterNavigationTarget, activateClusterWorkspace } = useViewState();
@@ -175,6 +192,7 @@ const GlobalViewClusters: React.FC = () => {
         if (!meta.id) {
           return [];
         }
+        const clusterName = resolveClusterName(meta.id) ?? meta.id;
         const lifecycle = getClusterState(meta.id);
         const auth = getClusterAuthState(meta.id);
         const connection = connectionFor(
@@ -190,27 +208,25 @@ const GlobalViewClusters: React.FC = () => {
           {
             kind: 'Cluster',
             clusterId: meta.id,
-            clusterName: meta.name || meta.id,
-            name: meta.name || meta.id,
+            clusterName,
+            name: clusterName,
             selection,
             connection,
-            clusterType: overview?.clusterType || '—',
-            clusterVersion: overview?.clusterVersion || '—',
-            readyNodes: overview?.readyNodes ?? null,
-            totalNodes: overview?.totalNodes ?? null,
-            notReadyNodes: overview?.notReadyNodes ?? null,
-            readyPods: overview?.readyPods ?? null,
-            totalPods: overview?.totalPods ?? null,
-            failingPods: overview?.failingPods ?? null,
-            pendingPods: overview?.pendingPods ?? null,
-            totalNamespaces: overview?.totalNamespaces ?? null,
+            ...overviewCells(overview),
             metrics: metricsLabel(metrics),
             overview,
             metricsInfo: metrics,
           },
         ];
       }),
-    [getClusterAuthState, getClusterMeta, getClusterState, overviewStates, selectedKubeconfigs]
+    [
+      getClusterAuthState,
+      getClusterMeta,
+      getClusterState,
+      overviewStates,
+      resolveClusterName,
+      selectedKubeconfigs,
+    ]
   );
 
   const refreshTargets = useMemo(
@@ -224,9 +240,9 @@ const GlobalViewClusters: React.FC = () => {
         ) {
           return [];
         }
-        return [{ clusterId: meta.id, label: meta.name || meta.id }];
+        return [{ clusterId: meta.id, label: resolveClusterName(meta.id) ?? meta.id }];
       }),
-    [getClusterAuthState, getClusterMeta, getClusterState, selectedKubeconfigs]
+    [getClusterAuthState, getClusterMeta, getClusterState, resolveClusterName, selectedKubeconfigs]
   );
 
   const navigateToOverview = useCallback(
@@ -354,7 +370,7 @@ const GlobalViewClusters: React.FC = () => {
     filterAccessors: {
       getSearchText: (row) => [
         row.name,
-        row.clusterId,
+        clusterFileLabel(row.selection, selectedKubeconfigs),
         row.clusterType,
         row.clusterVersion,
         row.connection,

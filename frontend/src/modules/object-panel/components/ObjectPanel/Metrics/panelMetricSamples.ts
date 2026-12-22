@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { AppendPanelMetricSample } from '@/core/backend-api';
 import type { panelmetrics } from '@/core/backend-api/models';
 import { readPanelMetricSeries, requestData } from '@/core/data-access';
+import { clusterReadScope } from '@/core/refresh/clusterScope';
 import type { ResourceMetricValues } from '@/core/resource-metrics';
 import { reportOperationalError } from '@/utils/errorHandler';
 import type { LiveMetricSample } from './metricsTabModel';
@@ -108,7 +109,7 @@ const createSeriesReader = (
       reason: afterT === 0 ? 'foreground' : 'stream-signal',
       adapter: 'rpc-read',
       label: 'Panel Metric Series',
-      scope: `${clusterId}:${panelId}`,
+      scope: clusterReadScope(clusterId),
       read: () => readPanelMetricSeries(clusterId, panelId, afterT),
     });
     const response = result.status === 'executed' ? result.data : null;

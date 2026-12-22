@@ -61,6 +61,56 @@ func TestGetPodPropagatesError(t *testing.T) {
 	}
 }
 
+// The kubelet reports container statuses sorted by name, which need not be the
+// order the spec lists them in.
+func TestPodDetailsPairEachContainerWithItsOwnStatus(t *testing.T) {
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	crashing := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-0", Namespace: "team-a"},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "migrate"}, {Name: "fetch"}},
+			Containers:     []corev1.Container{{Name: "web"}, {Name: "istio-proxy"}, {Name: "late"}},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{Name: "fetch", RestartCount: 1, State: running},
+				{Name: "migrate", RestartCount: 4, State: crashing},
+			},
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "istio-proxy", Ready: true, State: running},
+				{Name: "web", RestartCount: 12, State: crashing},
+			},
+		},
+	}
+	details, err := GetPod(context.Background(), common.Dependencies{
+		Logger: applog.Noop, KubernetesClient: fake.NewClientset(pod),
+	}, "team-a", "web-0", true)
+	require.NoError(t, err)
+
+	type status struct {
+		name, state, reason string
+		ready               bool
+		restarts            int32
+	}
+	statuses := func(containers []restypes.PodDetailInfoContainer) []status {
+		var out []status
+		for _, c := range containers {
+			out = append(out, status{c.Name, c.State, c.StateReason, c.Ready, c.RestartCount})
+		}
+		return out
+	}
+	require.Equal(t, []status{
+		{"web", "waiting", "CrashLoopBackOff", false, 12},
+		{"istio-proxy", "running", "", true, 0},
+		{"late", "", "", false, 0},
+	}, statuses(details.Containers))
+	require.Equal(t, []status{
+		{"migrate", "waiting", "CrashLoopBackOff", false, 4},
+		{"fetch", "running", "", false, 1},
+	}, statuses(details.InitContainers))
+}
+
 func TestDeletePodSucceeds(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -461,7 +511,7 @@ func TestBuildContainerDetailsFormatsPortsAndVolumes(t *testing.T) {
 		},
 	}}
 
-	detail := buildContainerDetails(container, statuses, 0)
+	detail := buildContainerDetails(container, statuses)
 	require.Equal(t, []string{"8080 (http)", "9090/UDP"}, detail.Ports)
 	require.Equal(t, []string{"cfg -> /etc/config (ro) [default]"}, detail.VolumeMounts)
 	require.Equal(t, map[string]string{"ENV": "prod", "FROM_SECRET": "secret:secret/token"}, detail.Environment)
@@ -471,30 +521,29 @@ func TestBuildContainerDetailsStatusVariants(t *testing.T) {
 	tests := []struct {
 		name     string
 		statuses []corev1.ContainerStatus
-		index    int
 		want     restypes.PodDetailInfoContainer
 	}{
 		{name: "missing status", want: restypes.PodDetailInfoContainer{}},
 		{
 			name: "running",
 			statuses: []corev1.ContainerStatus{{
-				Ready: true, RestartCount: 3,
+				Name: "app", Ready: true, RestartCount: 3,
 				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 			}},
 			want: restypes.PodDetailInfoContainer{Ready: true, RestartCount: 3, State: "running"},
 		},
 		{
 			name: "waiting",
-			statuses: []corev1.ContainerStatus{{}, {
-				RestartCount: 4,
-				State:        corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "BackOff", Message: "retrying"}},
+			statuses: []corev1.ContainerStatus{{Name: "other"}, {
+				Name: "app", RestartCount: 4,
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "BackOff", Message: "retrying"}},
 			}},
-			index: 1,
-			want:  restypes.PodDetailInfoContainer{RestartCount: 4, State: "waiting", StateReason: "BackOff", StateMessage: "retrying"},
+			want: restypes.PodDetailInfoContainer{RestartCount: 4, State: "waiting", StateReason: "BackOff", StateMessage: "retrying"},
 		},
 		{
 			name: "terminated",
 			statuses: []corev1.ContainerStatus{{
+				Name:  "app",
 				State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed", Message: "done"}},
 			}},
 			want: restypes.PodDetailInfoContainer{State: "terminated", StateReason: "Completed", StateMessage: "done"},
@@ -503,7 +552,7 @@ func TestBuildContainerDetailsStatusVariants(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildContainerDetails(corev1.Container{}, tt.statuses, tt.index)
+			got := buildContainerDetails(corev1.Container{Name: "app"}, tt.statuses)
 			require.Equal(t, tt.want.Ready, got.Ready)
 			require.Equal(t, tt.want.RestartCount, got.RestartCount)
 			require.Equal(t, tt.want.State, got.State)
@@ -516,9 +565,9 @@ func TestBuildContainerDetailsStatusVariants(t *testing.T) {
 
 func TestBuildContainerDetailsRunningStartTime(t *testing.T) {
 	startedAt := metav1.NewTime(time.Now().Add(-time.Minute))
-	detail := buildContainerDetails(corev1.Container{}, []corev1.ContainerStatus{{
-		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: startedAt}},
-	}}, 0)
+	detail := buildContainerDetails(corev1.Container{Name: "app"}, []corev1.ContainerStatus{{
+		Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: startedAt}},
+	}})
 
 	require.Equal(t, "running", detail.State)
 	require.NotEmpty(t, detail.StartedAt)
@@ -534,7 +583,7 @@ func TestBuildContainerDetailsFormatsEveryEnvironmentSource(t *testing.T) {
 		{Name: "EMPTY"},
 	}}
 
-	detail := buildContainerDetails(container, nil, 0)
+	detail := buildContainerDetails(container, nil)
 
 	require.Equal(t, map[string]string{
 		"LITERAL": "value",
@@ -616,7 +665,7 @@ func TestBuildContainerDetailsFormatsProbes(t *testing.T) {
 			},
 		},
 	}
-	detail := buildContainerDetails(container, nil, 0)
+	detail := buildContainerDetails(container, nil)
 	require.Equal(t, "probe", detail.Name)
 }
 

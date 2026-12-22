@@ -126,8 +126,7 @@ func (a *WorkspaceCoordinator) restoreKubeconfigSelection() {
 func (a *WorkspaceCoordinator) publishConnectedClusterSelections(ctx context.Context, selections []kubeconfigSelection) error {
 	connected := make([]kubeconfigSelection, 0, len(selections))
 	for _, selection := range selections {
-		meta := a.clusterRuntime.clusterMetaForSelection(selection)
-		if a.clusterRuntime.clusterClientsForID(meta.ID) != nil || a.clusterRuntime.clusterClientsForSelection(selection) != nil {
+		if a.clusterRuntime.clusterClientsForID(clusterMetaForSelection(selection).ID) != nil {
 			connected = append(connected, selection)
 		}
 	}

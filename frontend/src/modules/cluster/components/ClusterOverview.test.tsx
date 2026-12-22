@@ -348,6 +348,22 @@ describe('ClusterOverview', () => {
     expect(overviewReads()).toContain(overviewScope(prod));
   });
 
+  it('titles the page with the kubeconfig file while another open cluster shares the name', async () => {
+    const other = app.cluster({ name: 'other', context: 'dev' });
+    app.namespaces(other, ['team-a']);
+    app.startScreen(other);
+    view = await app.mountApp();
+    const title = () => view.container.querySelector('h1')?.textContent;
+
+    expect(title()).toBe('dev:dev');
+    await view.selectCluster(other);
+    expect(title()).toBe('other:dev');
+
+    await act(async () => view.owners().kubeconfig.closeKubeconfig(dev.selection));
+    await app.settle();
+    expect(title()).toBe('dev');
+  });
+
   it('reconciles the overview once and reports auto-refresh as paused when it is off', async () => {
     app.preferences({ autoRefreshEnabled: false });
     serveOverview(dev, { totalNodes: 3 });

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { clusterDisplayNames } from './clusterDisplayName';
 import { clusterWorkspaceStore } from './clusterWorkspaceStore';
 
 export const useClusterWorkspaceSnapshot = () => {
@@ -11,12 +12,11 @@ export const useClusterWorkspaceSnapshot = () => {
 };
 
 export const useClusterNameResolver = () => {
-  const snapshot = useClusterWorkspaceSnapshot();
+  const { clusters } = useClusterWorkspaceSnapshot();
+  const names = useMemo(() => clusterDisplayNames(clusters), [clusters]);
   return useCallback(
-    (clusterId: string | null | undefined): string | undefined => {
-      const normalized = clusterId?.trim();
-      return normalized ? snapshot.clusters.get(normalized)?.clusterName || undefined : undefined;
-    },
-    [snapshot.clusters]
+    (clusterId: string | null | undefined): string | undefined =>
+      names.get(clusterId?.trim() ?? '') || undefined,
+    [names]
   );
 };

@@ -67,8 +67,8 @@ func TestClusterTabCloseRetiresAPIClientsAndDiagnostics(t *testing.T) {
 				{Name: "closing", Path: closing.Path, Context: closing.Context},
 				{Name: "survivor", Path: survivor.Path, Context: survivor.Context},
 			}
-			closingID := runtime.clusterMetaForSelection(closing).ID
-			survivorID := runtime.clusterMetaForSelection(survivor).ID
+			closingID := clusterMetaForSelection(closing).ID
+			survivorID := clusterMetaForSelection(survivor).ID
 			selections := []string{closing.String()}
 			var retained *clusterClients
 			var retainedDiagnostics []KubernetesAPIClientDiagnostics

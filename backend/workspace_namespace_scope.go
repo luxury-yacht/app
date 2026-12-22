@@ -77,7 +77,7 @@ func (a *WorkspaceCoordinator) requestClusterScopeRebuild(clusterID string) {
 	if !a.tryQueueScopeRebuild(clusterID) {
 		return
 	}
-	a.runSelectionMutationAsync(fmt.Sprintf("cluster-scope-rebuild:%s", clusterID), func(_ *selectionMutation) error {
+	a.runSelectionMutationAsync(fmt.Sprintf("cluster-scope-rebuild:%s", a.clusterRuntime.clusterLabelForID(clusterID)), func(_ *selectionMutation) error {
 		return a.clusterRuntime.runQueuedClusterOperation(context.Background(), clusterID, func(opCtx context.Context) error {
 			// From here on this rebuild may already be reading the previous
 			// scope, so a new edit must queue a fresh rebuild.

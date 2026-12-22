@@ -210,7 +210,7 @@ func governorTestApp(t *testing.T, selections []kubeconfigSelection, keepWarm in
 
 	clusterIDs := make([]string, 0, len(selections))
 	for _, sel := range selections {
-		meta := app.ClusterRuntime.clusterMetaForSelection(sel)
+		meta := clusterMetaForSelection(sel)
 		clusterIDs = append(clusterIDs, meta.ID)
 		app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
 			meta:              meta,
@@ -778,7 +778,7 @@ func TestReconcileGovernorDropsClosedClusterTier(t *testing.T) {
 	}
 	app, ids := governorTestApp(t, selections, 2)
 	a, b := ids[0], ids[1]
-	closedC := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: "/p/c", Context: "c"}).ID
+	closedC := clusterMetaForSelection(kubeconfigSelection{Path: "/p/c", Context: "c"}).ID
 
 	app.Refresh.governorVisible = a
 	app.Refresh.governorMRU = []string{a, b, closedC}

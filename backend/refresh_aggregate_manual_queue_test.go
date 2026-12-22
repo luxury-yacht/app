@@ -107,10 +107,10 @@ func TestAggregateManualQueueStatusReflectsChildFailure(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, refresh.JobStateFailed, aggStatus.State)
 	require.NotNil(t, aggStatus.Error)
-	require.Contains(t, aggStatus.Error.Message, "cluster-a")
 	require.Equal(t, errorstatus.ReasonForbidden, aggStatus.Error.Reason)
+	// The interface shows this message, and a cluster ID in it would be a hash.
 	for _, child := range queueA.jobs {
-		require.NotContains(t, child.Error.Message, "cluster-a", "the child's status stays unprefixed")
+		require.Equal(t, child.Error.Message, aggStatus.Error.Message)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestAggregateManualQueueStatusKeepsChildProgressAndAggregateIdentity(t *tes
 			require.True(t, ok)
 			require.Equal(t, refresh.JobStateFailed, missing.State)
 			require.NotNil(t, missing.Error)
-			require.Equal(t, "cluster cluster-a job missing", missing.Error.Message)
+			require.NotContains(t, missing.Error.Message, "cluster-a")
 			require.Zero(t, missing.LatestVersion)
 			require.Zero(t, missing.StartedAt)
 			require.Zero(t, missing.FinishedAt)

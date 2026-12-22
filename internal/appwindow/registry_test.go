@@ -1385,6 +1385,10 @@ func (b *recordingLifecycleBackend) NamedWorkspaceAvailableClusters() ([]string,
 	return b.availableWorkspaceClusters, nil
 }
 
+func (b *recordingLifecycleBackend) ClusterLabel(clusterID string) string {
+	return "label of " + clusterID
+}
+
 // readyAppWindow marks an app window whose native runtime is up and whose
 // renderer has acknowledged that it can answer registry requests.
 func (r *Registry) markRendererReady(name string) {

@@ -284,6 +284,25 @@ const clickMenuItem = async (label: string) => {
 };
 
 describe('ObjectDiffModal', () => {
+  it('tells apart two open clusters that share a name', async () => {
+    const other = app.cluster({ name: 'other', context: 'alpha', open: false });
+    app.namespaces(other, ['apps']);
+    app.startScreen(other);
+    await act(async () => {
+      app.events.emit('kubeconfig:available-changed');
+    });
+    await app.settle();
+    await act(async () => view.owners().kubeconfig.openKubeconfig(other.selection));
+    await app.settle();
+    await openDiff();
+    await act(async () => control('Left cluster').click());
+
+    const options = [...document.querySelectorAll('.dropdown-option')].map((option) =>
+      option.textContent?.trim()
+    );
+    expect(options).toEqual(['dev:alpha', 'beta', 'other:alpha']);
+  });
+
   it('operates its selectors from the keyboard and closes on the second Escape', async () => {
     await openDiff();
     const close = control('Close object diff');

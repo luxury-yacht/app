@@ -5,6 +5,8 @@
  * Handles rendering and interactions for the shared components.
  */
 
+import { useKubeconfigsByClusterId } from '@modules/kubernetes/config/KubeconfigContext';
+import { kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
 import {
   DropdownFilterOption,
@@ -97,53 +99,47 @@ const appendLogDeltas = (
   return keepNewest ? keepNewestLogs(appended) : appended;
 };
 
-const getLogScopeValue = (log: LogEntry) => {
+interface LogCluster {
+  fileName: string;
+  context: string;
+}
+
+/** Names each listed cluster's log lines by kubeconfig file and context. */
+function useLogClusters(): ReadonlyMap<string, LogCluster> {
+  const kubeconfigs = useKubeconfigsByClusterId();
+  return useMemo(() => {
+    const configs = [...kubeconfigs];
+    const selections = configs.map(([, { path, context }]) => `${path}:${context}`);
+    return new Map(
+      configs.map(([clusterId, { context }], index) => [
+        clusterId,
+        { fileName: kubeconfigFileName(selections[index], selections), context },
+      ])
+    );
+  }, [kubeconfigs]);
+}
+
+type LogClusters = ReturnType<typeof useLogClusters>;
+
+const getLogScopeValue = (log: LogEntry) =>
+  log.clusterId?.trim() || log.clusterName?.trim() || GLOBAL_LOG_SCOPE_VALUE;
+
+const getLogScopeLabel = (log: LogEntry, clusters: LogClusters) => {
   const clusterId = log.clusterId?.trim() ?? '';
-  const clusterName = log.clusterName?.trim() ?? '';
-  return clusterId || clusterName || GLOBAL_LOG_SCOPE_VALUE;
+  return (
+    log.clusterName?.trim() ||
+    clusters.get(clusterId)?.context ||
+    clusterId ||
+    GLOBAL_LOG_SCOPE_LABEL
+  );
 };
 
-const getLogScopeLabel = (log: LogEntry) =>
-  log.clusterName?.trim() || log.clusterId?.trim() || GLOBAL_LOG_SCOPE_LABEL;
-
-const buildClusterOption = (log: LogEntry) => {
-  const clusterId = log.clusterId?.trim() ?? '';
-  const clusterName = log.clusterName?.trim() ?? '';
-  const value = getLogScopeValue(log);
-
-  let fileName = '';
-  let context = '';
-
-  if (clusterId && clusterName && clusterId !== clusterName) {
-    const contextSuffix = `:${clusterName}`;
-    if (clusterId.endsWith(contextSuffix) && clusterId.length > contextSuffix.length) {
-      fileName = clusterId.slice(0, -contextSuffix.length);
-      context = clusterName;
-    } else if (clusterId.includes(':')) {
-      const separatorIndex = clusterId.lastIndexOf(':');
-      fileName = clusterId.slice(0, separatorIndex);
-      context = clusterId.slice(separatorIndex + 1);
-    } else {
-      fileName = clusterId;
-      context = clusterName;
-    }
-  } else if (clusterId.includes(':')) {
-    const separatorIndex = clusterId.lastIndexOf(':');
-    fileName = clusterId.slice(0, separatorIndex);
-    context = clusterId.slice(separatorIndex + 1);
-  } else {
-    context = clusterName || clusterId;
-  }
-
-  const label = fileName && context ? `${fileName}:${context}` : context || GLOBAL_LOG_SCOPE_LABEL;
-
+const buildClusterOption = (log: LogEntry, clusters: LogClusters) => {
+  const cluster = clusters.get(log.clusterId?.trim() ?? '');
   return {
-    value,
-    label,
-    metadata: {
-      fileName,
-      context,
-    },
+    value: getLogScopeValue(log),
+    label: cluster ? `${cluster.fileName}:${cluster.context}` : getLogScopeLabel(log, clusters),
+    metadata: { fileName: cluster?.fileName ?? '', context: cluster?.context ?? '' },
   };
 };
 
@@ -201,7 +197,7 @@ const renderLogFilterOption = (option: { value: string; label: string }, isSelec
   <DropdownFilterOption label={option.label} state={dropdownFilterOptionState(isSelected)} />
 );
 
-function matchesLogSearch(log: LogEntry, text: string, scope: string): boolean {
+function matchesLogSearch(log: LogEntry, text: string, clusters: LogClusters): boolean {
   if (!text.trim()) {
     return true;
   }
@@ -209,9 +205,8 @@ function matchesLogSearch(log: LogEntry, text: string, scope: string): boolean {
   return (
     log.message.toLowerCase().includes(search) ||
     Boolean(log.source?.toLowerCase().includes(search)) ||
-    Boolean(log.clusterId?.toLowerCase().includes(search)) ||
-    Boolean(log.clusterName?.toLowerCase().includes(search)) ||
-    (scope === GLOBAL_LOG_SCOPE_VALUE && GLOBAL_LOG_SCOPE_LABEL.toLowerCase().includes(search))
+    getLogScopeLabel(log, clusters).toLowerCase().includes(search) ||
+    buildClusterOption(log, clusters).label.toLowerCase().includes(search)
   );
 }
 
@@ -223,6 +218,7 @@ interface AppLogsPanelProps {
 function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   // Local to this panel, like a Logs tab's: stopping holds the shown lines, starting catches up.
+  const logClusters = useLogClusters();
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [isTailFollowing, setIsTailFollowing] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -366,7 +362,7 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
     const seen = new Set<string>();
     const options: Array<ReturnType<typeof buildClusterOption>> = [];
     logs.forEach((log) => {
-      const option = buildClusterOption(log);
+      const option = buildClusterOption(log, logClusters);
       if (seen.has(option.value)) {
         return;
       }
@@ -383,7 +379,7 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
       return left.label.localeCompare(right.label);
     });
     return options;
-  }, [logs]);
+  }, [logClusters, logs]);
 
   const handleComponentDropdownChange = useCallback(
     (value: string | string[]) => {
@@ -513,9 +509,9 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
         if (!filterSelectionMatches(clusterFilter, clusterValue, 'exact')) {
           return false;
         }
-        return matchesLogSearch(log, textFilter, clusterValue);
+        return matchesLogSearch(log, textFilter, logClusters);
       }),
-    [clusterFilter, componentFilter, logLevelFilter, logs, textFilter]
+    [clusterFilter, componentFilter, logClusters, logLevelFilter, logs, textFilter]
   );
 
   const logRows = useMemo<AppLogRow[]>(
@@ -551,9 +547,9 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
       logFieldColumn({
         key: 'cluster',
         header: 'Cluster',
-        value: (log) => `[${getLogScopeLabel(log)}]`,
+        value: (log) => `[${getLogScopeLabel(log, logClusters)}]`,
         className: () => 'log-cluster',
-        sampleKey: getLogScopeLabel,
+        sampleKey: (log) => getLogScopeLabel(log, logClusters),
       }),
       logFieldColumn({
         key: 'message',
@@ -563,7 +559,7 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
         sampleKey: (log) => String(log.message.length),
       }),
     ],
-    [formatTimestamp]
+    [formatTimestamp, logClusters]
   );
 
   const toggleRow = useCallback((rowKey: string) => {
@@ -658,11 +654,11 @@ function AppLogsPanel({ isOpen, onClose }: Readonly<AppLogsPanelProps>) {
           const timestamp = formatTimestamp(log.timestamp);
           const level = log.level.toUpperCase().padEnd(5);
           const source = log.source ? `[${log.source}] ` : '';
-          const clusterPart = `[${getLogScopeLabel(log)}] `;
+          const clusterPart = `[${getLogScopeLabel(log, logClusters)}] `;
           return `${timestamp} ${level} ${source}${clusterPart}${log.message}`;
         })
         .join('\n'),
-    [filteredLogs, formatTimestamp]
+    [filteredLogs, formatTimestamp, logClusters]
   );
   const { downloadItem } = useLogDownloadMenu({
     getText: getDownloadText,

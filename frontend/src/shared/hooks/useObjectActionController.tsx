@@ -271,14 +271,17 @@ const extractDesiredReplicas = (object: ObjectActionData): number => {
   return Number.isFinite(candidate) ? clampReplicas(candidate) : 0;
 };
 
-const portForwardTargetFor = (object: ObjectActionData): PortForwardTarget => ({
+const portForwardTargetFor = (
+  object: ObjectActionData,
+  clusterName: string
+): PortForwardTarget => ({
   kind: object.kind,
   group: object.group,
   version: object.version,
   name: object.name,
   namespace: object.namespace ?? '',
   clusterId: object.clusterId,
-  clusterName: object.clusterName ?? '',
+  clusterName,
   ports: [],
 });
 
@@ -631,7 +634,9 @@ const buildDefaultActionHandlers = (
     onDelete: () => setters.setDeleteTarget(object),
     onPortForward: () => {
       try {
-        setters.setPortForwardTarget(portForwardTargetFor(object));
+        const clusterName =
+          setters.resolveClusterName(object.clusterId) ?? object.clusterName ?? object.clusterId;
+        setters.setPortForwardTarget(portForwardTargetFor(object, clusterName));
       } catch (error) {
         errorHandler.handle(error, {
           action: 'portForward',

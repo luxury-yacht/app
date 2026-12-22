@@ -78,7 +78,13 @@ users:
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPaths([]string{path}))
 	window := registry.Create(true).Name()
-	healthy, slow := "config:healthy", "config:slow"
+	discovered, err := runtime.ClusterRuntime.GetKubeconfigs()
+	require.NoError(t, err)
+	ids := make(map[string]string)
+	for _, kubeconfig := range discovered.Kubeconfigs {
+		ids[kubeconfig.Context] = kubeconfig.ClusterID
+	}
+	healthy, slow := ids["healthy"], ids["slow"]
 	result := runtime.Workspace.ApplyClusterWorkspace(backend.ClusterWorkspaceCommand{
 		WindowID: window, UpdateSelectedKubeconfigs: true,
 		SelectedKubeconfigs: []string{path + ":healthy"}, VisibleClusterID: healthy,

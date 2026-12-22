@@ -99,7 +99,7 @@ func (m *ClusterRuntimeManager) resolveClusterDependencies(clusterID string) (co
 
 	deps, ok := m.resourceDependenciesForClusterID(trimmed)
 	if !ok {
-		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", trimmed))
+		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", m.clusterLabelForID(trimmed)))
 	}
 	deps.Logger = applog.OperationScoped(deps.Logger, applog.NextOperationID("wails"))
 

@@ -332,6 +332,11 @@ export interface KubeconfigInfo {
     "context": string;
 
     /**
+     * Opaque cluster ID, unique across kubeconfig files
+     */
+    "clusterId": string;
+
+    /**
      * Whether this is from the default config file
      */
     "isDefault": boolean;

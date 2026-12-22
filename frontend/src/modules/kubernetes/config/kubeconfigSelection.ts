@@ -3,6 +3,7 @@ import {
   getClusterTabOrder,
   getNextClusterTabSelectionAfterClose,
 } from '@core/persistence/clusterTabOrder';
+import type { ClusterWorkspaceWireState } from '@/core/cluster-workspace/clusterWorkspaceStore';
 
 const hasWindowsDrivePrefix = (value: string): boolean => {
   if (!value || value.length < 2) {
@@ -35,31 +36,73 @@ const splitSelectionComponents = (selection: string): { path: string; context: s
   };
 };
 
-export const resolveClusterMeta = (selection: string, configs: types.KubeconfigInfo[]) => {
-  const trimmed = selection.trim();
-  if (!trimmed) {
-    return { id: '', name: '' };
-  }
+/** A kubeconfig context and the cluster ID the backend assigned it (clusterIDFor). */
+export type KnownKubeconfig = Pick<types.KubeconfigInfo, 'path' | 'context' | 'clusterId'>;
 
-  const { path, context } = splitSelectionComponents(trimmed);
-
+// A context the backend has not reported has no ID, so nothing can act on it.
+export const resolveClusterMeta = (selection: string, configs: readonly KnownKubeconfig[]) => {
+  const { path, context } = splitSelectionComponents(selection);
   const match = configs.find((config) => config.path === path && config.context === context);
-  if (match) {
-    return { id: `${match.name}:${match.context}`, name: match.context };
-  }
+  return { id: match?.clusterId ?? '', name: context };
+};
 
-  const pathParts = path.split(/[/\\]/);
-  const filename = pathParts[pathParts.length - 1] ?? '';
-  if (!filename && !context) {
-    return { id: '', name: '' };
+/** The contexts the backend's open clusters use, whether discovery lists them or not. */
+export const openKubeconfigs = (
+  clusters: ClusterWorkspaceWireState['clusters'] | undefined
+): KnownKubeconfig[] =>
+  Object.entries(clusters ?? {}).flatMap(([clusterId, cluster]) =>
+    cluster?.kubeconfig ? [{ ...splitSelectionComponents(cluster.kubeconfig), clusterId }] : []
+  );
+
+/** Adds newly reported contexts to the ones already seen. */
+export const rememberKubeconfigs = (
+  known: readonly KnownKubeconfig[],
+  reported: readonly KnownKubeconfig[]
+): KnownKubeconfig[] => {
+  const byClusterId = new Map<string, KnownKubeconfig>();
+  for (const config of [...reported, ...known]) {
+    if (!byClusterId.has(config.clusterId)) {
+      byClusterId.set(config.clusterId, config);
+    }
   }
-  if (!context) {
-    return { id: filename, name: '' };
+  return [...byClusterId.values()];
+};
+
+/**
+ * A selection's file name, or its full path when another of `selections` has
+ * the same file name and context.
+ */
+export const kubeconfigFileName = (selection: string, selections: Iterable<string>): string => {
+  const parse = (value: string) => {
+    const { path, context } = splitSelectionComponents(value);
+    return { path, context, file: path.split(/[/\\]/).pop() ?? path };
+  };
+  const own = parse(selection);
+  const isShared = [...selections].some((other) => {
+    const { context, file } = parse(other);
+    return other !== selection && file === own.file && context === own.context;
+  });
+  return isShared ? own.path : own.file;
+};
+
+/** `file:context` for a selection, with the file named by kubeconfigFileName. */
+export const clusterFileLabel = (selection: string, selections: Iterable<string>): string =>
+  `${kubeconfigFileName(selection, selections)}:${splitSelectionComponents(selection).context}`;
+
+/** Each selection's cluster name: its context, or clusterFileLabel when the context repeats. */
+export const clusterLabels = (selections: readonly string[]): ReadonlyMap<string, string> => {
+  const contextOf = (selection: string) => splitSelectionComponents(selection).context;
+  const counts = new Map<string, number>();
+  for (const context of selections.map(contextOf)) {
+    counts.set(context, (counts.get(context) ?? 0) + 1);
   }
-  if (!filename) {
-    return { id: context, name: context };
-  }
-  return { id: `${filename}:${context}`, name: context };
+  return new Map(
+    selections.map((selection) => {
+      const context = contextOf(selection);
+      const isUnique = context && counts.get(context) === 1;
+      return [selection, isUnique ? context : clusterFileLabel(selection, selections)];
+    })
+  );
 };
 
 // Selection identity includes the full path and context; equal context names
@@ -71,7 +114,7 @@ export const normalizeSelections = (selections: string[]): string[] => {
 
 export const selectedClusterIdsFor = (
   selections: string[],
-  configs: types.KubeconfigInfo[]
+  configs: readonly KnownKubeconfig[]
 ): string[] => {
   const ids = selections.map((selection) => resolveClusterMeta(selection, configs).id);
   return [...new Set(ids.filter(Boolean))];
@@ -143,7 +186,7 @@ export const buildSelectionTransitionPlan = (
   previousActive: string,
   normalizedSelections: string[],
   activeSelection: string | undefined,
-  configs: types.KubeconfigInfo[]
+  configs: readonly KnownKubeconfig[]
 ): SelectionTransitionPlan => {
   const nextActive = resolveNextActiveSelection(
     previousSelections,

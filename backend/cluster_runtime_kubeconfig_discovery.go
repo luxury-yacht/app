@@ -139,6 +139,7 @@ func (m *ClusterRuntimeManager) appendKubeconfigFromFile(path string, name strin
 			Name:             name,
 			Path:             cleanedPath,
 			Context:          contextName,
+			ClusterID:        clusterIDFor(cleanedPath, contextName),
 			IsDefault:        isDefault,
 			IsCurrentContext: contextName == config.CurrentContext,
 			Invalid:          invalid,

@@ -71,27 +71,6 @@ func (m *ClusterRuntimeManager) replaceClusterClient(clusterID string, clients *
 	m.clusterClientsMu.Unlock()
 }
 
-// clusterClientsForSelection finds stored clients by matching the kubeconfig path
-// and context, regardless of what ID was derived. This handles cases where
-// clusterMetaForSelection re-derives a different ID than what was used at build time.
-func (m *ClusterRuntimeManager) clusterClientsForSelection(selection kubeconfigSelection) *clusterClients {
-	if m == nil {
-		return nil
-	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	return m.clusterClientsForSelectionLocked(selection)
-}
-
-func (m *ClusterRuntimeManager) clusterClientsForSelectionLocked(selection kubeconfigSelection) *clusterClients {
-	for _, c := range m.clusterClients {
-		if c != nil && c.kubeconfigPath == selection.Path && c.kubeconfigContext == selection.Context {
-			return c
-		}
-	}
-	return nil
-}
-
 func (m *ClusterRuntimeManager) ensureClusterClientsForSelections(ctx context.Context, selections []kubeconfigSelection) error {
 	if m == nil {
 		return fmt.Errorf("cluster runtime manager is nil")
@@ -176,11 +155,7 @@ func (m *ClusterRuntimeManager) buildNamespacesReadiness(service *aggregateSnaps
 func (a *ClusterRuntimeManager) desiredClusterClientSelections(selections []kubeconfigSelection) map[string]kubeconfigSelection {
 	desired := make(map[string]kubeconfigSelection, len(selections))
 	for _, selection := range selections {
-		if existing := a.clusterClientsForSelection(selection); existing != nil {
-			desired[existing.meta.ID] = selection
-			continue
-		}
-		meta := a.clusterMetaForSelection(selection)
+		meta := clusterMetaForSelection(selection)
 		if meta.ID != "" {
 			desired[meta.ID] = selection
 		}
@@ -200,7 +175,7 @@ func (a *ClusterRuntimeManager) clusterClientCreateTasks(desired map[string]kube
 
 	tasks := make([]clusterClientCreateTask, 0, len(missing))
 	for _, selection := range missing {
-		meta := a.clusterMetaForSelection(selection)
+		meta := clusterMetaForSelection(selection)
 		if meta.ID != "" {
 			tasks = append(tasks, clusterClientCreateTask{selection: selection, meta: meta})
 		}
@@ -225,7 +200,7 @@ func (a *ClusterRuntimeManager) createClusterClients(ctx context.Context, tasks 
 		})
 		if err != nil {
 			failuresMu.Lock()
-			failures = append(failures, fmt.Errorf("cluster %s: %w", task.meta.ID, err))
+			failures = append(failures, fmt.Errorf("cluster %s: %w", task.meta.Name, err))
 			failuresMu.Unlock()
 		}
 		return nil
@@ -254,7 +229,7 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 		return err
 	}
 	if clients == nil {
-		return fmt.Errorf("cluster client builder returned nil clients for %s", task.meta.ID)
+		return fmt.Errorf("cluster client builder returned nil clients for %s", task.meta.Name)
 	}
 	if err := ctx.Err(); err != nil {
 		shutdownClusterClientAuthManager(clients)
@@ -271,13 +246,13 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 }
 
 func (a *ClusterRuntimeManager) clusterClientAlreadyInstalled(task clusterClientCreateTask) bool {
-	return a.clusterClientsForID(task.meta.ID) != nil || a.clusterClientsForSelection(task.selection) != nil
+	return a.clusterClientsForID(task.meta.ID) != nil
 }
 
 func (a *ClusterRuntimeManager) installClusterClient(task clusterClientCreateTask, clients *clusterClients) bool {
 	a.clusterClientsMu.Lock()
 	defer a.clusterClientsMu.Unlock()
-	if a.clusterClients[task.meta.ID] != nil || a.clusterClientsForSelectionLocked(task.selection) != nil {
+	if a.clusterClients[task.meta.ID] != nil {
 		return false
 	}
 	a.setClusterClientLocked(task.meta.ID, clients)
@@ -476,7 +451,7 @@ func (a *ClusterRuntimeManager) buildClusterClientDependencies(
 func (a *ClusterRuntimeManager) buildMetricsClient(config *rest.Config, meta ClusterMeta) *metricsclient.Clientset {
 	client, err := metricsclient.NewForConfig(config)
 	if err != nil {
-		a.logger.Info(fmt.Sprintf("Metrics client not available for cluster %s: %v", meta.ID, err), logsources.KubernetesClient, meta.ID, meta.Name)
+		a.logger.Info(fmt.Sprintf("Metrics client not available for cluster %s: %v", meta.Name, err), logsources.KubernetesClient, meta.ID, meta.Name)
 		return nil
 	}
 	return client

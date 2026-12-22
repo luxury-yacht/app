@@ -12,12 +12,15 @@ import { FavoriteFilledIcon } from '@shared/components/icons/FavoriteIcons';
 import './KubeconfigContextLabel.css';
 
 type KubeconfigContextLabelProps = {
-  config: Pick<types.KubeconfigInfo, 'name' | 'context' | 'invalid' | 'invalidReason'>;
+  config: Pick<types.KubeconfigInfo, 'context' | 'invalid' | 'invalidReason'>;
+  /** The source file, as kubeconfigFileName gives it among the listed contexts. */
+  file: string;
   favorite?: boolean;
 };
 
 export const KubeconfigContextLabel = ({
   config,
+  file,
   favorite = false,
 }: Readonly<KubeconfigContextLabelProps>) => (
   <span className="kubeconfig-label">
@@ -32,8 +35,10 @@ export const KubeconfigContextLabel = ({
         ⚠ invalid
       </span>
     ) : null}
-    {config.name !== config.context ? (
-      <span className="kubeconfig-label__file">{config.name}</span>
+    {file !== config.context ? (
+      <span className="kubeconfig-label__file" title={file}>
+        {file}
+      </span>
     ) : null}
   </span>
 );

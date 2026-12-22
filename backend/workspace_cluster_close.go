@@ -3,6 +3,8 @@ package backend
 import (
 	"fmt"
 	"slices"
+
+	"github.com/luxury-yacht/app/backend/internal/logsources"
 )
 
 // CloseClusterView acknowledges committed membership before runtime cleanup.
@@ -16,6 +18,8 @@ func (a *WorkspaceCoordinator) CloseClusterView(windowID, clusterID string) erro
 	if len(remaining) != len(current) {
 		a.cancelObsoleteWorkspaceConnection(windowID, remaining)
 	}
+	// Closing removes the runtime that names the cluster.
+	label, name := a.clusterRuntime.clusterLabelForID(clusterID), a.clusterRuntime.clusterNameForID(clusterID)
 	accepted := make(chan error, 1)
 	go func() {
 		committed := false
@@ -34,7 +38,7 @@ func (a *WorkspaceCoordinator) CloseClusterView(windowID, clusterID string) erro
 		if !committed {
 			accepted <- err
 		} else if err != nil {
-			a.logger.Warn(fmt.Sprintf("Cluster close cleanup failed for %s: %v", clusterID, err), "KubeconfigManager", clusterID)
+			a.logger.Warn(fmt.Sprintf("Cluster close cleanup failed for %s: %v", label, err), logsources.KubeconfigManager, clusterID, name)
 		}
 	}()
 	return <-accepted

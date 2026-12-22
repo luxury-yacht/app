@@ -21,6 +21,7 @@ export interface PanelLifecycleBlocker {
 }
 
 type PanelGuard = () => PanelLifecycleBlocker | null;
+type WindowPanelGuard = (panelId: string) => PanelLifecycleBlocker | null;
 
 export class PanelLifecycleGuardRegistry {
   readonly #transfers = new Map<
@@ -83,6 +84,23 @@ export class PanelLifecycleGuardRegistry {
     };
   }
 
+  readonly #windowGuards = new Set<WindowPanelGuard>();
+
+  /** Adds a guard asked about every panel, whether or not it is mounted. */
+  registerForWindow(guard: WindowPanelGuard): () => void {
+    this.#windowGuards.add(guard);
+    return () => {
+      this.#windowGuards.delete(guard);
+    };
+  }
+
+  #guardsFor(panelId: string): PanelGuard[] {
+    return [
+      ...(this.#guards.get(panelId) ?? []),
+      ...Array.from(this.#windowGuards, (guard) => () => guard(panelId)),
+    ];
+  }
+
   firstBlocker(panelIds: readonly string[]): PanelLifecycleBlocker | null {
     for (const panelId of panelIds) {
       if (Array.from(this.#transfers.values()).some((entry) => entry.panelIds.includes(panelId))) {
@@ -93,7 +111,7 @@ export class PanelLifecycleGuardRegistry {
             errorHandler.warn('Wait for the panel move to finish.', { title: 'Moving panels' }),
         };
       }
-      for (const guard of this.#guards.get(panelId) ?? []) {
+      for (const guard of this.#guardsFor(panelId)) {
         const blocker = guard();
         if (blocker) {
           return {
@@ -284,4 +302,12 @@ export const usePanelLifecycleGuard = (panelId: string | null, guard: PanelGuard
     }
     return registry.register(panelId, () => guardRef.current());
   }, [panelId, registry]);
+};
+
+/** Guards every panel of this window, including panels that are not mounted. */
+export const useWindowPanelGuard = (guard: WindowPanelGuard): void => {
+  const registry = usePanelLifecycleGuardRegistry();
+  const guardRef = useRef(guard);
+  guardRef.current = guard;
+  useEffect(() => registry.registerForWindow((panelId) => guardRef.current(panelId)), [registry]);
 };

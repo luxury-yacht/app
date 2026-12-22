@@ -1,4 +1,5 @@
 import type { types } from '@core/backend-api/models';
+import { clusterReadScope } from '@core/refresh/clusterScope';
 import {
   type DataRequestReason,
   readNodeLogDiscovery,
@@ -102,7 +103,7 @@ export const discoverNodeLogs = async (
     reason,
     adapter: 'rpc-read',
     label: 'Node Log Discovery',
-    scope: `${clusterId}:Node:${nodeName}`,
+    scope: clusterReadScope(clusterId, `node:${nodeName}`),
     read: () => readNodeLogDiscovery(nodeReadTarget(clusterId, nodeName)),
   })
     .then((result) => {
@@ -140,7 +141,7 @@ export const fetchNodeLogs = async (
     reason,
     adapter: 'rpc-read',
     label: 'Node Logs',
-    scope: `${clusterId}:Node:${nodeName}:${request.sourcePath}`,
+    scope: clusterReadScope(clusterId, `node:${nodeName}:${request.sourcePath}`),
     read: () =>
       readNodeLogs(nodeReadTarget(clusterId, nodeName), request as types.NodeLogFetchRequest),
   });

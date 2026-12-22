@@ -36,13 +36,36 @@ operations, permissions, and object actions for one cluster never affect another
 
 ## Identity And Scopes
 
-`clusterId` is stable app identity for a selected kubeconfig context; the same
-context name in two kubeconfig files can be two clusters. Refresh scopes are
-cluster-prefixed (`clusterId|`, `clusterId|namespace:default`,
-`clusterId|<domain-specific-scope>`), built and decoded only by the scope
-codec ([refresh-system.md](refresh-system.md#scope-and-identity)). The prefix
-is one opaque `clusterId` (`<kubeconfig file>:<context>`, which may contain
-commas), never a list; unprefixed scope strings are rejected.
+`clusterId` is the app's identity for a kubeconfig context; the same context name
+in two kubeconfig files is two clusters, even when the file names match.
+
+- The ID is a hash of the kubeconfig file's cleaned path and the context
+  (`clusterIDFor` in `cluster_runtime_kubeconfig_selection.go`). It depends on
+  nothing else, so it is the same in every run and does not change when other
+  files appear or disappear. Moving or renaming the file makes a new cluster.
+- The ID is opaque. Never parse it or build one: the backend derives it, and the
+  frontend reads it. `KubeconfigInfo.clusterId` covers the contexts discovery
+  lists; the workspace state's `kubeconfig` covers every open tab, including one
+  whose file cannot be read, and lifecycle events carry it for a cluster opened
+  after the window. The frontend keeps each one seen since launch, so an
+  open cluster outlives a failed or shorter discovery.
+- Never show the ID when the cluster is known. Text shows the cluster name, or
+  the kubeconfig file and context where two clusters share a name
+  (`clusterLabels` for a list of selections, `kubeconfigFileName` for the file
+  alone, `useClusterNameResolver` for an ID,
+  `clusterLabelForID` in the backend). Error details and Diagnostics tooltips
+  replace IDs when they render (`nameClustersInText`), so callers still report
+  the ID. Logs pass the ID in the cluster slot, not in the message
+  (`describeScopeForLog` splits a scope).
+- Settings, table layouts, favorites, and named workspaces saved per cluster are
+  keyed by this ID.
+
+Refresh scopes are cluster-prefixed (`clusterId|`,
+`clusterId|namespace:default`, `clusterId|<domain-specific-scope>`), built and
+decoded only by the scope codec
+([refresh-system.md](refresh-system.md#scope-and-identity)). The prefix is one
+opaque `clusterId`, never a list; unprefixed scope
+strings are rejected.
 
 ## Ownership
 

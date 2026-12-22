@@ -376,6 +376,7 @@ const workspaceClusterState = (
 ): WorkspaceClusterState => ({
   clusterId: cluster.clusterId,
   clusterName: cluster.clusterName,
+  kubeconfig: cluster.selection,
   lifecycle,
   auth: { ...NO_AUTH, ...auth },
   health,
@@ -400,7 +401,12 @@ const applyClusterChange = (
   if (change.lifecycle) {
     events.push([
       'cluster:lifecycle',
-      { ...identity, state: change.lifecycle, previousState: state.lifecycle },
+      {
+        ...identity,
+        kubeconfig: state.kubeconfig,
+        state: change.lifecycle,
+        previousState: state.lifecycle,
+      },
     ]);
     next = { ...next, lifecycle: change.lifecycle };
   }
@@ -1299,6 +1305,8 @@ export const installAppStateHarness = (
         name,
         path: `/kube/${name}`,
         context,
+        // Opaque like the backend's hash, so nothing can read a name out of it.
+        clusterId: `id-${name}-${context}`,
         isDefault: false,
         isCurrentContext: false,
         invalid: false,

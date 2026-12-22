@@ -164,6 +164,23 @@ type TextEntryElement = HTMLInputElement | HTMLTextAreaElement;
 const isTextEntryElement = (element: Element | null): element is TextEntryElement =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
+/**
+ * The text selected inside a field, or null. The document selection does not
+ * report it. Number fields do not expose their selection, and a password is
+ * never copied.
+ */
+const textEntrySelection = (element: TextEntryElement): string | null => {
+  if (element instanceof HTMLInputElement && element.type === 'password') {
+    return null;
+  }
+  return element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0) || null;
+};
+
+/** The text Copy takes when element is the one acted on. */
+export const selectedTextFor = (element: Element | null): string | null =>
+  (isTextEntryElement(element) ? textEntrySelection(element) : null) ??
+  deriveCopyText(window.getSelection());
+
 export const applySelectAll = (selection: Selection | null, activeElement: Element | null) => {
   // A text box's text is not part of the document selection, so it selects its own.
   if (isTextEntryElement(activeElement)) {
@@ -188,13 +205,12 @@ const cutTextEntrySelection = (element: TextEntryElement): boolean => {
   if (element.readOnly || element.disabled) {
     return false;
   }
-  const start = element.selectionStart;
-  const end = element.selectionEnd;
-  if (start === null || end === null || start === end) {
+  const text = textEntrySelection(element);
+  if (!text) {
     return false;
   }
-  void writeClipboardText(element.value.slice(start, end));
-  element.setRangeText('', start, end, 'end');
+  void writeClipboardText(text);
+  element.setRangeText('');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 };
@@ -641,7 +657,7 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       if (dispatchNativeAction('copy')) {
         return;
       }
-      const text = deriveCopyText(window.getSelection());
+      const text = selectedTextFor(document.activeElement);
       if (text) {
         void writeClipboardText(text);
       }

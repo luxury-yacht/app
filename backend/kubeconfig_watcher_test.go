@@ -142,8 +142,8 @@ func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameF
 	app.Workspace.kubeconfigsMu.Unlock()
 	app.Preferences.appSettings.SelectedKubeconfigs = []string{configPath + ":ctx-keep", configPath + ":ctx-remove"}
 
-	keepMeta := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-keep"})
-	removeMeta := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-remove"})
+	keepMeta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-keep"})
+	removeMeta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx-remove"})
 
 	app.ClusterRuntime.clusterClients[keepMeta.ID] = &clusterClients{
 		meta: keepMeta,
@@ -194,7 +194,7 @@ func TestApp_HandleKubeconfigChange_TransientInvalidWriteDoesNotDeselect(t *test
 	app.Workspace.kubeconfigsMu.Unlock()
 	app.Preferences.appSettings.SelectedKubeconfigs = []string{configPath + ":ctx"}
 
-	meta := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"})
+	meta := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"})
 	app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
 		meta:              meta,
 		kubeconfigPath:    configPath,

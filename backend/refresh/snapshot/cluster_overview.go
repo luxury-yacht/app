@@ -45,7 +45,7 @@ const (
 // Deployment/StatefulSet/DaemonSet/CronJob counts). *ingest.IngestManager satisfies it.
 type clusterOverviewIngestSource interface {
 	AggregateRows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 	CatalogRows(gvr schema.GroupVersionResource) []interface{}
 	HasSyncedFor(gvr schema.GroupVersionResource) bool
 	// RawHasSyncedFor reports a store's actual initial list; recent events wait for it.
@@ -508,13 +508,15 @@ func buildClusterOverviewSnapshot(ctx context.Context, scope string, inputs clus
 	accumulator.cpuUsageMilli = metricsResult.cpuUsageMilli
 	accumulator.memUsageBytes = metricsResult.memUsageBytes
 	accumulator.overview.WorkloadResourceUsage = buildWorkloadResourceUsage(inputs.podAggregates, metricsResult.podUsage)
-	accumulator.version = max(accumulator.version, inputs.podVersion)
 	for _, agg := range inputs.podAggregates {
 		accumulator.addPod(agg)
 	}
 	for _, ns := range inputs.namespaces {
 		accumulator.addNamespace(ns)
 	}
+	// Added, not maximized: the pod store's revision is far smaller than the
+	// resourceVersions above, which would hide every pod change.
+	accumulator.version += inputs.podVersion
 	accumulator.finalize(ctx, inputs.versionFn, inputs.serverHost)
 	accumulator.applyExtras(inputs.extras)
 	return &refresh.Snapshot{
@@ -918,8 +920,7 @@ func (b *ClusterOverviewBuilder) Build(ctx context.Context, scope string) (*refr
 	// Nodes are cut to the ingest path: the per-node overview facts come from the projected
 	// node store, gated on the store having synced (an unsynced store contributes no nodes
 	// rather than a partial count; a permission-skipped store settles empty). Pods likewise come from the ingest
-	// store: the projected PodAggregate rows plus the store's latest RV as the pod version
-	// watermark. A runtime-denied source is dropped even when its store still holds rows.
+	// store: the projected PodAggregate rows plus the store's revision as the pod version. A runtime-denied source is dropped even when its store still holds rows.
 	nodeFacts := b.clusterOverviewNodeFacts(availability.nodes)
 	podAggregates, podVersion := b.clusterOverviewPodInputs(availability.pods)
 	inputs.extras.unavailableResources = clusterOverviewUnavailable(availability.nodes, availability.pods, availability.namespaces)
@@ -1003,7 +1004,8 @@ func (b *ClusterOverviewBuilder) clusterOverviewPodInputs(allowed bool) ([]strea
 	if !allowed {
 		return nil, 0
 	}
-	return podAggregatesFromIngest(b.ingest), ingestStoreVersion(b.ingest, PodGVR)
+	version := ingestStoreRevision(b.ingest, PodGVR)
+	return podAggregatesFromIngest(b.ingest), version
 }
 
 // recentWarningEvent keeps the Warning events observed within the Recent

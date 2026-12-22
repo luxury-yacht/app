@@ -29,11 +29,11 @@ func TestEmptyPanelWorkspaceReleaseAllowsPendingTabClose(t *testing.T) {
 	<-runtime.started
 	closed := make(chan error, 1)
 	go func() {
-		if err := w.ReleasePanelCluster("panel-workspace:config:slow"); err != nil {
+		if err := w.ReleasePanelCluster("panel-workspace:" + clusterIDOf("/tmp/config:slow")); err != nil {
 			closed <- err
 			return
 		}
-		closed <- w.CloseClusterView("app-a", "config:slow")
+		closed <- w.CloseClusterView("app-a", clusterIDOf("/tmp/config:slow"))
 	}()
 	select {
 	case err := <-closed:

@@ -97,8 +97,8 @@ func TestSyncClusterClientPool_CreatesClientsForNewSelections(t *testing.T) {
 	}
 
 	// Derive the expected cluster IDs.
-	idA := app.ClusterRuntime.clusterMetaForSelection(selections[0]).ID
-	idB := app.ClusterRuntime.clusterMetaForSelection(selections[1]).ID
+	idA := clusterMetaForSelection(selections[0]).ID
+	idB := clusterMetaForSelection(selections[1]).ID
 	require.NotEmpty(t, idA)
 	require.NotEmpty(t, idB)
 
@@ -143,8 +143,8 @@ func TestSyncClusterClientPool_RemovesStaleClients(t *testing.T) {
 
 	selA := kubeconfigSelection{Path: "/tmp/config", Context: "cluster-a"}
 	selB := kubeconfigSelection{Path: "/tmp/config", Context: "cluster-b"}
-	idA := app.ClusterRuntime.clusterMetaForSelection(selA).ID
-	idB := app.ClusterRuntime.clusterMetaForSelection(selB).ID
+	idA := clusterMetaForSelection(selA).ID
+	idB := clusterMetaForSelection(selB).ID
 
 	authMgrB := authstate.New(authstate.Config{MaxAttempts: 0})
 
@@ -187,7 +187,7 @@ func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 	}
 
 	sel := kubeconfigSelection{Path: "/tmp/config", Context: "ctx-1"}
-	id := app.ClusterRuntime.clusterMetaForSelection(sel).ID
+	id := clusterMetaForSelection(sel).ID
 	require.NotEmpty(t, id)
 
 	original := &clusterClients{
@@ -368,7 +368,7 @@ func TestSyncClusterClientPool_ConcurrentAccess(t *testing.T) {
 	}
 
 	sel := kubeconfigSelection{Path: "/tmp/config", Context: "ctx-1"}
-	id := app.ClusterRuntime.clusterMetaForSelection(sel).ID
+	id := clusterMetaForSelection(sel).ID
 
 	// Pre-populate so build is not attempted.
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -406,7 +406,7 @@ func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBu
 		{Name: "config-a", Path: selA.Path, Context: selA.Context},
 		{Name: "config-b", Path: selB.Path, Context: selB.Context},
 	}
-	idA := app.ClusterRuntime.clusterMetaForSelection(selA).ID
+	idA := clusterMetaForSelection(selA).ID
 
 	aBuilt := make(chan struct{})
 	releaseB := make(chan struct{})
@@ -460,7 +460,7 @@ func TestSyncClusterClientPoolValidatesBuilderAndSetsLifecycle(t *testing.T) {
 	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
 	selection := kubeconfigSelection{Path: "/tmp/config", Context: "ctx"}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: selection.Path, Context: selection.Context}}
-	meta := app.ClusterRuntime.clusterMetaForSelection(selection)
+	meta := clusterMetaForSelection(selection)
 
 	err := app.Workspace.syncClusterClientPoolWithBuilder(context.Background(), []kubeconfigSelection{selection}, func(
 		_ context.Context,

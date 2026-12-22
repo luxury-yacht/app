@@ -341,6 +341,11 @@ export enum ClusterHealthState {
 export interface ClusterLifecycleEvent {
     "clusterId": string;
     "clusterName": string;
+
+    /**
+     * Kubeconfig is the cluster's path:context, which tells same-named clusters apart.
+     */
+    "kubeconfig": string;
     "state": ClusterLifecycleState;
     "previousState": string;
 }
@@ -387,6 +392,11 @@ export interface ClusterWorkspaceAuthState {
 export interface ClusterWorkspaceClusterState {
     "clusterId": string;
     "clusterName": string;
+
+    /**
+     * the "path:context" selection it opens
+     */
+    "kubeconfig": string;
     "lifecycle": ClusterLifecycleState;
     "auth": ClusterWorkspaceAuthState;
     "health": ClusterHealthState;

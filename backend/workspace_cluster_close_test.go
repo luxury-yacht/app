@@ -19,7 +19,7 @@ func TestCloseClusterViewAcknowledgesCommittedSelectionBeforeRuntimeCleanup(t *t
 	workspace := app.Workspace
 	path := filepath.Join(t.TempDir(), "config")
 	selection := path + ":prod"
-	clusterID := "config:prod"
+	clusterID := clusterIDOf(selection)
 	workspace.selectedKubeconfigs = []string{selection}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: path, Context: "prod"}}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
@@ -82,7 +82,7 @@ func TestCloseClusterViewAcknowledgesCommittedSelectionBeforeRuntimeCleanup(t *t
 		t.Fatal("reopen did not resume after cleanup")
 	}
 	require.True(t, workspace.waitForSelectionMutationIdle(time.Second))
-	require.Equal(t, []string{"config:prod"}, workspace.WindowClusterIDs("app-a"))
+	require.Equal(t, []string{clusterID}, workspace.WindowClusterIDs("app-a"))
 	diagnostics, err := workspace.GetSelectionDiagnostics()
 	require.NoError(t, err)
 	require.NotEmpty(t, diagnostics.LastError)
@@ -97,10 +97,10 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 		{Name: "config", Path: "/tmp/config", Context: "prod"},
 		{Name: "config", Path: "/tmp/config", Context: "stage"},
 	}
-	stageClient := &clusterClients{meta: ClusterMeta{ID: "config:stage"}, kubeconfigPath: "/tmp/config", kubeconfigContext: "stage"}
+	stageClient := &clusterClients{meta: ClusterMeta{ID: clusterIDOf("/tmp/config:stage")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "stage"}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		"config:prod":  {meta: ClusterMeta{ID: "config:prod"}, kubeconfigPath: "/tmp/config", kubeconfigContext: "prod"},
-		"config:stage": stageClient,
+		clusterIDOf("/tmp/config:prod"):  {meta: ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "prod"},
+		clusterIDOf("/tmp/config:stage"): stageClient,
 	}
 	workspace.GetClusterWorkspaceStateForWindow("app-a")
 	stopping := make(chan string, 1)
@@ -112,10 +112,10 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 		require.True(t, workspace.waitForSelectionMutationIdle(time.Second))
 	})
 	accepted := make(chan error, 1)
-	go func() { accepted <- workspace.CloseClusterView("app-a", "config:prod") }()
+	go func() { accepted <- workspace.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")) }()
 	select {
 	case id := <-stopping:
-		require.Equal(t, "config:prod", id)
+		require.Equal(t, clusterIDOf("/tmp/config:prod"), id)
 	case <-time.After(time.Second):
 		t.Fatal("close never reached cleanup")
 	}
@@ -127,7 +127,7 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 	}
 	require.Equal(t, []string{"/tmp/config:stage"}, workspace.GetClusterWorkspaceStateForWindow("app-a").SelectedKubeconfigs)
 	require.Equal(t, []string{"/tmp/config:stage"}, app.Preferences.SelectedKubeconfigs())
-	require.Same(t, stageClient, app.ClusterRuntime.clusterClientsForID("config:stage"))
+	require.Same(t, stageClient, app.ClusterRuntime.clusterClientsForID(clusterIDOf("/tmp/config:stage")))
 	release()
 	require.True(t, workspace.waitForSelectionMutationIdle(time.Second))
 	// The fixture has no live refresh runtime. Failure after acceptance is
@@ -138,13 +138,13 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 	require.NotEmpty(t, diagnostics.LastError)
 	require.Eventually(t, func() bool {
 		for _, entry := range app.AppLogs.Logger().GetEntries() {
-			if entry.ClusterID == "config:prod" && entry.Level == "WARN" {
+			if entry.ClusterID == clusterIDOf("/tmp/config:prod") && entry.Level == "WARN" {
 				return true
 			}
 		}
 		return false
 	}, time.Second, time.Millisecond)
-	require.Equal(t, []string{"config:stage"}, workspace.WindowClusterIDs("app-a"))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:stage")}, workspace.WindowClusterIDs("app-a"))
 }
 
 func TestCloseClusterViewRejectsInvalidRemainingSelectionWithoutRevokingTheView(t *testing.T) {
@@ -154,13 +154,13 @@ func TestCloseClusterViewRejectsInvalidRemainingSelectionWithoutRevokingTheView(
 	selections := []string{"/tmp/config:prod", "/tmp/config:missing"}
 	workspace.selectedKubeconfigs = selections
 	workspace.GetClusterWorkspaceStateForWindow("app-a")
-	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "config:prod", Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
+	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: clusterIDOf("/tmp/config:prod"), Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
 	_, _, err := workspace.PanelWorkspaceDirectory().Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: "app-a", GroupID: "right"})
 	require.NoError(t, err)
-	require.Error(t, workspace.CloseClusterView("app-a", "config:prod"))
+	require.Error(t, workspace.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
 	require.Equal(t, selections, workspace.GetClusterWorkspaceStateForWindow("app-a").SelectedKubeconfigs)
 	require.Equal(t, selections, workspace.GetSelectedKubeconfigs())
-	require.Equal(t, panelwindow.PanelLocationDocked, workspace.PanelWorkspaceDirectory().Snapshot("config:prod").Panels[0].Location.Kind)
+	require.Equal(t, panelwindow.PanelLocationDocked, workspace.PanelWorkspaceDirectory().Snapshot(clusterIDOf("/tmp/config:prod")).Panels[0].Location.Kind)
 }
 
 func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) {
@@ -168,28 +168,28 @@ func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) 
 	app := newWorkspaceCoordinatorTestFixture(t)
 	coordinator := app.Workspace
 	app.ClusterRuntime.initializeClusterLifecycle()
-	app.ClusterRuntime.setClusterLifecycleState("config:prod", ClusterStateReady)
-	app.ClusterRuntime.ensureKubernetesAPIMetricsRegistry().getOrCreate(ClusterMeta{ID: "config:prod"}, 200, 500).record(200, time.Now())
+	app.ClusterRuntime.setClusterLifecycleState(clusterIDOf("/tmp/config:prod"), ClusterStateReady)
+	app.ClusterRuntime.ensureKubernetesAPIMetricsRegistry().getOrCreate(ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, 200, 500).record(200, time.Now())
 	coordinator.kubeconfigsMu.Lock()
 	coordinator.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
 	coordinator.kubeconfigsMu.Unlock()
 	coordinator.GetClusterWorkspaceStateForWindow("app-a")
 	coordinator.GetClusterWorkspaceStateForWindow("app-b")
-	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: "config:prod", Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
+	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: clusterIDOf("/tmp/config:prod"), Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
 	_, _, err := coordinator.PanelWorkspaceDirectory().Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: "app-a", GroupID: "right"})
 	require.NoError(t, err)
-	require.NoError(t, app.Lifecycle.CloseClusterView("app-a", "config:prod"))
+	require.NoError(t, app.Lifecycle.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
 	require.Empty(t, coordinator.WindowClusterIDs("app-a"))
-	require.Equal(t, []string{"config:prod"}, coordinator.WindowClusterIDs("app-b"))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:prod")}, coordinator.WindowClusterIDs("app-b"))
 	require.Equal(t, []string{"/tmp/config:prod"}, coordinator.GetSelectedKubeconfigs())
 	diagnostics, err := app.ClusterRuntime.GetKubernetesAPIClientDiagnostics()
 	require.NoError(t, err)
 	require.Len(t, diagnostics, 1, "a peer still owns the API client diagnostics")
 	require.Equal(t, int64(1), diagnostics[0].TotalRequests)
-	require.Equal(t, panelwindow.PanelLocationRetained, coordinator.PanelWorkspaceDirectory().Snapshot("config:prod").Panels[0].Location.Kind)
-	require.Error(t, coordinator.CloseClusterView("app-a", "config:prod"))
+	require.Equal(t, panelwindow.PanelLocationRetained, coordinator.PanelWorkspaceDirectory().Snapshot(clusterIDOf("/tmp/config:prod")).Panels[0].Location.Kind)
+	require.Error(t, coordinator.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
 	require.Error(t, coordinator.CloseClusterView("app-b", "foreign"))
-	require.NoError(t, coordinator.CloseClusterView("app-b", "config:prod"))
+	require.NoError(t, coordinator.CloseClusterView("app-b", clusterIDOf("/tmp/config:prod")))
 	require.Empty(t, coordinator.GetSelectedKubeconfigs())
 	require.True(t, coordinator.waitForSelectionMutationIdle(time.Second))
 	diagnostics, err = app.ClusterRuntime.GetKubernetesAPIClientDiagnostics()

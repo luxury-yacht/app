@@ -15,20 +15,18 @@
 package snapshot
 
 import (
-	"strconv"
-
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // networkIngestSource supplies the two serve-time ingest reads the namespace-network domain
-// still makes (the EndpointSlice join facts and the cut kinds' store RVs). Rows returns each
-// kind's per-object bundles in one consistent store read; StoreResourceVersion gives the
-// store's latest list/watch RV for the version watermark. *ingest.IngestManager satisfies it.
+// still makes (the EndpointSlice join facts and that store's revision). Rows returns each
+// kind's per-object bundles in one consistent store read; StoreRevision counts the store's
+// changes for the version. *ingest.IngestManager satisfies it.
 type networkIngestSource interface {
 	Rows(gvr schema.GroupVersionResource) []interface{}
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
 // namespaceEndpointSliceReadyCounts reads the EndpointSlice store's projected Service-join
@@ -58,28 +56,4 @@ func namespaceEndpointSliceReadyCounts(source networkIngestSource, namespace str
 		counts[serviceSliceKey(fact.Namespace, fact.ServiceName)] += fact.ReadyEndpointCount
 	}
 	return counts
-}
-
-// namespaceNetworkIngestVersion returns the highest store RV across the cut network kinds'
-// stores as the version watermark contribution for a network build that reads through the
-// ingest source. A nil source or unparseable RVs contribute 0.
-func namespaceNetworkIngestVersion(source networkIngestSource, gvrs ...schema.GroupVersionResource) uint64 {
-	if source == nil {
-		return 0
-	}
-	var highest uint64
-	for _, gvr := range gvrs {
-		rv := source.StoreResourceVersion(gvr)
-		if rv == "" {
-			continue
-		}
-		parsed, err := strconv.ParseUint(rv, 10, 64)
-		if err != nil {
-			continue
-		}
-		if parsed > highest {
-			highest = parsed
-		}
-	}
-	return highest
 }

@@ -143,6 +143,44 @@ describe('GlobalViewClusters', () => {
     expect(new Set(overviewReads())).toEqual(new Set([alpha.clusterId, beta.clusterId]));
   });
 
+  it('tells apart two clusters that share a name', async () => {
+    const work = app.cluster({ name: 'work', context: 'alpha' });
+    app.namespaces(work, ['default']);
+    serveOverview(work);
+    view = await app.mountApp();
+    await openGlobalClusters();
+
+    expect(rowOf('alpha:alpha')).toBeDefined();
+    expect(rowOf('work:alpha')).toBeDefined();
+  });
+
+  // The ID is a hash, so a short search would match clusters at random.
+  it('finds clusters by their kubeconfig file, and never by the internal ID', async () => {
+    const delta = app.cluster({ name: 'work', context: 'delta' });
+    app.namespaces(delta, ['default']);
+    serveOverview(delta);
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const search = async (value: string) => {
+      const input = requireValue(
+        view.container.querySelector<HTMLInputElement>('.gridtable-filter-container input'),
+        'expected the search field'
+      );
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          input,
+          value
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await app.settle();
+      return rowNames();
+    };
+
+    await vi.waitFor(async () => expect(await search('work')).toEqual(['delta']));
+    await vi.waitFor(async () => expect(await search('id-')).toEqual([]));
+  });
+
   it('changes only the closed or reopened cluster and keeps the table’s own sort', async () => {
     vi.useFakeTimers();
     // Reopening makes beta the selected cluster, whose sidebar reads its start screen.

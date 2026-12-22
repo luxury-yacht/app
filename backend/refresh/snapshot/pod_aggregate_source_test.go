@@ -33,8 +33,8 @@ func (s *trackingOwnerIndexedPodSource) RowsByIndex(gvr schema.GroupVersionResou
 	return append([]interface{}(nil), s.indexRows...)
 }
 
-func (s *trackingOwnerIndexedPodSource) StoreResourceVersion(schema.GroupVersionResource) string {
-	return ""
+func (s *trackingOwnerIndexedPodSource) StoreRevision(schema.GroupVersionResource) uint64 {
+	return 0
 }
 
 func TestWorkloadOwnerPodRowsFromIngestUsesOwnerIndex(t *testing.T) {

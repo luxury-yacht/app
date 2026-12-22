@@ -19,6 +19,7 @@ type KubeconfigInfo struct {
 	Name             string `json:"name"`             // Display name (filename)
 	Path             string `json:"path"`             // Path to the kubeconfig file
 	Context          string `json:"context"`          // Context name within the file
+	ClusterID        string `json:"clusterId"`        // Opaque cluster ID, unique across kubeconfig files
 	IsDefault        bool   `json:"isDefault"`        // Whether this is from the default config file
 	IsCurrentContext bool   `json:"isCurrentContext"` // Whether this is the current context in the file
 	Invalid          bool   `json:"invalid"`          // Structural validation (clientcmd ConfirmUsable) failed; zero value = valid

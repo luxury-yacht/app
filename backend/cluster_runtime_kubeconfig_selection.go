@@ -1,8 +1,9 @@
 package backend
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"path/filepath"
 )
 
 // resolveKubeconfigSelection normalizes a requested selection and checks it
@@ -52,43 +53,25 @@ func (a *ClusterRuntimeManager) validateKubeconfigSelection(selection kubeconfig
 	return fmt.Errorf("kubeconfig context not found: %s in %s", selection.Context, selection.Path)
 }
 
-// clusterMetaForKubeconfig is the identity of a discovered kubeconfig context.
-func clusterMetaForKubeconfig(kc KubeconfigInfo) ClusterMeta {
-	return ClusterMeta{
-		ID:   fmt.Sprintf("%s:%s", kc.Name, kc.Context),
-		Name: kc.Context,
-	}
+// clusterIDFor identifies a cluster by its kubeconfig file and context. Hashing
+// the full path keeps same-named files apart, and depending on nothing else
+// keeps the ID the same whichever other files are found. The ID is opaque: text
+// people read uses clusterLabelForID.
+func clusterIDFor(path, contextName string) string {
+	key := newKubeconfigSelectionKey(path, contextName)
+	sum := sha256.Sum256([]byte(key.path + "\x00" + key.context))
+	return hex.EncodeToString(sum[:16])
 }
 
-// clusterMetaForSelection returns the cluster identity derived from a selection.
-func (a *ClusterRuntimeManager) clusterMetaForSelection(selection kubeconfigSelection) ClusterMeta {
+// clusterMetaForKubeconfig is the identity of a discovered kubeconfig context.
+func clusterMetaForKubeconfig(kc KubeconfigInfo) ClusterMeta {
+	return clusterMetaForSelection(kubeconfigSelection{Path: kc.Path, Context: kc.Context})
+}
+
+// clusterMetaForSelection returns the cluster identity of a selection.
+func clusterMetaForSelection(selection kubeconfigSelection) ClusterMeta {
 	if selection.Path == "" {
 		return ClusterMeta{}
 	}
-
-	if selection.Context != "" {
-		a.discoveryMu.RLock()
-		for _, kc := range a.availableKubeconfigs {
-			if kc.Path == selection.Path && kc.Context == selection.Context {
-				a.discoveryMu.RUnlock()
-				return clusterMetaForKubeconfig(kc)
-			}
-		}
-		a.discoveryMu.RUnlock()
-	}
-
-	filename := filepath.Base(selection.Path)
-	if filename == "" && selection.Context == "" {
-		return ClusterMeta{}
-	}
-	if selection.Context == "" {
-		return ClusterMeta{ID: filename}
-	}
-	if filename == "" {
-		return ClusterMeta{ID: selection.Context, Name: selection.Context}
-	}
-	return ClusterMeta{
-		ID:   fmt.Sprintf("%s:%s", filename, selection.Context),
-		Name: selection.Context,
-	}
+	return ClusterMeta{ID: clusterIDFor(selection.Path, selection.Context), Name: selection.Context}
 }

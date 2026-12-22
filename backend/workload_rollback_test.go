@@ -222,7 +222,7 @@ func TestGetRevisionHistoryStatefulSet(t *testing.T) {
 
 	stsUID := types.UID("sts-uid-abc")
 
-	// StatefulSet at currentRevision "db-rev3".
+	// StatefulSet whose rollout to "db-rev3" is complete.
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "db",
@@ -231,6 +231,7 @@ func TestGetRevisionHistoryStatefulSet(t *testing.T) {
 		},
 		Status: appsv1.StatefulSetStatus{
 			CurrentRevision: "db-rev3",
+			UpdateRevision:  "db-rev3",
 		},
 	}
 
@@ -290,7 +291,7 @@ func TestGetRevisionHistoryStatefulSet(t *testing.T) {
 		}),
 	}
 
-	// ControllerRevision for revision 3 — matches currentRevision name.
+	// ControllerRevision for revision 3 — matches updateRevision.
 	cr3 := &appsv1.ControllerRevision{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "db-rev3",
@@ -332,7 +333,7 @@ func TestGetRevisionHistoryStatefulSet(t *testing.T) {
 	require.Equal(t, int64(1), entries[2].Revision, "third entry should be revision 1")
 
 	// Only revision 3 (name "db-rev3") should be marked as current.
-	require.True(t, entries[0].Current, "revision 3 should be current (matches currentRevision name)")
+	require.True(t, entries[0].Current, "revision 3 should be current (matches updateRevision)")
 	require.False(t, entries[1].Current, "revision 2 should not be current")
 	require.False(t, entries[2].Current, "revision 1 should not be current")
 
@@ -340,6 +341,39 @@ func TestGetRevisionHistoryStatefulSet(t *testing.T) {
 	for i, e := range entries {
 		require.NotEmpty(t, e.Content, "pod template for entry %d (revision %d) should not be empty", i, e.Revision)
 	}
+}
+
+// A stuck rollout leaves status.currentRevision on the old revision while the
+// spec already holds the new one. The revision to roll back to is the old one.
+func TestStatefulSetRollbackDuringARolloutOffersTheRevisionBeforeIt(t *testing.T) {
+	template := func(image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "db", Image: image}}}}
+	}
+	sts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-uid"},
+		Spec:       appsv1.StatefulSetSpec{Template: template("postgres:broken")},
+		Status:     appsv1.StatefulSetStatus{CurrentRevision: "db-good", UpdateRevision: "db-broken"},
+	}
+	isController := true
+	revision := func(name string, number int64, image string) *appsv1.ControllerRevision {
+		return &appsv1.ControllerRevision{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", OwnerReferences: []metav1.OwnerReference{
+				{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "db", UID: "sts-uid", Controller: &isController},
+			}},
+			Revision: number,
+			Data:     mustMarshalControllerRevisionData(t, &appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Template: template(image)}}),
+		}
+	}
+	client := cgofake.NewClientset(sts, revision("db-good", 1, "postgres:14"), revision("db-broken", 2, "postgres:broken"))
+	app := buildRevisionHistoryGateway(client)
+
+	entries, err := app.GetRevisionHistory(resourcemodel.ResourceRef{ClusterID: "config:ctx", Group: "apps", Version: "v1", Kind: "StatefulSet", Namespace: "default", Name: "db"})
+	require.NoError(t, err)
+	current := map[int64]bool{}
+	for _, entry := range entries {
+		current[entry.Revision] = entry.Current
+	}
+	require.Equal(t, map[int64]bool{1: false, 2: true}, current)
 }
 
 func TestGetRevisionHistoryDaemonSet(t *testing.T) {
@@ -632,6 +666,7 @@ func TestRollbackWorkloadStatefulSet(t *testing.T) {
 		},
 		Status: appsv1.StatefulSetStatus{
 			CurrentRevision: "cache-rev2",
+			UpdateRevision:  "cache-rev2",
 		},
 	}
 

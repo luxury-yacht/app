@@ -30,8 +30,8 @@ import (
 
 // nodeDomainIngestSource is everything the feed-backed nodes domain still reads from the
 // ingest manager AFTER the node OWN-rows moved to the maintained store: the cut pod kind's
-// projected aggregation rows (podAggregateIngestSource) and the node store RV for the version
-// watermark (nodeIngestSource — only StoreResourceVersion is still read here; the node-sync
+// projected aggregation rows (podAggregateIngestSource) and the node store revision for the
+// version (nodeIngestSource — only StoreRevision is still read here; the node-sync
 // gate stays for the cluster-overview consumer). *ingest.IngestManager satisfies both.
 type nodeDomainIngestSource interface {
 	nodeIngestSource
@@ -47,8 +47,8 @@ type NodeBuilder struct {
 	// reflector's Table-half Sink. Build serves own-rows straight from it. nil in a unit test
 	// with no store wired, in which case no nodes are served.
 	maintained *typedMaintainedStore[NodeSummary]
-	// ingest still supplies the per-node pod-aggregate join rows and the node store RV for the
-	// version watermark; the node OWN-rows no longer come from here.
+	// ingest still supplies the per-node pod-aggregate join rows and the store revisions for the
+	// version; the node OWN-rows no longer come from here.
 	ingest nodeDomainIngestSource
 	// metrics supplies the poller usage joined onto the served rows AT SERVE — usage is
 	// never written to the maintained store, so a metric tick cannot re-project stored
@@ -223,15 +223,14 @@ func nodeListChange(bundle ingest.Bundle, kind doorbell.MessageType) doorbell.Ch
 // metric source clock, never the object version.
 func (b *NodeBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot, error) {
 	nodeUsage, metadata := latestNodeMetrics(b.metrics)
-	version := maxIngestStoreVersion(b.ingest, NodeGVR, PodGVR)
+	version := ingestStoreRevision(b.ingest, NodeGVR, PodGVR)
 	return buildNodeSnapshotFromIngestUsage(
 		ctx,
 		scope,
 		nodeIngestSnapshotInputs{
 			ownRows: b.ownRows(),
-			// Two-store watermark (node + pod RVs): the rows join pod aggregates,
-			// so pod changes must advance the validator or refetches 304 with
-			// stale pod counts.
+			// Both stores count: the rows join pod aggregates, so pod changes
+			// must advance the validator or refetches 304 with stale pod counts.
 			storeVersion:  version,
 			podAggregates: podAggregatesFromIngest(b.ingest),
 			usage: nodeUsageInputs{
@@ -239,8 +238,8 @@ func (b *NodeBuilder) Build(ctx context.Context, scope string) (*refresh.Snapsho
 			},
 		},
 		// Reuse the per-Build engine store across page turns/sort flips while
-		// the watermark and metric tick (DynamicRevision, in the cache key) are
-		// unchanged. The same watermark keys the cache: pod-aggregate changes
+		// the version and metric tick (DynamicRevision, in the cache key) are
+		// unchanged. The same version keys the cache: pod-aggregate changes
 		// advance it, so re-joined rows can never serve stale from the cache.
 		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)),
 	)
@@ -362,8 +361,8 @@ func buildNodeSnapshotFromUsage(ctx context.Context, scope string, inputs nodeSn
 // buildNodeSnapshotFromIngestUsage assembles the node snapshot from the cut node kind's
 // projected OWN-fields NodeSummary rows (read from the ingest store) instead of typed nodes.
 // It re-joins the per-node pod aggregates + metrics onto each own-row exactly as the typed
-// serve loop does, so the resulting rows are byte-identical. The version watermark is the
-// ingest store's RV (in place of the per-node RV the dropped typed object no longer carries).
+// serve loop does, so the resulting rows are byte-identical. storeVersion is the ingest stores'
+// revision, or the highest listed resourceVersion for the list fallback.
 type nodeIngestSnapshotInputs struct {
 	ownRows       []NodeSummary
 	storeVersion  uint64

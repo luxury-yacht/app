@@ -93,9 +93,11 @@ const EMPTY_OVERVIEW: ClusterOverviewPayload = {
 };
 
 const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => {
-  const contextLabel = useMemo(() => getClusterContextLabel(clusterContext), [clusterContext]);
-
-  const { selectedClusterId, selectedClusterName } = useKubeconfig();
+  const { selectedClusterId, selectedClusterName, selectedKubeconfigs } = useKubeconfig();
+  const contextLabel = useMemo(
+    () => getClusterContextLabel(clusterContext, selectedKubeconfigs),
+    [clusterContext, selectedKubeconfigs]
+  );
   const { openWithObject } = useObjectPanel();
   const { hydrateClusterMeta } = useObjectPanelState();
   const { getClusterState } = useClusterLifecycle();

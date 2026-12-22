@@ -7,6 +7,7 @@
  * the backend boundary faked (test-utils/appState).
  */
 
+import { useYamlEditSession } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { getYamlPanelBlockReason } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlPanelGuard';
 import { useYamlTransaction } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlTransaction';
 import DockablePanel from '@ui/dockable/DockablePanel';
@@ -42,7 +43,10 @@ const configMap = (id: string) =>
   app.object(dev, { group: '', version: 'v1', kind: 'ConfigMap', namespace: 'default', name: id });
 
 function Editor({ id }: { id: string }) {
+  // No panel id: this editor's draft lasts only as long as the tab stays mounted.
+  const session = useYamlEditSession(null);
   const tx = useYamlTransaction({
+    session,
     scope: configMap(id).scopes.detailScope,
     isActive: true,
     canEdit: true,

@@ -12,12 +12,12 @@ import (
 // It uses the existing rebuildClusterSubsystem which rebuilds only that cluster.
 func (a *WorkspaceCoordinator) runClusterTransportRebuild(clusterID, reason string, cause error) {
 	if err := a.runSelectionMutation(
-		fmt.Sprintf("cluster-transport-rebuild:%s", clusterID),
+		fmt.Sprintf("cluster-transport-rebuild:%s", a.clusterRuntime.clusterLabelForID(clusterID)),
 		func(_ *selectionMutation) error {
 			return a.rebuildClusterTransport(clusterID, reason, cause)
 		},
 	); err != nil {
-		a.logger.Warn(fmt.Sprintf("Transport rebuild coordination failed for cluster %s: %v", clusterID, err), logsources.KubernetesClient, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+		a.logger.Warn(fmt.Sprintf("Transport rebuild coordination failed for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.KubernetesClient, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 }
 
@@ -32,9 +32,9 @@ func (a *WorkspaceCoordinator) rebuildClusterTransport(clusterID, reason string,
 	}()
 
 	if recorder := a.refresh.currentTelemetryRecorder(); recorder != nil {
-		recorder.RecordTransportRebuild(fmt.Sprintf("cluster:%s - %s", clusterID, reason))
+		recorder.RecordTransportRebuild(fmt.Sprintf("cluster:%s - %s", a.clusterRuntime.clusterLabelForID(clusterID), reason))
 	}
-	a.logger.Info(fmt.Sprintf("Starting transport rebuild for cluster %s", clusterID), logsources.KubernetesClient, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+	a.logger.Info(fmt.Sprintf("Starting transport rebuild for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID)), logsources.KubernetesClient, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 
 	if err := a.clusterRuntime.runClusterOperation(context.Background(), clusterID, func(opCtx context.Context) error {
 		if err := opCtx.Err(); err != nil {
@@ -47,7 +47,7 @@ func (a *WorkspaceCoordinator) rebuildClusterTransport(clusterID, reason string,
 	}
 
 	if a.logger != nil {
-		message := fmt.Sprintf("Transport rebuild complete for cluster %s", clusterID)
+		message := fmt.Sprintf("Transport rebuild complete for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID))
 		if cause != nil {
 			message = fmt.Sprintf("%s after %v", message, cause)
 		}

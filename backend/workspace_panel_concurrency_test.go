@@ -32,12 +32,12 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 				{Name: "config", Path: "/tmp/config", Context: "slow"},
 			}
 			app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-				"config:healthy": {meta: ClusterMeta{ID: "config:healthy"}, kubeconfigPath: "/tmp/config", kubeconfigContext: "healthy", client: createHealthyClient()},
+				clusterIDOf("/tmp/config:healthy"): {meta: ClusterMeta{ID: clusterIDOf("/tmp/config:healthy")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "healthy", client: createHealthyClient()},
 			}
 			w.GetClusterWorkspaceStateForWindow("workspace-1")
-			const reference = "panel-workspace:config:healthy"
+			reference := "panel-workspace:" + clusterIDOf("/tmp/config:healthy")
 			if action == "retain-existing" || action == "release-owned" || action == "retain-foreign" {
-				require.NoError(t, w.RetainPanelCluster(reference, "config:healthy"))
+				require.NoError(t, w.RetainPanelCluster(reference, clusterIDOf("/tmp/config:healthy")))
 			}
 			pending := &pendingPanelSiblingRuntime{workspaceClusterRuntime: w.clusterRuntime, started: make(chan context.Context, 1)}
 			w.clusterRuntime = pending
@@ -60,9 +60,9 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 			generation := w.selectionGeneration.Load()
 			go func() {
 				if action == "retain-foreign" {
-					result <- w.RetainPanelCluster(reference, "config:slow")
+					result <- w.RetainPanelCluster(reference, clusterIDOf("/tmp/config:slow"))
 				} else if action == "retain-new" || action == "retain-existing" {
-					result <- w.RetainPanelCluster(reference, "config:healthy")
+					result <- w.RetainPanelCluster(reference, clusterIDOf("/tmp/config:healthy"))
 				} else {
 					result <- w.ReleasePanelCluster(reference)
 				}
@@ -95,7 +95,7 @@ func TestPanelRetentionCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
-	selection, clusterID := "/tmp/config:closing", "config:closing"
+	selection, clusterID := "/tmp/config:closing", clusterIDOf("/tmp/config:closing")
 	w.selectedKubeconfigs = []string{selection}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "closing"}}
 	w.GetClusterWorkspaceStateForWindow("workspace-1")

@@ -82,6 +82,15 @@ const drainJob = (clusterId: string): NodeMaintenanceDrainJob => ({
   },
 });
 
+/** The node's own maintenance state, which the drain dialog reads. */
+const serveNoDrains = () => {
+  const scope = buildRefreshScope('object-maintenance', {
+    clusterId: dev.clusterId,
+    selector: { kind: 'node', node: 'worker-1' },
+  });
+  app.snapshots.serve('object-maintenance', scope, { clusterId: dev.clusterId, drains: [] });
+};
+
 /** Answers RunObjectAction with requests the test settles one at a time. */
 const pendingActions = () => {
   const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
@@ -170,6 +179,16 @@ describe('node maintenance panel lifecycle', () => {
     expect(await pollFor(12_000)).toEqual(new Set());
   });
 
+  it('says which of two clusters that share a name is being drained', async () => {
+    app.namespaces(app.cluster({ name: 'stg', context: 'alpha' }), ['default']);
+    serveNoDrains();
+    await start();
+    await act(async () => maintenance().openDrainFor({ ...target(), clusterName: 'alpha' }));
+    await app.settle();
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('dev:alpha');
+  });
+
   it.each([false, true])(
     'keeps the panel open while a cordon or uncordon is in flight (unschedulable=%s)',
     async (unschedulable) => {
@@ -214,14 +233,7 @@ describe('node maintenance panel lifecycle', () => {
   });
 
   it('keeps the panel open until overlapping drains both finish, and releases it on unmount', async () => {
-    const nodeScope = buildRefreshScope('object-maintenance', {
-      clusterId: dev.clusterId,
-      selector: { kind: 'node', node: 'worker-1' },
-    });
-    app.snapshots.serve('object-maintenance', nodeScope, {
-      clusterId: dev.clusterId,
-      drains: [],
-    });
+    serveNoDrains();
     const requests = pendingActions();
     await start();
     const startDrain = async () => {

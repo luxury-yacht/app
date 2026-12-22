@@ -40,6 +40,7 @@ describe('ClusterWorkspaceStore', () => {
             {
               clusterId,
               clusterName: clusterId,
+              kubeconfig: '',
               lifecycle: 'ready',
               auth: { state: 'valid' },
               health: 'healthy',
@@ -100,6 +101,7 @@ describe('ClusterWorkspaceStore', () => {
             'cluster-a': {
               clusterId: 'cluster-a',
               clusterName: 'Alpha',
+              kubeconfig: '',
               lifecycle: 'connecting',
               auth: { state: 'valid' },
               health: 'healthy',
@@ -173,18 +175,24 @@ describe('ClusterWorkspaceStore', () => {
       runtime.emit('cluster:lifecycle', {
         clusterId: 'config:prod',
         clusterName: 'prod',
+        kubeconfig: '/kube/config:prod',
         state: 'connecting',
       });
-      expect(store.getCluster('config:prod')?.clusterName).toBe('prod');
+      expect(store.getCluster('config:prod')).toMatchObject({
+        clusterName: 'prod',
+        kubeconfig: '/kube/config:prod',
+      });
 
       // A backend that cannot name the cluster yet does not take the name away.
       runtime.emit('cluster:lifecycle', {
         clusterId: 'config:prod',
         clusterName: '',
+        kubeconfig: '',
         state: 'ready',
       });
       expect(store.getCluster('config:prod')).toMatchObject({
         clusterName: 'prod',
+        kubeconfig: '/kube/config:prod',
         lifecycle: 'ready',
       });
     } finally {
@@ -222,6 +230,7 @@ describe('ClusterWorkspaceStore', () => {
         'cluster-a': {
           clusterId: 'cluster-a',
           clusterName: 'Alpha',
+          kubeconfig: '',
           lifecycle,
           auth: { state: 'valid' },
           health: 'healthy',
@@ -356,6 +365,7 @@ describe('ClusterWorkspaceStore', () => {
           'cluster-a': {
             clusterId: 'cluster-a',
             clusterName: 'Alpha',
+            kubeconfig: '',
             lifecycle: 'ready',
             auth: { state: 'valid' },
             health: 'healthy',
@@ -395,6 +405,7 @@ describe('ClusterWorkspaceStore', () => {
         'cluster-a': {
           clusterId: 'cluster-a',
           clusterName: 'Alpha',
+          kubeconfig: '',
           lifecycle: 'connecting',
           auth: { state: 'unknown' },
           health: 'unknown',
@@ -418,6 +429,7 @@ describe('ClusterWorkspaceStore', () => {
           'cluster-a': {
             clusterId: 'cluster-a',
             clusterName: 'Alpha',
+            kubeconfig: '',
             lifecycle: 'connecting',
             auth: { state: 'unknown' },
             health: 'unknown',
@@ -431,6 +443,7 @@ describe('ClusterWorkspaceStore', () => {
           'cluster-a': {
             clusterId: 'cluster-a',
             clusterName: 'Alpha',
+            kubeconfig: '',
             lifecycle: 'ready',
             auth: { state: 'valid' },
             health: 'healthy',
@@ -510,6 +523,7 @@ describe('ClusterWorkspaceStore', () => {
           'cluster-a': {
             clusterId: 'cluster-a',
             clusterName: 'Alpha',
+            kubeconfig: '',
             lifecycle: 'connecting',
             auth: { state: 'unknown' },
             health: 'unknown',
@@ -523,6 +537,7 @@ describe('ClusterWorkspaceStore', () => {
           'cluster-a': {
             clusterId: 'cluster-a',
             clusterName: 'Alpha',
+            kubeconfig: '',
             lifecycle: 'ready',
             auth: { state: 'valid' },
             health: 'healthy',
@@ -575,6 +590,7 @@ describe('ClusterWorkspaceStore', () => {
         'removed-cluster': {
           clusterId: 'removed-cluster',
           clusterName: 'Removed',
+          kubeconfig: '',
           lifecycle: 'ready',
           auth: { state: 'valid' },
           health: 'healthy',
@@ -621,6 +637,7 @@ describe('ClusterWorkspaceStore', () => {
             'cluster-a': {
               clusterId: 'cluster-a',
               clusterName: 'Alpha',
+              kubeconfig: '',
               lifecycle: 'ready',
               auth: { state: 'valid' },
               health: 'healthy',

@@ -63,13 +63,13 @@ export async function loadNamespaceScope(clusterId: string): Promise<string[]> {
  * pre-rebuild snapshot.
  */
 export async function saveNamespaceScope(clusterId: string, next: string[]): Promise<string[]> {
-  logAppLogsInfo(`namespace-scope: saving [${next.join(', ')}] for cluster "${clusterId}"`);
+  logAppLogsInfo(`namespace-scope: saving [${next.join(', ')}]`, undefined, { clusterId });
   try {
     const normalized = await setClusterAllowedNamespaces(clusterId, next);
-    logAppLogsInfo(`namespace-scope: saved [${normalized.join(', ')}] for cluster "${clusterId}"`);
+    logAppLogsInfo(`namespace-scope: saved [${normalized.join(', ')}]`, undefined, { clusterId });
     return normalized;
   } catch (error) {
-    logAppLogsError(`namespace-scope: save failed for cluster "${clusterId}": ${String(error)}`);
+    logAppLogsError(`namespace-scope: save failed: ${String(error)}`, undefined, { clusterId });
     throw error;
   }
 }

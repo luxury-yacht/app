@@ -53,8 +53,8 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 	}
 	selectionA := kubeconfigSelection{Path: "/path/a", Context: "ctx-a"}
 	selectionB := kubeconfigSelection{Path: "/path/b", Context: "ctx-b"}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String()}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
@@ -114,8 +114,8 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	}
 	selectionA := kubeconfigSelection{Path: "/path/a", Context: "ctx-a"}
 	selectionB := kubeconfigSelection{Path: "/path/b", Context: "ctx-b"}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 
 	// Create an auth manager for cluster A that reports auth failure.
 	// Set MaxAttempts to 0 to disable automatic recovery, ensuring the auth manager
@@ -194,8 +194,8 @@ func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	}
 	selectionA := kubeconfigSelection{Path: "/path/a", Context: "ctx-a"}
 	selectionB := kubeconfigSelection{Path: "/path/b", Context: "ctx-b"}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 
 	// Set up cluster A with authFailedOnInit=true (credential check failed during client init).
 	// Set up cluster B as a healthy cluster that we're trying to add.
@@ -300,8 +300,8 @@ users:
 	selectionA := kubeconfigSelection{Path: configPathA, Context: "ctx-a"}
 	selectionB := kubeconfigSelection{Path: configPathB, Context: "ctx-b"}
 	selectionC := kubeconfigSelection{Path: configPathC, Context: "ctx-c"}
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
-	clusterC := app.ClusterRuntime.clusterMetaForSelection(selectionC).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
+	clusterC := clusterMetaForSelection(selectionC).ID
 
 	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{}
 
@@ -350,8 +350,8 @@ func TestSetSelectedKubeconfigsRemovesClusterRuntimeStateOnChurn(t *testing.T) {
 		{Name: "config-a", Path: selectionA.Path, Context: selectionA.Context},
 		{Name: "config-b", Path: selectionB.Path, Context: selectionB.Context},
 	}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterA: {
@@ -477,8 +477,8 @@ func TestSetSelectedKubeconfigsClearCleansRuntimeStateForAllClusters(t *testing.
 		{Name: "config-a", Path: selectionA.Path, Context: selectionA.Context},
 		{Name: "config-b", Path: selectionB.Path, Context: selectionB.Context},
 	}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterA: {
@@ -591,8 +591,8 @@ func TestSetSelectedKubeconfigsKeepsResponseCacheClusterScopedDuringChurn(t *tes
 		{Name: "config-a", Path: selectionA.Path, Context: selectionA.Context},
 		{Name: "config-b", Path: selectionB.Path, Context: selectionB.Context},
 	}
-	clusterA := app.ClusterRuntime.clusterMetaForSelection(selectionA).ID
-	clusterB := app.ClusterRuntime.clusterMetaForSelection(selectionB).ID
+	clusterA := clusterMetaForSelection(selectionA).ID
+	clusterB := clusterMetaForSelection(selectionB).ID
 	app.Workspace.selectedKubeconfigs = []string{selectionA.String(), selectionB.String()}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterA: {

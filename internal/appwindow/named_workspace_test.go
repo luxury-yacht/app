@@ -200,8 +200,10 @@ func TestNamedWorkspaceMissingClusterPreservesAvailableViews(t *testing.T) {
 		SelectedClusterID: "missing",
 		ClusterTabs:       []panelwindow.NamedWorkspaceClusterTab{{ClusterID: "missing"}},
 	}}, {}}, PanelWindows: []panelwindow.NamedWorkspacePanelWindow{{Group: panelwindow.WorkspaceGroup{ClusterID: "missing"}}}}
+	// The notice names what is missing; the ID alone would tell the user nothing.
+	snapshot.ClusterLabels = map[string]string{"missing": "config:prod"}
 	restored, missing := availableWorkspaceLayout(snapshot, []string{"available"})
-	require.Equal(t, []string{"missing"}, missing)
+	require.Equal(t, []string{"config:prod"}, missing)
 	require.Equal(t, "available", restored.AppWindows[0].SelectedClusterID)
 	require.Equal(t, []string{"available"}, workspaceClusterIDs(restored.AppWindows[0]))
 	require.Nil(t, restored.AppWindows[0].GlobalView)
@@ -334,6 +336,8 @@ func TestCaptureNamedWorkspaceKeepsDockedAndFloatingPanels(t *testing.T) {
 	require.Equal(t, []panelwindow.TabSnapshot{dockedTab}, workspace.AppWindows[0].DockedGroups[0].Group.Tabs)
 	require.Equal(t, snapshot.Tabs, workspace.PanelWindows[0].Group.Tabs)
 	require.Equal(t, -100, workspace.PanelWindows[0].Geometry.X)
+	// Saved with the layout: the cluster may be gone when it is next opened.
+	require.Equal(t, map[string]string{snapshot.ClusterID: "label of " + snapshot.ClusterID}, workspace.ClusterLabels)
 }
 
 // A collection timeout that fired as the last window approved is still waiting

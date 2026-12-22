@@ -67,7 +67,7 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 					w.clearClusterRuntime()
 				}()
 				selection := kubeconfigSelection{Path: "/tmp/config", Context: "slow"}
-				meta := app.ClusterRuntime.clusterMetaForSelection(selection)
+				meta := clusterMetaForSelection(selection)
 				cfg := &rest.Config{Host: server.URL, QPS: 1000, Burst: 1000, ContentConfig: rest.ContentConfig{ContentType: "application/json", AcceptContentTypes: "application/json"}}
 				client, err := kubernetes.NewForConfig(cfg)
 				require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 				selected := []string{selection.String()}
 				originalBuilder := newRefreshSubsystemWithServices
 				newRefreshSubsystemWithServices = func(ctx context.Context, cfg system.Config) (*system.Subsystem, error) {
-					if cfg.ClusterID != "config:healthy" {
+					if cfg.ClusterID != clusterIDOf("/tmp/config:healthy") {
 						return originalBuilder(ctx, cfg)
 					}
 					// Only the sibling's data source is substituted; the blocked
@@ -96,7 +96,7 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 				var healthy *clusterClients
 				if withSibling {
 					healthySelection := kubeconfigSelection{Path: selection.Path, Context: "healthy"}
-					healthyMeta := app.ClusterRuntime.clusterMetaForSelection(healthySelection)
+					healthyMeta := clusterMetaForSelection(healthySelection)
 					healthy = &clusterClients{meta: healthyMeta, kubeconfigPath: healthySelection.Path, kubeconfigContext: healthySelection.Context, client: fake.NewClientset()}
 					app.ClusterRuntime.replaceClusterClient(healthyMeta.ID, healthy)
 					result := w.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "app-a", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{healthySelection.String()}})

@@ -1554,3 +1554,12 @@ func TestSettingsFileWithRemovedBackgroundRefreshKeyStillLoads(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(saved), `"background"`)
 }
+
+// clusterIDOf is the ID of the cluster a "path:context" selection opens.
+func clusterIDOf(selection string) string {
+	parsed, err := parseKubeconfigSelection(selection)
+	if err != nil {
+		panic(err)
+	}
+	return clusterMetaForSelection(parsed).ID
+}

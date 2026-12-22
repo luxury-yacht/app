@@ -53,7 +53,7 @@ func (m *ClusterRuntimeManager) recordClusterTransportFailure(clusterID, reason 
 	state.mu.Unlock()
 
 	if shouldTrigger {
-		m.logger.Warn(fmt.Sprintf("Transport connectivity degraded for cluster %s (%s); rebuilding", clusterID, reason), logsources.KubernetesClient, clusterID, m.clusterNameForID(clusterID))
+		m.logger.Warn(fmt.Sprintf("Transport connectivity degraded for cluster %s (%s); rebuilding", m.clusterLabelForID(clusterID), reason), logsources.KubernetesClient, clusterID, m.clusterNameForID(clusterID))
 		cause := ""
 		if err != nil {
 			cause = err.Error()

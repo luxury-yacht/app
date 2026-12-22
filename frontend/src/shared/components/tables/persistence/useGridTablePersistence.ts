@@ -45,7 +45,7 @@ import { usePreference } from '@/core/settings/usePreference';
 
 export interface UseGridTablePersistenceParams<T> {
   viewId: string;
-  clusterIdentity: string; // e.g., filename:context
+  clusterIdentity: string; // the cluster ID
   namespace?: string | null;
   isNamespaceScoped: boolean;
   columns: GridColumnDefinition<T>[];

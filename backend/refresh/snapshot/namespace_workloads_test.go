@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/cronjob"
 	"github.com/luxury-yacht/app/backend/resources/daemonset"
@@ -40,6 +42,42 @@ func TestNamespaceWorkloadsBuilderDoesNotPublishUnsyncedPodsAsAuthoritativelyEmp
 	require.False(t, payload.TotalIsExact)
 	require.NotEmpty(t, payload.Issues)
 	require.Contains(t, payload.Issues[0].Message, "still syncing")
+}
+
+// A page is cached until its rows change, but losing access to a kind, or to the
+// pods joined onto each row, changes what the next read may show.
+func TestNamespaceWorkloadsPageDropsWhatAccessNoLongerAllows(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	source := ingest.NewProjectingStore(NewDeploymentIngestProjector(meta))
+	source.SetRetainTable(true)
+	maintained := newTypedMaintainedStore(meta, workloadsQuerypageSchema(), workloadTableQueryAdapter())
+	source.AddSink(unpublishedSink(maintained, "Deployment"))
+	require.NoError(t, source.Add(&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "web"}}))
+	builder := &NamespaceWorkloadsBuilder{
+		workloadsMaintained: maintained, perBuild: &perBuildStoreCache[WorkloadSummary]{},
+		includeDeployments: true, includeStatefulSets: true, includePods: true,
+		podIngest: newFakePodWorkloadsIngestSource(meta, nil, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "batch-pod", ResourceVersion: "1"},
+		}),
+	}
+	names := func(resources ...string) []string {
+		allowed := domainpermissions.AllowedResources{}
+		for _, resource := range resources {
+			allowed[resource] = true
+		}
+		ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), meta), namespaceWorkloadsDomainName, allowed)
+		snapshot, err := builder.Build(ctx, "cluster-a|namespace:team-a?limit=10&sort=name&sortDirection=asc")
+		require.NoError(t, err)
+		found := []string{}
+		for _, row := range snapshot.Payload.(NamespaceWorkloadsSnapshot).Rows {
+			found = append(found, row.Ref.Name)
+		}
+		return found
+	}
+
+	require.Equal(t, []string{"batch-pod", "web"}, names("apps/deployments", "apps/statefulsets", "core/pods"))
+	require.Equal(t, []string{"web"}, names("apps/deployments", "apps/statefulsets"))
+	require.Empty(t, names("apps/statefulsets"))
 }
 
 func TestBuildDeploymentSummaryCarriesCanonicalResourceRef(t *testing.T) {

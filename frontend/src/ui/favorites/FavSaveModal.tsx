@@ -8,6 +8,7 @@
 
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { KubeconfigContextLabel } from '@modules/kubernetes/config/KubeconfigContextLabel';
+import { clusterLabels, kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { Dropdown, type DropdownOption } from '@shared/components/dropdowns/Dropdown';
@@ -721,19 +722,20 @@ const FavSaveModal: React.FC<FavSaveModalProps> = ({
   // ----- Dropdown options -----
 
   // Cluster dropdown: one row per kubeconfig context, formatted like the Command Palette.
-  const clusterOptions = useMemo(
-    () =>
-      kubeconfigs.map(
-        (kc): DropdownOption<(typeof kubeconfigs)[number]> => ({
-          value: `${kc.path}:${kc.context}`,
-          label: kc.context,
-          // Like the Command Palette, an invalid context cannot be chosen.
-          disabled: kc.invalid,
-          metadata: kc,
-        })
-      ),
-    [kubeconfigs]
-  );
+  const clusterOptions = useMemo(() => {
+    const selections = kubeconfigs.map((kc) => `${kc.path}:${kc.context}`);
+    const labels = clusterLabels(selections);
+    return kubeconfigs.map((kc, index): DropdownOption<(typeof kubeconfigs)[number]> => {
+      const value = selections[index];
+      return {
+        value,
+        label: labels.get(value) ?? value,
+        // Like the Command Palette, an invalid context cannot be chosen.
+        disabled: kc.invalid,
+        metadata: kc,
+      };
+    });
+  }, [kubeconfigs]);
 
   // View dropdown: depends on scope.
   // Namespace dropdown: "All Namespaces" at top, then actual namespaces.
@@ -935,7 +937,13 @@ const FavSaveModal: React.FC<FavSaveModalProps> = ({
                   }}
                   renderOption={(option) =>
                     option.metadata ? (
-                      <KubeconfigContextLabel config={option.metadata} />
+                      <KubeconfigContextLabel
+                        config={option.metadata}
+                        file={kubeconfigFileName(
+                          option.value,
+                          clusterOptions.map(({ value }) => value)
+                        )}
+                      />
                     ) : (
                       option.label
                     )
