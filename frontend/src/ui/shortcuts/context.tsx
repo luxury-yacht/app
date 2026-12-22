@@ -70,6 +70,8 @@ export interface KeyboardSurfaceOptions {
   blocking?: boolean;
   captureWhenActive?: boolean;
   suppressShortcuts?: boolean;
+  /** While active, takes keys ahead of whatever has focus, inside this surface or not. */
+  ownsAllKeys?: boolean;
   onApplicationMenuShortcut?: (event: KeyboardEvent, command?: string) => void;
   onKeyDown?: (event: KeyboardEvent) => KeyboardSurfaceKeyResult;
   onEscape?: (event: KeyboardEvent) => KeyboardSurfaceKeyResult;
@@ -83,6 +85,7 @@ interface RegisteredKeyboardSurface extends KeyboardSurfaceOptions {
   blocking: boolean;
   captureWhenActive: boolean;
   suppressShortcuts: boolean;
+  ownsAllKeys: boolean;
   registeredAt: number;
 }
 
@@ -164,14 +167,29 @@ type TextEntryElement = HTMLInputElement | HTMLTextAreaElement;
 const isTextEntryElement = (element: Element | null): element is TextEntryElement =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
+/** A number field reports no selection range, and refuses edits made by range. */
+const isNumberField = (element: TextEntryElement): boolean =>
+  element instanceof HTMLInputElement && element.type === 'number';
+
 /**
- * The text selected inside a field, or null. The document selection does not
- * report it. Number fields do not expose their selection, and a password is
- * never copied.
+ * The digits selected in a number field. They are in the document selection while
+ * the field has focus, but it calls itself collapsed. One that doesn't is holding
+ * text from elsewhere on the page.
  */
+const numberFieldSelection = (element: TextEntryElement): string | null => {
+  const selection = window.getSelection();
+  return document.activeElement === element && selection?.isCollapsed
+    ? selection.toString() || null
+    : null;
+};
+
+/** The text selected inside a field, or null. A password is never copied. */
 const textEntrySelection = (element: TextEntryElement): string | null => {
   if (element instanceof HTMLInputElement && element.type === 'password') {
     return null;
+  }
+  if (isNumberField(element)) {
+    return numberFieldSelection(element);
   }
   return element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0) || null;
 };
@@ -210,6 +228,10 @@ const cutTextEntrySelection = (element: TextEntryElement): boolean => {
     return false;
   }
   void writeClipboardText(text);
+  if (isNumberField(element)) {
+    // The browser's own edit fires the input event itself.
+    return document.execCommand('delete');
+  }
   element.setRangeText('');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
@@ -259,7 +281,15 @@ const pasteIntoTextEntry = (element: TextEntryElement, text: string): boolean =>
   if (element.readOnly || element.disabled) {
     return false;
   }
-  const start = element.selectionStart ?? element.value.length;
+  if (isNumberField(element)) {
+    // Drops characters the field can't hold, such as a trailing newline.
+    return document.execCommand('insertText', false, text);
+  }
+  if (element.selectionStart === null) {
+    // A checkbox, slider or similar holds no text.
+    return false;
+  }
+  const start = element.selectionStart;
   const end = element.selectionEnd ?? start;
   element.setRangeText(text, start, end, 'end');
   element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -463,6 +493,24 @@ const routeKeyboardEvent = (event: KeyboardEvent, context: KeyboardEventRoutingC
   dispatchShortcut(event, shortcut);
 };
 
+/**
+ * Offers a key to a menu that left focus in the field it acts on, before the field
+ * sees it. A key the menu has no use for goes no further, so it can't type there.
+ * Command and Control combinations go on to their usual owners.
+ */
+const routeKeyToOwner = (event: KeyboardEvent, context: KeyboardEventRoutingContext) => {
+  if (event.key === 'Tab') {
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+      dispatchKeyThroughSurfaces(event, context.getSurfaceCandidates(event.target));
+    }
+    return;
+  }
+  routeKeyboardEvent(event, context);
+  if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey) {
+    claimKeyboardEvent(event, true);
+  }
+};
+
 export function KeyboardProvider({ children, disabled = false }: Readonly<KeyboardProviderProps>) {
   useKeyboardFocusIndicator();
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(new Map());
@@ -537,6 +585,10 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
     (target: EventTarget | null): RegisteredKeyboardSurface[] => {
       const targetElement = resolveEventElement(target);
       const orderedSurfaces = getOrderedSurfaces();
+      const keyOwner = orderedSurfaces.find((surface) => surface.ownsAllKeys);
+      if (keyOwner) {
+        return [keyOwner];
+      }
 
       if (targetElement) {
         const containingSurfaces = orderedSurfaces.filter((surface) =>
@@ -575,6 +627,7 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       blocking: surface.blocking ?? false,
       captureWhenActive: surface.captureWhenActive ?? false,
       suppressShortcuts: surface.suppressShortcuts ?? false,
+      ownsAllKeys: surface.ownsAllKeys ?? false,
       registeredAt: surfaceIdCounter.current,
     });
     return id;
@@ -636,16 +689,31 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       return;
     }
 
+    const isOwned = (event: KeyboardEvent) =>
+      getSurfaceCandidates(event.target)[0]?.ownsAllKeys === true;
+
+    const handleOwnedKeyDown = (event: KeyboardEvent) => {
+      if (isOwned(event)) {
+        routeKeyToOwner(event, { getSurfaceCandidates, shortcuts });
+      }
+    };
+
     const handleCapturedTabKeyDown = (event: KeyboardEvent) => {
       routeTabKey(event, { getSurfaceCandidates, shortcuts }, hasActiveBlockingSurface());
     };
 
-    const handleKeyDown = (event: KeyboardEvent) =>
-      routeKeyboardEvent(event, { getSurfaceCandidates, shortcuts });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isOwned(event)) {
+        routeKeyboardEvent(event, { getSurfaceCandidates, shortcuts });
+      }
+    };
 
+    // On window, so it runs before a dialog's focus trap on document.
+    window.addEventListener('keydown', handleOwnedKeyDown, true);
     document.addEventListener('keydown', handleCapturedTabKeyDown, true);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('keydown', handleOwnedKeyDown, true);
       document.removeEventListener('keydown', handleCapturedTabKeyDown, true);
       document.removeEventListener('keydown', handleKeyDown);
     };

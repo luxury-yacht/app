@@ -94,6 +94,17 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
   its Only button (Only keeps its Enter/Space). Listboxes expose virtual focus
   via `aria-activedescendant`; popups with row action buttons use dialog
   semantics. Focus recovery stays in shared `Dropdown`.
+- A `ContextMenu` takes focus and names its opener with `setFocusPortalOwner`, so
+  a dialog's focus trap leaves focus in a menu opened from that dialog, and
+  Control+Tab starts from the opener's region. Close-on-outside-press handlers
+  check `isOwnedFocusPortalTarget`, so a press on that menu is not outside.
+- The right-click text menu acts on the focused field, so it passes `keepFocus`:
+  a field that saves on blur would otherwise settle its value before Cut or Paste
+  runs. It gets keys ahead of that field (`ownsAllKeys`) and stops those it has no
+  use for; Command/Control combinations, application-menu shortcuts, and
+  Control+Tab keep their usual owners. It closes when anything else takes focus.
+  Use it for no other menu: screen readers follow the highlighted item through
+  focus.
 - Context-menu Tab/Shift+Tab and Escape return focus to the invoker. Favorites
   reveals row actions on focus-within and returns to its trigger on Escape.
 - Menus become visible before taking focus. Restore the invoker before running

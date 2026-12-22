@@ -12,6 +12,7 @@ import { ErrorBoundary } from '@shared/components/errors/ErrorBoundary';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
 import Tooltip from '@shared/components/Tooltip';
 import { kindDisplayName, kindNameDisplay } from '@shared/kinds/kindDisplay';
+import { isOwnedFocusPortalTarget } from '@shared/utils/focusOwnership';
 import { getKindColorClass } from '@shared/utils/kindBadgeColors';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
@@ -1162,7 +1163,12 @@ export const CommandPalette = memo(function CommandPaletteComponent({
     }
 
     const handlePressOutside = (event: PointerEvent) => {
-      if (!containerRef.current || containerRef.current.contains(event.target as Node)) {
+      const container = containerRef.current;
+      if (
+        !container ||
+        container.contains(event.target as Node) ||
+        isOwnedFocusPortalTarget(container, event.target)
+      ) {
         return;
       }
       event.preventDefault();

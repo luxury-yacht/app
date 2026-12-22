@@ -7,7 +7,7 @@
 
 import { act, useEffect, useEffectEvent, useRef } from 'react';
 import * as ReactDOM from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireValue } from '@/test-utils/requireValue';
 import {
@@ -659,6 +659,102 @@ describe('keyboard handling edge cases', () => {
     expect(copyFrom('notes', 0, 4)).toEqual([['line']]);
     expect(copyFrom('name', 3, 3)).toEqual([]);
     expect(copyFrom('secret', 0, 7)).toEqual([]);
+  });
+
+  // A number field reports no selection range and rejects setRangeText, so the
+  // text comes from the document selection, which calls itself collapsed while it
+  // sits inside a field, and edits go through the browser's own commands.
+  describe('in a number field', () => {
+    const renderPortField = async (props: { readOnly?: boolean } = {}) => {
+      await act(async () => {
+        root.render(
+          <KeyboardProvider>
+            <input aria-label="port" type="number" defaultValue="18080" {...props} />
+          </KeyboardProvider>
+        );
+        await Promise.resolve();
+      });
+      const field = requireValue(
+        container.querySelector<HTMLInputElement>('[aria-label="port"]'),
+        'expected the port field'
+      );
+      field.focus();
+      runtimeMocks.writeClipboardText.mockClear();
+      // jsdom has no editing commands; record what the browser is asked to do.
+      const execCommand = vi.fn(() => true);
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+      onTestFinished(() => {
+        Reflect.deleteProperty(document, 'execCommand');
+      });
+      return execCommand;
+    };
+    const select = (text: string, isCollapsed: boolean) => {
+      const spy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        toString: () => text,
+        isCollapsed,
+        anchorNode: document.body,
+      } as unknown as Selection);
+      onTestFinished(() => spy.mockRestore());
+    };
+    const sendFromMenu = (event: string, text?: string) => {
+      const registrations = runtimeMocks.eventsOn.mock.calls.filter(([name]) => name === event);
+      const handler = registrations[registrations.length - 1]?.[1] as (text?: string) => void;
+      act(() => handler(text));
+    };
+
+    it('copies and cuts the selected digits', async () => {
+      const execCommand = await renderPortField();
+      select('8080', true);
+
+      sendFromMenu('menu:copy');
+      expect(runtimeMocks.writeClipboardText.mock.calls).toEqual([['8080']]);
+      expect(execCommand).not.toHaveBeenCalled();
+
+      sendFromMenu('menu:cut');
+      expect(runtimeMocks.writeClipboardText.mock.calls).toEqual([['8080'], ['8080']]);
+      expect(execCommand.mock.calls).toEqual([['delete']]);
+    });
+
+    it('pastes over the selection', async () => {
+      const execCommand = await renderPortField();
+      sendFromMenu('menu:paste', '9090');
+      expect(execCommand.mock.calls).toEqual([['insertText', false, '9090']]);
+    });
+
+    it('is left alone by Cut when the selected text is elsewhere on the page', async () => {
+      const execCommand = await renderPortField();
+      select('text on the page', false);
+      sendFromMenu('menu:cut');
+      expect(execCommand).not.toHaveBeenCalled();
+      expect(runtimeMocks.writeClipboardText).not.toHaveBeenCalled();
+    });
+
+    // Chromium keeps the last text field's selection while a checkbox has focus, so
+    // an editing command would change that field.
+    it('does not lend its handling to a focused checkbox', async () => {
+      const execCommand = await renderPortField();
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      document.body.append(checkbox);
+      onTestFinished(() => checkbox.remove());
+      checkbox.focus();
+      select('8080', true);
+      sendFromMenu('menu:copy');
+      sendFromMenu('menu:cut');
+      sendFromMenu('menu:paste', '9090');
+      expect(execCommand).not.toHaveBeenCalled();
+      expect(runtimeMocks.writeClipboardText).not.toHaveBeenCalled();
+    });
+
+    it('can be copied from but not changed when read-only', async () => {
+      const execCommand = await renderPortField({ readOnly: true });
+      select('8080', true);
+      sendFromMenu('menu:copy');
+      sendFromMenu('menu:cut');
+      sendFromMenu('menu:paste', '9090');
+      expect(runtimeMocks.writeClipboardText.mock.calls).toEqual([['8080']]);
+      expect(execCommand).not.toHaveBeenCalled();
+    });
   });
 
   // The menu's Select All arrives as an event, not the browser's own command, so

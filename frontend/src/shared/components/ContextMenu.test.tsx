@@ -1,9 +1,11 @@
 import { ZoomProvider } from '@core/contexts/ZoomContext';
 import { KeyboardProvider } from '@ui/shortcuts';
-import { act, StrictMode } from 'react';
+import { act, StrictMode, useRef } from 'react';
 import * as ReactDOM from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import ContextMenu from './ContextMenu';
+import Dropdown from './dropdowns/Dropdown/Dropdown';
+import { useModalFocusTrap } from './modals/useModalFocusTrap';
 
 const runtimeMocks = vi.hoisted(() => ({
   eventsOn: vi.fn(() => () => undefined),
@@ -198,6 +200,204 @@ describe('ContextMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  describe('that keeps focus in the field it acts on', () => {
+    const openOverField = async () => {
+      const field = document.createElement('input');
+      document.body.append(field);
+      onTestFinished(() => field.remove());
+      field.focus();
+      const blurred = vi.fn();
+      const keyed = vi.fn();
+      field.addEventListener('blur', blurred);
+      field.addEventListener('keydown', keyed);
+      const cut = vi.fn();
+      const paste = vi.fn();
+      const { menu, onClose } = await renderMenu({
+        keepFocus: true,
+        items: [
+          { label: 'Cut', onClick: cut },
+          { label: 'Paste', onClick: paste },
+        ],
+      });
+      const press = async (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+        await act(async () => {
+          field.dispatchEvent(event);
+        });
+        return event;
+      };
+      return { field, menu, onClose, press, blurred, keyed, cut, paste };
+    };
+
+    it('takes the keys typed there, so the field neither acts on them nor changes', async () => {
+      const { field, menu, onClose, press, blurred, keyed, cut, paste } = await openOverField();
+      expect(document.activeElement).toBe(field);
+
+      expect((await press({ key: '7' })).defaultPrevented).toBe(true);
+      await press({ key: 'ArrowDown' });
+      expect(menu.querySelector('.is-focused')?.textContent).toBe('Paste');
+      await press({ key: 'Enter' });
+
+      expect(paste).toHaveBeenCalledOnce();
+      expect(cut).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(keyed).not.toHaveBeenCalled();
+      expect(blurred).not.toHaveBeenCalled();
+    });
+
+    it('does not take focus when an item is clicked', async () => {
+      const { field, menu, blurred, cut } = await openOverField();
+      const item = menu.querySelector<HTMLButtonElement>('.context-menu-item');
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      await act(async () => {
+        item?.dispatchEvent(press);
+        item?.click();
+      });
+      // Preventing the press is what stops a browser from moving focus.
+      expect(press.defaultPrevented).toBe(true);
+      expect(cut).toHaveBeenCalledOnce();
+      expect(blurred).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(field);
+    });
+
+    it('closes when something else takes focus, such as the palette opened over it', async () => {
+      const { onClose, cut } = await openOverField();
+      const palette = document.createElement('input');
+      document.body.append(palette);
+      onTestFinished(() => palette.remove());
+      await act(async () => palette.focus());
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(cut).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(palette);
+    });
+
+    it('does not close the dropdown whose search field it acts on', async () => {
+      const show = async (menuOpen: boolean) => {
+        await act(async () => {
+          root.render(
+            <ZoomProvider>
+              <KeyboardProvider>
+                <Dropdown
+                  options={[{ value: 'a', label: 'Alpha' }]}
+                  value=""
+                  onChange={vi.fn()}
+                  searchable
+                />
+                {menuOpen ? (
+                  <ContextMenu
+                    items={[{ label: 'Paste', onClick: vi.fn() }]}
+                    position={{ x: 0, y: 0 }}
+                    onClose={vi.fn()}
+                    keepFocus
+                  />
+                ) : null}
+              </KeyboardProvider>
+            </ZoomProvider>
+          );
+        });
+      };
+      await show(false);
+      await act(async () => {
+        container.querySelector<HTMLElement>('[role="combobox"], .dropdown-trigger')?.click();
+      });
+      const search = document.querySelector<HTMLInputElement>('.search-input');
+      expect(search).not.toBeNull();
+      search?.focus();
+      await show(true);
+
+      await act(async () => {
+        document
+          .querySelector('.context-menu-item')
+          ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      });
+
+      expect(document.activeElement).toBe(search);
+      expect(document.querySelector('.search-input')).toBe(search);
+    });
+
+    it('leaves Option+Tab alone', async () => {
+      const { press, onClose } = await openOverField();
+      expect((await press({ key: 'Tab', altKey: true })).defaultPrevented).toBe(false);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    // A browser sends no press from a natively disabled button, so the menu could
+    // not stop one from taking focus out of the field.
+    it('keeps greyed items pressable, though they do nothing', async () => {
+      const onClick = vi.fn();
+      const { menu, onClose } = await renderMenu({
+        keepFocus: true,
+        items: [{ label: 'Copy', disabled: true, onClick }],
+      });
+      const item = menu.querySelector<HTMLButtonElement>('.context-menu-item');
+      expect(item?.matches(':disabled')).toBe(false);
+      expect(item?.getAttribute('aria-disabled')).toBe('true');
+      await act(async () => item?.click());
+      expect(onClick).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('leaves Command and Control combinations to the field', async () => {
+      const { press, keyed } = await openOverField();
+      expect((await press({ key: 'c', metaKey: true })).defaultPrevented).toBe(false);
+      expect((await press({ key: 'v', ctrlKey: true })).defaultPrevented).toBe(false);
+      expect(keyed).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it.each([
+    { key: 'Escape', keepFocus: true },
+    { key: 'Escape', keepFocus: false },
+    { key: 'Tab', keepFocus: true },
+    { key: 'Tab', keepFocus: false },
+  ])('closes on $key inside a dialog, not the dialog (keepFocus $keepFocus)', async (scenario) => {
+    const closeDialog = vi.fn(() => true);
+    const closeMenu = vi.fn();
+    const Dialog = ({ menuOpen }: { menuOpen: boolean }) => {
+      const ref = useRef<HTMLDivElement>(null);
+      useModalFocusTrap({ ref, onEscape: closeDialog });
+      return (
+        <div ref={ref} role="dialog" tabIndex={-1}>
+          <button type="button">Close</button>
+          <input aria-label="width" />
+          {menuOpen ? (
+            <ContextMenu
+              items={[{ label: 'Paste', onClick: vi.fn() }]}
+              position={{ x: 0, y: 0 }}
+              onClose={closeMenu}
+              keepFocus={scenario.keepFocus}
+            />
+          ) : null}
+        </div>
+      );
+    };
+    const show = async (menuOpen: boolean) => {
+      await act(async () => {
+        root.render(
+          <ZoomProvider>
+            <KeyboardProvider>
+              <Dialog menuOpen={menuOpen} />
+            </KeyboardProvider>
+          </ZoomProvider>
+        );
+      });
+    };
+    await show(false);
+    const field = container.querySelector<HTMLInputElement>('input');
+    field?.focus();
+    await show(true);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: scenario.key, bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(closeMenu).toHaveBeenCalledOnce();
+    expect(closeDialog).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+  });
+
   it('positions the menu within viewport bounds', async () => {
     const { menu } = await renderMenu();
 
@@ -268,6 +468,27 @@ describe('ContextMenu', () => {
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
     }
+  });
+
+  it('leaves the keys that scroll a long menu, and keys pressed elsewhere, to the browser', async () => {
+    const { menu, onClose } = await renderMenu();
+    const press = async (target: Element, key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => {
+        target.dispatchEvent(event);
+      });
+      return event.defaultPrevented;
+    };
+    expect(await press(menu, 'PageDown')).toBe(false);
+    expect(await press(menu, 'End')).toBe(false);
+
+    const palette = document.createElement('input');
+    document.body.append(palette);
+    onTestFinished(() => palette.remove());
+    palette.focus();
+    expect(await press(palette, 'p')).toBe(false);
+    expect(await press(palette, 'Enter')).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('stops propagation on navigation keys to prevent parent handlers from firing', async () => {

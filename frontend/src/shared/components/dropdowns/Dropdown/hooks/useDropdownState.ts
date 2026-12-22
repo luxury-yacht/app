@@ -5,6 +5,7 @@
  * Encapsulates state and side effects for the shared components.
  */
 
+import { isOwnedFocusPortalTarget } from '@shared/utils/focusOwnership';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export function useDropdownState(
@@ -79,7 +80,8 @@ export function useDropdownState(
       if (
         dropdownRef.current &&
         !dropdownRef.current.contains(target) &&
-        !menuRef.current?.contains(target)
+        !menuRef.current?.contains(target) &&
+        !(menuRef.current && isOwnedFocusPortalTarget(menuRef.current, target))
       ) {
         closeDropdown();
       }

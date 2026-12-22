@@ -95,17 +95,23 @@ function hasTextToActOn(target: Element, selectedText: string | null): boolean {
 }
 
 function buildTextMenuItems(target: Element, selectedText: string | null): ContextMenuItem[] {
-  const copy = () => {
-    if (selectedText) {
-      void writeClipboardText(selectedText);
+  const editable = isEditableTarget(target);
+  // A field keeps focus, so a shortcut can change it while the menu is open: read
+  // it again when chosen. A log can scroll the selected rows away meanwhile, so
+  // other text is what was selected when the menu opened.
+  const copy = (): boolean => {
+    const text = editable ? selectedTextFor(target) : selectedText;
+    if (text) {
+      void writeClipboardText(text);
     }
+    return Boolean(text);
   };
   const copyItem: ContextMenuItem = { label: 'Copy', disabled: !selectedText, onClick: copy };
   const selectAllItems: ContextMenuItem[] = [
     { divider: true },
     { label: 'Select All', onClick: () => selectAllIn(target) },
   ];
-  if (!isEditableTarget(target)) {
+  if (!editable) {
     return [copyItem, ...selectAllItems];
   }
   return [
@@ -113,9 +119,10 @@ function buildTextMenuItems(target: Element, selectedText: string | null): Conte
       label: 'Cut',
       disabled: !selectedText,
       onClick: () => {
-        copy();
         focusTarget(target);
-        document.execCommand('delete');
+        if (copy()) {
+          document.execCommand('delete');
+        }
       },
     },
     copyItem,
@@ -167,7 +174,9 @@ const TextContextMenu: React.FC = () => {
     return null;
   }
 
-  return <ContextMenu items={menu.items} position={menu.position} onClose={handleClose} />;
+  return (
+    <ContextMenu items={menu.items} position={menu.position} onClose={handleClose} keepFocus />
+  );
 };
 
 export default TextContextMenu;

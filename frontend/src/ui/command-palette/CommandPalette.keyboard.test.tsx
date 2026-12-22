@@ -135,6 +135,55 @@ describe('CommandPalette in the keyboard system', () => {
     expect(document.activeElement).toBe(invoker);
   });
 
+  it('stays open while the right-click menu of its search field is used', async () => {
+    view = await app.render(null);
+    await view.show(<CommandPalette commands={[]} />);
+    await menu('open-command-palette');
+    const field = input();
+    await act(async () => {
+      field.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    const selectAll = requireValue(
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((item) =>
+        item.textContent?.includes('Select All')
+      ),
+      'expected the text menu'
+    );
+
+    await act(async () => {
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        selectAll.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+    });
+    await app.settle();
+
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(palette()).not.toBeNull();
+    expect(document.activeElement).toBe(field);
+  });
+
+  // Nothing had focus before the palette, so its closing moves focus nowhere.
+  it('takes the right-click menu of its search field with it on a press outside', async () => {
+    view = await app.render(null);
+    await view.show(<CommandPalette commands={[]} />);
+    expect(document.activeElement).toBe(document.body);
+    await menu('open-command-palette');
+    await act(async () => {
+      input().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      await act(async () => {
+        document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      });
+    }
+    await app.settle();
+
+    expect(palette()).toBeNull();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it('keeps an open palette and its query when the palette is invoked again', async () => {
     view = await app.render(null);
     await view.show(<CommandPalette commands={[command('first', 'First', 'Application')]} />);

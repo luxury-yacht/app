@@ -33,5 +33,6 @@
   --z-index-grid-loading-spinner: 100;
   --z-index-context-menu: 3500;
   --z-index-overlay: 4000;
+  --z-index-text-menu: 4500;
   --z-index-topmost: 5000;
 }

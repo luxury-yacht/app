@@ -1,4 +1,4 @@
-import { getFocusPortalOwner } from '@shared/utils/focusOwnership';
+import { isOwnedFocusPortalTarget } from '@shared/utils/focusOwnership';
 import type { KeyboardSurfaceKeyResult } from '@ui/shortcuts/context';
 import { useKeyboardSurface } from '@ui/shortcuts/surfaces';
 import type { RefObject } from 'react';
@@ -24,11 +24,6 @@ const MANAGED_INERT_ATTR = 'data-modal-managed-inert';
 const MANAGED_ARIA_HIDDEN_ATTR = 'data-modal-managed-aria-hidden';
 
 const openModalStack: OpenModalEntry[] = [];
-
-const isOwnedFocusPortalTarget = (root: HTMLElement, target: EventTarget | null) => {
-  const owner = getFocusPortalOwner(target);
-  return owner !== null && root.contains(owner);
-};
 
 const getTrackedBodyChildren = () =>
   Array.from(document.body.children).filter(
