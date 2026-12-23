@@ -101,6 +101,7 @@ type settingsPreferences struct {
 	// Saved theme library. Order matters: first match wins for cluster pattern matching.
 	Themes []Theme `json:"themes,omitempty"`
 
+	// MIGRATION: delete with decodeLegacyActiveColors and defaultThemeFromPreferences.
 	// legacyActiveColors holds the shared active colors a file written before
 	// per-window themes kept. It only seeds a missing default theme and, being
 	// unexported, is never written back.
@@ -115,9 +116,9 @@ func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
 	}
 
 	if decoded.AppearanceMode == "" {
-		// Migration from settings files written before the appearance-mode rename.
-		// Old files used preferences.theme for the light/dark/system mode value.
-		// Keep this read-only compatibility path while schema version 1 settings remain supported.
+		// MIGRATION: delete this read of preferences.theme.
+		// Files written before the appearance-mode rename keep the
+		// light/dark/system mode there.
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return err
@@ -139,6 +140,7 @@ func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MIGRATION: delete with legacyActiveColors.
 // decodeLegacyActiveColors reads the shared active colors from a preferences
 // object written before per-window themes; their keys are the theme fields'.
 // The oldest files held one hue, saturation, and brightness for both modes.

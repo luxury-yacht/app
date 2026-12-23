@@ -1,5 +1,4 @@
 import type { Favorite } from '@/core/persistence/favorites';
-import { parseGlobalViewType } from '@/types/navigation/views';
 
 export type FavoriteRouteScope = 'global' | 'cluster' | 'namespace';
 
@@ -8,20 +7,11 @@ export interface FavoriteRoute {
   view: string;
 }
 
-/**
- * Normalize persisted favorite routes at the navigation boundary. Global
- * favorites were historically stored as cluster routes, so both encodings
- * resolve to the first-class Global workspace.
- */
-export const resolveFavoriteRoute = (viewType: string, view: string): FavoriteRoute => {
-  if (viewType === 'global' || (viewType === 'cluster' && parseGlobalViewType(view))) {
-    return { scope: 'global', view };
-  }
-  return {
-    scope: viewType === 'namespace' ? 'namespace' : 'cluster',
-    view,
-  };
-};
+/** Reads a saved favorite's route at the navigation boundary. */
+export const resolveFavoriteRoute = (viewType: string, view: string): FavoriteRoute => ({
+  scope: viewType === 'global' || viewType === 'namespace' ? viewType : 'cluster',
+  view,
+});
 
 type FavoriteClusterTarget = Pick<Favorite, 'viewType' | 'view' | 'clusterId' | 'clusterSelection'>;
 

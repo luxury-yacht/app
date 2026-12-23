@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,7 +188,7 @@ func (r *Registry) replaceNamedWorkspace(ctx context.Context, source string, sna
 	snapshot, missing := availableWorkspaceLayout(snapshot, available)
 	saved := len(snapshot.AppWindows) + len(snapshot.PanelWindows)
 	if saved == 0 {
-		return panelwindow.WorkspaceConflict(fmt.Sprintf("no workspace windows can be restored; missing clusters: %v", missing))
+		return panelwindow.WorkspaceConflict("none of its clusters were found: " + strings.Join(missing, ", "))
 	}
 	apps, panels := r.lifecycle.Names(), r.panels.Names("")
 	guard, err := r.beginWorkspaceReplacement(source, append(slices.Clone(apps), panels...))

@@ -57,8 +57,9 @@ in two kubeconfig files is two clusters, even when the file names match.
   replace IDs when they render (`nameClustersInText`), so callers still report
   the ID. Logs pass the ID in the cluster slot, not in the message
   (`describeScopeForLog` splits a scope).
-- Settings, table layouts, favorites, and named workspaces saved per cluster are
-  keyed by this ID.
+- Settings, table layouts, and named workspaces saved per cluster are keyed by
+  this ID. A favorite is not: its kubeconfig path and context say which cluster
+  it opens, and the backend derives the ID from them on every read.
 
 Refresh scopes are cluster-prefixed (`clusterId|`,
 `clusterId|namespace:default`, `clusterId|<domain-specific-scope>`), built and

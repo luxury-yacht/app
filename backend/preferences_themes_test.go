@@ -99,6 +99,7 @@ func TestGetThemes_Default(t *testing.T) {
 	assert.Empty(t, themes[0].ClusterPattern)
 }
 
+// MIGRATION: delete this test.
 // TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences verifies that
 // upgrades from settings files without a saved default theme preserve the
 // user's old shared active colors as the new default theme, and the next save
@@ -161,6 +162,7 @@ func TestLoadSettingsFileSeedsDefaultThemeFromActivePreferences(t *testing.T) {
 	assert.Equal(t, "#fedcba", themes[0].LinkColorDark)
 }
 
+// MIGRATION: delete this test.
 // Settings files from before per-mode palettes held one hue, saturation, and
 // brightness; they seed both modes of the default theme.
 func TestLoadSettingsFileSeedsDefaultThemeFromSingleValuePalette(t *testing.T) {

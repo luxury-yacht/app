@@ -42,6 +42,10 @@ close sequences: [dockable-panels.md](../frontend/dockable-panels.md).
   cleaner deletes direct regular files in the config root matching the atomic
   writer's `.tmp-<digits>` name (no save can be active; a second launch starts no
   backend). Other files and directories are untouched; failures are only logged.
+- Startup ends by converting data that an older version saved
+  ([Converting saved data](#converting-saved-data)). It must be over before a
+  window exists: the first window deletes the table layouts of clusters it does
+  not know.
 - Credential-wrapper invocations dispatch before app setup and keep their
   inherited environment.
 - The updater temp root
@@ -393,8 +397,7 @@ is kept.
 
 Each saved workspace has a revision, assigned when it is saved. The dialogs
 list name and revision, and replace, rename, delete, and open are refused when
-the snapshot under that name is no longer the one listed. Snapshots saved
-before revisions existed get one the first time they are listed.
+the snapshot under that name is no longer the one listed.
 
 | Close            | Wails surface                                                                                         | Backend contract                                                                                                                                                                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -480,3 +483,32 @@ Renderer guard and flush sequences:
   `internal/appwindow/{workspace,cluster_tab_transfer,cluster_panel_close,application_quit_persistence,lifecycle,registry}_test.go`;
   `backend/{application_lifecycle,workspace_cluster_transfer,workspace_panel_lifetime,desktop_service_panel_workspace,desktop_shell_ui}_test.go`;
   `cmd/project/wails_project_contract_test.go`
+
+## Converting saved data
+
+Code that reads data saved by an older version is temporary, and the release that
+drops it is decided when it is written.
+
+- Convert the files once, at startup, in `backend/saved_data_migration.go`. A
+  conversion done only in memory on each read can never be deleted, because
+  nothing says when the saved form is gone.
+- `schemaVersion` in `persistence.json` records whether it ran. Every save by an
+  older version stamps 1. The conversion raises it to `persistenceSchemaVersion`
+  once every file was converted, and to `unfinishedConversionVersion` after a
+  failure or a launch that found no kubeconfig. Below the current version, the next
+  launch converts again, so each step must change nothing the second time.
+- A cluster can then have settings or layouts under both its older and its current
+  ID. After 1 the older version saved last, so its values win; after
+  `unfinishedConversionVersion` this one did, so the current values win.
+- A cluster whose kubeconfig is missing while others are found keeps its settings
+  and workspaces under its older ID. They are converted later only if an older
+  version runs in between. Its table layouts are deleted by the first window, like
+  those of any unlisted cluster.
+- Never match a cluster by its older ID alone when the saved data also names its
+  kubeconfig path: many clusters share a file name and context.
+- Start each piece of this code, including its wiring and tests, with a
+  `// MIGRATION:` comment that says what to delete with it.
+  `TestMigrationCodeIsRemovedOnTime` (`cmd/project`) fails and lists every
+  marked piece once `build/config.yml` reaches `migrationRemovalVersion`.
+- A user who skips every release in between sets those things up again. Raise the
+  version when that is not acceptable.

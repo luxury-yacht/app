@@ -19,12 +19,14 @@
  */
 
 import { backend } from '@core/backend-api/models';
+import { computeClusterHash } from '@shared/components/tables/persistence/gridTablePersistence';
 import ClusterTabs from '@ui/layout/ClusterTabs';
 import { act, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { GetClusterWorkspaceStateForWindow } from '@/core/backend-api';
 import { eventBus } from '@/core/events';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
+import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -871,5 +873,35 @@ describe('closing tabs', () => {
 
     expect(lastOf(membershipWrites())).toEqual(sels('alpha', 'beta', 'gamma'));
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha', 'beta', 'gamma'));
+  });
+});
+
+describe('saved table layouts at launch', () => {
+  // The Global tables show every cluster, so no kubeconfig lists their owner.
+  // Before the kubeconfigs are read, no cluster is known yet: nothing may go.
+  it('drops only the layouts of clusters that no kubeconfig lists', async () => {
+    const deleted: string[] = [];
+    app.backend.answer('DeleteGridTablePersistenceEntries', (keys) => {
+      deleted.push(...(keys ?? []));
+    });
+    const kubeconfigsRead = app.backend.hold('GetKubeconfigs');
+    const layoutOf = async (owner: string, viewId: string) =>
+      `gridtable:v1:${await computeClusterHash(owner)}:${viewId}`;
+    const kept = [
+      await layoutOf(GLOBAL_TABLE_OWNERS.clusters.identity, 'cluster-fleet'),
+      await layoutOf(GLOBAL_TABLE_OWNERS.namespaces.identity, 'global-namespaces'),
+    ];
+    const known = app.cluster({ name: 'dev', context: 'alpha', open: false }).clusterId;
+    kept.push(await layoutOf(known, 'cluster-nodes'));
+    const unknown = await layoutOf('removed-cluster', 'cluster-nodes');
+    app.backend.answer('GetGridTablePersistence', () =>
+      Object.fromEntries([...kept, unknown].map((key) => [key, { version: 3, pageSize: 50 }]))
+    );
+
+    view = await app.render(null);
+    expect(deleted).toEqual([]);
+
+    await release(kubeconfigsRead);
+    expect(deleted).toEqual([unknown]);
   });
 });

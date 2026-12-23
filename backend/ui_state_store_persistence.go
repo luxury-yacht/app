@@ -10,7 +10,9 @@ import (
 	"github.com/luxury-yacht/app/internal/appstate"
 )
 
-const persistenceSchemaVersion = 1
+// persistenceSchemaVersion is the version of a file whose data has its current form.
+// A file keeps the version it was loaded with: only converting it changes that.
+const persistenceSchemaVersion = 3
 const gridTablePersistenceVersionKey = "v1"
 
 // persistenceFile captures the persisted UI state stored in persistence.json.
@@ -104,7 +106,6 @@ func (s *UIStateStore) savePersistenceFile(state *persistenceFile) error {
 		return err
 	}
 
-	state.SchemaVersion = persistenceSchemaVersion
 	state.UpdatedAt = time.Now().UTC()
 
 	data, err := json.Marshal(state)

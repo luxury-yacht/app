@@ -59,17 +59,11 @@ export const normalizeExactMultiSelectFilterSelection = (
   selection: MultiSelectFilterSelection
 ): MultiSelectFilterSelection => normalizeFilterSelection(selection, 'exact');
 
-const migrateLegacyFilterSelection = (
+// Reads a saved selection. Anything that is not one filters nothing out.
+const readFilterSelection = (
   value: unknown,
-  comparison: FilterValueComparison = 'case-insensitive'
+  comparison: FilterValueComparison
 ): MultiSelectFilterSelection => {
-  if (Array.isArray(value)) {
-    const values = normalizeValues(
-      value.filter((item): item is string => typeof item === 'string'),
-      comparison
-    );
-    return values.length > 0 ? { mode: 'some', values } : ALL_MULTISELECT_FILTER;
-  }
   if (!value || typeof value !== 'object' || !('mode' in value)) {
     return ALL_MULTISELECT_FILTER;
   }
@@ -92,13 +86,11 @@ const migrateLegacyFilterSelection = (
   return ALL_MULTISELECT_FILTER;
 };
 
-export const migrateLegacyMultiSelectFilterSelection = (
-  value: unknown
-): MultiSelectFilterSelection => migrateLegacyFilterSelection(value, 'case-insensitive');
+export const readMultiSelectFilterSelection = (value: unknown): MultiSelectFilterSelection =>
+  readFilterSelection(value, 'case-insensitive');
 
-export const migrateLegacyExactMultiSelectFilterSelection = (
-  value: unknown
-): MultiSelectFilterSelection => migrateLegacyFilterSelection(value, 'exact');
+export const readExactMultiSelectFilterSelection = (value: unknown): MultiSelectFilterSelection =>
+  readFilterSelection(value, 'exact');
 
 export const filterSelectionToDropdownValues = (
   selection: MultiSelectFilterSelection,

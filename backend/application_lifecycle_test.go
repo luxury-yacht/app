@@ -720,3 +720,36 @@ func TestApplicationUpdateCoordinatorFollowsProcessRuntimeLifecycle(t *testing.T
 	require.NoError(t, app.Lifecycle.ServiceShutdown())
 	require.Equal(t, 1, coordinator.stopCalls)
 }
+
+// MIGRATION: delete with saved_data_migration.go.
+// The first window deletes the table layouts of clusters it does not know, so the
+// conversion must be over by then.
+func TestStartupConvertsDataSavedByAnOlderVersion(t *testing.T) {
+	install := newOldInstall(t)
+	prod := install.kubeconfig(".kube/prod.yaml", "prod")
+	install.write("persistence.json", `{"schemaVersion":1,"clusterTabs":{"order":[]},"tables":{"gridtable":{"v1":{
+		"gridtable:v1:3adf21b07320:cluster-nodes":{"version":3,"pageSize":50}}}}}`)
+	export := filepath.Join(install.home, "favorites-export.json")
+	writeTestFileWithParents(t, export, []byte(`{"format":"luxury-yacht-favorites","schemaVersion":2,"favorites":[
+		{"id":"f","name":"Prod namespaces","viewType":"cluster","view":"global-namespaces",
+			"filters":{"clusters":{"mode":"some","values":["prod.yaml:prod"]}}}]}`), 0o600)
+	app := NewApplicationRuntime(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	require.NoError(t, app.Lifecycle.ServiceStartup(ctx, application.ServiceOptions{}))
+
+	layouts, err := app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.Contains(t, layouts, "gridtable:v1:"+layoutHash(prod)+":cluster-nodes")
+
+	// An export stays in its old form until someone imports it.
+	require.True(t, app.Lifecycle.markRuntimeReady())
+	app.DesktopShell.openFileDialog = func(*application.OpenFileDialogOptions) (string, error) { return export, nil }
+	_, err = app.DataManagement.ImportFavorites()
+	require.NoError(t, err)
+	favorites, err := app.Favorites.GetFavorites()
+	require.NoError(t, err)
+	require.Equal(t, "global", favorites[0].ViewType)
+	require.Equal(t, []string{prod}, favorites[0].Filters.Clusters.Values)
+}

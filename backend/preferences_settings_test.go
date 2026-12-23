@@ -1423,6 +1423,7 @@ func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
 	require.Equal(t, 1, skipped)
 }
 
+// MIGRATION: delete this test.
 func TestLoadSettingsFileMigratesOldAppearanceModePreference(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)

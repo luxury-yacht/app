@@ -59,6 +59,8 @@ type ApplicationLifecycle struct {
 	workspace      lifecycleWorkspace
 	operations     operationsShutdowner
 	updates        lifecycleUpdates
+
+	migrateSavedData func()
 }
 
 type lifecycleDesktopShell interface {
@@ -126,16 +128,17 @@ type lifecycleUpdates interface {
 }
 
 type ApplicationLifecycleDependencies struct {
-	DesktopShell   lifecycleDesktopShell
-	Logger         *Logger
-	StartupState   startupStateCleaner
-	Preferences    lifecyclePreferences
-	ErrorReporting installationMetricRegistrationScheduler
-	ClusterRuntime lifecycleClusterRuntime
-	Refresh        refreshSubsystemTeardowner
-	Workspace      lifecycleWorkspace
-	Operations     operationsShutdowner
-	Updates        lifecycleUpdates
+	DesktopShell     lifecycleDesktopShell
+	Logger           *Logger
+	StartupState     startupStateCleaner
+	Preferences      lifecyclePreferences
+	ErrorReporting   installationMetricRegistrationScheduler
+	ClusterRuntime   lifecycleClusterRuntime
+	Refresh          refreshSubsystemTeardowner
+	Workspace        lifecycleWorkspace
+	Operations       operationsShutdowner
+	Updates          lifecycleUpdates
+	MigrateSavedData func()
 }
 
 func newApplicationLifecycle(
@@ -161,6 +164,8 @@ func newApplicationLifecycle(
 		workspace:      dependencies.Workspace,
 		operations:     dependencies.Operations,
 		updates:        dependencies.Updates,
+
+		migrateSavedData: dependencies.MigrateSavedData,
 	}
 }
 
@@ -181,6 +186,11 @@ func (a *ApplicationLifecycle) ServiceStartup(ctx context.Context, _ application
 	a.configureStartupLogging()
 	a.setupEnvironment()
 	a.logger.Debug("Environment setup completed", logsources.App)
+	// MIGRATION: delete with the migrateSavedData field and dependency.
+	// This must finish before the first window reads the saved data.
+	if a.migrateSavedData != nil {
+		a.migrateSavedData()
+	}
 	return nil
 }
 

@@ -413,7 +413,7 @@ func TestNamedWorkspaceWithNothingRestorableLeavesWindowsUnguarded(t *testing.T)
 		}}},
 		PanelWindows: []panelwindow.NamedWorkspacePanelWindow{{Group: panelwindow.WorkspaceGroup{ClusterID: "missing"}}},
 	})
-	require.ErrorContains(t, err, "missing")
+	require.EqualError(t, err, "none of its clusters were found: missing")
 	require.Nil(t, r.pendingQuit)
 	require.Equal(t, []string{name}, r.lifecycle.Names())
 }

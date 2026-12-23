@@ -27,6 +27,7 @@ import {
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 import { CommandPalette } from './CommandPalette';
 import { useCommandPaletteCommands } from './CommandPaletteCommands';
@@ -716,10 +717,12 @@ describe('saved workspaces', () => {
     expect(groupLabels('Workspaces')).toEqual(['Outage']);
   });
 
-  it('tells the user when opening a saved workspace is refused', async () => {
+  it('tells the user why opening a saved workspace is refused', async () => {
     app.backend.answer('ListNamedWorkspaces', () => [{ name: 'Incident', revision: 'rev-listed' }]);
     app.backend.answer('OpenNamedWorkspace', () => {
-      throw new Error('workspace changed since it was listed');
+      throw bindingRejection(
+        makeErrorStatus('Conflict', 'none of its clusters were found: config:prod')
+      );
     });
     view = await app.mountApp();
     await menu('open-command-palette');
@@ -730,6 +733,9 @@ describe('saved workspaces', () => {
       [app.windowName, 'Incident', 'rev-listed'],
     ]);
     // The palette has closed, so a notification is the only place to say so.
+    expect(document.querySelector('.error-notification-message')?.textContent).toBe(
+      'Could not open the workspace: none of its clusters were found: config:prod'
+    );
     expect(
       app.errors.take(
         (record) => record.context?.action === 'open' && record.kinds.includes('toast')

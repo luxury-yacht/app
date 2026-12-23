@@ -5,7 +5,6 @@ import {
   filterSelectionFromDropdownValuesExact,
   filterSelectionMatches,
   filterSelectionToDropdownValues,
-  migrateLegacyMultiSelectFilterSelection,
   multiSelectFilterTriggerLabel,
   NONE_MULTISELECT_FILTER,
   normalizeExactMultiSelectFilterSelection,
@@ -62,14 +61,6 @@ describe('multiSelectFilterSelection', () => {
     expect(filterSelectionMatches({ mode: 'some', values: ['alpha'] }, 'ALPHA')).toBe(true);
     expect(filterSelectionMatches({ mode: 'some', values: ['alpha'] }, 'beta')).toBe(false);
     expect(filterSelectionMatches(NONE_MULTISELECT_FILTER, 'alpha')).toBe(false);
-  });
-
-  it('migrates legacy empty arrays to all and nonempty arrays to some', () => {
-    expect(migrateLegacyMultiSelectFilterSelection([])).toEqual({ mode: 'all' });
-    expect(migrateLegacyMultiSelectFilterSelection(['Pod'])).toEqual({
-      mode: 'some',
-      values: ['Pod'],
-    });
   });
 
   it('keeps the empty filter value distinct from a literal sentinel-like label', () => {

@@ -244,11 +244,12 @@ describe('favorites', () => {
     expect(navigation().activeClusterTab).toBe('nodes');
   });
 
-  it('opens new and legacy Global favorites in the Global workspace', async () => {
+  it('opens Global favorites in the Global workspace', async () => {
     await start();
 
-    // Global favorites were once saved as cluster routes.
-    await activate(nodesFavorite({ id: 'legacy-global', view: 'global-namespaces' }));
+    await activate(
+      favorite({ id: 'namespaces', viewType: 'global', view: 'global-namespaces', namespace: '' })
+    );
     expect(navigation().viewType).toBe('global');
     expect(navigation().activeGlobalTab).toBe('global-namespaces');
     expect(navigation().getClusterNavigationState(alpha.clusterId).viewType).toBe('overview');

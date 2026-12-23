@@ -17,8 +17,8 @@ describe('gridTablePersistenceReset', () => {
   it('clears all cached gridtable entries', async () => {
     resetGridTablePersistenceCacheForTesting();
     setGridTablePersistenceCacheForTesting({
-      'gridtable:v1:abc:view': { version: 1 },
-      'gridtable:v1:def:view': { version: 1 },
+      'gridtable:v1:abc:view': { version: 3 },
+      'gridtable:v1:def:view': { version: 3 },
     });
 
     const removed = await clearAllGridTableState();
@@ -30,7 +30,7 @@ describe('gridTablePersistenceReset', () => {
   it('notifies subscribers when clearing all state', async () => {
     resetGridTablePersistenceCacheForTesting();
     setGridTablePersistenceCacheForTesting({
-      'gridtable:v1:abc:view': { version: 1 },
+      'gridtable:v1:abc:view': { version: 3 },
     });
     const calls: number[] = [];
     const unsubscribe = subscribeGridTableResetAll(() => {

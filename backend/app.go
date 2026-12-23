@@ -198,6 +198,11 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 	favorites := NewFavoritesService()
 	uiState := NewUIStateStore()
 	staticState := newStaticAppStateCleaner("luxury-yacht")
+	// MIGRATION: delete savedData, MigrateFavorites and MigrateSavedData here.
+	savedData := &savedDataMigration{
+		logger: appLogs.Logger(), clusterRuntime: clusterRuntime,
+		preferences: preferences, favorites: favorites, uiState: uiState,
+	}
 	dataManagement := NewDataManagementCoordinator(DataManagementDependencies{
 		Preferences: preferences, Favorites: favorites, UIState: uiState,
 		Updates: updates, StaticState: staticState,
@@ -214,11 +219,13 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 			return refresh.ResetRuntimeState()
 		},
 		SearchPathsChanged: workspace.refreshKubeconfigDiscoveryAfterSearchPathChange,
+		MigrateFavorites:   savedData.convertImportedFavorites,
 	})
 	lifecycle := newApplicationLifecycle(signals, ApplicationLifecycleDependencies{
 		DesktopShell: desktopShell, Logger: appLogs.Logger(), StartupState: staticState, Preferences: preferences,
 		ErrorReporting: errorReporting, ClusterRuntime: clusterRuntime, Refresh: refresh,
 		Workspace: workspace, Operations: operations, Updates: updates,
+		MigrateSavedData: savedData.run,
 	})
 	refresh.initGovernor()
 

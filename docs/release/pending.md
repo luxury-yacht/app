@@ -3,6 +3,7 @@
 ### Changed
 
 - Cost views have toolbar buttons for "Separate idle costs" and "Round to two decimal places", so you no longer have to open Settings to change them.
+- A cluster is now identified by the full path of its kubeconfig file and its context. What you saved for a cluster (settings, table layouts, favorites and workspaces) is converted the first time you start this version, for every kubeconfig it finds then. From now on, moving or renaming a kubeconfig file makes it a new cluster.
 - Helm releases are now managed with Helm v4. Deleting a release leaves any object that no longer belongs to it or that you can't read, and the app lists what was left, naming the cluster. When a chart hook doesn't finish in time, the error names the hook.
 
 ### Fixed
@@ -31,4 +32,6 @@
 - The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
 - "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
 - A table's sort, filter and column changes are saved even if you leave the view right away.
+- The Global Clusters and Namespaces tables keep their columns, sorting and filters after a restart.
+- When a saved workspace can't be opened, the message says why and names the clusters that weren't found.
 - Smaller fixes: the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, webhooks show expression-based namespace filters, log colors reset correctly, and cordoning one node no longer closes another node's dialog.

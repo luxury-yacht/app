@@ -150,6 +150,7 @@ func TestAppUpdateFavoriteRejectsAnotherFavoritesName(t *testing.T) {
 	require.Equal(t, []string{"First", "Second"}, []string{favorites[0].Name, favorites[1].Name})
 }
 
+// MIGRATION: delete this test.
 func TestLoadFavoritesFileMigratesV2FavoritesIndividually(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newPersistenceTestFixture()
@@ -233,6 +234,7 @@ func TestLoadFavoritesFileMigratesV2FavoritesIndividually(t *testing.T) {
 	require.NotContains(t, string(rewritten), "caseSensitive")
 }
 
+// MIGRATION: delete this test.
 // Schema v3 stored one table state per pane of a split view. Each favorite
 // keeps only its own view's table; the extra panes are dropped.
 func TestLoadFavoritesFileFlattensV3PanesToTheViewsOwnTable(t *testing.T) {
@@ -289,6 +291,7 @@ func TestLoadFavoritesFileFlattensV3PanesToTheViewsOwnTable(t *testing.T) {
 	require.Equal(t, favoritesSchemaVersion, rewrittenState.SchemaVersion)
 }
 
+// MIGRATION: delete this test.
 func TestLoadFavoritesFileMigratesV1FavoritesLeftOnDiskByV2(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newPersistenceTestFixture()
@@ -558,6 +561,7 @@ func TestFavoriteFiltersPreserveClusterIdentityAndEmptyValues(t *testing.T) {
 	require.Equal(t, []string{"", "__empty__"}, filters.QueryFacets["team"].Values)
 }
 
+// MIGRATION: delete this test.
 func TestFavoriteV1MigrationPreservesCaseDistinctClusters(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newPersistenceTestFixture()
@@ -568,4 +572,21 @@ func TestFavoriteV1MigrationPreservesCaseDistinctClusters(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, favorites, 1)
 	require.Equal(t, []string{"Prod:context", "prod:context"}, favorites[0].Filters.Clusters.Values)
+}
+
+// The saved cluster ID can come from an older version or from another computer.
+// The kubeconfig path and context say which cluster the favorite opens.
+func TestFavoriteClusterComesFromItsKubeconfig(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newPersistenceTestFixture()
+	path, err := app.Favorites.getFavoritesFilePath()
+	require.NoError(t, err)
+	writeTestFileWithParents(t, path, []byte(`{"schemaVersion":4,"favorites":[
+		{"id":"pinned","name":"Pinned","clusterSelection":"/kube/prod.yaml:prod","clusterId":"prod.yaml:prod","viewType":"cluster","view":"nodes"},
+		{"id":"any","name":"Any","viewType":"cluster","view":"nodes"}]}`), 0o644)
+
+	favorites, err := app.Favorites.GetFavorites()
+	require.NoError(t, err)
+	require.Equal(t, clusterIDOf("/kube/prod.yaml:prod"), favorites[0].ClusterID)
+	require.Empty(t, favorites[1].ClusterID, "a favorite for any cluster stays one")
 }

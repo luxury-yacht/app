@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_NAVIGATION_STATE } from '@/core/contexts/ViewStateContext';
 import { decodeClusterViewState, readSavedClusterViewState } from './clusterViewState';
 
 const state = {
@@ -35,17 +36,21 @@ describe('cluster view transfer state', () => {
 });
 
 describe('saved workspace view state', () => {
-  // A saved workspace outlives the build that saved it. The CRDs view was
-  // folded into API Resources, so a workspace saved on it reopens there.
-  it('reopens a workspace saved on the retired CRDs view on API Resources', () => {
+  // A saved workspace outlives the build that saved it, and one view it names can
+  // be gone by then. That must not cost the rest of what was saved.
+  it('replaces only a view this build does not have', () => {
     const saved = {
       ...state,
-      navigation: { ...state.navigation, viewType: 'cluster', activeClusterView: 'crds' },
+      navigation: { ...state.navigation, viewType: 'cluster', activeClusterView: 'retired' },
     };
 
-    expect(readSavedClusterViewState(saved, 'production').navigation).toMatchObject({
-      viewType: 'cluster',
-      activeClusterView: 'api-resources',
+    expect(readSavedClusterViewState(saved, 'production')).toEqual({
+      ...state,
+      navigation: {
+        ...state.navigation,
+        viewType: 'cluster',
+        activeClusterView: DEFAULT_NAVIGATION_STATE.activeClusterView,
+      },
     });
   });
 });

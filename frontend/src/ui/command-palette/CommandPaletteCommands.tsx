@@ -70,6 +70,7 @@ import {
 } from '@/ui/layout/applicationMenuCommands';
 import { changeAppearanceMode } from '@/utils/appearanceMode';
 import { errorHandler, reportOperationalError } from '@/utils/errorHandler';
+import { errorStatusOf } from '@/utils/errorStatus';
 import { isMacPlatform } from '@/utils/platform';
 
 export interface Command {
@@ -781,7 +782,14 @@ const buildSavedWorkspaceCommand = (entry: panelwindow.NamedWorkspaceEntry): Com
   category: 'Workspaces',
   action: () => {
     OpenNamedWorkspace(getWindowIdentity(), entry.name, entry.revision).catch((error) => {
-      errorHandler.handle(error, { source: 'NamedWorkspace', action: 'open' });
+      // The backend's sentence says what is wrong; the general one for a refused
+      // change ("refresh and try again") does not fit.
+      const reason = errorStatusOf(error)?.message;
+      errorHandler.handle(
+        error,
+        { source: 'NamedWorkspace', action: 'open' },
+        reason && `Could not open the workspace: ${reason}`
+      );
     });
   },
   keywords: ['workspace', 'layout', 'windows'],

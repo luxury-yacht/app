@@ -152,4 +152,5 @@ zoom follow [interaction boundaries](gridtable-interaction.md#interaction-bounda
   is dropped. Favorites exports are version 2; importing a version 1 export
   flattens it the same way and rejects a favorite with no table for its view.
   The migrated collection saves as v4; a newer, unsupported schema fails to
-  load.
+  load. The v1 to v3 readers are
+  [temporary](../architecture/application-lifecycle.md#converting-saved-data).

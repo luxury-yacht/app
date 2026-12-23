@@ -65,6 +65,7 @@ type favoritesFile struct {
 
 const favoritesSchemaVersion = 4
 
+// MIGRATION: delete the favoriteV1 to favoriteV3 types and their migrate functions.
 // favoriteV3 stored one table state per pane of a split view (Workloads/Pods,
 // Nodes/Pods). Keep the decoder private: it exists only at the migration and
 // import boundaries.
@@ -341,6 +342,26 @@ func (s *FavoritesService) getFavoritesFilePath() (string, error) {
 }
 
 func (s *FavoritesService) loadFavoritesFile() (*favoritesFile, error) {
+	state, err := s.readFavoritesFile()
+	if err != nil {
+		return nil, err
+	}
+	for index := range state.Favorites {
+		resolveFavoriteCluster(&state.Favorites[index])
+	}
+	return state, nil
+}
+
+// resolveFavoriteCluster identifies the favorite's cluster by the kubeconfig it was
+// saved with. The saved ID can come from another version or another computer.
+func resolveFavoriteCluster(favorite *Favorite) {
+	selection, err := parseKubeconfigSelection(favorite.ClusterSelection)
+	if err == nil && selection.Context != "" {
+		favorite.ClusterID = clusterMetaForSelection(selection).ID
+	}
+}
+
+func (s *FavoritesService) readFavoritesFile() (*favoritesFile, error) {
 	path, err := s.getFavoritesFilePath()
 	if err != nil {
 		return nil, err
@@ -358,6 +379,7 @@ func (s *FavoritesService) loadFavoritesFile() (*favoritesFile, error) {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return nil, fmt.Errorf("failed to parse favorites file: %w", err)
 	}
+	// MIGRATION: delete migrate, for favorites schemas v1 to v3.
 	var migrate func(json.RawMessage) (Favorite, error)
 	switch header.SchemaVersion {
 	case 1:

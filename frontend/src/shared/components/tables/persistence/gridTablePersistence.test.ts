@@ -75,7 +75,7 @@ describe('gridTablePersistence', () => {
   it('prunes persisted state against current columns and filters', () => {
     const pruned = prunePersistedState(
       {
-        version: 1,
+        version: 3,
         columnVisibility: { name: false, status: true, missing: false, age: false },
         columnWidths: {
           name: sampleWidthState,
@@ -85,12 +85,12 @@ describe('gridTablePersistence', () => {
         sort: { key: 'missing', direction: 'asc' },
         filters: {
           search: ' pods ',
-          kinds: ['Pod', 'Deployment'],
-          namespaces: ['team-a', 'team-b'],
-          clusters: ['cluster-a', 'cluster-b'],
+          kinds: { mode: 'some', values: ['Pod', 'Deployment'] },
+          namespaces: { mode: 'some', values: ['team-a', 'team-b'] },
+          clusters: { mode: 'some', values: ['cluster-a', 'cluster-b'] },
           queryFacets: {
-            apiGroups: ['apps', 'batch'],
-            resourceScopes: ['Namespace'],
+            apiGroups: { mode: 'some', values: ['apps', 'batch'] },
+            resourceScopes: { mode: 'some', values: ['Namespace'] },
           },
           includeMetadata: false,
         },
@@ -132,7 +132,7 @@ describe('gridTablePersistence', () => {
   it('drops persisted page sizes outside the current table options', () => {
     const pruned = prunePersistedState(
       {
-        version: 1,
+        version: 3,
         pageSize: 2000,
       },
       {
@@ -147,7 +147,7 @@ describe('gridTablePersistence', () => {
   it('drops persisted sort keys that no longer map to a current sortable column', () => {
     const pruned = prunePersistedState(
       {
-        version: 1,
+        version: 3,
         sort: { key: 'ageTimestamp', direction: 'desc' },
       },
       {
@@ -161,7 +161,7 @@ describe('gridTablePersistence', () => {
   it('keeps persisted sort keys for columns that are sortable by default', () => {
     const pruned = prunePersistedState(
       {
-        version: 1,
+        version: 3,
         sort: { key: 'status', direction: 'desc' },
       },
       {
@@ -237,7 +237,7 @@ describe('gridTablePersistence', () => {
 
     const pruned = prunePersistedState(
       {
-        version: 2,
+        version: 3,
         filters,
       },
       {

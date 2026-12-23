@@ -30,6 +30,7 @@ import { eventBus } from '@/core/events';
 import { refreshOrchestrator } from '@/core/refresh';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
 import { getWindowIdentity } from '@/core/window-identity';
+import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
 import { statusError } from '@/utils/errorStatus';
 import {
   buildSelectionTransitionPlan,
@@ -791,6 +792,13 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       selectedClusterIds.forEach((id) => {
         identities.add(id);
       });
+      // No kubeconfig lists the owners of the Global tables. With no identities at
+      // all, before the kubeconfigs are read, the clean-up keeps every cluster.
+      if (identities.size > 0) {
+        Object.values(GLOBAL_TABLE_OWNERS).forEach(({ identity }) => {
+          identities.add(identity);
+        });
+      }
       const hashes = await computeClusterHashes(Array.from(identities));
       await runGridTableGC({ activeClusterHashes: hashes });
     };
