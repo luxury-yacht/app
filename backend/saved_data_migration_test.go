@@ -343,10 +343,7 @@ func TestChangesMadeInAnOlderVersionSinceTheUpdateAreKept(t *testing.T) {
 		"prod.yaml:prod":{"allowedNamespaces":["since"],"attention":{"findingTypes":["pod-restarts","node-pressure"]}},
 		%q:{"allowedNamespaces":["before"],"costProvider":"in-house","attention":{"findingTypes":["pod-restarts","job-failed"],
 			"objectFindings":[{"findingType":"x","ref":{"clusterId":%[1]q,"group":"","version":"v1","kind":"Pod","name":"web"}}]}}}}`, prod))
-	install.write("persistence.json", fmt.Sprintf(`{"schemaVersion":1,"clusterTabs":{"order":[]},"tables":{"gridtable":{"v1":{
-		"gridtable:v1:3adf21b07320:cluster-nodes":{"version":3,"pageSize":50},
-		"gridtable:v1:%[1]s:cluster-nodes":{"version":3,"pageSize":100},
-		"gridtable:v1:%[1]s:cluster-rbac":{"version":3,"pageSize":100}}}}}`, layoutHash(prod)))
+	install.write("persistence.json", oldEmptyPersistence)
 
 	app := install.start()
 
@@ -358,11 +355,6 @@ func TestChangesMadeInAnOlderVersionSinceTheUpdateAreKept(t *testing.T) {
 	// The older version did not show the rules set before, so nobody dropped them.
 	require.ElementsMatch(t, []string{"pod-restarts", "node-pressure", "job-failed"}, settings.Clusters[prod].Attention.FindingTypes)
 	require.Len(t, settings.Clusters[prod].Attention.ObjectFindings, 1)
-	layouts, err := app.UIState.GetGridTablePersistence()
-	require.NoError(t, err)
-	require.Len(t, layouts, 2)
-	require.JSONEq(t, `{"version":3,"pageSize":50}`, string(layouts["gridtable:v1:"+layoutHash(prod)+":cluster-nodes"]))
-	require.JSONEq(t, `{"version":3,"pageSize":100}`, string(layouts["gridtable:v1:"+layoutHash(prod)+":cluster-rbac"]))
 }
 
 // Without the settings file, or without any kubeconfig (a disk that is not mounted
@@ -406,15 +398,12 @@ func TestSettingsMadeBeforeTheConversionAreKept(t *testing.T) {
 	install := newOldInstall(t)
 	install.write("settings.json", `{"schemaVersion":1,"clusters":{"prod.yaml:prod":{
 		"allowedNamespaces":["from-old-version"],"costProvider":"in-house","attention":{"findingTypes":["pod-restarts"]}}}}`)
-	install.write("persistence.json", `{"schemaVersion":1,"clusterTabs":{"order":[]},"tables":{"gridtable":{"v1":{
-		"gridtable:v1:3adf21b07320:cluster-nodes":{"version":3,"pageSize":50}}}}}`)
+	install.write("persistence.json", oldEmptyPersistence)
 	app := install.start()
 
 	prod := install.kubeconfig(".kube/prod.yaml", "prod")
 	_, err := app.Preferences.saveClusterAllowedNamespaces(prod, []string{"set-since"})
 	require.NoError(t, err)
-	layout := "gridtable:v1:" + layoutHash(prod) + ":cluster-nodes"
-	require.NoError(t, app.UIState.SetGridTablePersistence(layout, json.RawMessage(`{"version":3,"pageSize":100}`)))
 	app = install.start()
 
 	settings, err := app.Preferences.loadSettingsFile()
@@ -423,10 +412,6 @@ func TestSettingsMadeBeforeTheConversionAreKept(t *testing.T) {
 		AllowedNamespaces: []string{"set-since"}, CostProvider: "in-house",
 		Attention: &settingsClusterAttentionRules{FindingTypes: []string{"pod-restarts"}},
 	}}, settings.Clusters, "a setting not made since still comes from the older version")
-	layouts, err := app.UIState.GetGridTablePersistence()
-	require.NoError(t, err)
-	require.Len(t, layouts, 1)
-	require.JSONEq(t, `{"version":3,"pageSize":100}`, string(layouts[layout]))
 }
 
 func TestFirstLaunchWritesNoSavedData(t *testing.T) {

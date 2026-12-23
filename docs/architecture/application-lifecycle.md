@@ -492,18 +492,21 @@ drops it is decided when it is written.
 - Convert the files once, at startup, in `backend/saved_data_migration.go`. A
   conversion done only in memory on each read can never be deleted, because
   nothing says when the saved form is gone.
-- `schemaVersion` in `persistence.json` records whether it ran. Every save by an
-  older version stamps 1. The conversion raises it to `persistenceSchemaVersion`
-  once every file was converted, and to `unfinishedConversionVersion` after a
-  failure or a launch that found no kubeconfig. Below the current version, the next
-  launch converts again, so each step must change nothing the second time.
-- A cluster can then have settings or layouts under both its older and its current
-  ID. After 1 the older version saved last, so its values win; after
+- `schemaVersion` in `persistence.json` records whether it ran. An older version
+  stamps 1 whenever it saves that file. The conversion raises it to
+  `persistenceSchemaVersion` once every file was converted, and to
+  `unfinishedConversionVersion` when another file could not be or no kubeconfig was
+  found. Below the current version, the next launch converts again, so each step
+  must change nothing the second time.
+- A cluster can then have settings under both its older and its current ID. After 1
+  the older version saved last, so its values win; after
   `unfinishedConversionVersion` this one did, so the current values win.
 - A cluster whose kubeconfig is missing while others are found keeps its settings
-  and workspaces under its older ID. They are converted later only if an older
-  version runs in between. Its table layouts are deleted by the first window, like
-  those of any unlisted cluster.
+  and workspaces under its older ID. Nothing converts them until an older version
+  has saved again, and then they win.
+- The first window that knows any cluster deletes the table layouts of all others.
+  So layouts are lost when their kubeconfig is missing while others are found, or
+  appears only after launch.
 - Never match a cluster by its older ID alone when the saved data also names its
   kubeconfig path: many clusters share a file name and context.
 - Start each piece of this code, including its wiring and tests, with a

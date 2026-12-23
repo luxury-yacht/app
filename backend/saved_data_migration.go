@@ -282,7 +282,7 @@ func (m *savedDataMigration) convertUIState(ids olderClusterIDs, version int) er
 		return err
 	}
 	layouts := state.Tables.GridTable[gridTablePersistenceVersionKey]
-	state.Tables.GridTable[gridTablePersistenceVersionKey] = convertLayouts(layouts, ids.clusters, ids.savedLast)
+	state.Tables.GridTable[gridTablePersistenceVersionKey] = convertLayouts(layouts, ids.clusters)
 	for name, workspace := range state.Workspaces {
 		state.Workspaces[name] = m.convertWorkspace(workspace, ids)
 	}
@@ -291,28 +291,24 @@ func (m *savedDataMigration) convertUIState(ids olderClusterIDs, version int) er
 }
 
 // convertLayouts renames and converts table layouts. Their keys hold a hash of the
-// cluster ID: gridtable:v1:<hash>:<view>[:<namespace>]. olderWins picks the layout
-// to keep of a table that has one under its older and its current key.
-func convertLayouts(layouts map[string]json.RawMessage, clusters map[string][]string, olderWins bool) map[string]json.RawMessage {
+// cluster ID: gridtable:v1:<hash>:<view>[:<namespace>]. A table never has a layout
+// under both its older and its current key: each version's first window deletes the
+// layouts whose key it does not know.
+func convertLayouts(layouts map[string]json.RawMessage, clusters map[string][]string) map[string]json.RawMessage {
 	hashes := currentLayoutHashes(clusters)
-	current, renamed := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	converted := make(map[string]json.RawMessage, len(layouts))
 	for key, layout := range layouts {
 		layout = convertLayout(layout, clusters)
 		older, view, _ := strings.Cut(strings.TrimPrefix(key, "gridtable:v1:"), ":")
-		if ids, moved := hashes[older]; moved {
-			for _, hash := range ids {
-				renamed["gridtable:v1:"+hash+":"+view] = layout
-			}
-			continue
+		current, moved := hashes[older]
+		if !moved {
+			converted[key] = layout
 		}
-		current[key] = layout
+		for _, hash := range current {
+			converted["gridtable:v1:"+hash+":"+view] = layout
+		}
 	}
-	if olderWins {
-		maps.Copy(current, renamed)
-		return current
-	}
-	maps.Copy(renamed, current)
-	return renamed
+	return converted
 }
 
 // currentLayoutHashes lists the hashes that replace the hash of each older ID.
@@ -400,7 +396,7 @@ func (m *savedDataMigration) convertWorkspace(workspace NamedWorkspace, ids olde
 			tab.ViewState = convertClusterViewState(tab.ViewState, ids.opened, current)
 		}
 		if window.GlobalView != nil {
-			window.GlobalView.Tables = convertLayouts(window.GlobalView.Tables, ids.opened, true)
+			window.GlobalView.Tables = convertLayouts(window.GlobalView.Tables, ids.opened)
 		}
 		for j := range window.DockedGroups {
 			convertPanelGroup(&window.DockedGroups[j].Group, current)
@@ -428,7 +424,7 @@ func convertClusterViewState(state json.RawMessage, clusters map[string][]string
 		})
 		var tables map[string]json.RawMessage
 		if err := json.Unmarshal(fields["tables"], &tables); err == nil && tables != nil {
-			fields["tables"] = mustMarshalJSON(convertLayouts(tables, clusters, true))
+			fields["tables"] = mustMarshalJSON(convertLayouts(tables, clusters))
 		}
 	})
 }
