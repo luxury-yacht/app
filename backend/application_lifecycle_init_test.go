@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -57,11 +58,20 @@ func TestStartupClusterConnectionUsesExistingClusterClients(t *testing.T) {
 		},
 	}
 
-	if err := app.Workspace.connectSelectedClustersAtStartup(context.Background()); err != nil {
-		t.Fatalf("expected nil error when client already present, got %v", err)
-	}
+	requireAwaitsItsCluster(t, app, clusterID)
 	require.Same(t, client, app.ClusterRuntime.clusterClientsForID(clusterID).client)
 	app.Refresh.teardownRefreshSubsystem()
+}
+
+// requireAwaitsItsCluster connects at startup to a cluster that answers nothing.
+// It must not count as connected, nor as an application failure.
+func requireAwaitsItsCluster(t *testing.T, app *ApplicationRuntime, clusterID string) {
+	t.Helper()
+	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	status := errorstatus.Classify(app.Workspace.connectSelectedClustersAtStartup(context.Background()))
+	require.Equal(t, errorstatus.ReasonClusterNotReady, status.Reason, status.Message)
+	require.True(t, status.Expected)
+	require.Equal(t, ClusterStateReconnecting, app.ClusterRuntime.clusterLifecycleState(clusterID))
 }
 
 func TestStartupClusterConnectionFromKubeconfigPath(t *testing.T) {
@@ -100,10 +110,8 @@ users:
 	}}
 	app.Workspace.selectedKubeconfigs = []string{file + ":test"}
 
-	if err := app.Workspace.connectSelectedClustersAtStartup(context.Background()); err != nil {
-		t.Fatalf("expected kubeconfig initialization to succeed, got %v", err)
-	}
 	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: file, Context: "test"}).ID
+	requireAwaitsItsCluster(t, app, clusterID)
 	clients := app.ClusterRuntime.clusterClientsForID(clusterID)
 	if clients == nil || clients.client == nil || clients.restConfig == nil {
 		t.Fatalf("expected cluster clients and restConfig to be initialized")

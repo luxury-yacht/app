@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -514,8 +515,19 @@ func TestApp_GetSelectedKubeconfigs(t *testing.T) {
 	assert.Equal(t, []string{"/path/one:ctx", "/path/two:other"}, app.Workspace.GetSelectedKubeconfigs())
 }
 
+// stubDataServices lets a cluster that does not exist start its data services.
+func stubDataServices(t *testing.T) {
+	t.Helper()
+	original := newRefreshSubsystemWithServices
+	newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
+		return &system.Subsystem{Manager: refresh.NewManager(nil, nil, nil, nil, nil)}, nil
+	}
+	t.Cleanup(func() { newRefreshSubsystemWithServices = original })
+}
+
 func TestApp_SetKubeconfig(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	// Setup temp directory with kubeconfig
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
@@ -598,6 +610,7 @@ func TestApp_SetKubeconfig(t *testing.T) {
 
 func TestApp_SetSelectedKubeconfigs(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
 	require.NoError(t, os.MkdirAll(kubeDir, 0755))
@@ -628,6 +641,7 @@ func TestApp_SetSelectedKubeconfigs(t *testing.T) {
 
 func TestApp_SetSelectedKubeconfigsAllowsSameContextNameFromDifferentFiles(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
 	require.NoError(t, os.MkdirAll(kubeDir, 0755))

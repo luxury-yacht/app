@@ -131,14 +131,11 @@ type Manager struct {
 	// config holds the manager configuration.
 	config Config
 
-	// stopped prevents recovery from restarting after Shutdown.
+	// stopped is set by Shutdown. Nothing is reported from then on.
 	stopped bool
 
 	// recoveryCancel cancels the current recovery goroutine, if any.
 	recoveryCancel context.CancelFunc
-
-	// wg tracks active goroutines for clean shutdown.
-	wg sync.WaitGroup
 }
 
 // New creates a new auth state Manager with the given configuration.
@@ -194,7 +191,7 @@ func (m *Manager) ReportFailureDiagnostic(diag FailureDiagnostic) {
 	defer m.mu.Unlock()
 
 	// Idempotent: ignore if not in valid state
-	if m.state != StateValid {
+	if m.stopped || m.state != StateValid {
 		return
 	}
 
@@ -215,6 +212,9 @@ func (m *Manager) ReportFailureDiagnostic(diag FailureDiagnostic) {
 func (m *Manager) ReportSuccess() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stopped {
+		return
+	}
 
 	// Cancel any ongoing recovery
 	if m.recoveryCancel != nil {
@@ -236,7 +236,7 @@ func (m *Manager) TriggerRetry() {
 	defer m.mu.Unlock()
 
 	// Ignore if already valid
-	if m.state == StateValid {
+	if m.stopped || m.state == StateValid {
 		return
 	}
 
@@ -250,20 +250,18 @@ func (m *Manager) TriggerRetry() {
 	}
 }
 
-// Shutdown stops the manager and cancels any ongoing recovery.
-// This should be called when the application is shutting down.
+// Shutdown stops the manager and cancels any ongoing recovery. It does not wait
+// for a probe that is running: that can be a login helper, which waits for the user
+// and cannot be interrupted. The manager reports nothing afterwards, because
+// requests and probes of a closed or replaced connection can still end then.
 func (m *Manager) Shutdown() {
 	m.mu.Lock()
-	// Cancel recovery first
+	defer m.mu.Unlock()
 	if m.recoveryCancel != nil {
 		m.recoveryCancel()
 		m.recoveryCancel = nil
 	}
 	m.stopped = true
-	m.mu.Unlock()
-
-	// Wait for goroutines to finish
-	m.wg.Wait()
 }
 
 // setState changes the current state and calls the OnStateChange callback.
@@ -293,9 +291,6 @@ func (m *Manager) markSnapshotChangeLocked() {
 // startRecoveryLocked starts the recovery process in a background goroutine.
 // Must be called with m.mu held.
 func (m *Manager) startRecoveryLocked() {
-	if m.stopped {
-		return
-	}
 	// Cancel any existing recovery
 	if m.recoveryCancel != nil {
 		m.recoveryCancel()
@@ -305,7 +300,6 @@ func (m *Manager) startRecoveryLocked() {
 	recoveryCtx, recoveryCancel := context.WithCancel(context.Background())
 	m.recoveryCancel = recoveryCancel
 
-	m.wg.Add(1)
 	go m.runRecovery(recoveryCtx)
 }
 
@@ -320,7 +314,6 @@ func (m *Manager) startRecoveryLocked() {
 // unreachable cluster says nothing about credential validity) and probe at
 // connectivityRetryDelay.
 func (m *Manager) runRecovery(ctx context.Context) {
-	defer m.wg.Done()
 	authFailures := 0
 	delay := m.getBackoffDelay(0)
 	for {
@@ -381,7 +374,7 @@ func (m *Manager) runRecoveryProbe(ctx context.Context) (ErrorClass, bool) {
 func (m *Manager) recordRecoveryProbeClass(class ErrorClass) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.lastProbeClass != class {
+	if !m.stopped && m.lastProbeClass != class {
 		m.lastProbeClass = class
 		m.markSnapshotChangeLocked()
 	}
@@ -436,6 +429,10 @@ func (m *Manager) steadyRetryDelay() time.Duration {
 // emitProgress updates tracked progress and calls the OnRecoveryProgress callback if set.
 func (m *Manager) emitProgress(secondsUntilRetry int) {
 	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		return
+	}
 	if m.secondsUntilRetry != secondsUntilRetry {
 		m.secondsUntilRetry = secondsUntilRetry
 		m.markSnapshotChangeLocked()

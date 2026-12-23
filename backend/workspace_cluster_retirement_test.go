@@ -73,7 +73,7 @@ func TestClusterTabCloseRetiresAPIClientsAndDiagnostics(t *testing.T) {
 			var retained *clusterClients
 			var retainedDiagnostics []KubernetesAPIClientDiagnostics
 			if test.withSurvivor {
-				require.NoError(t, w.syncClusterClientPoolWithContext(context.Background(), []kubeconfigSelection{survivor}))
+				require.NoError(t, connectClientsOnly(w, context.Background(), []kubeconfigSelection{survivor}))
 				retained = runtime.clusterClientsForID(survivorID)
 				retainedDiagnostics, _ = runtime.GetKubernetesAPIClientDiagnostics()
 				selections = append(selections, survivor.String())

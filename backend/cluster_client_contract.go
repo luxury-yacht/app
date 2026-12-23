@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"fmt"
-	"runtime"
 
 	appconfig "github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -25,6 +24,7 @@ type clusterClients struct {
 	meta                ClusterMeta
 	kubeconfigPath      string
 	kubeconfigContext   string
+	kubeconfigEntries   string // what the kubeconfig said when these clients were built
 	client              kubernetes.Interface
 	gatewayClient       gatewayversioned.Interface
 	gatewayAPIPresence  common.GatewayAPIPresence
@@ -40,6 +40,9 @@ type clusterClients struct {
 	// authFailedOnInit is true if the pre-flight credential check failed
 	// during client initialization. Used to skip subsystem creation.
 	authFailedOnInit bool
+	// timedOutOnInit is true if the cluster had not answered when the time for
+	// building these clients ran out. They are usable once it does.
+	timedOutOnInit bool
 	// fallbackResourceResolver is used only before the object catalog service is
 	// available. It avoids rebuilding the built-in identity seed on every
 	// cold-start lookup.
@@ -95,22 +98,6 @@ func clusterClientAuthManager(clients *clusterClients) interface{ Shutdown() } {
 		return nil
 	}
 	return clients.authManager
-}
-
-// clusterClientBuildConcurrencyLimit derives a bounded parallelism level for
-// per-selection client initialization. Work is network-bound (discovery/auth).
-func clusterClientBuildConcurrencyLimit(taskCount int) int {
-	if taskCount <= 1 {
-		return taskCount
-	}
-	limit := runtime.GOMAXPROCS(0)
-	if limit <= 0 {
-		limit = 1
-	}
-	if taskCount < limit {
-		return taskCount
-	}
-	return limit
 }
 
 func shutdownClusterAuthManagerIfOwned(manager *authstate.Manager, owned bool) {

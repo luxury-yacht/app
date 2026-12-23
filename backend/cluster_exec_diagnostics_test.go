@@ -99,8 +99,7 @@ func testRestoredClustersPublishRealAuthFailureAndRecovery(t *testing.T, failure
 		app.ClusterRuntime.consumeIntents(consumerCtx, app.Workspace.consumeClusterRuntimeIntent)
 	}()
 	app.Workspace.kubeClientInitializer = func(ctx context.Context) error {
-		_, err := app.Workspace.preflightSelectedClusterClients(ctx)
-		return err
+		return connectClientsOnly(app.Workspace, ctx, app.Workspace.openSelections())
 	}
 	require.NoError(t, app.Workspace.connectSelectedClustersAtStartup(startupCtx))
 	require.NoError(t, startupCtx.Err())

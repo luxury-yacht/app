@@ -20,6 +20,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	cgofake "k8s.io/client-go/kubernetes/fake"
 )
 
 type coldPreparationSnapshotService struct {
@@ -268,7 +269,7 @@ func TestGovernorDoesNotCoolBeforeColdServingSnapshotsAreReady(t *testing.T) {
 
 	app.Refresh.realGovernorExecutor().teardown("cluster-a")
 
-	require.False(t, subsystem.Cooled,
+	require.False(t, subsystem.Cooled.Load(),
 		"a cluster without a settled retained baseline must remain live")
 	require.Empty(t, service.callsSnapshot())
 }
@@ -322,7 +323,7 @@ func TestReconcileGovernorDoesNotRecordDeferredColdTransitionAsApplied(t *testin
 
 	require.Equal(t, system.TierBackground, app.Refresh.governorApplied[clusterID],
 		"the applied tier must describe the still-live subsystem while cold preparation is pending")
-	require.False(t, subsystem.Cooled)
+	require.False(t, subsystem.Cooled.Load())
 }
 
 func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
@@ -536,7 +537,7 @@ func TestReconcileGovernorAppliesColdAfterRetainedBaselineIsReady(t *testing.T) 
 		return governorAppliedTier(app, clusterID) == system.TierCold
 	}, time.Second, 10*time.Millisecond,
 		"the retained-baseline completion must retry and finish the deferred transition")
-	require.True(t, subsystem.Cooled)
+	require.True(t, subsystem.Cooled.Load())
 }
 
 func TestReconcileGovernorIdempotentNoOp(t *testing.T) {
@@ -744,7 +745,7 @@ func TestSustainedMemoryPressureForcesFullTeardownAfterColdPreparationGrace(t *t
 		"an unchanged pressure signal must re-drive and eventually force full teardown")
 	require.Nil(t, app.Refresh.objectCatalogServiceForCluster(clusterID))
 
-	spillDir, err := app.Refresh.clusterSpillDir(clusterID)
+	spillDir, err := app.Refresh.clusterSpillDir(clusterID, "")
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(spillDir, "cluster-overview.spill"))
 	require.NoError(t, err, "forced teardown must preserve the normal spill path")
@@ -921,7 +922,8 @@ func TestCooledMappingsOutliveSnapshotRouting(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			app := newRefreshCoordinatorTestFixture(t)
 			old := &coldPreparationSnapshotService{}
-			subsystem := &system.Subsystem{Cooled: true, SnapshotService: old, Registry: domain.New()}
+			subsystem := &system.Subsystem{SnapshotService: old, Registry: domain.New()}
+			subsystem.Cooled.Store(true)
 			app.Refresh.spillRoot = t.TempDir()
 			app.Refresh.setRefreshSubsystem("cluster-a", subsystem)
 			aggregate := newAggregateSnapshotService(map[string]*system.Subsystem{"cluster-a": subsystem})
@@ -936,7 +938,15 @@ func TestCooledMappingsOutliveSnapshotRouting(t *testing.T) {
 				app.Refresh.teardownClusterSubsystem("cluster-a")
 				require.True(t, closed)
 			} else {
-				app.Refresh.rewarmCooledClusterSubsystem("cluster-a")
+				// The kubeconfig does not exist, so its clients cannot be rebuilt.
+				answering := cgofake.NewClientset()
+				allowSelfSubjectAccessReviews(answering)
+				app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+					"cluster-a": {meta: ClusterMeta{ID: "cluster-a", Name: "a"}, kubeconfigPath: "missing", client: answering},
+				}
+				app.Refresh.governorPlanned = map[string]system.ResourceTier{"cluster-a": system.TierForeground}
+				app.Refresh.reconnectCluster(t.Context(), "cluster-a", nil)
+				requireClusterLogNames(t, app.AppLogs.Logger(), "cluster-a", "Failed to rebuild clients", 1, "a")
 				require.False(t, closed, "failed rewarm must retain the serving mapping")
 				require.Same(t, subsystem, app.Refresh.getRefreshSubsystem("cluster-a"))
 			}
@@ -981,8 +991,8 @@ func TestCooledClusterStreamAcceptsSubscriptionsUntilTeardown(t *testing.T) {
 	}
 	subscribe("namespaces")
 
-	app.Refresh.coolClusterToMmapServing(clusterID)
-	require.True(t, subsystem.Cooled)
+	app.Refresh.coolClusterToMmapServing(clusterID, app.Refresh.getRefreshSubsystem(clusterID))
+	require.True(t, subsystem.Cooled.Load())
 
 	// The open subscription is not completed, and a later one is confirmed.
 	subscribe("cluster-overview")
@@ -1001,21 +1011,33 @@ func TestCooledClusterStreamAcceptsSubscriptionsUntilTeardown(t *testing.T) {
 	require.Error(t, err, "a retired generation's hub must not confirm new subscriptions")
 }
 
-// A visible cluster is still connecting until its clients exist. Rebuilding it
-// then can only fail, so the governor leaves the build to the connect path.
-func TestGovernorWaitsForClientsBeforeRebuildingVisibleCluster(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-	logger := app.AppLogs.Logger()
+// The work that connects a cluster starts its first data services, even once
+// the clients exist. The governor must neither repeat that nor record the
+// cluster as Cold, which would leave it without cooling once it runs.
+func TestGovernorLeavesAConnectingClusterToItsConnection(t *testing.T) {
+	const clusterID = "slow-config:slow"
+	for name, tc := range map[string]struct {
+		state      ClusterLifecycleState
+		reloaded   bool
+		connecting bool
+	}{
+		"building its clients":        {state: ClusterStateConnecting, connecting: true},
+		"starting its data services":  {state: ClusterStateConnected, connecting: true},
+		"waiting for the cluster":     {state: ClusterStateReconnecting, reloaded: true, connecting: true},
+		"without its data":            {state: ClusterStateReady, reloaded: true},
+		"without its data, unhealthy": {state: ClusterStateDegraded, reloaded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := newWorkspaceCoordinatorTestFixture(t)
+			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+			app.ClusterRuntime.setClusterLifecycleState(clusterID, tc.state)
+			app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+				clusterID: {meta: ClusterMeta{ID: clusterID, Name: "slow"}, kubeconfigPath: "slow-config", client: cgofake.NewClientset()},
+			}
 
-	app.Refresh.SetVisibleCluster("connecting-config:connecting")
-	requireClusterLogNames(t, logger, "connecting-config:connecting", "Rebuilding subsystem", 0, "")
-	requireClusterLogNames(t, logger, "connecting-config:connecting", "Cannot rebuild subsystem", 0, "")
-
-	// With clients the governor still builds it. These clients have no kubeconfig
-	// selection, so the rebuild stops after logging.
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
-		"connected-config:connected": {meta: ClusterMeta{ID: "connected-config:connected", Name: "connected"}},
+			app.Refresh.SetVisibleCluster(clusterID)
+			require.Equal(t, tc.reloaded, app.Refresh.awaitsReconnect(clusterID))
+			require.Equal(t, !tc.connecting, app.Refresh.realGovernorExecutor().teardown(clusterID))
+		})
 	}
-	app.Refresh.SetVisibleCluster("connected-config:connected")
-	requireClusterLogNames(t, logger, "connected-config:connected", "Rebuilding subsystem", 1, "connected")
 }

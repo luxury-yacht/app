@@ -19,7 +19,6 @@ type workspaceClusterRuntime interface {
 	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clearClusterClientPool() []removedClusterClient
 	clusterAuthDisplayName(string) string
-	clusterClientCreateTasks(map[string]kubeconfigSelection) []clusterClientCreateTask
 	clusterClientsForID(string) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
 	clusterLifecycleStates() map[string]ClusterLifecycleState
@@ -27,20 +26,21 @@ type workspaceClusterRuntime interface {
 	clusterLabelForID(string) string
 	clusterSelectionForID(string) (kubeconfigSelection, bool)
 	clusterWorkspaceAuthStates() map[string]ClusterWorkspaceClusterState
-	createClusterClients(context.Context, []clusterClientCreateTask, clusterClientBuilder) error
+	createClusterClient(context.Context, clusterClientCreateTask, clusterClientBuilder) error
 	desiredClusterClientSelections([]kubeconfigSelection) map[string]kubeconfigSelection
 	discoverableKubeconfigSelections() map[kubeconfigSelectionKey]struct{}
-	ensureClusterClientsForSelections(context.Context, []kubeconfigSelection) error
+	endClusterOperations(string)
+	kubeconfigEntriesUnchanged(kubeconfigSelection) bool
 	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
 	getTransportState(string) *transportFailureState
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
 	refreshKubeconfigDiscoveryAndWatch() error
-	removeClusterClients([]string) []removedClusterClient
 	removeClusterLifecycleState(string)
 	removeUndesiredClusterClients(map[string]kubeconfigSelection) []removedClusterClient
-	replaceClusterClient(string, *clusterClients)
+	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)
 	resourceDependenciesForSelection(kubeconfigSelection, *clusterClients, string) common.Dependencies
+	runBackgroundClusterOperation(context.Context, string, func(context.Context) error) error
 	runClusterOperation(context.Context, string, func(context.Context) error) error
 	runQueuedClusterOperation(context.Context, string, func(context.Context) error) error
 	setClusterLifecycleState(string, ClusterLifecycleState)
@@ -63,13 +63,13 @@ type workspaceRefresh interface {
 	SetWindowVisibleCluster(string, string)
 	currentTelemetryRecorder() *telemetry.Recorder
 	ensureObjectCatalogForCluster(string) error
-	rebuildClusterSubsystem(string)
+	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)
 	releaseWorkspaceWindowForeground(string)
-	setupRefreshSubsystemForSelections(context.Context, []kubeconfigSelection) error
-	stopObjectCatalog()
+	retireClustersExcept(map[string]struct{}) (stop func())
+	stopWithoutClusters() (stopped bool)
+	startClusterSubsystem(context.Context, kubeconfigSelection) error
 	teardownClusterSubsystem(string)
 	teardownRefreshSubsystem()
-	updateRefreshSubsystemSelections(context.Context, []kubeconfigSelection) error
 	visibleClusterForWindow(string) string
 }
 
@@ -106,7 +106,10 @@ type WorkspaceCoordinator struct {
 	kubeClientInitializer func(context.Context) error
 
 	selectedKubeconfigs []string
-	kubeconfigsMu       sync.RWMutex
+	// closedClusters lost their tab and may have state left. Their connection does
+	// not tell: a tab can close before it has begun.
+	closedClusters map[string]struct{}
+	kubeconfigsMu  sync.RWMutex
 
 	selectionMutationMu   sync.Mutex
 	workspaceSelectionsMu sync.RWMutex
@@ -130,22 +133,32 @@ type WorkspaceCoordinator struct {
 	// nothing else is about to make; see queueOpenClusterConnections.
 	connectionDue    atomic.Bool
 	connectionQueued atomic.Bool
-	// changedKubeconfigs holds the changed paths that no queued work has handled.
-	changedKubeconfigsMu sync.Mutex
-	changedKubeconfigs   map[string]struct{}
-	// connectionRestarts holds when a change of each path last restarted its connection.
-	connectionRestarts map[string]time.Time
+	// connectionWork counts the connection work that ran in the queue. The latest
+	// one connects every open cluster.
+	connectionWork atomic.Uint64
+	// kubeconfigChanges holds when a change of each path may be applied again.
+	kubeconfigChangesMu sync.Mutex
+	kubeconfigChanges   map[string]kubeconfigChangeLimit
 	// selectionReplacements counts tab-set replacement requests, so a queued one
 	// can tell that a newer one makes it obsolete.
 	selectionReplacements atomic.Uint64
 	selectionGenCtxMu     sync.Mutex
+	selectionGenDone      <-chan struct{}
 	selectionGenCancel    context.CancelFunc
-	selectionDiag         selectionDiagnosticsState
-	clusterIntentMu       sync.Mutex
-	clusterIntentLatest   map[clusterRuntimeIntentKey]uint64
+	// selectionLeaveQueue makes the connection in the queue go on outside it.
+	selectionLeaveQueue context.CancelFunc
+	selectionDiag       selectionDiagnosticsState
+	clusterIntentMu     sync.Mutex
+	clusterIntentLatest map[clusterRuntimeIntentKey]uint64
 
 	requestClusterScopeRebuildFn func(clusterID string)
 	scopeRebuildQueued           sync.Map
+}
+
+type kubeconfigChangeLimit struct {
+	next      time.Time
+	interval  time.Duration
+	scheduled bool // a change is waiting for next
 }
 
 type WorkspaceCoordinatorDependencies struct {

@@ -111,7 +111,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 	}
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{meta.ID: originalClients}
 
-	app.Refresh.rebuildClusterSubsystem(meta.ID)
+	app.Refresh.rebuildClusterSubsystem(context.Background(), meta.ID)
 
 	rebuilt := app.ClusterRuntime.clusterClientsForID(meta.ID)
 	require.NotNil(t, rebuilt)
@@ -129,15 +129,15 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 
 func TestRebuildClusterSubsystemGuardsMissingInputs(t *testing.T) {
 	var nilRefresh *RefreshCoordinator
-	nilRefresh.rebuildClusterSubsystem("cluster-a")
+	nilRefresh.rebuildClusterSubsystem(context.Background(), "cluster-a")
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.Refresh.rebuildClusterSubsystem("")
-	app.Refresh.rebuildClusterSubsystem("missing")
+	app.Refresh.rebuildClusterSubsystem(context.Background(), "")
+	app.Refresh.rebuildClusterSubsystem(context.Background(), "missing")
 
 	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
 	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}
-	app.Refresh.rebuildClusterSubsystem("cluster-a")
+	app.Refresh.rebuildClusterSubsystem(context.Background(), "cluster-a")
 }
 
 func TestClusterSubsystemRebuildHelperPaths(t *testing.T) {
@@ -166,7 +166,7 @@ func TestClusterSubsystemRebuildHelperPaths(t *testing.T) {
 
 	setRefreshServiceReadyForTest(app.Refresh)
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
-	require.True(t, rebuild.updateRefreshRouting(subsystems, order))
+	require.NoError(t, rebuild.updateRefreshRouting(subsystems, order))
 
 	rebuild.startObjectCatalog(&clusterClients{meta: rebuild.oldClients.meta})
 }
@@ -229,9 +229,10 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 	require.NoError(t, err)
 	require.Equal(t, ClusterStateLoading, app.ClusterRuntime.clusterLifecycle.GetState(clusterID))
 
-	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A"}
-	require.True(t, rebuild.activateSubsystem(
-		&clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Cluster A"}},
+	clients := openTestClusterTab(app.ClusterRuntime, clusterID)
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A", oldClients: clients}
+	require.NoError(t, rebuild.activateSubsystem(
+		clients,
 		subsystem,
 	))
 	require.Eventually(t, hub.isStarted, time.Second, 10*time.Millisecond,
@@ -245,18 +246,28 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 		"the started manager must allow the server-owned readiness build to reach Ready")
 }
 
+func openTestClusterTab(runtime *ClusterRuntimeManager, clusterID string) *clusterClients {
+	clients := &clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Cluster A"}}
+	runtime.clusterClientsMu.Lock()
+	defer runtime.clusterClientsMu.Unlock()
+	runtime.setClusterClientLocked(clusterID, clients)
+	return clients
+}
+
 func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
-	app.Refresh.stopRefreshRuntimeContext()
+	app.Refresh.detachRefreshRuntimeContext()()
 
 	hub := &recoveryStartFeedHub{started: make(chan struct{})}
 	subsystem := &system.Subsystem{Manager: refresh.NewManager(nil, hub, nil, nil, nil)}
-	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: "cluster-a", clusterName: "Cluster A"}
-	published := rebuild.activateSubsystem(&clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}, subsystem)
+	clients := openTestClusterTab(app.ClusterRuntime, "cluster-a")
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: "cluster-a", clusterName: "Cluster A", oldClients: clients}
+	err := rebuild.activateSubsystem(clients, subsystem)
 
-	require.False(t, published)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errClusterClosed)
 	require.Nil(t, app.Refresh.getRefreshSubsystem("cluster-a"),
 		"a subsystem whose manager cannot start must not be published")
 	require.Never(t, hub.isStarted, 100*time.Millisecond, 10*time.Millisecond,
@@ -265,8 +276,7 @@ func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testi
 
 func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	previousClients := &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{"cluster-a": previousClients}
+	previousClients := openTestClusterTab(app.ClusterRuntime, "cluster-a")
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
@@ -275,16 +285,16 @@ func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing
 	hub := &recoveryStartFeedHub{started: make(chan struct{})}
 	subsystem := &system.Subsystem{Manager: refresh.NewManager(nil, hub, nil, nil, nil)}
 	clients := &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}
-	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: "cluster-a", clusterName: "Cluster A"}
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: "cluster-a", clusterName: "Cluster A", oldClients: previousClients}
 
-	require.True(t, rebuild.activateSubsystem(clients, subsystem))
+	require.NoError(t, rebuild.activateSubsystem(clients, subsystem))
 	require.Same(t, subsystem, app.Refresh.getRefreshSubsystem("cluster-a"))
 	require.Same(t, clients, app.ClusterRuntime.clusterClientsForID("cluster-a"),
 		"client and subsystem replacements must be committed by the same successful activation")
 	require.Eventually(t, hub.isStarted, time.Second, 10*time.Millisecond)
 
 	app.Refresh.stopRefreshGeneration("cluster-a", subsystem)
-	app.Refresh.stopRefreshRuntimeContext()
+	app.Refresh.detachRefreshRuntimeContext()()
 }
 
 func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
@@ -298,19 +308,17 @@ func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
 	subsystem := &system.Subsystem{
 		Manager: refresh.NewManager(nil, nil, nil, nil, nil),
 	}
+	clients := openTestClusterTab(app.ClusterRuntime, clusterID)
 	rebuild := clusterSubsystemRebuild{
-		refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A",
+		refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A", oldClients: clients,
 	}
 
-	require.True(t, rebuild.activateSubsystem(
-		&clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Cluster A"}},
-		subsystem,
-	))
+	require.NoError(t, rebuild.activateSubsystem(clients, subsystem))
 	require.Same(t, subsystem, permissionRevalidationOwner(app.Refresh, clusterID),
 		"every published generation must own a permission-revalidation cancellation")
 
 	app.Refresh.stopRefreshGeneration(clusterID, subsystem)
-	app.Refresh.stopRefreshRuntimeContext()
+	app.Refresh.detachRefreshRuntimeContext()()
 }
 
 func TestClusterSubsystemRebuildRoutesReplacementBeforeStoppingPrevious(t *testing.T) {
@@ -349,10 +357,11 @@ func TestClusterSubsystemRebuildRoutesReplacementBeforeStoppingPrevious(t *testi
 
 	newManager := refresh.NewManager(nil, nil, nil, nil, nil)
 	next := &system.Subsystem{Manager: newManager, ResourceStream: newStream}
-	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A"}
-	result := make(chan bool, 1)
+	clients := openTestClusterTab(app.ClusterRuntime, clusterID)
+	rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: clusterID, clusterName: "Cluster A", oldClients: clients}
+	result := make(chan error, 1)
 	go func() {
-		result <- rebuild.activateSubsystem(&clusterClients{meta: ClusterMeta{ID: clusterID}}, next)
+		result <- rebuild.activateSubsystem(clients, next)
 	}()
 
 	select {
@@ -369,9 +378,9 @@ func TestClusterSubsystemRebuildRoutesReplacementBeforeStoppingPrevious(t *testi
 	}
 
 	oldHub.release()
-	require.True(t, <-result)
+	require.NoError(t, <-result)
 	require.Nil(t, app.Refresh.objectCatalogServiceForCluster(clusterID),
 		"failed catalog startup for the replacement must not leave the previous catalog running")
 	app.Refresh.stopRefreshGeneration(clusterID, next)
-	app.Refresh.stopRefreshRuntimeContext()
+	app.Refresh.detachRefreshRuntimeContext()()
 }

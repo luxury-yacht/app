@@ -2,8 +2,10 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -58,9 +60,8 @@ func clusterSettingsSectionEmpty(section settingsClusterSection) bool {
 }
 
 // requestClusterScopeRebuild rebuilds one cluster's refresh subsystem so a
-// changed namespace scope takes effect. It runs through the coordinated
-// selection-mutation + per-cluster operation path (the same routing auth
-// recovery uses), and rapid successive edits coalesce: while a rebuild is
+// changed namespace scope takes effect. It runs in the cluster's operation
+// slot, like auth recovery, and rapid successive edits coalesce: while a rebuild is
 // QUEUED, further requests are dropped — the queued rebuild reads the latest
 // persisted scope; once it STARTS, the next edit queues a fresh one. The
 // rebuild recreates the permission checker, so the SSAR cache resets with
@@ -77,15 +78,18 @@ func (a *WorkspaceCoordinator) requestClusterScopeRebuild(clusterID string) {
 	if !a.tryQueueScopeRebuild(clusterID) {
 		return
 	}
-	a.runSelectionMutationAsync(fmt.Sprintf("cluster-scope-rebuild:%s", a.clusterRuntime.clusterLabelForID(clusterID)), func(_ *selectionMutation) error {
-		return a.clusterRuntime.runQueuedClusterOperation(context.Background(), clusterID, func(opCtx context.Context) error {
+	a.runSelectionWorkInBackground(fmt.Sprintf("cluster-scope-rebuild:%s", a.clusterRuntime.clusterLabelForID(clusterID)), func() error {
+		started := sync.OnceFunc(func() { a.markScopeRebuildStarted(clusterID) })
+		// Closing the tab can end a rebuild that has not started.
+		defer started()
+		return a.clusterRuntime.runQueuedClusterOperation(a.CtxOrBackground(), clusterID, func(opCtx context.Context) error {
 			// From here on this rebuild may already be reading the previous
 			// scope, so a new edit must queue a fresh rebuild.
-			a.markScopeRebuildStarted(clusterID)
+			started()
 			if err := opCtx.Err(); err != nil {
 				return err
 			}
-			a.performClusterScopeRebuild(clusterID)
+			a.performClusterScopeRebuild(opCtx, clusterID)
 			return opCtx.Err()
 		})
 	})
@@ -110,9 +114,13 @@ func (a *WorkspaceCoordinator) markScopeRebuildStarted(clusterID string) {
 // frontend restarts the cluster's streams and refetches its domains — without
 // this event the sidebar would keep serving the pre-rebuild snapshot (the
 // namespaces list would never show a newly added scope entry).
-func (a *WorkspaceCoordinator) performClusterScopeRebuild(clusterID string) {
+func (a *WorkspaceCoordinator) performClusterScopeRebuild(ctx context.Context, clusterID string) {
 	a.refresh.teardownClusterSubsystem(clusterID)
-	a.refresh.rebuildClusterSubsystem(clusterID)
+	a.refresh.rebuildClusterSubsystem(ctx, clusterID)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// The tab was closed, and a revision would outlive it.
+		return
+	}
 	a.clusterWorkspace.incrementClusterScopeRevision(clusterID)
 	a.emitEvent(clusterScopeChangedEventName, ClusterScopeChangedEvent{ClusterID: clusterID})
 }

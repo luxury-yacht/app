@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
 	appconfig "github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/resources/gatewayapi"
 	apiextensionsclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
@@ -62,25 +60,26 @@ func (m *ClusterRuntimeManager) clusterClientsForID(clusterID string) *clusterCl
 	return m.clusterClients[clusterID]
 }
 
-func (m *ClusterRuntimeManager) replaceClusterClient(clusterID string, clients *clusterClients) {
-	if m == nil || clusterID == "" || clients == nil {
-		return
-	}
-	m.clusterClientsMu.Lock()
-	m.setClusterClientLocked(clusterID, clients)
-	m.clusterClientsMu.Unlock()
+// belongToOpenTab reports whether the clients that some work started from still
+// belong to the open tab, whose clients are current. Rebuilt clients keep the
+// auth manager; a tab that was closed and opened again has another one.
+func (c *clusterClients) belongToOpenTab(current *clusterClients) bool {
+	return c != nil && current != nil && c.authManager == current.authManager
 }
 
-func (m *ClusterRuntimeManager) ensureClusterClientsForSelections(ctx context.Context, selections []kubeconfigSelection) error {
-	if m == nil {
-		return fmt.Errorf("cluster runtime manager is nil")
+// replaceClusterClient installs the clients that work built from previous. It
+// reports false when the tab of previous has closed meanwhile.
+func (m *ClusterRuntimeManager) replaceClusterClient(clusterID string, previous, clients *clusterClients) bool {
+	if m == nil || clients == nil {
+		return false
 	}
-	if ctx == nil {
-		ctx = context.Background()
+	m.clusterClientsMu.Lock()
+	defer m.clusterClientsMu.Unlock()
+	if !previous.belongToOpenTab(m.clusterClients[clusterID]) {
+		return false
 	}
-	desired := m.desiredClusterClientSelections(selections)
-	tasks := m.clusterClientCreateTasks(desired)
-	return m.createClusterClients(ctx, tasks, m.buildClusterClientsWithContext)
+	m.setClusterClientLocked(clusterID, clients)
+	return true
 }
 
 func (m *ClusterRuntimeManager) snapshotClusterIDs() []string {
@@ -97,7 +96,11 @@ func (m *ClusterRuntimeManager) snapshotClusterIDs() []string {
 }
 
 func (m *ClusterRuntimeManager) removeClusterLifecycleState(clusterID string) {
-	if m != nil && m.clusterLifecycle != nil {
+	if m == nil {
+		return
+	}
+	m.forgetKubeconfigEntries(clusterID)
+	if m.clusterLifecycle != nil {
 		m.clusterLifecycle.Remove(clusterID)
 	}
 }
@@ -146,58 +149,24 @@ func (a *ClusterRuntimeManager) desiredClusterClientSelections(selections []kube
 	return desired
 }
 
-func (a *ClusterRuntimeManager) clusterClientCreateTasks(desired map[string]kubeconfigSelection) []clusterClientCreateTask {
-	a.clusterClientsMu.Lock()
-	missing := make([]kubeconfigSelection, 0, len(desired))
-	for id, selection := range desired {
-		if _, exists := a.clusterClients[id]; !exists {
-			missing = append(missing, selection)
-		}
+// createClusterClient builds and installs the clients of one cluster. A failure
+// that is not a cancellation leaves its tab disconnected.
+func (a *ClusterRuntimeManager) createClusterClient(ctx context.Context, task clusterClientCreateTask, build clusterClientBuilder) error {
+	if ctx.Err() == nil {
+		a.setClusterLifecycleState(task.meta.ID, ClusterStateConnecting)
 	}
-	a.clusterClientsMu.Unlock()
-
-	tasks := make([]clusterClientCreateTask, 0, len(missing))
-	for _, selection := range missing {
-		meta := clusterMetaForSelection(selection)
-		if meta.ID != "" {
-			tasks = append(tasks, clusterClientCreateTask{selection: selection, meta: meta})
+	err := a.runClusterOperation(ctx, task.meta.ID, func(opCtx context.Context) error {
+		buildErr := a.buildAndInstallClusterClient(opCtx, task, build)
+		if buildErr != nil && !errors.Is(opCtx.Err(), context.Canceled) {
+			a.forgetKubeconfigEntries(task.meta.ID)
+			a.setClusterLifecycleState(task.meta.ID, ClusterStateDisconnected)
 		}
-	}
-	return tasks
-}
-
-func (a *ClusterRuntimeManager) createClusterClients(ctx context.Context, tasks []clusterClientCreateTask, build clusterClientBuilder) error {
-	a.markClusterClientTasksConnecting(tasks)
-	limit := clusterClientBuildConcurrencyLimit(len(tasks))
-	var failures []error
-	var failuresMu sync.Mutex
-	// Client failures belong to a cluster. Only selection cancellation may stop
-	// sibling builds; retain every failure for the selection diagnostics.
-	_ = parallel.ForEach(ctx, tasks, limit, func(taskCtx context.Context, task clusterClientCreateTask) error {
-		err := a.runClusterOperation(taskCtx, task.meta.ID, func(opCtx context.Context) error {
-			buildErr := a.buildAndInstallClusterClient(opCtx, task, build)
-			if buildErr != nil && !errors.Is(opCtx.Err(), context.Canceled) {
-				a.setClusterLifecycleState(task.meta.ID, ClusterStateDisconnected)
-			}
-			return buildErr
-		})
-		if err != nil {
-			failuresMu.Lock()
-			failures = append(failures, fmt.Errorf("cluster %s: %w", task.meta.Name, err))
-			failuresMu.Unlock()
-		}
-		return nil
+		return buildErr
 	})
-	return errors.Join(failures...)
-}
-
-func (a *ClusterRuntimeManager) markClusterClientTasksConnecting(tasks []clusterClientCreateTask) {
-	if a.clusterLifecycle == nil {
-		return
+	if err != nil {
+		return fmt.Errorf("cluster %s: %w", task.meta.Name, err)
 	}
-	for _, task := range tasks {
-		a.clusterLifecycle.SetState(task.meta.ID, ClusterStateConnecting)
-	}
+	return nil
 }
 
 func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context, task clusterClientCreateTask, build clusterClientBuilder) error {
@@ -207,6 +176,7 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 	if a.clusterClientAlreadyInstalled(task) {
 		return nil
 	}
+	entries := a.recordKubeconfigEntries(task.selection)
 	clients, err := build(ctx, task.selection, task.meta)
 	if err != nil {
 		return err
@@ -214,12 +184,13 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 	if clients == nil {
 		return fmt.Errorf("cluster client builder returned nil clients for %s", task.meta.Name)
 	}
-	if err := ctx.Err(); err != nil {
+	clients.kubeconfigEntries = entries
+	clients.timedOutOnInit = errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if !a.installClusterClient(ctx, task, clients) {
 		shutdownClusterClientAuthManager(clients)
-		return err
-	}
-	if !a.installClusterClient(task, clients) {
-		shutdownClusterClientAuthManager(clients)
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
 		return nil
 	}
 	if a.clusterLifecycle != nil {
@@ -232,10 +203,12 @@ func (a *ClusterRuntimeManager) clusterClientAlreadyInstalled(task clusterClient
 	return a.clusterClientsForID(task.meta.ID) != nil
 }
 
-func (a *ClusterRuntimeManager) installClusterClient(task clusterClientCreateTask, clients *clusterClients) bool {
+// installClusterClient installs nothing for cancelled work. It looks under the lock:
+// closing a tab cancels first and then takes the lock to remove its clients.
+func (a *ClusterRuntimeManager) installClusterClient(ctx context.Context, task clusterClientCreateTask, clients *clusterClients) bool {
 	a.clusterClientsMu.Lock()
 	defer a.clusterClientsMu.Unlock()
-	if a.clusterClients[task.meta.ID] != nil {
+	if errors.Is(ctx.Err(), context.Canceled) || a.clusterClients[task.meta.ID] != nil {
 		return false
 	}
 	a.setClusterClientLocked(task.meta.ID, clients)
@@ -252,26 +225,6 @@ func (a *ClusterRuntimeManager) removeUndesiredClusterClients(desired map[string
 		}
 		removed = append(removed, removedClusterClient{clusterID: id, authManager: clusterClientAuthManager(clients)})
 		a.removeClusterClientLocked(id)
-	}
-	return removed
-}
-
-func (a *ClusterRuntimeManager) removeClusterClients(clusterIDs []string) []removedClusterClient {
-	if a == nil {
-		return nil
-	}
-	a.clusterClientsMu.Lock()
-	defer a.clusterClientsMu.Unlock()
-	removed := make([]removedClusterClient, 0, len(clusterIDs))
-	for _, clusterID := range clusterIDs {
-		clients, ok := a.removeClusterClientLocked(clusterID)
-		if !ok {
-			continue
-		}
-		removed = append(removed, removedClusterClient{
-			clusterID:   clusterID,
-			authManager: clusterClientAuthManager(clients),
-		})
 	}
 	return removed
 }

@@ -24,6 +24,7 @@ import type {
   ClusterOverviewPayload,
   ClusterOverviewSnapshotPayload,
 } from '@/core/refresh/types';
+import { type ClusterHealthStatus, useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
 import { errorHandler } from '@/utils/errorHandler';
 import { GLOBAL_TABLE_OWNERS } from '../globalTableOwner';
 import './GlobalViewClusters.css';
@@ -83,16 +84,28 @@ const GlobalClusterOverviewOwner: React.FC<GlobalClusterOverviewOwnerProps> = ({
   return null;
 };
 
+/** What a cluster that fails its health checks shows instead of its last state. */
+const FAILED_HEALTH_CONNECTION: Partial<Record<ClusterLifecycleState, string>> = {
+  ready: 'Connection degraded',
+  degraded: 'Connection degraded',
+  loading_slow: 'Reconnecting',
+};
+
 const connectionFor = (
   lifecycle: ClusterLifecycleState | undefined,
   confirmedAuthFailure: boolean,
-  recovering: boolean
+  recovering: boolean,
+  health: ClusterHealthStatus
 ): string => {
   if (confirmedAuthFailure) {
     return 'Authentication required';
   }
   if (recovering || lifecycle === 'reconnecting') {
     return 'Reconnecting';
+  }
+  const failedHealth = health === 'degraded' && lifecycle && FAILED_HEALTH_CONNECTION[lifecycle];
+  if (failedHealth) {
+    return failedHealth;
   }
   switch (lifecycle) {
     case 'ready':
@@ -181,6 +194,7 @@ const GlobalViewClusters: React.FC = () => {
   const resolveClusterName = useClusterNameResolver();
   const { getClusterState } = useClusterLifecycle();
   const { getClusterAuthState } = useAuthError();
+  const { getClusterHealth } = useClusterHealthListener();
   const { setClusterNavigationTarget, activateClusterWorkspace } = useViewState();
   const { setSidebarSelectionForCluster } = useSidebarState();
   const overviewStates = useRefreshScopedDomainStates('cluster-overview');
@@ -198,7 +212,8 @@ const GlobalViewClusters: React.FC = () => {
         const connection = connectionFor(
           lifecycle,
           isConfirmedAuthFailure(auth),
-          auth.hasError && auth.isRecovering
+          auth.hasError && auth.isRecovering,
+          getClusterHealth(meta.id)
         );
         const scope = buildClusterRefreshScope('cluster-overview', meta.id);
         const snapshot = overviewStates[scope]?.data as ClusterOverviewSnapshotPayload | null;
@@ -221,6 +236,7 @@ const GlobalViewClusters: React.FC = () => {
       }),
     [
       getClusterAuthState,
+      getClusterHealth,
       getClusterMeta,
       getClusterState,
       overviewStates,

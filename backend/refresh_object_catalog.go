@@ -395,13 +395,6 @@ func (a *RefreshCoordinator) removeObjectCatalogEntry(clusterID string, owner *s
 	return entry
 }
 
-func (a *RefreshCoordinator) stopObjectCatalogForCluster(clusterID string) {
-	if a == nil || clusterID == "" {
-		return
-	}
-	a.stopObjectCatalogEntry(a.removeObjectCatalogEntry(clusterID, nil))
-}
-
 func (a *RefreshCoordinator) stopObjectCatalogEntry(entry *objectCatalogEntry) {
 	if entry == nil {
 		return

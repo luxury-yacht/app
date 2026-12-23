@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,8 +45,18 @@ func (a *WorkspaceCoordinator) GetSelectedKubeconfigs() []string {
 }
 
 // setSelectedKubeconfigsLocked updates the selection snapshot. The caller must
-// hold kubeconfigsMu so the value and workspace revision commit together.
+// hold kubeconfigsMu so the value and workspace revision commit together. The work
+// that follows every change then removes what is left of the closed clusters.
 func (a *WorkspaceCoordinator) setSelectedKubeconfigsLocked(selections []string) {
+	if a.closedClusters == nil {
+		a.closedClusters = make(map[string]struct{})
+	}
+	for _, closed := range parseKubeconfigSelections(a.selectedKubeconfigs) {
+		a.closedClusters[clusterMetaForSelection(closed).ID] = struct{}{}
+	}
+	for _, open := range parseKubeconfigSelections(selections) {
+		delete(a.closedClusters, clusterMetaForSelection(open).ID)
+	}
 	a.selectedKubeconfigs = append([]string(nil), selections...)
 	a.clusterWorkspace.markClusterWorkspaceChanged()
 }
@@ -187,7 +196,6 @@ func (a *WorkspaceCoordinator) buildSelectionChangeIntent(selections []string, g
 
 	intent.normalizedSelections = normalized
 	intent.normalizedSelectionText = normalizedStrings
-	intent.selectionChanged = !selectionSetsEqual(a.GetSelectedKubeconfigs(), normalizedStrings)
 	return intent, nil
 }
 
@@ -198,7 +206,6 @@ func (a *WorkspaceCoordinator) ownedSelectionIntent(mutation *selectionMutation,
 	return &selectionChangeIntent{
 		generation: mutation.generation, clearSelection: len(union) == 0,
 		normalizedSelections: parseKubeconfigSelections(union), normalizedSelectionText: union,
-		selectionChanged: !selectionSetsEqual(a.GetSelectedKubeconfigs(), union),
 	}
 }
 
@@ -247,7 +254,9 @@ func (a *WorkspaceCoordinator) commitSelectionChangeIntent(intent selectionChang
 
 // executeSelectionChangeWork performs client and refresh work for an already-committed
 // intent. It connects every open cluster, so only this work may clear connectionDue.
-// Whatever cut it short may not connect them, so it then queues the rest itself.
+// Whatever cut it short may not connect them, so it then queues the rest itself. An
+// ordered command does not cut it short: the work goes on, but the queue does not
+// wait for it any longer.
 func (a *WorkspaceCoordinator) executeSelectionChangeWork(
 	workCtx context.Context,
 	intent selectionChangeIntent,
@@ -256,17 +265,35 @@ func (a *WorkspaceCoordinator) executeSelectionChangeWork(
 	if workCtx == nil {
 		workCtx = context.Background()
 	}
-	workCtx, cancel := context.WithTimeout(workCtx, config.KubeconfigSelectionChangeWorkTimeout)
-	defer cancel()
-	if a.selectionWaiting.Load() > 0 {
-		// A waiting command must not wait for a slow cluster.
-		cancel()
+	if !a.isSelectionGenerationCurrent(intent.generation) {
+		a.queueOpenClusterConnections()
+		return nil
 	}
-	// Work that was cut short may have stopped at any step, so go through them all.
-	intent.selectionChanged = intent.selectionChanged || a.connectionDue.Load()
-
-	err := a.applySelectionChange(workCtx, intent, phases)
-	if errors.Is(workCtx.Err(), context.Canceled) || !a.isSelectionGenerationCurrent(intent.generation) {
+	leaveQueue, stop := a.connectionMayLeaveQueue()
+	defer stop()
+	// A waiting command must not wait for a slow cluster.
+	if a.selectionWaiting.Load() > 0 || workCtx.Err() != nil {
+		a.queueOpenClusterConnections()
+		return context.Canceled
+	}
+	a.connectionWork.Add(1)
+	connection := a.newClusterConnection()
+	defer func() { connection.times.report(phases) }()
+	attempts, err := a.startConnections(workCtx, intent.normalizedSelections, connection)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-attempts.ended():
+	case <-workCtx.Done():
+	case <-leaveQueue.Done():
+		a.connectionDue.Store(false)
+		attempts.retired.Wait()
+		a.finishConnectionsOutsideQueue(workCtx, attempts)
+		return nil
+	}
+	err = a.finishConnections(workCtx, attempts, phases)
+	if workCtx.Err() != nil {
 		a.queueOpenClusterConnections()
 	} else {
 		a.connectionDue.Store(false)
@@ -274,55 +301,52 @@ func (a *WorkspaceCoordinator) executeSelectionChangeWork(
 	return err
 }
 
-func (a *WorkspaceCoordinator) applySelectionChange(
-	workCtx context.Context,
-	intent selectionChangeIntent,
+// finishConnections completes connection work in the selection lock.
+func (a *WorkspaceCoordinator) finishConnections(
+	ctx context.Context,
+	attempts *clusterAttempts,
 	phases *selectionMutationPhases,
 ) error {
-	if err := workCtx.Err(); err != nil {
-		return err
+	err := a.endConnections(ctx, attempts)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
 	}
-	if !a.isSelectionGenerationCurrent(intent.generation) {
-		a.logger.Debug(
-			fmt.Sprintf("Skipping superseded selection work (generation=%d)", intent.generation),
-			"KubeconfigManager",
-		)
-		return nil
-	}
-
-	clientSyncStart := time.Now()
-	clientErr := a.syncClusterClientPoolWithContext(workCtx, intent.normalizedSelections)
-	if phases != nil {
-		phases.clientSync = time.Since(clientSyncStart)
-	}
-	if err := workCtx.Err(); err != nil {
-		return err
-	}
-
-	if !intent.selectionChanged {
-		return clientErr
-	}
-
-	if err := workCtx.Err(); err != nil {
-		return err
-	}
-	refreshStart := time.Now()
-	if err := a.publishConnectedClusterSelections(workCtx, intent.normalizedSelections); err != nil {
-		return errors.Join(clientErr, err)
-	}
-	if phases != nil {
-		phases.refresh = time.Since(refreshStart)
-	}
-	if err := workCtx.Err(); err != nil {
-		return err
-	}
-
 	catalogStart := time.Now()
-	a.startObjectCatalog()
+	if !a.refresh.stopWithoutClusters() {
+		a.startObjectCatalog()
+	}
 	if phases != nil {
 		phases.objectCatalog = time.Since(catalogStart)
 	}
-	return clientErr
+	return err
+}
+
+// finishConnectionsOutsideQueue leaves connectionDue alone, as startup does: work in
+// the queue may have set it since.
+func (a *WorkspaceCoordinator) finishConnectionsOutsideQueue(ctx context.Context, attempts *clusterAttempts) {
+	work := a.connectionWork.Load()
+	a.runSelectionWorkInBackground("finish-connections", func() error {
+		select {
+		case <-attempts.ended():
+		case <-ctx.Done():
+		}
+		a.selectionMutationMu.Lock()
+		defer a.selectionMutationMu.Unlock()
+		err := a.finishConnections(ctx, attempts, nil)
+		if ctx.Err() == nil {
+			return err
+		}
+		a.continueConnections(work)
+		return nil
+	})
+}
+
+// continueConnections queues the rest of cancelled connection work. Newer work that ran
+// since connects every open cluster, or queues the rest itself.
+func (a *WorkspaceCoordinator) continueConnections(work uint64) {
+	if a.connectionWork.Load() == work {
+		a.queueOpenClusterConnections()
+	}
 }
 
 // queueOpenClusterConnections connects the open clusters that have no connection,
@@ -331,7 +355,10 @@ func (a *WorkspaceCoordinator) queueOpenClusterConnections() {
 	a.connectionDue.Store(true)
 	quitting := a.CtxOrBackground().Err() != nil
 	if !quitting && a.connectionQueued.CompareAndSwap(false, true) {
-		a.runSelectionMutationAsync("connect-open-clusters", a.connectOpenClusters)
+		const reason = "connect-open-clusters"
+		a.runSelectionWorkInBackground(reason, func() error {
+			return a.runSelectionMutationWithQueuePolicy(reason, selectionConnect, a.connectOpenClusters)
+		})
 	}
 }
 
@@ -344,7 +371,7 @@ func (a *WorkspaceCoordinator) connectOpenClusters(mutation *selectionMutation) 
 	}
 	a.beginDeferredSelectionGeneration(mutation)
 	return a.executeSelectionChangeWork(mutation.context(), selectionChangeIntent{
-		generation: mutation.generation, normalizedSelections: selections, selectionChanged: true,
+		generation: mutation.generation, normalizedSelections: selections,
 	}, &mutation.phases)
 }
 
@@ -359,14 +386,13 @@ func (a *WorkspaceCoordinator) clearKubeconfigSelection(persist bool) error {
 // clearClusterRuntime retires the clients after empty selection has committed.
 func (a *WorkspaceCoordinator) clearClusterRuntime() {
 	a.cleanupRemovedClusterClients(a.clusterRuntime.clearClusterClientPool())
-	a.cleanupUnselectedClusterStates(nil)
 	a.refresh.teardownRefreshSubsystem()
+	a.cleanupUnselectedClusterStates(nil)
 }
 
-// handleKubeconfigChange is called (debounced) when file changes are detected.
-// Discovery has its own lock, so new files are offered at once. Open clusters
-// follow in the selection queue, which a connection in progress keeps busy, so
-// that work must not hold up the next event.
+// handleKubeconfigChange is called (debounced) when file changes are detected. An
+// edited cluster reconnects at once, apart from the selection queue and every other
+// cluster. Closing a tab takes the queue, so it must not hold up the next event.
 func (a *WorkspaceCoordinator) handleKubeconfigChange(changedPaths []string) {
 	if len(changedPaths) == 0 {
 		return
@@ -379,89 +405,173 @@ func (a *WorkspaceCoordinator) handleKubeconfigChange(changedPaths []string) {
 	a.logKubeconfigDiscoveryComplete()
 	a.emitEvent(kubeconfigAvailableChangedEventName)
 
-	changed := changedKubeconfigPathSet(changedPaths)
-	affected := a.openSelectionsIn(changed)
-	if len(affected) == 0 {
+	present, missing := a.splitByDiscovery(a.openSelectionsIn(changedKubeconfigPathSet(changedPaths)))
+	a.reconnectEditedClusters(present)
+	if len(missing) == 0 {
 		return
-	}
-	a.addChangedKubeconfigs(changed)
-	run := a.runOrderedSelectionMutation
-	if a.claimConnectionRestart(affected) {
-		// The connection in progress reads the old file. Do not wait for it.
-		run = a.runPreemptingSelectionMutation
 	}
 	const reason = "kubeconfig-watcher-change"
 	a.runSelectionWorkInBackground(reason, func() error {
 		defer a.emitEvent(kubeconfigAvailableChangedEventName)
-		return run(reason, func(mutation *selectionMutation) error {
-			a.applyKubeconfigFileChanges(mutation, a.takeChangedKubeconfigs())
+		return a.runOrderedSelectionMutation(reason, func(mutation *selectionMutation) error {
+			a.closeTabsWithoutKubeconfig(mutation, missing)
 			return nil
 		})
 	})
 }
 
-// addChangedKubeconfigs records a change for the next queued work.
-func (a *WorkspaceCoordinator) addChangedKubeconfigs(changed map[string]struct{}) {
-	a.changedKubeconfigsMu.Lock()
-	defer a.changedKubeconfigsMu.Unlock()
-	if a.changedKubeconfigs == nil {
-		a.changedKubeconfigs = make(map[string]struct{}, len(changed))
-	}
-	maps.Copy(a.changedKubeconfigs, changed)
-}
-
-// claimConnectionRestart reports whether the change may restart the connections
-// that read an affected file. A credential helper can write its kubeconfig on
-// every attempt, which must not keep cancelling them, so each file has a limit.
-func (a *WorkspaceCoordinator) claimConnectionRestart(affected []kubeconfigSelection) bool {
-	a.changedKubeconfigsMu.Lock()
-	defer a.changedKubeconfigsMu.Unlock()
-	now, claimed := time.Now(), false
-	for _, selection := range affected {
-		path := kubeconfigPathKey(selection.Path)
-		last, restarted := a.connectionRestarts[path]
-		if !a.isConnecting(selection) || restarted && now.Sub(last) < config.KubeconfigConnectionRestartInterval {
-			continue
+func (a *WorkspaceCoordinator) splitByDiscovery(selections []kubeconfigSelection) (present, missing []kubeconfigSelection) {
+	discoverable := a.clusterRuntime.discoverableKubeconfigSelections()
+	for _, selection := range selections {
+		if _, found := discoverable[newKubeconfigSelectionKey(selection.Path, selection.Context)]; found {
+			present = append(present, selection)
+		} else {
+			missing = append(missing, selection)
 		}
-		if a.connectionRestarts == nil {
-			a.connectionRestarts = make(map[string]time.Time)
-		}
-		a.connectionRestarts[path] = now
-		claimed = true
 	}
-	return claimed
+	return present, missing
 }
 
-// takeChangedKubeconfigs hands every waiting change to the first work that runs.
-// The work queued for the others then finds nothing left to do.
-func (a *WorkspaceCoordinator) takeChangedKubeconfigs() map[string]struct{} {
-	a.changedKubeconfigsMu.Lock()
-	defer a.changedKubeconfigsMu.Unlock()
-	changed := a.changedKubeconfigs
-	a.changedKubeconfigs = nil
-	return changed
+// reconnectEditedClusters leaves a cluster alone whose own entries did not change. A
+// login helper can write the kubeconfig each time a cluster connects or loads, and
+// other programs add contexts to a shared one.
+func (a *WorkspaceCoordinator) reconnectEditedClusters(selections []kubeconfigSelection) {
+	edited := slices.DeleteFunc(selections, a.clusterRuntime.kubeconfigEntriesUnchanged)
+	for _, selection := range a.dueKubeconfigChanges(edited) {
+		a.reconnectEditedCluster(selection)
+	}
 }
 
-func (a *WorkspaceCoordinator) isConnecting(selection kubeconfigSelection) bool {
-	return a.clusterRuntime.clusterLifecycleState(clusterMetaForSelection(selection).ID) == ClusterStateConnecting
+// dueKubeconfigChanges returns the changes to apply now. Entries that change each time
+// their cluster connects or loads must not keep starting that again. A change that
+// follows another one of the same file too soon comes back once its time has come.
+func (a *WorkspaceCoordinator) dueKubeconfigChanges(edited []kubeconfigSelection) (due []kubeconfigSelection) {
+	now := time.Now()
+	applied := make(map[string]bool)
+	a.kubeconfigChangesMu.Lock()
+	defer a.kubeconfigChangesMu.Unlock()
+	for _, selection := range edited {
+		path := filepath.Clean(selection.Path)
+		if _, decided := applied[path]; !decided {
+			applied[path] = a.applyKubeconfigChangeLocked(path, now)
+		}
+		if applied[path] {
+			due = append(due, selection)
+		}
+	}
+	return due
 }
 
-// applyKubeconfigFileChanges closes the open clusters whose kubeconfig context is
-// gone and reconnects the others that read a changed file.
-func (a *WorkspaceCoordinator) applyKubeconfigFileChanges(mutation *selectionMutation, changed map[string]struct{}) {
-	affected := a.openSelectionsIn(changed)
+func (a *WorkspaceCoordinator) applyKubeconfigChangeLocked(path string, now time.Time) bool {
+	limit := a.kubeconfigChanges[path]
+	if limit.scheduled {
+		return false
+	}
+	apply := !now.Before(limit.next)
+	switch {
+	case !apply:
+		limit.scheduled = true
+		limit.interval = min(2*limit.interval, config.KubeconfigChangeMaxInterval)
+		time.AfterFunc(limit.next.Sub(now), func() { a.applyScheduledKubeconfigChange(path) })
+	case now.Sub(limit.next) >= limit.interval:
+		// No change came for a while, so the next one is a new edit.
+		limit.interval = config.KubeconfigChangeInterval
+		fallthrough
+	default:
+		limit.next = now.Add(limit.interval)
+	}
+	if a.kubeconfigChanges == nil {
+		a.kubeconfigChanges = make(map[string]kubeconfigChangeLimit)
+	}
+	a.kubeconfigChanges[path] = limit
+	return apply
+}
+
+func (a *WorkspaceCoordinator) applyScheduledKubeconfigChange(path string) {
+	a.kubeconfigChangesMu.Lock()
+	limit := a.kubeconfigChanges[path]
+	limit.scheduled = false
+	a.kubeconfigChanges[path] = limit
+	a.kubeconfigChangesMu.Unlock()
+	if a.CtxOrBackground().Err() == nil {
+		a.handleKubeconfigChange([]string{path})
+	}
+}
+
+// reconnectEditedCluster makes one open cluster use its edited kubeconfig. It ends
+// older work for the cluster, which read the kubeconfig before it changed.
+func (a *WorkspaceCoordinator) reconnectEditedCluster(selection kubeconfigSelection) {
+	a.runSelectionWorkInBackground("kubeconfig-change-reconnect", func() error {
+		attempts := &clusterAttempts{}
+		attempts.start(func() error {
+			unconnected, err := a.rebuildEditedCluster(selection)
+			if err != nil || !unconnected {
+				return err
+			}
+			return a.connectEditedCluster(selection)
+		})
+		err := a.endConnections(a.CtxOrBackground(), attempts)
+		if !a.isOpen(selection) {
+			a.retireClosedClusters()
+		}
+		return err
+	})
+}
+
+// rebuildEditedCluster reports a cluster that has no clients to rebuild. Newer work that
+// ends this before it starts has read the edited kubeconfig, so nothing is left to do.
+func (a *WorkspaceCoordinator) rebuildEditedCluster(selection kubeconfigSelection) (unconnected bool, err error) {
+	clusterID := clusterMetaForSelection(selection).ID
+	err = a.clusterRuntime.runClusterOperation(a.CtxOrBackground(), clusterID, func(opCtx context.Context) error {
+		if unconnected = a.clusterRuntime.clusterClientsForID(clusterID) == nil; unconnected {
+			return nil
+		}
+		a.logger.Info(fmt.Sprintf("Reconnecting cluster %s after kubeconfig change", a.clusterRuntime.clusterNameForID(clusterID)), logsources.KubeconfigWatcher)
+		a.refresh.teardownClusterSubsystem(clusterID)
+		// The kubeconfig can name another server now, which may never answer.
+		if isRefreshServingState(a.clusterRuntime.clusterLifecycleState(clusterID)) {
+			a.clusterRuntime.setClusterLifecycleState(clusterID, ClusterStateReconnecting)
+		}
+		a.refresh.rebuildClusterSubsystem(opCtx, clusterID)
+		return nil
+	})
+	return unconnected, err
+}
+
+// connectEditedCluster connects a tab that has no clients yet. A command that cancels
+// the other connections cancels this one too. It belongs to the latest command: the edit
+// may have ended that command's own connection of this tab.
+func (a *WorkspaceCoordinator) connectEditedCluster(selection kubeconfigSelection) error {
+	work, ctx := a.connectionWork.Load(), a.selectionGenerationContext()
+	if !a.isOpen(selection) {
+		return nil
+	}
+	err := a.connectCluster(ctx, selection, a.newClusterConnection())
+	if errors.Is(ctx.Err(), context.Canceled) {
+		a.continueConnections(work)
+		return nil
+	}
+	return err
+}
+
+// closeTabsWithoutKubeconfig closes the open clusters whose kubeconfig context is
+// gone. A file that was being replaced can be back by now.
+func (a *WorkspaceCoordinator) closeTabsWithoutKubeconfig(mutation *selectionMutation, missing []kubeconfigSelection) {
+	affected := slices.DeleteFunc(missing, func(selection kubeconfigSelection) bool { return !a.isOpen(selection) })
 	if len(affected) == 0 {
 		return
 	}
-	toReconnect, toDeselect := a.classifyChangedKubeconfigs(affected)
-	if len(toDeselect) > 0 {
+	present, gone := a.classifyChangedKubeconfigs(affected)
+	if len(gone) > 0 {
 		// Startup connects outside the queue. End that work before its clusters go.
 		a.beginDeferredSelectionGeneration(mutation)
-		a.deselectClusters(toDeselect)
+		a.deselectClusters(gone)
 	}
-	if a.reconnectChangedKubeconfigClusters(toReconnect) {
-		a.queueOpenClusterConnections()
-	}
+	a.reconnectEditedClusters(present)
+}
+
+func (a *WorkspaceCoordinator) isOpen(selection kubeconfigSelection) bool {
+	return slices.Contains(a.openSelections(), selection)
 }
 
 // openSelections returns the process tab set. Its entries were checked against
@@ -497,18 +607,16 @@ func (a *WorkspaceCoordinator) logKubeconfigDiscoveryComplete() {
 	a.logger.Info(fmt.Sprintf("Re-discovery complete, found %d kubeconfig(s)", count), logsources.KubeconfigWatcher)
 }
 
-func (a *WorkspaceCoordinator) classifyChangedKubeconfigs(selections []kubeconfigSelection) ([]string, []string) {
+func (a *WorkspaceCoordinator) classifyChangedKubeconfigs(selections []kubeconfigSelection) (reconnect []kubeconfigSelection, deselect []string) {
 	a.logger.Info(fmt.Sprintf("Processing %d affected cluster(s)", len(selections)), logsources.KubeconfigWatcher)
 	discoverable := a.clusterRuntime.discoverableKubeconfigSelections()
 	inspector := kubeconfigFileInspector{cache: make(map[string]kubeconfigFileInspection)}
-	var reconnect, deselect []string
 	for _, selection := range selections {
-		clusterID := clusterMetaForSelection(selection).ID
 		switch a.classifyChangedKubeconfig(selection, discoverable, &inspector) {
 		case changedKubeconfigReconnect:
-			reconnect = append(reconnect, clusterID)
+			reconnect = append(reconnect, selection)
 		case changedKubeconfigDeselect:
-			deselect = append(deselect, clusterID)
+			deselect = append(deselect, clusterMetaForSelection(selection).ID)
 		}
 	}
 	return reconnect, deselect
@@ -542,22 +650,6 @@ func (a *WorkspaceCoordinator) classifyInspectedKubeconfig(contextName string, i
 	}
 }
 
-// reconnectChangedKubeconfigClusters rebuilds the connected clusters. It reports
-// whether there are others, which have nothing to rebuild and still must connect.
-func (a *WorkspaceCoordinator) reconnectChangedKubeconfigClusters(clusterIDs []string) (unconnected bool) {
-	for _, clusterID := range clusterIDs {
-		clients := a.clusterRuntime.clusterClientsForID(clusterID)
-		if clients == nil {
-			unconnected = true
-			continue
-		}
-		a.logger.Info(fmt.Sprintf("Reconnecting cluster %s after kubeconfig change", clients.meta.Name), logsources.KubeconfigWatcher)
-		a.refresh.teardownClusterSubsystem(clusterID)
-		a.refresh.rebuildClusterSubsystem(clusterID)
-	}
-	return unconnected
-}
-
 // deselectClusters removes the specified cluster IDs from the active selection.
 // Caller must run within a coordinated selection mutation boundary.
 func (a *WorkspaceCoordinator) deselectClusters(clusterIDs []string) {
@@ -568,7 +660,7 @@ func (a *WorkspaceCoordinator) deselectClusters(clusterIDs []string) {
 	for _, selection := range remaining {
 		remainingSelections = append(remainingSelections, selection.String())
 	}
-	a.applySelectionPrune(remainingSelections, remaining, clusterIDs, logsources.KubeconfigWatcher)
+	a.applySelectionPrune(remainingSelections, remaining, logsources.KubeconfigWatcher)
 }
 
 // pruneSelectionsAgainstDiscoveredKubeconfigs drops active selections that are no longer discoverable.
@@ -584,7 +676,7 @@ func (a *WorkspaceCoordinator) pruneSelectionsAgainstDiscoveredKubeconfigs() {
 		return
 	}
 
-	a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, prune.removedClusterIDs, logsources.KubeconfigManager)
+	a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, logsources.KubeconfigManager)
 }
 
 func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []string) discoveredSelectionPrune {
@@ -592,7 +684,6 @@ func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []
 		remainingSelections: make([]string, 0, len(currentSelections)),
 		remainingParsed:     make([]kubeconfigSelection, 0, len(currentSelections)),
 	}
-	removedSeen := make(map[string]struct{})
 
 	for _, raw := range currentSelections {
 		parsed, err := parseKubeconfigSelection(raw)
@@ -604,7 +695,6 @@ func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []
 			result.remainingParsed = append(result.remainingParsed, parsed)
 			continue
 		}
-		appendUniqueClusterID(&result.removedClusterIDs, removedSeen, clusterMetaForSelection(parsed).ID)
 	}
 	return result
 }
@@ -614,31 +704,15 @@ func (a *WorkspaceCoordinator) classifyDiscoveredSelections(currentSelections []
 func (a *WorkspaceCoordinator) applySelectionPrune(
 	remainingSelections []string,
 	remainingParsed []kubeconfigSelection,
-	removedClusterIDs []string,
 	logComponent string,
 ) {
-	if err := a.publishConnectedClusterSelections(a.CtxOrBackground(), remainingParsed); err != nil {
-		a.logger.Warn(fmt.Sprintf("Failed to reconcile refresh subsystems after deselect, aborting: %v", err), logComponent)
-		return
-	}
-
 	a.retainWorkspaceSelections(remainingSelections)
 	a.kubeconfigsMu.Lock()
 	a.setSelectedKubeconfigsLocked(remainingSelections)
 	a.kubeconfigsMu.Unlock()
 
-	removed := a.clusterRuntime.removeClusterClients(removedClusterIDs)
-	for _, item := range removed {
-		if item.authManager != nil {
-			item.authManager.Shutdown()
-		}
-	}
-	for _, id := range removedClusterIDs {
-		if a.operations != nil {
-			a.operations.StopCluster(id)
-		}
-		a.removeClusterWorkspaceState(id)
-	}
+	a.retireUnselectedClusters(a.clusterRuntime.desiredClusterClientSelections(remainingParsed))()
+	a.refresh.stopWithoutClusters()
 
 	if a.restartSelectionHeld.Load() {
 		return

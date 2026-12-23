@@ -29,8 +29,13 @@ type clusterOperationCancellation struct {
 type clusterOperationAdmission uint8
 
 const (
+	// clusterOperationSupersede ends older work, except queued callbacks.
 	clusterOperationSupersede clusterOperationAdmission = iota
+	// clusterOperationWait waits for older work. Newer foreground work ends it.
+	clusterOperationWait
+	// clusterOperationSkipBusy does nothing while the cluster has other work.
 	clusterOperationSkipBusy
+	// clusterOperationQueue waits for older work. Only closing the tab ends it.
 	clusterOperationQueue
 )
 
@@ -63,7 +68,7 @@ func (c *clusterOperationCoordinator) runWithAdmission(parent context.Context, c
 
 	slot, token, opCtx, cancel := c.begin(parent, clusterID, admission)
 	if slot == nil {
-		return nil
+		return parent.Err()
 	}
 	defer c.end(clusterID, slot, token, cancel)
 
@@ -84,6 +89,10 @@ func (c *clusterOperationCoordinator) begin(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Work that is cancelled already must not end the work that replaced it.
+	if parent.Err() != nil {
+		return nil, 0, nil, nil
+	}
 	slot := c.slots[clusterID]
 	if slot == nil {
 		slot = &clusterOperationSlot{cancels: make(map[uint64]clusterOperationCancellation)}
@@ -108,6 +117,17 @@ func (c *clusterOperationCoordinator) begin(
 	return slot, token, opCtx, cancel
 }
 
+// endAll cancels everything that runs or waits for the cluster, queued work too.
+func (c *clusterOperationCoordinator) endAll(clusterID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if slot := c.slots[clusterID]; slot != nil {
+		for _, operation := range slot.cancels {
+			operation.cancel()
+		}
+	}
+}
+
 func (c *clusterOperationCoordinator) end(
 	clusterID string,
 	slot *clusterOperationSlot,
@@ -125,8 +145,22 @@ func (c *clusterOperationCoordinator) end(
 	delete(slot.cancels, token)
 }
 
+// endClusterOperations ends the work for a closed tab. Reopening it would otherwise
+// wait for work that no longer has a use.
+func (m *ClusterRuntimeManager) endClusterOperations(clusterID string) {
+	if m != nil && m.clusterOps != nil {
+		m.clusterOps.endAll(clusterID)
+	}
+}
+
 func (m *ClusterRuntimeManager) runClusterOperation(ctx context.Context, clusterID string, fn func(context.Context) error) error {
 	return m.runClusterOperationWithAdmission(ctx, clusterID, fn, clusterOperationSupersede)
+}
+
+// The step after a client build is not newer than work that began in between, such
+// as a kubeconfig edit. It waits, and then finds out whether it is still needed.
+func (m *ClusterRuntimeManager) runWaitingClusterOperation(ctx context.Context, clusterID string, fn func(context.Context) error) error {
+	return m.runClusterOperationWithAdmission(ctx, clusterID, fn, clusterOperationWait)
 }
 
 func (m *ClusterRuntimeManager) runBackgroundClusterOperation(ctx context.Context, clusterID string, fn func(context.Context) error) error {

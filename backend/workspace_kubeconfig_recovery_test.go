@@ -3,10 +3,11 @@ package backend
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,20 +22,29 @@ import (
 
 // gatedClusterRuntime builds clients without a cluster. A gated context waits
 // for its release or for cancellation, as a slow API server would; a broken one
-// fails until it is repaired.
+// fails until it is repaired. A real one asks the server its kubeconfig names. A
+// login helper waits for its gate even after cancellation, as client-go's does.
 type gatedClusterRuntime struct {
 	workspaceClusterRuntime
 	mu      sync.Mutex
 	gates   map[string]chan struct{}
 	broken  map[string]bool
+	real    map[string]bool
+	helper  map[string]bool
 	started chan string
 }
 
 func (r *gatedClusterRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
 	r.mu.Lock()
-	gate, broken := r.gates[selection.Context], r.broken[selection.Context]
+	gate, broken, real := r.gates[selection.Context], r.broken[selection.Context], r.real[selection.Context]
+	if r.helper[selection.Context] {
+		ctx = context.WithoutCancel(ctx)
+	}
 	r.mu.Unlock()
 	r.started <- selection.Context
+	if real {
+		return r.workspaceClusterRuntime.buildClusterClientsWithContext(ctx, selection, meta)
+	}
 	if gate != nil {
 		select {
 		case <-gate:
@@ -99,15 +109,28 @@ func newKubeconfigRecoveryFixture(t *testing.T, contexts ...string) *kubeconfigR
 	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{fixture.dir}))
 	fixture.runtime = &gatedClusterRuntime{
 		workspaceClusterRuntime: app.Workspace.clusterRuntime,
-		gates:                   map[string]chan struct{}{}, broken: map[string]bool{},
+		gates:                   map[string]chan struct{}{}, broken: map[string]bool{}, real: map[string]bool{}, helper: map[string]bool{},
 		started: make(chan string, 64),
 	}
 	app.Workspace.clusterRuntime = fixture.runtime
 	t.Cleanup(func() {
 		quit()
 		require.True(t, app.Workspace.waitForSelectionMutationIdle(5*time.Second), "no connection may outlive the app")
+		require.Eventually(t, app.ClusterRuntime.clusterOps.idle, 5*time.Second, time.Millisecond, "no cluster work may outlive the app")
 	})
 	return fixture
+}
+
+// idle reports whether no cluster has any work.
+func (c *clusterOperationCoordinator) idle() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, slot := range c.slots {
+		if len(slot.cancels) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Each kubeconfig file holds one context of the same name.
@@ -115,6 +138,22 @@ func (f *kubeconfigRecoveryFixture) path(name string) string { return filepath.J
 func (f *kubeconfigRecoveryFixture) tab(name string) string  { return f.path(name) + ":" + name }
 func (f *kubeconfigRecoveryFixture) write(name string) {
 	writeMultiContextKubeconfig(f.t, f.path(name), []string{name})
+}
+
+// pointAt makes the kubeconfig name a server, which the clients then use.
+func (f *kubeconfigRecoveryFixture) pointAt(name string, server *httptest.Server) {
+	f.t.Helper()
+	content, err := os.ReadFile(f.path(name))
+	require.NoError(f.t, err)
+	content = regexp.MustCompile(`server: \S+`).ReplaceAll(content, []byte("server: "+server.URL))
+	require.NoError(f.t, os.WriteFile(f.path(name), content, 0o600))
+	f.runtime.mu.Lock()
+	defer f.runtime.mu.Unlock()
+	f.runtime.real[name] = true
+}
+
+func (f *kubeconfigRecoveryFixture) clients(name string) *clusterClients {
+	return f.ClusterRuntime.clusterClientsForID(clusterIDOf(f.tab(name)))
 }
 
 func (f *kubeconfigRecoveryFixture) open(names ...string) *errorstatus.Status {
@@ -149,11 +188,10 @@ func TestConnectingClusterSurvivesOtherWork(t *testing.T) {
 	for name, interrupt := range map[string]func(*kubeconfigRecoveryFixture){
 		"another kubeconfig changes": func(f *kubeconfigRecoveryFixture) {
 			f.write("other")
-			f.Workspace.handleKubeconfigChange([]string{f.path("other")})
+			f.edit("other")
 		},
 		"its own kubeconfig changes": func(f *kubeconfigRecoveryFixture) {
-			f.write("slow")
-			f.Workspace.handleKubeconfigChange([]string{f.path("slow")})
+			f.edit("slow")
 		},
 		"another cluster's transport is rebuilt": func(f *kubeconfigRecoveryFixture) {
 			f.Workspace.runClusterTransportRebuild("another-cluster", "test", nil)
@@ -214,7 +252,7 @@ func TestSlowConnectionHoldsUpNoClusterEvents(t *testing.T) {
 	handled := make(chan struct{})
 	go func() {
 		defer close(handled)
-		f.Workspace.handleKubeconfigChange([]string{f.path("open")})
+		f.edit("open")
 		f.Workspace.runClusterTransportRebuild("another-cluster", "test", nil)
 	}()
 	select {
@@ -250,8 +288,8 @@ func TestTabCommandsDoNotWaitForASlowConnection(t *testing.T) {
 			f.runtime.setGate("slow", make(chan struct{}))
 			require.Nil(t, f.open("open", "slow"))
 			require.Equal(t, "slow", <-f.runtime.started)
-			f.Workspace.handleKubeconfigChange([]string{f.path("open")})
-			f.Workspace.handleKubeconfigChange([]string{f.path("slow"), f.path("open")})
+			f.edit("open")
+			f.edit("slow", "open")
 
 			done := make(chan struct{})
 			go func() { defer close(done); command(f) }()
@@ -284,7 +322,7 @@ func TestConnectionCancelledDuringSetupFinishes(t *testing.T) {
 	require.NotNil(t, f.Refresh.getRefreshSubsystem(clusterIDOf(f.tab("slow"))), "a connected tab without data never fills")
 }
 
-func TestKubeconfigChangesWhileWaitingReconnectOnce(t *testing.T) {
+func TestKubeconfigChangesWhileWaitingConnectOnce(t *testing.T) {
 	f := newKubeconfigRecoveryFixture(t, "slow", "open", "failed")
 	f.runtime.setBroken("failed", true)
 	require.Nil(t, f.open("open", "failed"))
@@ -292,30 +330,27 @@ func TestKubeconfigChangesWhileWaitingReconnectOnce(t *testing.T) {
 	gate := make(chan struct{})
 	f.runtime.setGate("slow", gate)
 	require.Nil(t, f.open("open", "failed", "slow"))
-	require.Eventually(t, func() bool { return f.state("slow") == ClusterStateConnecting }, 2*time.Second, time.Millisecond)
-
-	var reconnects atomic.Int32
-	build := newRefreshSubsystemWithServices
-	newRefreshSubsystemWithServices = func(ctx context.Context, cfg system.Config) (*system.Subsystem, error) {
-		if cfg.ClusterID == clusterIDOf(f.tab("open")) {
-			reconnects.Add(1)
+	builds := map[string]int{}
+	countBuilds := func() map[string]int {
+		for len(f.runtime.started) > 0 {
+			builds[<-f.runtime.started]++
 		}
-		return build(ctx, cfg)
+		return builds
 	}
+	require.Eventually(t, func() bool { return countBuilds()["failed"] == 2 && builds["slow"] == 1 }, 2*time.Second, time.Millisecond)
+
 	for range 5 {
-		f.Workspace.handleKubeconfigChange([]string{f.path("open")})
+		f.edit("failed")
 	}
 	close(gate)
 	f.settle()
 	f.requireConnected("slow")
-	require.EqualValues(t, 1, reconnects.Load(), "each reconnect empties the tab's tables")
+	require.Equal(t, 3, countBuilds()["failed"], "each attempt can run a login helper")
 
-	for len(f.runtime.started) > 0 {
-		<-f.runtime.started
-	}
-	f.Workspace.handleKubeconfigChange([]string{f.path("open")})
+	clear(builds)
+	f.edit("open")
 	f.settle()
-	require.Empty(t, f.runtime.started, "an edit must not retry a tab that failed for another reason")
+	require.Empty(t, countBuilds(), "an edit must not retry a tab that failed for another reason")
 }
 
 // Credentials that hang are often the reason to edit the file.
@@ -325,8 +360,7 @@ func TestEditedKubeconfigRestartsItsOwnConnection(t *testing.T) {
 	require.Nil(t, f.open("slow"))
 	<-f.runtime.started
 	f.runtime.setGate("slow", nil)
-	f.write("slow")
-	go f.Workspace.handleKubeconfigChange([]string{f.path("slow")})
+	f.edit("slow")
 	f.requireConnected("slow")
 }
 
@@ -341,7 +375,7 @@ func TestKubeconfigWrittenWhileConnectingStillConnects(t *testing.T) {
 		select {
 		case <-f.runtime.started:
 			attempts++
-			f.Workspace.handleKubeconfigChange([]string{f.path("slow")})
+			f.edit("slow")
 		case <-time.After(300 * time.Millisecond):
 			quiet = true
 		}
@@ -401,8 +435,7 @@ func TestRepairedKubeconfigConnectsItsFailedTab(t *testing.T) {
 	require.Equal(t, ClusterStateDisconnected, f.state("repaired"))
 
 	f.runtime.setBroken("repaired", false)
-	f.write("repaired")
-	f.Workspace.handleKubeconfigChange([]string{f.path("repaired")})
+	f.edit("repaired")
 	f.requireConnected("repaired")
 }
 
@@ -415,6 +448,7 @@ func TestReplacedKubeconfigFolderUpdatesItsOpenTabs(t *testing.T) {
 	require.NotNil(t, before)
 
 	require.NoError(t, os.Remove(f.path("gone")))
+	f.replaceCredentials("kept")
 	f.Workspace.handleKubeconfigChange([]string{f.dir})
 	f.settle()
 	require.Equal(t, []string{f.tab("kept")}, f.Workspace.GetSelectedKubeconfigs())
@@ -631,7 +665,7 @@ func TestTabRepairedDuringStartupConnects(t *testing.T) {
 	startup := make(chan struct{})
 	go func() { defer close(startup); _ = f.Workspace.connectSelectedClustersAtStartup(ctx) }()
 	require.Eventually(t, func() bool {
-		return f.state("failed") == ClusterStateDisconnected && f.state("open") == ClusterStateConnected
+		return f.state("failed") == ClusterStateDisconnected && f.state("open") == ClusterStateReady
 	}, 2*time.Second, time.Millisecond)
 
 	// The slow tab connects while the queue still reconnects the open one, so
@@ -646,10 +680,10 @@ func TestTabRepairedDuringStartupConnects(t *testing.T) {
 		return build(ctx, cfg)
 	}
 	f.runtime.setBroken("failed", false)
-	f.Workspace.handleKubeconfigChange([]string{f.path("failed"), f.path("open")})
+	f.edit("failed", "open")
 	<-reconnecting
 	close(gate)
-	require.Eventually(t, func() bool { return f.state("slow") == ClusterStateConnected }, 2*time.Second, time.Millisecond)
+	f.requireConnected("slow")
 	time.Sleep(20 * time.Millisecond) // Startup now waits for the queue.
 	close(finish)
 	<-startup
@@ -748,11 +782,10 @@ func TestEditingOneKubeconfigDoesNotHoldUpAnother(t *testing.T) {
 	require.Nil(t, f.open("first", "second"))
 	<-f.runtime.started
 	<-f.runtime.started
-	f.Workspace.handleKubeconfigChange([]string{f.path("first")})
-	<-f.runtime.started
+	f.edit("first")
 	<-f.runtime.started
 	f.runtime.setGate("second", nil)
-	f.Workspace.handleKubeconfigChange([]string{f.path("second")})
+	f.edit("second")
 	require.Eventually(t, func() bool {
 		return f.ClusterRuntime.clusterClientsForID(clusterIDOf(f.tab("second"))) != nil
 	}, 2*time.Second, time.Millisecond, "the corrected kubeconfig must be read at once")

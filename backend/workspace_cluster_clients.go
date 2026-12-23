@@ -34,12 +34,12 @@ func (a *WorkspaceCoordinator) connectSelectedClustersAtStartup(ctx context.Cont
 	if ctx == nil {
 		ctx = a.CtxOrBackground()
 	}
-	// Startup connects outside the queue, so a command can cancel it at any time.
-	// The queue then continues. Finished startup leaves connectionDue alone: work
-	// in the queue may have set it for a tab whose connection had failed here.
+	// Startup connects outside the queue, before any work in it, so a command can cancel
+	// it at any time. The queue then continues. Finished startup leaves connectionDue
+	// alone: work in the queue may have set it.
 	defer func() {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			a.queueOpenClusterConnections()
+			a.continueConnections(0)
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -53,52 +53,33 @@ func (a *WorkspaceCoordinator) connectSelectedClustersAtStartup(ctx context.Cont
 	if a.kubeClientInitializer != nil {
 		return a.kubeClientInitializer(ctx)
 	}
-	selections, clientErr := a.preflightSelectedClusterClients(ctx)
-	if len(selections) == 0 {
-		return clientErr
+	attempts, err := a.startStartupConnections(ctx)
+	if err != nil {
+		return err
 	}
+	// The connections run outside the selection lock and can be cancelled there.
+	select {
+	case <-attempts.ended():
+	case <-ctx.Done():
+	}
+	a.selectionMutationMu.Lock()
+	defer a.selectionMutationMu.Unlock()
+	return a.finishConnections(ctx, attempts, nil)
+}
 
-	// Client preflight is cancellable and runs outside the selection lock. The
-	// publication phase re-enters the boundary so stale startup work cannot race
-	// a newer tab selection's refresh and catalog state.
+// startStartupConnections reads the tabs in the selection lock. A command that opens
+// or closes one then runs before this, and has cancelled it, or after it.
+func (a *WorkspaceCoordinator) startStartupConnections(ctx context.Context) (*clusterAttempts, error) {
 	a.selectionMutationMu.Lock()
 	defer a.selectionMutationMu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	return errors.Join(clientErr, a.finishKubernetesClientInitialization(ctx, selections))
-}
-
-func (a *WorkspaceCoordinator) preflightSelectedClusterClients(ctx context.Context) ([]kubeconfigSelection, error) {
-	a.logger.Info("Initializing Kubernetes client", logsources.KubernetesClient)
-
 	selections := a.openSelections()
 	if len(selections) == 0 {
 		return nil, fmt.Errorf("no kubeconfig selections available")
 	}
-
-	return selections, a.syncClusterClientPoolWithContext(ctx, selections)
-}
-
-func (a *WorkspaceCoordinator) finishKubernetesClientInitialization(
-	ctx context.Context,
-	selections []kubeconfigSelection,
-) error {
-	if err := a.publishConnectedClusterSelections(ctx, selections); err != nil {
-		a.logger.ErrorWithCause(err, "Failed to initialise refresh subsystem", logsources.Refresh)
-		return fmt.Errorf("failed to initialise refresh subsystem: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	a.startObjectCatalog()
-
-	a.logger.Info(fmt.Sprintf("Successfully established Kubernetes clients for %d cluster(s)", len(selections)), logsources.KubernetesClient)
-	// Note: Global connection status tracking has been removed. Connection health
-	// is now tracked per-cluster via cluster:health:* and cluster:auth:* events.
-
-	return nil
+	return a.startConnections(ctx, selections, a.newClusterConnection())
 }
 
 func (a *WorkspaceCoordinator) restoreKubeconfigSelection() {
@@ -124,20 +105,4 @@ func (a *WorkspaceCoordinator) restoreKubeconfigSelection() {
 	if len(normalized) > 0 {
 		a.preferences.SetSelectedKubeconfigsSnapshot(normalized)
 	}
-}
-
-// Admission retains failed tabs, while refresh only publishes installed clients.
-// A failed sibling must neither block healthy routes nor retain deselected ones.
-func (a *WorkspaceCoordinator) publishConnectedClusterSelections(ctx context.Context, selections []kubeconfigSelection) error {
-	connected := make([]kubeconfigSelection, 0, len(selections))
-	for _, selection := range selections {
-		if a.clusterRuntime.clusterClientsForID(clusterMetaForSelection(selection).ID) != nil {
-			connected = append(connected, selection)
-		}
-	}
-	if len(connected) == 0 {
-		a.refresh.teardownRefreshSubsystem()
-		return nil
-	}
-	return a.refresh.updateRefreshSubsystemSelections(ctx, connected)
 }

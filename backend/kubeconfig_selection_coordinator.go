@@ -49,12 +49,28 @@ const (
 	selectionReplaced selectionQueuePolicy = iota
 	// selectionPreempting cancels the connection in progress and always runs.
 	selectionPreempting
-	// selectionOrdered waits its turn and always runs.
+	// selectionOrdered waits its turn and always runs. The connection in progress
+	// goes on outside the queue, because it can wait minutes for a login.
 	selectionOrdered
 	// selectionTabChange is ordered too, but cancels the connection in progress,
 	// which is for the tab set it changes.
 	selectionTabChange
+	// selectionConnect is ordered too, but waits for the connection in progress,
+	// which may leave it nothing to connect.
+	selectionConnect
 )
+
+// makeWayFor ends the queue's wait for the connection in progress.
+func (a *WorkspaceCoordinator) makeWayFor(policy selectionQueuePolicy) {
+	switch policy {
+	case selectionOrdered:
+		a.moveConnectionOutOfQueue()
+	case selectionReplaced, selectionPreempting, selectionTabChange:
+		// Preempt work from previous generations immediately, even before this
+		// mutation acquires the serialized mutation slot.
+		a.cancelActiveSelectionGeneration()
+	}
+}
 
 // startsGeneration reports whether a command makes everything before it obsolete.
 func (p selectionQueuePolicy) startsGeneration() bool {
@@ -105,14 +121,10 @@ func (a *WorkspaceCoordinator) runSelectionMutationWithQueuePolicy(
 	if policy.startsGeneration() {
 		generation = a.selectionGeneration.Add(1)
 	}
-	// Count as waiting before cancelling. A queued connection that starts in
-	// between is then either cancelled or sees that it must give way.
+	// Count as waiting first. A queued connection that starts in between then
+	// either makes way or sees that it must.
 	a.selectionWaiting.Add(1)
-	if policy != selectionOrdered {
-		// Preempt work from previous generations immediately, even before this
-		// mutation acquires the serialized mutation slot.
-		a.cancelActiveSelectionGeneration()
-	}
+	a.makeWayFor(policy)
 
 	// Keep coordinated mutations sequential while allowing generation preemption.
 	a.selectionMutationMu.Lock()
@@ -223,24 +235,15 @@ func (a *WorkspaceCoordinator) beginDeferredSelectionGeneration(mutation *select
 	})
 }
 
-// runSelectionMutationAsync queues runtime work without cancelling cluster
-// connections. Auth and namespace callbacks do not change process selections.
-// Errors are logged since callers are event/recovery callbacks.
-func (a *WorkspaceCoordinator) runSelectionMutationAsync(reason string, fn func(*selectionMutation) error) {
-	if a == nil {
-		return
-	}
-	a.runSelectionWorkInBackground(reason, func() error { return a.runOrderedSelectionMutation(reason, fn) })
-}
-
-// runSelectionWorkInBackground is pending for the shutdown drain as soon as it returns.
+// runSelectionWorkInBackground runs work outside the queue. The work is pending for
+// the shutdown drain as soon as this returns.
 func (a *WorkspaceCoordinator) runSelectionWorkInBackground(reason string, work func() error) {
 	finish := a.beginSelectionMutationDrain()
 	go func() {
 		defer finish()
 		if err := work(); err != nil {
 			a.logger.Warn(
-				fmt.Sprintf("Selection mutation failed (reason=%s): %v", reason, err),
+				fmt.Sprintf("Background cluster work failed (reason=%s): %v", reason, err),
 				"KubeconfigManager",
 			)
 		}
@@ -324,6 +327,25 @@ func (a *WorkspaceCoordinator) cancelActiveSelectionGeneration() {
 	}
 }
 
+// moveConnectionOutOfQueue lets the next command run while the connection goes on.
+func (a *WorkspaceCoordinator) moveConnectionOutOfQueue() {
+	a.selectionGenCtxMu.Lock()
+	defer a.selectionGenCtxMu.Unlock()
+	if a.selectionLeaveQueue != nil {
+		a.selectionLeaveQueue()
+	}
+}
+
+// connectionMayLeaveQueue returns a context that ends when the connection that is
+// about to start in the queue must go on outside it.
+func (a *WorkspaceCoordinator) connectionMayLeaveQueue() (leave context.Context, stop func()) {
+	leave, cancel := context.WithCancel(context.Background())
+	a.selectionGenCtxMu.Lock()
+	defer a.selectionGenCtxMu.Unlock()
+	a.selectionLeaveQueue = cancel
+	return leave, cancel
+}
+
 func (a *WorkspaceCoordinator) activateSelectionGeneration() context.Context {
 	if a == nil {
 		return context.Background()
@@ -335,10 +357,21 @@ func (a *WorkspaceCoordinator) activateSelectionGeneration() context.Context {
 	if prev := a.selectionGenCancel; prev != nil {
 		prev()
 	}
-	a.selectionGenCancel = cancel
+	a.selectionGenDone, a.selectionGenCancel = ctx.Done(), cancel
 	a.selectionGenCtxMu.Unlock()
 
 	return ctx
+}
+
+// selectionGenerationContext ends when the current connections do: once a command
+// changes the tab set or needs the queue.
+func (a *WorkspaceCoordinator) selectionGenerationContext() context.Context {
+	a.selectionGenCtxMu.Lock()
+	defer a.selectionGenCtxMu.Unlock()
+	if a.selectionGenDone == nil {
+		return a.CtxOrBackground()
+	}
+	return lifecycle.Context(a.selectionGenDone)
 }
 
 // withKubeconfigStateTransition runs a short state-transition critical section.

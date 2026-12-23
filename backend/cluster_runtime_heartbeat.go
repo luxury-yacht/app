@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
@@ -33,9 +34,12 @@ func (m *ClusterRuntimeManager) runHeartbeatIteration() {
 		return
 	}
 
+	// Checked one after another, each unreachable cluster would delay the rest.
+	var checks sync.WaitGroup
 	for clusterID, cc := range m.snapshotClusterClients() {
-		m.runClusterHeartbeat(clusterID, cc)
+		checks.Go(func() { m.runClusterHeartbeat(clusterID, cc) })
 	}
+	checks.Wait()
 }
 
 func (m *ClusterRuntimeManager) runClusterHeartbeat(clusterID string, cc *clusterClients) {

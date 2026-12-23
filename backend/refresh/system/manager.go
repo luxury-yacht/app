@@ -25,6 +25,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
@@ -96,6 +97,9 @@ type Subsystem struct {
 	ResourceStream   *resourcestream.Manager // Manager for resource streams.
 	ContainerLogs    *containerlogsstream.Handler
 	ClusterMeta      snapshot.ClusterMeta // Metadata about the cluster.
+	// APIServer is the address and certificate authority of the server this
+	// generation reads. Data saved from it is valid for that server alone.
+	APIServer string
 	// Every doorbell producer rings ResourceStream and schedules its timers
 	// through it, so ResourceStream.StopProducers is the generation's one
 	// shutdown barrier. NamespaceNotifier gates cooling on workload readiness,
@@ -117,8 +121,11 @@ type Subsystem struct {
 	// maintained stores have been swapped to off-heap mmap-backed columns, but it stays
 	// registered and serves Build queries from those stores (its SnapshotService runs a
 	// cooled, always-settled feed hub). A cooled subsystem is non-nil but NOT live:
-	// the governor re-warm path detects this and rebuilds a fresh, live subsystem.
-	Cooled bool
+	// the reconnect loop rebuilds a fresh, live subsystem once the governor wants one.
+	Cooled atomic.Bool
+	// StopMu keeps cooling and the final stop apart: the stop reads the tables that
+	// cooling replaces, and then releases the files those are served from.
+	StopMu sync.Mutex
 
 	// coldPreparation is the server-owned gate in front of Cooled. Its context is
 	// owned by this subsystem generation so replacement/teardown can stop both an
@@ -378,6 +385,20 @@ func subsystemPreflightRequests() []permissions.Request {
 	}
 }
 
+// requireClusterAnswer fails when the cluster answers none of the subsystem's own
+// permission checks. A subsystem built without an answer could only refuse every
+// view, which reads as missing access, and would ask each check again in turn.
+func requireClusterAnswer(ctx context.Context, grants *permissions.Grants) error {
+	err := grants.Prime(ctx, subsystemPreflightRequests())
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if grants.Snapshot() != nil || errorstatus.ClusterAnswered(err) {
+		return nil
+	}
+	return errorstatus.ClusterNotReady(fmt.Errorf("the cluster did not answer any permission check: %w", err))
+}
+
 func registerSubsystemDomains(ctx context.Context, grants *permissions.Grants, gate *permissionGate, runtimePerms *permissions.Checker, registrations []domainRegistration) error {
 	preflight := preflightRequests(registrations, subsystemPreflightRequests())
 	// The preflight budget bounds only priming. Reviews it leaves uncached are
@@ -399,6 +420,9 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 	registry := domain.New()
 	runtimePerms, grants, err := newPermissionInfrastructure(cfg)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireClusterAnswer(ctx, grants); err != nil {
 		return nil, err
 	}
 	ingestManager, err := newIngestInfrastructure(cfg, runtimePerms, grants)

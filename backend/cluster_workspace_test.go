@@ -8,6 +8,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/authstate"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/system"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/stretchr/testify/require"
 )
 
@@ -357,7 +358,7 @@ func TestApplySelectionPruneRemovesSelectionFromEveryWorkspaceWindow(t *testing.
 	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
 
 	app.Workspace.selectionMutationMu.Lock()
-	app.Workspace.applySelectionPrune(nil, nil, nil, "test")
+	app.Workspace.applySelectionPrune(nil, nil, "test")
 	app.Workspace.selectionMutationMu.Unlock()
 
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
@@ -380,6 +381,46 @@ func TestClearSelectionRemovesTabsFromEveryWorkspaceWindow(t *testing.T) {
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
 	require.Empty(t, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1").SelectedKubeconfigs)
 	require.Empty(t, app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2").SelectedKubeconfigs)
+}
+
+// A tab can close before its connection has begun. Its panels must not outlive it, in
+// whichever way it closes.
+func TestClosingATabThatNeverConnectedDropsItsPanels(t *testing.T) {
+	for name, closeTab := range map[string]func(app *workspaceCoordinatorTestFixture, other string){
+		"kubeconfig is gone": func(app *workspaceCoordinatorTestFixture, _ string) {
+			app.ClusterRuntime.availableKubeconfigs = app.ClusterRuntime.availableKubeconfigs[1:]
+			app.Workspace.selectionMutationMu.Lock()
+			defer app.Workspace.selectionMutationMu.Unlock()
+			app.Workspace.pruneSelectionsAgainstDiscoveredKubeconfigs()
+		},
+		"another tab stays": func(app *workspaceCoordinatorTestFixture, other string) {
+			_ = app.Workspace.SetSelectedKubeconfigs([]string{other}) // the other cluster does not answer
+		},
+		"last tab": func(app *workspaceCoordinatorTestFixture, _ string) {
+			_ = app.Workspace.SetSelectedKubeconfigs(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setTestConfigEnv(t)
+			app := newWorkspaceCoordinatorTestFixture(t)
+			var tabs []string
+			for _, context := range []string{"closing", "other"} {
+				selection := kubeconfigSelection{Path: createTempKubeconfig(t, t.TempDir(), "config", context), Context: context}
+				app.ClusterRuntime.availableKubeconfigs = append(app.ClusterRuntime.availableKubeconfigs, KubeconfigInfo{Path: selection.Path, Context: context})
+				tabs = append(tabs, selection.String())
+			}
+			app.Workspace.kubeconfigsMu.Lock()
+			app.Workspace.setSelectedKubeconfigsLocked(tabs)
+			app.Workspace.kubeconfigsMu.Unlock()
+			directory, clusterID := app.Workspace.PanelWorkspaceDirectory(), clusterIDOf(tabs[0])
+			tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
+			_, _, err := directory.Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: "app-a", GroupID: "right"})
+			require.NoError(t, err)
+
+			closeTab(app, tabs[1])
+			require.Empty(t, directory.Snapshot(clusterID).Panels)
+		})
+	}
 }
 
 func TestStartupSelectionRestoreUpdatesAnAlreadyRegisteredWorkspaceWindow(t *testing.T) {
@@ -444,31 +485,33 @@ func TestClearKubeconfigSelectionRemovesClusterWorkspaceState(t *testing.T) {
 
 func TestApplySelectionPruneRemovesClusterWorkspaceState(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
+	survivor := kubeconfigSelection{Path: "/tmp/config", Context: "staging"}
+	clusterB := clusterMetaForSelection(survivor).ID
 	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthHealthy)
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
 	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
-	app.ClusterRuntime.clusterLifecycle.SetState("cluster-b", ClusterStateReady)
-	app.ClusterWorkspace.setClusterHealth("cluster-b", ClusterHealthDegraded)
-	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-b")
-	app.ClusterRuntime.clusterClients["cluster-b"] = &clusterClients{meta: ClusterMeta{ID: "cluster-b", Name: "Staging"}}
+	app.ClusterRuntime.clusterLifecycle.SetState(clusterB, ClusterStateReady)
+	app.ClusterWorkspace.setClusterHealth(clusterB, ClusterHealthDegraded)
+	app.ClusterWorkspace.incrementClusterScopeRevision(clusterB)
+	app.ClusterRuntime.clusterClients[clusterB] = &clusterClients{meta: ClusterMeta{ID: clusterB, Name: "Staging"}}
 
 	registry := app.ClusterRuntime.ensureKubernetesAPIMetricsRegistry()
 	registry.getOrCreate(ClusterMeta{ID: "cluster-a"}, 200, 500)
-	registry.getOrCreate(ClusterMeta{ID: "cluster-b"}, 200, 500)
-	app.Workspace.applySelectionPrune(nil, nil, []string{"cluster-a"}, "test")
+	registry.getOrCreate(ClusterMeta{ID: clusterB}, 200, 500)
+	app.Workspace.applySelectionPrune([]string{survivor.String()}, []kubeconfigSelection{survivor}, "test")
 
 	state := app.Workspace.GetClusterWorkspaceState()
 	require.NotContains(t, state.Clusters, "cluster-a")
-	require.Equal(t, ClusterStateReady, state.Clusters["cluster-b"].Lifecycle)
-	require.Equal(t, ClusterHealthDegraded, state.Clusters["cluster-b"].Health)
-	require.Equal(t, uint64(1), state.Clusters["cluster-b"].ScopeRevision)
-	require.Equal(t, map[string]ClusterLifecycleState{"cluster-b": ClusterStateReady}, app.ClusterRuntime.clusterLifecycle.GetAllStates())
+	require.Equal(t, ClusterStateReady, state.Clusters[clusterB].Lifecycle)
+	require.Equal(t, ClusterHealthDegraded, state.Clusters[clusterB].Health)
+	require.Equal(t, uint64(1), state.Clusters[clusterB].ScopeRevision)
+	require.Equal(t, map[string]ClusterLifecycleState{clusterB: ClusterStateReady}, app.ClusterRuntime.clusterLifecycle.GetAllStates())
 	diagnostics, err := app.ClusterRuntime.GetKubernetesAPIClientDiagnostics()
 	require.NoError(t, err)
 	require.Len(t, diagnostics, 1)
-	require.Equal(t, "cluster-b", diagnostics[0].ClusterID)
+	require.Equal(t, clusterB, diagnostics[0].ClusterID)
 }
 
 func TestApplyClusterWorkspaceReturnsAuthoritativeActivationState(t *testing.T) {

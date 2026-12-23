@@ -81,6 +81,20 @@ func (a *RefreshCoordinator) governorKeepsClusterCold(clusterID string) bool {
 	return tracked && tier == system.TierCold
 }
 
+// governorAwaitsRewarm reports whether the governor wants the cluster live and
+// nothing has made it so.
+func (a *RefreshCoordinator) governorAwaitsRewarm(clusterID string) bool {
+	a.governorMu.Lock()
+	planned, open := a.governorPlanned[clusterID]
+	a.governorMu.Unlock()
+	return open && planned != system.TierCold && !a.clusterIsLive(clusterID) && !a.startsWithItsConnection(clusterID)
+}
+
+func (a *RefreshCoordinator) clusterIsLive(clusterID string) bool {
+	subsystem := a.getRefreshSubsystem(clusterID)
+	return subsystem != nil && !subsystem.Cooled.Load()
+}
+
 // setGovernorVisibleLocked commits foreground intent and its workspace
 // revision together. The caller must hold governorMu.
 func (a *RefreshCoordinator) setGovernorVisibleLocked(clusterID string) {
@@ -213,8 +227,8 @@ func moveToFront(mru []string, id string) []string {
 // substitute a recorder so reconcile's dispatch decisions can be verified
 // without standing up real subsystems.
 type governorExecutor interface {
-	// ensureRunning builds+starts the cluster's subsystem if it is not already
-	// running. Metrics activity is owned independently by cluster-scoped
+	// ensureRunning asks for the cluster's subsystem if it is not running, without
+	// waiting for it. Metrics activity is owned independently by cluster-scoped
 	// frontend leases. It reports whether the requested live tier was reached.
 	ensureRunning(clusterID string) bool
 	// teardown reaches Cold only after its retained serving baseline exists. It
@@ -260,11 +274,7 @@ func (a *RefreshCoordinator) reconcileGovernorWith(exec governorExecutor) {
 	// tier so a later re-open re-tiers from scratch.
 	mru := intersectOrdered(a.governorMRU, open)
 	a.governorMRU = mru
-	for id := range a.governorApplied {
-		if !open[id] {
-			delete(a.governorApplied, id)
-		}
-	}
+	a.forgetOutdatedTiersLocked(open)
 	desired := a.governorPolicy.Assign(mru, visible, a.governorPressure)
 	transitions := system.PlanGovernorTransitions(a.governorApplied, desired)
 	// Catalog start/stop runs inside the lifecycle executor. Publish the plan
@@ -292,6 +302,16 @@ func (a *RefreshCoordinator) reconcileGovernorWith(exec governorExecutor) {
 			a.governorMu.Lock()
 			a.governorApplied[t.ClusterID] = t.Tier
 			a.governorMu.Unlock()
+		}
+	}
+}
+
+// forgetOutdatedTiersLocked drops the tiers of closed clusters, and of Cold ones that
+// other work, such as a kubeconfig edit, has made live. The caller holds governorMu.
+func (a *RefreshCoordinator) forgetOutdatedTiersLocked(open map[string]bool) {
+	for id, tier := range a.governorApplied {
+		if !open[id] || tier == system.TierCold && a.clusterIsLive(id) {
+			delete(a.governorApplied, id)
 		}
 	}
 }
@@ -341,32 +361,17 @@ type refreshGovernorExecutor struct {
 	refresh *RefreshCoordinator
 }
 
-// ensureRunning builds+starts the subsystem if absent, reusing the existing
-// per-cluster rebuild path. Metrics demand is routed separately by cluster ID.
+// ensureRunning leaves a cluster that is not live to the reconnect loop. Loading it
+// takes as long as the cluster does, and every other tier change and the tab
+// commands wait for this one. A cooled cluster serves what it has until then. Metrics
+// demand is routed separately by cluster ID.
 func (e *refreshGovernorExecutor) ensureRunning(clusterID string) bool {
 	a := e.refresh
 	if a == nil {
 		return false
 	}
-	subsystem := a.getRefreshSubsystem(clusterID)
-	switch {
-	case subsystem == nil:
-		// A visible cluster that is still connecting has no clients yet; its
-		// connect path builds the subsystem, and a rebuild now could only fail.
-		if a.clusterRuntime.clusterClientsForID(clusterID) == nil {
-			return false
-		}
-		// Re-warm a Cold (or never-started) cluster by reusing the same per-cluster
-		// build+start path used by auth recovery: it builds the subsystem, starts
-		// the manager, updates the aggregate handlers, and starts the object catalog.
-		a.rebuildClusterSubsystem(clusterID)
-	case subsystem.Cooled:
-		// A cooled subsystem is non-nil but NOT live: it serves cooled queries from its
-		// mmap-backed stores. Re-warm it to a fresh, live, mutable subsystem.
-		a.rewarmCooledClusterSubsystem(clusterID)
-	}
-	subsystem = a.getRefreshSubsystem(clusterID)
-	if subsystem == nil || subsystem.Cooled {
+	if !a.clusterIsLive(clusterID) {
+		a.reconnectSoon()
 		return false
 	}
 	if err := a.ensureObjectCatalogForCluster(clusterID); err != nil {
@@ -376,15 +381,6 @@ func (e *refreshGovernorExecutor) ensureRunning(clusterID string) bool {
 		return false
 	}
 	return true
-}
-
-// rewarmCooledClusterSubsystem retains the cooled generation until replacement
-// routing succeeds. A failed rebuild must leave its mappings available.
-func (a *RefreshCoordinator) rewarmCooledClusterSubsystem(clusterID string) {
-	if a == nil || clusterID == "" {
-		return
-	}
-	a.rebuildClusterSubsystem(clusterID)
 }
 
 // teardown moves the cluster to the governor's Cold tier. It first attempts to COOL the
@@ -399,7 +395,8 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 	}
 	subsystem := a.getRefreshSubsystem(clusterID)
 	if subsystem == nil {
-		return true
+		// A cluster that is still connecting is about to run, so it is not Cold yet.
+		return !a.startsWithItsConnection(clusterID)
 	}
 	if !subsystem.ColdServingReady() {
 		a.startColdPreparation(clusterID, subsystem)
@@ -414,18 +411,17 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 			}
 			// Use the normal full-teardown path so feeds stop, the generation-owned
 			// preparation is canceled, and every available store is spilled before
-			// heap is reclaimed. The catalog must stop with the live producers.
-			a.teardownClusterSubsystem(clusterID)
-			a.stopObjectCatalogForCluster(clusterID)
+			// heap is reclaimed. The catalog stops with the live producers.
+			a.teardownSubsystem(clusterID, subsystem)
 			runtime.GC()
 			debug.FreeOSMemory()
 			return true
 		}
 		return false
 	}
-	a.coolClusterToMmapServing(clusterID)
+	a.coolClusterToMmapServing(clusterID, subsystem)
 	subsystem = a.getRefreshSubsystem(clusterID)
-	return subsystem == nil || subsystem.Cooled
+	return subsystem == nil || subsystem.Cooled.Load()
 }
 
 const (
@@ -542,32 +538,27 @@ func buildColdPreparationSnapshot(
 // feeds, swaps the maintained stores to off-heap mmap-backed columns, installs a cooled
 // (always-settled) feed hub so the SnapshotBuilder keeps serving, marks the subsystem
 // cooled, stops the object catalog, and reclaims the freed heap. On ANY cooling error it falls
-// back to the existing full teardown so a cluster is never left half-cooled.
-func (a *RefreshCoordinator) coolClusterToMmapServing(clusterID string) {
-	if a == nil || clusterID == "" {
-		return
-	}
-	subsystem := a.getRefreshSubsystem(clusterID)
-	if subsystem == nil {
+// back to the existing full teardown so a cluster is never left half-cooled. The caller has
+// checked that this subsystem has settled; one that replaced it meanwhile stays live.
+func (a *RefreshCoordinator) coolClusterToMmapServing(clusterID string, subsystem *system.Subsystem) {
+	if a == nil || clusterID == "" || subsystem == nil {
 		return
 	}
 
-	// Stop the generation's feeds WITHOUT removing the subsystem — it stays
-	// registered to serve cooled queries.
-	a.stopRefreshGenerationProducers(clusterID, subsystem)
-
+	cooled, err := a.coolSubsystem(clusterID, subsystem)
+	if !cooled {
+		return
+	}
 	message := "Governor cooled cluster %s (serving from mmap, heap reclaimed)"
-	if err := a.installCooledStores(clusterID, subsystem); err != nil {
+	if err != nil {
 		// Retire and spill any partially swapped stores before releasing their mappings.
 		if a.logger != nil {
 			a.logger.Warn(fmt.Sprintf("Governor cool failed for cluster %s, falling back to full teardown: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 		}
-		a.teardownClusterSubsystem(clusterID)
+		a.teardownSubsystem(clusterID, subsystem)
 		message = "Governor cooled cluster %s (heap reclaimed)"
 	}
 
-	// Both cooling and its full-teardown fallback stop the catalog before reclaiming heap.
-	a.stopObjectCatalogForCluster(clusterID)
 	runtime.GC()
 	debug.FreeOSMemory()
 	if a.logger != nil {
@@ -575,8 +566,30 @@ func (a *RefreshCoordinator) coolClusterToMmapServing(clusterID string) {
 	}
 }
 
+// coolSubsystem stops the feeds and the catalog, and swaps the stores. The subsystem
+// stays registered to serve cooled queries. It does nothing and reports false once the
+// cluster no longer routes to the subsystem: whatever withdrew that also stops it, and
+// waits for this to end first. A factory reset does not wait for a subsystem that was
+// withdrawn before it, so no tables are written after one.
+func (a *RefreshCoordinator) coolSubsystem(clusterID string, subsystem *system.Subsystem) (bool, error) {
+	subsystem.StopMu.Lock()
+	defer subsystem.StopMu.Unlock()
+	savedData := a.spillEpoch.Load()
+	// A publication routes to the subsystem before it has registered what to stop here.
+	a.refreshTopologyMu.Lock()
+	routed := a.getRefreshSubsystem(clusterID) == subsystem
+	a.refreshTopologyMu.Unlock()
+	if !routed {
+		return false, nil
+	}
+	a.stopRefreshGenerationProducers(clusterID, subsystem)
+	err := errSavedDataReset
+	a.spillUnlessReset(savedData, func() { err = a.installCooledStores(clusterID, subsystem) })
+	return true, err
+}
+
 func (a *RefreshCoordinator) installCooledStores(clusterID string, subsystem *system.Subsystem) error {
-	dir, err := a.clusterCooledMmapDir(clusterID)
+	dir, err := a.clusterCooledMmapDir(clusterID, subsystem.APIServer)
 	if err != nil {
 		return err
 	}
@@ -589,13 +602,13 @@ func (a *RefreshCoordinator) installCooledStores(clusterID string, subsystem *sy
 	if svc, ok := subsystem.SnapshotService.(*snapshot.Service); ok {
 		svc.SetFeedHub(system.NewCooledFeedHub())
 	}
-	subsystem.Cooled = true
+	subsystem.Cooled.Store(true)
 	return nil
 }
 
 // seedGovernorFromOpenClusters initializes the MRU/visible/applied state from the
 // currently open clusters and starts settling them to the policy's tiers. Called
-// once the initial subsystems have been built and their manager starts launched.
+// each time a cluster's first subsystem has been published.
 // A Cold assignment remains live while its retained baseline settles. The first open cluster is treated
 // as visible if none has been set yet, so a fresh start lands one Foreground. A window that has
 // already reported its cluster owns foreground demand: the default would add a second Foreground
@@ -616,8 +629,8 @@ func (a *RefreshCoordinator) seedGovernorFromOpenClusters() {
 	}
 	a.governorMu.Unlock()
 
-	// Leave last-applied tier updates to the serialized reconcile path. The initial
-	// build already launched every subsystem, so its ensureRunning calls are idempotent;
+	// Leave last-applied tier updates to the serialized reconcile path. Its
+	// ensureRunning calls are idempotent for a subsystem that is already launched;
 	// Cold assignments prepare their retained baselines before cooling.
 	a.reconcileGovernor()
 }

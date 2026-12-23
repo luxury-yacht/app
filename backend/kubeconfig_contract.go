@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/util/homedir"
 )
 
@@ -35,7 +37,6 @@ type kubeconfigWatchDirectory struct {
 type discoveredSelectionPrune struct {
 	remainingSelections []string
 	remainingParsed     []kubeconfigSelection
-	removedClusterIDs   []string
 }
 
 // shouldSkipKubeconfigName filters out obvious non-kubeconfig files in directory scans.
@@ -154,7 +155,6 @@ type selectionChangeIntent struct {
 	generation              uint64
 	normalizedSelections    []kubeconfigSelection
 	normalizedSelectionText []string
-	selectionChanged        bool
 	clearSelection          bool
 }
 
@@ -291,13 +291,28 @@ func inspectKubeconfigFile(path string) kubeconfigFileInspection {
 	return kubeconfigFileInspection{contexts: contexts}
 }
 
-func appendUniqueClusterID(clusterIDs *[]string, seen map[string]struct{}, clusterID string) {
-	if clusterID == "" {
-		return
+// kubeconfigEntries returns a digest of what a kubeconfig says about one cluster: its
+// context, server and user, with the certificate authority that the server's file holds.
+// A client certificate counts by its file name: tools renew it, and client-go reads it
+// again by itself. A kubeconfig that names a missing file is not complete yet.
+func kubeconfigEntries(selection kubeconfigSelection) (string, error) {
+	config, err := clientcmd.LoadFromFile(selection.Path)
+	if err != nil {
+		return "", err
 	}
-	if _, exists := seen[clusterID]; exists {
-		return
+	config.CurrentContext = selection.Context
+	if err := clientcmdapi.MinifyConfig(config); err != nil {
+		return "", err
 	}
-	seen[clusterID] = struct{}{}
-	*clusterIDs = append(*clusterIDs, clusterID)
+	users := config.DeepCopy().AuthInfos
+	if err := clientcmdapi.FlattenConfig(config); err != nil {
+		return "", err
+	}
+	config.AuthInfos = users
+	content, err := clientcmd.Write(*config)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(content)
+	return string(digest[:]), nil
 }

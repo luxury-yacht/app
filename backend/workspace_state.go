@@ -12,6 +12,9 @@ func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
 	if a == nil {
 		return
 	}
+	a.kubeconfigsMu.Lock()
+	delete(a.closedClusters, clusterID)
+	a.kubeconfigsMu.Unlock()
 	a.PanelWorkspaceDirectory().RemoveCluster(clusterID)
 	a.clusterWorkspace.removeClusterWorkspaceRuntimeState(clusterID)
 	// Diagnostics begin during client construction, so retirement cannot depend

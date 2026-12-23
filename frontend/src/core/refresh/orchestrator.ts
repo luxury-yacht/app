@@ -1459,19 +1459,27 @@ class RefreshOrchestrator {
     });
   }
 
+  // Returns the repeat of a read whose answer was dropped, for its caller to await.
   private finishFetch<K extends RefreshDomain>(
     domain: K,
-    execution: ScopedFetchExecution<K>
-  ): void {
+    execution: ScopedFetchExecution<K>,
+    options: DomainFetchOptions
+  ): Promise<void> | undefined {
     const { runtime, scope, requestId, contextVersion } = execution;
     const tracked = runtime.settleInFlight(domain, scope, requestId);
+    let repeat: Promise<void> | undefined;
     if (tracked) {
       tracked.cleanup?.();
-      if (tracked.trailingStreamSignal && contextVersion === this.contextVersion) {
+      if (contextVersion !== this.contextVersion) {
+        // A selection change overtook this read, so its answer was dropped. The
+        // scope is still leased, and nothing else may ever ask for it again.
+        repeat = this.performFetch(domain, scope, options);
+      } else if (tracked.trailingStreamSignal) {
         void this.performFetch(domain, scope, { intent: 'stream-signal' });
       }
     }
     markPendingRequest(-1);
+    return repeat;
   }
 
   private async performFetch<K extends RefreshDomain>(
@@ -1559,8 +1567,9 @@ class RefreshOrchestrator {
     } catch (error) {
       this.handleFetchFailure(domain, execution, options, error);
     } finally {
-      this.finishFetch(domain, execution);
+      const repeat = this.finishFetch(domain, execution, options);
       execution.complete();
+      await repeat;
     }
   }
 

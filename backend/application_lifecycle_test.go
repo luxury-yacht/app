@@ -88,26 +88,10 @@ func TestSetupEnvironmentAddsHomeLocalBin(t *testing.T) {
 	require.Contains(t, pathVar, target)
 }
 
-func TestSetupRefreshSubsystemRequiresSelections(t *testing.T) {
-	app := NewApplicationRuntime(nil)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-
-	err := app.Workspace.setupRefreshSubsystem()
-	require.Error(t, err)
-}
-
-func TestSetupRefreshSubsystemRequiresContext(t *testing.T) {
-	app := NewApplicationRuntime(nil)
-
-	err := app.Workspace.setupRefreshSubsystem()
-	require.Error(t, err)
-}
-
 func TestEnsureRefreshRuntimeContextGuardsMissingContextAndReusesLiveRuntime(t *testing.T) {
 	var nilRefresh *RefreshCoordinator
 	require.Nil(t, nilRefresh.ensureRefreshRuntimeContext())
 	require.Nil(t, nilRefresh.currentRefreshRuntimeContext())
-	nilRefresh.stopRefreshRuntimeContext()
 
 	app := NewApplicationRuntime(nil)
 	require.Nil(t, app.Refresh.ensureRefreshRuntimeContext())
@@ -159,7 +143,7 @@ func TestEnsureRefreshRuntimeContextSharesOneRuntimeAcrossLifecycleCallers(t *te
 	}
 }
 
-func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
+func TestConnectedClusterPassesItsClientsToItsDataServices(t *testing.T) {
 	app := NewApplicationRuntime(nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -204,8 +188,7 @@ func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
 	}
 	defer func() { newRefreshSubsystemWithServices = original }()
 
-	err := app.Workspace.setupRefreshSubsystem()
-	require.NoError(t, err)
+	require.NoError(t, app.Refresh.startClusterSubsystem(ctx, kubeconfigSelection{Path: "/tmp/config", Context: "selection"}))
 	defer app.Refresh.teardownRefreshSubsystem()
 
 	// Note: app.refreshManager is now nil by design - there is no global primary cluster.
@@ -341,7 +324,7 @@ users:
 
 	err := app.Workspace.connectSelectedClustersAtStartup(ctx)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "failed to initialise refresh subsystem")
+	require.ErrorContains(t, err, "boom")
 	require.Nil(t, app.Refresh.objectCatalogServiceForCluster(""))
 	require.Nil(t, app.Refresh.currentTelemetryRecorder())
 	// Note: clusterClients were pre-seeded by this test and are not cleared on refresh failure.

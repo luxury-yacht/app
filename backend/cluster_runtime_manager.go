@@ -29,13 +29,15 @@ type ClusterRuntimeManager struct {
 
 	clusterClientsMu sync.Mutex
 	clusterClients   map[string]*clusterClients
-	clusterOps       *clusterOperationCoordinator
-	clusterLifecycle *clusterLifecycle
-	kubeAPIMetrics   *kubernetesAPIMetricsRegistry
-	execDiagnostics  execDiagnosticStore
-	rateLimitMu      sync.RWMutex
-	kubernetesQPS    int
-	kubernetesBurst  int
+	// kubeconfigEntries holds what the latest clients of each cluster read.
+	kubeconfigEntries map[string]string
+	clusterOps        *clusterOperationCoordinator
+	clusterLifecycle  *clusterLifecycle
+	kubeAPIMetrics    *kubernetesAPIMetricsRegistry
+	execDiagnostics   execDiagnosticStore
+	rateLimitMu       sync.RWMutex
+	kubernetesQPS     int
+	kubernetesBurst   int
 
 	transportStatesMu sync.RWMutex
 	transportStates   map[string]*transportFailureState

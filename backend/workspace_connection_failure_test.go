@@ -118,7 +118,7 @@ func TestClusterClientTimeoutLeavesFailedTabDisconnected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{meta: ClusterMeta{ID: "slow"}}
-	err := app.ClusterRuntime.createClusterClients(ctx, []clusterClientCreateTask{task}, func(ctx context.Context, _ kubeconfigSelection, _ ClusterMeta) (*clusterClients, error) {
+	err := app.ClusterRuntime.createClusterClient(ctx, task, func(ctx context.Context, _ kubeconfigSelection, _ ClusterMeta) (*clusterClients, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})

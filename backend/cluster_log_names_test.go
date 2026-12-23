@@ -70,7 +70,7 @@ func TestAuthRecoveryLogsTheClusterName(t *testing.T) {
 	app.Refresh.teardownClusterSubsystem(logNameTestClusterID)
 	// The clients have no kubeconfig selection, so the rebuild stops after
 	// logging; no cluster is contacted.
-	app.Refresh.rebuildClusterSubsystem(logNameTestClusterID)
+	app.Refresh.rebuildClusterSubsystem(context.Background(), logNameTestClusterID)
 
 	logger := app.AppLogs.Logger()
 	requireClusterLogNames(t, logger, logNameTestClusterID, "Tearing down subsystem", 1, logNameTestClusterName)
@@ -86,8 +86,8 @@ func TestRebuildBeforeClientsExistLogsTheDiscoveredClusterName(t *testing.T) {
 		{Name: "dev-config", Path: "/kube/dev-config", Context: logNameTestClusterName},
 	}
 
-	app.Refresh.rebuildClusterSubsystem(logNameTestClusterID)
-	app.Refresh.rebuildClusterSubsystem("gone-config:gone-context")
+	app.Refresh.rebuildClusterSubsystem(context.Background(), logNameTestClusterID)
+	app.Refresh.rebuildClusterSubsystem(context.Background(), "gone-config:gone-context")
 
 	logger := app.AppLogs.Logger()
 	requireClusterLogNames(t, logger, logNameTestClusterID, "Rebuilding subsystem", 1, logNameTestClusterName)
@@ -106,8 +106,7 @@ func TestAttentionPruneFailureLogsTheClusterName(t *testing.T) {
 	t.Cleanup(func() { newRefreshSubsystemWithServices = original })
 
 	meta := ClusterMeta{ID: logNameTestClusterID, Name: logNameTestClusterName}
-	selection := kubeconfigSelection{Path: "/kube/dev-config", Context: "dev-context"}
-	_, err := app.Refresh.buildRefreshSubsystemForSelection(context.Background(), selection, &clusterClients{meta: meta}, meta)
+	_, err := app.Refresh.buildRefreshSubsystemForSelection(context.Background(), &clusterClients{meta: meta}, meta)
 	require.NoError(t, err)
 	require.NotNil(t, capturedCfg.AttentionIgnoredObjectPruner)
 

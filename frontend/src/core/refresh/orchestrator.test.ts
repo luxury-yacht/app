@@ -542,6 +542,46 @@ describe('permission denial', () => {
     refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope);
   });
 
+  // Opening or closing any tab replaces the backend's services, so an answer
+  // already on its way is dropped. Nothing else asks a refused cluster again:
+  // its sidebar would show "Loading namespaces" for as long as it is open.
+  it.each(['kubeconfig:selection-changed', 'kubeconfig:changed'] as const)(
+    'asks again when %s overtakes the answer that refuses a list',
+    async (event) => {
+      // Lets the start-up window these events open lapse before any later test.
+      vi.setSystemTime(0);
+      const clusterId = `overtaken-${event}`;
+      const scope = baseScope(clusterId);
+      markClusterReady(clusterId);
+      const forbidden = () => statusResponse(makeErrorStatus('Forbidden', 'no namespace list'));
+      const overtaken = heldRead(null);
+      app.snapshots.respond(() =>
+        readsOf('namespaces', scope) === 1 ? overtaken.response : forbidden()
+      );
+      refreshOrchestrator.acquireScopedDomainLease('namespaces', scope);
+      const read = refreshOrchestrator.fetchScopedDomain('namespaces', scope, {
+        intent: 'startup',
+      });
+      await settle();
+      expect(readsOf('namespaces', scope)).toBe(1);
+
+      if (event === 'kubeconfig:changed') {
+        eventBus.emit(event, '');
+      } else {
+        eventBus.emit(event);
+      }
+      // The view asks too, but one read per scope is already running.
+      await refreshOrchestrator.fetchScopedDomain('namespaces', scope, { intent: 'startup' });
+      overtaken.finish(forbidden());
+      await read;
+
+      expect(getScopedDomainState('namespaces', scope).permissionDenied).toBe(true);
+      await advance(60_000);
+      expect(readsOf('namespaces', scope)).toBe(2);
+      refreshOrchestrator.releaseScopedDomainLease('namespaces', scope);
+    }
+  );
+
   it('re-asks a denied scope after its cluster recovers from an auth failure', async () => {
     const clusterId = 'deny-auth';
     const scope = yamlScope(clusterId);

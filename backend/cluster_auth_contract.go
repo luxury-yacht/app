@@ -10,6 +10,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -80,59 +81,149 @@ func authEventPayload(clusterID, clusterName string, diag authstate.FailureDiagn
 	}
 }
 
-func (r clusterSubsystemRebuild) run() {
-	newClients, ok := r.rebuildClients(context.Background())
-	if !ok {
-		return
-	}
-	subsystem, ok := r.buildSubsystem(context.Background(), newClients)
-	if !ok {
-		return
-	}
-	if !r.activateSubsystem(newClients, subsystem) {
-		return
+// errClusterClosed reports that the cluster's tab closed while its data services
+// were being built, so there is nothing to serve them to.
+var errClusterClosed = errors.New("the cluster was closed")
+
+// errClusterTimedOut reports a cluster that used up the time for a connection step.
+var errClusterTimedOut = errors.New("the cluster did not answer in time")
+
+// run rebuilds the clients and data services of a cluster that already has clients.
+func (r clusterSubsystemRebuild) run(ctx context.Context) (rebuilt bool) {
+	newClients, subsystem, ok := r.build(ctx)
+	if !ok || !r.activate(newClients, subsystem) {
+		r.endFailed(ctx, newClients)
+		return false
 	}
 	r.refresh.logger.Info(fmt.Sprintf("Successfully rebuilt subsystem for cluster %s", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
+	return true
 }
 
-func (r clusterSubsystemRebuild) activateSubsystem(newClients *clusterClients, subsystem *system.Subsystem) bool {
-	if r.refresh == nil {
+func (r *clusterSubsystemRebuild) build(ctx context.Context) (*clusterClients, *system.Subsystem, bool) {
+	newClients, ok := r.rebuildClients(ctx)
+	if !ok {
+		return nil, nil, false
+	}
+	subsystem, ok := r.buildSubsystem(ctx, newClients)
+	return newClients, subsystem, ok
+}
+
+// endFailed leaves the old data services in place, unless the rebuild read an edited
+// kubeconfig: the user has replaced what they use, and the report of the edit may have
+// come and gone while this work was applying it.
+func (r clusterSubsystemRebuild) endFailed(ctx context.Context, latest *clusterClients) {
+	edited := r.entries != "" && r.entries != r.oldClients.kubeconfigEntries
+	if edited && !errors.Is(ctx.Err(), context.Canceled) {
+		r.refresh.teardownClusterSubsystem(r.clusterID)
+	}
+	r.holdForReconnect(latest)
+}
+
+func (r clusterSubsystemRebuild) activate(newClients *clusterClients, subsystem *system.Subsystem) bool {
+	if err := r.activateSubsystem(newClients, subsystem); err != nil {
+		r.reportBuildError("routes", err)
 		return false
 	}
-	refreshCtx := r.refresh.ensureRefreshRuntimeContext()
-	activation, err := r.refresh.startRefreshGeneration(refreshCtx, r.clusterID, subsystem)
+	r.failures.clear("routes")
+	return true
+}
+
+// activateSubsystem starts and publishes a built subsystem, or stops it.
+func (r clusterSubsystemRebuild) activateSubsystem(newClients *clusterClients, subsystem *system.Subsystem) error {
+	activation, previous, err := r.publishSubsystem(newClients, subsystem)
 	if err != nil {
-		// A subsystem that cannot start has not been published, but all resources
-		// constructed for that generation still need an owner to stop them.
-		r.refresh.stopRefreshGeneration(r.clusterID, subsystem)
-		return false
-	}
-
-	previous := r.refresh.getRefreshSubsystem(r.clusterID)
-	r.refresh.setRefreshSubsystem(r.clusterID, subsystem)
-	subsystems, clusterOrder := refreshSubsystemTopology(r.refresh.snapshotRefreshSubsystems())
-	if !r.updateRefreshRouting(subsystems, clusterOrder) {
-		if previous == nil {
-			r.refresh.takeRefreshSubsystem(r.clusterID)
-		} else {
-			r.refresh.setRefreshSubsystem(r.clusterID, previous)
-		}
-		if previous != subsystem {
+		if activation != nil {
 			activation.rollback()
+		} else {
+			// A subsystem that cannot start has not been published, but all resources
+			// constructed for that generation still need an owner to stop them.
+			r.refresh.stopRefreshGeneration(r.clusterID, subsystem)
 		}
-		return false
+		return err
 	}
-
-	// Commit the clients only after the matching subsystem is started and every
-	// aggregate consumer routes to it. Until this point the previous generation
-	// remains available if activation fails.
-	r.refresh.clusterRuntime.replaceClusterClient(r.clusterID, newClients)
-	activation.commit()
 	if previous != nil && previous != subsystem {
 		r.refresh.stopRefreshGeneration(r.clusterID, previous)
 	}
 	r.startObjectCatalog(newClients)
-	return true
+	r.refresh.seedGovernorFromOpenClusters()
+	return nil
+}
+
+// publishSubsystem starts the subsystem and routes the cluster to it. The result
+// holds the activation to roll back on an error, or the subsystem it replaced.
+func (r clusterSubsystemRebuild) publishSubsystem(
+	newClients *clusterClients,
+	subsystem *system.Subsystem,
+) (*refreshGenerationActivation, *system.Subsystem, error) {
+	a := r.refresh
+	a.refreshTopologyMu.Lock()
+	defer a.refreshTopologyMu.Unlock()
+	if !r.stillOpenLocked() {
+		return nil, nil, errClusterClosed
+	}
+	activation, err := a.startRefreshGeneration(a.ensureRefreshRuntimeContext(), r.clusterID, subsystem)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	previous := a.getRefreshSubsystem(r.clusterID)
+	a.setRefreshSubsystem(r.clusterID, subsystem)
+	subsystems, clusterOrder := refreshSubsystemTopology(a.snapshotRefreshSubsystems())
+	err = r.updateRefreshRouting(subsystems, clusterOrder)
+	// Commit the clients only after the matching subsystem is started and every
+	// aggregate consumer routes to it. Until this point the previous generation
+	// remains available if activation fails. The tab can close until this point.
+	if err == nil && !a.clusterRuntime.replaceClusterClient(r.clusterID, r.oldClients, newClients) {
+		err = errClusterClosed
+	}
+	if err != nil {
+		if previous == nil {
+			a.takeRefreshSubsystem(r.clusterID)
+		} else {
+			a.setRefreshSubsystem(r.clusterID, previous)
+		}
+		a.updateAggregateRoutesLocked()
+		return activation, nil, err
+	}
+	activation.commit()
+	return activation, previous, nil
+}
+
+// stillOpenLocked reports whether the tab this work belongs to is still open. The
+// caller holds refreshTopologyMu, which closing a cluster takes after removing its
+// clients.
+func (r clusterSubsystemRebuild) stillOpenLocked() bool {
+	return r.oldClients.belongToOpenTab(r.refresh.clusterRuntime.clusterClientsForID(r.clusterID))
+}
+
+// openRuntime opens the refresh lifetime, with its health checks and reconnect
+// loop, before the cluster's first build, which can fail.
+func (r clusterSubsystemRebuild) openRuntime() bool {
+	r.refresh.refreshTopologyMu.Lock()
+	defer r.refresh.refreshTopologyMu.Unlock()
+	return r.stillOpenLocked() && r.refresh.beginRefreshRuntimeContext() != nil
+}
+
+// holdForReconnect marks an open cluster whose data services could not start. The
+// reconnect loop, which belongs to the refresh runtime, starts them once the cluster
+// answers. It asks through the latest clients, because the kubeconfig may name
+// another server by now. A cooled cluster keeps its state and serves what it has.
+func (r clusterSubsystemRebuild) holdForReconnect(latest *clusterClients) {
+	a := r.refresh
+	a.refreshTopologyMu.Lock()
+	defer a.refreshTopologyMu.Unlock()
+	registered := a.clusterRuntime.clusterClientsForID(r.clusterID)
+	if registered == nil || !r.stillOpenLocked() || a.getRefreshSubsystem(r.clusterID) != nil {
+		return
+	}
+	if latest == nil {
+		latest = registered
+	}
+	if clusterClientsAuthInvalid(latest) || a.beginRefreshRuntimeContext() == nil ||
+		!a.clusterRuntime.replaceClusterClient(r.clusterID, r.oldClients, latest) {
+		return
+	}
+	a.clusterRuntime.setClusterLifecycleState(r.clusterID, ClusterStateReconnecting)
 }
 
 type clusterSubsystemRebuild struct {
@@ -141,6 +232,7 @@ type clusterSubsystemRebuild struct {
 	clusterName string
 	selection   kubeconfigSelection
 	oldClients  *clusterClients
+	entries     string // what the kubeconfig said when this work read it
 	failures    *clusterRebuildFailures
 }
 
@@ -177,14 +269,17 @@ func (f *clusterRebuildFailures) clear(component string) {
 	f.mu.Unlock()
 }
 
-func (r clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterClients, bool) {
+func (r *clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterClients, bool) {
+	r.entries = r.refresh.clusterRuntime.recordKubeconfigEntries(r.selection)
 	clients, err := r.refresh.clusterRuntime.buildClusterClientsWithManager(
 		ctx, r.selection, r.oldClients.meta, r.oldClients.authManager,
 	)
 	if err != nil {
+		r.refresh.clusterRuntime.forgetKubeconfigEntries(r.clusterID)
 		r.reportBuildError("clients", err)
 		return nil, false
 	}
+	clients.kubeconfigEntries = r.entries
 	if clusterClientsAuthInvalid(clients) {
 		r.refresh.logger.Warn(fmt.Sprintf("Skipping subsystem rebuild for cluster %s: auth not valid after client rebuild", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return nil, false
@@ -193,12 +288,17 @@ func (r clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterCl
 	return clients, true
 }
 
+// clusterClientsAuthInvalid reports whether the cluster waits for a login. The
+// auth manager knows of one that followed a failed check of these clients.
 func clusterClientsAuthInvalid(clients *clusterClients) bool {
-	return clients.authFailedOnInit || (clients.authManager != nil && !clients.authManager.IsValid())
+	if clients.authManager == nil {
+		return clients.authFailedOnInit
+	}
+	return !clients.authManager.IsValid()
 }
 
 func (r clusterSubsystemRebuild) buildSubsystem(ctx context.Context, clients *clusterClients) (*system.Subsystem, bool) {
-	subsystem, err := r.refresh.buildRefreshSubsystemForSelection(ctx, r.selection, clients, clients.meta)
+	subsystem, err := r.refresh.buildRefreshSubsystemForSelection(ctx, clients, clients.meta)
 	if err != nil {
 		r.reportBuildError("subsystem", err)
 		return nil, false
@@ -208,6 +308,10 @@ func (r clusterSubsystemRebuild) buildSubsystem(ctx context.Context, clients *cl
 }
 
 func (r clusterSubsystemRebuild) reportBuildError(component string, err error) {
+	// Closing the tab, or newer work for the cluster, ended this one on purpose.
+	if errors.Is(err, errClusterClosed) || errors.Is(err, context.Canceled) {
+		return
+	}
 	if !r.failures.shouldReport(component, err) {
 		return
 	}
@@ -225,27 +329,26 @@ func refreshSubsystemTopology(subsystems map[string]*system.Subsystem) (map[stri
 	return subsystems, clusterOrder
 }
 
-func (r clusterSubsystemRebuild) updateRefreshRouting(subsystems map[string]*system.Subsystem, clusterOrder []string) bool {
-	if r.refresh.refreshService.Load() == nil || r.refresh.refreshAggregates.Load() == nil {
+func (r clusterSubsystemRebuild) updateRefreshRouting(subsystems map[string]*system.Subsystem, clusterOrder []string) error {
+	aggregates := r.refresh.refreshAggregates.Load()
+	if r.refresh.refreshService.Load() == nil || aggregates == nil {
 		return r.bootstrapRefreshRouting(subsystems, clusterOrder)
 	}
-	if err := r.refresh.refreshAggregates.Load().Update(clusterOrder, subsystems); err != nil {
-		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to update aggregates for cluster %s", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
-		return false
+	if err := aggregates.Update(clusterOrder, subsystems); err != nil {
+		return fmt.Errorf("update refresh routes: %w", err)
 	}
-	return true
+	return nil
 }
 
-func (r clusterSubsystemRebuild) bootstrapRefreshRouting(subsystems map[string]*system.Subsystem, clusterOrder []string) bool {
+func (r clusterSubsystemRebuild) bootstrapRefreshRouting(subsystems map[string]*system.Subsystem, clusterOrder []string) error {
 	mux, aggregates, err := r.refresh.buildRefreshMux(subsystems, clusterOrder)
 	if err != nil {
-		r.refresh.logger.ErrorWithCause(err, fmt.Sprintf("Failed to build refresh mux after cluster %s recovery", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
-		return false
+		return fmt.Errorf("build refresh routes: %w", err)
 	}
 	r.refresh.refreshAggregates.Store(aggregates)
 	r.refresh.publishRefreshService(mux, subsystems)
-	r.refresh.logger.Info(fmt.Sprintf("Published refresh service after cluster %s recovery", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
-	return true
+	r.refresh.logger.Info(fmt.Sprintf("Published refresh service with cluster %s", r.clusterName), logsources.Refresh, r.clusterID, r.clusterName)
+	return nil
 }
 
 func (r clusterSubsystemRebuild) startObjectCatalog(clients *clusterClients) {

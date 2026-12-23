@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/lifecycle"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
@@ -28,63 +28,17 @@ func (r *RefreshCoordinator) resolveMetricsInterval() time.Duration {
 	return r.metricsInterval
 }
 
-func (a *RefreshCoordinator) setupRefreshSubsystemForSelections(buildCtx context.Context, selections []kubeconfigSelection) error {
-	if !a.runtimeAvailable() {
-		return errors.New("application context not initialised")
-	}
-
-	ctx := a.beginRefreshRuntimeContext()
-
-	subsystems, clusterOrder, err := a.buildRefreshSubsystems(buildCtx, selections)
-	if err != nil {
-		return err
-	}
-
-	// Handle case where no subsystems were created (all auth failed).
-	if len(subsystems) == 0 {
-		a.logger.Warn("No refresh subsystems created (all clusters may have auth failures)", logsources.Refresh)
-		// Initialize empty state but don't fail - clusters may recover later.
-		a.replaceRefreshSubsystems(nil)
-		return nil
-	}
-
-	activations, err := a.startRefreshGenerations(ctx, subsystems)
-	if err != nil {
-		return err
-	}
-
-	mux, aggregates, err := a.buildRefreshMux(subsystems, clusterOrder)
-	if err != nil {
-		rollbackRefreshGenerations(activations)
-		return err
-	}
-	a.refreshAggregates.Store(aggregates)
-	a.publishRefreshService(mux, subsystems)
-	commitRefreshGenerations(activations)
-
-	// The subsystems above all have live manager starts in flight. Begin settling
-	// them to the governor's tiers (visible Foreground, warm set Background, the
-	// rest Cold). A Cold assignment keeps its producers live until the server has
-	// built the retained namespace/overview baseline. The memory-pressure loop
-	// stops when the refresh context is cancelled.
-	a.seedGovernorFromOpenClusters()
-	go a.startGovernorPressureLoop(ctx)
-
-	return nil
-}
-
 // beginRefreshRuntimeContext explicitly opens the process refresh lifetime for a
-// new selection setup. It is the only path that may reopen a deliberately stopped
-// runtime after global teardown.
+// cluster that connects, or that waits for the reconnect loop. It is the only path
+// that may reopen a deliberately stopped runtime after global teardown.
 func (a *RefreshCoordinator) beginRefreshRuntimeContext() context.Context {
 	return a.refreshRuntimeContext(true)
 }
 
 // ensureRefreshRuntimeContext establishes the process-level lifetime shared by
-// refresh managers and the cluster heartbeat when it has never started. The first
-// selected cluster can fail auth before normal setup runs; its later auth recovery
-// may initialise the runtime, but a late recovery/governor callback may not reopen
-// one that global teardown deliberately stopped.
+// refresh managers and the cluster heartbeat when it has never started. A late
+// recovery/governor callback may not reopen one that global teardown deliberately
+// stopped (beginRefreshRuntimeContext does).
 func (a *RefreshCoordinator) ensureRefreshRuntimeContext() context.Context {
 	return a.refreshRuntimeContext(false)
 }
@@ -110,9 +64,11 @@ func (a *RefreshCoordinator) refreshRuntimeContext(reopen bool) context.Context 
 	a.refreshCancel = cancel
 	a.refreshRuntimeMu.Unlock()
 
-	// The heartbeat reads a.clusterClients directly and must exist even when the
-	// runtime is first established by auth recovery rather than normal setup.
+	// These must exist even when the runtime is first established by auth recovery
+	// or by a cluster that cannot start its data services yet.
 	go a.clusterRuntime.startHeartbeatLoop(ctx)
+	go a.startGovernorPressureLoop(ctx)
+	go newClusterReconnector(a).run(ctx)
 	return ctx
 }
 
@@ -128,19 +84,19 @@ func (a *RefreshCoordinator) currentRefreshRuntimeContext() context.Context {
 	return lifecycle.Context(a.refreshDone)
 }
 
-func (a *RefreshCoordinator) stopRefreshRuntimeContext() {
-	if a == nil {
-		return
-	}
+// detachRefreshRuntimeContext closes the refresh lifetime to new work. The caller
+// runs the returned cancel once everything started in it has stopped.
+func (a *RefreshCoordinator) detachRefreshRuntimeContext() context.CancelFunc {
 	a.refreshRuntimeMu.Lock()
+	defer a.refreshRuntimeMu.Unlock()
 	cancel := a.refreshCancel
 	a.refreshCancel = nil
 	a.refreshDone = nil
 	a.refreshRuntimeStopped = true
-	a.refreshRuntimeMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if cancel == nil {
+		return func() {}
 	}
+	return cancel
 }
 
 func doneClosed(done <-chan struct{}) bool {
@@ -150,105 +106,6 @@ func doneClosed(done <-chan struct{}) bool {
 	default:
 		return false
 	}
-}
-
-// subsystemBuildOutcome is one selection's build result: id is always set once the
-// selection resolves; subsystem stays nil when the cluster is listed but not served
-// (auth failed at init), matching the serial loop's "in clusterOrder, no subsystem".
-type subsystemBuildOutcome struct {
-	id        string
-	subsystem *system.Subsystem
-}
-
-// buildSubsystemsInSelectionOrder runs build for every selection index CONCURRENTLY
-// (bounded by limit) and returns the outcomes in SELECTION order, so parallel
-// construction cannot reorder clusterOrder. Each outcome is written to its own slice
-// slot (no shared writes); any build error cancels the remaining builds and aborts
-// the whole build, mirroring the serial loop's first-error contract.
-func buildSubsystemsInSelectionOrder(
-	ctx context.Context,
-	count, limit int,
-	build func(ctx context.Context, index int) (subsystemBuildOutcome, error),
-) ([]subsystemBuildOutcome, error) {
-	outcomes := make([]subsystemBuildOutcome, count)
-	indices := make([]int, count)
-	for i := range indices {
-		indices[i] = i
-	}
-	err := parallel.ForEach(ctx, indices, limit, func(taskCtx context.Context, index int) error {
-		outcome, buildErr := build(taskCtx, index)
-		if buildErr != nil {
-			return buildErr
-		}
-		outcomes[index] = outcome
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return outcomes, nil
-}
-
-// buildRefreshSubsystems creates refresh subsystems for the active cluster selections.
-// All clusters are treated equally - there is no "primary" or "host" cluster.
-func (a *RefreshCoordinator) buildRefreshSubsystems(
-	buildCtx context.Context,
-	selections []kubeconfigSelection,
-) (map[string]*system.Subsystem, []string, error) {
-	subsystems := make(map[string]*system.Subsystem)
-	clusterOrder := make([]string, 0, len(selections))
-
-	if len(selections) == 0 {
-		return nil, nil, errors.New("no kubeconfig selections available")
-	}
-
-	// Subsystem construction (reflector wiring, permission preflight, spill restore)
-	// is the expensive per-cluster step; build the selections concurrently so N
-	// clusters do not pay it serially. Outcomes are assembled in selection order, so
-	// clusterOrder is exactly what the serial loop produced. Per-cluster internal
-	// ordering (preflight before domain registration) lives inside each build and is
-	// untouched by the fan-out.
-	outcomes, err := buildSubsystemsInSelectionOrder(
-		buildCtx,
-		len(selections),
-		clusterClientBuildConcurrencyLimit(len(selections)),
-		func(buildCtx context.Context, index int) (subsystemBuildOutcome, error) {
-			return a.buildRefreshSubsystemOutcome(buildCtx, selections[index])
-		},
-	)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, outcome := range outcomes {
-		if outcome.subsystem != nil {
-			subsystems[outcome.id] = outcome.subsystem
-		}
-		clusterOrder = append(clusterOrder, outcome.id)
-	}
-
-	// Note: It's valid to return an empty subsystems map if all clusters have auth failures.
-	// The caller should handle this case gracefully.
-	return subsystems, clusterOrder, nil
-}
-
-func (a *RefreshCoordinator) buildRefreshSubsystemOutcome(buildCtx context.Context, selection kubeconfigSelection) (subsystemBuildOutcome, error) {
-	clusterMeta := clusterMetaForSelection(selection)
-	if clusterMeta.ID == "" {
-		return subsystemBuildOutcome{}, fmt.Errorf("cluster identifier missing for selection %s", selection.String())
-	}
-	clients := a.clusterRuntime.clusterClientsForID(clusterMeta.ID)
-	if clients == nil {
-		return subsystemBuildOutcome{}, fmt.Errorf("cluster clients unavailable for %s", clusterMeta.Name)
-	}
-	clusterMeta = clients.meta
-	if !a.clusterClientsAllowRefresh(clients, clusterMeta) {
-		return subsystemBuildOutcome{id: clusterMeta.ID}, nil
-	}
-	subsystem, err := a.buildRefreshSubsystemForSelection(buildCtx, selection, clients, clusterMeta)
-	if err != nil {
-		return subsystemBuildOutcome{}, err
-	}
-	return subsystemBuildOutcome{id: clusterMeta.ID, subsystem: subsystem}, nil
 }
 
 func (a *RefreshCoordinator) clusterClientsAllowRefresh(clients *clusterClients, meta ClusterMeta) bool {
@@ -270,7 +127,6 @@ func (a *RefreshCoordinator) clusterClientsAllowRefresh(clients *clusterClients,
 
 func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 	buildCtx context.Context,
-	selection kubeconfigSelection,
 	clients *clusterClients,
 	clusterMeta ClusterMeta,
 ) (*system.Subsystem, error) {
@@ -306,8 +162,12 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 
 	subsystem, err := a.buildRefreshSubsystem(buildCtx, cfg)
 	if err != nil {
+		if errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+			err = errorstatus.ClusterNotReady(fmt.Errorf("%w: %w", errClusterTimedOut, err))
+		}
 		return nil, err
 	}
+	subsystem.APIServer = apiServerIdentity(clients.restConfig)
 
 	// Evict cached detail/YAML/helm responses on ingest changes,
 	// then ring the object-details doorbell.

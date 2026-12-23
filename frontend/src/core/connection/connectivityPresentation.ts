@@ -61,6 +61,12 @@ const buildInactivePresentation: ConnectivityPresentationStage = (
   return null;
 };
 
+const unreachablePresentation = (clusterLabel: string): ConnectivityPresentation => ({
+  status: 'degraded',
+  summary: 'Reconnecting',
+  detail: `${clusterLabel} is unreachable. The app will reconnect automatically when the cluster responds.`,
+});
+
 const buildAuthenticationRecoveryPresentation: ConnectivityPresentationStage = (
   { lifecycleState, authState },
   clusterLabel
@@ -79,11 +85,7 @@ const buildAuthenticationRecoveryPresentation: ConnectivityPresentationStage = (
     // Recovery is waiting on reachability, not on credentials: the latest
     // probe verdict is connectivity (or no verdict exists yet). The backend
     // keeps probing and reconnects on its own once the cluster responds.
-    return {
-      status: 'degraded',
-      summary: 'Reconnecting',
-      detail: `${clusterLabel} is unreachable. The app will reconnect automatically when the cluster responds.`,
-    };
+    return unreachablePresentation(clusterLabel);
   }
   if (authState.hasError && authState.isRecovering) {
     const retryLabel =
@@ -94,6 +96,32 @@ const buildAuthenticationRecoveryPresentation: ConnectivityPresentationStage = (
       status: 'degraded',
       summary: 'Retrying authentication',
       detail: `${clusterLabel} is recovering from an authentication failure.${retryLabel}`,
+    };
+  }
+  return null;
+};
+
+/**
+ * A failing health check outranks what the app last learned from the cluster:
+ * overdue data is not still loading, and refused access is not a connection. While
+ * data is loading on time, one failed check does not make the cluster unreachable.
+ */
+const buildFailedHealthPresentation: ConnectivityPresentationStage = (
+  { lifecycleState, health, authState },
+  clusterLabel
+) => {
+  if (health !== 'degraded' || authState.hasError) {
+    return null;
+  }
+  if (lifecycleState === 'reconnecting' || lifecycleState === 'loading_slow') {
+    return unreachablePresentation(clusterLabel);
+  }
+  if (lifecycleState === 'ready' || lifecycleState === 'degraded') {
+    return {
+      status: 'degraded',
+      summary: 'Connection degraded',
+      detail: `${clusterLabel} is usable, but background health checks are reconnecting.`,
+      actionLabel: 'Refresh Now',
     };
   }
   return null;
@@ -171,7 +199,7 @@ const buildNamespacePresentation: ConnectivityPresentationStage = (
 };
 
 const buildSettledPresentation = (
-  { authState, health, isRefreshing }: ConnectivityPresentationInput,
+  { authState, isRefreshing }: ConnectivityPresentationInput,
   clusterLabel: string
 ): ConnectivityPresentation => {
   if (authState.hasError) {
@@ -185,19 +213,10 @@ const buildSettledPresentation = (
     };
   }
 
-  if (health === 'degraded') {
-    return {
-      status: 'degraded',
-      summary: 'Connection degraded',
-      detail: `${clusterLabel} is usable, but background health checks are reconnecting.`,
-      actionLabel: 'Refresh Now',
-    };
-  }
-
   return {
     status: isRefreshing ? 'refreshing' : 'healthy',
     summary: 'Ready',
-    detail: `${clusterLabel} is connected is ready to use.`,
+    detail: `${clusterLabel} is connected and ready to use.`,
     actionLabel: 'Refresh Now',
   };
 };
@@ -205,6 +224,7 @@ const buildSettledPresentation = (
 const CONNECTIVITY_PRESENTATION_STAGES: ConnectivityPresentationStage[] = [
   buildInactivePresentation,
   buildAuthenticationRecoveryPresentation,
+  buildFailedHealthPresentation,
   buildLifecyclePresentation,
   buildNamespacePresentation,
 ];

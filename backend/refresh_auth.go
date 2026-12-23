@@ -1,9 +1,11 @@
 package backend
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/internal/logsources"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 )
 
 // teardownClusterSubsystem stops the refresh subsystem for a specific cluster
@@ -12,50 +14,58 @@ func (a *RefreshCoordinator) teardownClusterSubsystem(clusterID string) {
 	if a == nil || clusterID == "" {
 		return
 	}
-
-	// Get and remove the subsystem for this cluster.
-	subsystem := a.takeRefreshSubsystem(clusterID)
-	if subsystem == nil {
+	if !a.teardownSubsystems(clusterID, func(*system.Subsystem) bool { return true }) {
 		// No routed subsystem; still stop any orphaned generation through the
 		// same reverse-order contract.
 		a.stopRefreshGenerationRuntimesForCluster(clusterID)
-		return
+	}
+}
+
+// teardownSubsystem leaves a newer subsystem of the cluster alone.
+func (a *RefreshCoordinator) teardownSubsystem(clusterID string, subsystem *system.Subsystem) {
+	a.teardownSubsystems(clusterID, func(routed *system.Subsystem) bool { return routed == subsystem })
+}
+
+func (a *RefreshCoordinator) teardownSubsystems(clusterID string, matches func(*system.Subsystem) bool) bool {
+	savedData := a.spillEpoch.Load()
+	subsystems, catalogs := a.withdrawClusters(func(id string, routed *system.Subsystem) bool {
+		return id == clusterID && matches(routed)
+	})
+	subsystem := subsystems[clusterID]
+	if subsystem == nil {
+		return false
 	}
 
 	a.logger.Info(fmt.Sprintf("Tearing down subsystem for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID)), logsources.Auth, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 
-	if aggregates := a.refreshAggregates.Load(); aggregates != nil {
-		subsystems, order := refreshSubsystemTopology(a.snapshotRefreshSubsystems())
-		_ = aggregates.Update(order, subsystems)
+	// Stop all feeds through the shared reverse-order generation contract, and spill this
+	// cluster's stores to disk once the subsystem is quiescent, so a re-warm re-paints them
+	// fast before its reflectors re-sync (the heap they hold is reclaimed by the governor's
+	// Cold action right after this returns). The maintained query stores give the instant
+	// warm-paint; the ingest stores (+ their RV) let each reflector resume from a delta
+	// instead of a full re-LIST.
+	a.stopObjectCatalogEntry(catalogs[clusterID])
+	save := func() {
+		a.discardOtherServersSpill(clusterID, subsystem.APIServer)
+		a.spillClusterStores(clusterID, subsystem)
+		a.spillClusterIngestStores(clusterID, subsystem)
 	}
-
-	// Stop all feeds through the shared reverse-order generation contract.
-	a.stopRefreshGenerationProducers(clusterID, subsystem)
-	retireRefreshGenerationReads(subsystem)
-
-	// Spill this cluster's stores to disk now that the subsystem is quiescent, so a re-warm
-	// re-paints them fast before its reflectors re-sync (the heap they hold is reclaimed by the
-	// governor's Cold action right after this returns). The maintained query stores give the
-	// instant warm-paint; the ingest stores (+ their RV) let each reflector resume from a
-	// delta instead of a full re-LIST.
-	a.spillClusterStores(clusterID, subsystem.Registry)
-	a.spillClusterIngestStores(clusterID, subsystem.IngestManager)
-	a.closeCooledClosers(clusterID, subsystem)
+	a.stopRefreshGenerationAfter(clusterID, subsystem, func() { a.spillUnlessReset(savedData, save) })
+	return true
 }
 
 // rebuildClusterSubsystem rebuilds the cluster clients and refresh subsystem
 // for a specific cluster after auth recovery. This rebuilds everything with
-// fresh credentials from the kubeconfig to pick up refreshed SSO tokens.
-func (a *RefreshCoordinator) rebuildClusterSubsystem(clusterID string) {
+// fresh credentials from the kubeconfig to pick up refreshed SSO tokens. The
+// caller runs it in the cluster's operation slot, so that an older rebuild cannot
+// replace the result of a newer one. It reports whether the new ones serve now.
+func (a *RefreshCoordinator) rebuildClusterSubsystem(ctx context.Context, clusterID string) (rebuilt bool) {
 	if a == nil || clusterID == "" {
-		return
+		return false
 	}
 	a.logger.Info(fmt.Sprintf("Rebuilding subsystem for cluster %s", a.clusterRuntime.clusterLabelForID(clusterID)), logsources.Auth, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	rebuild, ok := a.prepareClusterSubsystemRebuild(clusterID)
-	if !ok {
-		return
-	}
-	rebuild.run()
+	return ok && rebuild.run(ctx)
 }
 
 func (a *RefreshCoordinator) prepareClusterSubsystemRebuild(clusterID string) (clusterSubsystemRebuild, bool) {

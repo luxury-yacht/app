@@ -69,8 +69,20 @@ users:
 	require.Equal(t, 500, limiterBurst)
 }
 
+// connectClientsOnly connects the selections without starting data services.
+func connectClientsOnly(w *WorkspaceCoordinator, ctx context.Context, selections []kubeconfigSelection) error {
+	return connectClientsWith(w, ctx, selections, w.clusterRuntime.buildClusterClientsWithContext)
+}
+
+func connectClientsWith(w *WorkspaceCoordinator, ctx context.Context, selections []kubeconfigSelection, build clusterClientBuilder) error {
+	return w.connectClusters(ctx, selections, clusterConnection{
+		build: build,
+		start: func(context.Context, kubeconfigSelection) error { return nil },
+	})
+}
+
 // TestSyncClusterClientPool_CreatesClientsForNewSelections verifies that calling
-// syncClusterClientPoolWithContext with selections causes the corresponding entries
+// connectClusters with selections causes the corresponding entries
 // to appear in a.clusterClients.
 //
 // Because buildClusterClientsWithContext tries to load a real kubeconfig from disk,
@@ -115,7 +127,7 @@ func TestSyncClusterClientPool_CreatesClientsForNewSelections(t *testing.T) {
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 
 	// Call sync — both IDs already exist, so no build should happen.
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), selections)
+	err := connectClientsOnly(app.Workspace, context.Background(), selections)
 	require.NoError(t, err)
 
 	// Both entries should still be present.
@@ -162,7 +174,7 @@ func TestSyncClusterClientPool_RemovesStaleClients(t *testing.T) {
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 
 	// Sync with only cluster-a — cluster-b should be removed.
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), []kubeconfigSelection{selA})
+	err := connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{selA})
 	require.NoError(t, err)
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -200,7 +212,7 @@ func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 
 	// First sync — should be a no-op for the existing entry.
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), []kubeconfigSelection{sel})
+	err := connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{sel})
 	require.NoError(t, err)
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -209,7 +221,7 @@ func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 	require.Same(t, original, after1, "client pointer should be identical after first sync")
 
 	// Second sync — still the same pointer.
-	err = app.Workspace.syncClusterClientPoolWithContext(context.Background(), []kubeconfigSelection{sel})
+	err = connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{sel})
 	require.NoError(t, err)
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -236,7 +248,7 @@ func TestSyncClusterClientPool_EmptySelections(t *testing.T) {
 	}
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), nil)
+	err := connectClientsOnly(app.Workspace, context.Background(), nil)
 	require.NoError(t, err)
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -244,18 +256,10 @@ func TestSyncClusterClientPool_EmptySelections(t *testing.T) {
 	require.Len(t, app.ClusterRuntime.clusterClients, 0, "all clients should be removed with empty selections")
 }
 
-// TestSyncClusterClientPool_NilWorkspaceReturnsError verifies the nil-receiver guard.
-func TestSyncClusterClientPool_NilWorkspaceReturnsError(t *testing.T) {
-	var workspace *WorkspaceCoordinator
-	err := workspace.syncClusterClientPoolWithContext(context.Background(), nil)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "workspace coordinator is nil")
-}
-
 // TestSyncClusterClientPool_CancelledContextSkipsCreation verifies that a
 // pre-cancelled context causes the build to be silently skipped rather than
 // producing an error. runClusterOperation intentionally swallows context.Canceled
-// (treating cancellation as a clean abort), so syncClusterClientPoolWithContext
+// (treating cancellation as a clean abort), so connectClusters
 // returns nil — but no clients are actually created.
 func TestSyncClusterClientPool_CancelledContextSkipsCreation(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
@@ -276,7 +280,7 @@ func TestSyncClusterClientPool_CancelledContextSkipsCreation(t *testing.T) {
 
 	// runClusterOperation swallows context.Canceled, so sync returns nil even
 	// though no client was built.
-	err := app.Workspace.syncClusterClientPoolWithContext(ctx, []kubeconfigSelection{sel})
+	err := connectClientsOnly(app.Workspace, ctx, []kubeconfigSelection{sel})
 	require.NoError(t, err, "cancelled context is treated as clean abort, not error")
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -315,7 +319,7 @@ func TestSyncClusterClientPool_RemovalCleansUpShellAndPortForward(t *testing.T) 
 	})
 
 	// Sync with empty selections to remove the cluster.
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), nil)
+	err := connectClientsOnly(app.Workspace, context.Background(), nil)
 	require.NoError(t, err)
 
 	// Verify the port-forward session was cleaned up.
@@ -345,7 +349,7 @@ func TestSyncClusterClientPool_RemovalShutsDownAuthManager(t *testing.T) {
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 
 	// Sync with empty to remove — auth manager Shutdown will be called.
-	err := app.Workspace.syncClusterClientPoolWithContext(context.Background(), nil)
+	err := connectClientsOnly(app.Workspace, context.Background(), nil)
 	require.NoError(t, err)
 
 	app.ClusterRuntime.clusterClientsMu.Lock()
@@ -383,7 +387,7 @@ func TestSyncClusterClientPool_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = app.Workspace.syncClusterClientPoolWithContext(context.Background(), []kubeconfigSelection{sel})
+			_ = connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{sel})
 		}()
 	}
 	wg.Wait()
@@ -435,7 +439,7 @@ func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBu
 
 	result := make(chan error, 1)
 	go func() {
-		result <- app.Workspace.syncClusterClientPoolWithBuilder(context.Background(), []kubeconfigSelection{selA, selB}, build)
+		result <- connectClientsWith(app.Workspace, context.Background(), []kubeconfigSelection{selA, selB}, build)
 	}()
 
 	select {
@@ -454,7 +458,7 @@ func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBu
 
 func TestSyncClusterClientPoolValidatesBuilderAndSetsLifecycle(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	require.ErrorContains(t, app.Workspace.syncClusterClientPoolWithBuilder(context.Background(), nil, nil), "builder is nil")
+	require.ErrorContains(t, connectClientsWith(app.Workspace, context.Background(), nil, nil), "builder is nil")
 
 	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
 	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
@@ -462,7 +466,7 @@ func TestSyncClusterClientPoolValidatesBuilderAndSetsLifecycle(t *testing.T) {
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: selection.Path, Context: selection.Context}}
 	meta := clusterMetaForSelection(selection)
 
-	err := app.Workspace.syncClusterClientPoolWithBuilder(context.Background(), []kubeconfigSelection{selection}, func(
+	err := connectClientsWith(app.Workspace, context.Background(), []kubeconfigSelection{selection}, func(
 		_ context.Context,
 		selection kubeconfigSelection,
 		meta ClusterMeta,
@@ -521,4 +525,18 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, called)
 	})
+}
+
+// connectClusters makes the connected clusters match the selections and waits for
+// the result, which joins the failures.
+func (a *WorkspaceCoordinator) connectClusters(
+	ctx context.Context,
+	selections []kubeconfigSelection,
+	connection clusterConnection,
+) error {
+	attempts, err := a.startConnections(ctx, selections, connection)
+	if err != nil {
+		return err
+	}
+	return a.endConnections(ctx, attempts)
 }

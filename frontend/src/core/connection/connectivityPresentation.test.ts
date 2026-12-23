@@ -122,6 +122,24 @@ describe('buildConnectivityPresentation', () => {
     });
   });
 
+  // A failed health check outranks a claim that the cluster is connected. While data
+  // is still loading it is one missed check, which does not make a cluster unreachable.
+  it.each([
+    { lifecycleState: 'reconnecting' as const, summary: 'Reconnecting' },
+    { lifecycleState: 'connected' as const, summary: 'Starting data services' },
+    { lifecycleState: 'loading' as const, summary: 'Starting data services' },
+    { lifecycleState: 'loading_slow' as const, summary: 'Reconnecting' },
+    { lifecycleState: 'degraded' as const, summary: 'Connection degraded' },
+    { namespacesPermissionDenied: true, namespaceReady: false, summary: 'Connection degraded' },
+  ])(
+    'describes a cluster that fails its health checks: $summary (%j)',
+    ({ summary, ...overrides }) => {
+      expect(
+        buildConnectivityPresentation(createInput({ ...overrides, health: 'degraded' })).summary
+      ).toBe(summary);
+    }
+  );
+
   it('shows "No cluster selected" when there is no lifecycle state (untracked/none selected)', () => {
     const presentation = buildConnectivityPresentation({
       clusterId: undefined,

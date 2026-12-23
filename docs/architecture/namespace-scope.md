@@ -112,7 +112,8 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
 ## Scope-change convergence (the `cluster:scope:changed` event)
 
 - `WorkspaceCoordinator` persists through `PreferencesService`, then rebuilds the
-  cluster's subsystem through the coordinated selection-mutation path. Rapid
+  cluster's subsystem in that cluster's
+  [work slot](multi-cluster.md#open-and-selection-ordering). Rapid
   edits coalesce: a queued rebuild absorbs later edits; a started one queues a
   fresh rebuild.
 - The frontend must not refetch on save: the rebuild takes seconds and an

@@ -125,42 +125,6 @@ func (activation *refreshGenerationActivation) rollback() {
 	activation.refresh.stopRefreshGeneration(activation.clusterID, activation.subsystem)
 }
 
-func (a *RefreshCoordinator) startRefreshGenerations(
-	ctx context.Context,
-	subsystems map[string]*system.Subsystem,
-) (map[string]*refreshGenerationActivation, error) {
-	activations := make(map[string]*refreshGenerationActivation, len(subsystems))
-	for clusterID, subsystem := range subsystems {
-		activation, err := a.startRefreshGeneration(ctx, clusterID, subsystem)
-		if err != nil {
-			for _, started := range activations {
-				started.rollback()
-			}
-			for pendingID, pending := range subsystems {
-				if _, started := activations[pendingID]; started {
-					continue
-				}
-				a.stopRefreshGeneration(pendingID, pending)
-			}
-			return nil, err
-		}
-		activations[clusterID] = activation
-	}
-	return activations, nil
-}
-
-func commitRefreshGenerations(activations map[string]*refreshGenerationActivation) {
-	for _, activation := range activations {
-		activation.commit()
-	}
-}
-
-func rollbackRefreshGenerations(activations map[string]*refreshGenerationActivation) {
-	for _, activation := range activations {
-		activation.rollback()
-	}
-}
-
 func refreshGenerationRuntimeCancellations(runtime refreshGenerationRuntime) []context.CancelFunc {
 	cancellations := make([]context.CancelFunc, 0, 2)
 	if runtime.permissionCancel != nil {
@@ -259,11 +223,20 @@ func (a *RefreshCoordinator) stopRemainingRefreshGenerationRuntimes() {
 // or partially built subsystem generation. It is generation-aware so stopping
 // a replaced subsystem cannot cancel its routed replacement's revalidator.
 func (a *RefreshCoordinator) stopRefreshGeneration(clusterID string, subsystem *system.Subsystem) {
+	a.stopRefreshGenerationAfter(clusterID, subsystem, func() {})
+}
+
+// stopRefreshGenerationAfter lets save read the tables once they are quiescent, before
+// the files that cooled ones are served from are released.
+func (a *RefreshCoordinator) stopRefreshGenerationAfter(clusterID string, subsystem *system.Subsystem, save func()) {
 	if a == nil || subsystem == nil {
 		return
 	}
+	subsystem.StopMu.Lock()
+	defer subsystem.StopMu.Unlock()
 	a.stopRefreshGenerationProducers(clusterID, subsystem)
 	retireRefreshGenerationReads(subsystem)
+	save()
 	a.closeCooledClosers(clusterID, subsystem)
 }
 
@@ -330,8 +303,9 @@ func (a *RefreshCoordinator) shutdownRefreshGenerationManager(
 	}
 }
 
-// A revalidator belongs to one generation. Failed builds leave that generation
-// serving and revalidating; stale callbacks cannot replace a newer generation.
+// A revalidator belongs to one generation. Failed builds leave that generation serving
+// and revalidating, unless they read an edited kubeconfig (endFailed); stale callbacks
+// cannot replace a newer generation.
 func (a *RefreshCoordinator) rebuildForPermissionChange(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
 	if a == nil || clusterID == "" || expected == nil || ctx.Err() != nil {
 		return
@@ -346,7 +320,10 @@ func (a *RefreshCoordinator) rebuildForPermissionChange(ctx context.Context, clu
 }
 
 func (a *RefreshCoordinator) replacePermissionGeneration(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
-	if ctx.Err() != nil || a.getRefreshSubsystem(clusterID) != expected {
+	stillServed := func() bool {
+		return !errors.Is(ctx.Err(), context.Canceled) && a.getRefreshSubsystem(clusterID) == expected
+	}
+	if !stillServed() {
 		return
 	}
 	rebuild, ok := a.prepareClusterSubsystemRebuild(clusterID)
@@ -354,19 +331,16 @@ func (a *RefreshCoordinator) replacePermissionGeneration(ctx context.Context, cl
 		return
 	}
 	rebuild.failures = failures
-	clients, ok := rebuild.rebuildClients(ctx)
-	if !ok || ctx.Err() != nil || a.getRefreshSubsystem(clusterID) != expected {
-		return
-	}
-	next, ok := rebuild.buildSubsystem(ctx, clients)
-	if !ok {
-		return
-	}
-	if ctx.Err() != nil || a.getRefreshSubsystem(clusterID) != expected {
+	clients, next, ok := rebuild.build(ctx)
+	if !stillServed() {
 		a.stopRefreshGeneration(clusterID, next)
 		return
 	}
-	if rebuild.activateSubsystem(clients, next) && a.emitEventFn != nil {
+	if !ok || !rebuild.activate(clients, next) {
+		rebuild.endFailed(ctx, clients)
+		return
+	}
+	if a.emitEventFn != nil {
 		a.emitEventFn(clusterPermissionsChangedEventName, ClusterPermissionsChangedEvent{ClusterID: clusterID})
 	}
 }

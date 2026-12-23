@@ -17,26 +17,6 @@ import (
 	cgofake "k8s.io/client-go/kubernetes/fake"
 )
 
-func TestUpdateRefreshSubsystemSelectionsValidatesReceiverAndAllowsEmptySelection(t *testing.T) {
-	var nilRefresh *RefreshCoordinator
-	require.EqualError(t, nilRefresh.updateRefreshSubsystemSelections(context.Background(), nil), "refresh coordinator is nil")
-
-	refreshCoordinator := newRefreshCoordinatorTestFixture(t).Refresh
-	require.NoError(t, refreshCoordinator.updateRefreshSubsystemSelections(context.Background(), nil))
-}
-
-func TestApplyRefreshSelectionUpdateReportsClustersWhenRuntimeUnavailable(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.Refresh.stopRefreshRuntimeContext()
-
-	err := app.Refresh.applyRefreshSelectionUpdate(refreshSelectionPlan{
-		clusterOrder: []string{"cluster-a", "cluster-b"},
-	}, refreshSelectionUpdate{})
-	require.EqualError(t, err,
-		"refresh runtime unavailable while applying selection update for clusters cluster-a, cluster-b")
-}
-
 func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)

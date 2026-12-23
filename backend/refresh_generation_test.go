@@ -192,51 +192,6 @@ func TestRefreshGenerationStopCancelsOnlyCurrentSnapshotFlights(t *testing.T) {
 	require.True(t, service.canceled)
 }
 
-func TestRefreshGenerationBatchCommitAndRollback(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-	subsystems := map[string]*system.Subsystem{
-		"cluster-a": {Manager: refresh.NewManager(nil, nil, nil, nil, nil)},
-		"cluster-b": {Manager: refresh.NewManager(nil, nil, nil, nil, nil)},
-	}
-
-	activations, err := app.Refresh.startRefreshGenerations(context.Background(), subsystems)
-	require.NoError(t, err)
-	commitRefreshGenerations(activations)
-	require.Same(t, subsystems["cluster-a"], permissionRevalidationOwner(app.Refresh, "cluster-a"))
-	require.Same(t, subsystems["cluster-b"], permissionRevalidationOwner(app.Refresh, "cluster-b"))
-	for clusterID, subsystem := range subsystems {
-		app.Refresh.stopRefreshGeneration(clusterID, subsystem)
-	}
-
-	rollbackSubsystems := map[string]*system.Subsystem{
-		"cluster-c": {Manager: refresh.NewManager(nil, nil, nil, nil, nil)},
-		"cluster-d": {Manager: refresh.NewManager(nil, nil, nil, nil, nil)},
-	}
-	activations, err = app.Refresh.startRefreshGenerations(context.Background(), rollbackSubsystems)
-	require.NoError(t, err)
-	rollbackRefreshGenerations(activations)
-	require.Nil(t, permissionRevalidationOwner(app.Refresh, "cluster-c"))
-	require.Nil(t, permissionRevalidationOwner(app.Refresh, "cluster-d"))
-}
-
-func TestRefreshGenerationBatchStartFailureStopsEveryCandidate(t *testing.T) {
-	app := newWorkspaceCoordinatorTestFixture(t)
-	started := &system.Subsystem{Manager: refresh.NewManager(nil, nil, nil, nil, nil)}
-	startedPreparation, ok := started.BeginColdPreparation(context.Background(), app.Refresh.governorTime())
-	require.True(t, ok)
-	invalid := &system.Subsystem{}
-	invalidPreparation, ok := invalid.BeginColdPreparation(context.Background(), app.Refresh.governorTime())
-	require.True(t, ok)
-
-	_, err := app.Refresh.startRefreshGenerations(context.Background(), map[string]*system.Subsystem{
-		"cluster-a": started,
-		"cluster-b": invalid,
-	})
-	require.Error(t, err)
-	require.ErrorIs(t, startedPreparation.Err(), context.Canceled)
-	require.ErrorIs(t, invalidPreparation.Err(), context.Canceled)
-}
-
 func TestRefreshGenerationRuntimeReplacementIsGenerationScoped(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
@@ -368,7 +323,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 			}
 			t.Cleanup(func() {
 				app.Refresh.stopRefreshGeneration(clusterID, next)
-				app.Refresh.stopRefreshRuntimeContext()
+				app.Refresh.detachRefreshRuntimeContext()()
 				newRefreshSubsystemWithServices = originalBuilder
 			})
 			emitted := false

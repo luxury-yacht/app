@@ -143,6 +143,30 @@ describe('GlobalViewClusters', () => {
     expect(new Set(overviewReads())).toEqual(new Set([alpha.clusterId, beta.clusterId]));
   });
 
+  it('says which clusters stopped answering, whether or not they had loaded', async () => {
+    view = await app.mountApp();
+    await openGlobalClusters();
+
+    const health = backend.ClusterHealthState.ClusterHealthDegraded;
+    await app.setClusterState(alpha, { health });
+    await app.setClusterState(beta, {
+      health,
+      lifecycle: backend.ClusterLifecycleState.ClusterStateLoading,
+    });
+    expect(cellText('alpha', 'connection')).toBe('Connection degraded');
+    expect(cellText('beta', 'connection')).toBe('Loading');
+    await app.setClusterState(beta, {
+      health,
+      lifecycle: backend.ClusterLifecycleState.ClusterStateLoadingSlow,
+    });
+    expect(cellText('beta', 'connection')).toBe('Reconnecting');
+
+    await app.setClusterState(alpha, {
+      health: backend.ClusterHealthState.ClusterHealthHealthy,
+    });
+    expect(cellText('alpha', 'connection')).toBe('Ready');
+  });
+
   it('tells apart two clusters that share a name', async () => {
     const work = app.cluster({ name: 'work', context: 'alpha' });
     app.namespaces(work, ['default']);

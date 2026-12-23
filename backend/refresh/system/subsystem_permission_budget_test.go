@@ -53,7 +53,7 @@ func jsonResponse(req *http.Request, status int, body string) *http.Response {
 // connect. Only caller cancellation may abort construction.
 func TestSlowButHealthyPermissionReviewsStillBuildSubsystem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		transport := &slowAccessReviewTransport{latency: 2 * time.Second}
+		transport := &slowAccessReviewTransport{latency: 3 * time.Second}
 		restCfg := &rest.Config{Host: "https://slow-cluster.invalid", Transport: transport, QPS: -1}
 		client, err := kubernetes.NewForConfig(restCfg)
 		require.NoError(t, err)

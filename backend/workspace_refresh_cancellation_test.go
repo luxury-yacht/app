@@ -98,14 +98,14 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 					healthySelection := kubeconfigSelection{Path: selection.Path, Context: "healthy"}
 					healthyMeta := clusterMetaForSelection(healthySelection)
 					healthy = &clusterClients{meta: healthyMeta, kubeconfigPath: healthySelection.Path, kubeconfigContext: healthySelection.Context, client: fake.NewClientset()}
-					app.ClusterRuntime.replaceClusterClient(healthyMeta.ID, healthy)
+					app.ClusterRuntime.installClusterClient(context.Background(), clusterClientCreateTask{selection: healthySelection, meta: healthyMeta}, healthy)
 					result := w.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "app-a", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{healthySelection.String()}})
 					require.Empty(t, result.Error)
 					require.True(t, w.waitForSelectionMutationIdle(5*time.Second))
 					require.NotNil(t, app.Refresh.getRefreshSubsystem(healthyMeta.ID))
 					selected = append(selected, healthySelection.String())
 				}
-				app.ClusterRuntime.replaceClusterClient(meta.ID, &clusterClients{
+				app.ClusterRuntime.installClusterClient(context.Background(), clusterClientCreateTask{selection: selection, meta: meta}, &clusterClients{
 					meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context, client: client, restConfig: cfg,
 				})
 				opened := w.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "app-a", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: selected})

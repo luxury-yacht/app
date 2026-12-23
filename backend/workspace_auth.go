@@ -10,11 +10,8 @@ func (a *WorkspaceCoordinator) dispatchClusterAuthMutation(intent ClusterRuntime
 		return
 	}
 	reason := fmt.Sprintf("cluster-auth-%s:%s", command.mutation, a.clusterRuntime.clusterLabelForID(command.clusterID))
-	a.runSelectionMutationAsync(reason, func(_ *selectionMutation) error {
-		if !a.clusterRuntimeIntentIsCurrent(intent) {
-			return nil
-		}
-		return a.clusterRuntime.runQueuedClusterOperation(context.Background(), command.clusterID, func(opCtx context.Context) error {
+	a.runSelectionWorkInBackground(reason, func() error {
+		return a.clusterRuntime.runQueuedClusterOperation(a.CtxOrBackground(), command.clusterID, func(opCtx context.Context) error {
 			if !a.clusterRuntimeIntentIsCurrent(intent) {
 				return nil
 			}
@@ -29,7 +26,7 @@ func (a *WorkspaceCoordinator) executeClusterAuthMutation(ctx context.Context, c
 	}
 	switch command.mutation {
 	case clusterAuthMutationRebuild:
-		a.refresh.rebuildClusterSubsystem(command.clusterID)
+		a.refresh.rebuildClusterSubsystem(ctx, command.clusterID)
 	case clusterAuthMutationTeardown:
 		a.refresh.teardownClusterSubsystem(command.clusterID)
 	default:

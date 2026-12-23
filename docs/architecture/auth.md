@@ -64,13 +64,16 @@ Rules:
 - The blocking auth overlay appears only for confirmed auth verdicts (settled
   `invalid`, or a probe rejected by the cluster), with one message and a
   next-recheck countdown. Connectivity recovery shows as "Reconnecting" in the
-  connectivity indicator.
+  connectivity indicator, as does a cluster whose data services cannot start, or
+  whose data is overdue while its health checks fail.
 - Recovery probes always build a fresh client from kubeconfig, never through the
   cluster's wrapped transport, which blocks requests while auth is not valid.
 - Expected auth and connectivity outcomes stay in the local log and lifecycle
   UI, not Sentry. Suppression uses only positively recognized conditions;
   unrelated errors and client-side `context.DeadlineExceeded` stay reportable
-  even though a deadline is a connectivity verdict for recovery.
+  even though a deadline is a connectivity verdict for recovery. The time limit on
+  starting one cluster's data services is recognized: it means that the cluster
+  did not answer in time.
 
 ### Startup and credential-helper diagnostics
 
@@ -114,8 +117,8 @@ manager stays valid, and `RetryClusterAuth` no-ops. Pinned by
   process-level context; recovery may then establish that shared refresh context
   and heartbeat before scheduling the rebuilt manager.
 - A deliberately stopped process runtime is a teardown boundary: recovery aborts
-  before publishing the rebuilt subsystem, and only normal selection setup may
-  reopen the runtime.
+  before publishing the rebuilt subsystem. Only an open cluster that connects or
+  becomes `reconnecting` may reopen the runtime.
 - Failure to schedule the rebuilt manager aborts publication; aggregate routing
   and catalog collection never expose an unscheduled subsystem.
 - Informer/ingest startup then runs concurrently with readiness gates; the

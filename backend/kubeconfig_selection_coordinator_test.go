@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 )
 
@@ -78,18 +79,19 @@ func TestRunSelectionMutationSupersededGenerationCancelsPriorContext(t *testing.
 	require.NoError(t, <-firstErrCh)
 }
 
-func TestHandleClusterAuthStateChangeUsesSelectionMutationBoundary(t *testing.T) {
+// A connection in progress holds the selection lock, possibly for minutes.
+func TestLostLoginStopsItsClusterDuringAnotherConnection(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Refresh.setRefreshSubsystem("cluster-a", &system.Subsystem{})
 	before := app.Workspace.selectionGeneration.Load()
+	app.Workspace.selectionMutationMu.Lock()
+	defer app.Workspace.selectionMutationMu.Unlock()
 
 	app.ClusterRuntime.handleClusterAuthStateChange("cluster-a", authstate.StateRecovering, authstate.FailureDiagnostic{Reason: "unit-test"})
 	for _, intent := range app.ClusterRuntime.intents.Drain() {
 		app.Workspace.consumeClusterRuntimeIntent(intent)
 	}
 
-	require.Eventually(t, func() bool {
-		diagnostics, err := app.Workspace.GetSelectionDiagnostics()
-		return err == nil && diagnostics.LastReason == "cluster-auth-teardown:cluster-a"
-	}, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return app.Refresh.getRefreshSubsystem("cluster-a") == nil }, time.Second, 10*time.Millisecond)
 	require.Equal(t, before, app.Workspace.selectionGeneration.Load(), "auth teardown must preserve connection generations")
 }

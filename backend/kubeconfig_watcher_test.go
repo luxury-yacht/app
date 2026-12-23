@@ -260,7 +260,9 @@ func TestClassifyChangedKubeconfigClusterCoversEveryDisposition(t *testing.T) {
 	}))
 }
 
-func TestDeselectClusters_AbortsOnReconciliationFailure(t *testing.T) {
+// A cluster whose kubeconfig is gone must close, even while the data services of
+// another open cluster cannot start.
+func TestDeselectClustersDoesNotDependOnOtherClusters(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
@@ -282,13 +284,9 @@ func TestDeselectClusters_AbortsOnReconciliationFailure(t *testing.T) {
 	}
 	app.Preferences.appSettings = &AppSettings{SelectedKubeconfigs: []string{"/path/a:ctx-a", "/path/b:ctx-b"}}
 
-	// Force updateRefreshSubsystemSelections to take the setupRefreshSubsystem path and fail.
-	app.Refresh.refreshAggregates.Store(nil)
-	app.Refresh.refreshService.Store(nil)
-	setRefreshRuntimeContextForTest(app.Refresh, nil)
 	originalBuilder := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
-		return nil, errors.New("forced refresh reconciliation failure")
+		return nil, errors.New("the other cluster cannot start")
 	}
 	t.Cleanup(func() { newRefreshSubsystemWithServices = originalBuilder })
 
@@ -296,12 +294,10 @@ func TestDeselectClusters_AbortsOnReconciliationFailure(t *testing.T) {
 	app.Workspace.deselectClusters([]string{clusterIDOf("/path/b:ctx-b")})
 	app.Workspace.selectionMutationMu.Unlock()
 
-	assert.Equal(t, []string{"/path/a:ctx-a", "/path/b:ctx-b"}, app.Workspace.GetSelectedKubeconfigs())
-	_, aOK := app.ClusterRuntime.clusterClients[clusterIDOf("/path/a:ctx-a")]
-	_, bOK := app.ClusterRuntime.clusterClients[clusterIDOf("/path/b:ctx-b")]
-	assert.True(t, aOK)
-	assert.True(t, bOK)
-	require.Len(t, app.Preferences.appSettings.SelectedKubeconfigs, 2)
+	require.Equal(t, []string{"/path/a:ctx-a"}, app.Workspace.GetSelectedKubeconfigs())
+	require.NotNil(t, app.ClusterRuntime.clusterClientsForID(clusterIDOf("/path/a:ctx-a")))
+	require.Nil(t, app.ClusterRuntime.clusterClientsForID(clusterIDOf("/path/b:ctx-b")))
+	require.Equal(t, []string{"/path/a:ctx-a"}, app.Preferences.appSettings.SelectedKubeconfigs)
 }
 
 func TestKubeconfigWatcherMergedSearchPathsPreserveFilenameAdmission(t *testing.T) {

@@ -145,25 +145,51 @@ Owner map and dependency directions: [backend-services](backend-services.md).
 
 ### Open and selection ordering
 
-- Commands in the selection queue follow one of four policies
-  (`kubeconfig_selection_coordinator.go`). *Replacing* the process tab set
-  cancels the connection in progress, and only a newer replacement may drop it
-  while it waits. *Preempting* settings commands (search paths) also cancel it
-  but always run. A window's *tab changes* run in order and cancel it only when
-  they change the process tab set. Other *ordered* work (kubeconfig file changes,
-  transport rebuilds) waits its turn and always runs.
+- Commands run one at a time in the selection queue, but none of them waits for
+  a cluster that is connecting. The policy of a command
+  (`selectionQueuePolicy`) says what happens to the connection in progress:
+
+  | Policy | Used for | Connection in progress |
+  | --- | --- | --- |
+  | Replacing | The process tab set | Cancelled |
+  | Preempting | Search paths | Cancelled |
+  | Tab change | A window's tabs | Cancelled |
+  | Ordered | Window and panel ownership, a kubeconfig context that is gone | Goes on outside the queue; closing the tab of that context then cancels it |
+  | Connect | The rest of a connection that was cut short | Waited for |
+
+  Every command runs, except that a newer replacement drops an older one that is
+  still waiting.
 - Connection work that is cut short queues the rest itself
   (`executeSelectionChangeWork`), so no command has to. It is cut short when it is
   cancelled, when a newer command makes it obsolete, or when a command is already
-  waiting as it starts, so opening or closing a tab never waits for a slow
-  cluster. One such job is queued at a time, and it does nothing once another
-  command has connected the open clusters. Startup connects outside the queue: it
-  queues that job when it is cancelled, but only work in the queue may decide that
-  nothing is left to connect. A connection that failed, rather than being cut
-  short, is not retried.
-- A cluster operation's time limit covers its work, not its wait for another
-  operation on the same cluster; queued work therefore still runs after a slow
-  one.
+  waiting as it starts. A cancelled connection leaves the queue at once, even when a
+  credential helper ignores the cancellation; what the helper returns later is
+  discarded. One such job is queued at a time, and it does nothing once another
+  command has connected the open clusters. Startup and an edited kubeconfig connect
+  outside the queue: they queue that job when they are cancelled, unless newer
+  connection work has run since (`continueConnections`), and only work in the queue
+  may decide that nothing is left to connect. A client build that failed, rather
+  than being cut short, is not retried.
+- Work on one connected cluster (kubeconfig edits, transport rebuilds, login
+  recovery or loss, namespace scope) runs in the background and not in the
+  selection queue, so no tab command waits for it.
+- Each cluster has one work slot (`clusterOperationCoordinator`), and everything
+  that builds its clients or data services runs in it, so an older result never
+  replaces a newer one. How work enters depends on what it is:
+
+  | Work | When the cluster is busy |
+  | --- | --- |
+  | Client build, kubeconfig edit | Ends the older work, but waits for a credential helper, which cannot be interrupted |
+  | Starting data services after a client build | Waits; newer work ends it |
+  | Login recovery or loss, namespace scope change | Waits; no other work ends it |
+  | Transport rebuild, permission revalidation, reconnect loop | Skipped |
+
+  Work that is cancelled before it enters ends nothing. The governor does not use the
+  slot: moving a cluster out of memory excludes only the final stop of the same data
+  services (`Subsystem.StopMu`). Closing the tab ends all work in the slot. The time
+  limit covers the work, not the wait. A client build that reaches it keeps its clients
+  (`timedOutOnInit`), and like data services that reach it, leaves the cluster
+  `reconnecting`.
 - Selection acknowledgement follows the membership and restart-selection
   commit, before connecting; the connection work after it stays inside the
   serialized mutation and shutdown drain.
@@ -223,27 +249,59 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   waiting for the selection mutation; ownership changes that leave the union
   unchanged keep in-flight authentication.
 - Admitted tabs report later connection failure through lifecycle state and
-  selection diagnostics. Client construction records failure per cluster and
-  collects batch errors without cancelling healthy siblings; open, close,
-  release, pruning, and startup share that failure owner.
+  selection diagnostics. Open, close, release, and startup share
+  `startConnections`, which connects each cluster on its own: build its clients,
+  then start and publish its data services. A quick cluster serves its data while
+  a slow one still connects, and a failure stays with its cluster.
+- The connection owns a cluster's data services until its first attempt to start
+  them ends. Then the governor and the rebuild paths own them, or the reconnect
+  loop when the attempt failed. The governor therefore leaves a `connecting`,
+  `connected`, or `reconnecting` cluster alone, and a later selection change
+  leaves a loaded, cooled, or `reconnecting` cluster alone.
+- A cluster whose first data services cannot start, because it does not answer, is
+  `reconnecting`, never `ready`. `clusterReconnector` asks it every
+  `ClusterReconnectInterval` through its current clients and rebuilds it once it
+  answers. Clients that lag behind the kubeconfig (`clientsAreOutdated`) are not asked,
+  because the server they know may be gone: the loop builds new ones. The same loop
+  re-warms a cooled cluster that the user returns to (`reconnectSoon` wakes it at
+  once); until the cluster answers, its retained data stays on screen. The loop skips a cluster that waits for a login, because the
+  login starts its data services. It does not use the health check, which a
+  working API server can fail. The loop belongs to the refresh runtime, which is
+  open whenever a cluster is `reconnecting`.
+- Clients are replaced only while the tab they were built for is still open
+  (`replaceClusterClient`). A tab that was closed and opened again is another one.
 - Discovery checks a tab when a window opens it. An open tab stays valid when
   its kubeconfig later goes missing or unreadable, so it never blocks opening or
   closing another cluster.
 - A kubeconfig file change is matched to open tabs, not to connected clients.
-  Discovery runs at once under its own lock; then, in the queue, tabs whose
-  context is gone close, connected clusters that read the file rebuild, and
-  open tabs without a client connect. Replacing or renaming the file's folder
-  counts as a change to the file. The queued part runs in the background, so a
-  slow connection holds up no other cluster event, and changes that arrive while
-  it waits are handled together. It preempts instead of waiting when the tab it
-  affects is itself connecting, at most once every
-  `KubeconfigConnectionRestartInterval` for each file, because a credential
-  helper can write its file on every attempt. A second edit within that time
-  waits for the attempt to end.
-- Refresh publication proceeds with the installed clients when another build
-  fails; with none left it retires the previous refresh runtime. Failed tabs stay
-  admitted and unavailable until their kubeconfig file changes, or until they are
-  closed and reopened; refreshing cannot rebuild missing clients.
+  Discovery runs at once under its own lock. Each open cluster whose own entries
+  changed then reconnects at once in its own slot, whether it has clients or not
+  (`reconnectEditedCluster`), so an edit neither waits for nor restarts another
+  cluster's connection. A cluster that was serving is `reconnecting` until it loads
+  again, because the file can name another server now. Only tabs whose context is
+  gone close in the queue. Replacing or renaming the file's folder counts as a change
+  to the file.
+- A cluster's entries are its context, server, and user, with the contents of the
+  certificate authority file (`kubeconfigEntries`), as its latest client build read
+  them. A renewed client certificate is no change, because client-go reads its file
+  again by itself. While a file that they name is missing, the kubeconfig counts as
+  unreadable. A change that leaves them as they were restarts nothing: a
+  credential helper can write its kubeconfig each time its cluster connects, and other
+  programs add contexts to a shared file. A build that failed forgets them, so saving
+  the file again retries it.
+- Any rebuild can be the first to read an edit, and the report of the edit is then
+  ignored. Clients therefore carry the entries they were built from, and a rebuild that
+  read others applies them even when it fails (`endFailed`): it ends the old data
+  services and leaves the cluster to the reconnect loop. A cancelled one leaves them to
+  the work that cancelled it, or to the re-warm of a cluster that was cooled meanwhile.
+- Entries that do change each time are applied at most once every
+  `KubeconfigChangeInterval` per file. A later change within that time is applied
+  when it is over, and the interval doubles up to `KubeconfigChangeMaxInterval` while
+  changes keep coming, so that a slow cluster can finish loading in between.
+- When no cluster has clients left, the refresh runtime stops
+  (`stopWithoutClusters`). A tab whose clients could not be built stays admitted and
+  `disconnected` until its kubeconfig file changes, another connection command runs,
+  or it is closed and reopened; refreshing cannot rebuild missing clients.
 - Discovery and preflight propagate the connection context so cancellation
   drains their HTTP requests.
 - Closing a canceled connection removes lifecycle and API-diagnostics entries
@@ -255,11 +313,10 @@ Owner map and dependency directions: [backend-services](backend-services.md).
 
 - Startup runs `PreferencesService.EnsureLoadedForStartup` before entering the
   selection mutation, then restores the immutable selected-kubeconfig snapshot
-  inside it. Client
-  preflight runs outside the lock with that generation's cancellation context,
-  so a newer selection can cancel it without waiting on an unreachable API
-  server; success re-enters the boundary before publishing refresh and catalog
-  state. Startup connection work never holds the native runtime-ready callback.
+  inside it. The connections run outside the lock with that generation's
+  cancellation context, so a newer selection can cancel them without waiting on
+  an unreachable API server. Startup connection work never holds the native
+  runtime-ready callback.
 - Search-path changes persist first, have Cluster Runtime retarget the watcher
   and rediscover, classify removed selections, then reconcile refresh,
   selections, clients/auth, operations, projection state, and the persisted
@@ -300,8 +357,9 @@ Global workspace rules (entry/exit, staged links, fan-out) live in
   touches only its lease, never cycling survivors' leases or startup fetches.
   Global table persistence, pagination, and replay-cache ids are fixed per
   Global view, never derived from membership.
-- Lifecycle and confirmed auth failures stay per row (ready, loading,
-  reconnecting, disconnected, auth-required together); no overview refresh
+- Lifecycle, failed health checks, and confirmed auth failures stay per row
+  (ready, loading, reconnecting, connection degraded, disconnected, auth-required
+  together); no overview refresh
   starts for a cluster whose lifecycle cannot activate that domain.
 - Only the Cluster link is interactive: it prepares the destination's
   navigation and sidebar, activates its kubeconfig, and opens its Overview. The

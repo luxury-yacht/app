@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"k8s.io/client-go/rest"
+
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/refresh/domain"
-	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 )
 
@@ -35,31 +36,60 @@ func (a *RefreshCoordinator) spillRootDir() (string, error) {
 	return filepath.Join(base, "spill"), nil
 }
 
-// clusterSpillDir is the per-cluster spill directory. The clusterID is hashed so an
-// arbitrary identifier is filesystem-safe and one cluster's files never collide with
-// another's.
-func (a *RefreshCoordinator) clusterSpillDir(clusterID string) (string, error) {
+// apiServerIdentity names the API server a client reads. A cluster ID is only the
+// kubeconfig path and context, so it does not change when that context is pointed at
+// another server or the cluster behind it is recreated (a new certificate authority).
+func apiServerIdentity(config *rest.Config) string {
+	if config == nil {
+		return ""
+	}
+	authority := config.CAData
+	if len(authority) == 0 && config.CAFile != "" {
+		authority, _ = os.ReadFile(config.CAFile)
+	}
+	return config.Host + "\n" + string(authority)
+}
+
+// clusterSpillDir is the spill directory for what one API server supplied to a cluster.
+// Both names are hashed so an arbitrary identifier is filesystem-safe and one cluster's
+// files never collide with another's.
+func (a *RefreshCoordinator) clusterSpillDir(clusterID, apiServer string) (string, error) {
 	root, err := a.spillRootDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, hashClusterID(clusterID)), nil
+	return filepath.Join(root, hashDirName(clusterID), hashDirName(apiServer)), nil
+}
+
+// discardOtherServersSpill deletes what the cluster saved from any other API server, so
+// that a kubeconfig whose server keeps changing does not fill the disk. Best-effort.
+func (a *RefreshCoordinator) discardOtherServersSpill(clusterID, apiServer string) {
+	current, err := a.clusterSpillDir(clusterID, apiServer)
+	if err != nil {
+		return
+	}
+	saved, _ := os.ReadDir(filepath.Dir(current))
+	for _, entry := range saved {
+		if entry.Name() != filepath.Base(current) {
+			_ = os.RemoveAll(filepath.Join(filepath.Dir(current), entry.Name()))
+		}
+	}
 }
 
 // clusterIngestSpillDir is the per-cluster directory for the ingest stores' Bundle spill — a
 // subdir of clusterSpillDir, so the stage-2 format-version guard (which clears the whole spill
 // root on an app upgrade) covers it too, keeping the maintained and ingest spills in lockstep.
-func (a *RefreshCoordinator) clusterIngestSpillDir(clusterID string) (string, error) {
-	dir, err := a.clusterSpillDir(clusterID)
+func (a *RefreshCoordinator) clusterIngestSpillDir(clusterID, apiServer string) (string, error) {
+	dir, err := a.clusterSpillDir(clusterID, apiServer)
 	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, "ingest"), nil
 }
 
-// hashClusterID renders a stable, filesystem-safe directory name for a clusterID.
-func hashClusterID(clusterID string) string {
-	sum := sha256.Sum256([]byte(clusterID))
+// hashDirName renders a stable, filesystem-safe directory name for an identifier.
+func hashDirName(identifier string) string {
+	sum := sha256.Sum256([]byte(identifier))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -123,16 +153,29 @@ func (a *RefreshCoordinator) resetSpillRootForFormat() {
 // spillClusterStores flushes a cluster's maintained stores to its spill directory before
 // its heap is reclaimed on Cold, so a re-warm can re-paint them fast. Best-effort: a spill
 // failure must not block teardown (the cluster simply re-syncs from scratch on re-warm).
-func (a *RefreshCoordinator) spillClusterStores(clusterID string, reg *domain.Registry) {
-	if a == nil || reg == nil {
+func (a *RefreshCoordinator) spillClusterStores(clusterID string, subsystem *system.Subsystem) {
+	if a == nil || subsystem == nil || subsystem.Registry == nil {
 		return
 	}
-	dir, err := a.clusterSpillDir(clusterID)
+	dir, err := a.clusterSpillDir(clusterID, subsystem.APIServer)
 	if err != nil {
 		return
 	}
-	if err := reg.SpillMaintainedStores(dir); err != nil && a.logger != nil {
+	if err := subsystem.Registry.SpillMaintainedStores(dir); err != nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("spill maintained stores for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
+	}
+}
+
+// errSavedDataReset reports a factory reset that came while a cluster was moved to its files.
+var errSavedDataReset = errors.New("the saved data was reset")
+
+// spillUnlessReset writes data of a cluster that is being stopped or cooled. A factory reset
+// since the epoch was read has deleted all saved data, and this must not come back.
+func (a *RefreshCoordinator) spillUnlessReset(epoch uint64, spill func()) {
+	a.spillMu.RLock()
+	defer a.spillMu.RUnlock()
+	if a.spillEpoch.Load() == epoch {
+		spill()
 	}
 }
 
@@ -149,11 +192,11 @@ func (a *RefreshCoordinator) restoreClusterSpill(ctx context.Context, clusterID 
 	if a == nil || subsystem == nil || subsystem.Registry == nil || subsystem.IngestManager == nil {
 		return ctx.Err()
 	}
-	dir, err := a.clusterSpillDir(clusterID)
+	dir, err := a.clusterSpillDir(clusterID, subsystem.APIServer)
 	if err != nil {
 		return ctx.Err()
 	}
-	ingestDir, err := a.clusterIngestSpillDir(clusterID)
+	ingestDir, err := a.clusterIngestSpillDir(clusterID, subsystem.APIServer)
 	if err != nil {
 		return ctx.Err()
 	}
@@ -166,15 +209,15 @@ func (a *RefreshCoordinator) restoreClusterSpill(ctx context.Context, clusterID 
 // spillClusterIngestStores flushes a cluster's ingest stores (the projected Bundles + their
 // per-GVR resourceVersion) on Cold, so a re-warm can resume each watch from the persisted RV
 // (delta) instead of a full re-LIST. Best-effort: a failure just means that kind full-syncs.
-func (a *RefreshCoordinator) spillClusterIngestStores(clusterID string, im *ingest.IngestManager) {
-	if a == nil || im == nil {
+func (a *RefreshCoordinator) spillClusterIngestStores(clusterID string, subsystem *system.Subsystem) {
+	if a == nil || subsystem == nil || subsystem.IngestManager == nil {
 		return
 	}
-	dir, err := a.clusterIngestSpillDir(clusterID)
+	dir, err := a.clusterIngestSpillDir(clusterID, subsystem.APIServer)
 	if err != nil {
 		return
 	}
-	if err := im.SpillStores(dir); err != nil && a.logger != nil {
+	if err := subsystem.IngestManager.SpillStores(dir); err != nil && a.logger != nil {
 		a.logger.Warn(fmt.Sprintf("spill ingest stores for cluster %s: %v", a.clusterRuntime.clusterLabelForID(clusterID), err), logsources.Refresh, clusterID, a.clusterRuntime.clusterNameForID(clusterID))
 	}
 }
@@ -183,8 +226,8 @@ func (a *RefreshCoordinator) spillClusterIngestStores(clusterID string, im *inge
 // files live in. It is a subdir of clusterSpillDir, so the stage-2 format-version guard (which
 // clears the whole spill root on app upgrade) covers it too, and it never collides with the
 // columnar warm-paint spill files in the parent directory.
-func (a *RefreshCoordinator) clusterCooledMmapDir(clusterID string) (string, error) {
-	dir, err := a.clusterSpillDir(clusterID)
+func (a *RefreshCoordinator) clusterCooledMmapDir(clusterID, apiServer string) (string, error) {
+	dir, err := a.clusterSpillDir(clusterID, apiServer)
 	if err != nil {
 		return "", err
 	}

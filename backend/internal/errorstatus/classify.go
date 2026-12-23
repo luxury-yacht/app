@@ -42,6 +42,26 @@ func Classify(err error) Status {
 	return status
 }
 
+// ClusterAnswered reports whether the API server itself decided the request. It
+// did not when the connection failed, when a proxy or sign-in page replied, when
+// the credentials were not accepted, or when the server was too busy to decide.
+func ClusterAnswered(err error) bool {
+	if err == nil {
+		return true
+	}
+	var api apierrors.APIStatus
+	if !errors.As(err, &api) {
+		return false
+	}
+	switch Classify(err).Reason {
+	case ReasonUnauthorized, ReasonTooManyRequests, ReasonTimeout, ReasonServerTimeout,
+		ReasonInternalError, ReasonServiceUnavailable, ReasonUnknown:
+		return false
+	default:
+		return true
+	}
+}
+
 func classifyReason(status *Status, err error) {
 	if details, ok := PermissionDeniedOf(err); ok {
 		status.withReason(ReasonForbidden)

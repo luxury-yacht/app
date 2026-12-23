@@ -85,11 +85,11 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 
 	switch path {
 	case "startup":
-		require.NoError(t, app.Refresh.setupRefreshSubsystemForSelections(context.Background(), selections))
+		startPublicationTestClusters(t, app.Refresh, selections)
 	case "selector", "sibling-auth-recovery":
-		require.NoError(t, app.Refresh.setupRefreshSubsystemForSelections(context.Background(), selections[:1]))
+		startPublicationTestClusters(t, app.Refresh, selections[:1])
 		if path == "selector" {
-			require.NoError(t, app.Refresh.updateRefreshSubsystemSelections(context.Background(), selections))
+			startPublicationTestClusters(t, app.Refresh, selections)
 		} else {
 			activatePublicationTestCluster(t, app.Refresh, selections[1], app.ClusterRuntime.clusterClientsForID(ids[1]))
 		}
@@ -113,13 +113,20 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 	}
 }
 
+func startPublicationTestClusters(t *testing.T, coordinator *RefreshCoordinator, selections []kubeconfigSelection) {
+	t.Helper()
+	for _, selection := range selections {
+		require.NoError(t, coordinator.startClusterSubsystem(context.Background(), selection))
+	}
+}
+
 func activatePublicationTestCluster(t *testing.T, coordinator *RefreshCoordinator, selection kubeconfigSelection, clients *clusterClients) {
 	t.Helper()
 	coordinator.clusterRuntime.setClusterLifecycleState(clients.meta.ID, ClusterStateAuthFailed)
-	subsystem, err := coordinator.buildRefreshSubsystemForSelection(context.Background(), selection, clients, clients.meta)
+	subsystem, err := coordinator.buildRefreshSubsystemForSelection(context.Background(), clients, clients.meta)
 	require.NoError(t, err)
-	rebuild := clusterSubsystemRebuild{refresh: coordinator, clusterID: clients.meta.ID, selection: selection}
-	require.True(t, rebuild.activateSubsystem(clients, subsystem))
+	rebuild := clusterSubsystemRebuild{refresh: coordinator, clusterID: clients.meta.ID, selection: selection, oldClients: clients}
+	require.NoError(t, rebuild.activateSubsystem(clients, subsystem))
 }
 
 func namespacePublicationResponse(coordinator *RefreshCoordinator, id string) *httptest.ResponseRecorder {
@@ -159,16 +166,20 @@ func TestFailedRefreshPublicationDoesNotAdvertiseLoading(t *testing.T) {
 
 			if failure == "recovery-routing" {
 				rebuild := clusterSubsystemRebuild{refresh: app.Refresh, clusterID: meta.ID}
-				require.False(t, rebuild.bootstrapRefreshRouting(nil, nil))
+				require.Error(t, rebuild.bootstrapRefreshRouting(nil, nil))
 			} else {
-				err := app.Refresh.setupRefreshSubsystemForSelections(context.Background(), []kubeconfigSelection{selection})
+				err := app.Refresh.startClusterSubsystem(context.Background(), selection)
 				if failure == "authentication" {
 					require.NoError(t, err, "auth failures remain recoverable")
 				} else {
 					require.Error(t, err)
 				}
 			}
-			require.Equal(t, ClusterStateAuthFailed, app.ClusterRuntime.clusterLifecycleState(meta.ID))
+			want := ClusterStateAuthFailed
+			if failure == "construction" || failure == "manager-start" {
+				want = ClusterStateReconnecting
+			}
+			require.Equal(t, want, app.ClusterRuntime.clusterLifecycleState(meta.ID))
 			require.Equal(t, http.StatusServiceUnavailable, namespacePublicationResponse(app.Refresh, meta.ID).Code)
 		})
 	}
