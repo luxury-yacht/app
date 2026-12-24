@@ -320,7 +320,8 @@ export function computeHelmValuesOverrideMarks(
   view: HelmValuesMarkedView
 ): HelmValuesOverrideMarks {
   const lineCounter = new YAML.LineCounter();
-  const doc = YAML.parseDocument(text, { lineCounter, version: '1.1' });
+  // The app printed this text, so no key repeats, and the check for that is slow on large values.
+  const doc = YAML.parseDocument(text, { lineCounter, version: '1.1', uniqueKeys: false });
   const subchartPaths = view === 'merged' ? (values.subchartPaths ?? []) : [];
   const context: MarkContext = {
     values,

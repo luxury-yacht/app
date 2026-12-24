@@ -70,11 +70,79 @@ const SERVER_YAML = {
   ],
 } satisfies YAML.ParseOptions & YAML.DocumentOptions & YAML.SchemaOptions;
 
-export const parseKubernetesYaml = (text: string, options?: ReadOptions) =>
-  YAML.parseDocument(text, { ...SERVER_YAML, ...options });
+const hasRepeatedKey = (document: YAML.Document.Parsed): boolean => {
+  let repeated = false;
+  YAML.visit(document, {
+    Map: (_key, { items }) => {
+      const keys = items.map(({ key }) => (YAML.isScalar(key) ? key.value : key));
+      repeated = new Set(keys).size < keys.length;
+      return repeated ? YAML.visit.BREAK : undefined;
+    },
+  });
+  return repeated;
+};
 
-export const parseKubernetesYamlDocuments = (text: string) =>
-  YAML.parseAllDocuments(text, SERVER_YAML);
+// The library looks for a repeated key by comparing each key with every one
+// before it, which takes seconds on a ConfigMap with thousands of keys. So it
+// reads without that check, and only again with it, for its error message,
+// when a key is repeated.
+const FAST_READ = { ...SERVER_YAML, uniqueKeys: false } satisfies YAML.ParseOptions &
+  YAML.DocumentOptions &
+  YAML.SchemaOptions;
+
+export const parseKubernetesYaml = (text: string, options?: ReadOptions) => {
+  const document = YAML.parseDocument(text, { ...FAST_READ, ...options });
+  return hasRepeatedKey(document)
+    ? YAML.parseDocument(text, { ...SERVER_YAML, ...options })
+    : document;
+};
+
+export const parseKubernetesYamlDocuments = (text: string) => {
+  const documents = YAML.parseAllDocuments(text, FAST_READ);
+  return documents.some(hasRepeatedKey) ? YAML.parseAllDocuments(text, SERVER_YAML) : documents;
+};
 
 export const printKubernetesYaml = (document: YAML.Document): string =>
   document.toString(YAML_STRINGIFY_OPTIONS);
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * An object's values as the server stores them: it keeps no empty labels or
+ * annotations, such as the `labels:` line left after its last entry is deleted.
+ */
+export const storedValues = (object: unknown): unknown => {
+  if (!isRecord(object) || !isRecord(object.metadata)) {
+    return object;
+  }
+  const metadata = Object.entries(object.metadata).filter(
+    ([field, value]) =>
+      !['labels', 'annotations'].includes(field) ||
+      (value !== null && !(isRecord(value) && Object.keys(value).length === 0))
+  );
+  return { ...object, metadata: Object.fromEntries(metadata) };
+};
+
+/**
+ * The same values always print as the same text, however they were written: the
+ * server keeps values, not quotes, comments, key order, or number formats.
+ * Text whose values cannot be read is returned as it is.
+ */
+export const printYamlValues = (text: string): string => {
+  try {
+    const document = parseKubernetesYaml(text);
+    if (document.errors.length > 0) {
+      throw document.errors[0];
+    }
+    return printKubernetesYaml(
+      new YAML.Document(storedValues(document.toJS()), {
+        ...FAST_READ,
+        aliasDuplicateObjects: false,
+        sortMapEntries: true,
+      })
+    );
+  } catch {
+    return text;
+  }
+};

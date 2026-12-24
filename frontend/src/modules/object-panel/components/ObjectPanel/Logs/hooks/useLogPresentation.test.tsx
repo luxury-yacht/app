@@ -190,6 +190,26 @@ describe('useLogPresentation', () => {
     expect(invalid.filteredEntries).toEqual([]);
   });
 
+  it('ignores spaces around the filter text, but not inside it', async () => {
+    const lines = ['disk full', 'disk nearly full', 'fine'];
+    const filtered = async (overrides: Partial<LogOptionsState>) => {
+      const { filteredEntries } = await present({
+        entries: lines,
+        options: options(overrides),
+        searchTexts: (l) => [l],
+        lineOf: (l) => l,
+      });
+      return filteredEntries;
+    };
+
+    expect(await filtered({ textFilter: ' Disk full ' })).toEqual(['disk full']);
+    expect(await filtered({ textFilter: ' full ', caseSensitiveMatches: true })).toEqual([
+      'disk full',
+      'disk nearly full',
+    ]);
+    expect(await filtered({ textFilter: ' full ', filterMode: 'invert' })).toEqual(['fine']);
+  });
+
   it('reads logfmt and klog lines into the table like JSON', async () => {
     const lines = [
       'level=info msg="cache warmed" keys=12',

@@ -221,6 +221,21 @@ spec:
       image: demo:v2
 `.trim();
 
+// The same object as UPDATED_YAML. The server keeps none of this: not the
+// quotes, the comment, the order of the keys, or how a list or number is written.
+const UPDATED_YAML_WRITTEN_DIFFERENTLY = `
+kind: Pod
+apiVersion: "v1"
+metadata:
+  namespace: default
+  name: "demo"
+  resourceVersion: "123"
+spec:
+  # the new release
+  containers: [{ image: 'demo:v2', name: demo }]
+  priority: 0x10
+`.trim();
+
 const SECOND_UPDATED_YAML = `
 apiVersion: v1
 kind: Pod
@@ -882,6 +897,53 @@ describe('YamlTab', () => {
     expect(codeMirrorState.value).toContain('resourceVersion: "789"');
     // The notice explains it in place; a toast would only repeat it.
     expect(takeReports('loadLatestObjectYAML')).toEqual([['inline']]);
+  });
+
+  it('does not claim other changes when the stored object holds the submitted values', async () => {
+    answerApply('789');
+    answerLiveYaml(`${VERIFIED_APPLIED_YAML}\n  priority: 16`);
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+
+    await save();
+
+    expect(getIconButton('Edit YAML')).not.toBeNull();
+    expect(container.querySelector('.yaml-post-apply-notice')).toBeNull();
+  });
+
+  it('shows only the values that differ from the submission, not how they were written', async () => {
+    answerApply('789');
+    answerLiveYaml(`${POST_APPLY_MUTATED_YAML}\n  priority: 16`);
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+
+    await save();
+
+    const changed = Array.from(container.querySelectorAll('.yaml-drift-diff-line')).map(
+      (line) => line.textContent
+    );
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toContain('restartPolicy: Always');
+  });
+
+  it('does not report drift from how a saved draft was written when it could not be read back', async () => {
+    vi.useFakeTimers();
+    answerApply('789');
+    app.backend.answer('GetObjectYAMLByGVK', () => {
+      throw new Error('live read failed');
+    });
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+    await save();
+    takeReports('loadLatestObjectYAML');
+    await clickButton('Edit YAML');
+
+    // A controller updates only the status, which bumps the resourceVersion.
+    const churned = VERIFIED_APPLIED_YAML.replace('"789"', '"790"');
+    await pollLiveYaml(`${churned}\n  priority: 16\nstatus:\n  phase: Running`);
+
+    expect(getIconButton('Save YAML')).not.toBeNull();
+    expect(container.querySelector('.yaml-drift-notice')).toBeNull();
   });
 
   it('does not warn when the stored object only adds generated annotations', async () => {

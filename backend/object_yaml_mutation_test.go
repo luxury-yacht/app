@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -255,6 +256,87 @@ spec:
 	}
 	if _, ok := app.responseCacheLookup(clusterID, headerKey); ok {
 		t.Fatalf("expected header metadata cache to be evicted after apply")
+	}
+}
+
+// Past 2^53 a float64 rounds whole numbers, so a save would silently store
+// another value, even for a number the user never touched: a custom resource's
+// list is sent whole.
+func TestSavingYAMLKeepsLargeNumbersExact(t *testing.T) {
+	widget := func(id string, count int) string {
+		return fmt.Sprintf(`"apiVersion": example.com/v1
+"kind": Widget
+"metadata": {"name": demo}
+"spec":
+  id: %s
+  items:
+    - {serial: 1234567890123456789, count: %d}
+`, id, count)
+	}
+	base, desired, err := parseMutationObjects(ObjectYAMLMutationRequest{
+		BaseYAML: widget("5", 1), YAML: widget("9007199254740993", 2),
+		Kind: "Widget", APIVersion: "example.com/v1", Name: "demo",
+	})
+	if err != nil {
+		t.Fatalf("failed to parse the edit: %v", err)
+	}
+
+	patch, _, err := buildKubectlEditPatch(
+		schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}, base, desired)
+	if err != nil {
+		t.Fatalf("failed to build the patch: %v", err)
+	}
+
+	want := `{"spec":{"id":9007199254740993,"items":[{"count":2,"serial":1234567890123456789}]}}`
+	if string(patch) != want {
+		t.Fatalf("patch sent to the server:\n got %s\nwant %s", patch, want)
+	}
+}
+
+// Deleting the last label often leaves an empty "labels:" line, or none. Saving
+// that must remove only the labels the edit removed: another tool may have
+// added one since the edit began.
+func TestApplyObjectYamlKeepsLabelsSomeoneElseAdded(t *testing.T) {
+	withLabels := func(labels string) string {
+		return strings.Replace(baseYAML(), "  uid: demo-uid\n", labels+"  uid: demo-uid\n", 1)
+	}
+	for _, tc := range []struct {
+		name, base, draft string
+		want              map[string]string
+	}{
+		{"last label deleted, key left empty", "  labels: {app: demo}\n", "  labels:\n", map[string]string{"team": "x"}},
+		{"labels block deleted", "  labels: {app: demo}\n", "", map[string]string{"team": "x"}},
+		{"empty key typed where there were none", "", "  labels:\n", map[string]string{"app": "demo", "team": "x"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, dynamicClient, clusterID := setupYAMLTestApp(t)
+			resource := dynamicClient.Resource(appsv1.SchemeGroupVersion.WithResource("deployments")).Namespace("default")
+			live, err := resource.Get(context.Background(), "demo", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("failed to get live deployment: %v", err)
+			}
+			live.SetLabels(map[string]string{"app": "demo", "team": "x"})
+			if err := dynamicClient.Tracker().Update(appsv1.SchemeGroupVersion.WithResource("deployments"), live, "default"); err != nil {
+				t.Fatalf("failed to update live deployment: %v", err)
+			}
+
+			_, err = app.ApplyObjectYaml(clusterID, ObjectYAMLMutationRequest{
+				BaseYAML: withLabels(tc.base), YAML: withLabels(tc.draft),
+				Kind: "Deployment", APIVersion: "apps/v1", Namespace: "default", Name: "demo",
+				UID: "demo-uid", ResourceVersion: "42",
+			})
+			if err != nil {
+				t.Fatalf("apply failed: %v", err)
+			}
+
+			stored, err := resource.Get(context.Background(), "demo", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("failed to fetch stored deployment: %v", err)
+			}
+			if got := stored.GetLabels(); !maps.Equal(got, tc.want) {
+				t.Fatalf("stored labels: got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

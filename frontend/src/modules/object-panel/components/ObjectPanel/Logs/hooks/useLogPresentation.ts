@@ -123,10 +123,10 @@ const useTextFilter = <T>({
   filteredEntries: T[];
   hasInvalidRegex: boolean;
 } => {
-  const textFilter = useDeferredValue(options.textFilter);
+  const textFilter = useDeferredValue(options.textFilter.trim());
   const { filterMode, caseSensitiveMatches, regexMatches } = options;
   return useMemo(() => {
-    if (!textFilter.trim()) {
+    if (!textFilter) {
       return { filterText: textFilter, filteredEntries: entries, hasInvalidRegex: false };
     }
     const regex = regexMatches
@@ -372,7 +372,7 @@ export function useLogPresentation<T>(source: LogPresentationSource<T>): LogPres
     hasVisibleLines,
     canParseLogs,
     hasInvalidRegex,
-    textFilterHidesLines: filterMode !== 'all' && filterText.trim().length > 0,
+    textFilterHidesLines: filterMode !== 'all' && filterText.length > 0,
     logLevels,
     levelFilterHidesLines,
     levelOf,

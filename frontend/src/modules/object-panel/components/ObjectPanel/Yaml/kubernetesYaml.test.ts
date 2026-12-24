@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { sanitizeYamlForDiff } from '@/ui/modals/objectDiffUtils';
+import { printYamlValues } from './kubernetesYaml';
 import { compareDriftFields, copyDriftField } from './yamlDriftFields';
 import { prepareDraftYaml, sanitizeYamlForSemanticCompare } from './yamlTabUtils';
 
@@ -53,6 +54,60 @@ describe('YAML the API server reads', () => {
 `;
 
     expect(prepareDraftYaml(yaml, false)).toBe(yaml.replace('short: .5', 'short: 0.5'));
+  });
+
+  // The time to check for duplicate keys must not grow with the square of their number.
+  it('shows a ConfigMap with tens of thousands of keys without a long wait', () => {
+    const keys = Array.from({ length: 40_000 }, (_, index) => `  key-${index}: v\n`).join('');
+    const yaml = `kind: ConfigMap\ndata:\n${keys}`;
+    const started = performance.now();
+
+    expect(prepareDraftYaml(yaml, false) === yaml).toBe(true);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  it.each([
+    ['quotes', 'a: "x"', "a: 'x'"],
+    ['key order and comments', 'a: 1\nb: 2 # two', 'b: 2\na: 1'],
+    ['flow and block lists', 'a: [x, y]', 'a:\n  - x\n  - y'],
+    ['number formats', 'a: 0644\nb: 1.0', 'a: 420\nb: 1'],
+    [
+      'anchors and merged maps',
+      'a: &x {k: v}\nb: *x\nc:\n  <<: *x',
+      'a: {k: v}\nb: {k: v}\nc: {k: v}',
+    ],
+    ['multi-line strings', 'a: |\n  one\n  two\n', 'a: "one\\ntwo\\n"'],
+  ])('reads text that differs only in %s as the same values', (_difference, left, right) => {
+    expect(printYamlValues(left)).toBe(printYamlValues(right));
+  });
+
+  it.each(['labels:', 'labels: {}', 'annotations:', 'annotations: {}'])(
+    'reads a leftover %s as absent, as the server stores it',
+    (leftover) => {
+      const stored = 'kind: Pod\nmetadata:\n  name: demo\n';
+
+      expect(printYamlValues(`${stored}  ${leftover}\n`)).toBe(printYamlValues(stored));
+    }
+  );
+
+  // The library reads these without an error and throws when asked for the values.
+  it.each([
+    ['a merge of something that is not a map', 'a: 1\n<<: text\n'],
+    ['more aliases than the library allows', `a: &x [1]\nb: [${'*x, '.repeat(200)}]\n`],
+  ])('returns text with %s as it is', (_problem, text) => {
+    expect(printYamlValues(text)).toBe(text);
+  });
+
+  it.each([
+    ['a string and a boolean', 'a: "on"', 'a: on'],
+    ['a string and a number', 'a: "0644"', 'a: 0644'],
+    ['a string and nothing', 'a: "null"', 'a: null'],
+    ['nothing and a missing key', 'a: 1\nb:', 'a: 1'],
+    ['the order of a list', 'a: [x, y]', 'a: [y, x]'],
+    ['the last digit of a large integer', 'a: 9007199254740993', 'a: 9007199254740992'],
+    ['a trailing line break', 'a: |\n  x\n', 'a: |-\n  x\n'],
+  ])('tells apart %s', (_difference, left, right) => {
+    expect(printYamlValues(left)).not.toBe(printYamlValues(right));
   });
 
   it('keeps a commit that reads as a number too large to hold', () => {

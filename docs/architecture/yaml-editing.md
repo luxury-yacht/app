@@ -42,8 +42,12 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    Printing a string the server would read as something else quotes it. Text such
    as `123e456` that the server doesn't read as a number stays text. Whole
    numbers are BigInt, so large ones keep every digit; `JSON.stringify` rejects
-   them. The read-only view prints the parsed document, not JavaScript objects,
-   which would lose quotes.
+   them. The backend reads edited YAML with whole numbers exact too
+   (`parseYAMLToUnstructured`): a plain Go map would round them past 2^53, and
+   a save would store the rounded value. The read-only view prints the parsed document, not JavaScript objects,
+   which would lose quotes. The parser finds repeated keys in one pass; the
+   library's own check slows down sharply on objects with thousands of keys, so
+   it runs only to word the error once a repeated key is found.
 6. **The ownership check is advisory, dry-run, and fail-open.**
    `CheckObjectYamlOwnership` sends the sanitized draft (without
    `resourceVersion` and `status`, so rv churn cannot surface) as a
@@ -87,6 +91,10 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      - Save and Merge wait until every conflict has a choice. The notice says
        which fields need one, and the merge button reads "Select values to
        keep" until then.
+   - Save and merge patch labels and annotations entry by entry
+     (`marshalForPatch`), also when the draft leaves them empty or out, so an
+     entry added elsewhere since editing began survives. Any other map the
+     draft leaves out or without a value is removed whole.
    - "Merge changes and continue editing" is Reload & Merge, which never
      writes. It applies the draft's own edits (the two-way baseline → draft
      patch, the same family Save sends) to the live object, so a field only
@@ -120,9 +128,13 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      recreated object is offered as a replaced object.
    - A merge replaces the draft, so the editor is locked while one runs, as it
      is during a save.
-9. **Every save is verified.** The editor re-fetches the live object,
-   semantic-compares it with the submission, and shows a diff when
-   controllers or concurrent writers changed the stored result.
+9. **Every save is verified.** The editor re-fetches the live object and
+   shows a diff when its values differ from the submission's: Kubernetes
+   filled in, changed, or ignored fields (a misspelled one, for example), or a
+   controller or concurrent writer changed the object. The server
+   keeps values only, so text the user typed is compared with the server's by
+   value (`printYamlValues`); quotes, comments, key order, and number formats
+   are not differences, there or in the drift check.
    Save, Reload & Merge, and post-save re-read failures are shown in the
    editor and reported through `errorHandler.handleInline`, never as a toast
    that would repeat them.

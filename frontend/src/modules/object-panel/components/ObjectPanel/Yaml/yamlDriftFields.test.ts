@@ -110,6 +110,40 @@ describe('compareDriftFields', () => {
     expect(field).toEqual(expect.objectContaining({ key: IMAGE, conflict: false }));
   });
 
+  it('does not count the order of keys as a difference', () => {
+    const pod = (fields: string) => `kind: Pod\nspec:\n  priority: 1\n${fields}`;
+    // People type the key first; the server returns keys in alphabetical order.
+    const typed = '  tolerations: [{ key: gpu, operator: Exists, effect: NoSchedule }]\n';
+    const stored = '  tolerations: [{ effect: NoSchedule, key: gpu, operator: Exists }]\n';
+
+    // You both added the same toleration.
+    expect(
+      compareDriftFields({
+        baselineYaml: pod(''),
+        liveYaml: pod(stored),
+        draftYaml: pod(typed),
+      })
+    ).toEqual([expect.objectContaining({ key: 'spec.tolerations', conflict: false })]);
+    // The edit began from text the user typed.
+    expect(
+      compareDriftFields({
+        baselineYaml: pod(typed),
+        liveYaml: pod(stored).replace('priority: 1', 'priority: 2'),
+        draftYaml: pod(typed),
+      })
+    ).toEqual([expect.objectContaining({ key: 'spec.priority' })]);
+  });
+
+  it('does not list labels the user left empty as changed by someone else', () => {
+    // The edit began from text the user typed.
+    const typed = 'kind: Pod\nmetadata:\n  name: demo\n  labels:\nspec:\n  priority: 1\n';
+    const stored = 'kind: Pod\nmetadata:\n  name: demo\nspec:\n  priority: 2\n';
+
+    expect(compareDriftFields({ baselineYaml: typed, liveYaml: stored, draftYaml: typed })).toEqual(
+      [expect.objectContaining({ key: 'spec.priority' })]
+    );
+  });
+
   it('ignores status and server-owned metadata', () => {
     expect(
       compareDriftFields({

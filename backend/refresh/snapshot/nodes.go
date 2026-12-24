@@ -531,8 +531,13 @@ func formatAge(t time.Time) string {
 	return timeutil.FormatAge(t)
 }
 
-func aggregatePodResources(pods []streamrows.PodAggregate) (cpuReq, cpuLim, memReq, memLim int64, restarts int32) {
+// aggregatePodResources totals a node's pods. unfinished counts those that use one
+// of the node's pod slots.
+func aggregatePodResources(pods []streamrows.PodAggregate) (cpuReq, cpuLim, memReq, memLim int64, restarts int32, unfinished int) {
 	for _, agg := range pods {
+		if !podres.FinishedPhase(corev1.PodPhase(agg.Phase)) {
+			unfinished++
+		}
 		cpuReq += agg.CPURequestMilli
 		cpuLim += agg.CPULimitMilli
 		memReq += agg.MemRequestBytes

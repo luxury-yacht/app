@@ -18,6 +18,7 @@ import {
   requestRefreshDomain,
   useScopedRefreshDomainLifecycle,
 } from '@/core/data-access';
+import { printYamlValues } from './kubernetesYaml';
 import { compareDriftFields, copyDriftField, type DriftField } from './yamlDriftFields';
 import { useYamlEditState, type YamlEditSession, type YamlEditState } from './yamlEditSession';
 import { hasUnsavedYamlEdits } from './yamlPanelGuard';
@@ -159,9 +160,12 @@ const OBJECT_REPLACED_CONFLICT_CODE = 'ObjectUIDMismatch';
  * not only in status or server-managed metadata (the field policy's semantic
  * compare), so routine controller churn is not drift.
  */
-const differsFromBaseline = (baselineYaml: string, liveYaml: string): boolean =>
-  sanitizeYamlForSemanticCompare(baselineYaml) !==
-  sanitizeYamlForSemanticCompare(normalizeYamlString(liveYaml));
+const differsFromBaseline = (baselineYaml: string, liveYaml: string): boolean => {
+  const baseline = sanitizeYamlForSemanticCompare(baselineYaml);
+  const live = sanitizeYamlForSemanticCompare(normalizeYamlString(liveYaml));
+  // The baseline is the text the user saved when that save could not be read back.
+  return baseline !== live && printYamlValues(baseline) !== printYamlValues(live);
+};
 
 /** The live object has the edited object's name but a different uid. */
 const isReplacementOf = (baseline: ObjectIdentity | null, live: ObjectIdentity | null): boolean =>
@@ -437,11 +441,16 @@ const buildPostApplyDiffNotice = (
   if (submittedYaml === storedYaml) {
     return null;
   }
+  const submittedValues = printYamlValues(submittedYaml);
+  const storedValues = printYamlValues(storedYaml);
+  if (submittedValues === storedValues) {
+    return null;
+  }
   return {
     kind: 'diff',
     message:
-      'Your changes were applied to the latest live object, which also included other changes made while you were editing. Review the diff below to see how the final stored object differs from the exact YAML you submitted.',
-    diff: buildYamlTransactionDiff(submittedYaml, storedYaml),
+      'Your changes were applied to the latest live object. The stored object also differs from the YAML you submitted: Kubernetes filled in, changed or ignored some fields, or something else changed the object. Review the differences below.',
+    diff: buildYamlTransactionDiff(submittedValues, storedValues),
   };
 };
 

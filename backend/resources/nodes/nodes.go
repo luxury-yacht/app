@@ -513,7 +513,9 @@ func (s *Service) buildNodeDetails(node *corev1.Node, pods []corev1.Pod, nodeMet
 }
 
 type nodePodProjection struct {
-	podsList    []restypes.PodSimpleInfo
+	podsList []restypes.PodSimpleInfo
+	// unfinished counts the pods that use one of the node's pod slots.
+	unfinished  int
 	restarts    int32
 	cpuRequests int64
 	cpuLimits   int64
@@ -537,6 +539,7 @@ func (projection *nodePodProjection) add(clusterID string, pod corev1.Pod) {
 	if podres.Finished(&pod) {
 		return
 	}
+	projection.unfinished++
 	cpuRequest, cpuLimit, memRequest, memLimit := podres.CalculatePodResources(pod)
 	projection.cpuRequests += cpuRequest.MilliValue()
 	projection.cpuLimits += cpuLimit.MilliValue()
@@ -559,7 +562,7 @@ func newNodeDetails(node *corev1.Node, model resourcemodel.ResourceModel, pods n
 		Labels:            node.Labels,
 		Annotations:       node.Annotations,
 		PodsList:          pods.podsList,
-		PodsCount:         len(pods.podsList),
+		PodsCount:         pods.unfinished,
 		Restarts:          pods.restarts,
 	}
 }

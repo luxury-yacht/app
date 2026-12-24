@@ -26,14 +26,16 @@
 - A cluster where you can't list namespaces no longer gets stuck on "Loading namespaces", in the sidebar after you reopen its tab or on the Overview.
 - Pointing a kubeconfig context at another server no longer leaves the old server's objects in the tables.
 - On the Global tab, Close no longer closes a cluster you can't see. Choosing a cluster with a shortcut or the command palette takes you to it.
-- CPU and memory totals leave out finished pods and include sidecar containers.
+- CPU and memory totals leave out finished pods and include sidecar containers. A node's pod count leaves out finished pods too, so it matches what counts toward the node's limit.
 - Pod, Job and CronJob statuses match what is happening, such as a Job between retries or a pod with one finished container. READY counts sidecars, and OOMKilled shows as an error.
 - Tables sort correctly by capacity, node version, storage class, access modes, grant scope, and autoscaling target and replicas. RBAC objects whose names differ only by case are listed separately.
 - Resizing, maximizing, tooltips, long logs, diffs, the object map and selecting text in the shell work at every zoom level.
-- YAML keeps quotes and very large numbers exactly as the cluster stores them.
+- YAML shows quotes and very large numbers exactly as the cluster stores them, and objects with thousands of keys open without a long wait.
+- Saving YAML no longer rounds very large numbers, or says the object has other changes when only the quotes or layout you typed differ.
+- Deleting an object's last label or annotation in the YAML editor no longer removes ones that something else added while you were editing.
 - The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
 - "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
 - A table's sort, filter and column changes are saved even if you leave the view right away.
 - The Global Clusters and Namespaces tables keep their columns, sorting and filters after a restart.
 - When a saved workspace can't be opened, the message says why and names the clusters that weren't found.
-- Smaller fixes: the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, log colors reset correctly, and cordoning one node no longer closes another node's dialog.
+- Smaller fixes: spaces before or after log filter text are ignored, the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, log colors reset correctly, and cordoning one node no longer closes another node's dialog.

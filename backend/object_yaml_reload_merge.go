@@ -19,6 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/mergepatch"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
@@ -335,10 +336,11 @@ func requireReloadMergeEditsApply(
 	hasConflicts func(editsMap, changedMap map[string]interface{}) (bool, error),
 ) error {
 	var editsMap, changedMap map[string]interface{}
-	if err := json.Unmarshal(edits, &editsMap); err != nil {
+	// utiljson keeps whole numbers exact; two large ones must not round alike.
+	if err := utiljson.Unmarshal(edits, &editsMap); err != nil {
 		return fmt.Errorf("failed to decode draft edits: %w", err)
 	}
-	if err := json.Unmarshal(changed, &changedMap); err != nil {
+	if err := utiljson.Unmarshal(changed, &changedMap); err != nil {
 		return fmt.Errorf("failed to decode live changes: %w", err)
 	}
 	for _, precondition := range []mergepatch.PreconditionFunc{
@@ -386,15 +388,15 @@ func dropListDirectives(value interface{}) {
 func marshalMergeDocuments(
 	baseObj, draftObj, currentObj *unstructured.Unstructured,
 ) ([]byte, []byte, []byte, error) {
-	baseJSON, err := json.Marshal(sanitizeForMerge(baseObj).Object)
+	baseJSON, err := marshalForPatch(sanitizeForMerge(baseObj))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode baseline object: %w", err)
 	}
-	draftJSON, err := json.Marshal(sanitizeForMerge(draftObj).Object)
+	draftJSON, err := marshalForPatch(sanitizeForMerge(draftObj))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode draft object: %w", err)
 	}
-	currentJSON, err := json.Marshal(sanitizeForMerge(currentObj).Object)
+	currentJSON, err := marshalForPatch(sanitizeForMerge(currentObj))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode live object: %w", err)
 	}
@@ -424,6 +426,12 @@ func applyReloadMergePatch(
 	mergedObj := &unstructured.Unstructured{}
 	if err := mergedObj.UnmarshalJSON(mergedJSON); err != nil {
 		return nil, fmt.Errorf("failed to decode merged object: %w", err)
+	}
+	// A patch that removes a map's last entry leaves the empty map behind.
+	for _, field := range metadataMaps {
+		if entries, found, _ := unstructured.NestedMap(mergedObj.Object, "metadata", field); found && len(entries) == 0 {
+			unstructured.RemoveNestedField(mergedObj.Object, "metadata", field)
+		}
 	}
 	return mergedObj, nil
 }

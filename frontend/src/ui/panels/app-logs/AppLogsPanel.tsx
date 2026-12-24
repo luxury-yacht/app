@@ -198,10 +198,10 @@ const renderLogFilterOption = (option: { value: string; label: string }, isSelec
 );
 
 function matchesLogSearch(log: LogEntry, text: string, clusters: LogClusters): boolean {
-  if (!text.trim()) {
+  const search = text.trim().toLowerCase();
+  if (!search) {
     return true;
   }
-  const search = text.toLowerCase();
   return (
     log.message.toLowerCase().includes(search) ||
     Boolean(log.source?.toLowerCase().includes(search)) ||

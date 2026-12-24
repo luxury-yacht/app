@@ -99,6 +99,26 @@ func TestReaggregateNodeSummaryMatchesFullBuild(t *testing.T) {
 	}
 }
 
+// A finished pod no longer uses one of the node's pod slots.
+func TestReaggregateNodeSummaryCountsOnlyUnfinishedPods(t *testing.T) {
+	pods := []streamrows.PodAggregate{
+		{Name: "running", Phase: string(corev1.PodRunning)},
+		{Name: "starting", Phase: string(corev1.PodPending)},
+		{Name: "done", Phase: string(corev1.PodSucceeded)},
+		{Name: "crashed", Phase: string(corev1.PodFailed), RestartCountContainersInit: 2},
+	}
+
+	for capacity, want := range map[string]string{"110": "2/110", "": "2"} {
+		summary := reaggregateNodeSummary(streamrows.NodeSummary{PodsCapacity: capacity}, pods, nil)
+		if summary.Pods != want {
+			t.Errorf("capacity %q: pods = %q, want %q", capacity, summary.Pods, want)
+		}
+		if summary.Restarts != 2 {
+			t.Errorf("capacity %q: restarts = %d, want 2", capacity, summary.Restarts)
+		}
+	}
+}
+
 func TestBuildNodeOwnSummaryCarriesCanonicalResourceRef(t *testing.T) {
 	meta := ClusterMeta{ClusterID: "c-1", ClusterName: "prod"}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1", UID: "node-uid"}}

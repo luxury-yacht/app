@@ -10,7 +10,7 @@
  */
 
 import * as YAML from 'yaml';
-import { parseKubernetesYaml, printKubernetesYaml } from './kubernetesYaml';
+import { isRecord, parseKubernetesYaml, printKubernetesYaml, storedValues } from './kubernetesYaml';
 import { sanitizeYamlForSemanticCompare } from './yamlFieldPolicy';
 
 /** A path step: an object key, or the list item with this name. */
@@ -34,9 +34,6 @@ export interface DriftField {
 }
 
 type Leaf = { path: DriftFieldPath; value: unknown };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const itemName = (item: unknown): string | null =>
   isRecord(item) && typeof item.name === 'string' ? item.name : null;
@@ -94,15 +91,21 @@ const leavesOf = (yaml: string): Map<string, Leaf> | null => {
     return null;
   }
   const leaves = new Map<string, Leaf>();
-  flatten(doc.toJS(), [], leaves);
+  flatten(storedValues(doc.toJS()), [], leaves);
   return leaves;
 };
 
-// JSON with whole numbers (BigInt) written out in full: each is marked, then unquoted.
+// JSON with keys in alphabetical order, as the server returns them, and whole
+// numbers (BigInt) written out in full: each is marked, then unquoted.
 const jsonText = (value: unknown): string | undefined =>
-  JSON.stringify(value, (_key, item: unknown) =>
-    typeof item === 'bigint' ? `\u0000${item}` : item
-  )?.replace(/"\\u0000(-?\d+)"/g, '$1');
+  JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === 'bigint') {
+      return `\u0000${item}`;
+    }
+    return isRecord(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item;
+  })?.replace(/"\\u0000(-?\d+)"/g, '$1');
 
 const sameValue = (left?: Leaf, right?: Leaf): boolean =>
   jsonText(left?.value) === jsonText(right?.value);

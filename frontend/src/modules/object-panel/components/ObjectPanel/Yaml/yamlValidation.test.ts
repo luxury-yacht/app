@@ -56,6 +56,36 @@ describe('validateYamlDraft', () => {
     }
   });
 
+  it.each([
+    ['a nested map', 'spec:\n  replicas: 1\n  paused: true\n  replicas: 2\n', 9, 4],
+    ['an inline map', 'spec: { replicas: 1, replicas: 2 }\n', 6, 23],
+    ['a list item', 'spec:\n  items:\n    - name: a\n      name: b\n', 9, 8],
+    ['numbers written two ways', 'spec:\n  0x10: a\n  16: b\n', 8, 4],
+  ])('rejects a key repeated in %s, naming where', (_where, spec, line, column) => {
+    const result = validateYamlDraft(
+      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n${spec}`,
+      baseIdentity
+    );
+
+    expect(result).toMatchObject({
+      isValid: false,
+      message: expect.stringContaining(
+        `Invalid YAML at line ${line}, column ${column}: Map keys must be unique`
+      ),
+    });
+  });
+
+  it('accepts the same key in different maps, and repeated merge keys', () => {
+    const yaml = `${baseYaml}  a: &a { name: x }
+  b: &b { name: y }
+  both:
+    <<: *a
+    <<: *b
+`;
+
+    expect(validateYamlDraft(yaml, baseIdentity)).toMatchObject({ isValid: true });
+  });
+
   it('rejects Kubernetes List objects', () => {
     const yaml = baseYaml.replace('kind: Deployment', 'kind: List');
     const result = validateYamlDraft(yaml, null);

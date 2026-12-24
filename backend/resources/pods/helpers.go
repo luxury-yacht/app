@@ -186,7 +186,12 @@ func CalculatePodResources(pod corev1.Pod) (cpuRequest, cpuLimit, memoryRequest,
 // Finished reports whether the pod has ended. Kubernetes no longer reserves
 // anything for it.
 func Finished(pod *corev1.Pod) bool {
-	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	return FinishedPhase(pod.Status.Phase)
+}
+
+// FinishedPhase is Finished for callers that hold only the pod's phase.
+func FinishedPhase(phase corev1.PodPhase) bool {
+	return phase == corev1.PodSucceeded || phase == corev1.PodFailed
 }
 
 // getPodMetrics fetches metrics from the metrics-server API

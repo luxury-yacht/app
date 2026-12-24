@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -27,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/mergepatch"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
@@ -320,15 +322,39 @@ func validateMutationObject(obj *unstructured.Unstructured, req ObjectYAMLMutati
 	return nil
 }
 
+// metadataMaps are the metadata fields a patch edits entry by entry. The server
+// stores neither of them empty.
+var metadataMaps = []string{"labels", "annotations"}
+
+// marshalForPatch encodes an object for a patch between two versions of it. A
+// missing or valueless metadata map is encoded as an empty one: the patch then
+// removes the entries the edit removed, where null would remove the whole map,
+// with any entry added since the edit began.
+func marshalForPatch(obj *unstructured.Unstructured) ([]byte, error) {
+	source, ok := obj.Object["metadata"].(map[string]interface{})
+	if !ok {
+		return json.Marshal(obj.Object)
+	}
+	metadata := maps.Clone(source)
+	for _, field := range metadataMaps {
+		if metadata[field] == nil {
+			metadata[field] = map[string]interface{}{}
+		}
+	}
+	object := maps.Clone(obj.Object)
+	object["metadata"] = metadata
+	return json.Marshal(object)
+}
+
 func buildKubectlEditPatch(
 	gvk schema.GroupVersionKind,
 	baseObj, desiredObj *unstructured.Unstructured,
 ) ([]byte, types.PatchType, error) {
-	baseJSON, err := json.Marshal(baseObj.Object)
+	baseJSON, err := marshalForPatch(baseObj)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to encode baseline object: %w", err)
 	}
-	desiredJSON, err := json.Marshal(desiredObj.Object)
+	desiredJSON, err := marshalForPatch(desiredObj)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to encode edited object: %w", err)
 	}
@@ -379,11 +405,19 @@ func buildStrategicMergePatch(baseJSON, desiredJSON []byte, versionedObject runt
 	return nil, "", fmt.Errorf("failed to build strategic merge patch: %w", err)
 }
 
+// yamlDocument is a YAML mapping whose 64-bit whole numbers stay exact. A plain
+// map would read every number as a float64, which rounds them past 2^53.
+type yamlDocument map[string]interface{}
+
+func (d *yamlDocument) UnmarshalJSON(data []byte) error {
+	return utiljson.Unmarshal(data, (*map[string]interface{})(d))
+}
+
 func parseYAMLToUnstructured(content string) (*unstructured.Unstructured, error) {
 	reader := bytes.NewReader([]byte(content))
 	decoder := yamlutil.NewYAMLOrJSONDecoder(reader, 4096)
 
-	var first map[string]interface{}
+	var first yamlDocument
 	if err := decoder.Decode(&first); err != nil {
 		if err == io.EOF {
 			return nil, fmt.Errorf("YAML content cannot be empty")
@@ -395,7 +429,7 @@ func parseYAMLToUnstructured(content string) (*unstructured.Unstructured, error)
 		return nil, fmt.Errorf("YAML content cannot be empty")
 	}
 
-	var second map[string]interface{}
+	var second yamlDocument
 	if err := decoder.Decode(&second); err == nil {
 		if !isDocEmpty(second) {
 			return nil, fmt.Errorf("multiple YAML documents detected; edit one object at a time")
