@@ -405,6 +405,20 @@ describe('ClusterOverview', () => {
     }).toEqual(expected);
   });
 
+  it('says access is restricted, not that namespaces are loading, when listing them is denied', async () => {
+    const forbidden = makeErrorStatus('Forbidden', 'namespaces is forbidden');
+    for (const domain of ['namespaces', 'namespace-metrics'] as const) {
+      app.snapshots.fail(domain, buildClusterRefreshScope(domain, dev.clusterId), forbidden);
+    }
+
+    view = await app.mountApp();
+
+    const status = Array.from(view.container.querySelectorAll('.cluster-info-item')).find((item) =>
+      item.textContent?.startsWith('Status')
+    );
+    expect(status?.textContent).toBe('StatusConnected — restricted access');
+  });
+
   it('dashes node counts and capacity percentages the backend could not read, and says why', async () => {
     serveOverview(dev, {
       cpuUsageMilli: 400,

@@ -21,7 +21,7 @@
 - Escape closes a right-click menu opened inside a dialog, instead of closing the dialog.
 - Changing a kubeconfig folder no longer leaves a cluster stuck on "connecting", a missing or unreadable kubeconfig no longer stops you opening or closing other clusters, and changes to kubeconfig files are always picked up. A cluster that couldn't connect tries again when its kubeconfig is repaired.
 - A slow or unreachable cluster no longer holds up the other clusters you open with it. An unreachable cluster shows "Reconnecting" instead of "Connected — restricted access", and it loads by itself once it answers.
-- A cluster where you can't list namespaces no longer gets stuck on "Loading namespaces" after you reopen its tab.
+- A cluster where you can't list namespaces no longer gets stuck on "Loading namespaces", in the sidebar after you reopen its tab or on the Overview.
 - Pointing a kubeconfig context at another server no longer leaves the old server's objects in the tables.
 - On the Global tab, Close no longer closes a cluster you can't see. Choosing a cluster with a shortcut or the command palette takes you to it.
 - CPU and memory totals leave out finished pods and include sidecar containers.
@@ -34,4 +34,4 @@
 - A table's sort, filter and column changes are saved even if you leave the view right away.
 - The Global Clusters and Namespaces tables keep their columns, sorting and filters after a restart.
 - When a saved workspace can't be opened, the message says why and names the clusters that weren't found.
-- Smaller fixes: the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, webhooks show expression-based namespace filters, log colors reset correctly, and cordoning one node no longer closes another node's dialog.
+- Smaller fixes: the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, log colors reset correctly, and cordoning one node no longer closes another node's dialog.

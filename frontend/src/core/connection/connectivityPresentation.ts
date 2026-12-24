@@ -18,7 +18,7 @@ export interface ConnectivityPresentationInput {
   namespaceReady: boolean;
   // The backend refused the namespace list for lack of RBAC permission — a
   // settled, by-design state (checked once per session), NOT a loading state.
-  namespacesPermissionDenied?: boolean;
+  namespacesPermissionDenied: boolean;
   health: ClusterHealthStatus;
   isPaused: boolean;
   isRefreshing: boolean;
