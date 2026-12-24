@@ -98,4 +98,52 @@ describe('a related-object link in an open panel', () => {
       name: 'pod-a',
     });
   });
+
+  it('opens the Service a webhook calls', async () => {
+    const dev = app.cluster({ name: 'dev', context: 'alpha' });
+    app.namespaces(dev, ['default']);
+    app.startScreen(dev);
+    const webhookPanel = app.object(dev, {
+      group: 'admissionregistration.k8s.io',
+      version: 'v1',
+      kind: 'ValidatingWebhookConfiguration',
+      namespace: '',
+      name: 'policy',
+    });
+    app.snapshots.serve('object-details', webhookPanel.scopes.detailScope ?? '', {
+      detailType: 'validatingwebhookconfiguration',
+      details: {
+        kind: 'ValidatingWebhookConfiguration',
+        name: 'policy',
+        webhooks: [
+          {
+            name: 'pods.policy.example.com',
+            clientConfig: { service: { namespace: 'default', name: 'policy-webhook' } },
+            rules: [{ apiGroups: [''], resources: ['pods'], operations: ['CREATE'] }],
+          },
+        ],
+      },
+    } as never);
+    const service = { ...configMap, kind: 'Service', name: 'policy-webhook' };
+    app.snapshots.serve('object-details', app.object(dev, service).scopes.detailScope ?? '', {
+      detailType: 'service',
+      details: { name: 'policy-webhook', namespace: 'default' },
+    } as never);
+    const view = await app.mountApp();
+
+    await act(async () => {
+      view.owners().objectPanel.openWithObject(webhookPanel.ref);
+    });
+    await app.settle();
+    await act(async () => {
+      linkNamed(view, 'policy-webhook')?.click();
+    });
+    await app.settle();
+
+    expect(view.openPanels()).toContainEqual({
+      clusterId: dev.clusterId,
+      clusterName: dev.clusterName,
+      ...service,
+    });
+  });
 });

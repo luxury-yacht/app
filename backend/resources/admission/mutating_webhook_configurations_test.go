@@ -65,6 +65,7 @@ func TestServiceMutatingWebhookConfigurationDetails(t *testing.T) {
 			SideEffects:        &sideEffectsNone,
 			TimeoutSeconds:     &timeout,
 			ReinvocationPolicy: &reinvokePolicy,
+			MatchConditions:    []admissionregistrationv1.MatchCondition{{Name: "skip-nodes", Expression: "!('system:nodes' in request.userInfo.groups)"}},
 		}, {
 			Name:                    "configmaps.mutate.tld",
 			AdmissionReviewVersions: []string{"v1"},
@@ -90,8 +91,6 @@ func TestServiceMutatingWebhookConfigurationDetails(t *testing.T) {
 	require.Equal(t, "MutatingWebhookConfiguration", detail.Kind)
 	require.Equal(t, "webhook-mutate", detail.Name)
 	require.Len(t, detail.Webhooks, 2)
-	require.Contains(t, detail.Details, "2 webhook(s)")
-	require.Contains(t, detail.Details, "env=prod")
 
 	first := detail.Webhooks[0]
 	require.Equal(t, "pods.mutate.tld", first.Name)
@@ -100,6 +99,10 @@ func TestServiceMutatingWebhookConfigurationDetails(t *testing.T) {
 	require.Equal(t, "None", first.SideEffects)
 	require.Equal(t, []string{"CREATE"}, first.Rules[0].Operations)
 	require.NotNil(t, first.NamespaceSelector)
+	require.Equal(t, "prod", first.NamespaceSelector.MatchLabels["env"])
+	// The API server skips a webhook whose conditions are false, so details must carry them.
+	require.Equal(t, []WebhookMatchCondition{{Name: "skip-nodes", Expression: "!('system:nodes' in request.userInfo.groups)"}}, first.MatchConditions)
+	require.Empty(t, detail.Webhooks[1].MatchConditions)
 	require.Equal(t, "frontend", first.ObjectSelector.MatchLabels["tier"])
 	require.NotNil(t, first.ClientConfig.Service)
 	require.Equal(t, "mutator", first.ClientConfig.Service.Name)

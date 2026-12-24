@@ -7,7 +7,6 @@
 export interface MutatingWebhookConfigurationDetails {
     "kind": string;
     "name": string;
-    "details": string;
     "webhooks": WebhookDetails[] | null;
     "labels"?: { [_ in string]?: string } | null;
     "annotations"?: { [_ in string]?: string } | null;
@@ -19,7 +18,6 @@ export interface MutatingWebhookConfigurationDetails {
 export interface ValidatingWebhookConfigurationDetails {
     "kind": string;
     "name": string;
-    "details": string;
     "webhooks": WebhookDetails[] | null;
     "labels"?: { [_ in string]?: string } | null;
     "annotations"?: { [_ in string]?: string } | null;
@@ -48,6 +46,19 @@ export interface WebhookDetails {
     "timeoutSeconds"?: number | null;
     "admissionReviewVersions"?: string[] | null;
     "reinvocationPolicy"?: string;
+
+    /**
+     * The API server calls the webhook only for requests that meet every condition.
+     */
+    "matchConditions"?: WebhookMatchCondition[] | null;
+}
+
+/**
+ * WebhookMatchCondition is a CEL expression a request must meet for the webhook to be called.
+ */
+export interface WebhookMatchCondition {
+    "name": string;
+    "expression": string;
 }
 
 /**

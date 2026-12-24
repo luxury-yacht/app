@@ -1,5 +1,7 @@
 ### Added
 
+- Webhook configurations show what each webhook checks, which namespaces and objects it applies to, what it calls, and whether requests are rejected or allowed when it fails.
+
 ### Changed
 
 - Cost views have toolbar buttons for "Separate idle costs" and "Round to two decimal places", so you no longer have to open Settings to change them.

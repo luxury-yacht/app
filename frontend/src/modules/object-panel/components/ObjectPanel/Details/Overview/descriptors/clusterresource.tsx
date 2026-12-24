@@ -14,7 +14,8 @@ import { ObjectPanelLink } from '@shared/components/ObjectPanelLink';
 import { StatusChip } from '@shared/components/StatusChip';
 import { buildRequiredObjectReference } from '@shared/utils/objectIdentity';
 import type React from 'react';
-import type { OverviewDescriptor } from '../schema';
+import type { OverviewContext, OverviewDescriptor } from '../schema';
+import { WebhookSection } from '../WebhookSection';
 import '@styles/components/badges.css';
 
 type CustomResourceDefinitionDetails = apiextensions.CustomResourceDefinitionDetails;
@@ -244,35 +245,25 @@ export const namespaceDescriptor: OverviewDescriptor<NamespaceDetails> = {
   coveredElsewhere: ['details', 'finalizers', 'conditions', 'resourceQuotas', 'limitRanges'],
 };
 
+// Both webhook kinds list the same webhook entries.
+const webhookItem = {
+  kind: 'widget' as const,
+  consumes: ['webhooks' as const],
+  render: (
+    d: MutatingWebhookConfigurationDetails | ValidatingWebhookConfigurationDetails,
+    context: OverviewContext
+  ) => <WebhookSection webhooks={d.webhooks} context={context} />,
+};
+
 export const mutatingWebhookDescriptor: OverviewDescriptor<MutatingWebhookConfigurationDetails> = {
   displayKind: 'MutatingWebhookConfiguration',
   dtoName: 'MutatingWebhookConfigurationDetails',
-  schema: {
-    items: [
-      {
-        field: 'webhooks',
-        label: 'Webhooks',
-        render: (d) => (d.webhooks ? `${d.webhooks.length} webhook(s)` : undefined),
-      },
-    ],
-  },
-  // details (table-summary string) is not surfaced here.
-  coveredElsewhere: ['details'],
+  schema: { items: [webhookItem] },
 };
 
 export const validatingWebhookDescriptor: OverviewDescriptor<ValidatingWebhookConfigurationDetails> =
   {
     displayKind: 'ValidatingWebhookConfiguration',
     dtoName: 'ValidatingWebhookConfigurationDetails',
-    schema: {
-      items: [
-        {
-          field: 'webhooks',
-          label: 'Webhooks',
-          render: (d) => (d.webhooks ? `${d.webhooks.length} webhook(s)` : undefined),
-        },
-      ],
-    },
-    // details (table-summary string) is not surfaced here.
-    coveredElsewhere: ['details'],
+    schema: { items: [webhookItem] },
   };

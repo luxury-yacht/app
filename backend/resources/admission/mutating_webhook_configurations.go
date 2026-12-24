@@ -43,11 +43,6 @@ func (s *Service) buildMutatingWebhookConfigurationDetails(config *admissionregi
 	}
 
 	details.Webhooks = mutatingWebhookDetailsFromFacts(facts.Webhooks)
-	var selector *LabelSelectorFacts
-	if len(facts.Webhooks) > 0 {
-		selector = facts.Webhooks[0].NamespaceSelector
-	}
-	details.Details = summarizeWebhookConfiguration(len(facts.Webhooks), selector)
 
 	return details
 }

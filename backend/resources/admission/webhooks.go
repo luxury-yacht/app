@@ -8,14 +8,9 @@
 package admission
 
 import (
-	"fmt"
-	"sort"
-	"strings"
-
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resources/common"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func mutatingWebhookDetailsFromFacts(webhooks []MutatingWebhookFacts) []WebhookDetails {
@@ -43,6 +38,7 @@ func webhookDetailsFromFacts(facts WebhookFacts, reinvocationPolicy string) Webh
 		SideEffects:             facts.SideEffects,
 		TimeoutSeconds:          copyInt32Ptr(facts.TimeoutSeconds),
 		ReinvocationPolicy:      reinvocationPolicy,
+		MatchConditions:         append([]WebhookMatchCondition(nil), facts.MatchConditions...),
 	}
 
 	if facts.ClientConfig.Service != nil {
@@ -86,39 +82,6 @@ func webhookSelectorFromFacts(selector *LabelSelectorFacts) *WebhookSelector {
 		})
 	}
 	return converted
-}
-
-func summarizeWebhookConfiguration(count int, selector *LabelSelectorFacts) string {
-	summary := fmt.Sprintf("%d webhook(s)", count)
-	if count == 0 {
-		return summary
-	}
-
-	if selector == nil || len(selector.MatchLabels)+len(selector.MatchExpressions) == 0 {
-		return summary + ", NS: All"
-	}
-
-	terms := make([]string, 0, len(selector.MatchLabels)+len(selector.MatchExpressions))
-	for k, v := range selector.MatchLabels {
-		terms = append(terms, fmt.Sprintf("%s=%s", k, v))
-	}
-	sort.Strings(terms)
-	for _, expression := range selector.MatchExpressions {
-		terms = append(terms, selectorExpressionText(expression))
-	}
-	return summary + ", NS: " + strings.Join(terms, ", ")
-}
-
-// selectorExpressionText writes an expression the way kubectl does.
-func selectorExpressionText(expression LabelSelectorRequirementFacts) string {
-	switch metav1.LabelSelectorOperator(expression.Operator) {
-	case metav1.LabelSelectorOpExists:
-		return expression.Key
-	case metav1.LabelSelectorOpDoesNotExist:
-		return "!" + expression.Key
-	default:
-		return fmt.Sprintf("%s %s (%s)", expression.Key, strings.ToLower(expression.Operator), strings.Join(expression.Values, ", "))
-	}
 }
 
 func (s *Service) logError(err error, msg string, identity resourcekind.Identity) error {

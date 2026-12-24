@@ -12,7 +12,6 @@ package admission
 type MutatingWebhookConfigurationDetails struct {
 	Kind        string            `json:"kind"`
 	Name        string            `json:"name"`
-	Details     string            `json:"details"`
 	Webhooks    []WebhookDetails  `json:"webhooks"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Annotations map[string]string `json:"annotations,omitempty"`
@@ -22,7 +21,6 @@ type MutatingWebhookConfigurationDetails struct {
 type ValidatingWebhookConfigurationDetails struct {
 	Kind        string            `json:"kind"`
 	Name        string            `json:"name"`
-	Details     string            `json:"details"`
 	Webhooks    []WebhookDetails  `json:"webhooks"`
 	Labels      map[string]string `json:"labels,omitempty"`
 	Annotations map[string]string `json:"annotations,omitempty"`
@@ -41,6 +39,14 @@ type WebhookDetails struct {
 	TimeoutSeconds          *int32              `json:"timeoutSeconds,omitempty"`
 	AdmissionReviewVersions []string            `json:"admissionReviewVersions,omitempty"`
 	ReinvocationPolicy      string              `json:"reinvocationPolicy,omitempty"`
+	// The API server calls the webhook only for requests that meet every condition.
+	MatchConditions []WebhookMatchCondition `json:"matchConditions,omitempty"`
+}
+
+// WebhookMatchCondition is a CEL expression a request must meet for the webhook to be called.
+type WebhookMatchCondition struct {
+	Name       string `json:"name"`
+	Expression string `json:"expression"`
 }
 
 // WebhookClientConfig represents service or URL targeting.

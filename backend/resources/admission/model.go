@@ -92,6 +92,7 @@ type webhookSource struct {
 	matchPolicy       *admissionregistrationv1.MatchPolicyType
 	sideEffects       *admissionregistrationv1.SideEffectClass
 	timeoutSeconds    *int32
+	matchConditions   []admissionregistrationv1.MatchCondition
 }
 
 func webhookSourceFromMutating(webhook admissionregistrationv1.MutatingWebhook) webhookSource {
@@ -99,7 +100,7 @@ func webhookSourceFromMutating(webhook admissionregistrationv1.MutatingWebhook) 
 		name: webhook.Name, admissionVersions: webhook.AdmissionReviewVersions, clientConfig: webhook.ClientConfig,
 		rules: webhook.Rules, namespaceSelector: webhook.NamespaceSelector, objectSelector: webhook.ObjectSelector,
 		failurePolicy: webhook.FailurePolicy, matchPolicy: webhook.MatchPolicy, sideEffects: webhook.SideEffects,
-		timeoutSeconds: webhook.TimeoutSeconds,
+		timeoutSeconds: webhook.TimeoutSeconds, matchConditions: webhook.MatchConditions,
 	}
 }
 
@@ -108,7 +109,7 @@ func webhookSourceFromValidating(webhook admissionregistrationv1.ValidatingWebho
 		name: webhook.Name, admissionVersions: webhook.AdmissionReviewVersions, clientConfig: webhook.ClientConfig,
 		rules: webhook.Rules, namespaceSelector: webhook.NamespaceSelector, objectSelector: webhook.ObjectSelector,
 		failurePolicy: webhook.FailurePolicy, matchPolicy: webhook.MatchPolicy, sideEffects: webhook.SideEffects,
-		timeoutSeconds: webhook.TimeoutSeconds,
+		timeoutSeconds: webhook.TimeoutSeconds, matchConditions: webhook.MatchConditions,
 	}
 }
 
@@ -124,6 +125,7 @@ func buildWebhookFacts(clusterID string, source webhookSource) WebhookFacts {
 		NamespaceSelector:       labelSelectorFacts(source.namespaceSelector),
 		ObjectSelector:          labelSelectorFacts(source.objectSelector),
 		Rules:                   webhookRuleFacts(source.rules),
+		MatchConditions:         webhookMatchConditions(source.matchConditions),
 	}
 }
 
@@ -168,6 +170,14 @@ func webhookRuleFacts(rules []admissionregistrationv1.RuleWithOperations) []Webh
 		facts = append(facts, next)
 	}
 	return facts
+}
+
+func webhookMatchConditions(conditions []admissionregistrationv1.MatchCondition) []WebhookMatchCondition {
+	var converted []WebhookMatchCondition
+	for _, condition := range conditions {
+		converted = append(converted, WebhookMatchCondition{Name: condition.Name, Expression: condition.Expression})
+	}
+	return converted
 }
 
 func labelSelectorFacts(selector *metav1.LabelSelector) *LabelSelectorFacts {
