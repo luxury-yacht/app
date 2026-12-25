@@ -1278,6 +1278,20 @@ describe('YamlTab', () => {
     expect(parseYaml(request.draftYAML).spec.containers[0].image).toBe('demo:v3');
   });
 
+  it('does not merge a draft with an empty list entry, which would come back as a null', async () => {
+    vi.useFakeTimers();
+    const { container } = await renderYamlTab();
+    const draft = `${UPDATED_YAML}\n  tolerations:\n    -`;
+    await editTo(draft);
+    await pollLiveYaml(LATER_MUTATED_YAML);
+
+    await clickText('Merge changes and continue editing');
+
+    expect(app.backend.calls('MergeObjectYamlWithLatest')).toHaveLength(0);
+    expect(codeMirrorState.value).toBe(draft);
+    expect(container.textContent).toMatch(/line 12\b/i);
+  });
+
   it('saves your value over theirs once you choose it', async () => {
     vi.useFakeTimers();
     answerApply('791');

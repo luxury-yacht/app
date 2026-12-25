@@ -102,6 +102,22 @@ export const parseKubernetesYamlDocuments = (text: string) => {
   return documents.some(hasRepeatedKey) ? YAML.parseAllDocuments(text, SERVER_YAML) : documents;
 };
 
+// Where the text has a list entry with nothing in it: a "- " still to be
+// finished. A null written out is a value, and is not reported.
+export const findEmptyListEntry = (document: YAML.Document.Parsed): number | undefined => {
+  let offset: number | undefined;
+  YAML.visit(document, {
+    Seq: (_key, { items }) => {
+      const empty = items.find(
+        (item) => YAML.isScalar(item) && item.value === null && item.source === ''
+      ) as YAML.Scalar.Parsed | undefined;
+      offset = empty?.range[0];
+      return empty ? YAML.visit.BREAK : undefined;
+    },
+  });
+  return offset;
+};
+
 export const printKubernetesYaml = (document: YAML.Document): string =>
   document.toString(YAML_STRINGIFY_OPTIONS);
 

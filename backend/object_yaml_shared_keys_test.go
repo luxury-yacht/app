@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -241,15 +242,33 @@ func TestReloadMergeOfAPortInARemovedContainerConflicts(t *testing.T) {
 	}
 }
 
-// An unfinished "- " line is a mistake to point out, not an entry to drop.
-func TestAnEmptyEntryBesidePortsThatShareANumberIsRefused(t *testing.T) {
-	gvk, began, _ := sharedKeyObject(t, "container ports", dnsPorts)
-	_, mine, _ := sharedKeyObject(t, "container ports", "[{containerPort: 53, protocol: UDP}, null, {containerPort: 53, protocol: TCP}]")
+// An unfinished entry is the user's to correct: the error must say which one it
+// is, and must count as a mistake in the YAML, not as a failure of the app.
+func TestAnUnfinishedListEntryIsRefusedByName(t *testing.T) {
+	const onePort, twoPorts = "{containerPort: 80}", "{containerPort: 53, protocol: UDP}, {containerPort: 53, protocol: TCP}"
+	for _, tc := range []struct{ name, began, added, entry string }{
+		{"empty", onePort, "null", "Entry 2 of"},
+		{"a word without its value", onePort, "containerPort", "Entry 2 of"},
+		{"no port number", onePort, "{name: dns}", "Entry 2 of"},
+		{"empty beside ports that share a number", twoPorts, "null", "Entry 3 of"},
+		{"a word beside ports that share a number", twoPorts, "containerPort", "Entry 3 of"},
+		{"no port number beside ports that share one", twoPorts, "{name: dns}", "Entry 3 of"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gvk, began, _ := sharedKeyObject(t, "container ports", "["+tc.began+"]")
+			_, mine, _ := sharedKeyObject(t, "container ports", "["+tc.began+", "+tc.added+"]")
 
-	_, _, err := buildKubectlEditPatch(gvk, mustParseYAML(t, began), mustParseYAML(t, mine), mustParseYAML(t, began))
-	require.Error(t, err)
-	_, err = mergeReloadDraft(t, gvk, began, mine, began)
-	require.Error(t, err)
+			_, _, saveErr := buildKubectlEditPatch(gvk, mustParseYAML(t, began), mustParseYAML(t, mine), mustParseYAML(t, began))
+			_, mergeErr := mergeReloadDraft(t, gvk, began, mine, began)
+			for _, err := range []error{saveErr, mergeErr} {
+				require.ErrorContains(t, err, tc.entry+" spec.containers[app].ports")
+				require.ErrorContains(t, err, "containerPort")
+				status := errorstatus.Classify(err)
+				require.Equal(t, errorstatus.CategoryValidation, status.Category)
+				require.True(t, status.Expected, "must not be reported as an app failure")
+			}
+		})
+	}
 }
 
 // Status is the server's; a merge leaves out what the draft says about it.

@@ -991,67 +991,75 @@ export const useYamlTransaction = ({
     [update]
   );
 
+  const performReloadAndMerge = useCallback(
+    async (identity: ObjectIdentity) => {
+      // The merge replaces the draft, so nothing may be typed into it meanwhile.
+      update({ isMerging: true });
+      try {
+        const result = await requestPreparedYamlMerge({
+          clusterId: resolvedClusterId,
+          baselineMergeYaml: withTheirValues(baselineMergeYaml, driftLiveYaml, yoursFields),
+          sourceYaml: manualYamlOverride?.yaml ?? yamlContent,
+          draftYaml,
+          effectiveIdentity: identity,
+          prepareVisibleDraftYaml,
+        });
+        if (result.kind === 'conflict') {
+          handleReloadMergeConflict(result.conflict);
+          return;
+        }
+        const { normalizedLatestYaml, preparedLatestYaml, mergedDraftYaml, latestIdentity } =
+          result.merge;
+
+        update({
+          ...CLEARED_EDIT,
+          isMerging: false,
+          editBaseline: { identity: latestIdentity, yaml: preparedLatestYaml },
+          draftYaml: mergedDraftYaml,
+          latestObjectIdentity: latestIdentity,
+          manualYamlOverride: { yaml: normalizedLatestYaml },
+          protectedEditMessage: null,
+          conflictChoices: new Map(),
+          postApplyNotice: null,
+          verifiedPostApply: null,
+        });
+
+        if (scope) {
+          void requestRefreshDomain({ domain: 'object-yaml', scope, reason: 'user' });
+        }
+      } catch (error) {
+        handleReloadMergeError(error);
+      } finally {
+        update({ isMerging: false });
+      }
+    },
+    [
+      baselineMergeYaml,
+      draftYaml,
+      driftLiveYaml,
+      handleReloadMergeConflict,
+      handleReloadMergeError,
+      manualYamlOverride,
+      prepareVisibleDraftYaml,
+      resolvedClusterId,
+      scope,
+      update,
+      yamlContent,
+      yoursFields,
+    ]
+  );
+
   const handleReloadAndMerge = useCallback(async () => {
     if (isBusy || !effectiveIdentity || mergeBlockedReason) {
       return;
     }
-
-    // The merge replaces the draft, so nothing may be typed into it meanwhile.
-    update({ isMerging: true });
-    try {
-      const result = await requestPreparedYamlMerge({
-        clusterId: resolvedClusterId,
-        baselineMergeYaml: withTheirValues(baselineMergeYaml, driftLiveYaml, yoursFields),
-        sourceYaml: manualYamlOverride?.yaml ?? yamlContent,
-        draftYaml,
-        effectiveIdentity,
-        prepareVisibleDraftYaml,
-      });
-      if (result.kind === 'conflict') {
-        handleReloadMergeConflict(result.conflict);
-        return;
-      }
-      const { normalizedLatestYaml, preparedLatestYaml, mergedDraftYaml, latestIdentity } =
-        result.merge;
-
-      update({
-        ...CLEARED_EDIT,
-        isMerging: false,
-        editBaseline: { identity: latestIdentity, yaml: preparedLatestYaml },
-        draftYaml: mergedDraftYaml,
-        latestObjectIdentity: latestIdentity,
-        manualYamlOverride: { yaml: normalizedLatestYaml },
-        protectedEditMessage: null,
-        conflictChoices: new Map(),
-        postApplyNotice: null,
-        verifiedPostApply: null,
-      });
-
-      if (scope) {
-        void requestRefreshDomain({ domain: 'object-yaml', scope, reason: 'user' });
-      }
-    } catch (error) {
-      handleReloadMergeError(error);
-    } finally {
-      update({ isMerging: false });
+    const validation = validateYamlDraft(draftYaml, effectiveIdentity);
+    if (!validation.isValid) {
+      update({ lintError: validation.message });
+      return;
     }
-  }, [
-    baselineMergeYaml,
-    draftYaml,
-    driftLiveYaml,
-    effectiveIdentity,
-    handleReloadMergeConflict,
-    handleReloadMergeError,
-    isBusy,
-    manualYamlOverride,
-    mergeBlockedReason,
-    prepareVisibleDraftYaml,
-    resolvedClusterId,
-    scope,
-    update,
-    yamlContent,
-    yoursFields,
-  ]);
+    await performReloadAndMerge(effectiveIdentity);
+  }, [draftYaml, effectiveIdentity, isBusy, mergeBlockedReason, performReloadAndMerge, update]);
 
   const verifyAppliedYaml = useCallback(
     async (identity: ObjectIdentity, immediateYaml: string) => {

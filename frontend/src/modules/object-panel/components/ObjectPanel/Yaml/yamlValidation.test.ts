@@ -57,10 +57,10 @@ describe('validateYamlDraft', () => {
   });
 
   it.each([
-    ['a nested map', 'spec:\n  replicas: 1\n  paused: true\n  replicas: 2\n', 9, 4],
-    ['an inline map', 'spec: { replicas: 1, replicas: 2 }\n', 6, 23],
-    ['a list item', 'spec:\n  items:\n    - name: a\n      name: b\n', 9, 8],
-    ['numbers written two ways', 'spec:\n  0x10: a\n  16: b\n', 8, 4],
+    ['a nested map', 'spec:\n  replicas: 1\n  paused: true\n  replicas: 2\n', 8, 3],
+    ['an inline map', 'spec: { replicas: 1, replicas: 2 }\n', 5, 22],
+    ['a list item', 'spec:\n  items:\n    - name: a\n      name: b\n', 8, 7],
+    ['numbers written two ways', 'spec:\n  0x10: a\n  16: b\n', 7, 3],
   ])('rejects a key repeated in %s, naming where', (_where, spec, line, column) => {
     const result = validateYamlDraft(
       `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n${spec}`,
@@ -73,6 +73,30 @@ describe('validateYamlDraft', () => {
         `Invalid YAML at line ${line}, column ${column}: Map keys must be unique`
       ),
     });
+  });
+
+  it.each([
+    ['at the end of a list', 'spec:\n  ports:\n    - port: 53\n    -\n', 8],
+    ['between two others', 'spec:\n  ports:\n    - port: 53\n    - \n    - port: 80\n', 8],
+    ['as the only one', 'spec:\n  ingress:\n    -\n', 7],
+    ['with only a comment', 'spec:\n  args: # two\n    - a\n    - # todo\n', 8],
+    ['inside another entry', 'spec:\n  containers:\n    - name: a\n      ports:\n        -\n', 9],
+  ])('refuses an empty list entry %s, naming its line', (_where, spec, line) => {
+    const result = validateYamlDraft(
+      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n${spec}`,
+      baseIdentity
+    );
+
+    expect(result).toMatchObject({
+      isValid: false,
+      message: expect.stringMatching(new RegExp(`\\bline ${line}\\b`, 'i')),
+    });
+  });
+
+  // A custom resource may allow null in a list, and shows it written out.
+  it('accepts a null written out in a list, and other empty values', () => {
+    const yaml = `${baseYaml}  allowed: [a, null, ~, ""]\n  empty: []\n  unset:\n`;
+    expect(validateYamlDraft(yaml, baseIdentity).isValid).toBe(true);
   });
 
   it('accepts the same key in different maps, and repeated merge keys', () => {

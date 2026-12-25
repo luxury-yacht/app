@@ -8,6 +8,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -115,7 +116,7 @@ func (g *ResourceGateway) mergeObjectYamlWithLatest(
 				Causes:                 []string{err.Error()},
 			}}
 		}
-		return nil, fmt.Errorf("failed to build reload merge patch: %w", err)
+		return nil, wrapKubernetesError(err, "failed to build reload merge patch")
 	}
 
 	mergedObj, err := applyReloadMergePatch(currentObj, patch, patchMeta)
@@ -282,6 +283,7 @@ func buildReloadMergePatch(
 		return nil, nil, err
 	}
 	baseObj, draftObj, currentObj = sanitizeForMerge(baseObj), sanitizeForMerge(draftObj), sanitizeForMerge(currentObj)
+	draft := draftObj.DeepCopy().Object
 	var listConflict error
 	if patchMeta != nil {
 		listConflict = mergeSharedKeyLists(baseObj.Object, draftObj.Object, currentObj.Object, patchMeta)
@@ -294,7 +296,7 @@ func buildReloadMergePatch(
 		patch, patchErr := buildJSONReloadMergePatch(baseJSON, draftJSON, currentJSON)
 		return patch, nil, patchErr
 	}
-	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, patchMeta)
+	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, draft, patchMeta)
 	if err == nil {
 		err = listConflict
 	}
@@ -313,11 +315,12 @@ func strategicPatchMeta(gvk schema.GroupVersionKind) (strategicpatch.LookupPatch
 
 func buildStrategicReloadMergePatch(
 	baseJSON, draftJSON, currentJSON []byte,
+	draft map[string]interface{},
 	patchMeta strategicpatch.LookupPatchMeta,
 ) ([]byte, error) {
 	edits, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, draftJSON, patchMeta)
 	if err != nil {
-		return nil, err
+		return nil, cmp.Or(unfinishedListEntry(draft, patchMeta, ""), err)
 	}
 	changed, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, currentJSON, patchMeta)
 	if err != nil {

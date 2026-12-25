@@ -3,7 +3,7 @@
  */
 
 import type * as YAML from 'yaml';
-import { parseKubernetesYamlDocuments } from './kubernetesYaml';
+import { findEmptyListEntry, parseKubernetesYamlDocuments } from './kubernetesYaml';
 
 export interface ObjectIdentity {
   apiVersion: string;
@@ -36,8 +36,7 @@ const extractLinePos = (error: YAML.YAMLParseError) => {
   if (!pos) {
     return null;
   }
-  const { line, col } = pos as { line: number; col: number };
-  return { line: line + 1, column: col + 1 };
+  return { line: pos.line, column: pos.col };
 };
 
 const reportDocError = (doc: YAML.Document.Parsed) => {
@@ -121,6 +120,11 @@ const parseSingleYamlDocument = (draft: string): ParsedDocumentResult => {
   const document = documents[0];
   if (document.errors.length > 0) {
     return validationFailure(reportDocError(document));
+  }
+  const emptyEntry = findEmptyListEntry(document);
+  if (emptyEntry !== undefined) {
+    const line = draft.slice(0, emptyEntry).split('\n').length;
+    return validationFailure(`The list entry on line ${line} is empty. Finish it or remove it.`);
   }
   return { isValid: true, document };
 };

@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/mergepatch"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
@@ -45,9 +46,8 @@ func mergeSharedKeyLists(base, edited, live map[string]interface{}, schema strat
 				clash = mergeSharedKeyLists(asFields(base[field]), value, asFields(live[field]), child)
 			}
 		case []interface{}:
-			items, meta, err := schema.LookupPatchMetadataForSlice(field)
-			if err == nil && meta.GetPatchMergeKey() != "" && slices.Contains(meta.GetPatchStrategies(), "merge") {
-				clash = mergeSharedKeyList(base, edited, live, field, items, meta.GetPatchMergeKey())
+			if itemSchema, mergeKey := mergeKeyedList(schema, field); mergeKey != "" {
+				clash = mergeSharedKeyList(base, edited, live, field, itemSchema, mergeKey)
 			}
 		}
 		conflict = cmp.Or(conflict, clash)
@@ -55,8 +55,57 @@ func mergeSharedKeyLists(base, edited, live map[string]interface{}, schema strat
 	return conflict
 }
 
-// mergeSharedKeyList does the same for one list, or for the lists inside its
-// items when their merge keys tell them apart.
+// mergeKeyedList returns the merge key by which a patch finds the items of a
+// list, and the schema of an item. The key is empty for a list replaced whole.
+func mergeKeyedList(schema strategicpatch.LookupPatchMeta, field string) (strategicpatch.LookupPatchMeta, string) {
+	items, meta, err := schema.LookupPatchMetadataForSlice(field)
+	if err != nil || !slices.Contains(meta.GetPatchStrategies(), "merge") {
+		return nil, ""
+	}
+	return items, meta.GetPatchMergeKey()
+}
+
+// unfinishedListEntry reports the first list item without its merge key, such as
+// a "- " with nothing after it or a field name without a value. No patch can be
+// built from it, and strategicpatch's own error only prints the list.
+func unfinishedListEntry(fields map[string]interface{}, schema strategicpatch.LookupPatchMeta, path string) error {
+	for _, field := range slices.Sorted(maps.Keys(fields)) {
+		var found error
+		switch value := fields[field].(type) {
+		case map[string]interface{}:
+			if child, _, err := schema.LookupPatchMetadataForStruct(field); err == nil {
+				found = unfinishedListEntry(value, child, path+field+".")
+			}
+		case []interface{}:
+			if itemSchema, mergeKey := mergeKeyedList(schema, field); mergeKey != "" {
+				found = unfinishedEntryOf(value, itemSchema, mergeKey, path+field)
+			}
+		}
+		if found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func unfinishedEntryOf(items []interface{}, itemSchema strategicpatch.LookupPatchMeta, mergeKey, path string) error {
+	for index, item := range items {
+		fields := asFields(item)
+		key := fields[mergeKey]
+		if key == nil {
+			// The API server's kind of error: a mistake in the YAML, not a failure of the app.
+			return apierrors.NewBadRequest(fmt.Sprintf(
+				"Entry %d of %s has no value for %s. Finish the entry or remove it.", index+1, path, mergeKey))
+		}
+		if found := unfinishedListEntry(fields, itemSchema, fmt.Sprintf("%s[%v].", path, key)); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// mergeSharedKeyList does the work of mergeSharedKeyLists for one list, or for
+// the lists inside its items when their merge keys tell them apart.
 func mergeSharedKeyList(
 	base, edited, live map[string]interface{},
 	field string,
@@ -64,8 +113,8 @@ func mergeSharedKeyList(
 	mergeKey string,
 ) error {
 	before, mine, theirs := asItems(base[field]), asItems(edited[field]), asItems(live[field])
-	if slices.ContainsFunc(mine, func(item interface{}) bool { return asFields(item) == nil }) {
-		return nil // Not a valid list; building the patch reports it.
+	if slices.ContainsFunc(mine, func(item interface{}) bool { return asFields(item)[mergeKey] == nil }) {
+		return nil // Building the patch fails on it; see unfinishedListEntry.
 	}
 	shared := sharedKeys(before, mine, theirs, mergeKey)
 	if len(shared) == 0 {

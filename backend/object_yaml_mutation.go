@@ -9,6 +9,7 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -362,6 +363,7 @@ func buildKubectlEditPatch(
 	if err != nil {
 		return nil, "", err
 	}
+	draft := desiredObj.Object
 	if patchMeta != nil {
 		baseObj, desiredObj, liveObj = baseObj.DeepCopy(), desiredObj.DeepCopy(), liveObj.DeepCopy()
 		// Saving over a conflicting change is the user's choice, so it is not an error here.
@@ -386,7 +388,7 @@ func buildKubectlEditPatch(
 	if patchMeta == nil {
 		return buildJSONMergePatch(baseJSON, desiredJSON, preconditions)
 	}
-	patch, err := buildStrategicMergePatch(baseJSON, desiredJSON, patchMeta, preconditions)
+	patch, err := buildStrategicMergePatch(baseJSON, desiredJSON, draft, patchMeta, preconditions)
 	return patch, types.StrategicMergePatchType, err
 }
 
@@ -407,7 +409,12 @@ func buildJSONMergePatch(baseJSON, desiredJSON []byte, preconditions []mergepatc
 	return patch, types.MergePatchType, nil
 }
 
-func buildStrategicMergePatch(baseJSON, desiredJSON []byte, patchMeta strategicpatch.LookupPatchMeta, preconditions []mergepatch.PreconditionFunc) ([]byte, error) {
+func buildStrategicMergePatch(
+	baseJSON, desiredJSON []byte,
+	draft map[string]interface{},
+	patchMeta strategicpatch.LookupPatchMeta,
+	preconditions []mergepatch.PreconditionFunc,
+) ([]byte, error) {
 	patch, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, desiredJSON, patchMeta, preconditions...)
 	if err == nil {
 		return patch, nil
@@ -415,7 +422,10 @@ func buildStrategicMergePatch(baseJSON, desiredJSON []byte, patchMeta strategicp
 	if mergepatch.IsPreconditionFailed(err) {
 		return nil, fmt.Errorf("at least one of apiVersion, kind, name, or managedFields was changed")
 	}
-	return nil, fmt.Errorf("failed to build strategic merge patch: %w", err)
+	return nil, cmp.Or(
+		unfinishedListEntry(draft, patchMeta, ""),
+		fmt.Errorf("failed to build strategic merge patch: %w", err),
+	)
 }
 
 // yamlDocument is a YAML mapping whose 64-bit whole numbers stay exact. A plain

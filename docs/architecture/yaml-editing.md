@@ -111,6 +111,11 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      by item (`object_yaml_shared_keys.go`), and sent whole with
      `$patch: replace`. A test compares the fields that tell the items apart
      with Kubernetes' schema.
+   - The live check, Save and Merge refuse a list entry with nothing in it
+     (`findEmptyListEntry`), by line: Kubernetes would store it as an entry with
+     every field unset. A written-out `null` is allowed; custom resources can use
+     it. When no patch can be built because an entry lacks its merge key, the
+     error names the entry (`unfinishedListEntry`).
    - "Merge changes and continue editing" is Reload & Merge, which never
      writes. It applies the draft's own edits (the two-way baseline → draft
      patch, the same family Save sends) to the live object, so a field only
