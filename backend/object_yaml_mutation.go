@@ -26,7 +26,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
@@ -34,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
-	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/yaml"
 )
 
@@ -186,7 +184,7 @@ func (g *ResourceGateway) prepareAuthorizedYAMLMutation(
 		return nil, err
 	}
 	objectyaml.PreserveFields(base, desired, current)
-	patch, patchType, err := buildKubectlEditPatch(gvk, base, desired)
+	patch, patchType, err := buildKubectlEditPatch(gvk, base, desired, current)
 	if err != nil {
 		return nil, err
 	}
@@ -354,10 +352,21 @@ func usesJSONMergePatch(gvk schema.GroupVersionKind) bool {
 	return gvk == policyv1.SchemeGroupVersion.WithKind("PodDisruptionBudget")
 }
 
+// buildKubectlEditPatch returns the edit (baseline → desired) as a patch. The
+// live object matters only for lists sent whole, which must keep live changes.
 func buildKubectlEditPatch(
 	gvk schema.GroupVersionKind,
-	baseObj, desiredObj *unstructured.Unstructured,
+	baseObj, desiredObj, liveObj *unstructured.Unstructured,
 ) ([]byte, types.PatchType, error) {
+	patchMeta, err := strategicPatchMeta(gvk)
+	if err != nil {
+		return nil, "", err
+	}
+	if patchMeta != nil {
+		baseObj, desiredObj, liveObj = baseObj.DeepCopy(), desiredObj.DeepCopy(), liveObj.DeepCopy()
+		// Saving over a conflicting change is the user's choice, so it is not an error here.
+		_ = mergeSharedKeyLists(baseObj.Object, desiredObj.Object, liveObj.Object, patchMeta)
+	}
 	baseJSON, err := marshalForPatch(baseObj)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to encode baseline object: %w", err)
@@ -374,15 +383,11 @@ func buildKubectlEditPatch(
 		mergepatch.RequireMetadataKeyUnchanged("managedFields"),
 	}
 
-	versionedObject, err := kubescheme.Scheme.New(gvk)
-	switch {
-	case runtime.IsNotRegisteredError(err), usesJSONMergePatch(gvk):
+	if patchMeta == nil {
 		return buildJSONMergePatch(baseJSON, desiredJSON, preconditions)
-	case err != nil:
-		return nil, "", err
-	default:
-		return buildStrategicMergePatch(baseJSON, desiredJSON, versionedObject, preconditions)
 	}
+	patch, err := buildStrategicMergePatch(baseJSON, desiredJSON, patchMeta, preconditions)
+	return patch, types.StrategicMergePatchType, err
 }
 
 func buildJSONMergePatch(baseJSON, desiredJSON []byte, preconditions []mergepatch.PreconditionFunc) ([]byte, types.PatchType, error) {
@@ -402,15 +407,15 @@ func buildJSONMergePatch(baseJSON, desiredJSON []byte, preconditions []mergepatc
 	return patch, types.MergePatchType, nil
 }
 
-func buildStrategicMergePatch(baseJSON, desiredJSON []byte, versionedObject runtime.Object, preconditions []mergepatch.PreconditionFunc) ([]byte, types.PatchType, error) {
-	patch, err := strategicpatch.CreateTwoWayMergePatch(baseJSON, desiredJSON, versionedObject, preconditions...)
+func buildStrategicMergePatch(baseJSON, desiredJSON []byte, patchMeta strategicpatch.LookupPatchMeta, preconditions []mergepatch.PreconditionFunc) ([]byte, error) {
+	patch, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, desiredJSON, patchMeta, preconditions...)
 	if err == nil {
-		return patch, types.StrategicMergePatchType, nil
+		return patch, nil
 	}
 	if mergepatch.IsPreconditionFailed(err) {
-		return nil, "", fmt.Errorf("at least one of apiVersion, kind, name, or managedFields was changed")
+		return nil, fmt.Errorf("at least one of apiVersion, kind, name, or managedFields was changed")
 	}
-	return nil, "", fmt.Errorf("failed to build strategic merge patch: %w", err)
+	return nil, fmt.Errorf("failed to build strategic merge patch: %w", err)
 }
 
 // yamlDocument is a YAML mapping whose 64-bit whole numbers stay exact. A plain

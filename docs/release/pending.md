@@ -37,6 +37,7 @@
 - When you and someone else changed the same field in the YAML editor, you can also pick their value after deleting the block it's in, and picking yours again restores what you had.
 - The YAML editor always shows your latest text when you type and then quickly switch a field between their value and yours.
 - Saving YAML no longer asks about taking over a field you didn't change, such as a Deployment's revision after someone else updated it.
+- Saving YAML now changes the right entry when an object uses the same port number for TCP and UDP. Before, it could change the other port or drop a new one. The same goes for topology spread constraints with the same key.
 - The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
 - "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
 - A table's sort, filter and column changes are saved even if you leave the view right away.

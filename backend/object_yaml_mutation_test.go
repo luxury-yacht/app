@@ -284,7 +284,7 @@ func TestSavingYAMLKeepsLargeNumbersExact(t *testing.T) {
 	}
 
 	patch, _, err := buildKubectlEditPatch(
-		schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}, base, desired)
+		schema.GroupVersionKind{Group: "example.com", Version: "v1", Kind: "Widget"}, base, desired, base)
 	if err != nil {
 		t.Fatalf("failed to build the patch: %v", err)
 	}
@@ -321,7 +321,7 @@ func TestSavingAPodDisruptionBudgetSendsOnlyTheEditedLabels(t *testing.T) {
 				t.Fatalf("failed to parse the edit: %v", err)
 			}
 
-			patch, _, err := buildKubectlEditPatch(gvk, base, desired)
+			patch, _, err := buildKubectlEditPatch(gvk, base, desired, base)
 			if err != nil {
 				t.Fatalf("failed to build the patch: %v", err)
 			}
@@ -510,7 +510,7 @@ func TestBuildKubectlEditPatchRejectsMetadataManagedFieldsChanges(t *testing.T) 
 				t.Fatalf("failed to set managedFields: %v", err)
 			}
 
-			_, _, err := buildKubectlEditPatch(tc.gvk, base, desired)
+			_, _, err := buildKubectlEditPatch(tc.gvk, base, desired, base)
 			if err == nil {
 				t.Fatalf("expected managedFields precondition error")
 			}

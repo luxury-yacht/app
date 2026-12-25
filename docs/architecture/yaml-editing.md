@@ -103,6 +103,14 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      entry added elsewhere since editing began survives. Any other map or list
      the draft leaves out or without a value is removed whole, with entries
      added since. Merge reports that as a conflict; the field table does not.
+   - A strategic merge patch finds a list item by its merge key alone, but some
+     lists may hold several items with the same one: ports with the same number
+     (53/TCP and 53/UDP), topology spread constraints, repeated environment
+     variables. Such a list, or one where the draft and a change made elsewhere
+     each added a different item with the same key, is merged here instead, item
+     by item (`object_yaml_shared_keys.go`), and sent whole with
+     `$patch: replace`. A test compares the fields that tell the items apart
+     with Kubernetes' schema.
    - "Merge changes and continue editing" is Reload & Merge, which never
      writes. It applies the draft's own edits (the two-way baseline → draft
      patch, the same family Save sends) to the live object, so a field only
@@ -179,6 +187,14 @@ already editing is spent.
   Patch fixes this. Saving an edit to such a list, including a budget's
   finalizers and owner references, drops items someone else added to it since.
   For named items the field table does not show that as a conflict.
+- A list sent whole because its items share a merge key is merged with the live
+  object read just before the save; a change to it in between is overwritten.
+- An item with a key of its own is the same item after its second key changes. If
+  someone replaces 53/UDP with 53/TCP while you edit the UDP port, saving applies
+  your edit to the TCP port.
+- When a patch touches a list that repeats a key, the API server stores the
+  repeated items next to each other. For environment variables listed twice, that
+  can change what a `$(NAME)` reference between them resolves to.
 - A same-field change made by someone else during the edit is flagged as
   drift, but saving anyway still writes the draft's value, like kubectl edit.
 

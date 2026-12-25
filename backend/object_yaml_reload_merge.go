@@ -277,12 +277,16 @@ func buildReloadMergePatch(
 	gvk schema.GroupVersionKind,
 	baseObj, draftObj, currentObj *unstructured.Unstructured,
 ) ([]byte, strategicpatch.LookupPatchMeta, error) {
-	baseJSON, draftJSON, currentJSON, err := marshalMergeDocuments(baseObj, draftObj, currentObj)
+	patchMeta, err := strategicPatchMeta(gvk)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	patchMeta, err := strategicPatchMeta(gvk)
+	baseObj, draftObj, currentObj = sanitizeForMerge(baseObj), sanitizeForMerge(draftObj), sanitizeForMerge(currentObj)
+	var listConflict error
+	if patchMeta != nil {
+		listConflict = mergeSharedKeyLists(baseObj.Object, draftObj.Object, currentObj.Object, patchMeta)
+	}
+	baseJSON, draftJSON, currentJSON, err := marshalMergeDocuments(baseObj, draftObj, currentObj)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -291,6 +295,9 @@ func buildReloadMergePatch(
 		return patch, nil, patchErr
 	}
 	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, patchMeta)
+	if err == nil {
+		err = listConflict
+	}
 	return patch, patchMeta, err
 }
 
@@ -397,15 +404,15 @@ func dropListDirectives(value interface{}) {
 func marshalMergeDocuments(
 	baseObj, draftObj, currentObj *unstructured.Unstructured,
 ) ([]byte, []byte, []byte, error) {
-	baseJSON, err := marshalForPatch(sanitizeForMerge(baseObj))
+	baseJSON, err := marshalForPatch(baseObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode baseline object: %w", err)
 	}
-	draftJSON, err := marshalForPatch(sanitizeForMerge(draftObj))
+	draftJSON, err := marshalForPatch(draftObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode draft object: %w", err)
 	}
-	currentJSON, err := marshalForPatch(sanitizeForMerge(currentObj))
+	currentJSON, err := marshalForPatch(currentObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode live object: %w", err)
 	}
