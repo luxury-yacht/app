@@ -47,7 +47,8 @@ const editor = vi.hoisted(() => {
     get state() {
       const doc = state.props.value;
       return {
-        doc: { length: doc.length, toString: () => doc },
+        doc: { length: doc.length, toString: () => doc, eq: (text: string) => text === doc },
+        toText: (text: string) => text,
         selection: { main: state.selection, ranges: [state.selection] },
         sliceDoc: (from = 0, to = doc.length) => doc.slice(from, to),
       };

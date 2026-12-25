@@ -15,7 +15,7 @@
 
 import { EditorView } from '@codemirror/view';
 import { Clipboard } from '@wailsio/runtime';
-import { act, type ComponentProps, useState } from 'react';
+import { act, type ComponentProps, useLayoutEffect, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_COUNTED_SEARCH_MATCHES } from '@/core/codemirror/search';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
@@ -71,6 +71,34 @@ function EditedYamlEditor({ initialValue }: Readonly<{ initialValue: string }>) 
     />
   );
 }
+
+/** An edited editor that gets a second keystroke before React has finished with the first. */
+function EditorTypedIntoMidUpdate() {
+  const [value, setValue] = useState('');
+  useLayoutEffect(() => {
+    if (value === 'a') {
+      cm().dispatch({ changes: { from: 1, insert: 'b' }, userEvent: 'input.type' });
+    }
+  }, [value]);
+  return (
+    <YamlEditor
+      value={value}
+      onChange={setValue}
+      editable
+      ariaLabel="YAML editor"
+      onCreateEditor={(created) => {
+        editor = created;
+      }}
+    />
+  );
+}
+
+/** Past the moment after a keystroke in which the CodeMirror wrapper holds updates back. */
+const waitOutTyping = async () => {
+  await act(async () => {
+    vi.advanceTimersByTime(1000);
+  });
+};
 
 const startEditing = async (initialValue: string) => {
   await mountApp();
@@ -536,6 +564,51 @@ describe('protected ranges', () => {
 
     expect(doc()).toBe(YAML.replace('kind', 'type'));
     expect(onProtectedEditBlocked).not.toHaveBeenCalled();
+  });
+
+  it('shows a new document from the caller at once, even right after typing', async () => {
+    await start({ editable: true });
+    await userEdit(YAML.length, YAML.length, 'typed: true\n');
+    await show({ editable: true, value: 'kind: Theirs\n' });
+
+    expect(doc()).toBe('kind: Theirs\n');
+  });
+
+  it('shows a new document that has Windows line endings', async () => {
+    await start();
+    await show({ value: 'kind: Theirs\r\nname: demo\r\n' });
+
+    expect(doc()).toBe('kind: Theirs\nname: demo\n');
+  });
+
+  it('never goes back to a document the caller has since replaced', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await start({ editable: true });
+      const typed = `${YAML}typed: true\n`;
+      await userEdit(YAML.length, YAML.length, 'typed: true\n');
+      await show({ editable: true, value: 'kind: Theirs\n' });
+      await show({ editable: true, value: typed });
+      await waitOutTyping();
+
+      expect(doc()).toBe(typed);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a keystroke that lands while the one before it is being fed back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await mountApp();
+      await view.show(<EditorTypedIntoMidUpdate />);
+      await userEdit(0, 0, 'a');
+      await waitOutTyping();
+
+      expect(doc()).toBe('ab');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('marks and protects ranges given out of document order', async () => {

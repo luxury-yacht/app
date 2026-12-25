@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -26,6 +27,7 @@ import (
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clientfake "k8s.io/client-go/kubernetes/fake"
+	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	cgotesting "k8s.io/client-go/testing"
 	"k8s.io/utils/ptr"
 
@@ -291,6 +293,83 @@ func TestSavingYAMLKeepsLargeNumbersExact(t *testing.T) {
 	if string(patch) != want {
 		t.Fatalf("patch sent to the server:\n got %s\nwant %s", patch, want)
 	}
+}
+
+// A strategic merge patch sends a PodDisruptionBudget's selector whole with every
+// edit, which would undo a change someone else made to it.
+func TestSavingAPodDisruptionBudgetSendsOnlyTheEditedLabels(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "policy", Version: "v1", Kind: "PodDisruptionBudget"}
+	for _, tc := range []struct{ name, desired, want string }{
+		{
+			"another field edited",
+			disruptionBudgetYAML(2, "{matchLabels: {app: web}}"),
+			`{"spec":{"minAvailable":2}}`,
+		},
+		{
+			"selector edited",
+			disruptionBudgetYAML(1, "{matchLabels: {app: web, tier: a}}"),
+			`{"spec":{"selector":{"matchLabels":{"tier":"a"}}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := parseYAMLToUnstructured(disruptionBudgetYAML(1, "{matchLabels: {app: web}}"))
+			if err != nil {
+				t.Fatalf("failed to parse the baseline: %v", err)
+			}
+			desired, err := parseYAMLToUnstructured(tc.desired)
+			if err != nil {
+				t.Fatalf("failed to parse the edit: %v", err)
+			}
+
+			patch, _, err := buildKubectlEditPatch(gvk, base, desired)
+			if err != nil {
+				t.Fatalf("failed to build the patch: %v", err)
+			}
+
+			if string(patch) != tc.want {
+				t.Fatalf("patch sent to the server:\n got %s\nwant %s", patch, tc.want)
+			}
+		})
+	}
+}
+
+// A new Kubernetes release may mark more fields to be sent whole.
+func TestKindsWithFieldsAStrategicPatchSendsWholeUseAMergePatch(t *testing.T) {
+	for gvk, kind := range kubescheme.Scheme.AllKnownTypes() {
+		if strings.HasSuffix(gvk.Kind, "List") {
+			continue
+		}
+		if sendsAFieldWhole(kind, map[reflect.Type]bool{}) && !usesJSONMergePatch(gvk) {
+			t.Errorf("%s has a field a strategic patch sends whole even when unchanged", gvk)
+		}
+	}
+}
+
+func sendsAFieldWhole(kind reflect.Type, seen map[reflect.Type]bool) bool {
+	for kind.Kind() == reflect.Pointer || kind.Kind() == reflect.Slice || kind.Kind() == reflect.Map {
+		kind = kind.Elem()
+	}
+	if kind.Kind() != reflect.Struct || seen[kind] {
+		return false
+	}
+	seen[kind] = true
+	for i := range kind.NumField() {
+		field := kind.Field(i)
+		if strings.Contains(field.Tag.Get("patchStrategy"), "replace") || sendsAFieldWhole(field.Type, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+func disruptionBudgetYAML(minAvailable int, selector string) string {
+	return fmt.Sprintf(`apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: demo, namespace: default}
+spec:
+  minAvailable: %d
+  selector: %s
+`, minAvailable, selector)
 }
 
 // Deleting the last label often leaves an empty "labels:" line, or none. Saving

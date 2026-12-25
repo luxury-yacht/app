@@ -282,17 +282,26 @@ func buildReloadMergePatch(
 		return nil, nil, err
 	}
 
-	typedObj, err := kubescheme.Scheme.New(gvk)
-	if err != nil {
-		patch, patchErr := buildJSONReloadMergePatch(baseJSON, draftJSON, currentJSON)
-		return patch, nil, patchErr
-	}
-	patchMeta, err := strategicpatch.NewPatchMetaFromStruct(typedObj)
+	patchMeta, err := strategicPatchMeta(gvk)
 	if err != nil {
 		return nil, nil, err
 	}
+	if patchMeta == nil {
+		patch, patchErr := buildJSONReloadMergePatch(baseJSON, draftJSON, currentJSON)
+		return patch, nil, patchErr
+	}
 	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, patchMeta)
 	return patch, patchMeta, err
+}
+
+// strategicPatchMeta returns the list-merge rules of a kind whose edits are
+// strategic merge patches, and nil for a kind that takes JSON merge patches.
+func strategicPatchMeta(gvk schema.GroupVersionKind) (strategicpatch.LookupPatchMeta, error) {
+	typedObj, err := kubescheme.Scheme.New(gvk)
+	if err != nil || usesJSONMergePatch(gvk) {
+		return nil, nil
+	}
+	return strategicpatch.NewPatchMetaFromStruct(typedObj)
 }
 
 func buildStrategicReloadMergePatch(

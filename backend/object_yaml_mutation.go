@@ -22,6 +22,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectyaml"
 	"github.com/luxury-yacht/app/backend/resources/common"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -88,7 +89,7 @@ type ObjectYAMLMutationResponse struct {
 }
 
 type mutationContext struct {
-	desired   *unstructured.Unstructured
+	current   *unstructured.Unstructured
 	resource  dynamic.ResourceInterface
 	patch     []byte
 	patchType types.PatchType
@@ -196,7 +197,7 @@ func (g *ResourceGateway) prepareAuthorizedYAMLMutation(
 		return nil, err
 	}
 	return &mutationContext{
-		desired: desired, resource: resource, patch: patch, patchType: patchType,
+		current: current, resource: resource, patch: patch, patchType: patchType,
 	}, nil
 }
 
@@ -346,6 +347,13 @@ func marshalForPatch(obj *unstructured.Unstructured) ([]byte, error) {
 	return json.Marshal(object)
 }
 
+// usesJSONMergePatch reports a built-in kind that is patched like a custom
+// resource. A strategic merge patch sends a PodDisruptionBudget's selector whole
+// even when it did not change, which would undo a change someone else made to it.
+func usesJSONMergePatch(gvk schema.GroupVersionKind) bool {
+	return gvk == policyv1.SchemeGroupVersion.WithKind("PodDisruptionBudget")
+}
+
 func buildKubectlEditPatch(
 	gvk schema.GroupVersionKind,
 	baseObj, desiredObj *unstructured.Unstructured,
@@ -368,7 +376,7 @@ func buildKubectlEditPatch(
 
 	versionedObject, err := kubescheme.Scheme.New(gvk)
 	switch {
-	case runtime.IsNotRegisteredError(err):
+	case runtime.IsNotRegisteredError(err), usesJSONMergePatch(gvk):
 		return buildJSONMergePatch(baseJSON, desiredJSON, preconditions)
 	case err != nil:
 		return nil, "", err

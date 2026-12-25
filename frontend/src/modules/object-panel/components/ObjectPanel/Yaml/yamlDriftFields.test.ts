@@ -189,6 +189,85 @@ describe('copyDriftField', () => {
     expect(draft.spec.replicas).toBe(4);
   });
 
+  // The draft deleted the whole block, or left its first line behind.
+  const LABELLED = 'metadata:\n  name: demo\n  labels:\n    team: x\n';
+  it.each([
+    ['block', 'metadata:\n  name: demo\n', LABELLED],
+    ['value', 'metadata:\n  name: demo\n  labels:\n', LABELLED],
+    [
+      'value, with a comment',
+      'metadata:\n  name: demo\n  labels:\n    # mine\n',
+      'metadata:\n  name: demo\n  labels:\n    # mine\n    team: x\n',
+    ],
+    ['outer block', 'kind: Pod\n', 'kind: Pod\nmetadata:\n  labels:\n    team: x\n'],
+    ['whole document', '', 'metadata:\n  labels:\n    team: x\n'],
+  ])('writes a value into a draft that lacks its %s', (_missing, draftYaml, expected) => {
+    expect(copyDriftField(draftYaml, LABELLED, ['metadata', 'labels', 'team'])).toBe(expected);
+  });
+
+  // An empty selector matches every pod, where a missing one matches none.
+  const SELECTOR = ['spec', 'selector', 'matchLabels', 'app'];
+  const LIVE = [
+    'spec:',
+    '  max: 1',
+    '  selector:',
+    '    matchLabels:',
+    '      app: api',
+    '  env:',
+    '    - name: MODE',
+    '      value: b',
+    '',
+  ].join('\n');
+  it.each([
+    ['deleted the block', 'spec:\n  max: 1\n', SELECTOR],
+    ['left the block without a value', 'spec:\n  max: 1\n  selector: # later\n', SELECTOR],
+    ['had not finished the block', 'spec:\n  max: 1\n  selector: ap\n', SELECTOR],
+    [
+      'explained the value',
+      'spec:\n  selector:\n    matchLabels:\n      app: web # not api\n',
+      SELECTOR,
+    ],
+    ['typed a list for the block', 'spec:\n  max: 1\n  selector:\n    - app\n', SELECTOR],
+    ['deleted the list', 'spec:\n  max: 1\n', ['spec', 'env', { name: 'MODE' }, 'value']],
+  ])('gives back the exact draft that %s, after their value was tried', (_edit, draft, path) => {
+    const theirs = copyDriftField(draft, LIVE, path);
+
+    expect(theirs).not.toBe(draft);
+    expect(copyDriftField(theirs, draft, path)).toBe(draft);
+  });
+
+  it('keeps their other value in a block the draft had deleted', () => {
+    const live = 'metadata:\n  name: demo\n  labels:\n    app: api\n    team: x\n';
+    const draft = 'metadata:\n  name: demo\n';
+    const both = ['app', 'team'].reduce(
+      (yaml, label) => copyDriftField(yaml, live, ['metadata', 'labels', label]),
+      draft
+    );
+
+    expect(copyDriftField(both, draft, ['metadata', 'labels', 'app'])).toBe(
+      'metadata:\n  name: demo\n  labels:\n    team: x\n'
+    );
+  });
+
+  it('keeps the other entries of a block the draft repeats with an alias', () => {
+    const draftYaml = 'x: &common { app: demo }\nmetadata:\n  labels: *common\n';
+
+    const draft = YAML.parse(copyDriftField(draftYaml, LABELLED, ['metadata', 'labels', 'team']));
+
+    expect(draft.metadata.labels).toEqual({ app: 'demo', team: 'x' });
+    expect(draft.x).toEqual({ app: 'demo' });
+  });
+
+  it('writes a list item into a draft that lacks the block its list is in', () => {
+    const source = 'spec:\n  pod:\n    env:\n      - name: MODE\n        value: b\n';
+
+    for (const draftYaml of ['spec:\n', 'spec:\n  pod:\n', 'spec:\n  pod:\n    env:\n']) {
+      expect(
+        copyDriftField(draftYaml, source, ['spec', 'pod', 'env', { name: 'MODE' }, 'value'])
+      ).toBe(source);
+    }
+  });
+
   // A named list item (an environment variable) one side deleted and the
   // other changed: the copy adds or removes the whole item.
   const ENV_PATH = ['spec', 'containers', { name: 'api' }, 'env', { name: 'MODE' }, 'value'];

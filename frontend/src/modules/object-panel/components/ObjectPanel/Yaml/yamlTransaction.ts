@@ -19,7 +19,12 @@ import {
   useScopedRefreshDomainLifecycle,
 } from '@/core/data-access';
 import { printYamlValues } from './kubernetesYaml';
-import { compareDriftFields, copyDriftField, type DriftField } from './yamlDriftFields';
+import {
+  compareDriftFields,
+  copyDriftField,
+  type DriftField,
+  wroteBlockAround,
+} from './yamlDriftFields';
 import { useYamlEditState, type YamlEditSession, type YamlEditState } from './yamlEditSession';
 import { hasUnsavedYamlEdits } from './yamlPanelGuard';
 import { LINT_DEBOUNCE_MS } from './yamlTabConfig';
@@ -209,7 +214,11 @@ export type DriftChoiceView = { choice: DriftChoice; yours: string | undefined }
  * A choice on a field both sides changed, made while their value was `now`.
  * `yoursDraftYaml` is a draft holding your value, to restore it from.
  */
-export type ConflictChoice = DriftChoiceView & { now: string | undefined; yoursDraftYaml: string };
+export type ConflictChoice = DriftChoiceView & {
+  now: string | undefined;
+  path: DriftField['path'];
+  yoursDraftYaml: string;
+};
 
 // A choice holds while their value is unchanged and the draft still matches
 // it: theirs while the draft has their value, yours while it has another.
@@ -237,7 +246,30 @@ const withChoice = (
     field.conflict || !recorded
       ? { yours: field.draft, yoursDraftYaml: draftYaml }
       : { yours: recorded.yours, yoursDraftYaml: recorded.yoursDraftYaml };
-  return new Map(choices).set(field.key, { choice, now: field.now, ...held });
+  return new Map(choices).set(field.key, { choice, now: field.now, path: field.path, ...held });
+};
+
+// The draft to put your value for `field` back from. Where you have none and
+// another pick of theirs wrote out the block around it, that is the draft from
+// before that pick, so the block does not look like yours. It must still give
+// back the draft you have now, which you may have edited since.
+const draftHoldingYours = (
+  draftYaml: string,
+  theirsYaml: string,
+  choices: ReadonlyMap<string, ConflictChoice>,
+  field: DriftField
+): string => {
+  if (field.draft !== undefined) {
+    return draftYaml;
+  }
+  const earlier = [...choices.values()].find(
+    ({ choice, path, yoursDraftYaml }) =>
+      choice === 'theirs' && wroteBlockAround(yoursDraftYaml, path, field.path)
+  )?.yoursDraftYaml;
+  return earlier !== undefined &&
+    printYamlValues(copyDriftField(theirsYaml, earlier, field.path)) === printYamlValues(draftYaml)
+    ? earlier
+    : draftYaml;
 };
 
 const fieldList = (fields: DriftField[]): string => fields.map((field) => field.label).join(', ');
@@ -1196,10 +1228,15 @@ export const useYamlTransaction = ({
       if (!driftLiveYaml) {
         return;
       }
-      update((current) => ({
-        conflictChoices: withChoice(current.conflictChoices, field, 'theirs', current.draftYaml),
-        draftYaml: copyDriftField(current.draftYaml, driftLiveYaml, field.path),
-      }));
+      update((current) => {
+        const choices = current.conflictChoices;
+        const theirsYaml = copyDriftField(current.draftYaml, driftLiveYaml, field.path);
+        const yoursYaml = draftHoldingYours(current.draftYaml, theirsYaml, choices, field);
+        return {
+          conflictChoices: withChoice(choices, field, 'theirs', yoursYaml),
+          draftYaml: theirsYaml,
+        };
+      });
     },
     [driftLiveYaml, update]
   );

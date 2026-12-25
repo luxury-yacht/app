@@ -122,6 +122,56 @@ func TestReloadMergeAppliesOnlyTheDraftsEdits(t *testing.T) {
 	})
 }
 
+// A strategic merge patch sends a PodDisruptionBudget's selector whole, edited or
+// not, so the merge must not use one.
+func TestReloadMergeOfAPodDisruptionBudgetSelector(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "policy", Version: "v1", Kind: "PodDisruptionBudget"}
+	web, api := "{matchLabels: {app: web}}", "{matchLabels: {app: api}}"
+	selectedApp := func(t *testing.T, obj *unstructured.Unstructured) string {
+		t.Helper()
+		app, _, err := unstructured.NestedString(obj.Object, "spec", "selector", "matchLabels", "app")
+		require.NoError(t, err)
+		return app
+	}
+
+	t.Run("their change to it survives your edit elsewhere", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, web), disruptionBudgetYAML(2, web), disruptionBudgetYAML(1, api))
+
+		require.NoError(t, err)
+		require.Equal(t, "api", selectedApp(t, merged))
+		minAvailable, _, _ := unstructured.NestedInt64(merged.Object, "spec", "minAvailable")
+		require.Equal(t, int64(2), minAvailable)
+	})
+
+	// The baseline holds their value once the user chose their own over it.
+	t.Run("deleting it goes through when they did not change it", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, api), disruptionBudgetYAML(1, ""), disruptionBudgetYAML(1, api))
+
+		require.NoError(t, err)
+		require.Empty(t, selectedApp(t, merged))
+	})
+
+	t.Run("their change to another label survives your edit of one", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, "{matchLabels: {app: web, tier: a}}"),
+			disruptionBudgetYAML(1, "{matchLabels: {app: db, tier: a}}"),
+			disruptionBudgetYAML(1, "{matchLabels: {app: web, tier: b}}"))
+
+		require.NoError(t, err)
+		labels, _, _ := unstructured.NestedStringMap(merged.Object, "spec", "selector", "matchLabels")
+		require.Equal(t, map[string]string{"app": "db", "tier": "b"}, labels)
+	})
+
+	t.Run("two different edits of one label conflict", func(t *testing.T) {
+		_, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, web), disruptionBudgetYAML(1, "{matchLabels: {app: db}}"), disruptionBudgetYAML(1, api))
+
+		require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
+	})
+}
+
 // mergeReloadDraft runs the reload merge on parsed baseline, draft, and live
 // documents, returning the merged object or the patch error.
 func mergeReloadDraft(t *testing.T, gvk schema.GroupVersionKind, baseYAML, draftYAML, liveYAML string) (*unstructured.Unstructured, error) {

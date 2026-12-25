@@ -17,6 +17,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -80,10 +81,20 @@ func (g *ResourceGateway) checkObjectYamlOwnership(
 		return noConflicts, nil
 	}
 
+	// The live object with only this save's edits: a field someone else changed
+	// since editing began keeps its live value, so it is not reported as taken.
+	patchMeta, err := strategicPatchMeta(schema.FromAPIVersionAndKind(req.APIVersion, req.Kind))
+	if err != nil {
+		return nil, err
+	}
+	edited, err := applyReloadMergePatch(mc.current, mc.patch, patchMeta)
+	if err != nil {
+		return nil, fmt.Errorf("failed to apply edits for the ownership check: %w", err)
+	}
 	// sanitizeForMerge strips managedFields (which apply intents must not
 	// carry), resourceVersion (so unrelated writes such as status updates can
 	// never surface as conflicts), and status.
-	intent, err := json.Marshal(sanitizeForMerge(mc.desired).Object)
+	intent, err := json.Marshal(sanitizeForMerge(edited).Object)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode ownership check intent: %w", err)
 	}

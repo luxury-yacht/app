@@ -49,6 +49,8 @@ interface CodeMirrorHarness {
     state: {
       selection: { main: SelectionRange; ranges?: SelectionRange[] };
       sliceDoc: (from?: number, to?: number) => string;
+      doc: { eq: () => boolean };
+      toText: (text: string) => string;
     };
     dispatch: (transaction: unknown) => void;
     focus: () => void;
@@ -63,6 +65,9 @@ const codeMirrorState = vi.hoisted(
       state: {
         selection: { main: { from: 0, to: 0 }, ranges: [] },
         sliceDoc: () => '',
+        // It always shows the value it was given.
+        doc: { eq: () => true },
+        toText: (text) => text,
       },
       dispatch: () => undefined,
       focus: () => undefined,
@@ -1141,6 +1146,111 @@ describe('YamlTab', () => {
 
     expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v3');
     expect(driftRow('containers[demo].image')?.choice).toBe('yours');
+  });
+
+  it.each([
+    ['deleted the block it is in', ''],
+    ['left only the first line of its block', '  labels:\n'],
+  ])('takes their value into a draft that %s', async (_edit, leftover) => {
+    vi.useFakeTimers();
+    const labelled = (labels: string, resourceVersion = '123') =>
+      YAML.replace('"123"', `"${resourceVersion}"`).replace('spec:', `${labels}spec:`);
+    serveYaml(labelled('  labels:\n    team: a\n'));
+    await renderYamlTab();
+    await editTo(labelled(leftover));
+
+    await pollLiveYaml(labelled('  labels:\n    team: b\n', '124'));
+    await chooseInRow('labels.team', 'theirs');
+
+    expect(parseYaml(codeMirrorState.value).metadata.labels).toEqual({ team: 'b' });
+    expect(driftRow('labels.team')?.choice).toBe('theirs');
+    expect(getIconButton('Save YAML')?.disabled).toBe(false);
+  });
+
+  // Left behind empty, some blocks mean something else than none: an empty
+  // selector matches everything.
+  it.each([
+    ['in the same order', ['disk', 'zone']],
+    ['in reverse', ['zone', 'disk']],
+  ])(
+    'leaves no empty block when every field in one you deleted is set back to yours %s',
+    async (_order, back) => {
+      vi.useFakeTimers();
+      const selecting = (nodeSelector: string, resourceVersion = '123') =>
+        `${YAML.replace('"123"', `"${resourceVersion}"`)}\n${nodeSelector}`;
+      serveYaml(selecting('  nodeSelector:\n    disk: ssd\n    zone: a\n'));
+      await renderYamlTab();
+      await editTo(selecting(''));
+      await pollLiveYaml(selecting('  nodeSelector:\n    disk: hdd\n    zone: b\n', '124'));
+
+      await chooseInRow('nodeSelector.disk', 'theirs');
+      await chooseInRow('nodeSelector.zone', 'theirs');
+      expect(parseYaml(codeMirrorState.value).spec.nodeSelector).toEqual({
+        disk: 'hdd',
+        zone: 'b',
+      });
+      for (const label of back) {
+        await chooseInRow(`nodeSelector.${label}`, 'yours');
+      }
+
+      expect(parseYaml(codeMirrorState.value).spec).not.toHaveProperty('nodeSelector');
+    }
+  );
+
+  // Their value for one of its fields brings back a container you had deleted.
+  it.each([
+    ['typed another value', '      imagePullPolicy: IfNotPresent\n'],
+    ['removed the field', ''],
+  ])('keeps a container their value brought back where you %s since', async (_edit, typed) => {
+    vi.useFakeTimers();
+    const withSidecar = (image: string, policy: string, resourceVersion = '123') =>
+      `${YAML.replace('"123"', `"${resourceVersion}"`)}\n    - name: side\n      image: ${image}\n${policy}`;
+    serveYaml(withSidecar('side:v1', '      imagePullPolicy: Always\n'));
+    await renderYamlTab();
+    await editTo(YAML);
+    await pollLiveYaml(withSidecar('side:v2', '      imagePullPolicy: Never\n', '124'));
+    await chooseInRow('containers[side].image', 'theirs');
+    const draft = withSidecar('side:v2', typed);
+    await typeDraft(draft);
+
+    await chooseInRow('containers[side].imagePullPolicy', 'theirs');
+    await chooseInRow('containers[side].imagePullPolicy', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec).toEqual(parseYaml(draft).spec);
+  });
+
+  it.each([
+    ['emptied', '  nodeSelector: {}\n'],
+    ['retyped as text', '  nodeSelector: later\n'],
+  ])('keeps a block their value brought back that you %s since', async (_edit, typed) => {
+    vi.useFakeTimers();
+    const selecting = (nodeSelector: string, resourceVersion = '123') =>
+      `${YAML.replace('"123"', `"${resourceVersion}"`)}\n${nodeSelector}`;
+    serveYaml(selecting('  nodeSelector:\n    disk: ssd\n    zone: a\n'));
+    await renderYamlTab();
+    await editTo(selecting(''));
+    await pollLiveYaml(selecting('  nodeSelector:\n    disk: hdd\n    zone: b\n', '124'));
+    await chooseInRow('nodeSelector.disk', 'theirs');
+    await typeDraft(selecting(typed));
+
+    await chooseInRow('nodeSelector.zone', 'theirs');
+    await chooseInRow('nodeSelector.zone', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec).toEqual(parseYaml(selecting(typed)).spec);
+  });
+
+  it('keeps a value you typed over theirs when you try theirs again', async () => {
+    vi.useFakeTimers();
+    await renderYamlTab();
+    await editTo(UPDATED_YAML.replace('image: demo:v2', 'image: demo:v3'));
+    await pollLiveYaml(LATER_MUTATED_YAML);
+    await chooseInRow('containers[demo].image', 'theirs');
+    await typeDraft(codeMirrorState.value.replace('demo:v2', 'demo:v4'));
+
+    await chooseInRow('containers[demo].image', 'theirs');
+    await chooseInRow('containers[demo].image', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v4');
   });
 
   it('merges their other changes while keeping your value for a field you chose', async () => {

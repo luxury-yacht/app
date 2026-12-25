@@ -33,6 +33,10 @@
 - YAML shows quotes and very large numbers exactly as the cluster stores them, and objects with thousands of keys open without a long wait.
 - Saving YAML no longer rounds very large numbers, or says the object has other changes when only the quotes or layout you typed differ.
 - Deleting an object's last label or annotation in the YAML editor no longer removes ones that something else added while you were editing.
+- Saving an edit to a PodDisruptionBudget no longer undoes changes someone else made to other labels in its selector.
+- When you and someone else changed the same field in the YAML editor, you can also pick their value after deleting the block it's in, and picking yours again restores what you had.
+- The YAML editor always shows your latest text when you type and then quickly switch a field between their value and yours.
+- Saving YAML no longer asks about taking over a field you didn't change, such as a Deployment's revision after someone else updated it.
 - The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
 - "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
 - A table's sort, filter and column changes are saved even if you leave the view right away.

@@ -24,6 +24,10 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    the edited YAML (strategic merge for scheme-registered kinds, JSON merge
    patch for CRDs) and sends a plain `PATCH` with field manager
    `luxury-yacht-yaml-editor` (an `Update` operation).
+   PodDisruptionBudgets use the JSON merge patch too (`usesJSONMergePatch`):
+   a strategic one sends their selector whole even when it did not change,
+   which would undo someone else's change to it. A test fails if a Kubernetes
+   update adds another kind like that.
 2. **resourceVersion is deliberately neutralized.** `PreserveFields` rewrites
    rv in base and desired to the live value so the patch never carries it,
    and the request's `resourceVersion` is not enforced. Delta-only patches
@@ -49,9 +53,10 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    library's own check slows down sharply on objects with thousands of keys, so
    it runs only to word the error once a repeated key is found.
 6. **The ownership check is advisory, dry-run, and fail-open.**
-   `CheckObjectYamlOwnership` sends the sanitized draft (without
-   `resourceVersion` and `status`, so rv churn cannot surface) as a
-   server-side apply dry run (`force=false`); the API server reports per-field
+   `CheckObjectYamlOwnership` applies the save's own patch to the live object
+   and sends the result (without `resourceVersion` and `status`, so rv churn
+   cannot surface; never the whole draft, whose stale fields would look like
+   edits) as a server-side apply dry run (`force=false`); the API server reports per-field
    conflicts with manager names and persists nothing, so no co-ownership is
    recorded. `object_yaml_ownership.go` filters routine managers (the editor's
    own, `kubectl*`). Surviving conflicts open a save anyway / keep editing /
@@ -85,7 +90,9 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      a value keeps it.
      - The external edit copies the live value into the draft. Your edit
        keeps the draft's value, and restores it after the external edit was
-       chosen.
+       chosen. Where the draft had no such block, none is left behind: an
+       empty one can mean something else, such as a selector that matches
+       everything.
      - A choice holds while the live value is unchanged and the draft still
        holds the chosen value.
      - Save and Merge wait until every conflict has a choice. The notice says
@@ -93,8 +100,9 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
        keep" until then.
    - Save and merge patch labels and annotations entry by entry
      (`marshalForPatch`), also when the draft leaves them empty or out, so an
-     entry added elsewhere since editing began survives. Any other map the
-     draft leaves out or without a value is removed whole.
+     entry added elsewhere since editing began survives. Any other map or list
+     the draft leaves out or without a value is removed whole, with entries
+     added since. Merge reports that as a conflict; the field table does not.
    - "Merge changes and continue editing" is Reload & Merge, which never
      writes. It applies the draft's own edits (the two-way baseline → draft
      patch, the same family Save sends) to the live object, so a field only
@@ -106,7 +114,8 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
        baseline carries the live value, so the merge applies your edit
        instead of stopping.
      - Saving without merging also keeps others' changes to fields the draft
-       did not edit.
+       did not edit, except in a list a JSON merge patch replaces whole (see
+       Known Gaps).
    - A replaced object (a live uid that differs from the baseline's, or an
      `ObjectUIDMismatch` conflict from Apply) offers Copy draft and Edit the
      new object. It offers no merge (the merge refuses a different object),
@@ -165,8 +174,11 @@ already editing is spent.
 - Deleting a field owned by another manager does not warn: SSA dry runs cannot
   express removing an unowned field. Fixing it needs managedFields analysis of
   deleted paths.
-- CRD list edits use JSON merge patch, which replaces whole arrays and ignores
-  `x-kubernetes-list-type`; only SSA or precise JSON Patch fixes this.
+- CRD and PodDisruptionBudget list edits use JSON merge patch, which replaces
+  whole arrays and ignores `x-kubernetes-list-type`; only SSA or precise JSON
+  Patch fixes this. Saving an edit to such a list, including a budget's
+  finalizers and owner references, drops items someone else added to it since.
+  For named items the field table does not show that as a conflict.
 - A same-field change made by someone else during the edit is flagged as
   drift, but saving anyway still writes the draft's value, like kubectl edit.
 
