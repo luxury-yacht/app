@@ -152,6 +152,60 @@ func TestCatalogListTimeoutDoesNotCancelSiblingKinds(t *testing.T) {
 	require.Equal(t, []Summary{old}, svc.Query(QueryOptions{Kinds: []string{"Widget"}}).Items)
 }
 
+// Upgrading a CRD moves the catalog to its new preferred version. Until that
+// version can be listed (its conversion webhook may not be up yet) the objects
+// already listed still exist, so they stay, under the version to open them at.
+func TestCatalogKeepsRowsWhenANewlyPreferredVersionCannotBeListed(t *testing.T) {
+	scoped := func(desc Descriptor) metav1.APIResource {
+		return metav1.APIResource{Name: desc.Resource, Kind: desc.Kind, Namespaced: desc.Namespaced, Verbs: []string{"list"}}
+	}
+	next := widgetDesc()
+	next.Version = "v2"
+	recreated := next
+	recreated.Kind, recreated.Namespaced, recreated.Scope = "Widget", false, ScopeCluster
+	for _, tc := range []struct {
+		name    string
+		desc    Descriptor
+		respond http.HandlerFunc
+		want    []string
+	}{
+		{"unavailable", next, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "conversion webhook failed", http.StatusInternalServerError)
+		}, []string{"v2/retained"}},
+		{"listed", next, func(w http.ResponseWriter, _ *http.Request) {
+			writeCatalogListPage(w, "Widget", "default", "fresh", "")
+		}, []string{"v2/fresh"}},
+		{"denied", next, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(metav1.Status{
+				TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"},
+				Status:   metav1.StatusFailure, Reason: metav1.StatusReasonForbidden, Code: http.StatusForbidden,
+			})
+		}, nil},
+		{"recreated with another scope", recreated, func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "starting", http.StatusInternalServerError)
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(tc.respond)
+			defer server.Close()
+			client, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
+			require.NoError(t, err)
+			svc := NewService(Dependencies{ClusterID: "c1", Common: common.Dependencies{DynamicClient: client}}, nil)
+			svc.discoveryClient = &stubDiscovery{lists: []*metav1.APIResourceList{{GroupVersion: "example.com/v2", APIResources: []metav1.APIResource{scoped(tc.desc)}}}}
+			svc.items[catalogKey(widgetDesc(), "default", "retained")] = summaryFromObject("c1", widgetDesc(), widgetObject("default", "retained", "1"))
+			svc.catalogIndex.rebuildCacheFromItems(svc.items, []Descriptor{widgetDesc()})
+			_ = svc.sync(t.Context())
+			var got []string
+			for _, item := range svc.Query(QueryOptions{}).Items {
+				got = append(got, item.Ref.Version+"/"+item.Ref.Name)
+			}
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func writeCatalogListPage(w http.ResponseWriter, kind, namespace, name, next string) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{

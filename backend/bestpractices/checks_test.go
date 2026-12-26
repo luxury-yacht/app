@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -331,6 +332,25 @@ func TestResourceChecksIgnoreInitContainers(t *testing.T) {
 	}
 }
 
+// A sidecar is an init container that keeps running, so what it reserves and
+// may use matters as much as a regular container's.
+func TestResourceChecksCoverSidecars(t *testing.T) {
+	spec := restrictedPodSpec()
+	sidecar := restrictedContainer("proxy")
+	sidecar.RestartPolicy = ptr.To(corev1.ContainerRestartPolicyAlways)
+	sidecar.Resources = corev1.ResourceRequirements{}
+	spec.InitContainers = []corev1.Container{sidecar}
+	result := CheckPod(ownedPod(spec))
+	if got, want := failedChecks(result), []CheckID{CheckNoMemoryLimit, CheckNoMemoryRequest, CheckNoCPURequest}; !slices.Equal(got, want) {
+		t.Fatalf("failed checks = %v, want %v", got, want)
+	}
+	for _, id := range failedChecks(result) {
+		if detail := failureDetail(t, result, id); detail != `container "proxy"` {
+			t.Errorf("%s detail = %q, want the sidecar", id, detail)
+		}
+	}
+}
+
 // BestEffort is the pod's QoS class, which Kubernetes takes from every
 // container, init containers included, or from pod-level resources when the
 // pod sets them; the kubelet evicts BestEffort pods first.
@@ -525,6 +545,12 @@ func TestCheckRecordsWhatTheJoinChecksRead(t *testing.T) {
 	template := func(containers ...corev1.Container) corev1.PodTemplateSpec {
 		return corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: corev1.PodSpec{Containers: containers}}
 	}
+	withInit := func(init corev1.Container, restart *corev1.ContainerRestartPolicy) corev1.PodTemplateSpec {
+		init.Name, init.RestartPolicy = "init", restart
+		spec := template(restrictedContainer("app"))
+		spec.Spec.InitContainers = []corev1.Container{init}
+		return spec
+	}
 	cases := []struct {
 		name string
 		obj  runtime.Object
@@ -537,8 +563,14 @@ func TestCheckRecordsWhatTheJoinChecksRead(t *testing.T) {
 			&appsv1.Deployment{Spec: appsv1.DeploymentSpec{Template: template(probed)}},
 			JoinInputs{PodLabels: labels, Replicas: 1}},
 		{"one probed container gates the pod's readiness",
-			&appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: ptr.To[int32](2), Template: template(probed, restrictedContainer("proxy"))}},
-			JoinInputs{PodLabels: labels, Replicas: 2}},
+			&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db"}, Spec: appsv1.StatefulSetSpec{Replicas: ptr.To[int32](2), Template: template(probed, restrictedContainer("proxy"))}},
+			JoinInputs{PodLabels: labels, Replicas: 2, OrdinalPods: &OrdinalPods{SetName: "db"}}},
+		{"a probed sidecar gates the pod's readiness",
+			&appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: withInit(probed, ptr.To(corev1.ContainerRestartPolicyAlways))}},
+			JoinInputs{PodLabels: labels}},
+		{"an init container that ends gates nothing",
+			&appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: withInit(probed, nil)}},
+			JoinInputs{PodLabels: labels, Unprobed: `container "app"`}},
 		{"a drain does not evict daemonset pods",
 			&appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: template(restrictedContainer("app"))}},
 			JoinInputs{PodLabels: labels, Unprobed: `container "app"`}},
@@ -553,6 +585,38 @@ func TestCheckRecordsWhatTheJoinChecksRead(t *testing.T) {
 				t.Fatalf("join inputs = %+v, want %+v", result.Join, tc.want)
 			}
 		})
+	}
+}
+
+// Kubernetes labels each StatefulSet pod with its own name and index, which the
+// template can't carry, and charts expose single pods through Services that
+// select them. Only pods the StatefulSet runs count.
+func TestSelectorsReachStatefulSetPodsByTheirOwnLabels(t *testing.T) {
+	set := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "my-db"}}
+	set.Spec.Replicas = ptr.To[int32](2)
+	set.Spec.Ordinals = &appsv1.StatefulSetOrdinals{Start: 3}
+	set.Spec.Template = corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "db"}}, Spec: restrictedPodSpec()}
+	result, _ := CheckObject(set)
+	for _, tc := range []struct {
+		name     string
+		selector map[string]string
+		want     bool
+	}{
+		{"the template's labels", map[string]string{"app": "db"}, true},
+		{"the first pod by name", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-3"}, true},
+		{"the last pod by name and a shared label", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-4", "app": "db"}, true},
+		{"a pod by index", map[string]string{"apps.kubernetes.io/pod-index": "4"}, true},
+		{"a name and index of the same pod", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-4", "apps.kubernetes.io/pod-index": "4"}, true},
+		{"a name and index of different pods", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-4", "apps.kubernetes.io/pod-index": "3"}, false},
+		{"a pod below the first ordinal", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-2"}, false},
+		{"a pod past the last replica", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-5"}, false},
+		{"a malformed ordinal", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-03"}, false},
+		{"another set's pod", map[string]string{"statefulset.kubernetes.io/pod-name": "db-3"}, false},
+		{"its pod with another label", map[string]string{"statefulset.kubernetes.io/pod-name": "my-db-3", "app": "web"}, false},
+	} {
+		if got := result.Join.SelectedBy(labels.SelectorFromSet(tc.selector)); got != tc.want {
+			t.Errorf("%s: selected = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

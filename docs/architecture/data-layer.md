@@ -220,8 +220,21 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   0.9 ms (microbenchmark). At 30,000 events the store retains about 31 MiB, 9% less than the
   former informer cache (measured 2026-10-21). Event is `CatalogNone`, so the
   catalog does not subscribe to its rows.
-- Ingest builds a Gateway kind's reflector only when discovery reports it
-  served.
+- Ingest builds a Gateway kind's reflector only when discovery reports it served
+  at `v1`, the version the Gateway client reads. A kind an older install serves
+  only at another version is an ordinary custom resource: its definition gives it
+  a dynamic source, and no table waits for it.
+- Reflectors and clients are chosen once per generation, so
+  `Subsystem.ObserveAPIResources` compares each discovery with the Gateway kinds
+  the generation was built with. Once the kinds have been stable for
+  `GatewayKindsSettleDelay`, a change is answered by the same generation
+  replacement as a permission change. A generation that starts out of date waits
+  for the next periodic revalidation, so API servers that disagree cannot make
+  replacements follow each other. A discovery that could not read the group is
+  ignored, and a rebuild whose own discovery could not read it keeps the Gateway
+  kinds in use, unless the kubeconfig was edited and can name another server. A
+  replacement skipped because the cluster is busy is asked for again after the same
+  delay.
 - **Namespaces are an owned reflector.** The bundle keeps the namespace itself
   (Aggregate) because the namespaces row joins it at serve with workload
   presence, warning events, and quota pressure; `namespaces` and

@@ -7,9 +7,17 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/discovery"
+
+	"github.com/luxury-yacht/app/backend/resources/common"
 )
 
-const Group = "gateway.networking.k8s.io"
+const (
+	Group = "gateway.networking.k8s.io"
+	// clientVersion is the API version every Gateway kind is read at. An older
+	// install can serve a kind only at an earlier version; the app then handles it
+	// like any other custom resource.
+	clientVersion = "v1"
+)
 
 var supportedKinds = map[string]struct{}{
 	"GatewayClass":     {},
@@ -22,6 +30,7 @@ var supportedKinds = map[string]struct{}{
 	"ReferenceGrant":   {},
 }
 
+// Presence is the Gateway API kinds a cluster serves at clientVersion.
 type Presence struct {
 	kinds map[string]struct{}
 	// complete is set when discovery listed the Gateway API group in full, so a
@@ -31,6 +40,23 @@ type Presence struct {
 
 func EmptyPresence() *Presence {
 	return &Presence{kinds: map[string]struct{}{}}
+}
+
+// Record adds a kind discovery lists at groupVersion, when it is one the app reads there.
+func (p *Presence) Record(groupVersion, kind string) {
+	if _, supported := supportedKinds[kind]; supported && strings.TrimSpace(groupVersion) == Group+"/"+clientVersion {
+		p.kinds[kind] = struct{}{}
+	}
+}
+
+// SameKinds reports whether other has exactly the kinds p has.
+func (p *Presence) SameKinds(other interface{ Has(kind string) bool }) bool {
+	for kind := range supportedKinds {
+		if p.Has(kind) != other.Has(kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Presence) AnyPresent() bool {
@@ -49,6 +75,20 @@ func (p *Presence) Has(kind string) bool {
 // the Gateway API group was discovered in full and did not list it.
 func (p *Presence) Absent(kind string) bool {
 	return p != nil && p.complete && !p.Has(kind)
+}
+
+// LostTrack reports whether now misses a kind that before has, without discovery
+// having confirmed that the cluster stopped serving it.
+func LostTrack(before, now common.GatewayAPIPresence) bool {
+	if before == nil || now == nil {
+		return before != nil && before.AnyPresent()
+	}
+	for kind := range supportedKinds {
+		if before.Has(kind) && !now.Has(kind) && !now.Absent(kind) {
+			return true
+		}
+	}
+	return false
 }
 
 func DiscoverViaDiscovery(ctx context.Context, discoveryClient discovery.DiscoveryInterface) (*Presence, error) {
@@ -91,28 +131,9 @@ func recordGatewayAPIResources(presence *Presence, list *metav1.APIResourceList)
 	if list == nil {
 		return
 	}
-	group, version := splitGroupVersion(strings.TrimSpace(list.GroupVersion))
-	if group != Group || version == "" {
-		return
-	}
 	for _, resource := range list.APIResources {
-		if strings.Contains(resource.Name, "/") {
-			continue
+		if !strings.Contains(resource.Name, "/") {
+			presence.Record(list.GroupVersion, resource.Kind)
 		}
-		if _, ok := supportedKinds[resource.Kind]; !ok {
-			continue
-		}
-		presence.kinds[resource.Kind] = struct{}{}
 	}
-}
-
-func splitGroupVersion(groupVersion string) (string, string) {
-	parts := strings.Split(groupVersion, "/")
-	if len(parts) == 1 {
-		return "", parts[0]
-	}
-	if len(parts) == 2 {
-		return parts[0], parts[1]
-	}
-	return "", ""
 }

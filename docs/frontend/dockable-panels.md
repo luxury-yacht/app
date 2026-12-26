@@ -74,7 +74,7 @@ Tab rendering and drag payloads: [tabs.md](tabs.md). Keyboard:
   object state holds local references, active views, and pending native opens.
   No second dock-edge or native-window index.
 - `useRestoreWorkspacePanels` installs group membership before restoring content
-  for retained panels, dock-back, panel-tab insertion, and cluster-view
+  for retained panels, panels adopted after a reload, dock-back, panel-tab insertion, and cluster-view
   insertion. A mounting `DockablePanel` keeps that membership; its initial
   closed state must not remove the group.
 - `PanelLayoutLifecycle` releases tab state and membership after committed
@@ -82,6 +82,9 @@ Tab rendering and drag payloads: [tabs.md](tabs.md). Keyboard:
   sibling closes, reorders, and cluster switches. An empty dock keeps its size
   but releases maximize. Object-panel size settings update empty docks and
   groups with object tabs; occupied utility-only groups keep their size.
+  The saved size is the one the user set. `useFittedDockSize` fits only what is
+  drawn (panel, reserved space, resize handle) to the content area, so a dock gets
+  its size back when the window grows; capture saves the size the user set.
   Removed floating groups release layout state. Focus and debug readers use
   their provider's group state; there is no global layout store.
 - `DockablePanelLayer`, mounted inside each renderer's content surface, renders
@@ -192,6 +195,12 @@ Tab rendering and drag payloads: [tabs.md](tabs.md). Keyboard:
   never finds the panel it just closed, and a late retry can never delete the
   reopened one. Other objects' failed closes do not affect the open. Retained-panel notifications coalesce while claims run; successful
   claims mount even if a later claim fails.
+- The directory outlives a renderer. After a reload or a crash, a workspace window
+  adopts the panels the directory still docks in it (`useAdoptDockedPanels`):
+  those this renderer never had, or opened without mounting because their cluster
+  was closing, with no move under way and no close that has not landed. An adopted
+  panel is shown only because the directory lists it, so it goes when the directory
+  stops listing it, as when a workspace switch gives up on the window.
 - Known limits: until a failed close intent lands, other views still see the
   panel. A dock-back whose directory move fails to begin can leave behind the
   app window it created for the cluster.

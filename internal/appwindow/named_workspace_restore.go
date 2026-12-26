@@ -620,6 +620,10 @@ func (r *Registry) giveUpRestoredAppView(restore *namedWorkspaceRestore, target 
 	r.workspaceMu.Lock()
 	r.workspace.RemoveWindow(target.name)
 	r.workspaceMu.Unlock()
+	// A page that loaded shows the panels the directory docked in it, and must drop them.
+	for _, cluster := range target.clusters {
+		r.emitWorkspaceChanged(cluster)
+	}
 	restore.abandoned.clusters = append(restore.abandoned.clusters, target.clusters...)
 }
 

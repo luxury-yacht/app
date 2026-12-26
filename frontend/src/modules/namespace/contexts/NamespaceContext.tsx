@@ -521,7 +521,9 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       activeScopes.push(ALL_NAMESPACES_SCOPE);
     }
     if (!activeScopes.length) {
-      if (namespaceDomain.status === 'ready') {
+      // Only a list that arrived empty has no namespaces. A change signal marks the
+      // domain ready before its list is read.
+      if (namespaceDomain.data) {
         clearSelection();
       }
       lastEvaluatedNamespaceRef.current = null;
@@ -533,14 +535,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       // Avoid auto-selecting; clear stale selections and wait for explicit user choice.
       clearSelection();
     }
-  }, [
-    clearSelection,
-    namespaces,
-    namespaceDomain.data,
-    scopedNamespaces,
-    namespaceDomain.status,
-    selectedNamespace,
-  ]);
+  }, [clearSelection, namespaces, namespaceDomain.data, scopedNamespaces, selectedNamespace]);
 
   useEffect(() => {
     const namespaceToEvaluate = selectedNamespace?.trim();

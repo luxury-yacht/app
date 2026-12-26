@@ -17,6 +17,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/authstate"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/refresh/system"
+	"github.com/luxury-yacht/app/backend/resources/gatewayapi"
 )
 
 type clusterAuthMutation string
@@ -104,6 +105,11 @@ func (r *clusterSubsystemRebuild) build(ctx context.Context) (*clusterClients, *
 	if !ok {
 		return nil, nil, false
 	}
+	// The failed discovery is already logged. An edited kubeconfig can name another
+	// server; otherwise the kinds in use stay until discovery can read them again.
+	if !r.edited() && gatewayapi.LostTrack(r.oldClients.gatewayAPIPresence, newClients.gatewayAPIPresence) {
+		newClients.gatewayAPIPresence = r.oldClients.gatewayAPIPresence
+	}
 	subsystem, ok := r.buildSubsystem(ctx, newClients)
 	return newClients, subsystem, ok
 }
@@ -112,11 +118,15 @@ func (r *clusterSubsystemRebuild) build(ctx context.Context) (*clusterClients, *
 // kubeconfig: the user has replaced what they use, and the report of the edit may have
 // come and gone while this work was applying it.
 func (r clusterSubsystemRebuild) endFailed(ctx context.Context, latest *clusterClients) {
-	edited := r.entries != "" && r.entries != r.oldClients.kubeconfigEntries
-	if edited && !errors.Is(ctx.Err(), context.Canceled) {
+	if r.edited() && !errors.Is(ctx.Err(), context.Canceled) {
 		r.refresh.teardownClusterSubsystem(r.clusterID)
 	}
 	r.holdForReconnect(latest)
+}
+
+// edited reports whether the kubeconfig changed since the clients in use were built.
+func (r clusterSubsystemRebuild) edited() bool {
+	return r.entries != "" && r.entries != r.oldClients.kubeconfigEntries
 }
 
 func (r clusterSubsystemRebuild) activate(newClients *clusterClients, subsystem *system.Subsystem) bool {

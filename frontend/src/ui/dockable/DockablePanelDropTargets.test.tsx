@@ -198,6 +198,41 @@ describe('empty dock destinations', () => {
     }
   );
 
+  it('previews the right dock above a bottom dock drawn smaller than its saved height', async () => {
+    await render(
+      <>
+        <DockablePanel panelId="obj:a" defaultPosition="bottom">
+          Pod A
+        </DockablePanel>
+        <DockablePanel panelId="obj:b" defaultPosition="bottom">
+          Pod B
+        </DockablePanel>
+      </>
+    );
+    const content = requireValue(host.querySelector<HTMLElement>('.content'), 'content');
+    content.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 500);
+    await act(async () => {
+      layoutStore.updateGroupLayout('bottom', { bottomSize: { width: 800, height: 700 } });
+      window.dispatchEvent(new Event('resize'));
+    });
+    const drawn = content.style.getPropertyValue('--dock-bottom-offset');
+    expect(drawn).toBe('500px');
+
+    const transfer = createTransfer();
+    await drag(
+      requireValue(host.querySelector('[data-panel-id="obj:a"]'), 'source tab'),
+      'dragstart',
+      transfer
+    );
+    await drag(requireValue(target('right'), 'empty right dock'), 'dragenter', transfer);
+    expect(
+      requireValue(
+        host.querySelector<HTMLElement>('[data-dock-preview="right"]'),
+        'destination footprint'
+      ).style.getPropertyValue('--dock-preview-bottom-offset')
+    ).toBe(drawn);
+  });
+
   it('previews a utility tab’s first-use size without initializing the empty dock', async () => {
     await render(
       <DockablePanel panelId="logs" defaultPosition="bottom" defaultSize={{ width: 820 }}>

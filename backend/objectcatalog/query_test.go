@@ -131,13 +131,11 @@ func TestServiceQueryStreamsWithoutFullCache(t *testing.T) {
 		{Ref: resourcemodel.ResourceRef{Group: "", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "kube-system", Name: "controller", UID: "uid-2"}, Scope: ScopeNamespace},
 	}
 
-	kindSet := map[string]bool{"Pod": true} // true = namespaced
-	namespaceSet := map[string]struct{}{"default": {}, "kube-system": {}}
 	descriptors := []Descriptor{
 		{Group: "", Version: "v1", Resource: "pods", Kind: "Pod", Scope: ScopeNamespace, Namespaced: true},
 	}
 
-	svc.publishCatalogRowsForTest(chunk, kindSet, namespaceSet, descriptors, false)
+	svc.publishCatalogRowsForTest(chunk, descriptors, false)
 
 	result := svc.Query(QueryOptions{Limit: 1})
 	if len(result.Items) != 1 {
@@ -170,12 +168,10 @@ func TestServiceQueryIndexRebuiltAfterLaterPublish(t *testing.T) {
 	podSummary := func(name string) Summary {
 		return Summary{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: name, UID: "uid-" + name}, Scope: ScopeNamespace}
 	}
-	kindSet := map[string]bool{"Pod": true}
-	namespaceSet := map[string]struct{}{"default": {}}
 
 	svc.publishCatalogRowsForTest(
 		[]Summary{podSummary("alpha")},
-		kindSet, namespaceSet, nil, true,
+		nil, true,
 	)
 	first := svc.Query(QueryOptions{Limit: 10, Namespaces: []string{"default"}})
 	if len(first.Items) != 1 {
@@ -184,7 +180,7 @@ func TestServiceQueryIndexRebuiltAfterLaterPublish(t *testing.T) {
 
 	svc.publishCatalogRowsForTest(
 		[]Summary{podSummary("alpha"), podSummary("beta")},
-		kindSet, namespaceSet, nil, true,
+		nil, true,
 	)
 	second := svc.Query(QueryOptions{Limit: 10, Namespaces: []string{"default"}})
 	if len(second.Items) != 2 {
@@ -227,8 +223,6 @@ func TestQueryNoMatchKindFilterReturnsEmptyResult(t *testing.T) {
 				svc := NewService(Dependencies{Common: common.Dependencies{}, ClusterID: "cluster-a"}, nil)
 				svc.publishCatalogRowsForTest(
 					[]Summary{pod, service},
-					map[string]bool{"Pod": true, "Service": true},
-					map[string]struct{}{"default": {}},
 					[]Descriptor{
 						{Version: "v1", Resource: "pods", Kind: "Pod", Scope: ScopeNamespace, Namespaced: true},
 						{Version: "v1", Resource: "services", Kind: "Service", Scope: ScopeNamespace, Namespaced: true},
@@ -295,8 +289,6 @@ func TestCatalogPreviousPageWithDeletedPredecessorsInvalidatesCursor(t *testing.
 	publish := func(items []Summary) {
 		svc.publishCatalogRowsForTest(
 			items,
-			map[string]bool{"Pod": true},
-			map[string]struct{}{"default": {}},
 			nil,
 			true,
 		)
@@ -338,8 +330,6 @@ func TestCatalogAgeSortMatchesTypedTableConvention(t *testing.T) {
 			summary("old", "2020-01-01T00:00:00Z"),
 			summary("new", "2026-01-01T00:00:00Z"),
 		},
-		map[string]bool{"Pod": true},
-		map[string]struct{}{"default": {}},
 		nil,
 		true,
 	)
@@ -362,12 +352,10 @@ func TestQueryReportsUnfilteredScopeTotal(t *testing.T) {
 		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "beta", UID: "uid-2"}, Scope: ScopeNamespace},
 		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "kube-system", Name: "gamma", UID: "uid-3"}, Scope: ScopeNamespace},
 	}
-	kindSet := map[string]bool{"Pod": true}
-	namespaceSet := map[string]struct{}{"default": {}, "kube-system": {}}
 	descriptors := []Descriptor{
 		{Group: "", Version: "v1", Resource: "pods", Kind: "Pod", Scope: ScopeNamespace, Namespaced: true},
 	}
-	svc.publishCatalogRowsForTest(chunk, kindSet, namespaceSet, descriptors, false)
+	svc.publishCatalogRowsForTest(chunk, descriptors, false)
 
 	// A search narrows to 1 row, but the unfiltered scope total is all 3 ("of M").
 	filtered := svc.Query(QueryOptions{Limit: 10, Search: "alpha"})
@@ -395,8 +383,6 @@ func TestQueryUnfilteredTotalStaysInsideStructuralScope(t *testing.T) {
 	}
 	svc.publishCatalogRowsForTest(
 		chunk,
-		map[string]bool{"APIService": true, "Node": true, "Pod": true},
-		map[string]struct{}{"default": {}, "kube-system": {}},
 		nil,
 		false,
 	)
@@ -867,8 +853,6 @@ func TestQueryMarksTotalsAndFacetsApproximateAboveBudget(t *testing.T) {
 	}
 	svc.publishCatalogRowsForTest(
 		chunk,
-		map[string]bool{"Pod": true},
-		map[string]struct{}{"default": {}},
 		[]Descriptor{{Version: "v1", Resource: "pods", Kind: "Pod", Scope: ScopeNamespace, Namespaced: true}},
 		true,
 	)

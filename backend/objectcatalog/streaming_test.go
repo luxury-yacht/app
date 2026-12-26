@@ -45,9 +45,6 @@ func TestCatalogSyncPublishesState(t *testing.T) {
 		t.Fatalf("expected aggregator to record timing on first emit")
 	}
 
-	agg.kindSet["Pod"] = true // true = namespaced
-	agg.namespaceSet["default"] = struct{}{}
-
 	if agg.firstFlushLatency() < 0 {
 		t.Fatalf("expected non-negative latency")
 	}

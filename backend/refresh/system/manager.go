@@ -89,6 +89,7 @@ type Subsystem struct {
 	Telemetry        *telemetry.Recorder     // Telemetry recorder for capturing metrics and events.
 	PermissionIssues []PermissionIssue       // List of permission issues encountered during refresh.
 	PermissionGrants *permissions.Grants     // List/watch decisions this generation was built with.
+	gatewayKinds     *gatewayKinds           // Gateway API kinds this generation was built with.
 	IngestManager    *ingest.IngestManager   // Owned-reflector ingestion manager for cut kinds.
 	RuntimePerms     *permissions.Checker    // Checker for runtime permissions.
 	Registry         *domain.Registry        // Registry for managing domain information.
@@ -511,6 +512,7 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		Telemetry:             telemetryRecorder,
 		PermissionIssues:      issues.issues,
 		PermissionGrants:      grants,
+		gatewayKinds:          newGatewayKinds(cfg.GatewayAPIPresence),
 		IngestManager:         ingestManager,
 		RuntimePerms:          runtimePerms,
 		Registry:              registry,

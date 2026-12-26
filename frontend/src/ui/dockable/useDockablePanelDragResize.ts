@@ -116,10 +116,9 @@ export function useDockablePanelDragResize(options: DockablePanelDragResizeOptio
       const maximum = Math.max(minimum, content[dimension]);
       const current = panelState.size[dimension];
       const next = calculateDockedKeyboardSize(event.key, position, current, minimum, maximum);
-      if (next === null) {
-        return;
+      if (next !== null) {
+        panelState.setSize({ ...panelState.size, [dimension]: next });
       }
-      panelState.setSize({ ...panelState.size, [dimension]: next });
     },
     [panelState, safeMinHeight, safeMinWidth]
   );

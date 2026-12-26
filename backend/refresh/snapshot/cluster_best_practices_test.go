@@ -851,6 +851,29 @@ func TestBestPracticesJoinServicesAndBudgets(t *testing.T) {
 	require.Empty(t, bestPracticeIssueKinds(payload))
 }
 
+// Charts expose each StatefulSet pod through its own Service, by a label
+// Kubernetes adds to the pod and the template doesn't have.
+func TestBestPracticesJoinServicesThatSelectOneStatefulSetPod(t *testing.T) {
+	f := newBestPracticesFixture(t, true)
+	f.syncNamespaces(t, bestPracticesNamespace("apps", nil))
+	set := func(name string) *appsv1.StatefulSet {
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: name, UID: types.UID("apps-" + name)},
+			Spec:       appsv1.StatefulSetSpec{Template: joinDeployment("apps", name, 1, false).Spec.Template},
+		}
+	}
+	project := NewStatefulSetIngestProjector(f.meta)
+	f.index.objectSink(StatefulSetGVR).ReplaceBundles([]ingest.Bundle{
+		projectedBundle(t, project, set("broker")), projectedBundle(t, project, set("other")),
+	})
+	f.syncServices(t, joinService("apps", "broker-0-external", map[string]string{"statefulset.kubernetes.io/pod-name": "broker-0"}))
+
+	payload := f.build(t, nil, "?limit=50")
+	require.Equal(t, []string{string(bestpractices.CheckNoReadinessProbe)}, bestPracticeCauseTypes(bestPracticeRow(payload, "StatefulSet", "broker")))
+	require.Nil(t, bestPracticeRow(payload, "StatefulSet", "other"), "the Service selects another StatefulSet's pod")
+	require.Equal(t, []string{string(bestpractices.CheckNoReadinessProbe)}, bestPracticeDetailTypes(f.details(t, set("broker"), StatefulSetGVK).Findings))
+}
+
 // In policy/v1 an empty budget selector covers every pod in its namespace and
 // a missing one covers none.
 func TestBestPracticesBudgetSelectorsFollowPolicyV1(t *testing.T) {

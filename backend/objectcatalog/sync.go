@@ -826,6 +826,7 @@ func (run *catalogSync) applyCollectionResults() []Descriptor {
 	allowedDescriptors := run.orderedAllowedDescriptors()
 	s := run.service
 	s.logInfo(fmt.Sprintf("catalog RBAC allowed %d/%d descriptor(s)", len(allowedDescriptors), len(run.descriptors)))
+	run.moveRowsToCurrentVersions()
 	run.removeReplacedRows()
 	now := s.now()
 	for gvr, summaries := range run.succeeded {
@@ -879,6 +880,27 @@ func mergedListDenials(previous map[string]struct{}, decisions map[string]bool) 
 		}
 	}
 	return denied
+}
+
+// moveRowsToCurrentVersions keys carried-over rows by the version discovery now
+// selects for their kind. The objects are the same at every served version, so a
+// version change alone must not drop them before that version is collected. A
+// changed kind or scope means the resource was replaced, and its rows with it.
+func (run *catalogSync) moveRowsToCurrentVersions() {
+	current := make(map[schema.GroupResource]Descriptor, len(run.descriptors))
+	for _, desc := range run.descriptors {
+		current[desc.GVR().GroupResource()] = desc
+	}
+	for key, row := range run.newItems {
+		desc, found := current[schema.GroupResource{Group: row.Ref.Group, Resource: row.Ref.Resource}]
+		if !found || row.Ref.Version == desc.Version || row.Ref.Kind != desc.Kind || row.Scope != desc.Scope {
+			continue
+		}
+		moved := catalogKey(desc, row.Ref.Namespace, row.Ref.Name)
+		run.newItems[moved], run.newLastSeen[moved] = dynamicSummaryIdentity(row, desc), run.newLastSeen[key]
+		delete(run.newItems, key)
+		delete(run.newLastSeen, key)
+	}
 }
 
 func (run *catalogSync) removeReplacedRows() {

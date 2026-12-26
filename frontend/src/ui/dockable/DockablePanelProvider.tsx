@@ -765,7 +765,7 @@ export const DockablePanelProvider: React.FC<DockablePanelProviderProps> = ({
             ),
           previous
         );
-        return uniquePanelIds.includes(activePanelId)
+        return next[targetPosition].tabs.includes(activePanelId)
           ? setActiveTab(next, activePanelId, targetPosition)
           : next;
       });

@@ -663,6 +663,211 @@ describe('retained panels', () => {
   });
 });
 
+describe('docked panels this renderer never mounted', () => {
+  // The directory keeps a window's docked panels when only its page is lost, so
+  // the recovered page must show them: opening one again only focuses it.
+  const recover = async () => {
+    view.unmount();
+    view = await app.mountApp(<Probe />);
+    await app.settle();
+  };
+
+  it('come back where they were after the page reloads', async () => {
+    await start({ open: ['api', 'worker'] });
+    await recover();
+
+    expect(isOpenHere('api')).toBe(true);
+    expect(isOpenHere('worker')).toBe(true);
+    expect(dockedIn('right')).toEqual([panelIdOf('api'), panelIdOf('worker')]);
+
+    await closePod('api');
+    await ringDirectory();
+    expect(isOpenHere('api')).toBe(false);
+    expect(isOpenHere('worker')).toBe(true);
+  });
+
+  it('stay closed when the page was lost before the close reached the directory', async () => {
+    await start({ open: ['api', 'worker'] });
+    const close = app.backend.hold('ClosePanelWorkspaceObject');
+    await closePod('api');
+    view.unmount();
+    const mounting = app.mountApp(<Probe />);
+    await act(async () => close());
+    view = await mounting;
+    await app.settle();
+
+    expect(isOpenHere('api')).toBe(false);
+    expect(isOpenHere('worker')).toBe(true);
+  });
+
+  it('stay closed while the directory cannot take the close', async () => {
+    await start();
+    app.backend.answer('ClosePanelWorkspaceObject', () => {
+      throw new Error('close failed');
+    });
+    await closePod('api');
+    await recover();
+
+    expect(isOpenHere('api')).toBe(false);
+    expect(takeReports('close-panel')).toHaveLength(1);
+  });
+
+  it('stay closed while a failed close is tried again', async () => {
+    await start();
+    app.backend.answer('ClosePanelWorkspaceObject', () => {
+      throw new Error('close failed');
+    });
+    await closePod('api');
+    await recover();
+    let land: () => void = () => undefined;
+    app.backend.answer(
+      'ClosePanelWorkspaceObject',
+      () =>
+        new Promise<void>((resolve) => {
+          land = resolve;
+        })
+    );
+    let flushed: Promise<void> | undefined;
+    await act(async () => {
+      flushed = workspace().flush();
+    });
+    await ringDirectory();
+    expect(isOpenHere('api')).toBe(false);
+
+    await act(async () => {
+      land();
+      await flushed;
+    });
+    expect(isOpenHere('api')).toBe(false);
+    expect(takeReports('close-panel')).toHaveLength(1);
+  });
+
+  it('go away again when the directory gives them up', async () => {
+    await start({ open: ['api', 'worker'] });
+    await recover();
+    const docked = (await workspace().readCluster(production.clusterId))?.panels ?? [];
+    expect(docked).toHaveLength(2);
+
+    // A workspace switch that gives up on this window takes its panels back.
+    await directorySays(50, []);
+    expect(isOpenHere('api')).toBe(false);
+    expect(isOpenHere('worker')).toBe(false);
+
+    // One that is cancelled puts them back.
+    await directorySays(51, docked);
+    expect(dockedIn('right')).toEqual([panelIdOf('api'), panelIdOf('worker')]);
+  });
+
+  it('come back behind the panel the user opened meanwhile', async () => {
+    await start({ open: ['api', 'worker'] });
+    view.unmount();
+    const read = app.backend.hold('GetPanelWorkspace');
+    view = await app.mountApp(<Probe />);
+    await openPod('second');
+    await act(async () => read());
+    await app.settle();
+
+    const { tabs, activeTab } = requireValue(dock, 'dock').getClusterTabGroups(
+      production.clusterId
+    ).right;
+    expect([...tabs].sort()).toEqual(['api', 'second', 'worker'].map((name) => panelIdOf(name)));
+    expect(activeTab).toBe(panelIdOf('second'));
+  });
+
+  it('include one whose open ended while its cluster was refused its close', async () => {
+    await start();
+    const claim = app.backend.hold('OpenPanelWorkspaceObject');
+    const opening = workspace().openPanel(tabOf('worker'));
+    const closing = workspace().quiesceCluster(production.clusterId);
+    await app.settle();
+    await act(async () => claim());
+    expect(await opening).toBeNull();
+    const settle = await closing;
+    expect(isOpenHere('worker')).toBe(false);
+
+    await act(async () => settle(false));
+    await app.settle();
+    expect(isOpenHere('worker')).toBe(true);
+  });
+
+  it('include one closed earlier and opened again while its cluster was refused its close', async () => {
+    await start();
+    await closePod('api');
+    const claim = app.backend.hold('OpenPanelWorkspaceObject');
+    const opening = workspace().openPanel(tabOf('api'));
+    const closing = workspace().quiesceCluster(production.clusterId);
+    await app.settle();
+    await act(async () => claim());
+    expect(await opening).toBeNull();
+    const settle = await closing;
+    expect(isOpenHere('api')).toBe(false);
+
+    await act(async () => settle(false));
+    await app.settle();
+    expect(isOpenHere('api')).toBe(true);
+  });
+
+  it('include retained panels claimed before their cluster was refused its close', async () => {
+    await start({ open: [] });
+    const second: { release?: () => void } = {};
+    claimAnswers('claim', second);
+    await directorySays(2, [retained('api', 0), retained('worker', 1)]);
+    const closing = workspace().quiesceCluster(production.clusterId);
+    await app.settle();
+    app.backend.answer('GetPanelWorkspace', () => ({
+      revision: 4,
+      panels: ['api', 'worker'].map((name, index) => ({
+        tab: tabOf(name),
+        location: location(
+          panelwindow.PanelLocationKind.PanelLocationDocked,
+          app.windowName,
+          'bottom',
+          index
+        ),
+      })),
+    }));
+    await act(async () => second.release?.());
+    const settle = await closing;
+    expect([isOpenHere('api'), isOpenHere('worker')]).toEqual([false, false]);
+
+    await act(async () => settle(false));
+    await app.settle();
+    expect(dockedIn('bottom')).toEqual([panelIdOf('api'), panelIdOf('worker')]);
+  });
+
+  it('come back once a move that was under way ends without moving them', async () => {
+    await start();
+    view.unmount();
+    const docked = {
+      tab: tabOf('api'),
+      location: location(
+        panelwindow.PanelLocationKind.PanelLocationDocked,
+        app.windowName,
+        'bottom'
+      ),
+    };
+    app.backend.answer('GetPanelWorkspace', () => ({
+      revision: 5,
+      panels: [
+        {
+          ...docked,
+          transfer: {
+            transferId: 'move-1',
+            view: false,
+            target: { windowName: 'panel-1', groupId: 'floating', index: 0, active: true },
+          },
+        } as panelwindow.WorkspacePanel,
+      ],
+    }));
+    view = await app.mountApp(<Probe />);
+    await app.settle();
+    expect(isOpenHere('api')).toBe(false);
+
+    await directorySays(6, [docked]);
+    expect(dockedIn('bottom')).toEqual([panelIdOf('api')]);
+  });
+});
+
 describe('moves the directory targets at this view', () => {
   // A native window docking its group into this view. The directory keeps
   // the source placement until commit and records this view as the target.

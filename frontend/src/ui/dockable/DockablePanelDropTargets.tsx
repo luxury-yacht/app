@@ -28,8 +28,8 @@ function DockPlacementPreview({
     const registration = panelRegistrations.get(id);
     return id !== sourcePanelId && registration && !registration.suppressSurface;
   });
-  const bottomOffset =
-    edge === 'right' && bottomRemains && !bottomLayout.isMaximized ? bottomLayout.size.height : 0;
+  const besideBottom = edge === 'right' && bottomRemains && !bottomLayout.isMaximized;
+  const bottomSize = bottomLayout.size;
   const previewRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -38,12 +38,12 @@ function DockPlacementPreview({
       return;
     }
     const updateGeometry = () => {
-      const extent = getDockedPanelExtent(
-        edge,
-        { width, height },
-        getPanelSizeConstraints(preview),
-        getContentBounds()
-      );
+      const constraints = getPanelSizeConstraints(preview);
+      const content = getContentBounds();
+      const extent = getDockedPanelExtent(edge, { width, height }, constraints, content);
+      const bottomOffset = besideBottom
+        ? getDockedPanelExtent('bottom', bottomSize, constraints, content)
+        : 0;
       preview.style.setProperty('--dock-preview-size', `${extent}px`);
       preview.style.setProperty('--dock-preview-bottom-offset', `${bottomOffset}px`);
     };
@@ -59,7 +59,7 @@ function DockPlacementPreview({
       window.removeEventListener('resize', updateGeometry);
       observer?.disconnect();
     };
-  }, [edge, width, height, bottomOffset]);
+  }, [edge, width, height, besideBottom, bottomSize]);
 
   const Icon = edge === 'right' ? DockRightIcon : DockBottomIcon;
   return (

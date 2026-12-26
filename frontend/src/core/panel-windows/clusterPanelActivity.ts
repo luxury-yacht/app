@@ -38,10 +38,15 @@ export class ClusterPanelActivity {
     }
   }
 
+  /** Resolves once the directory work under way now has ended. */
+  async settled(clusterId: string): Promise<void> {
+    await Promise.allSettled(Array.from(this.#pending.get(clusterId) ?? []));
+  }
+
   async pause(clusterId: string): Promise<void> {
     this.#closing.set(clusterId, false);
     this.#publish();
-    await Promise.allSettled(Array.from(this.#pending.get(clusterId) ?? []));
+    await this.settled(clusterId);
   }
 
   settle(clusterId: string, closed: boolean): void {

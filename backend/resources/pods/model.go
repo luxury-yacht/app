@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/podcontainers"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -83,17 +84,12 @@ func podInitialized(pod *corev1.Pod) bool {
 }
 
 // readinessContainers names the containers Kubernetes counts in the pod's
-// readiness: the regular ones and the sidecars, which are init containers that
-// keep running. A pod without a spec falls back to the containers it reports.
+// readiness: the regular ones and the sidecars. A pod without a spec falls back
+// to the containers it reports.
 func readinessContainers(pod *corev1.Pod) map[string]struct{} {
 	names := map[string]struct{}{}
-	for _, container := range pod.Spec.Containers {
+	for container := range podcontainers.LongRunning(&pod.Spec) {
 		names[container.Name] = struct{}{}
-	}
-	for _, container := range pod.Spec.InitContainers {
-		if container.RestartPolicy != nil && *container.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			names[container.Name] = struct{}{}
-		}
 	}
 	if len(pod.Spec.Containers) == 0 {
 		for _, status := range pod.Status.ContainerStatuses {

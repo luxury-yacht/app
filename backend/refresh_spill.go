@@ -113,7 +113,7 @@ func (a *RefreshCoordinator) resetSpillRoot() {
 
 // Bump when retained projections change, even if old bundles can still
 // decode. A resumed watch will not replace unchanged objects.
-const spillProjectionSchema = "3"
+const spillProjectionSchema = "4"
 
 func (a *RefreshCoordinator) spillFormatVersion() string {
 	version := a.spillFormat

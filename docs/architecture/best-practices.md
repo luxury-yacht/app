@@ -39,15 +39,17 @@ there is no Severity column or filter.
 | Security (baseline) | Runs privileged; Runs as a Windows host process; Shares the node's namespaces; Mounts the node's file system; Adds non-default capabilities; Unmasked /proc; Seccomp disabled; AppArmor disabled; Sets custom SELinux options; Unsafe sysctls; Binds ports on the node; Probes or hooks on another host | `k8s.io/pod-security-admission` policy checks, one per registry entry |
 | Security (restricted) | Privilege escalation allowed; Can run as root; Runs as UID 0; Capabilities not dropped; No seccomp profile; Uses disallowed volume types; Unmasked /proc in a user namespace | same |
 | Reliability | No controller to recreate it; No readiness probe behind a Service; Several replicas, no PodDisruptionBudget; Image tag not pinned | the app's own |
-| Resources | No memory limit; No memory request; No requests at all (BestEffort); No CPU request | the app's own: per regular container, met by the container or the pod-level `resources`; BestEffort is the pod's QoS class (kubectl's `ComputePodQOS`), which counts init containers and pod-level resources |
+| Resources | No memory limit; No memory request; No requests at all (BestEffort); No CPU request | the app's own: per regular or sidecar container, met by the container or the pod-level `resources`; BestEffort is the pod's QoS class (kubectl's `ComputePodQOS`), which counts init containers and pod-level resources |
 
 Why each of the app's own checks earns its place:
 
 - **No controller to recreate it**: nothing recreates the pod after node loss or eviction.
 - **No readiness probe behind a Service**: the Service sends the pod traffic
   before it is ready, and keeps sending it while it is broken. One readiness
-  probe on any regular container gates the pod. Services that publish
-  unready addresses bypass this gate and do not establish this check.
+  probe on any regular or sidecar container gates the pod. Services that publish
+  unready addresses bypass this gate and do not establish this check. A Service
+  that selects one pod of a StatefulSet, by its name or index label, counts for
+  the StatefulSet while the set still wants that pod.
 - **Several replicas, no PodDisruptionBudget**: a node drain can evict every
   replica at once. Only Deployments and StatefulSets with more than one desired
   replica (one when unset) are checked; a drain does not evict DaemonSet pods.

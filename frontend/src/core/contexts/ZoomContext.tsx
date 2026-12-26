@@ -30,38 +30,6 @@ const MAX_ZOOM: number = ZOOM_LEVEL.max;
 const ZOOM_STEP = 10;
 const DEFAULT_ZOOM: number = ZOOM_LEVEL.defaultValue;
 
-/**
- * Viewport dimensions adjusted for CSS zoom.
- * Window dimensions and clientX/Y remain in viewport pixels. Divide those
- * values by the zoom factor when positioning content inside the zoomed body.
- * This interface provides the available dimensions in that content space.
- */
-export interface ZoomAwareViewport {
-  /** Viewport width in CSS pixels (zoomed coordinate space) */
-  width: number;
-  /** Viewport height in CSS pixels (zoomed coordinate space) */
-  height: number;
-  /** Current zoom factor (zoomLevel / 100) */
-  zoomFactor: number;
-}
-
-/**
- * Get viewport dimensions adjusted for CSS zoom level.
- * Use this when you need to constrain positions/sizes to the visible viewport
- * and the constraint calculations involve mouse coordinates or CSS positioning.
- *
- * @param zoomLevel - The current zoom level (50-200, where 100 is 100%)
- * @returns Viewport dimensions in CSS pixels
- */
-export function getZoomAwareViewport(zoomLevel: number): ZoomAwareViewport {
-  const zoomFactor = zoomLevel / 100;
-  return {
-    width: window.innerWidth / zoomFactor,
-    height: window.innerHeight / zoomFactor,
-    zoomFactor,
-  };
-}
-
 interface ZoomContextType {
   zoomLevel: number;
   zoomIn: () => void;

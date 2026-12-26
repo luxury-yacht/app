@@ -7,6 +7,7 @@
 package objectcatalog
 
 import (
+	"maps"
 	"sync"
 	"time"
 )
@@ -17,22 +18,22 @@ type StreamingUpdate struct {
 }
 
 type streamingAggregator struct {
-	publishProgress bool                // Only cold startup publishes incomplete batches to readers.
-	service         *Service            // service is the catalog service associated with this aggregator.
-	mu              sync.Mutex          // mu protects access to the aggregator's state.
-	kindSet         map[string]bool     // kindSet tracks the kinds present in the aggregator (value = namespaced).
-	namespaceSet    map[string]struct{} // namespaceSet tracks the namespaces present in the aggregator.
-	start           time.Time           // start is the time when the aggregator was created.
-	firstFlush      time.Time           // firstFlush is the time when the first flush occurred.
+	publishProgress bool                  // Only cold startup publishes incomplete batches to readers.
+	service         *Service              // service is the catalog service associated with this aggregator.
+	mu              sync.Mutex            // mu protects access to the aggregator's state.
+	kindSet         map[KindInfo]struct{} // kindSet tracks the kinds present in the aggregator, at each scope.
+	namespaceSet    map[string]struct{}   // namespaceSet tracks the namespaces present in the aggregator.
+	start           time.Time             // start is the time when the aggregator was created.
+	firstFlush      time.Time             // firstFlush is the time when the first flush occurred.
 }
 
 func newStreamingAggregator(s *Service) *streamingAggregator {
 	return &streamingAggregator{
 		publishProgress: !s.CachesReady(),
-		service:         s,                         // service is the catalog service associated with this aggregator.
-		kindSet:         make(map[string]bool),     // kindSet tracks the kinds present in the aggregator (value = namespaced).
-		namespaceSet:    make(map[string]struct{}), // namespaceSet tracks the namespaces present in the aggregator.
-		start:           s.now(),                   // start is the time when the aggregator was created.
+		service:         s,                           // service is the catalog service associated with this aggregator.
+		kindSet:         make(map[KindInfo]struct{}), // kindSet tracks the kinds present in the aggregator, at each scope.
+		namespaceSet:    make(map[string]struct{}),   // namespaceSet tracks the namespaces present in the aggregator.
+		start:           s.now(),                     // start is the time when the aggregator was created.
 	}
 }
 
@@ -56,14 +57,13 @@ func (a *streamingAggregator) emit(items []Summary) {
 	a.mu.Lock()
 	for _, summary := range chunkCopy {
 		if summary.Ref.Kind != "" {
-			// Track whether the kind is namespaced (Scope == ScopeNamespace)
-			a.kindSet[summary.Ref.Kind] = summary.Scope == ScopeNamespace
+			a.kindSet[kindInfoOf(summary)] = struct{}{}
 		}
 		if summary.Ref.Namespace != "" {
 			a.namespaceSet[summary.Ref.Namespace] = struct{}{}
 		}
 	}
-	kindSnapshot := cloneKindSet(a.kindSet)
+	kindSnapshot := maps.Clone(a.kindSet)
 	namespaceSnapshot := cloneSet(a.namespaceSet)
 	if a.firstFlush.IsZero() {
 		a.firstFlush = a.service.now()
@@ -177,7 +177,7 @@ func (s *Service) CachesReady() bool {
 // the maintained query store under the service write lock and refreshes the kind/namespace
 // facet snapshots. It is O(chunk) per call — see catalogIndex.appendStreamingChunk for why the
 // previous per-emit wholesale rebuild was O(N²) across a sync.
-func (s *Service) streamChunk(items []Summary, kindSet map[string]bool, namespaceSet map[string]struct{}) {
+func (s *Service) streamChunk(items []Summary, kindSet map[KindInfo]struct{}, namespaceSet map[string]struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.catalogIndex.appendStreamingChunk(items, kindSet, namespaceSet)

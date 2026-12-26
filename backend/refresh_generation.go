@@ -18,22 +18,22 @@ import (
 // the replacement retires only the old revalidator until reverse-order
 // teardown reaches the old manager.
 type refreshGenerationRuntime struct {
-	clusterID        string
-	managerCancel    context.CancelFunc
-	permissionCancel context.CancelFunc
+	clusterID          string
+	managerCancel      context.CancelFunc
+	revalidationCancel context.CancelFunc
 }
 
 // refreshGenerationActivation owns work started before a subsystem is
-// published. Commit transfers permission-revalidation ownership to the
+// published. Commit transfers revalidation ownership to the
 // coordinator; rollback cancels and stops only this uncommitted generation.
 type refreshGenerationActivation struct {
-	refresh          *RefreshCoordinator
-	clusterID        string
-	subsystem        *system.Subsystem
-	managerCancel    context.CancelFunc
-	permissionCancel context.CancelFunc
-	committed        bool
-	rolledBack       bool
+	refresh            *RefreshCoordinator
+	clusterID          string
+	subsystem          *system.Subsystem
+	managerCancel      context.CancelFunc
+	revalidationCancel context.CancelFunc
+	committed          bool
+	rolledBack         bool
 }
 
 func (a *RefreshCoordinator) startRefreshGeneration(
@@ -61,17 +61,17 @@ func (a *RefreshCoordinator) startRefreshGeneration(
 	managerCtx, managerCancel := context.WithCancel(ctx)
 	go a.runRefreshGenerationManager(managerCtx, clusterID, clusterName, subsystem.Manager, subsystem.Registry)
 
-	permissionCtx, permissionCancel := context.WithCancel(ctx)
+	revalidationCtx, revalidationCancel := context.WithCancel(ctx)
 	failures := &clusterRebuildFailures{}
-	subsystem.StartPermissionRevalidation(permissionCtx, func(ctx context.Context) {
-		a.rebuildForPermissionChange(ctx, clusterID, subsystem, failures)
+	subsystem.StartRevalidation(revalidationCtx, func(ctx context.Context) bool {
+		return a.replaceOutdatedGeneration(ctx, clusterID, subsystem, failures)
 	})
 	return &refreshGenerationActivation{
-		refresh:          a,
-		clusterID:        clusterID,
-		subsystem:        subsystem,
-		managerCancel:    managerCancel,
-		permissionCancel: permissionCancel,
+		refresh:            a,
+		clusterID:          clusterID,
+		subsystem:          subsystem,
+		managerCancel:      managerCancel,
+		revalidationCancel: revalidationCancel,
 	}, nil
 }
 
@@ -101,10 +101,10 @@ func (activation *refreshGenerationActivation) commit() {
 		activation.clusterID,
 		activation.subsystem,
 		activation.managerCancel,
-		activation.permissionCancel,
+		activation.revalidationCancel,
 	)
 	activation.managerCancel = nil
-	activation.permissionCancel = nil
+	activation.revalidationCancel = nil
 	activation.committed = true
 	activation.refresh.startPublishedClusterReadiness(activation.clusterID)
 }
@@ -118,17 +118,17 @@ func (activation *refreshGenerationActivation) rollback() {
 		activation.managerCancel()
 		activation.managerCancel = nil
 	}
-	if activation.permissionCancel != nil {
-		activation.permissionCancel()
-		activation.permissionCancel = nil
+	if activation.revalidationCancel != nil {
+		activation.revalidationCancel()
+		activation.revalidationCancel = nil
 	}
 	activation.refresh.stopRefreshGeneration(activation.clusterID, activation.subsystem)
 }
 
 func refreshGenerationRuntimeCancellations(runtime refreshGenerationRuntime) []context.CancelFunc {
 	cancellations := make([]context.CancelFunc, 0, 2)
-	if runtime.permissionCancel != nil {
-		cancellations = append(cancellations, runtime.permissionCancel)
+	if runtime.revalidationCancel != nil {
+		cancellations = append(cancellations, runtime.revalidationCancel)
 	}
 	if runtime.managerCancel != nil {
 		cancellations = append(cancellations, runtime.managerCancel)
@@ -140,9 +140,9 @@ func (a *RefreshCoordinator) commitRefreshGenerationRuntime(
 	clusterID string,
 	subsystem *system.Subsystem,
 	managerCancel context.CancelFunc,
-	permissionCancel context.CancelFunc,
+	revalidationCancel context.CancelFunc,
 ) {
-	if a == nil || clusterID == "" || subsystem == nil || managerCancel == nil || permissionCancel == nil {
+	if a == nil || clusterID == "" || subsystem == nil || managerCancel == nil || revalidationCancel == nil {
 		return
 	}
 	a.refreshGenerationMu.Lock()
@@ -156,16 +156,16 @@ func (a *RefreshCoordinator) commitRefreshGenerationRuntime(
 			delete(a.refreshGenerationRuntimes, candidate)
 			continue
 		}
-		if runtime.clusterID == clusterID && runtime.permissionCancel != nil {
-			retired = append(retired, runtime.permissionCancel)
-			runtime.permissionCancel = nil
+		if runtime.clusterID == clusterID && runtime.revalidationCancel != nil {
+			retired = append(retired, runtime.revalidationCancel)
+			runtime.revalidationCancel = nil
 			a.refreshGenerationRuntimes[candidate] = runtime
 		}
 	}
 	a.refreshGenerationRuntimes[subsystem] = refreshGenerationRuntime{
-		clusterID:        clusterID,
-		managerCancel:    managerCancel,
-		permissionCancel: permissionCancel,
+		clusterID:          clusterID,
+		managerCancel:      managerCancel,
+		revalidationCancel: revalidationCancel,
 	}
 	a.refreshGenerationMu.Unlock()
 	for _, cancel := range retired {
@@ -260,8 +260,8 @@ func (a *RefreshCoordinator) stopRefreshGenerationProducers(clusterID string, su
 	runtime := a.takeRefreshGenerationRuntime(subsystem)
 	subsystem.CancelColdPreparation()
 	subsystem.CancelInFlightSnapshots()
-	if runtime.permissionCancel != nil {
-		runtime.permissionCancel()
+	if runtime.revalidationCancel != nil {
+		runtime.revalidationCancel()
 	}
 	// The resource stream is the generation's doorbell: StopProducers waits for
 	// running producer callbacks, so nothing rings or invalidates after it
@@ -305,21 +305,24 @@ func (a *RefreshCoordinator) shutdownRefreshGenerationManager(
 
 // A revalidator belongs to one generation. Failed builds leave that generation serving
 // and revalidating, unless they read an edited kubeconfig (endFailed); stale callbacks
-// cannot replace a newer generation.
-func (a *RefreshCoordinator) rebuildForPermissionChange(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
+// cannot replace a newer generation. It reports whether it ran: a cluster at other
+// work is left alone.
+func (a *RefreshCoordinator) replaceOutdatedGeneration(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) (ran bool) {
 	if a == nil || clusterID == "" || expected == nil || ctx.Err() != nil {
-		return
+		return false
 	}
 	err := a.clusterRuntime.runBackgroundClusterOperation(ctx, clusterID, func(opCtx context.Context) error {
-		a.replacePermissionGeneration(opCtx, clusterID, expected, failures)
+		ran = true
+		a.replaceGeneration(opCtx, clusterID, expected, failures)
 		return nil
 	})
 	if err != nil {
-		a.logger.Warn(fmt.Sprintf("Permission refresh replacement for cluster %s failed: %v", expected.ClusterMeta.ClusterName, err), logsources.Refresh, clusterID, expected.ClusterMeta.ClusterName)
+		a.logger.Warn(fmt.Sprintf("Refresh replacement for cluster %s failed: %v", expected.ClusterMeta.ClusterName, err), logsources.Refresh, clusterID, expected.ClusterMeta.ClusterName)
 	}
+	return ran
 }
 
-func (a *RefreshCoordinator) replacePermissionGeneration(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
+func (a *RefreshCoordinator) replaceGeneration(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
 	stillServed := func() bool {
 		return !errors.Is(ctx.Err(), context.Canceled) && a.getRefreshSubsystem(clusterID) == expected
 	}

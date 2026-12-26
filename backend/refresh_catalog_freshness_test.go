@@ -5,11 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/resources/apiextensions"
+	"github.com/luxury-yacht/app/backend/resources/gatewayapi"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -97,6 +99,49 @@ func TestAPIResourcesHandsOffAnUnestablishedCRDVisibleWithListOnly(t *testing.T)
 	require.Equal(t, "Custom", payload.Rows[0].Type)
 	require.NotNil(t, payload.Rows[0].Definition)
 	require.Equal(t, served.Name, payload.Rows[0].Definition.Name)
+}
+
+// The Gateway API kinds a cluster serves are read once, when its generation is
+// built. An install while connected reaches the app only through the catalog's
+// discovery, which must get the generation replaced.
+func TestGatewayAPIInstalledWhileConnectedReplacesTheGeneration(t *testing.T) {
+	app, target := catalogLifecycleTestApp(t, system.TierForeground, false)
+	clients := app.ClusterRuntime.clusterClientsForID(target.meta.ID)
+	discovery := clients.client.Discovery().(*fakediscovery.FakeDiscovery)
+	discovery.Resources = []*metav1.APIResourceList{{GroupVersion: "v1", APIResources: []metav1.APIResource{{Name: "pods", Kind: "Pod", Namespaced: true, Verbs: []string{"list"}}}}}
+	subsystem, err := system.NewSubsystemWithServices(t.Context(), system.Config{
+		KubernetesClient: crdAPIServer(t, nil).Client(t), DynamicClient: clients.dynamicClient, ClusterID: target.meta.ID,
+		ObjectDetailsProvider: app.Resources.objectDetailProvider(), NodeMaintenanceStore: app.NodeMaintenanceStore,
+	})
+	require.NoError(t, err)
+	app.Refresh.setRefreshSubsystem(target.meta.ID, subsystem)
+	t.Cleanup(func() {
+		app.Refresh.stopObjectCatalogForCluster(target.meta.ID)
+		subsystem.ResourceStream.Stop()
+		subsystem.IngestManager.Stop()
+	})
+	replace := make(chan struct{}, 1)
+	subsystem.StartRevalidation(t.Context(), func(context.Context) bool { replace <- struct{}{}; return true })
+	discover := func() {
+		require.NoError(t, app.Refresh.startObjectCatalogForTarget(target))
+		catalog := app.Refresh.objectCatalogServiceForCluster(target.meta.ID)
+		require.Eventually(t, func() bool { return catalog.APIResources().Ready }, 3*time.Second, 10*time.Millisecond)
+	}
+
+	discover()
+	require.Never(t, func() bool { return len(replace) > 0 }, 100*time.Millisecond, 10*time.Millisecond)
+	// Stopped so the fake's resources can change without a concurrent read.
+	app.Refresh.stopObjectCatalogForCluster(target.meta.ID)
+	discovery.Resources = append(discovery.Resources, &metav1.APIResourceList{
+		GroupVersion: gatewayapi.Group + "/v1", APIResources: []metav1.APIResource{{Name: "httproutes", Kind: "HTTPRoute", Namespaced: true, Verbs: []string{"list", "watch"}}},
+	})
+	discover()
+
+	select {
+	case <-replace:
+	case <-time.After(config.GatewayKindsSettleDelay + 5*time.Second):
+		t.Fatal("the new Gateway kinds never reached the generation")
+	}
 }
 
 // Replace only Kubernetes clients: subsystem construction, ingest, catalog,

@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -235,14 +236,8 @@ func (s bestPracticeJoinSet) knownIn(namespace string) bool {
 	return s.coverage.in(namespace) == storeKnown
 }
 
-func (s bestPracticeJoinSet) selects(namespace string, podLabels map[string]string) bool {
-	set := labels.Set(podLabels)
-	for _, selector := range s.byNamespace[namespace] {
-		if selector.Matches(set) {
-			return true
-		}
-	}
-	return false
+func (s bestPracticeJoinSet) selects(namespace string, matches func(labels.Selector) bool) bool {
+	return slices.ContainsFunc(s.byNamespace[namespace], matches)
 }
 
 // joinNotes word the notice for a join store that is not known everywhere:
@@ -302,10 +297,12 @@ func (j bestPracticeJoin) within(namespace string) bestPracticeJoin {
 func (j bestPracticeJoin) failures(namespace string, result bestpractices.Result) []bestpractices.Failure {
 	answers := bestpractices.JoinAnswers{ServicesKnown: j.services.knownIn(namespace), BudgetsKnown: j.budgets.knownIn(namespace)}
 	if answers.ServicesKnown && result.Join.NeedsServiceJoin() {
-		answers.SelectedByService = j.services.selects(namespace, result.Join.PodLabels)
+		answers.SelectedByService = j.services.selects(namespace, result.Join.SelectedBy)
 	}
 	if answers.BudgetsKnown && result.Join.NeedsBudgetJoin() {
-		answers.CoveredByBudget = j.budgets.selects(namespace, result.Join.PodLabels)
+		// A budget covers the workload only by the labels all its pods share.
+		podLabels := labels.Set(result.Join.PodLabels)
+		answers.CoveredByBudget = j.budgets.selects(namespace, func(selector labels.Selector) bool { return selector.Matches(podLabels) })
 	}
 	return result.Joined(answers)
 }

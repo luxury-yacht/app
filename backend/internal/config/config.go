@@ -147,6 +147,10 @@ const (
 	// PermissionCacheTTL controls how long SSAR permission decisions are cached.
 	PermissionCacheTTL = 2 * time.Minute
 
+	// GatewayKindsSettleDelay is how long the Gateway API kinds a cluster serves must
+	// stay unchanged before its refresh subsystem is rebuilt for them.
+	GatewayKindsSettleDelay = 3 * time.Second
+
 	// PermissionCacheStaleGracePeriod is the extra window beyond TTL during which
 	// a stale cached permission decision can be returned immediately while a
 	// background refresh is triggered. Beyond TTL + grace, the caller blocks.

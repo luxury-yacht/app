@@ -37,11 +37,6 @@ export function getDockedPanelExtent(
     : Math.min(size.width, Math.max(constraints.right.minWidth, content.width));
 }
 
-export const LAYOUT = {
-  /** Debounce delay for resize handling */
-  RESIZE_DEBOUNCE_MS: 100,
-} as const;
-
 /** Default panel size and per-dock-mode min constraints. */
 const PANEL_DEFAULTS = {
   DEFAULT_WIDTH: 700,

@@ -403,10 +403,6 @@ func (a *ClusterRuntimeManager) buildGatewayClients(
 	if discoverErr != nil {
 		a.logger.Warn(fmt.Sprintf("Gateway API discovery failed for cluster %s: %v", meta.Name, discoverErr), logsources.KubernetesClient, meta.ID, meta.Name)
 	}
-	if !presence.AnyPresent() {
-		return presence, nil, nil
-	}
-
 	client, err := gatewayversioned.NewForConfig(config)
 	if err != nil {
 		return gatewayapi.EmptyPresence(), nil, fmt.Errorf("failed to create gateway api clientset: %w", err)

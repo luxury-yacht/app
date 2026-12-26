@@ -213,6 +213,7 @@ func (a *RefreshCoordinator) startObjectCatalogForTarget(target catalogTarget) e
 			runAPIResourcesDoorbellBridge(ctx, apiResourceUpdates, subsystem.ResourceStream)
 		}()
 	}
+	startCatalogSubsetBridge(ctx, &bridges, svc.SubscribeAPIResources, svc.APIResources, subsystem.ObserveAPIResources)
 	if index := subsystem.AttentionIndex; index != nil {
 		startCatalogSubsetBridge(ctx, &bridges, svc.SubscribeFinalizerBlockers, svc.FinalizerBlockers, index.ReplaceFinalizerBlockers)
 		startCatalogSubsetBridge(ctx, &bridges, svc.SubscribeReportedStatuses, svc.ReportedStatuses, index.ReplaceReportedStatuses)
@@ -247,14 +248,14 @@ func (a *RefreshCoordinator) startObjectCatalogForTarget(target catalogTarget) e
 	return nil
 }
 
-// startCatalogSubsetBridge forwards one of the catalog's Attention subsets to the
-// Attention index whenever it changes, until ctx ends or the subscription closes.
+// startCatalogSubsetBridge forwards one part of the catalog to its consumer whenever
+// it changes, until ctx ends or the subscription closes.
 func startCatalogSubsetBridge[T any](
 	ctx context.Context,
 	bridges *sync.WaitGroup,
 	subscribe func() (<-chan objectcatalog.SubsetUpdate, func()),
-	read func() []T,
-	apply func([]T),
+	read func() T,
+	apply func(T),
 ) {
 	updates, cancelUpdates := subscribe()
 	bridges.Add(1)
@@ -268,8 +269,8 @@ func startCatalogSubsetBridge[T any](
 func runCatalogSubsetBridge[T any](
 	ctx context.Context,
 	updates <-chan objectcatalog.SubsetUpdate,
-	read func() []T,
-	apply func([]T),
+	read func() T,
+	apply func(T),
 ) {
 	if read == nil || apply == nil {
 		return

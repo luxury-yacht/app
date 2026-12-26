@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -254,7 +256,7 @@ var rebuildWork = map[string]func(*kubeconfigRecoveryFixture, string){
 		assert.NoError(f.t, f.Workspace.rebuildClusterTransport(id, "timeout", nil))
 	},
 	"permission change": func(f *kubeconfigRecoveryFixture, id string) {
-		f.Refresh.rebuildForPermissionChange(f.t.Context(), id, f.Refresh.getRefreshSubsystem(id), &clusterRebuildFailures{})
+		f.Refresh.replaceOutdatedGeneration(f.t.Context(), id, f.Refresh.getRefreshSubsystem(id), &clusterRebuildFailures{})
 	},
 }
 
@@ -309,6 +311,58 @@ func TestFailedRebuildKeepsTheDataServices(t *testing.T) {
 				work(f, id)
 				require.Same(t, serving, f.Refresh.getRefreshSubsystem(id))
 				f.requireServed("open")
+			})
+		}
+	}
+}
+
+// A rebuild reads the served Gateway API kinds again. When it cannot, it goes on with
+// the kinds in use, or every Gateway view that works would go away. An edited
+// kubeconfig can name another server, whose kinds are its own.
+func TestRebuildThatCannotReadTheGatewayKindsKeepsThoseInUse(t *testing.T) {
+	const httpRoute = "HTTPRoute"
+	newServer := func(unreadable *atomic.Bool) *httptest.Server {
+		answers := map[string]string{
+			"/version":                           `{"major":"1","minor":"34","gitVersion":"v1.34.0"}`,
+			"/api":                               `{"kind":"APIVersions","versions":["v1"]}`,
+			"/api/v1":                            `{"kind":"APIResourceList","groupVersion":"v1","resources":[]}`,
+			"/apis":                              `{"kind":"APIGroupList","apiVersion":"v1","groups":[{"name":"gateway.networking.k8s.io","versions":[{"groupVersion":"gateway.networking.k8s.io/v1","version":"v1"}]}]}`,
+			"/apis/gateway.networking.k8s.io/v1": `{"kind":"APIResourceList","groupVersion":"gateway.networking.k8s.io/v1","resources":[{"name":"httproutes","kind":"HTTPRoute","namespaced":true,"verbs":["list"]}]}`,
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			answer, known := answers[r.URL.Path]
+			if !known || unreadable.Load() && strings.Contains(r.URL.Path, "gateway") {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, answer)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	for name, work := range rebuildWork {
+		for change, kept := range map[string]bool{"same server": true, "kubeconfig names another server": false} {
+			t.Run(name+"/"+change, func(t *testing.T) {
+				var unreadable atomic.Bool
+				f := newKubeconfigRecoveryFixture(t, "open")
+				f.pointAt("open", newServer(&unreadable))
+				require.Nil(t, f.open("open"))
+				f.requireServed("open")
+				f.settle()
+				id := clusterIDOf(f.tab("open"))
+				serving := f.Refresh.getRefreshSubsystem(id)
+				require.True(t, f.clients("open").gatewayAPIPresence.Has(httpRoute))
+
+				unreadable.Store(true)
+				if !kept {
+					f.pointAt("open", newServer(&unreadable))
+				}
+				work(f, id)
+				require.NotNil(t, f.Refresh.getRefreshSubsystem(id))
+				require.NotSame(t, serving, f.Refresh.getRefreshSubsystem(id))
+				require.Equal(t, kept, f.clients("open").gatewayAPIPresence.Has(httpRoute))
+				require.NotNil(t, f.clients("open").gatewayClient)
 			})
 		}
 	}
@@ -398,7 +452,7 @@ func TestEditReadByACancelledRebuildIsAppliedOnReturn(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		f.Refresh.rebuildForPermissionChange(rebuild, id, f.Refresh.getRefreshSubsystem(id), &clusterRebuildFailures{})
+		f.Refresh.replaceOutdatedGeneration(rebuild, id, f.Refresh.getRefreshSubsystem(id), &clusterRebuildFailures{})
 	}()
 	require.Equal(t, "edited", <-services.started)
 	f.coolForTest("edited", "other")

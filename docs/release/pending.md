@@ -40,8 +40,15 @@
 - Saving YAML now changes the right entry when an object uses the same port number for TCP and UDP. Before, it could change the other port or drop a new one. The same goes for topology spread constraints with the same key.
 - The YAML editor now points out an unfinished list entry, such as a `- ` with nothing after it, by its line number instead of saving it or showing raw data. Line numbers in other YAML errors were one too high and are now right.
 - The shell uses the size of its panel as soon as it opens, and non-English characters display correctly.
+- Gateway API resources appear shortly after you install the Gateway API on a connected cluster, and the Network view no longer keeps waiting when an older version of it is installed.
+- Best Practices counts a readiness probe on a sidecar, checks the memory and CPU settings of sidecars, and checks StatefulSets whose Services each select one pod.
+- Custom resources stay listed in Browse while their definition is moving to a new version, and the Kinds filter lists every kind in the table.
+- The Attention count no longer stays out of date after you switch between clusters.
+- An open namespace view stays open when your permissions or namespace scope change, instead of asking you to select a view.
 - "Trigger now" works for CronJobs with long names, and "Next Scheduled" uses UTC when the CronJob sets no time zone.
 - A table's sort, filter and column changes are saved even if you leave the view right away.
+- Docked panels come back after a window reloads or recovers from an error. Before, they were gone, opening the same object did nothing, and saving a workspace failed.
+- A docked panel keeps its size when a saved workspace opens maximized, or when you make the window smaller and then larger again.
 - The Global Clusters and Namespaces tables keep their columns, sorting and filters after a restart.
 - When a saved workspace can't be opened, the message says why and names the clusters that weren't found.
 - Smaller fixes: spaces before or after log filter text are ignored, the sidebar keeps its highlight after you visit Global, Escape cancels an edit in Settings instead of closing it, log colors reset correctly, and cordoning one node no longer closes another node's dialog.

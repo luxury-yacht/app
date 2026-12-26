@@ -132,7 +132,7 @@ func TestBuildSummaryForNamespaceCanonicalIdentity(t *testing.T) {
 }
 
 func TestSnapshotSortedKeys(t *testing.T) {
-	if snapshotSortedKeys(nil) != nil {
+	if snapshotSortedKeys(map[string]struct{}(nil)) != nil {
 		t.Fatalf("expected nil from nil input")
 	}
 	input := map[string]struct{}{"b": {}, "a": {}}

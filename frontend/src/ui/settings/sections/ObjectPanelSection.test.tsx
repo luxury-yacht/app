@@ -117,6 +117,9 @@ describe('ObjectPanelSection', () => {
     // Settings opens on Appearance, which lists the saved themes.
     app.backend.answer('GetThemes', () => []);
     view = await app.mountApp();
+    // jsdom lays nothing out, and a dock is never drawn wider than the content area.
+    requireValue(document.querySelector('.content'), 'content area').getBoundingClientRect = () =>
+      new DOMRect(0, 0, 1200, 800);
     await act(async () => view.owners().objectPanel.openWithObject(configMap.ref));
     await app.settle();
     // The width the content area reserves for the right dock.

@@ -70,7 +70,8 @@ failure behavior, and diagnostics.
   Every reflector checks its own partition and requires current permission
   before restoring cached rows. Discovery-backed custom sources recheck admission
   during catalog reconciliation.
-- Revocation and restoration delegate replacement to `RefreshCoordinator`; the
+- Revocation and restoration, and [a change in the Gateway API kinds the cluster
+  serves](data-layer.md), delegate replacement to `RefreshCoordinator`; the
   revalidator never stops a still-routed subsystem. A failed replacement leaves
   the old generation serving and revalidating.
 - Background revalidation skips a busy cluster instead of canceling its

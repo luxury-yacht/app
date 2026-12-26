@@ -36,23 +36,23 @@ func TestPermissionReplacementReportsRepeatedBuildFailureOnce(t *testing.T) {
 	app.Refresh.setRefreshSubsystem("cluster-a", previous)
 	failures := &clusterRebuildFailures{}
 	for range 3 {
-		app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-a", previous, failures)
+		app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	}
 	require.Equal(t, 3, runtime.attempts, "report suppression must not suppress recovery attempts")
 	require.Len(t, app.Refresh.logger.GetEntries(), 1)
 	runtime.err = errors.New("different construction failure")
-	app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-a", previous, failures)
+	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	require.Len(t, app.Refresh.logger.GetEntries(), 2, "changed failures must remain visible")
 
 	app.ClusterRuntime.clusterClients["cluster-b"] = &clusterClients{meta: ClusterMeta{ID: "cluster-b"}, kubeconfigPath: "/missing/config"}
 	other := &system.Subsystem{}
 	app.Refresh.setRefreshSubsystem("cluster-b", other)
-	app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-b", other, &clusterRebuildFailures{})
+	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-b", other, &clusterRebuildFailures{})
 	require.Len(t, app.Refresh.logger.GetEntries(), 3, "another cluster owns independent failure reporting")
 
 	next := &system.Subsystem{}
 	app.Refresh.setRefreshSubsystem("cluster-a", next)
-	app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-a", next, &clusterRebuildFailures{})
+	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", next, &clusterRebuildFailures{})
 	require.Len(t, app.Refresh.logger.GetEntries(), 4, "a replacement generation must report its own failures")
 	reporter.mu.Lock()
 	defer reporter.mu.Unlock()
@@ -100,7 +100,7 @@ func permissionRevalidationOwner(
 	coordinator.refreshGenerationMu.Lock()
 	defer coordinator.refreshGenerationMu.Unlock()
 	for subsystem, runtime := range coordinator.refreshGenerationRuntimes {
-		if runtime.clusterID == clusterID && runtime.permissionCancel != nil {
+		if runtime.clusterID == clusterID && runtime.revalidationCancel != nil {
 			return subsystem
 		}
 	}
@@ -230,32 +230,32 @@ func TestRefreshGenerationOrphansUseNormalStopContract(t *testing.T) {
 	subsystemA := &system.Subsystem{}
 	subsystemB := &system.Subsystem{}
 	managerCanceledA := false
-	permissionCanceledA := false
+	revalidationCanceledA := false
 	managerCanceledB := false
-	permissionCanceledB := false
+	revalidationCanceledB := false
 	app.Refresh.commitRefreshGenerationRuntime(
 		"cluster-a",
 		subsystemA,
 		func() { managerCanceledA = true },
-		func() { permissionCanceledA = true },
+		func() { revalidationCanceledA = true },
 	)
 	app.Refresh.commitRefreshGenerationRuntime(
 		"cluster-b",
 		subsystemB,
 		func() { managerCanceledB = true },
-		func() { permissionCanceledB = true },
+		func() { revalidationCanceledB = true },
 	)
 
 	app.Refresh.stopRefreshGenerationRuntimesForCluster("cluster-a")
 	require.True(t, managerCanceledA)
-	require.True(t, permissionCanceledA)
+	require.True(t, revalidationCanceledA)
 	require.False(t, managerCanceledB)
-	require.False(t, permissionCanceledB)
+	require.False(t, revalidationCanceledB)
 	require.Same(t, subsystemB, permissionRevalidationOwner(app.Refresh, "cluster-b"))
 
 	app.Refresh.stopRemainingRefreshGenerationRuntimes()
 	require.True(t, managerCanceledB)
-	require.True(t, permissionCanceledB)
+	require.True(t, revalidationCanceledB)
 }
 
 func TestPermissionReplacementFailurePreservesServingGeneration(t *testing.T) {
@@ -267,18 +267,18 @@ func TestPermissionReplacementFailurePreservesServingGeneration(t *testing.T) {
 	app.Refresh.emitEventFn = func(string, ...interface{}) { emitted = true }
 	failures := &clusterRebuildFailures{}
 	for range 2 {
-		app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-a", previous, failures)
+		app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	}
 	require.Same(t, previous, app.Refresh.getRefreshSubsystem("cluster-a"))
 	require.False(t, service.canceled)
 	require.False(t, emitted, "failed replacement must not announce a new permission epoch")
 	next := &system.Subsystem{}
 	app.Refresh.setRefreshSubsystem("cluster-a", next)
-	app.Refresh.rebuildForPermissionChange(context.Background(), "cluster-a", previous, failures)
+	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	require.Same(t, next, app.Refresh.getRefreshSubsystem("cluster-a"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	app.Refresh.rebuildForPermissionChange(ctx, "cluster-a", next, &clusterRebuildFailures{})
+	app.Refresh.replaceOutdatedGeneration(ctx, "cluster-a", next, &clusterRebuildFailures{})
 	require.Same(t, next, app.Refresh.getRefreshSubsystem("cluster-a"))
 }
 
@@ -337,7 +337,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 				require.True(t, oldService.canceled, "retire the previous generation before announcing recovery")
 			}
 
-			app.Refresh.rebuildForPermissionChange(ctx, clusterID, previous, &clusterRebuildFailures{})
+			app.Refresh.replaceOutdatedGeneration(ctx, clusterID, previous, &clusterRebuildFailures{})
 
 			expected := previous
 			if test.wantPublished {

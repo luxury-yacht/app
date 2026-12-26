@@ -142,18 +142,19 @@ func TestPermissionChangesDelegateReplacementBeforeStoppingProducers(t *testing.
 	manager := refresh.NewManager(nil, hub, nil, nil, nil)
 	require.NoError(t, manager.Start(context.Background()))
 	defer manager.Shutdown(context.Background())
-	s := &Subsystem{RuntimePerms: denied, PermissionGrants: grants, Manager: manager}
+	s := &Subsystem{RuntimePerms: denied, PermissionGrants: grants, Manager: manager, gatewayKinds: newGatewayKinds(nil)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	notified := make(chan struct{}, 1)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.runPermissionRevalidation(ctx, time.Millisecond, func(context.Context) {
+		s.runRevalidation(ctx, time.Millisecond, func(context.Context) bool {
 			select {
 			case notified <- struct{}{}:
 			default:
 			}
+			return true
 		})
 	}()
 	select {

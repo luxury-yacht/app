@@ -1196,7 +1196,11 @@ func TestSavedAppWindowThatDoesNotLoadKeepsNothingOfItsSavedView(t *testing.T) {
 			r, source := switchRegistry(t, backend, &warnings)
 			deliver := r.emitWindowEvent
 			var late []string
+			toldPanelsAreGone := false
 			r.emitWindowEvent = func(window, event string, data any) bool {
+				if window == "workspace-2" && event == panelwindow.WorkspaceChangedEventName {
+					toldPanelsAreGone = len(r.workspace.Snapshot(docked.ClusterID).Panels) == 0
+				}
 				if event == panelwindow.NamedWorkspaceRestoreRequested {
 					if window != "workspace-2" {
 						return deliver(window, event, data)
@@ -1229,6 +1233,7 @@ func TestSavedAppWindowThatDoesNotLoadKeepsNothingOfItsSavedView(t *testing.T) {
 			}
 			require.Equal(t, want, r.lifecycle.Names(), "the window stays open")
 			require.Empty(t, r.workspace.Snapshot(docked.ClusterID).Panels)
+			require.True(t, toldPanelsAreGone, "a page that has already shown its docked panels must drop them")
 			require.Contains(t, backend.releasedPanelReferences, "panel-workspace:"+docked.ClusterID)
 			// The page loads late.
 			r.emitWindowEvent = func(_, event string, data any) bool {
