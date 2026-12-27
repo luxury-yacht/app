@@ -1519,9 +1519,11 @@ func windowOptionsForPlatform(name, goos string) application.WebviewWindowOption
 }
 
 func sharedWindowOptions(name, goos string) application.WebviewWindowOptions {
-	backgroundType := application.BackgroundTypeTransparent
-	if goos == "windows" {
-		backgroundType = application.BackgroundTypeSolid
+	// A transparent window on Linux shows leftover screen contents until its
+	// first paint, so only macOS asks for one.
+	backgroundType := application.BackgroundTypeSolid
+	if goos == "darwin" {
+		backgroundType = application.BackgroundTypeTransparent
 	}
 	return application.WebviewWindowOptions{
 		Name:             name,

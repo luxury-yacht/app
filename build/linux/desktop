@@ -9,5 +9,3 @@ Type=Application
 Icon=__APP_BINARY_NAME__
 Categories=Utility;
 StartupWMClass=__APP_BINARY_NAME__
-
- 
