@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
-	"github.com/luxury-yacht/app/backend/resources/nodes"
 )
 
 func (o *OperationsCoordinator) cancelDrainForClusterLifecycle(jobID, clusterID, reason string) {
@@ -32,38 +31,34 @@ func (o *OperationsCoordinator) registerDrainOperation(job *nodemaintenance.Drai
 	}, operationEpoch)
 }
 
+// NodeDrains is what the app knows about the drains of a node, newest first. The version
+// is that of the cluster's maintenance snapshots, so the higher one is newer.
+type NodeDrains struct {
+	Version uint64                     `json:"version"`
+	Drains  []nodemaintenance.DrainJob `json:"drains"`
+}
+
+// ListNodeDrains reads the drains from this app, whatever their cluster answers: while it
+// reconnects, it serves no maintenance snapshot, but its drains go on. Read them again
+// whenever the runtime operations are published.
+func (o *OperationsCoordinator) ListNodeDrains(clusterID, nodeName string) NodeDrains {
+	if o == nil || o.drainStore == nil {
+		return NodeDrains{}
+	}
+	drains, version := o.drainStore.Snapshot(clusterID, nodeName)
+	return NodeDrains{Version: version, Drains: drains.Drains}
+}
+
+// CancelDrainNodeJob asks the cluster nothing, not even for permission: cancelling only
+// ends requests of this app. The kubeconfig can name another server or account by now,
+// and the drain would go on where it began.
 func (o *OperationsCoordinator) CancelDrainNodeJob(clusterID, jobID string) error {
-	trimmedJobID := strings.TrimSpace(jobID)
-	if trimmedJobID == "" {
-		return fmt.Errorf("job ID is required")
+	if o == nil || o.drainStore == nil {
+		return fmt.Errorf("drain store not initialized")
 	}
-	if o == nil || o.clusterAccess == nil {
-		return fmt.Errorf("cluster access not initialized")
-	}
-	deps, _, err := o.clusterAccess.ResolveClusterDependencies(clusterID)
-	if err != nil {
+	if err := o.drainStore.CancelDrainForCluster(jobID, clusterID); err != nil {
 		return err
 	}
-	job, ok := o.drainStore.JobForCluster(trimmedJobID, deps.ClusterID)
-	if !ok {
-		return fmt.Errorf("drain job %s not found for cluster %s", trimmedJobID, deps.ClusterID)
-	}
-	ctx := o.operationContext()
-	if err := o.permissions.Require(ctx, deps, OperationsPermissionCheck{
-		Version: "v1",
-		Kind:    nodes.Identity.Kind,
-		Name:    job.NodeName,
-		Verb:    "get",
-	}); err != nil {
-		return err
-	}
-	if err := o.permissions.Require(ctx, deps, OperationsPermissionCheck{
-		Version: "v1",
-		Kind:    nodes.Identity.Kind,
-		Name:    job.NodeName,
-		Verb:    "patch",
-	}); err != nil {
-		return err
-	}
-	return o.drainStore.CancelDrainForCluster(trimmedJobID, deps.ClusterID)
+	o.setRuntimeOperationStatus(strings.TrimSpace(jobID), string(nodemaintenance.DrainStatusCanceling), "")
+	return nil
 }

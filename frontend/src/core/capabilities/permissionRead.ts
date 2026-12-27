@@ -7,6 +7,7 @@
  */
 
 import { readQueryPermissions, requestData } from '@/core/data-access';
+import { clusterReadScope } from '@/core/refresh/clusterScope';
 
 export interface QueryPayloadItem {
   id: string;
@@ -57,16 +58,18 @@ export interface QueryPermissionsResponse {
   diagnostics?: QueryResponseDiagnostics[];
 }
 
-const permissionReadScope = (queries: QueryPayloadItem[]): string =>
-  Array.from(
-    new Set(
-      queries.map((query) =>
-        query.namespace
-          ? `cluster:${query.clusterId}|namespace:${query.namespace}`
-          : `cluster:${query.clusterId}`
-      )
-    )
-  ).join(' || ');
+const permissionReadScope = (queries: QueryPayloadItem[]): string => {
+  const clusterIds = new Set(queries.map((query) => query.clusterId));
+  const [clusterId] = clusterIds;
+  if (!clusterId || clusterIds.size > 1) {
+    return `${clusterIds.size} clusters`;
+  }
+  const namespaces = new Set(queries.flatMap(({ namespace }) => namespace || []));
+  return clusterReadScope(
+    clusterId,
+    [...namespaces].map((namespace) => `namespace:${namespace}`).join(', ')
+  );
+};
 
 export const queryPermissions = (queries: QueryPayloadItem[]): Promise<QueryPermissionsResponse> =>
   requestData<QueryPermissionsResponse>({

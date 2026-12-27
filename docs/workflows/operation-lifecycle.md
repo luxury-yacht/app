@@ -71,7 +71,13 @@ app shell.
   its progress, and closing that dialog cancels it.
 - Drain progress and history render in
   `frontend/src/shared/components/modals/DrainNodeModal.tsx`; the active or most
-  recent drain attempt stays visible after a drain starts or completes.
+  recent drain attempt stays visible after a drain starts or completes. A cluster
+  that is reconnecting serves no new `object-maintenance` snapshot, so the modal also
+  reads the same store directly (`ListNodeDrains` through `useNodeDrains`) and shows
+  whichever has the higher version. It reads again when the runtime operations are
+  published, which is after a drain started, was cancelled or ended, and every few
+  seconds while one runs, unless auto-refresh is off or the window is hidden. Starting a
+  drain waits for the first read.
 
 ## Drain Target Binding
 

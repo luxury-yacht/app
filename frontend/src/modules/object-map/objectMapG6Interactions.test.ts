@@ -6,6 +6,7 @@
 
 import type { ObjectMapReference } from '@core/refresh/types';
 import { describe, expect, it, vi } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
 import {
   handleObjectMapG6CanvasContextMenu,
   handleObjectMapG6Drag,
@@ -126,6 +127,17 @@ describe('object map G6 interactions', () => {
     expect(objectMapG6TooltipPoint({ clientX: 80, clientY: 120 }, container, 6)).toEqual({
       x: 50,
       y: 66,
+    });
+  });
+
+  it('keeps the tooltip at the pointer when the app is zoomed', () => {
+    zoomApp(2);
+    const container = document.createElement('div');
+    container.getBoundingClientRect = () => new DOMRect(30, 50, 0, 0);
+
+    expect(objectMapG6TooltipPoint({ clientX: 80, clientY: 120 }, container, 6)).toEqual({
+      x: 25,
+      y: 31,
     });
   });
 

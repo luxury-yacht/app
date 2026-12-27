@@ -43,11 +43,6 @@ func (s *Service) buildValidatingWebhookConfigurationDetails(config *admissionre
 	}
 
 	details.Webhooks = validatingWebhookDetailsFromFacts(facts.Webhooks)
-	var selector *LabelSelectorFacts
-	if len(facts.Webhooks) > 0 {
-		selector = facts.Webhooks[0].NamespaceSelector
-	}
-	details.Details = summarizeWebhookConfiguration(len(facts.Webhooks), selector)
 
 	return details
 }

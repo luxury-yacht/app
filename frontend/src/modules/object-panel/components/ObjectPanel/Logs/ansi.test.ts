@@ -12,6 +12,15 @@ describe('parseAnsiTextSegments', () => {
     ]);
   });
 
+  it.each(['\u001b[;31m', '\u001b[0;31m'])(
+    'resets earlier styles for the code left out of %j',
+    (code) => {
+      expect(
+        parseAnsiTextSegments(`\u001b[1;4mbold${code}red`, DEFAULT_TERMINAL_THEME).slice(-1)
+      ).toEqual([{ text: 'red', style: { color: '#b43c2a' } }]);
+    }
+  );
+
   it('resolves bright colors from the shared palette', () => {
     expect(parseAnsiTextSegments('\u001b[94mnote\u001b[0m', DEFAULT_TERMINAL_THEME)).toEqual([
       {

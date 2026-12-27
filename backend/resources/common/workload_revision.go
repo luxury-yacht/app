@@ -95,8 +95,8 @@ func ControllerRevisionEntries(
 
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Revision > entries[j].Revision })
 
-	// For DaemonSets (no currentRevisionName) the highest revision — first after the
-	// descending sort — is the active one.
+	// Without a currentRevisionName (DaemonSets report none) the highest revision —
+	// first after the descending sort — is the active one.
 	if currentRevisionName == "" && len(entries) > 0 {
 		entries[0].Current = true
 	}

@@ -17,6 +17,7 @@ func TestValidatingWebhookDetailsPreserveSelectorsAndIsolateSourceMetadata(t *te
 			Name: "policy.example.com", AdmissionReviewVersions: []string{"v1"},
 			ClientConfig:      admissionv1.WebhookClientConfig{URL: ptrToString("https://example.com/validate")},
 			NamespaceSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "team", Operator: metav1.LabelSelectorOpIn, Values: []string{"platform"}}}},
+			MatchConditions:   []admissionv1.MatchCondition{{Name: "skip-leases", Expression: "request.resource.resource != 'leases'"}},
 		}},
 	}
 	detail, err := newAdmissionService(t, config).ValidatingWebhookConfiguration(context.Background(), config.Name)
@@ -26,6 +27,7 @@ func TestValidatingWebhookDetailsPreserveSelectorsAndIsolateSourceMetadata(t *te
 	require.Equal(t, "https://example.com/validate", detail.Webhooks[0].ClientConfig.URL)
 	require.Equal(t, "platform", detail.Webhooks[0].NamespaceSelector.MatchExpressions[0].Values[0])
 	require.Empty(t, detail.Webhooks[0].ReinvocationPolicy)
+	require.Equal(t, []WebhookMatchCondition{{Name: "skip-leases", Expression: "request.resource.resource != 'leases'"}}, detail.Webhooks[0].MatchConditions)
 
 	// These builders can consume feed-owned objects; detail edits cannot alter them.
 	projected := NewService(common.Dependencies{}).buildValidatingWebhookConfigurationDetails(config)

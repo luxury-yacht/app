@@ -82,6 +82,15 @@ const drainJob = (clusterId: string): NodeMaintenanceDrainJob => ({
   },
 });
 
+/** The node's own maintenance state, which the drain dialog reads. */
+const serveNoDrains = (node = 'worker-1') => {
+  const scope = buildRefreshScope('object-maintenance', {
+    clusterId: dev.clusterId,
+    selector: { kind: 'node', node },
+  });
+  app.snapshots.serve('object-maintenance', scope, { clusterId: dev.clusterId, drains: [] });
+};
+
 /** Answers RunObjectAction with requests the test settles one at a time. */
 const pendingActions = () => {
   const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
@@ -170,6 +179,16 @@ describe('node maintenance panel lifecycle', () => {
     expect(await pollFor(12_000)).toEqual(new Set());
   });
 
+  it('says which of two clusters that share a name is being drained', async () => {
+    app.namespaces(app.cluster({ name: 'stg', context: 'alpha' }), ['default']);
+    serveNoDrains();
+    await start();
+    await act(async () => maintenance().openDrainFor({ ...target(), clusterName: 'alpha' }));
+    await app.settle();
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('dev:alpha');
+  });
+
   it.each([false, true])(
     'keeps the panel open while a cordon or uncordon is in flight (unschedulable=%s)',
     async (unschedulable) => {
@@ -196,6 +215,62 @@ describe('node maintenance panel lifecycle', () => {
     }
   );
 
+  it('leaves another node’s dialog open and usable when an earlier cordon finishes', async () => {
+    const requests = pendingActions();
+    await start();
+    await act(async () => maintenance().openCordonFor(target()));
+    await app.settle();
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
+    await app.settle();
+
+    await requests.settle(0);
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('worker-2');
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    expect(app.backend.calls('RunObjectAction')[1]?.[0].target.name).toBe('worker-2');
+    await requests.settle(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('cordons another node while an earlier cordon is still running', async () => {
+    const requests = pendingActions();
+    await start();
+    await act(async () => maintenance().openCordonFor(target()));
+    await app.settle();
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
+    await app.settle();
+
+    await clickButton('.confirmation-modal-footer button', 'Cordon');
+
+    expect(requests.count()).toBe(2);
+    await requests.settle(0);
+    await requests.settle(1);
+  });
+
+  it('never shows one node’s drain as another’s', async () => {
+    serveNoDrains();
+    serveNoDrains('worker-2');
+    app.backend.answer('ListNodeDrains', (_clusterId, nodeName) => ({
+      version: 1_000,
+      drains: nodeName === 'worker-1' ? ([drainJob(dev.clusterId)] as never) : [],
+    }));
+    await start();
+    await act(async () => maintenance().openDrainFor(target()));
+    await app.settle();
+    expect(document.querySelector('[data-test="drain-job-status"]')).not.toBeNull();
+
+    const release = app.backend.hold('ListNodeDrains');
+    await act(async () => maintenance().openDrainFor({ ...target(), name: 'worker-2' }));
+
+    expect(document.querySelector('[data-test="drain-job-status"]')).toBeNull();
+    await act(async () => release());
+    await app.settle();
+  });
+
   it('releases the panel after a refused cordon without reporting success', async () => {
     const requests = pendingActions();
     await start();
@@ -214,14 +289,7 @@ describe('node maintenance panel lifecycle', () => {
   });
 
   it('keeps the panel open until overlapping drains both finish, and releases it on unmount', async () => {
-    const nodeScope = buildRefreshScope('object-maintenance', {
-      clusterId: dev.clusterId,
-      selector: { kind: 'node', node: 'worker-1' },
-    });
-    app.snapshots.serve('object-maintenance', nodeScope, {
-      clusterId: dev.clusterId,
-      drains: [],
-    });
+    serveNoDrains();
     const requests = pendingActions();
     await start();
     const startDrain = async () => {

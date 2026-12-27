@@ -64,7 +64,17 @@ func (s *Store[R]) SpillInternedColumns(path string) error {
 		}
 		writeInternedField(&w, fc, cs.dicts, cs.codec.typ, arenaLen)
 	}
-	return os.WriteFile(path, w.buf, 0o644)
+	return replaceFile(path, w.buf)
+}
+
+// replaceFile puts a new file in the place of the old one, which another store may
+// still have mapped into memory. That store keeps the old content.
+func replaceFile(path string, content []byte) error {
+	next := path + ".next"
+	if err := os.WriteFile(next, content, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(next, path)
 }
 
 func writeInternedField(w *internedWriter, fc *fieldCodec, dicts *codecDicts, typ reflect.Type, n int) {

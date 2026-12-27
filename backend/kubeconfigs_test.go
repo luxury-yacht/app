@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -140,6 +141,44 @@ users:
 	require.NotNil(t, broken, "expected broken-ctx to be discovered")
 	assert.True(t, broken.Invalid, "broken-ctx references a missing cluster")
 	assert.NotEmpty(t, broken.InvalidReason)
+}
+
+// kubectl reads relative paths from the folder of the kubeconfig, whichever folder
+// it runs in. A context that the app marks invalid cannot be opened.
+func TestRelativeFilePathsInAKubeconfigStartAtItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "certs"), 0o700))
+	for _, name := range []string{"ca.crt", "me.crt", "me.key"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "certs", name), testCertificate(t), 0o600))
+	}
+	path := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(path, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster: {server: "https://127.0.0.1:6443", certificate-authority: certs/ca.crt}
+- name: missing-ca
+  cluster: {server: "https://127.0.0.1:6443", certificate-authority: certs/gone.crt}
+users:
+- name: user
+  user: {client-certificate: certs/me.crt, client-key: ./certs/me.key}
+contexts:
+- name: complete
+  context: {cluster: cluster, user: user}
+- name: missing-ca
+  context: {cluster: missing-ca, user: user}
+`), 0o600))
+
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.ClusterRuntime.appendKubeconfigFromFile(path, "config", "", false, map[string]struct{}{})
+
+	complete := findKubeconfig(app.ClusterRuntime.availableKubeconfigs, path, "complete")
+	require.NotNil(t, complete)
+	assert.False(t, complete.Invalid, complete.InvalidReason)
+	missing := findKubeconfig(app.ClusterRuntime.availableKubeconfigs, path, "missing-ca")
+	require.NotNil(t, missing)
+	assert.True(t, missing.Invalid)
+	assert.Contains(t, missing.InvalidReason, filepath.Join(dir, "certs", "gone.crt"), "the reason names the file to look for")
 }
 
 func TestApp_discoverKubeconfigs(t *testing.T) {
@@ -349,7 +388,7 @@ func TestNormalizeKubeconfigSearchPathsDedupesResolvedPaths(t *testing.T) {
 	paths := []string{
 		"~/config",
 		filepath.Join(homeDir, "config"),
-		"  ~/config  ",
+		"  ",
 	}
 
 	normalized := normalizeKubeconfigSearchPaths(paths)
@@ -460,8 +499,8 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	app.Workspace.kubeconfigsMu.Unlock()
 	app.Preferences.appSettings.SelectedKubeconfigs = []string{selectionA, selectionB}
 
-	metaA := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
-	metaB := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
+	metaA := clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
+	metaB := clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
 
 	app.ClusterRuntime.clusterClients[metaA.ID] = &clusterClients{
 		meta:              metaA,
@@ -514,8 +553,19 @@ func TestApp_GetSelectedKubeconfigs(t *testing.T) {
 	assert.Equal(t, []string{"/path/one:ctx", "/path/two:other"}, app.Workspace.GetSelectedKubeconfigs())
 }
 
+// stubDataServices lets a cluster that does not exist start its data services.
+func stubDataServices(t *testing.T) {
+	t.Helper()
+	original := newRefreshSubsystemWithServices
+	newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
+		return &system.Subsystem{Manager: refresh.NewManager(nil, nil, nil, nil, nil)}, nil
+	}
+	t.Cleanup(func() { newRefreshSubsystemWithServices = original })
+}
+
 func TestApp_SetKubeconfig(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	// Setup temp directory with kubeconfig
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
@@ -598,6 +648,7 @@ func TestApp_SetKubeconfig(t *testing.T) {
 
 func TestApp_SetSelectedKubeconfigs(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
 	require.NoError(t, os.MkdirAll(kubeDir, 0755))
@@ -628,6 +679,7 @@ func TestApp_SetSelectedKubeconfigs(t *testing.T) {
 
 func TestApp_SetSelectedKubeconfigsAllowsSameContextNameFromDifferentFiles(t *testing.T) {
 	setTestConfigEnv(t)
+	stubDataServices(t)
 	tempDir := t.TempDir()
 	kubeDir := filepath.Join(tempDir, ".kube")
 	require.NoError(t, os.MkdirAll(kubeDir, 0755))

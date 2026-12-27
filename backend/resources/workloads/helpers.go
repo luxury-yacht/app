@@ -223,8 +223,3 @@ func formatWorkloadContainerEnvironment(variables []corev1.EnvVar) map[string]st
 	}
 	return result
 }
-
-// Job-specific helpers (filterPodsForJob, summarizeJob) and CronJob-specific
-// helpers (defaultInt32, summarizeCronJob, calculateNextSchedule[At],
-// formatCronJobSchedule) moved to resources/job and resources/cronjob with their
-// detail builders.

@@ -52,6 +52,28 @@ func TestDiscoveryRetainsInstalledKindsWhenAnotherAPIGroupFails(t *testing.T) {
 	require.NoError(t, EnsureKindInstalled(common.Dependencies{GatewayClient: deps.GatewayClient}, "HTTPRoute"))
 }
 
+// The app reads Gateway kinds with the v1 client. A kind an older install serves
+// only at another version is confirmed absent at v1, so nothing waits for it.
+func TestPresenceCountsOnlyKindsServedAtTheClientVersion(t *testing.T) {
+	presence, err := DiscoverViaDiscovery(context.Background(), partialDiscovery{resources: []*metav1.APIResourceList{
+		{GroupVersion: Group + "/v1", APIResources: []metav1.APIResource{{Name: "gateways", Kind: "Gateway"}}},
+		{GroupVersion: Group + "/v1beta1", APIResources: []metav1.APIResource{{Name: "gateways", Kind: "Gateway"}, {Name: "referencegrants", Kind: "ReferenceGrant"}}},
+		{GroupVersion: Group + "/v1alpha3", APIResources: []metav1.APIResource{{Name: "tlsroutes", Kind: "TLSRoute"}}},
+	}})
+	require.NoError(t, err)
+	require.True(t, presence.Has("Gateway"))
+	for _, kind := range []string{"ReferenceGrant", "TLSRoute"} {
+		require.False(t, presence.Has(kind), kind)
+		require.True(t, presence.Absent(kind), kind)
+	}
+
+	older, err := DiscoverViaDiscovery(context.Background(), partialDiscovery{resources: []*metav1.APIResourceList{
+		{GroupVersion: Group + "/v1beta1", APIResources: []metav1.APIResource{{Name: "gateways", Kind: "Gateway"}}},
+	}})
+	require.NoError(t, err)
+	require.False(t, older.AnyPresent())
+}
+
 func TestDiscoveryCancellationAndMissingClientDoNotAdmitGatewayKinds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -81,6 +103,10 @@ func TestPresenceConfirmsAbsentKindsOnlyAfterTheGatewayGroupWasDiscovered(t *tes
 	require.NoError(t, err)
 	require.True(t, partial.Absent("HTTPRoute"))
 	require.False(t, partial.Absent("GatewayClass"))
+	removed, err := DiscoverViaDiscovery(ctx, partialDiscovery{})
+	require.NoError(t, err)
+	require.False(t, LostTrack(partial, removed), "a confirmed removal is not lost track of")
+	require.False(t, LostTrack(partial, partial))
 
 	notInstalled, _ := DiscoverViaDiscovery(ctx, partialDiscovery{err: failedGroup("metrics.k8s.io")})
 	require.True(t, notInstalled.Absent("GatewayClass"))
@@ -88,6 +114,8 @@ func TestPresenceConfirmsAbsentKindsOnlyAfterTheGatewayGroupWasDiscovered(t *tes
 	for _, discoveryErr := range []error{failedGroup(Group), errors.New("connection refused")} {
 		unknown, _ := DiscoverViaDiscovery(ctx, partialDiscovery{err: discoveryErr})
 		require.False(t, unknown.Absent("GatewayClass"), "after %v", discoveryErr)
+		require.True(t, LostTrack(partial, unknown), "after %v", discoveryErr)
+		require.False(t, LostTrack(removed, unknown), "no kind was in use")
 	}
 	noClient, _ := DiscoverViaDiscovery(ctx, nil)
 	require.False(t, noClient.Absent("GatewayClass"))

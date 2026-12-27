@@ -57,7 +57,7 @@ const DetailsHarness = ({
   detailScope: string;
   isOpen?: boolean;
 }) => {
-  useObjectPanelRefresh({ detailScope, isOpen, resourceDeleted: false });
+  useObjectPanelRefresh({ detailScope, isOpen });
   return null;
 };
 

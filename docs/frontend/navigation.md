@@ -14,8 +14,12 @@ one retained workspace per open cluster.
   the favorite navigation boundary, never in the live route union.
 - The synthetic Global tab (`__global__`) shows only while more than one cluster
   is open and is neither closeable nor draggable.
-- Entering Global keeps the foreground kubeconfig. Clicking a real cluster tab
-  exits Global before activating that cluster.
+- Entering Global keeps the foreground kubeconfig. Choosing a cluster exits
+  Global before activating it, whether by its tab, the previous/next cluster
+  shortcuts, or the command palette. Global counts as the tab before the first
+  cluster for those shortcuts.
+- Close does nothing on Global: it would close the foreground cluster, which
+  Global hides (`ui/navigation/closeActiveClusterOrWindow.ts`).
 - A link from Global to cluster data stages the target cluster's route and
   sidebar selection, exits Global, then activates the target kubeconfig.
 - Below two open clusters, the shell exits Global and restores the foreground

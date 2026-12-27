@@ -6,20 +6,19 @@
  */
 
 import type { backend } from '@core/backend-api/models';
-import * as YAML from 'yaml';
 import {
   ApplyObjectYaml,
   CheckObjectYamlOwnership,
   MergeObjectYamlWithLatest,
 } from '@/core/backend-api';
-import { YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
+import { parseKubernetesYaml, printKubernetesYaml } from './kubernetesYaml';
 import type { ObjectIdentity } from './yamlValidation';
 
 export { sanitizeYamlForSemanticCompare } from './yamlFieldPolicy';
 
 export const prepareDraftYaml = (raw: string, includeManagedFields: boolean): string => {
   try {
-    const doc = YAML.parseDocument(raw);
+    const doc = parseKubernetesYaml(raw);
     if (doc.errors.length > 0) {
       throw doc.errors[0];
     }
@@ -29,7 +28,7 @@ export const prepareDraftYaml = (raw: string, includeManagedFields: boolean): st
         doc.deleteIn(['metadata', 'managedFields']);
       }
     }
-    return doc.toString(YAML_STRINGIFY_OPTIONS);
+    return printKubernetesYaml(doc);
   } catch {
     return raw;
   }
@@ -50,9 +49,9 @@ export const applyResourceVersionToYaml = (yamlText: string, resourceVersion: st
     return yamlText;
   }
   try {
-    const doc = YAML.parseDocument(yamlText);
+    const doc = parseKubernetesYaml(yamlText);
     doc.setIn(['metadata', 'resourceVersion'], resourceVersion);
-    return doc.toString(YAML_STRINGIFY_OPTIONS);
+    return printKubernetesYaml(doc);
   } catch {
     return yamlText;
   }

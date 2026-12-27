@@ -23,7 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { handleRowEditorKeyDown } from './SettingsReorderList';
+import { handleRowEditorKeyDown, useRowEditor } from './SettingsReorderList';
 
 const PROFILE = backend.CostProviderMethod.CostProviderMethodAWSProfile;
 const ACCESS_KEY = backend.CostProviderMethod.CostProviderMethodAWSAccessKey;
@@ -274,6 +274,7 @@ export function CostProviderEditor({
 }>) {
   const idPrefix = useId();
   const nameRef = useRef<HTMLInputElement>(null);
+  const fieldsRef = useRowEditor(onCancel);
   const [draft, setDraft] = useState(() => draftFor(provider, clouds));
   const ready = Boolean(draft.name.trim()) && methodReady(provider, draft);
   const methods = clouds.find(({ cloud }) => cloud === draft.cloud)?.methods ?? [];
@@ -282,7 +283,7 @@ export function CostProviderEditor({
       onSave(requestFor(provider, draft));
     }
   };
-  const onKeyDown: FieldKeyDown = (event) => handleRowEditorKeyDown(event, save, onCancel);
+  const onKeyDown: FieldKeyDown = (event) => handleRowEditorKeyDown(event, save);
   const chooseCloud = (value: string | string[]) => {
     const next = clouds.find(({ cloud }) => cloud === value);
     if (next && next.cloud !== draft.cloud) {
@@ -298,7 +299,7 @@ export function CostProviderEditor({
 
   return (
     <>
-      <div className="cost-provider-fields">
+      <div ref={fieldsRef} className="cost-provider-fields">
         <TextField
           id={`${idPrefix}-name`}
           label="Name"

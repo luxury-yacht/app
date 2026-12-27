@@ -53,7 +53,6 @@ func (s *UIStateStore) SaveNamedWorkspace(name string, workspace NamedWorkspace,
 // listedNamedWorkspace returns the snapshot saved under a name, but only while
 // it is still the one the caller listed. A name can be deleted or renamed and
 // then reused, so the name alone does not say which snapshot a window saw.
-// Snapshots saved before revisions existed get one the first time they are listed.
 func listedNamedWorkspace(state *persistenceFile, name, revision string) (NamedWorkspace, error) {
 	workspace, ok := state.Workspaces[name]
 	if !ok {
@@ -72,35 +71,11 @@ func (s *UIStateStore) ListNamedWorkspaces() ([]NamedWorkspaceEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if stampNamedWorkspaceRevisions(state.Workspaces) {
-		// If the stamps cannot be saved, list what is on disk: a revision that
-		// is not stored would not match on the next call.
-		if err := s.savePersistenceFile(state); err != nil {
-			if state, err = s.loadPersistenceFile(); err != nil {
-				return nil, err
-			}
-		}
-	}
 	var entries []NamedWorkspaceEntry
 	for _, name := range slices.Sorted(maps.Keys(state.Workspaces)) {
 		entries = append(entries, NamedWorkspaceEntry{Name: name, Revision: state.Workspaces[name].Revision})
 	}
 	return entries, nil
-}
-
-// stampNamedWorkspaceRevisions gives a revision to every snapshot saved before
-// revisions existed. Without one, two such snapshots would look the same to a
-// dialog that listed one of them. It reports whether it changed anything.
-func stampNamedWorkspaceRevisions(workspaces map[string]NamedWorkspace) bool {
-	stamped := false
-	for name, workspace := range workspaces {
-		if workspace.Revision == "" {
-			workspace.Revision = uuid.NewString()
-			workspaces[name] = workspace
-			stamped = true
-		}
-	}
-	return stamped
 }
 
 func (s *UIStateStore) DeleteNamedWorkspace(name, revision string) error {

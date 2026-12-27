@@ -200,8 +200,10 @@ func TestNamedWorkspaceMissingClusterPreservesAvailableViews(t *testing.T) {
 		SelectedClusterID: "missing",
 		ClusterTabs:       []panelwindow.NamedWorkspaceClusterTab{{ClusterID: "missing"}},
 	}}, {}}, PanelWindows: []panelwindow.NamedWorkspacePanelWindow{{Group: panelwindow.WorkspaceGroup{ClusterID: "missing"}}}}
+	// The notice names what is missing; the ID alone would tell the user nothing.
+	snapshot.ClusterLabels = map[string]string{"missing": "config:prod"}
 	restored, missing := availableWorkspaceLayout(snapshot, []string{"available"})
-	require.Equal(t, []string{"missing"}, missing)
+	require.Equal(t, []string{"config:prod"}, missing)
 	require.Equal(t, "available", restored.AppWindows[0].SelectedClusterID)
 	require.Equal(t, []string{"available"}, workspaceClusterIDs(restored.AppWindows[0]))
 	require.Nil(t, restored.AppWindows[0].GlobalView)
@@ -334,6 +336,8 @@ func TestCaptureNamedWorkspaceKeepsDockedAndFloatingPanels(t *testing.T) {
 	require.Equal(t, []panelwindow.TabSnapshot{dockedTab}, workspace.AppWindows[0].DockedGroups[0].Group.Tabs)
 	require.Equal(t, snapshot.Tabs, workspace.PanelWindows[0].Group.Tabs)
 	require.Equal(t, -100, workspace.PanelWindows[0].Geometry.X)
+	// Saved with the layout: the cluster may be gone when it is next opened.
+	require.Equal(t, map[string]string{snapshot.ClusterID: "label of " + snapshot.ClusterID}, workspace.ClusterLabels)
 }
 
 // A collection timeout that fired as the last window approved is still waiting
@@ -409,7 +413,7 @@ func TestNamedWorkspaceWithNothingRestorableLeavesWindowsUnguarded(t *testing.T)
 		}}},
 		PanelWindows: []panelwindow.NamedWorkspacePanelWindow{{Group: panelwindow.WorkspaceGroup{ClusterID: "missing"}}},
 	})
-	require.ErrorContains(t, err, "missing")
+	require.EqualError(t, err, "none of its clusters were found: missing")
 	require.Nil(t, r.pendingQuit)
 	require.Equal(t, []string{name}, r.lifecycle.Names())
 }
@@ -1192,7 +1196,11 @@ func TestSavedAppWindowThatDoesNotLoadKeepsNothingOfItsSavedView(t *testing.T) {
 			r, source := switchRegistry(t, backend, &warnings)
 			deliver := r.emitWindowEvent
 			var late []string
+			toldPanelsAreGone := false
 			r.emitWindowEvent = func(window, event string, data any) bool {
+				if window == "workspace-2" && event == panelwindow.WorkspaceChangedEventName {
+					toldPanelsAreGone = len(r.workspace.Snapshot(docked.ClusterID).Panels) == 0
+				}
 				if event == panelwindow.NamedWorkspaceRestoreRequested {
 					if window != "workspace-2" {
 						return deliver(window, event, data)
@@ -1225,6 +1233,7 @@ func TestSavedAppWindowThatDoesNotLoadKeepsNothingOfItsSavedView(t *testing.T) {
 			}
 			require.Equal(t, want, r.lifecycle.Names(), "the window stays open")
 			require.Empty(t, r.workspace.Snapshot(docked.ClusterID).Panels)
+			require.True(t, toldPanelsAreGone, "a page that has already shown its docked panels must drop them")
 			require.Contains(t, backend.releasedPanelReferences, "panel-workspace:"+docked.ClusterID)
 			// The page loads late.
 			r.emitWindowEvent = func(_, event string, data any) bool {

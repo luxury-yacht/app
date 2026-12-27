@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"fmt"
-	"runtime"
 
 	appconfig "github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -12,7 +11,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 
@@ -25,6 +23,7 @@ type clusterClients struct {
 	meta                ClusterMeta
 	kubeconfigPath      string
 	kubeconfigContext   string
+	kubeconfigEntries   kubeconfigEntries // what the kubeconfig said when these clients were built
 	client              kubernetes.Interface
 	gatewayClient       gatewayversioned.Interface
 	gatewayAPIPresence  common.GatewayAPIPresence
@@ -40,6 +39,13 @@ type clusterClients struct {
 	// authFailedOnInit is true if the pre-flight credential check failed
 	// during client initialization. Used to skip subsystem creation.
 	authFailedOnInit bool
+	// timedOutOnInit is true if the cluster had not answered when the time for
+	// building these clients ran out. They are usable once it does.
+	timedOutOnInit bool
+	// permissionsUnannounced is true for clients built from an edited kubeconfig until
+	// the windows know that permissions may differ. Only work in the cluster's
+	// operation slot uses it.
+	permissionsUnannounced bool
 	// fallbackResourceResolver is used only before the object catalog service is
 	// available. It avoids rebuilding the built-in identity seed on every
 	// cold-start lookup.
@@ -57,7 +63,7 @@ type builtClusterClientDependencies struct {
 
 type clusterClientBuilder func(
 	context.Context,
-	kubeconfigSelection,
+	kubeconfigReading,
 	ClusterMeta,
 ) (*clusterClients, error)
 
@@ -97,46 +103,17 @@ func clusterClientAuthManager(clients *clusterClients) interface{ Shutdown() } {
 	return clients.authManager
 }
 
-// clusterClientBuildConcurrencyLimit derives a bounded parallelism level for
-// per-selection client initialization. Work is network-bound (discovery/auth).
-func clusterClientBuildConcurrencyLimit(taskCount int) int {
-	if taskCount <= 1 {
-		return taskCount
-	}
-	limit := runtime.GOMAXPROCS(0)
-	if limit <= 0 {
-		limit = 1
-	}
-	if taskCount < limit {
-		return taskCount
-	}
-	return limit
-}
-
 func shutdownClusterAuthManagerIfOwned(manager *authstate.Manager, owned bool) {
 	if owned {
 		manager.Shutdown()
 	}
 }
 
-// loadSelectionRESTConfig reads the selected file afresh; callers retain their
-// own transport, diagnostic, and timeout policies.
-func loadSelectionRESTConfig(selection kubeconfigSelection) (*rest.Config, error) {
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	loadingRules.ExplicitPath = selection.Path
-	overrides := &clientcmd.ConfigOverrides{}
-	if selection.Context != "" {
-		overrides.CurrentContext = selection.Context
-	}
-	clientConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, overrides)
-	return clientConfig.ClientConfig()
-}
-
 // configureClusterRecoveryTest rebuilds credentials rather than probing with a
 // clientset that may still cache credentials from the failed request.
 func configureClusterRecoveryTest(manager *authstate.Manager, selection kubeconfigSelection) {
 	manager.SetRecoveryTest(func() error {
-		freshConfig, err := loadSelectionRESTConfig(selection)
+		freshConfig, err := readKubeconfig(selection).restConfig()
 		if err != nil {
 			return fmt.Errorf("failed to load kubeconfig: %w", err)
 		}

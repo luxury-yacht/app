@@ -27,6 +27,7 @@ import {
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 import { CommandPalette } from './CommandPalette';
 import { useCommandPaletteCommands } from './CommandPaletteCommands';
@@ -321,6 +322,19 @@ describe('navigation commands', () => {
     expect(kubeconfig().selectedKubeconfigs).toEqual([dev.selection, prod.selection]);
   });
 
+  it('leaves Global for the cluster chosen in the palette', async () => {
+    dev = openCluster('dev', 'alpha');
+    const prod = openCluster('prod', 'beta');
+    await showPalette();
+    vi.useFakeTimers();
+    await run('Global', 'Global - Namespaces');
+
+    await run('beta', 'betaprod');
+
+    expect(viewState().viewType).not.toBe('global');
+    expect(kubeconfig().selectedClusterId).toBe(prod.clusterId);
+  });
+
   it('closes the active cluster tab and keeps the others', async () => {
     dev = openCluster('dev', 'alpha');
     const prod = openCluster('prod', 'beta');
@@ -345,6 +359,20 @@ describe('the kubeconfig picker', () => {
     await menu('open-cluster');
 
     expect(contextLabels()).toEqual(['alpha', 'bravo', 'charlie']);
+  });
+
+  it('tells apart two contexts whose names and file names both match', async () => {
+    dev = openCluster('dev', 'alpha');
+    openCluster('work/config', 'prod', {}, { open: false });
+    openCluster('home/config', 'prod', {}, { open: false });
+    await showPalette();
+
+    await menu('open-cluster');
+
+    const prodLabels = optionLabels().filter((label) => label.startsWith('prod'));
+    expect(prodLabels).toHaveLength(2);
+    expect(prodLabels[0]).toContain('/kube/home/config');
+    expect(prodLabels[1]).toContain('/kube/work/config');
   });
 
   it('lists favorite clusters in their own group and in the full list, each group by context name', async () => {
@@ -392,6 +420,7 @@ describe('the kubeconfig picker', () => {
           name: 'dev',
           path: '/kube/dev',
           context: 'alpha',
+          clusterId: dev.clusterId,
           isDefault: false,
           isCurrentContext: false,
           invalid: false,
@@ -401,6 +430,7 @@ describe('the kubeconfig picker', () => {
           name: 'broken',
           path: '/kube/broken',
           context: 'gone',
+          clusterId: 'broken:gone',
           isDefault: false,
           isCurrentContext: false,
           invalid: true,
@@ -420,7 +450,7 @@ describe('the kubeconfig picker', () => {
     // The row carries the backend's reason the context cannot be used.
     expect(
       Array.from(broken.querySelectorAll('[title]')).map((marker) => marker.getAttribute('title'))
-    ).toEqual(['cluster "gone" not found']);
+    ).toContain('cluster "gone" not found');
 
     await chooseContext('gone');
 
@@ -687,10 +717,12 @@ describe('saved workspaces', () => {
     expect(groupLabels('Workspaces')).toEqual(['Outage']);
   });
 
-  it('tells the user when opening a saved workspace is refused', async () => {
+  it('tells the user why opening a saved workspace is refused', async () => {
     app.backend.answer('ListNamedWorkspaces', () => [{ name: 'Incident', revision: 'rev-listed' }]);
     app.backend.answer('OpenNamedWorkspace', () => {
-      throw new Error('workspace changed since it was listed');
+      throw bindingRejection(
+        makeErrorStatus('Conflict', 'none of its clusters were found: config:prod')
+      );
     });
     view = await app.mountApp();
     await menu('open-command-palette');
@@ -701,6 +733,9 @@ describe('saved workspaces', () => {
       [app.windowName, 'Incident', 'rev-listed'],
     ]);
     // The palette has closed, so a notification is the only place to say so.
+    expect(document.querySelector('.error-notification-message')?.textContent).toBe(
+      'Could not open the workspace: none of its clusters were found: config:prod'
+    );
     expect(
       app.errors.take(
         (record) => record.context?.action === 'open' && record.kinds.includes('toast')

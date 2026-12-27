@@ -59,14 +59,7 @@ func namespaceEventsQueryCapabilities() ResourceQueryCapabilities {
 // executor. The sort fields mirror the sortable fields published by
 // namespaceEventsQueryCapabilities.
 func namespaceEventsQuerypageSchema() querypage.Schema[EventSummary] {
-	// Sort field names are lowercased to match the engine's lowercased sort-field
-	// lookup (applyTypedTableQueryViaStore lowercases the request field before
-	// indexing SortKeys); the adapter's SortValue lowercases the field internally,
-	// so "objecttype"/"objectname" still resolve to the right encoders.
-	return querypageSchemaFromAdapter(
-		namespacedEventTableQueryAdapter(),
-		lowerTrimAll(namespaceEventsQueryCapabilities().SortableFields),
-	)
+	return querypageSchemaFromAdapter(namespacedEventTableQueryAdapter(), namespaceEventsQueryCapabilities().SortableFields)
 }
 
 // RegisterNamespaceEventsDomain registers the events domain. It serves from a maintained

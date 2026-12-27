@@ -20,6 +20,7 @@ import {
   DockRightIcon,
   FloatPanelIcon,
 } from '@shared/components/icons/DockableIcons';
+import NumberInput from '@shared/components/inputs/NumberInput';
 import { useDockablePanelContext } from '@ui/dockable';
 import { getContentBounds } from '@ui/dockable/dockablePanelLayout';
 import React, { type FC, useId, useMemo, useState } from 'react';
@@ -143,9 +144,8 @@ function ObjectPanelSection() {
     return (
       <React.Fragment key={field}>
         <span className="opd-field-label">{label}</span>
-        <input
+        <NumberInput
           id={`${elementIdPrefix}-${idSuffix}`}
-          type="number"
           min={metadata.min}
           max={metadata.max}
           className={panelLayoutWarning?.fields.has(field) ? 'opd-input-warn' : ''}

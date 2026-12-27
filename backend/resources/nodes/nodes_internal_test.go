@@ -25,6 +25,7 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
+	"k8s.io/utils/ptr"
 
 	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	"github.com/luxury-yacht/app/backend/testsupport"
@@ -127,11 +128,11 @@ func TestBuildNodeDetailsAggregatesOnlyActivePodResources(t *testing.T) {
 		wantMemRequests string
 		wantMemLimits   string
 	}{
-		{name: "running", phase: corev1.PodRunning, wantCPURequests: "350m", wantCPULimits: "600m", wantMemRequests: "1.5 GB", wantMemLimits: "3.0 GB"},
-		{name: "pending", phase: corev1.PodPending, wantCPURequests: "350m", wantCPULimits: "600m", wantMemRequests: "1.5 GB", wantMemLimits: "3.0 GB"},
+		{name: "running", phase: corev1.PodRunning, wantCPURequests: "400m", wantCPULimits: "600m", wantMemRequests: "1.5 GB", wantMemLimits: "3.0 GB"},
+		{name: "pending", phase: corev1.PodPending, wantCPURequests: "400m", wantCPULimits: "600m", wantMemRequests: "1.5 GB", wantMemLimits: "3.0 GB"},
 		{name: "succeeded", phase: corev1.PodSucceeded, wantCPURequests: "0m", wantCPULimits: "0m", wantMemRequests: "0Mi", wantMemLimits: "0Mi"},
 		{name: "failed", phase: corev1.PodFailed, wantCPURequests: "0m", wantCPULimits: "0m", wantMemRequests: "0Mi", wantMemLimits: "0Mi"},
-		{name: "unknown", phase: corev1.PodUnknown, wantCPURequests: "0m", wantCPULimits: "0m", wantMemRequests: "0Mi", wantMemLimits: "0Mi"},
+		{name: "unknown", phase: corev1.PodUnknown, wantCPURequests: "400m", wantCPULimits: "600m", wantMemRequests: "1.5 GB", wantMemLimits: "3.0 GB"},
 	}
 
 	for _, tt := range tests {
@@ -147,8 +148,11 @@ func TestBuildNodeDetailsAggregatesOnlyActivePodResources(t *testing.T) {
 						Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("1536Mi")},
 						Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("600m"), corev1.ResourceMemory: resource.MustParse("1Gi")},
 					}},
-					{},
-				}},
+				}, InitContainers: []corev1.Container{{
+					// A sidecar holds its request next to the containers above.
+					RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+					Resources:     corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m")}},
+				}}},
 				Status: corev1.PodStatus{
 					Phase:             tt.phase,
 					ContainerStatuses: []corev1.ContainerStatus{{RestartCount: 3}},

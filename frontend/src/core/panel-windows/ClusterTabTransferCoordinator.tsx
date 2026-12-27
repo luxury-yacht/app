@@ -22,6 +22,7 @@ import {
 import { usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { samePanelTab } from './tabTransfer';
 import { useCaptureClusterViewState } from './useCaptureClusterViewState';
+import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
@@ -52,6 +53,7 @@ export function ClusterTabTransferCoordinator() {
   const { setSelectedNamespace } = useNamespace();
   const { tabGroups } = useDockablePanelContext();
   const removeWorkspacePanels = useRemoveWorkspacePanels();
+  const focusPanelBlocker = useFocusPanelBlocker();
   const pending = useRef(new Map<string, PendingTarget>());
   const cancelled = useRef(new Set<string>());
   const [revision, setRevision] = useState(0);
@@ -84,7 +86,9 @@ export function ClusterTabTransferCoordinator() {
         const ids = panelIds(groups);
         const blocker = guards.firstBlocker(ids);
         if (guards.isFrozen() || !selectedClusterIds.includes(request.clusterId) || blocker) {
-          blocker?.focus();
+          if (blocker) {
+            focusPanelBlocker(blocker);
+          }
           void fail(request.transferId);
           return;
         }
@@ -101,7 +105,7 @@ export function ClusterTabTransferCoordinator() {
         };
         void accept().catch((error) => fail(request.transferId, error));
       }),
-    [windowName, sync, guards, selectedClusterIds, captureCluster, fail]
+    [windowName, sync, guards, selectedClusterIds, captureCluster, fail, focusPanelBlocker]
   );
 
   useEffect(

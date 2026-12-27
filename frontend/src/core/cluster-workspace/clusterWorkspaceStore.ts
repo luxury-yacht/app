@@ -116,6 +116,8 @@ export interface ClusterWorkspaceWireState
 export interface ClusterWorkspaceClusterState {
   clusterId: string;
   clusterName: string;
+  /** The `path:context` selection this cluster opens; '' when unknown. */
+  kubeconfig: string;
   lifecycle?: ClusterLifecycleState;
   auth: ClusterAuthState;
   health: ClusterHealthStatus;
@@ -230,6 +232,7 @@ const mergeWireCluster = (
     state: {
       clusterId,
       clusterName,
+      kubeconfig: raw.kubeconfig || previous?.kubeconfig || '',
       lifecycle: lifecycleIsLive ? previous?.lifecycle : parsedLifecycle,
       auth: liveFields?.has('auth')
         ? (previous?.auth ?? DEFAULT_CLUSTER_AUTH_STATE)
@@ -480,7 +483,8 @@ export class ClusterWorkspaceStore {
       this.snapshot.clusters.get(clusterId) ??
       ({
         clusterId,
-        clusterName: clusterId,
+        clusterName: '',
+        kubeconfig: '',
         auth: DEFAULT_CLUSTER_AUTH_STATE,
         health: 'unknown',
         scopeRevision: 0,
@@ -499,25 +503,28 @@ export class ClusterWorkspaceStore {
     if (!payload?.clusterId || !lifecycle) {
       return;
     }
-    this.applyLifecycleState(payload.clusterId, lifecycle, payload.clusterName);
+    this.applyLifecycleState(payload.clusterId, lifecycle, payload);
     eventBus.emit('cluster:lifecycle', { clusterId: payload.clusterId, state: lifecycle });
   }
 
   // The first event for a cluster opened after launch creates its entry, so the
-  // event has to name it; an event without a name keeps the one already known.
+  // event has to identify it; an event without a name keeps the one already known.
   applyLifecycleState(
     clusterId: string,
     lifecycle: ClusterLifecycleState,
-    eventClusterName?: string
+    event?: { clusterName: string; kubeconfig: string }
   ): void {
     if (!clusterId) {
       return;
     }
     this.updateCluster(clusterId, 'lifecycle', (current) => {
-      const clusterName = eventClusterName || current.clusterName;
-      return current.lifecycle === lifecycle && current.clusterName === clusterName
+      const clusterName = event?.clusterName || current.clusterName;
+      const kubeconfig = event?.kubeconfig || current.kubeconfig;
+      return current.lifecycle === lifecycle &&
+        current.clusterName === clusterName &&
+        current.kubeconfig === kubeconfig
         ? current
-        : { ...current, lifecycle, clusterName };
+        : { ...current, lifecycle, clusterName, kubeconfig };
     });
   }
 
@@ -581,7 +588,7 @@ export class ClusterWorkspaceStore {
 
   private handleScopeChanged(payload: DesktopEventPayload<'cluster:scope:changed'>): void {
     const clusterId = payload?.clusterId ?? '';
-    logAppLogsInfo(`namespace-scope: cluster:scope:changed received for "${clusterId}"`);
+    logAppLogsInfo('namespace-scope: cluster:scope:changed received', undefined, { clusterId });
     if (!clusterId) {
       return;
     }

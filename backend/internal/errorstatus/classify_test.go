@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -351,4 +352,31 @@ func TestWithMessageKeepsTheStatus(t *testing.T) {
 	require.Equal(t, "node logs are not accessible with the current permissions", status.Message)
 	require.ErrorIs(t, err, denied)
 	require.NoError(t, WithMessage("ignored", nil))
+}
+
+// A caller that asked whether something is allowed must tell the cluster's "no"
+// from never having heard from it.
+func TestClusterAnsweredOnlyWhenTheServerDecided(t *testing.T) {
+	status := func(code int32, reason metav1.StatusReason) error {
+		return &apierrors.StatusError{ErrStatus: metav1.Status{Code: code, Reason: reason}}
+	}
+	for name, tc := range map[string]struct {
+		err      error
+		answered bool
+	}{
+		"success":              {nil, true},
+		"forbidden":            {status(403, metav1.StatusReasonForbidden), true},
+		"no such API":          {fmt.Errorf("review: %w", status(404, metav1.StatusReasonNotFound)), true},
+		"credentials rejected": {status(401, metav1.StatusReasonUnauthorized), false},
+		"rate limited":         {status(429, metav1.StatusReasonTooManyRequests), false},
+		"unavailable":          {status(503, metav1.StatusReasonServiceUnavailable), false},
+		"proxy error page":     {status(502, ""), false},
+		"server timeout":       {status(504, metav1.StatusReasonTimeout), false},
+		"no route to host":     {&net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}, false},
+		"not an API response":  {errors.New("couldn't get version/kind; json parse error"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.answered, ClusterAnswered(tc.err))
+		})
+	}
 }

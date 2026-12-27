@@ -12,14 +12,14 @@
  */
 
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   installAppStateHarness,
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
-import { toClusterInsertIndex } from './ClusterTabs';
+import ClusterTabs, { toClusterInsertIndex } from './ClusterTabs';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -440,5 +440,27 @@ describe('ClusterTabs', () => {
     await press(key);
 
     expect(owners().kubeconfig.selectedClusterId).toBe(b.clusterId);
+  });
+
+  it('tells the layout its height in the app’s own pixels when the app is zoomed', async () => {
+    app.backend.answer('GetZoomLevel', () => 200);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return new DOMRect(0, 0, 0, this.classList.contains('cluster-tabs-wrapper') ? 72 : 0);
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    app.namespaces(app.cluster({ name: 'dev', context: 'alpha' }), ['default']);
+    const beta = app.cluster({ name: 'dev', context: 'beta', open: false });
+    app.namespaces(beta, ['default']);
+    view = await app.render(<ClusterTabs />);
+
+    // Another tab can change the strip's height, so it is measured again.
+    await act(async () => view.owners().kubeconfig.openKubeconfig(beta.selection));
+    await app.settle();
+
+    expect(document.documentElement.style.getPropertyValue('--cluster-tabs-height')).toBe('36px');
   });
 });

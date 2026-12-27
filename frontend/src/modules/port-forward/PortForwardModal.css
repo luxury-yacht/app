@@ -191,8 +191,6 @@
   border: none;
   color: var(--color-text);
   font-size: var(--font-size-normal);
-  appearance: textfield;
-  -moz-appearance: textfield;
 }
 
 .port-forward-input:focus {

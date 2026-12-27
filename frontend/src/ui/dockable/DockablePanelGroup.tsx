@@ -19,7 +19,6 @@ import type { TabInfo } from './DockableTabBar';
 import type { PanelSizeConstraints } from './dockablePanelLayout';
 import {
   getContentBounds,
-  getDockedPanelExtent,
   getPanelGroupInitialSize,
   getPanelSizeConstraints,
 } from './dockablePanelLayout';
@@ -29,7 +28,7 @@ import type { GroupKey } from './tabGroupTypes';
 import { useDockableGroupState } from './useDockableGroupState';
 import { useDockablePanelDragResize } from './useDockablePanelDragResize';
 import { useDockablePanelMaximize } from './useDockablePanelMaximize';
-import { useWindowBoundsConstraint } from './useDockablePanelWindowBounds';
+import { useFittedDockSize } from './useFittedDockSize';
 import './DockablePanel.css';
 
 function isKeyboardVisibleElement(element: HTMLElement | null): element is HTMLElement {
@@ -265,18 +264,28 @@ export function DockablePanelGroup({
     onMaximizeChange,
   });
   const resolvedMinimums = resolvePanelMinimums(panelState.position, constraints);
+  const { width: dockWidth, height: dockHeight } = useFittedDockSize(panelState.size, constraints);
+  // Resizing starts from the edge the user sees. At its limit the dock stays as drawn,
+  // which can be smaller than its saved size, so that changes nothing.
+  const drawnDock = useMemo(
+    () => ({
+      ...panelState,
+      size: { width: dockWidth, height: dockHeight },
+      setSize: (size: { width: number; height: number }) => {
+        if (size.width !== dockWidth || size.height !== dockHeight) {
+          panelState.setSize(size);
+        }
+      },
+    }),
+    [panelState, dockWidth, dockHeight]
+  );
   const { isResizing, handleMouseDownResize, handleDockedKeyboardResize } =
     useDockablePanelDragResize({
-      panelState,
+      panelState: drawnDock,
       safeMinWidth: resolvedMinimums.width,
       safeMinHeight: resolvedMinimums.height,
       isMaximized,
     });
-  useWindowBoundsConstraint(panelState, {
-    minWidth: resolvedMinimums.width,
-    isResizing,
-    isMaximized,
-  });
   // Set CSS variables on the shared content container so both the route layout
   // and the portal-mounted dock layer can read the same dock geometry.
   useLayoutEffect(() => {
@@ -289,7 +298,7 @@ export function DockablePanelGroup({
     }
 
     if (panelState.position === 'right') {
-      target.style.setProperty('--dock-right-offset', `${panelState.size.width}px`);
+      target.style.setProperty('--dock-right-offset', `${dockWidth}px`);
       document.body.classList.add('dock-right-open');
       return () => {
         document.body.classList.remove('dock-right-open');
@@ -298,7 +307,7 @@ export function DockablePanelGroup({
     }
 
     if (panelState.position === 'bottom') {
-      target.style.setProperty('--dock-bottom-offset', `${panelState.size.height}px`);
+      target.style.setProperty('--dock-bottom-offset', `${dockHeight}px`);
       document.body.classList.add('dock-bottom-open');
       return () => {
         document.body.classList.remove('dock-bottom-open');
@@ -306,13 +315,7 @@ export function DockablePanelGroup({
       };
     }
     return undefined;
-  }, [
-    panelState.position,
-    panelState.size.width,
-    panelState.size.height,
-    isMaximized,
-    nativeWindowMode,
-  ]);
+  }, [panelState.position, dockWidth, dockHeight, isMaximized, nativeWindowMode]);
 
   const tabsForHeader: TabInfo[] = tabs.map((id) => ({
     panelId: id,
@@ -498,28 +501,20 @@ export function DockablePanelGroup({
       return style;
     }
 
-    // Clamp dimensions and position to keep the panel within the visible content area.
-    const extent = getDockedPanelExtent(
-      panelState.position,
-      panelState.size,
-      constraints,
-      getContentBounds()
-    );
-
-    if (panelState.position === 'right' || panelState.position === 'floating') {
-      style.width = `${extent}px`;
-    } else if (panelState.position === 'bottom') {
-      style.height = `${extent}px`;
+    if (panelState.position === 'bottom') {
+      style.height = `${dockHeight}px`;
       style.width = '100%';
+    } else {
+      style.width = `${dockWidth}px`;
     }
     return style;
   }, [
     panelState.position,
-    panelState.size,
+    dockWidth,
+    dockHeight,
     panelState.zIndex,
     isMaximized,
     maximizedRect,
-    constraints,
     nativeWindowMode,
   ]);
 
@@ -572,12 +567,12 @@ export function DockablePanelGroup({
       {!nativeWindowMode && (
         <DockableResizeHandles
           position={panelState.position}
-          size={panelState.size}
+          size={drawnDock.size}
           constraints={constraints}
           isMaximized={isMaximized}
           onMouseDown={handleMouseDownResize}
           onKeyboardResize={handleDockedKeyboardResize}
-          onSizeChange={panelState.setSize}
+          onSizeChange={drawnDock.setSize}
         />
       )}
     </dialog>

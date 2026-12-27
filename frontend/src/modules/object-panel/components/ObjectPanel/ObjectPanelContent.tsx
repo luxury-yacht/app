@@ -18,6 +18,10 @@ import type {
   PanelObjectData,
   ViewType,
 } from '@modules/object-panel/components/ObjectPanel/types';
+import {
+  useYamlEditSession,
+  useYamlEditState,
+} from '@modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { loadObjectPanelDetails } from '@modules/object-panel/objectPanelDetailsLazyModule';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import LoadingSpinner from '@shared/components/LoadingSpinner';
@@ -429,7 +433,9 @@ export function ObjectPanelContent(props: Readonly<ObjectPanelContentProps>) {
   const yamlShown = useShownOnce(showYaml);
   const showMetrics = activeTab === 'metrics';
   const metricsShown = useShownOnce(showMetrics);
-  if (resourceDeleted) {
+  const editingYaml = useYamlEditState(useYamlEditSession(panelId)).isEditing;
+  // An edit of a deleted object stays reachable, to be copied or discarded.
+  if (resourceDeleted && !editingYaml) {
     return <DeletedObjectContent name={deletedResourceName} onClose={onClosePanel} />;
   }
   const ActiveTab = transientTabs.get(activeTab);

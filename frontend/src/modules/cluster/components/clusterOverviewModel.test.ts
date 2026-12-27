@@ -1,3 +1,4 @@
+import { kubeconfigSelectionText } from '@modules/kubernetes/config/kubeconfigSelection';
 import { calculateResourceMetrics } from '@shared/utils/resourceCalculations';
 import { describe, expect, it } from 'vitest';
 import type { ClusterOverviewPayload } from '@/core/refresh/types';
@@ -24,8 +25,19 @@ describe('clusterOverviewModel', () => {
     ['arn:aws:eks:us-west-2:123:cluster/demo', 'cluster/demo'],
     ['plain-context', 'plain-context'],
     ['prefix:', 'default'],
+    [kubeconfigSelectionText({ path: '/kube/team:a/config', context: 'dev' }), 'dev'],
   ])('derives the display label for %s', (clusterContext, expected) => {
-    expect(getClusterContextLabel(clusterContext)).toBe(expected);
+    expect(getClusterContextLabel(clusterContext, [clusterContext])).toBe(expected);
+  });
+
+  // EKS names shorten to the part after the last colon, which drops the region.
+  it('titles clusters whose short names match as their tabs do', () => {
+    const east = '/kube/aws:arn:aws:eks:us-east-1:123:cluster/demo';
+    const west = '/kube/aws:arn:aws:eks:us-west-2:123:cluster/demo';
+
+    expect(getClusterContextLabel(east, [east, west])).toBe(
+      'arn:aws:eks:us-east-1:123:cluster/demo'
+    );
   });
 
   it('rejects data whose explicit or hydrated cluster does not match', () => {

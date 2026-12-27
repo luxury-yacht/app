@@ -270,6 +270,63 @@ func TestShutdownCancelsRecovery(t *testing.T) {
 	}
 }
 
+// A login helper can wait for the user for minutes and cannot be interrupted, so
+// closing its tab or quitting the app must not wait for it.
+func TestShutdownLeavesARunningProbeBehind(t *testing.T) {
+	probing, answer, answered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var reports atomic.Int32
+	m := New(Config{
+		MaxAttempts:        3,
+		BackoffSchedule:    []time.Duration{0},
+		OnStateChange:      func(State, FailureDiagnostic) { reports.Add(1) },
+		OnRecoveryProgress: func(RecoveryProgress) { reports.Add(1) },
+		OnSnapshotChange:   func() { reports.Add(1) },
+		RecoveryTest: func() error {
+			close(probing)
+			<-answer
+			defer close(answered)
+			return nil
+		},
+	})
+	m.ReportFailure("token expired")
+	<-probing
+
+	stopped := make(chan struct{})
+	go func() { m.Shutdown(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		close(answer)
+		t.Fatal("Shutdown waited for the login helper")
+	}
+
+	before := reports.Load()
+	close(answer)
+	<-answered
+	require.Never(t, func() bool { return reports.Load() != before || m.IsValid() }, 100*time.Millisecond, 5*time.Millisecond,
+		"the probe of a closed tab must not report a recovered login")
+}
+
+// A request of a closed tab can be refused after the tab was opened again. Its
+// report would end the new tab's data services.
+func TestFailureAfterShutdownIsIgnored(t *testing.T) {
+	var reports atomic.Int32
+	m := New(Config{
+		MaxAttempts:      3,
+		BackoffSchedule:  []time.Duration{0},
+		OnStateChange:    func(State, FailureDiagnostic) { reports.Add(1) },
+		OnSnapshotChange: func() { reports.Add(1) },
+		RecoveryTest:     func() error { return errors.New("fail") },
+	})
+	m.Shutdown()
+
+	m.ReportFailure("token expired")
+	m.TriggerRetry()
+
+	require.Zero(t, reports.Load())
+	require.True(t, m.IsValid())
+}
+
 func TestStateReturnsReason(t *testing.T) {
 	m := New(Config{MaxAttempts: 0})
 	defer m.Shutdown()

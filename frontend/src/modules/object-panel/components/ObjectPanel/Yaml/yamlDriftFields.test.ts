@@ -110,6 +110,40 @@ describe('compareDriftFields', () => {
     expect(field).toEqual(expect.objectContaining({ key: IMAGE, conflict: false }));
   });
 
+  it('does not count the order of keys as a difference', () => {
+    const pod = (fields: string) => `kind: Pod\nspec:\n  priority: 1\n${fields}`;
+    // People type the key first; the server returns keys in alphabetical order.
+    const typed = '  tolerations: [{ key: gpu, operator: Exists, effect: NoSchedule }]\n';
+    const stored = '  tolerations: [{ effect: NoSchedule, key: gpu, operator: Exists }]\n';
+
+    // You both added the same toleration.
+    expect(
+      compareDriftFields({
+        baselineYaml: pod(''),
+        liveYaml: pod(stored),
+        draftYaml: pod(typed),
+      })
+    ).toEqual([expect.objectContaining({ key: 'spec.tolerations', conflict: false })]);
+    // The edit began from text the user typed.
+    expect(
+      compareDriftFields({
+        baselineYaml: pod(typed),
+        liveYaml: pod(stored).replace('priority: 1', 'priority: 2'),
+        draftYaml: pod(typed),
+      })
+    ).toEqual([expect.objectContaining({ key: 'spec.priority' })]);
+  });
+
+  it('does not list labels the user left empty as changed by someone else', () => {
+    // The edit began from text the user typed.
+    const typed = 'kind: Pod\nmetadata:\n  name: demo\n  labels:\nspec:\n  priority: 1\n';
+    const stored = 'kind: Pod\nmetadata:\n  name: demo\nspec:\n  priority: 2\n';
+
+    expect(compareDriftFields({ baselineYaml: typed, liveYaml: stored, draftYaml: typed })).toEqual(
+      [expect.objectContaining({ key: 'spec.priority' })]
+    );
+  });
+
   it('ignores status and server-owned metadata', () => {
     expect(
       compareDriftFields({
@@ -153,6 +187,85 @@ describe('copyDriftField', () => {
     ]);
     // The draft’s other edits stay.
     expect(draft.spec.replicas).toBe(4);
+  });
+
+  // The draft deleted the whole block, or left its first line behind.
+  const LABELLED = 'metadata:\n  name: demo\n  labels:\n    team: x\n';
+  it.each([
+    ['block', 'metadata:\n  name: demo\n', LABELLED],
+    ['value', 'metadata:\n  name: demo\n  labels:\n', LABELLED],
+    [
+      'value, with a comment',
+      'metadata:\n  name: demo\n  labels:\n    # mine\n',
+      'metadata:\n  name: demo\n  labels:\n    # mine\n    team: x\n',
+    ],
+    ['outer block', 'kind: Pod\n', 'kind: Pod\nmetadata:\n  labels:\n    team: x\n'],
+    ['whole document', '', 'metadata:\n  labels:\n    team: x\n'],
+  ])('writes a value into a draft that lacks its %s', (_missing, draftYaml, expected) => {
+    expect(copyDriftField(draftYaml, LABELLED, ['metadata', 'labels', 'team'])).toBe(expected);
+  });
+
+  // An empty selector matches every pod, where a missing one matches none.
+  const SELECTOR = ['spec', 'selector', 'matchLabels', 'app'];
+  const LIVE = [
+    'spec:',
+    '  max: 1',
+    '  selector:',
+    '    matchLabels:',
+    '      app: api',
+    '  env:',
+    '    - name: MODE',
+    '      value: b',
+    '',
+  ].join('\n');
+  it.each([
+    ['deleted the block', 'spec:\n  max: 1\n', SELECTOR],
+    ['left the block without a value', 'spec:\n  max: 1\n  selector: # later\n', SELECTOR],
+    ['had not finished the block', 'spec:\n  max: 1\n  selector: ap\n', SELECTOR],
+    [
+      'explained the value',
+      'spec:\n  selector:\n    matchLabels:\n      app: web # not api\n',
+      SELECTOR,
+    ],
+    ['typed a list for the block', 'spec:\n  max: 1\n  selector:\n    - app\n', SELECTOR],
+    ['deleted the list', 'spec:\n  max: 1\n', ['spec', 'env', { name: 'MODE' }, 'value']],
+  ])('gives back the exact draft that %s, after their value was tried', (_edit, draft, path) => {
+    const theirs = copyDriftField(draft, LIVE, path);
+
+    expect(theirs).not.toBe(draft);
+    expect(copyDriftField(theirs, draft, path)).toBe(draft);
+  });
+
+  it('keeps their other value in a block the draft had deleted', () => {
+    const live = 'metadata:\n  name: demo\n  labels:\n    app: api\n    team: x\n';
+    const draft = 'metadata:\n  name: demo\n';
+    const both = ['app', 'team'].reduce(
+      (yaml, label) => copyDriftField(yaml, live, ['metadata', 'labels', label]),
+      draft
+    );
+
+    expect(copyDriftField(both, draft, ['metadata', 'labels', 'app'])).toBe(
+      'metadata:\n  name: demo\n  labels:\n    team: x\n'
+    );
+  });
+
+  it('keeps the other entries of a block the draft repeats with an alias', () => {
+    const draftYaml = 'x: &common { app: demo }\nmetadata:\n  labels: *common\n';
+
+    const draft = YAML.parse(copyDriftField(draftYaml, LABELLED, ['metadata', 'labels', 'team']));
+
+    expect(draft.metadata.labels).toEqual({ app: 'demo', team: 'x' });
+    expect(draft.x).toEqual({ app: 'demo' });
+  });
+
+  it('writes a list item into a draft that lacks the block its list is in', () => {
+    const source = 'spec:\n  pod:\n    env:\n      - name: MODE\n        value: b\n';
+
+    for (const draftYaml of ['spec:\n', 'spec:\n  pod:\n', 'spec:\n  pod:\n    env:\n']) {
+      expect(
+        copyDriftField(draftYaml, source, ['spec', 'pod', 'env', { name: 'MODE' }, 'value'])
+      ).toBe(source);
+    }
   });
 
   // A named list item (an environment variable) one side deleted and the

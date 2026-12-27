@@ -513,7 +513,9 @@ func (s *Service) buildNodeDetails(node *corev1.Node, pods []corev1.Pod, nodeMet
 }
 
 type nodePodProjection struct {
-	podsList    []restypes.PodSimpleInfo
+	podsList []restypes.PodSimpleInfo
+	// unfinished counts the pods that use one of the node's pod slots.
+	unfinished  int
 	restarts    int32
 	cpuRequests int64
 	cpuLimits   int64
@@ -534,34 +536,15 @@ func (projection *nodePodProjection) add(clusterID string, pod corev1.Pod) {
 		Restarts:         podFacts.RestartCount,
 		Age:              common.FormatAge(pod.CreationTimestamp.Time),
 	})
-	if podConsumesNodeResources(pod.Status.Phase) {
-		projection.addContainers(pod.Spec.Containers)
+	if podres.Finished(&pod) {
+		return
 	}
-}
-
-func podConsumesNodeResources(phase corev1.PodPhase) bool {
-	switch phase {
-	case corev1.PodRunning, corev1.PodPending:
-		return true
-	default:
-		return false
-	}
-}
-
-func (projection *nodePodProjection) addContainers(containers []corev1.Container) {
-	for _, container := range containers {
-		addCPUAndMemory(container.Resources.Requests, &projection.cpuRequests, &projection.memRequests)
-		addCPUAndMemory(container.Resources.Limits, &projection.cpuLimits, &projection.memLimits)
-	}
-}
-
-func addCPUAndMemory(resources corev1.ResourceList, cpuTotal, memoryTotal *int64) {
-	if cpu, ok := resources[corev1.ResourceCPU]; ok {
-		*cpuTotal += cpu.MilliValue()
-	}
-	if memory, ok := resources[corev1.ResourceMemory]; ok {
-		*memoryTotal += memory.Value()
-	}
+	projection.unfinished++
+	cpuRequest, cpuLimit, memRequest, memLimit := podres.CalculatePodResources(pod)
+	projection.cpuRequests += cpuRequest.MilliValue()
+	projection.cpuLimits += cpuLimit.MilliValue()
+	projection.memRequests += memRequest.Value()
+	projection.memLimits += memLimit.Value()
 }
 
 func newNodeDetails(node *corev1.Node, model resourcemodel.ResourceModel, pods nodePodProjection) *NodeDetails {
@@ -579,7 +562,7 @@ func newNodeDetails(node *corev1.Node, model resourcemodel.ResourceModel, pods n
 		Labels:            node.Labels,
 		Annotations:       node.Annotations,
 		PodsList:          pods.podsList,
-		PodsCount:         len(pods.podsList),
+		PodsCount:         pods.unfinished,
 		Restarts:          pods.restarts,
 	}
 }

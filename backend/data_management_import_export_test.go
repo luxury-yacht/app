@@ -259,6 +259,7 @@ func TestFavoritesExportImportRoundTripReplacesLibrary(t *testing.T) {
 	require.Equal(t, []string{"/kube/config:prod"}, clusters)
 }
 
+// MIGRATION: delete this test.
 // Version 1 exports hold schema v3 favorites with one table state per pane of
 // a split view. Importing keeps each favorite's own view table.
 func TestDecodeFavoritesDataFileFlattensPanedExports(t *testing.T) {

@@ -5,15 +5,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxury-yacht/app/backend/resources/apiextensions"
-
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/resources/apiextensions"
+	"github.com/luxury-yacht/app/backend/resources/gatewayapi"
 	"github.com/stretchr/testify/require"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
+	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 )
 
 func dynamicWidgetDefinition() *apiextensionsv1.CustomResourceDefinition {
@@ -152,4 +157,45 @@ func TestCRDSourceKeepsRegisteredGatewayOwnership(t *testing.T) {
 	require.False(t, m.ReconcileCustomResourceDefinition(apiextensions.BuildDefinition(crd), "v1", dynamicTestProjector))
 	require.False(t, m.Tracks(gvr))
 	require.Empty(t, dyn.Actions(), "registered Gateway sources must not gain a second dynamic watcher")
+}
+
+// An older Gateway API install can serve a kind only at a version the Gateway
+// client does not read. Its objects stay live as ordinary custom resources, and
+// nothing waits for a source at the client's version.
+func TestGatewayKindServedOnlyAtAnOlderVersionGetsACustomResourceSource(t *testing.T) {
+	disableWatchList(t)
+	crd := dynamicWidgetDefinition()
+	crd.Name = "referencegrants." + gatewayapi.Group
+	crd.Spec.Group = gatewayapi.Group
+	crd.Spec.Names.Kind, crd.Spec.Names.Plural = "ReferenceGrant", "referencegrants"
+	crd.Spec.Versions[0].Name = "v1beta1"
+	older := schema.GroupVersionResource{Group: gatewayapi.Group, Version: "v1beta1", Resource: "referencegrants"}
+
+	discovery := kubefake.NewClientset().Discovery().(*fakediscovery.FakeDiscovery)
+	discovery.Resources = []*metav1.APIResourceList{
+		{GroupVersion: gatewayapi.Group + "/v1", APIResources: []metav1.APIResource{{Name: "gateways", Kind: "Gateway"}}},
+		{GroupVersion: older.GroupVersion().String(), APIResources: []metav1.APIResource{{Name: older.Resource, Kind: "ReferenceGrant"}}},
+	}
+	presence, err := gatewayapi.DiscoverViaDiscovery(t.Context(), discovery)
+	require.NoError(t, err)
+	unreachable := &rest.Config{Host: "http://127.0.0.1:1"}
+	kube, err := kubernetes.NewForConfig(unreachable)
+	require.NoError(t, err)
+	gateway, err := gatewayversioned.NewForConfig(unreachable)
+	require.NoError(t, err)
+	mgr := NewIngestManager(testMeta, kube, nil, &GatewaySource{Client: gateway, Presence: presence})
+	mgr.SetPermissionFilter(func(_ context.Context, _, resource, _ string) PartitionAccess {
+		if resource == older.Resource {
+			return PartitionAllowed
+		}
+		return PartitionDenied
+	})
+	mgr.dynamic = newWidgetDynamicClient(older, older.GroupVersion().WithKind("ReferenceGrant"))
+	ctx, cancel := context.WithCancel(t.Context())
+	mgr.Start(ctx)
+	t.Cleanup(func() { cancel(); mgr.Stop() })
+
+	require.True(t, mgr.NotServed(schema.GroupVersionKind{Group: gatewayapi.Group, Version: "v1", Kind: "ReferenceGrant"}))
+	require.True(t, mgr.ReconcileCustomResourceDefinition(apiextensions.BuildDefinition(crd), "v1beta1", dynamicTestProjector))
+	require.True(t, mgr.Tracks(older))
 }

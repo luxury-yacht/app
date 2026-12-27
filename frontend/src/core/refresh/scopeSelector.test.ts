@@ -96,8 +96,7 @@ describe('refresh scope codec', () => {
     expect(parseRefreshScope(domain, raw)).toEqual({ clusterId: 'c1', ...expected });
   });
 
-  // Cluster ids are "<kubeconfig file>:<context>" and either part may contain a
-  // comma, so the prefix is one opaque cluster id, never a list.
+  // The prefix is one opaque cluster id, never a list.
   it('keeps a comma-containing cluster id as one cluster', () => {
     expect(parseRefreshScope('pods', 'prod,eu.yaml:ctx|namespace:prod')).toEqual({
       clusterId: 'prod,eu.yaml:ctx',

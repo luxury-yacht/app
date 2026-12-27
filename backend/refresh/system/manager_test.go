@@ -17,6 +17,7 @@ import (
 	"github.com/luxury-yacht/app/backend/testsupport"
 	"github.com/stretchr/testify/require"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -59,7 +60,7 @@ func TestRegisterWorkloadReflectorsRejectsMissingRequiredStore(t *testing.T) {
 func TestNewSubsystemRecordsPermissionIssuesOnAuthorizationFailure(t *testing.T) {
 	client := kubernetesfake.NewClientset()
 	client.PrependReactor("create", "selfsubjectaccessreviews", func(action cgotesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("ssar denied")
+		return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "", errors.New("access reviews are not allowed"))
 	})
 
 	dynScheme := testsupport.NewScheme(t)

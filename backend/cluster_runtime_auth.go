@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
@@ -38,11 +39,7 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, s
 }
 
 func (m *ClusterRuntimeManager) clusterAuthDisplayName(clusterID string) string {
-	clients := m.clusterClientsForID(clusterID)
-	if clients == nil {
-		return clusterID
-	}
-	return clients.meta.Name
+	return cmp.Or(m.clusterNameForID(clusterID), clusterID)
 }
 
 func (m *ClusterRuntimeManager) reportClusterAuthState(command clusterAuthStateCommand) {
@@ -107,13 +104,10 @@ func (m *ClusterRuntimeManager) handleClusterAuthRecoveryProgress(clusterID stri
 	// Get cluster name and the stored failure diagnostic. FailureDiagnostic is
 	// read outside the manager's lock (OnRecoveryProgress fires after emitProgress
 	// releases it), so this cannot deadlock.
-	clusterName := clusterID
+	clusterName := m.clusterAuthDisplayName(clusterID)
 	var diag authstate.FailureDiagnostic
-	if clients := m.clusterClientsForID(clusterID); clients != nil {
-		clusterName = clients.meta.Name
-		if clients.authManager != nil {
-			diag = clients.authManager.FailureDiagnostic()
-		}
+	if clients := m.clusterClientsForID(clusterID); clients != nil && clients.authManager != nil {
+		diag = clients.authManager.FailureDiagnostic()
 	}
 
 	// Emit per-cluster progress event for the frontend. errorClass carries the

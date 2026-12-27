@@ -70,7 +70,8 @@ failure behavior, and diagnostics.
   Every reflector checks its own partition and requires current permission
   before restoring cached rows. Discovery-backed custom sources recheck admission
   during catalog reconciliation.
-- Revocation and restoration delegate replacement to `RefreshCoordinator`; the
+- Revocation and restoration, and [a change in the Gateway API kinds the cluster
+  serves](data-layer.md), delegate replacement to `RefreshCoordinator`; the
   revalidator never stops a still-routed subsystem. A failed replacement leaves
   the old generation serving and revalidating.
 - Background revalidation skips a busy cluster instead of canceling its
@@ -80,8 +81,17 @@ failure behavior, and diagnostics.
   per generation; recovery rearms that stage, and a changed error reports
   immediately. Report suppression never suppresses rebuild attempts.
 - After successful publication, `cluster:permissions:changed` clears only that
-  cluster's frontend denial and stream latches; it does not change
-  namespace-scope revisions.
+  cluster's frontend denial and stream latches, and its recorded permission checks are
+  asked again (`permissionStore.ts`); it does not change namespace-scope revisions. An
+  edited kubeconfig sends it too, because its account can be another one. Checks of
+  single actions are only forgotten, and the open menu or toolbar asks again. An
+  answer still on its way, or its failure, can be about the old account, so it is
+  never recorded: a newer answer can be there already.
+- Every window has its own permission store. The app window and each panel window
+  attach it to their cluster with `useActivePermissionCluster`, also before the cluster
+  has connected; without that a window hears of none of these changes.
+- A cluster that is not active answers a check with an error, which is never recorded
+  as a denial. The check is asked again once the cluster is ready.
 
 ## UI Permission Rules
 
@@ -91,8 +101,10 @@ failure behavior, and diagnostics.
 - `ResourceGateway` (`backend/resource_gateway_permissions.go`,
   `backend/response_cache_permissions.go`) owns UI permission evaluation, its
   cluster-scoped SSRR caches, and permission-aware validation of cached
-  responses. It reads the injected `PermissionFetchPolicy` and never reads
-  settings or acquires a refresh/subsystem lock.
+  responses. An SSRR cache lasts as long as the client that filled it (`clusterRules`):
+  a new client can belong to another account. The gateway reads the injected
+  `PermissionFetchPolicy` and never reads settings or acquires a refresh/subsystem
+  lock.
 - `PermissionFetchPolicy` (`backend/runtime_setting_policies.go`) owns
   process-wide SSRR fan-out concurrency: backend default at start, then one-way
   pushes from successful preference load, startup fallback, update, and import.

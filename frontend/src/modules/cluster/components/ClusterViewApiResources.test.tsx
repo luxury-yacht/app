@@ -428,22 +428,23 @@ describe('ClusterViewApiResources', () => {
     });
   });
 
-  // API Resources replaced the CRDs view. A favorite saved there still opens:
-  // on API Resources, showing custom kinds, with the search and order saved.
-  it('opens a favorite saved on the retired CRDs view as custom kinds in its saved order', async () => {
+  // This is also the form that favorites of the old CRDs view are converted to
+  // (backend/saved_data_migration.go).
+  it('opens a favorite with the kinds, search and order it was saved with', async () => {
     app.backend.answer('GetFavorites', () => [
       {
         id: 'fav-crds',
         name: 'cert-manager definitions',
         clusterSelection: '',
         viewType: 'cluster',
-        view: 'crds',
+        view: 'api-resources',
         namespace: '',
         filters: {
           search: 'cert-manager',
           kinds: { mode: 'all' },
           namespaces: { mode: 'all' },
           clusters: { mode: 'all' },
+          queryFacets: { types: { mode: 'some', values: ['Custom'] } },
           includeMetadata: false,
         },
         tableState: { sortColumn: 'scope', sortDirection: 'desc', columnVisibility: {} },

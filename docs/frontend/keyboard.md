@@ -82,7 +82,11 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
 ## Rules By Surface
 
 - Modals trap focus and own `Escape` unless explicitly delegated; the palette
-  owns its navigation while open.
+  owns its navigation while open. An inline editor inside a modal registers as an
+  `editor` surface while it is open, so Escape cancels the edit and only the next
+  one closes the modal. In Settings, `useRowEditor` does this for every row
+  editor: Escape works wherever focus is in the Settings content, and closing an
+  editor returns focus to the button that opened it.
 - Dropdowns, menus, table rows, and tab strips own list keys while the
   list/combobox has focus; child action buttons keep their Enter/Space.
 - Searchable dropdowns give search, Select all, Select none, and the list
@@ -94,6 +98,17 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
   its Only button (Only keeps its Enter/Space). Listboxes expose virtual focus
   via `aria-activedescendant`; popups with row action buttons use dialog
   semantics. Focus recovery stays in shared `Dropdown`.
+- A `ContextMenu` takes focus and names its opener with `setFocusPortalOwner`, so
+  a dialog's focus trap leaves focus in a menu opened from that dialog, and
+  Control+Tab starts from the opener's region. Close-on-outside-press handlers
+  check `isOwnedFocusPortalTarget`, so a press on that menu is not outside.
+- The right-click text menu acts on the focused field, so it passes `keepFocus`:
+  a field that saves on blur would otherwise settle its value before Cut or Paste
+  runs. It gets keys ahead of that field (`ownsAllKeys`) and stops those it has no
+  use for; Command/Control combinations, application-menu shortcuts, and
+  Control+Tab keep their usual owners. It closes when anything else takes focus.
+  Use it for no other menu: screen readers follow the highlighted item through
+  focus.
 - Context-menu Tab/Shift+Tab and Escape return focus to the invoker. Favorites
   reveals row actions on focus-within and returns to its trigger on Escape.
 - Menus become visible before taking focus. Restore the invoker before running
@@ -168,6 +183,9 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
   it first, because the palette never shares the screen with a dialog. The app-rendered menu closes itself before its own accelerator
   runs. Ordinary shortcuts stay suppressed; cut/copy/paste/select-all stay
   native editing.
+- Cut, Copy, and Paste reach a focused field as events and edit its selected
+  text. Use `NumberInput` for a whole number, never `type="number"`: a native
+  number input hides its selection, so those events could not edit it.
 - Panel windows mount `PanelWindowShortcuts`, not `GlobalShortcuts`. Close,
   zoom, inspector, and window commands run in the child renderer; workspace
   commands (Settings, About, Open Cluster, sidebar, diagnostics, object diff,

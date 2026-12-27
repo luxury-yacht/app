@@ -17,6 +17,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/testsupport"
@@ -41,6 +42,43 @@ func TestPodBuilderDoesNotPublishAnUnsyncedStoreAsAuthoritativelyEmpty(t *testin
 	require.False(t, payload.TotalIsExact)
 	require.NotEmpty(t, payload.Issues)
 	require.Contains(t, payload.Issues[0].Message, "still syncing")
+}
+
+// A pod can change while a page is being built. The rows read before the change
+// must not be cached as the version after it, or the change stays hidden until
+// another pod changes.
+func TestPodPageShowsAChangeThatLandedDuringAnEarlierBuild(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	maintained := newTypedMaintainedStore(meta, podQuerypageSchema(), podTableQueryAdapter())
+	source := ingest.NewProjectingStore(NewPodIngestProjector(meta, PodOwnerSources{}))
+	source.SetRetainTable(true)
+	source.AddSink(unpublishedSink(maintained, ""))
+	pod := func(node string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "web"}, Spec: corev1.PodSpec{NodeName: node}}
+	}
+	require.NoError(t, source.Add(pod("node-1")))
+
+	// The build reads each row's kind after it has copied the stored rows.
+	readKind := maintained.adapter.Kind
+	moved := false
+	maintained.adapter.Kind = func(row PodSummary) string {
+		if !moved {
+			moved = true
+			require.NoError(t, source.Update(pod("node-2")))
+		}
+		return readKind(row)
+	}
+
+	builder := &PodBuilder{maintained: maintained, perBuild: &perBuildStoreCache[PodSummary]{}}
+	ctx := WithClusterMeta(t.Context(), meta)
+	var node string
+	for range 2 {
+		snapshot, err := builder.Build(ctx, "cluster-a|namespace:team-a?limit=10&sort=name&sortDirection=asc")
+		require.NoError(t, err)
+		node = snapshot.Payload.(PodSnapshot).Rows[0].Node
+	}
+	require.True(t, moved)
+	require.Equal(t, "node-2", node)
 }
 
 type fakePodMetricsProvider struct {

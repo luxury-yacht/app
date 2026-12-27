@@ -73,7 +73,7 @@ func (q *aggregateManualQueue) Enqueue(ctx context.Context, domain, scope, reaso
 	}
 	queue := queues[target]
 	if queue == nil {
-		return nil, errorstatus.ClusterNotReady(fmt.Errorf("manual queue unavailable for %s", target))
+		return nil, errorstatus.ClusterNotReady(errors.New("manual refresh is unavailable for the cluster"))
 	}
 	scoped := refresh.JoinClusterScope(target, scopeValue)
 	job, err := queue.Enqueue(ctx, domain, scoped, reason)
@@ -109,10 +109,10 @@ func (q *aggregateManualQueue) Status(jobID string) (*refresh.ManualRefreshJob, 
 		return nil, false
 	}
 	base := *agg.job
-	clusterID, child := agg.clusterID, agg.child
+	child := agg.child
 	q.mu.RUnlock()
 
-	return buildAggregateStatus(&base, clusterID, child), true
+	return buildAggregateStatus(&base, child), true
 }
 
 // Update stores the aggregated job when invoked directly.
@@ -135,10 +135,9 @@ func (q *aggregateManualQueue) Next(ctx context.Context) (*refresh.ManualRefresh
 
 func buildAggregateStatus(
 	base *refresh.ManualRefreshJob,
-	clusterID string,
 	child aggregateManualChildJob,
 ) *refresh.ManualRefreshJob {
-	missing := errorstatus.Classify(fmt.Errorf("cluster %s job missing", clusterID))
+	missing := errorstatus.Classify(errors.New("the refresh job is missing"))
 	base.State = refresh.JobStateFailed
 	base.Error = &missing
 	base.LatestVersion = 0
@@ -157,12 +156,7 @@ func buildAggregateStatus(
 	default:
 		base.State = refresh.JobStateSucceeded
 	}
-	base.Error = nil
-	if job.Error != nil {
-		failure := *job.Error
-		failure.Message = fmt.Sprintf("%s: %s", clusterID, failure.Message)
-		base.Error = &failure
-	}
+	base.Error = job.Error
 	base.LatestVersion = job.LatestVersion
 	base.StartedAt = max(0, job.StartedAt)
 	base.FinishedAt = max(0, job.FinishedAt)

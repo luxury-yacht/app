@@ -126,6 +126,27 @@ func TestServiceRequireUIDFailsForAMissingNode(t *testing.T) {
 	require.Error(t, service.RequireUID(context.Background(), "gone", "uid-a"))
 }
 
+// A finished pod no longer uses one of the node's pod slots, so it is listed but not counted.
+func TestServiceNodeCountsOnlyUnfinishedPodsAgainstCapacity(t *testing.T) {
+	service, client, node := newNodeService(t)
+	for name, phase := range map[string]corev1.PodPhase{
+		"done": corev1.PodSucceeded, "crashed": corev1.PodFailed, "starting": corev1.PodPending,
+	} {
+		pod := testsupport.PodFixture("jobs", name)
+		pod.Spec.NodeName = node.Name
+		pod.Status.Phase = phase
+		_, err := client.CoreV1().Pods("jobs").Create(context.Background(), pod, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	detail, err := service.Node(context.Background(), node.Name)
+
+	require.NoError(t, err)
+	require.Equal(t, 3, detail.PodsCount)
+	require.Equal(t, "3/110", detail.Pods)
+	require.Len(t, detail.PodsList, 5)
+}
+
 func TestServiceNodeStillReturnsDetailsWhenPodsCannotBeRead(t *testing.T) {
 	service, client, node := newNodeService(t)
 	client.PrependReactor("list", "pods", func(cgotesting.Action) (bool, runtime.Object, error) {

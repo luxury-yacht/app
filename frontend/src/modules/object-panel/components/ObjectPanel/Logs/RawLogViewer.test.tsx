@@ -1,6 +1,7 @@
 import { act, StrictMode, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
 import { requireValue } from '@/test-utils/requireValue';
 import RawLogViewer, { type RenderedLogRow } from './RawLogViewer';
 
@@ -218,6 +219,20 @@ describe('RawLogViewer measured layout', () => {
       expect(frames.size).toBe(0);
       expect(virtualHeight()).toBe(initialHeight);
     }
+  });
+
+  it('gives rows their own height when the app is zoomed', () => {
+    const totalAt = (zoom: number) => {
+      // The browser reports a zoomed row's height in screen pixels.
+      rowHeight = 20 * zoom;
+      act(() => root.render(<Harness key={zoom} rows={makeRows(200)} />));
+      settleMeasurements();
+      return virtualHeight();
+    };
+    const unzoomed = totalAt(1);
+    zoomApp(1.5);
+
+    expect(totalAt(1.5)).toBe(unzoomed);
   });
 
   it('measures mounted rows without ResizeObserver and renders an empty result', () => {

@@ -43,7 +43,7 @@ func (idx *catalogIndex) publishChange(change catalogChange) {
 
 func (idx *catalogIndex) countFacets(row Summary, delta int) {
 	if row.Ref.Kind != "" {
-		adjustCatalogCount(idx.kindCounts, KindInfo{Kind: row.Ref.Kind, Namespaced: row.Scope == ScopeNamespace}, delta)
+		adjustCatalogCount(idx.kindCounts, kindInfoOf(row), delta)
 	}
 	if row.Ref.Namespace != "" {
 		adjustCatalogCount(idx.namespaceCounts, row.Ref.Namespace, delta)
@@ -58,14 +58,6 @@ func adjustCatalogCount[K comparable](counts map[K]int, key K, delta int) {
 }
 
 func (idx *catalogIndex) publishFacetCounts() {
-	kinds := make(map[string]bool, len(idx.kindCounts))
-	for kind := range idx.kindCounts {
-		kinds[kind.Kind] = kind.Namespaced
-	}
-	namespaces := make(map[string]struct{}, len(idx.namespaceCounts))
-	for namespace := range idx.namespaceCounts {
-		namespaces[namespace] = struct{}{}
-	}
-	idx.cachedKinds = snapshotSortedKindInfos(kinds)
-	idx.cachedNamespaces = snapshotSortedKeys(namespaces)
+	idx.cachedKinds = snapshotSortedKindInfos(idx.kindCounts)
+	idx.cachedNamespaces = snapshotSortedKeys(idx.namespaceCounts)
 }

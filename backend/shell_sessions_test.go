@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -32,6 +33,47 @@ func TestTerminalSizeQueueBehavior(t *testing.T) {
 	q.Close()
 	if val := q.Next(); val != nil {
 		t.Fatalf("expected nil after close, got %#v", val)
+	}
+}
+
+// A size sent before the stream reads the first one must replace it, or the
+// shell keeps the default size until the panel is resized again.
+func TestTerminalSizeQueueKeepsTheLatestSize(t *testing.T) {
+	q := newTerminalSizeQueue()
+	q.Set(120, 40)
+	q.Set(200, 60)
+	q.Set(90, 30)
+	if size := q.Next(); size.Width != 90 || size.Height != 30 {
+		t.Fatalf("expected the latest size, got %#v", size)
+	}
+}
+
+// The stream splits output at any byte, also inside a character.
+func TestShellEventWriterKeepsSplitCharactersWhole(t *testing.T) {
+	fixture := newOperationsCoordinatorFixture(t)
+	setTestAppRuntimeReady(t, fixture.runtime.Lifecycle, context.Background())
+	var sent strings.Builder
+	fixture.runtime.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+		if name == shellOutputEventName {
+			data, _ := json.Marshal(args[0].(ShellOutputEvent).Data)
+			var received string
+			_ = json.Unmarshal(data, &received)
+			sent.WriteString(received)
+		}
+	}
+	sess := &shellSession{}
+	writer := &shellEventWriter{coordinator: fixture.coordinator, sessionID: "s1", clusterID: "cluster1", stream: "stdout", session: sess}
+	const text = "naïve 日本語 🚢 done"
+	for index := range len(text) {
+		if n, err := writer.Write([]byte{text[index]}); err != nil || n != 1 {
+			t.Fatalf("write failed: n=%d err=%v", n, err)
+		}
+	}
+	if sent.String() != text || sess.snapshotBacklog() != text {
+		t.Fatalf("sent %q, kept %q", sent.String(), sess.snapshotBacklog())
+	}
+	if _, err := writer.Write([]byte{0xff, 'x'}); err != nil || !strings.HasSuffix(sess.snapshotBacklog(), "x") {
+		t.Fatal("bytes that are not text must not hold back the output after them")
 	}
 }
 

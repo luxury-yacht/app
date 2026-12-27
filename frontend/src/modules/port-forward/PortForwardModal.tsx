@@ -9,6 +9,7 @@
 import { buildObjectActionTarget, runStartPortForward } from '@shared/actions/objectActionClient';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { PortForwardIcon } from '@shared/components/icons/SharedIcons';
+import NumberInput from '@shared/components/inputs/NumberInput';
 import ModalHeader from '@shared/components/modals/ModalHeader';
 import ModalSurface from '@shared/components/modals/ModalSurface';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
@@ -302,9 +303,8 @@ const PortForwardModalContent = ({
           {!isLoadingPorts && !hasPredefinedPorts && (
             // Manual input for container port
             <div className="port-forward-input-group">
-              <input
+              <NumberInput
                 aria-label="Container port"
-                type="number"
                 className="port-forward-input"
                 min={1}
                 max={65535}
@@ -322,9 +322,8 @@ const PortForwardModalContent = ({
         <div className="port-forward-field">
           <label htmlFor={`${elementIdPrefix}-port-forward-local-port`}>Local Port</label>
           <div className="port-forward-input-group">
-            <input
+            <NumberInput
               id={`${elementIdPrefix}-port-forward-local-port`}
-              type="number"
               className="port-forward-input"
               min={1}
               max={65535}

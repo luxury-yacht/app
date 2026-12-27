@@ -119,8 +119,7 @@ func catalogLifecycleTestApp(t *testing.T, tier system.ResourceTier, cooled bool
 		apiextensionsClient: apiExtensionsClient,
 		dynamicClient:       fake.NewSimpleDynamicClient(runtime.NewScheme()),
 	}
-	app.Refresh.setRefreshSubsystem(clusterID, &system.Subsystem{
-		Cooled:           cooled,
+	subsystem := &system.Subsystem{
 		PermissionGrants: grants,
 		IngestManager: ingest.NewIngestManager(
 			streamrows.ClusterMeta{ClusterID: clusterID, ClusterName: "Cluster A"},
@@ -128,7 +127,9 @@ func catalogLifecycleTestApp(t *testing.T, tier system.ResourceTier, cooled bool
 			apiExtensionsClient,
 			nil,
 		),
-	})
+	}
+	subsystem.Cooled.Store(cooled)
+	app.Refresh.setRefreshSubsystem(clusterID, subsystem)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{
 		Name:    "cluster-a",
 		Path:    "/p/a",
@@ -947,4 +948,11 @@ func TestAPIResourcesDoorbellBridgeSignalsTableAndServiceAccountDetails(t *testi
 	case <-time.After(time.Second):
 		t.Fatal("API resources doorbell bridge did not stop")
 	}
+}
+
+func (a *RefreshCoordinator) stopObjectCatalogForCluster(clusterID string) {
+	if a == nil || clusterID == "" {
+		return
+	}
+	a.stopObjectCatalogEntry(a.removeObjectCatalogEntry(clusterID, nil))
 }

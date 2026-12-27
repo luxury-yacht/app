@@ -12,7 +12,8 @@ import {
   type NodeDrainOperationPermissions,
   resolveDrainStartPermissionStatus,
 } from '@shared/hooks/nodeActionPermissions';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useNodeDrains } from '@shared/hooks/useNodeDrains';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CancelDrainNodeJob } from '@/core/backend-api';
 import { requestRefreshDomain, useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { useRefreshScopedDomain } from '@/core/refresh';
@@ -25,12 +26,14 @@ import { DrainNodeModalView } from './DrainNodeModalView';
 import {
   buildDrainJobPresentation,
   buildDrainOptionsPayload,
-  resolveDrainCancelPermissionReason,
+  newestDrains,
   resolveDrainStartPermissionReason,
 } from './drainNodeModalModel';
 import { useDrainOptionsForm } from './useDrainOptionsForm';
 import { useModalFocusTrap } from './useModalFocusTrap';
 import './DrainNodeModal.css';
+
+const DRAIN_PROGRESS_INTERVAL_MS = 5000;
 
 interface DrainNodeModalProps {
   isOpen: boolean;
@@ -121,13 +124,39 @@ const DrainNodeModal = ({
     }
   }, [scope]);
 
+  const { nodeDrains, refreshNodeDrains } = useNodeDrains(clusterId, nodeName);
   const drains = useMemo(
-    () => (scope ? (snapshot.data?.drains ?? []) : []),
-    [scope, snapshot.data]
+    () =>
+      scope
+        ? newestDrains(nodeDrains, {
+            version: snapshot.version,
+            drains: snapshot.data?.drains ?? [],
+          })
+        : [],
+    [nodeDrains, scope, snapshot.data, snapshot.version]
   );
 
   const drainJobs = useMemo(() => buildDrainJobPresentation(drains), [drains]);
   const { activeDrainJob, primaryDrainJob, earlierDrains, isRetry, closeLabel } = drainJobs;
+
+  // A cluster that is reconnecting serves no snapshot with the progress of its drain.
+  const showsProgress = Boolean(activeDrainJob) && !isPaused;
+  useEffect(() => {
+    if (!showsProgress) {
+      return;
+    }
+    let reading = false;
+    const readProgress = async () => {
+      if (reading || document.hidden) {
+        return;
+      }
+      reading = true;
+      await refreshNodeDrains();
+      reading = false;
+    };
+    const id = window.setInterval(() => void readProgress(), DRAIN_PROGRESS_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [refreshNodeDrains, showsProgress]);
 
   const drainsLoadingState = applyPassiveLoadingPolicy({
     loading: scope
@@ -159,12 +188,11 @@ const DrainNodeModal = ({
     () => resolveDrainStartPermissionReason(permissions, disableEviction),
     [disableEviction, permissions]
   );
-  const cancelPermissionReason = useMemo(
-    () => resolveDrainCancelPermissionReason(permissions),
-    [permissions]
-  );
   const startDisabled =
-    drainPending || Boolean(startPermissionReason) || selectedStartPermission?.allowed === false;
+    drainPending ||
+    !nodeDrains ||
+    Boolean(startPermissionReason) ||
+    selectedStartPermission?.allowed === false;
 
   const executeDrain = useCallback(async () => {
     if (!nodeName || !clusterId || startDisabled) {
@@ -178,8 +206,10 @@ const DrainNodeModal = ({
         buildObjectActionTarget({ clusterId, kind: 'Node', name: nodeName }, 'drain'),
         buildDrainOptionsPayload(drainOptions)
       );
-      await refreshMaintenance();
+      await Promise.all([refreshNodeDrains(), refreshMaintenance()]);
     } catch (error) {
+      // Another window can have started one in the meantime.
+      void refreshNodeDrains();
       const details = errorHandler.handle(toDrainOperationError(error, 'Drain failed'), {
         source: 'drain-modal',
         context: { nodeName },
@@ -189,7 +219,15 @@ const DrainNodeModal = ({
       setDrainPending(false);
       onMutationChange?.(false);
     }
-  }, [clusterId, drainOptions, nodeName, onMutationChange, refreshMaintenance, startDisabled]);
+  }, [
+    clusterId,
+    drainOptions,
+    nodeName,
+    onMutationChange,
+    refreshMaintenance,
+    refreshNodeDrains,
+    startDisabled,
+  ]);
 
   const cancelActiveDrain = useCallback(async () => {
     if (!clusterId || !activeDrainJob || cancelDrainPending) {
@@ -200,7 +238,7 @@ const DrainNodeModal = ({
     onMutationChange?.(true);
     try {
       await CancelDrainNodeJob(clusterId, activeDrainJob.id);
-      await refreshMaintenance();
+      await Promise.all([refreshNodeDrains(), refreshMaintenance()]);
     } catch (error) {
       const details = errorHandler.handle(toDrainOperationError(error, 'Cancel drain failed'), {
         source: 'drain-modal',
@@ -218,6 +256,7 @@ const DrainNodeModal = ({
     nodeName,
     onMutationChange,
     refreshMaintenance,
+    refreshNodeDrains,
   ]);
 
   if (!isOpen) {
@@ -233,7 +272,6 @@ const DrainNodeModal = ({
       primaryDrainJob={primaryDrainJob}
       earlierDrains={earlierDrains}
       cancelDrainPending={cancelDrainPending}
-      cancelPermissionReason={cancelPermissionReason}
       drainsLoading={drainsLoadingState.loading}
       drainError={drainError}
       startPermissionReason={startPermissionReason}

@@ -62,16 +62,8 @@ func newEquivalenceService(t *testing.T, items []Summary) *Service {
 	t.Helper()
 	svc := NewService(Dependencies{}, nil)
 
-	kindSet := make(map[string]bool)
-	namespaceSet := make(map[string]struct{})
 	descriptorSet := make(map[string]Descriptor)
 	for _, item := range items {
-		if item.Ref.Kind != "" {
-			kindSet[item.Ref.Kind] = item.Scope == ScopeNamespace
-		}
-		if item.Ref.Namespace != "" {
-			namespaceSet[item.Ref.Namespace] = struct{}{}
-		}
 		key := item.Ref.Group + "/" + item.Ref.Version + "/" + item.Ref.Resource
 		descriptorSet[key] = Descriptor{
 			Group: item.Ref.Group, Version: item.Ref.Version, Resource: item.Ref.Resource,
@@ -83,7 +75,7 @@ func newEquivalenceService(t *testing.T, items []Summary) *Service {
 		descriptors = append(descriptors, d)
 	}
 
-	svc.publishCatalogRowsForTest(items, kindSet, namespaceSet, descriptors, true)
+	svc.publishCatalogRowsForTest(items, descriptors, true)
 	return svc
 }
 

@@ -9,11 +9,13 @@ package backend
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
@@ -21,17 +23,17 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectyaml"
 	"github.com/luxury-yacht/app/backend/resources/common"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/mergepatch"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
-	kubescheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/yaml"
 )
 
@@ -86,7 +88,7 @@ type ObjectYAMLMutationResponse struct {
 }
 
 type mutationContext struct {
-	desired   *unstructured.Unstructured
+	current   *unstructured.Unstructured
 	resource  dynamic.ResourceInterface
 	patch     []byte
 	patchType types.PatchType
@@ -183,7 +185,7 @@ func (g *ResourceGateway) prepareAuthorizedYAMLMutation(
 		return nil, err
 	}
 	objectyaml.PreserveFields(base, desired, current)
-	patch, patchType, err := buildKubectlEditPatch(gvk, base, desired)
+	patch, patchType, err := buildKubectlEditPatch(gvk, base, desired, current)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +196,7 @@ func (g *ResourceGateway) prepareAuthorizedYAMLMutation(
 		return nil, err
 	}
 	return &mutationContext{
-		desired: desired, resource: resource, patch: patch, patchType: patchType,
+		current: current, resource: resource, patch: patch, patchType: patchType,
 	}, nil
 }
 
@@ -320,15 +322,58 @@ func validateMutationObject(obj *unstructured.Unstructured, req ObjectYAMLMutati
 	return nil
 }
 
+// metadataMaps are the metadata fields a patch edits entry by entry. The server
+// stores neither of them empty.
+var metadataMaps = []string{"labels", "annotations"}
+
+// marshalForPatch encodes an object for a patch between two versions of it. A
+// missing or valueless metadata map is encoded as an empty one: the patch then
+// removes the entries the edit removed, where null would remove the whole map,
+// with any entry added since the edit began.
+func marshalForPatch(obj *unstructured.Unstructured) ([]byte, error) {
+	source, ok := obj.Object["metadata"].(map[string]interface{})
+	if !ok {
+		return json.Marshal(obj.Object)
+	}
+	metadata := maps.Clone(source)
+	for _, field := range metadataMaps {
+		if metadata[field] == nil {
+			metadata[field] = map[string]interface{}{}
+		}
+	}
+	object := maps.Clone(obj.Object)
+	object["metadata"] = metadata
+	return json.Marshal(object)
+}
+
+// usesJSONMergePatch reports a built-in kind that is patched like a custom
+// resource. A strategic merge patch sends a PodDisruptionBudget's selector whole
+// even when it did not change, which would undo a change someone else made to it.
+func usesJSONMergePatch(gvk schema.GroupVersionKind) bool {
+	return gvk == policyv1.SchemeGroupVersion.WithKind("PodDisruptionBudget")
+}
+
+// buildKubectlEditPatch returns the edit (baseline → desired) as a patch. The
+// live object matters only for lists sent whole, which must keep live changes.
 func buildKubectlEditPatch(
 	gvk schema.GroupVersionKind,
-	baseObj, desiredObj *unstructured.Unstructured,
+	baseObj, desiredObj, liveObj *unstructured.Unstructured,
 ) ([]byte, types.PatchType, error) {
-	baseJSON, err := json.Marshal(baseObj.Object)
+	patchMeta, err := strategicPatchMeta(gvk)
+	if err != nil {
+		return nil, "", err
+	}
+	draft := desiredObj.Object
+	if patchMeta != nil {
+		baseObj, desiredObj, liveObj = baseObj.DeepCopy(), desiredObj.DeepCopy(), liveObj.DeepCopy()
+		// Saving over a conflicting change is the user's choice, so it is not an error here.
+		_ = mergeSharedKeyLists(baseObj.Object, desiredObj.Object, liveObj.Object, patchMeta)
+	}
+	baseJSON, err := marshalForPatch(baseObj)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to encode baseline object: %w", err)
 	}
-	desiredJSON, err := json.Marshal(desiredObj.Object)
+	desiredJSON, err := marshalForPatch(desiredObj)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to encode edited object: %w", err)
 	}
@@ -340,15 +385,11 @@ func buildKubectlEditPatch(
 		mergepatch.RequireMetadataKeyUnchanged("managedFields"),
 	}
 
-	versionedObject, err := kubescheme.Scheme.New(gvk)
-	switch {
-	case runtime.IsNotRegisteredError(err):
+	if patchMeta == nil {
 		return buildJSONMergePatch(baseJSON, desiredJSON, preconditions)
-	case err != nil:
-		return nil, "", err
-	default:
-		return buildStrategicMergePatch(baseJSON, desiredJSON, versionedObject, preconditions)
 	}
+	patch, err := buildStrategicMergePatch(baseJSON, desiredJSON, draft, patchMeta, preconditions)
+	return patch, types.StrategicMergePatchType, err
 }
 
 func buildJSONMergePatch(baseJSON, desiredJSON []byte, preconditions []mergepatch.PreconditionFunc) ([]byte, types.PatchType, error) {
@@ -368,22 +409,38 @@ func buildJSONMergePatch(baseJSON, desiredJSON []byte, preconditions []mergepatc
 	return patch, types.MergePatchType, nil
 }
 
-func buildStrategicMergePatch(baseJSON, desiredJSON []byte, versionedObject runtime.Object, preconditions []mergepatch.PreconditionFunc) ([]byte, types.PatchType, error) {
-	patch, err := strategicpatch.CreateTwoWayMergePatch(baseJSON, desiredJSON, versionedObject, preconditions...)
+func buildStrategicMergePatch(
+	baseJSON, desiredJSON []byte,
+	draft map[string]interface{},
+	patchMeta strategicpatch.LookupPatchMeta,
+	preconditions []mergepatch.PreconditionFunc,
+) ([]byte, error) {
+	patch, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, desiredJSON, patchMeta, preconditions...)
 	if err == nil {
-		return patch, types.StrategicMergePatchType, nil
+		return patch, nil
 	}
 	if mergepatch.IsPreconditionFailed(err) {
-		return nil, "", fmt.Errorf("at least one of apiVersion, kind, name, or managedFields was changed")
+		return nil, fmt.Errorf("at least one of apiVersion, kind, name, or managedFields was changed")
 	}
-	return nil, "", fmt.Errorf("failed to build strategic merge patch: %w", err)
+	return nil, cmp.Or(
+		unfinishedListEntry(draft, patchMeta, ""),
+		fmt.Errorf("failed to build strategic merge patch: %w", err),
+	)
+}
+
+// yamlDocument is a YAML mapping whose 64-bit whole numbers stay exact. A plain
+// map would read every number as a float64, which rounds them past 2^53.
+type yamlDocument map[string]interface{}
+
+func (d *yamlDocument) UnmarshalJSON(data []byte) error {
+	return utiljson.Unmarshal(data, (*map[string]interface{})(d))
 }
 
 func parseYAMLToUnstructured(content string) (*unstructured.Unstructured, error) {
 	reader := bytes.NewReader([]byte(content))
 	decoder := yamlutil.NewYAMLOrJSONDecoder(reader, 4096)
 
-	var first map[string]interface{}
+	var first yamlDocument
 	if err := decoder.Decode(&first); err != nil {
 		if err == io.EOF {
 			return nil, fmt.Errorf("YAML content cannot be empty")
@@ -395,7 +452,7 @@ func parseYAMLToUnstructured(content string) (*unstructured.Unstructured, error)
 		return nil, fmt.Errorf("YAML content cannot be empty")
 	}
 
-	var second map[string]interface{}
+	var second yamlDocument
 	if err := decoder.Decode(&second); err == nil {
 		if !isDocEmpty(second) {
 			return nil, fmt.Errorf("multiple YAML documents detected; edit one object at a time")

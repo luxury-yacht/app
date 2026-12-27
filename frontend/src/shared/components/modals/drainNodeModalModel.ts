@@ -1,5 +1,6 @@
 import type { types } from '@core/backend-api/models';
 import type { NodeDrainOperationPermissions } from '@shared/hooks/nodeActionPermissions';
+import type { NodeDrains } from '@shared/hooks/useNodeDrains';
 import type { NodeMaintenanceDrainJob } from '@/core/refresh/types';
 
 export const MAX_NODE_DRAIN_GRACE_SECONDS = 900;
@@ -56,14 +57,13 @@ export const buildDrainOptionsPayload = (options: DrainOptionsState): types.Drai
 };
 
 const resolveNodeMutationPermissionReason = (
-  permissions: NodeDrainOperationPermissions,
-  action: 'canceling' | 'starting'
+  permissions: NodeDrainOperationPermissions
 ): string | null => {
   if (!permissions.nodeMutation || permissions.nodeMutation.pending) {
     return 'Checking Node maintenance permissions…';
   }
   if (!permissions.nodeMutation.allowed) {
-    return `You need permission to get and patch this Node before ${action} a drain.`;
+    return 'You need permission to get and patch this Node before starting a drain.';
   }
   return null;
 };
@@ -75,7 +75,7 @@ export const resolveDrainStartPermissionReason = (
   if (!permissions) {
     return null;
   }
-  const nodeReason = resolveNodeMutationPermissionReason(permissions, 'starting');
+  const nodeReason = resolveNodeMutationPermissionReason(permissions);
   if (nodeReason) {
     return nodeReason;
   }
@@ -96,10 +96,12 @@ export const resolveDrainStartPermissionReason = (
     : 'You need permission to create Pod evictions before starting a drain.';
 };
 
-export const resolveDrainCancelPermissionReason = (
-  permissions: NodeDrainOperationPermissions | undefined
-): string | null =>
-  permissions ? resolveNodeMutationPermissionReason(permissions, 'canceling') : null;
+/** The newer of what the app keeps and what the cluster's last snapshot told. */
+export const newestDrains = (
+  kept: NodeDrains | null,
+  snapshot: { version?: number; drains: NodeMaintenanceDrainJob[] }
+): NodeMaintenanceDrainJob[] =>
+  kept && kept.version > (snapshot.version ?? 0) ? kept.drains : snapshot.drains;
 
 export const buildDrainJobPresentation = (
   drains: NodeMaintenanceDrainJob[]

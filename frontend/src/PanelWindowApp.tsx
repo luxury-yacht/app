@@ -6,6 +6,7 @@ import { ZoomProvider } from '@core/contexts/ZoomContext';
 import { useDocumentVisibilityEvents } from '@core/refresh/hooks/useDocumentVisibilityEvents';
 import { FixedClusterProvider } from '@modules/kubernetes/config/KubeconfigContext';
 import { NamespaceProvider } from '@modules/namespace/contexts/NamespaceContext';
+import { useYamlPanelGuard } from '@modules/object-panel/components/ObjectPanel/Yaml/yamlPanelGuard';
 import ObjectPanel from '@modules/object-panel/components/PanelContent';
 import {
   ObjectPanelStateProvider,
@@ -22,6 +23,8 @@ import { KeyboardProvider } from '@ui/shortcuts';
 import TextContextMenu from '@ui/shortcuts/components/TextContextMenu';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
+import { useActivePermissionCluster } from '@/core/capabilities/useActivePermissionCluster';
+import { clusterDisplayNames } from '@/core/cluster-workspace/clusterDisplayName';
 import { useClusterWorkspaceSnapshot } from '@/core/cluster-workspace/useClusterWorkspace';
 import {
   acknowledgePanelWindowReady,
@@ -39,7 +42,6 @@ import {
   usePanelLifecycleGuardRegistry,
 } from '@/core/panel-windows/panelLifecycleGuards';
 import { requestPanelTabMove } from '@/core/panel-windows/panelTabActions';
-import { resolvePanelWindowClusterName } from '@/core/panel-windows/panelWindowClusterName';
 import {
   type DockableTabDragPayload,
   objectPanelTabSnapshot,
@@ -116,6 +118,8 @@ function PanelWindowSurface({
   const { openPanels } = useObjectPanelState();
   const activeTabs = useObjectPanelActiveTabs();
   const guards = usePanelLifecycleGuardRegistry();
+  useYamlPanelGuard();
+  useActivePermissionCluster(descriptor.clusterId);
   const [ready, setReady] = useState(false);
   useEffect(
     () =>
@@ -327,10 +331,8 @@ export function PanelWindowShell({
 }: Readonly<{ descriptor: PanelWindowDescriptor; children?: ReactNode }>) {
   useDocumentVisibilityEvents();
   const clusterWorkspace = useClusterWorkspaceSnapshot();
-  const clusterName = resolvePanelWindowClusterName(
-    clusterWorkspace.clusters,
-    descriptor.clusterId
-  );
+  const clusterName =
+    clusterDisplayNames(clusterWorkspace.clusters).get(descriptor.clusterId) ?? '';
   // Match on the cluster's context name, not the display name above.
   useWindowTheme(clusterWorkspace.clusters.get(descriptor.clusterId)?.clusterName ?? null);
   return (

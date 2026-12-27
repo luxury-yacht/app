@@ -11,7 +11,10 @@ import type { MutableRefObject, RefObject } from 'react';
 import { useEffect } from 'react';
 import { reportOperationalError } from '@/utils/errorHandler';
 import type { ObjectMapG6ApplyQueue } from './objectMapG6ApplyQueue';
-import { objectMapG6Behaviors } from './objectMapG6Behaviors';
+import {
+  ensureObjectMapG6DragCanvasRegistered,
+  objectMapG6Behaviors,
+} from './objectMapG6Behaviors';
 import { ensureObjectMapG6CardNodeRegistered } from './objectMapG6CardNode';
 import type { ObjectMapG6Palette } from './objectMapG6Data';
 import { bindObjectMapG6Events, type ObjectMapG6EventHandlers } from './objectMapG6EventBindings';
@@ -71,6 +74,7 @@ export const useObjectMapG6GraphLifecycle = ({
     }
     ensureObjectMapG6CardNodeRegistered();
     ensureObjectMapG6PathEdgeRegistered();
+    ensureObjectMapG6DragCanvasRegistered();
     // Both refs are assigned in the same render, so the data matches its layout.
     const initialData = dataRef.current;
     const initialLayout = layoutRef.current;

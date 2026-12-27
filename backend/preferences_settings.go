@@ -53,8 +53,7 @@ type settingsClusterAttentionRules struct {
 }
 
 // settingsClusterSection captures per-cluster persisted settings, keyed by
-// clusterId (kubeconfigName:context — the same identity favorites and cluster
-// tabs use).
+// clusterId (clusterIDFor).
 type settingsClusterSection struct {
 	// AllowedNamespaces is the cluster's namespace scope
 	// (docs/architecture/namespace-scope.md). Empty means no scope: every namespaced
@@ -102,6 +101,7 @@ type settingsPreferences struct {
 	// Saved theme library. Order matters: first match wins for cluster pattern matching.
 	Themes []Theme `json:"themes,omitempty"`
 
+	// MIGRATION: delete with decodeLegacyActiveColors and defaultThemeFromPreferences.
 	// legacyActiveColors holds the shared active colors a file written before
 	// per-window themes kept. It only seeds a missing default theme and, being
 	// unexported, is never written back.
@@ -116,9 +116,9 @@ func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
 	}
 
 	if decoded.AppearanceMode == "" {
-		// Migration from settings files written before the appearance-mode rename.
-		// Old files used preferences.theme for the light/dark/system mode value.
-		// Keep this read-only compatibility path while schema version 1 settings remain supported.
+		// MIGRATION: delete this read of preferences.theme.
+		// Files written before the appearance-mode rename keep the
+		// light/dark/system mode there.
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return err
@@ -140,6 +140,7 @@ func (p *settingsPreferences) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// MIGRATION: delete with legacyActiveColors.
 // decodeLegacyActiveColors reads the shared active colors from a preferences
 // object written before per-window themes; their keys are the theme fields'.
 // The oldest files held one hue, saturation, and brightness for both modes.
@@ -579,7 +580,7 @@ func (p *PreferencesService) SaveWindowSettingsForWindow(windowName string) erro
 	if err != nil {
 		return fmt.Errorf("read window %q geometry: %w", windowName, err)
 	}
-	p.windowSettings = &WindowSettings{
+	window := WindowSettings{
 		X:         geometry.X,
 		Y:         geometry.Y,
 		Width:     geometry.Width,
@@ -595,7 +596,8 @@ func (p *PreferencesService) SaveWindowSettingsForWindow(windowName string) erro
 		return err
 	}
 
-	settings.UI.Window = *p.windowSettings
+	p.windowSettings = &window
+	settings.UI.Window = window
 	if p.appSettings != nil {
 		settings.Kubeconfig.Selected = append([]string(nil), p.appSettings.SelectedKubeconfigs...)
 	}
@@ -614,7 +616,9 @@ func (p *PreferencesService) LoadWindowSettings() (*WindowSettings, error) {
 		window.Height = 800
 	}
 
+	p.settingsMu.Lock()
 	p.windowSettings = &window
+	p.settingsMu.Unlock()
 	return &window, nil
 }
 
@@ -793,6 +797,9 @@ func (p *PreferencesService) GetZoomLevel() int {
 // SetZoomLevel persists the zoom level, clamped to the zoom bounds.
 func (p *PreferencesService) SetZoomLevel(level int) error {
 	level = min(max(level, preferenceschema.MinZoomLevel), preferenceschema.MaxZoomLevel)
+
+	p.settingsMu.Lock()
+	defer p.settingsMu.Unlock()
 
 	settings, err := p.loadSettingsFile()
 	if err != nil {

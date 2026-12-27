@@ -57,8 +57,10 @@ type ClusterHealthEvent struct {
 }
 
 type ClusterLifecycleEvent struct {
-	ClusterID     string                `json:"clusterId"`
-	ClusterName   string                `json:"clusterName"`
+	ClusterID   string `json:"clusterId"`
+	ClusterName string `json:"clusterName"`
+	// Kubeconfig is the cluster's path:context, which tells same-named clusters apart.
+	Kubeconfig    string                `json:"kubeconfig"`
 	State         ClusterLifecycleState `json:"state"`
 	PreviousState string                `json:"previousState"`
 }

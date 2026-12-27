@@ -29,7 +29,7 @@ type RefreshResult = ReturnType<typeof useObjectPanelRefresh>;
 let refresh: RefreshResult | null = null;
 
 function DetailsProbe({ detailScope }: Readonly<{ detailScope: string | null }>) {
-  refresh = useObjectPanelRefresh({ detailScope, isOpen: true, resourceDeleted: false });
+  refresh = useObjectPanelRefresh({ detailScope, isOpen: true });
   return null;
 }
 

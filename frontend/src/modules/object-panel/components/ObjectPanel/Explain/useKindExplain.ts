@@ -6,6 +6,7 @@
  */
 
 import type { apiresources } from '@core/backend-api/models';
+import { clusterReadScope } from '@core/refresh/clusterScope';
 import { errorHandler } from '@utils/errorHandler';
 import { errorStatusOf } from '@utils/errorStatus';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -39,7 +40,10 @@ export const fieldKey = (path: readonly string[]): string => JSON.stringify(path
 export const KIND_PATH: readonly string[] = [];
 
 const kindScope = (target: KindReadTarget) =>
-  `${target.clusterId}:${target.group}/${target.version}/${target.resource}/${target.kind}`;
+  clusterReadScope(
+    target.clusterId,
+    `${target.group}/${target.version}/${target.resource}/${target.kind}`
+  );
 
 const describeFailure = (error: unknown, action: string, clusterId: string): string =>
   errorHandler.handleInline(error, { action, source: 'ExplainTab', clusterId }).message ||

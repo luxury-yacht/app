@@ -41,7 +41,9 @@ func revisionHistory(ctx context.Context, client kubernetes.Interface, namespace
 	if err != nil {
 		return nil, fmt.Errorf("failed to get statefulset %s/%s: %w", namespace, name, err)
 	}
-	return common.ControllerRevisionEntries(ctx, client, namespace, sts.UID, sts.Status.CurrentRevision, extractPodTemplate)
+	// UpdateRevision is the revision the spec holds. CurrentRevision stays on the
+	// previous one until a rollout completes.
+	return common.ControllerRevisionEntries(ctx, client, namespace, sts.UID, sts.Status.UpdateRevision, extractPodTemplate)
 }
 
 func extractPodTemplate(cr *appsv1.ControllerRevision) (string, error) {

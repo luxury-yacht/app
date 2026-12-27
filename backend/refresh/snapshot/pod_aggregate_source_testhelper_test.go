@@ -65,14 +65,14 @@ func (s fakePodAggregateSource) AggregateRows(gvr schema.GroupVersionResource) [
 	return out
 }
 
-func (s fakePodAggregateSource) StoreResourceVersion(gvr schema.GroupVersionResource) string {
+func (s fakePodAggregateSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 	switch gvr {
 	case PodGVR:
-		return s.resourceVersion
+		return parseSnapshotResourceVersion(s.resourceVersion)
 	case NodeGVR:
-		return s.nodeRV
+		return parseSnapshotResourceVersion(s.nodeRV)
 	default:
-		return ""
+		return 0
 	}
 }
 
@@ -299,11 +299,11 @@ func (s fakePodWorkloadsIngestSource) RowsByIndex(gvr schema.GroupVersionResourc
 	return out
 }
 
-func (s fakePodWorkloadsIngestSource) StoreResourceVersion(gvr schema.GroupVersionResource) string {
+func (s fakePodWorkloadsIngestSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 	if gvr != PodGVR {
-		return ""
+		return 0
 	}
-	return s.resourceVersion
+	return parseSnapshotResourceVersion(s.resourceVersion)
 }
 
 // newFakePodWorkloadsIngestSource projects the supplied typed pods to the Table +

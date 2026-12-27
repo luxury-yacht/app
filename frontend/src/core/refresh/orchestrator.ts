@@ -17,7 +17,7 @@ import { getPreference, subscribePreference } from '@/core/settings/appPreferenc
 import { compareUtf16Strings } from '@/shared/utils/sort';
 import { fetchSnapshot, type Snapshot, setMetricsActive } from './client';
 import { clusterReadiness } from './clusterReadiness';
-import { parseClusterScope } from './clusterScope';
+import { describeScopeForLog, parseClusterScope } from './clusterScope';
 import { registerDefaultRefreshDomains } from './domainRegistrations';
 import { getRefreshDomainDescriptor, METRIC_DEMAND_DOMAINS } from './domainRegistry';
 import {
@@ -256,9 +256,10 @@ class RefreshOrchestrator {
       queryReconcile: request.queryReconcile,
     }).catch((error) => {
       logWarning(
-        `[refresh] deferred ${domain} fetch after cluster ${clusterId} became serviceable failed: ${
+        `[refresh] deferred ${domain} fetch after its cluster became serviceable failed: ${
           error instanceof Error ? error.message : String(error)
-        }`
+        }`,
+        { clusterId }
       );
     });
   }
@@ -279,7 +280,8 @@ class RefreshOrchestrator {
       if (scope && replay) {
         this.recordPendingClusterReadiness(domain, scope, replay);
       }
-      logInfo(`[refresh] ${domain} fetch deferred until its cluster is ready (${scope ?? ''})`);
+      const { text, cluster } = describeScopeForLog(scope);
+      logInfo(`[refresh] ${domain} fetch deferred until its cluster is ready (${text})`, cluster);
       return;
     }
     this.errorNotifier.notify({
@@ -1102,10 +1104,12 @@ class RefreshOrchestrator {
         signal: controller.signal,
       });
     } catch (error) {
+      const { text, cluster } = describeScopeForLog(scope);
       logWarning(
-        `[refresh] ${domain} poll failed (${scope}): ${
+        `[refresh] ${domain} poll failed (${text}): ${
           error instanceof Error ? error.message : String(error)
-        }`
+        }`,
+        cluster
       );
     } finally {
       globalThis.clearTimeout(timeout);
@@ -1455,19 +1459,27 @@ class RefreshOrchestrator {
     });
   }
 
+  // Returns the repeat of a read whose answer was dropped, for its caller to await.
   private finishFetch<K extends RefreshDomain>(
     domain: K,
-    execution: ScopedFetchExecution<K>
-  ): void {
+    execution: ScopedFetchExecution<K>,
+    options: DomainFetchOptions
+  ): Promise<void> | undefined {
     const { runtime, scope, requestId, contextVersion } = execution;
     const tracked = runtime.settleInFlight(domain, scope, requestId);
+    let repeat: Promise<void> | undefined;
     if (tracked) {
       tracked.cleanup?.();
-      if (tracked.trailingStreamSignal && contextVersion === this.contextVersion) {
+      if (contextVersion !== this.contextVersion) {
+        // A selection change overtook this read, so its answer was dropped. The
+        // scope is still leased, and nothing else may ever ask for it again.
+        repeat = this.performFetch(domain, scope, options);
+      } else if (tracked.trailingStreamSignal) {
         void this.performFetch(domain, scope, { intent: 'stream-signal' });
       }
     }
     markPendingRequest(-1);
+    return repeat;
   }
 
   private async performFetch<K extends RefreshDomain>(
@@ -1555,8 +1567,9 @@ class RefreshOrchestrator {
     } catch (error) {
       this.handleFetchFailure(domain, execution, options, error);
     } finally {
-      this.finishFetch(domain, execution);
+      const repeat = this.finishFetch(domain, execution, options);
       execution.complete();
+      await repeat;
     }
   }
 
@@ -1732,9 +1745,10 @@ class RefreshOrchestrator {
     if (!this.blockStreamingScope(domain, scope)) {
       return;
     }
+    const { text, cluster } = describeScopeForLog(scope);
     logWarning(
-      `[refresh] stream permission denied — streaming blocked domain=${domain} scope=${scope} reason=${payload.reason}`,
-      { clusterId: parseClusterScope(scope).clusterId }
+      `[refresh] stream permission denied — streaming blocked domain=${domain} scope=${text} reason=${payload.reason}`,
+      cluster
     );
     // Settle the scope's snapshot state NOW: the fetch gets the same typed
     // 403 instantly and stamps permissionDenied, so anything gated on this
@@ -1758,9 +1772,10 @@ class RefreshOrchestrator {
       return;
     }
 
+    const { text, cluster } = describeScopeForLog(scope);
     logWarning(
-      `[refresh] resource stream drift detected domain=${domain} scope=${scope} reason=${payload.reason}`,
-      { clusterId: parseClusterScope(scope).clusterId }
+      `[refresh] resource stream drift detected domain=${domain} scope=${text} reason=${payload.reason}`,
+      cluster
     );
   };
 
@@ -1779,10 +1794,12 @@ class RefreshOrchestrator {
       return;
     }
     void this.fetchScopedDomain(domain, scope, { intent: 'stream-signal' }).catch((error) => {
+      const { text, cluster } = describeScopeForLog(scope);
       logWarning(
-        `[refresh] ${domain} signal refetch failed (${scope}): ${
+        `[refresh] ${domain} signal refetch failed (${text}): ${
           error instanceof Error ? error.message : String(error)
-        }`
+        }`,
+        cluster
       );
     });
   };

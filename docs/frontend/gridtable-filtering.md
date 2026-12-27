@@ -68,7 +68,7 @@ zoom follow [interaction boundaries](gridtable-interaction.md#interaction-bounda
 - All Namespaces tables showing the Namespaces filter share one selection per
   cluster: `useGridTablePersistence({ shareNamespaceFilter })` keeps it in the
   cluster's `shared-namespace-filter` entry, saved immediately rather than
-  debounced because navigation unmounts the table; the table's own entry stores
+  debounced so the next table to share it reads it; the table's own entry stores
   Namespaces as `all`. Single-namespace and cluster views never read the shared
   selection.
 - An All Namespaces table without a Namespaces control applies no Namespaces
@@ -152,4 +152,5 @@ zoom follow [interaction boundaries](gridtable-interaction.md#interaction-bounda
   is dropped. Favorites exports are version 2; importing a version 1 export
   flattens it the same way and rejects a favorite with no table for its view.
   The migrated collection saves as v4; a newer, unsupported schema fails to
-  load.
+  load. The v1 to v3 readers are
+  [temporary](../architecture/application-lifecycle.md#converting-saved-data).

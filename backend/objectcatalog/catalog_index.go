@@ -103,7 +103,7 @@ func (idx *catalogIndex) resetQueryStore() {
 // rebuild per emit was O(N²) in total rows (the namespace-list hang). The store's UID is the
 // unique catalog identity chain, so incremental upserts produce the same store a wholesale
 // rebuild would. cachesReady stays false until finalize/rebuildCacheFromItems flips it.
-func (idx *catalogIndex) appendStreamingChunk(items []Summary, kindSet map[string]bool, namespaceSet map[string]struct{}) {
+func (idx *catalogIndex) appendStreamingChunk(items []Summary, kindSet map[KindInfo]struct{}, namespaceSet map[string]struct{}) {
 	if idx.queryEngineStore == nil {
 		idx.queryEngineStore = querypage.NewStore(newCatalogQueryStoreSchema())
 	}
@@ -284,13 +284,7 @@ func (idx *catalogIndex) deleteItem(key string) (catalogChange, bool) {
 	return catalogChange{previous: &previous}, true
 }
 
-func (idx *catalogIndex) publishRows(
-	rows []Summary,
-	kindSet map[string]bool,
-	namespaceSet map[string]struct{},
-	descriptors []Descriptor,
-	ready bool,
-) {
+func (idx *catalogIndex) publishRows(rows []Summary, descriptors []Descriptor, ready bool) {
 	idx.queryEngineStore = catalogQueryStoreFromRows(rows)
 	idx.kindCounts = make(map[KindInfo]int)
 	idx.namespaceCounts = make(map[string]int)
@@ -299,8 +293,7 @@ func (idx *catalogIndex) publishRows(
 		idx.countFacets(row, 1)
 		idx.countHPATarget(row, 1)
 	}
-	idx.cachedKinds = snapshotSortedKindInfos(kindSet)
-	idx.cachedNamespaces = snapshotSortedKeys(namespaceSet)
+	idx.publishFacetCounts()
 	if descriptors != nil {
 		idx.cachedDescriptors = append([]Descriptor(nil), descriptors...)
 	}
@@ -318,19 +311,11 @@ func catalogQueryNamespaceIndexKey(namespace string, scope Scope) string {
 }
 
 func (idx *catalogIndex) rebuildCacheFromItems(items map[string]Summary, descriptors []Descriptor) {
-	kindSet := make(map[string]bool)
-	namespaceSet := make(map[string]struct{})
 	summaries := make([]Summary, 0, len(items))
 	for _, summary := range items {
 		summaries = append(summaries, summary)
-		if summary.Ref.Kind != "" {
-			kindSet[summary.Ref.Kind] = summary.Scope == ScopeNamespace
-		}
-		if summary.Ref.Namespace != "" {
-			namespaceSet[summary.Ref.Namespace] = struct{}{}
-		}
 	}
-	idx.publishRows(summaries, kindSet, namespaceSet, descriptors, true)
+	idx.publishRows(summaries, descriptors, true)
 	idx.rebuildLookupIndexes()
 }
 

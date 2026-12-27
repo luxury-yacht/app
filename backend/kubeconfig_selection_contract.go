@@ -14,19 +14,21 @@ type kubeconfigSelection struct {
 	Raw     string
 }
 
-// splitSelectionParts separates a selection into path/context, preserving Windows drive letters.
-func splitSelectionParts(selection string) (string, string) {
-	trimmed := strings.TrimSpace(selection)
-	if trimmed == "" {
-		return "", ""
-	}
+// colonPathDelimiter ends a path that has a colon of its own. A context name can contain
+// colons and slashes too, so only a character that no path can contain tells them apart.
+const colonPathDelimiter = "\x00"
 
-	delimiter := selectionDelimiterIndex(trimmed)
+// splitSelectionParts distinguishes a bare path from an explicitly empty context,
+// preserving Windows drive letters and spaces in both names.
+func splitSelectionParts(selection string) (path, context string, hasDelimiter bool) {
+	if path, context, found := strings.Cut(selection, colonPathDelimiter); found {
+		return path, context, true
+	}
+	delimiter := selectionDelimiterIndex(selection)
 	if delimiter == -1 {
-		return trimmed, ""
+		return selection, "", false
 	}
-
-	return trimmed[:delimiter], trimmed[delimiter+1:]
+	return selection[:delimiter], selection[delimiter+1:], true
 }
 
 // selectionDelimiterIndex finds the path/context delimiter while skipping Windows drive prefixes.
@@ -51,25 +53,35 @@ func isAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-// String renders the selection in "path:context" form when a context is present.
+// String renders the selection as text that parseKubeconfigSelection reads back, for saved
+// data and the frontend. People read label.
 func (s kubeconfigSelection) String() string {
+	if selectionDelimiterIndex(s.Path) >= 0 {
+		return s.Path + colonPathDelimiter + s.Context
+	}
+	return s.label()
+}
+
+func (s kubeconfigSelection) label() string {
 	if s.Context == "" {
 		return s.Path
 	}
-	return fmt.Sprintf("%s:%s", s.Path, s.Context)
+	return s.Path + ":" + s.Context
 }
 
-// parseKubeconfigSelection splits "path:context" into its components.
+// parseKubeconfigSelection splits the text of a selection into its components.
 func parseKubeconfigSelection(selection string) (kubeconfigSelection, error) {
-	trimmed := strings.TrimSpace(selection)
-	if trimmed == "" {
+	if strings.TrimSpace(selection) == "" {
 		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection is empty"))
 	}
 
-	path, ctx := splitSelectionParts(trimmed)
+	path, ctx, hasDelimiter := splitSelectionParts(selection)
 	parsed := kubeconfigSelection{Path: path, Context: ctx, Raw: selection}
 	if strings.TrimSpace(parsed.Path) == "" {
 		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing path"))
+	}
+	if hasDelimiter && ctx == "" {
+		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing context"))
 	}
 	return parsed, nil
 }

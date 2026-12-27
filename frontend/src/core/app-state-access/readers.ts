@@ -12,10 +12,12 @@ import {
   GetThemes,
   GetZoomLevel,
   ListNamedWorkspaces,
+  ListNodeDrains,
   ListPortForwards,
   ListRuntimeOperations,
   ListShellSessions,
 } from '@/core/backend-api';
+import type { NodeMaintenanceDrainJob } from '@/core/refresh/types';
 
 export const readKubeconfigs = () => GetKubeconfigs();
 export const readPanelWorkspace = (windowName: string, clusterId: string) =>
@@ -33,6 +35,11 @@ export const readAppInfo = () => GetAppInfo();
 export const readAppLogs = async () => (await GetAppLogs()) ?? [];
 export const readAppLogsSince = async (sequence: number) => (await GetAppLogsSince(sequence)) ?? [];
 export const readNamedWorkspaces = async () => (await ListNamedWorkspaces()) ?? [];
+export const readNodeDrains = async (clusterId: string, nodeName: string) => {
+  const { version, drains } = await ListNodeDrains(clusterId, nodeName);
+  // The same records as in the maintenance snapshot, whose types are generated apart.
+  return { version, drains: (drains ?? []) as NodeMaintenanceDrainJob[] };
+};
 export const readPortForwardSessions = async () => (await ListPortForwards()) ?? [];
 export const readRuntimeOperations = async () => (await ListRuntimeOperations()) ?? [];
 export const readShellSessions = async () =>

@@ -22,6 +22,12 @@
   user-select: none;
 }
 
+/* Acts on a field that may be in the palette or a dropdown, so it opens above
+   them. It closes when anything else takes focus, so it can't be left on top. */
+.context-menu[data-keeps-focus] {
+  z-index: var(--z-index-text-menu);
+}
+
 @keyframes contextMenuIn {
   from {
     opacity: 0;

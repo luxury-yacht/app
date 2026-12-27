@@ -25,7 +25,7 @@ const NamedWorkspaceWarnings = "named-workspace:warnings"
 // of those it closed, so it cannot be the one to show this.
 type NamedWorkspaceWarningsEvent struct {
 	WindowName string `json:"windowName"`
-	// MissingClusters are saved clusters that are no longer available.
+	// MissingClusters names the saved clusters that are no longer available.
 	MissingClusters []string `json:"missingClusters"`
 	// UnclosedWindows counts previous windows that did not close.
 	UnclosedWindows int `json:"unclosedWindows"`
@@ -156,6 +156,9 @@ type NamedWorkspace struct {
 	SchemaVersion int                         `json:"schemaVersion"`
 	AppWindows    []NamedWorkspaceAppWindow   `json:"appWindows"`
 	PanelWindows  []NamedWorkspacePanelWindow `json:"panelWindows"`
+	// ClusterLabels names each saved cluster, so a switch can say which one is
+	// no longer available. A cluster ID means nothing to a reader.
+	ClusterLabels map[string]string `json:"clusterLabels,omitempty"`
 	// Revision identifies this saved snapshot. A name can be deleted and reused,
 	// so a change to a saved workspace names the revision it was listed with.
 	Revision string `json:"revision,omitempty"`

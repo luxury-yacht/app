@@ -32,6 +32,7 @@ type WebhookFacts struct {
 	NamespaceSelector       *LabelSelectorFacts      `json:"namespaceSelector,omitempty"`
 	ObjectSelector          *LabelSelectorFacts      `json:"objectSelector,omitempty"`
 	Rules                   []WebhookRuleFacts       `json:"rules,omitempty"`
+	MatchConditions         []WebhookMatchCondition  `json:"matchConditions,omitempty"`
 }
 
 // MutatingWebhookFacts adds the mutating-only reinvocation policy.

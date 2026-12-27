@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/discovery"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	cgofake "k8s.io/client-go/kubernetes/fake"
@@ -46,6 +47,45 @@ type heartbeatClientSet struct {
 
 func (h *heartbeatClientSet) Discovery() discovery.DiscoveryInterfaces {
 	return h.disco
+}
+
+func heartbeatClient(answer func(*http.Request) (*http.Response, error)) *heartbeatClientSet {
+	return &heartbeatClientSet{Clientset: cgofake.NewClientset(), disco: &heartbeatDiscovery{
+		FakeDiscovery: &fakediscovery.FakeDiscovery{Fake: &cgotesting.Fake{}},
+		restClient: &restfake.RESTClient{
+			NegotiatedSerializer: scheme.Codecs.WithoutConversion(),
+			Client:               restfake.CreateHTTPClient(answer),
+		},
+	}}
+}
+
+// A cluster that never answers must not delay what is known about the others.
+func TestHeartbeatDoesNotWaitForAnUnreachableCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	release, asked := make(chan struct{}), make(chan struct{}, 2)
+	unanswered := func(*http.Request) (*http.Response, error) {
+		asked <- struct{}{}
+		<-release
+		return nil, errors.New("no answer")
+	}
+	healthy := func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
+	}
+	app.ClusterRuntime.clusterClients = map[string]*clusterClients{}
+	for id, answer := range map[string]func(*http.Request) (*http.Response, error){
+		"unreachable-a": unanswered, "unreachable-b": unanswered, "healthy": healthy,
+	} {
+		app.ClusterRuntime.clusterClients[id] = &clusterClients{meta: ClusterMeta{ID: id, Name: id}, client: heartbeatClient(answer)}
+	}
+
+	finished := make(chan struct{})
+	go func() { defer close(finished); app.ClusterRuntime.runHeartbeatIteration() }()
+	defer func() { close(release); <-finished }()
+	require.Eventually(t, func() bool {
+		health, _ := app.ClusterWorkspace.clusterWorkspaceRuntimeState()
+		return len(asked) == 2 && health["healthy"] == ClusterHealthHealthy
+	}, 2*time.Second, time.Millisecond)
 }
 
 // TestPerClusterHeartbeat tests that the heartbeat iterates all clusters independently.

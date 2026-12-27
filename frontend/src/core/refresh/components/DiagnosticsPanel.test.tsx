@@ -557,6 +557,8 @@ describe('DiagnosticsPanel', () => {
       ])
     );
     expect(reads().map((read) => read.adapter)).not.toContain('refresh-domain');
+    // A cluster ID is opaque, so a read is only recognizable by its cluster's name.
+    expect(text(tableStartingWith('Broker'))).not.toContain(dev.clusterId);
 
     const issuesOnly = requireValue(
       Array.from(panel().querySelectorAll<HTMLButtonElement>('button')).find(

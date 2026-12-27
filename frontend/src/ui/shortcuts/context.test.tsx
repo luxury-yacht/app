@@ -9,6 +9,7 @@ import { act, useEffect, useEffectEvent, useRef } from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { requireValue } from '@/test-utils/requireValue';
 import {
   applySelectAll,
   cutContentEditableSelection,
@@ -623,6 +624,57 @@ describe('keyboard handling edge cases', () => {
     expect(inputEvents).toHaveBeenCalled();
 
     input.remove();
+  });
+
+  // Cmd/Ctrl+C is a menu accelerator, so the browser's own copy never runs. Text
+  // selected inside a field is not part of the document selection.
+  it('copies the text selected in the focused field through the menu bridge', async () => {
+    await act(async () => {
+      root.render(
+        <KeyboardProvider>
+          <input aria-label="name" defaultValue="hello world" />
+          <textarea aria-label="notes" defaultValue="line one" />
+          <input aria-label="secret" type="password" defaultValue="hunter2" />
+        </KeyboardProvider>
+      );
+      await Promise.resolve();
+    });
+    const copyRegistrations = runtimeMocks.eventsOn.mock.calls.filter(
+      ([event]) => event === 'menu:copy'
+    );
+    const copy = copyRegistrations[copyRegistrations.length - 1]?.[1];
+    const copyFrom = (label: string, start: number, end: number) => {
+      runtimeMocks.writeClipboardText.mockClear();
+      const field = requireValue(
+        container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`),
+        `expected the ${label} field`
+      );
+      field.focus();
+      field.setSelectionRange(start, end);
+      act(() => copy?.());
+      return runtimeMocks.writeClipboardText.mock.calls;
+    };
+
+    expect(copyFrom('name', 6, 11)).toEqual([['world']]);
+    expect(copyFrom('notes', 0, 4)).toEqual([['line']]);
+    expect(copyFrom('name', 3, 3)).toEqual([]);
+    expect(copyFrom('secret', 0, 7)).toEqual([]);
+  });
+
+  it('ignores Paste while a checkbox has focus', async () => {
+    await act(async () => {
+      root.render(
+        <KeyboardProvider>
+          <input aria-label="confirm" type="checkbox" />
+        </KeyboardProvider>
+      );
+      await Promise.resolve();
+    });
+    requireValue(container.querySelector('input'), 'expected the checkbox').focus();
+    const registered = runtimeMocks.eventsOn.mock.calls.filter(([name]) => name === 'menu:paste');
+    const paste = requireValue(registered[registered.length - 1], 'expected a paste handler')[1];
+
+    expect(() => act(() => paste('9090'))).not.toThrow();
   });
 
   // The menu's Select All arrives as an event, not the browser's own command, so

@@ -281,10 +281,10 @@ func identitiesQueryAdapter() typedTableQueryAdapter[ClusterIdentity] {
 }
 
 func identitySortValue(row ClusterIdentity, field string) string {
-	switch field {
+	switch strings.ToLower(field) {
 	case "kind":
 		return row.Kind
-	case "grantScopes":
+	case "grantscopes":
 		return strings.Join(row.GrantScopes, ", ")
 	default:
 		return row.Name

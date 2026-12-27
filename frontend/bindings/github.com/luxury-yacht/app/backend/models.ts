@@ -12,6 +12,9 @@ import * as errorstatus$0 from "./internal/errorstatus/models.js";
 import * as filetransfer$0 from "./internal/filetransfer/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as nodemaintenance$0 from "./nodemaintenance/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as snapshot$0 from "./refresh/snapshot/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -341,6 +344,11 @@ export enum ClusterHealthState {
 export interface ClusterLifecycleEvent {
     "clusterId": string;
     "clusterName": string;
+
+    /**
+     * Kubeconfig is the cluster's path:context, which tells same-named clusters apart.
+     */
+    "kubeconfig": string;
     "state": ClusterLifecycleState;
     "previousState": string;
 }
@@ -387,6 +395,11 @@ export interface ClusterWorkspaceAuthState {
 export interface ClusterWorkspaceClusterState {
     "clusterId": string;
     "clusterName": string;
+
+    /**
+     * the "path:context" selection it opens
+     */
+    "kubeconfig": string;
     "lifecycle": ClusterLifecycleState;
     "auth": ClusterWorkspaceAuthState;
     "health": ClusterHealthState;
@@ -1005,6 +1018,15 @@ export enum NodeCostEstimateStatus {
      */
     NodeCostEstimateStatusPending = "pending",
 };
+
+/**
+ * NodeDrains is what the app knows about the drains of a node, newest first. The version
+ * is that of the cluster's maintenance snapshots, so the higher one is newer.
+ */
+export interface NodeDrains {
+    "version": number;
+    "drains": nodemaintenance$0.DrainJob[] | null;
+}
 
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated

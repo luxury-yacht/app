@@ -73,6 +73,11 @@ const openClusters = (names: string[]): TestCluster[] =>
     return cluster;
   });
 
+const enterGlobal = async () => {
+  await act(async () => viewState().navigateToGlobal('fleet'));
+  await app.settle();
+};
+
 beforeEach(() => {
   // The Wails runtime's window handle (an external boundary, vitest.setup.ts).
   vi.mocked(WailsWindow.Close).mockClear();
@@ -203,5 +208,33 @@ describe('GlobalShortcuts', () => {
 
     expect(WailsWindow.Close).toHaveBeenCalledOnce();
     expect(app.backend.calls('CloseClusterView')).toEqual([]);
+  });
+
+  it('leaves Global for the first cluster tab on Cmd/Ctrl+Alt+Right, and has nothing before Global', async () => {
+    const [dev, prod] = openClusters(['dev', 'prod']);
+    view = await app.render(null);
+    await view.selectCluster(prod);
+    await enterGlobal();
+
+    await press('ArrowLeft', { ...primary(), altKey: true });
+    expect(viewState().viewType).toBe('global');
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(prod.clusterId);
+
+    await press('ArrowRight', { ...primary(), altKey: true });
+    expect(viewState().viewType).not.toBe('global');
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(dev.clusterId);
+  });
+
+  it('does not close a cluster from the Close menu while Global hides it', async () => {
+    const [dev, prod] = openClusters(['dev', 'prod']);
+    view = await app.render(null);
+    await enterGlobal();
+
+    expect(viewState().viewType).toBe('global');
+    await menu('menu:close');
+
+    expect(app.backend.calls('CloseClusterView')).toEqual([]);
+    expect(view.owners().kubeconfig.selectedKubeconfigs).toEqual([dev.selection, prod.selection]);
+    expect(WailsWindow.Close).not.toHaveBeenCalled();
   });
 });

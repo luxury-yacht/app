@@ -19,8 +19,10 @@ func TestSignalEnvelopePopulation(t *testing.T) {
 		{MessageTypeAdded, SignalChanged, SourceObject},
 		{MessageTypeModified, SignalChanged, SourceObject},
 		{MessageTypeDeleted, SignalChanged, SourceObject},
-		{MessageTypeComplete, SignalReset, SourceObject},
-		{MessageTypeReset, SignalReset, SourceObject},
+		// A reset names no clock: it applies to whichever clock the domain follows,
+		// and the client drops a frame naming one the domain does not declare.
+		{MessageTypeComplete, SignalReset, ""},
+		{MessageTypeReset, SignalReset, ""},
 		{MessageTypeError, SignalError, ""},
 		{MessageTypeHeartbeat, "", ""},
 		{MessageTypeAck, "", ""},

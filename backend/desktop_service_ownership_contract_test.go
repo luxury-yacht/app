@@ -28,7 +28,7 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 		"ClusterRuntimeCommands": {field: "clusterRuntime", count: 3},
 		"ResourceCommands":       {field: "resources", count: 19},
 		"NodeCostCommands":       {field: "nodeCosts", count: 2},
-		"OperationsCommands":     {field: "operations", count: 14},
+		"OperationsCommands":     {field: "operations", count: 15},
 		"UpdateCommands":         {field: "updates", count: 6},
 		"AppLogCommands":         {field: "logs", count: 5},
 		"DesktopShellCommands":   {field: "desktopShell", count: 7},
@@ -65,8 +65,8 @@ func TestDesktopServiceCommandsDelegateToTheirDeclaredOwners(t *testing.T) {
 			require.Equal(t, owner.field+"."+method, delegations[method], method)
 		}
 	}
-	require.Len(t, seen, 141)
-	require.Len(t, delegations, 141)
+	require.Len(t, seen, 142)
+	require.Len(t, delegations, 142)
 }
 
 func desktopCommandInterfaces(

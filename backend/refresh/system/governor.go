@@ -87,7 +87,7 @@ type GovernorTransition struct {
 // transition per cluster whose desired tier DIFFERS from last-applied (idempotent:
 // clusters already at their desired tier produce no action). Clusters present in
 // lastApplied but absent from desired are no longer open and are ignored — the
-// open/close lifecycle (syncClusterClientPool) owns their teardown, not the governor.
+// open/close lifecycle (retireUnselectedClusters) owns their teardown, not the governor.
 func PlanGovernorTransitions(lastApplied, desired map[string]ResourceTier) []GovernorTransition {
 	var transitions []GovernorTransition
 	for id, tier := range desired {

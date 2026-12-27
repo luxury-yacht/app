@@ -8,10 +8,6 @@
 package admission
 
 import (
-	"fmt"
-	"sort"
-	"strings"
-
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -42,6 +38,7 @@ func webhookDetailsFromFacts(facts WebhookFacts, reinvocationPolicy string) Webh
 		SideEffects:             facts.SideEffects,
 		TimeoutSeconds:          copyInt32Ptr(facts.TimeoutSeconds),
 		ReinvocationPolicy:      reinvocationPolicy,
+		MatchConditions:         append([]WebhookMatchCondition(nil), facts.MatchConditions...),
 	}
 
 	if facts.ClientConfig.Service != nil {
@@ -85,24 +82,6 @@ func webhookSelectorFromFacts(selector *LabelSelectorFacts) *WebhookSelector {
 		})
 	}
 	return converted
-}
-
-func summarizeWebhookConfiguration(count int, selector *LabelSelectorFacts) string {
-	summary := fmt.Sprintf("%d webhook(s)", count)
-	if count == 0 {
-		return summary
-	}
-
-	if selector == nil || len(selector.MatchLabels) == 0 {
-		return summary + ", NS: All"
-	}
-
-	pairs := make([]string, 0, len(selector.MatchLabels))
-	for k, v := range selector.MatchLabels {
-		pairs = append(pairs, fmt.Sprintf("%s=%s", k, v))
-	}
-	sort.Strings(pairs)
-	return summary + ", NS: " + strings.Join(pairs, ", ")
 }
 
 func (s *Service) logError(err error, msg string, identity resourcekind.Identity) error {

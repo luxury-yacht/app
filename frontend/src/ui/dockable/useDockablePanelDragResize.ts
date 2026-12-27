@@ -7,6 +7,7 @@
 
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getAppZoomFactor } from '@/shared/utils/appZoom';
 import { getContentBounds } from './dockablePanelLayout';
 import type { DockPosition } from './useDockablePanelState';
 
@@ -115,10 +116,9 @@ export function useDockablePanelDragResize(options: DockablePanelDragResizeOptio
       const maximum = Math.max(minimum, content[dimension]);
       const current = panelState.size[dimension];
       const next = calculateDockedKeyboardSize(event.key, position, current, minimum, maximum);
-      if (next === null) {
-        return;
+      if (next !== null) {
+        panelState.setSize({ ...panelState.size, [dimension]: next });
       }
-      panelState.setSize({ ...panelState.size, [dimension]: next });
     },
     [panelState, safeMinHeight, safeMinWidth]
   );
@@ -132,22 +132,18 @@ export function useDockablePanelDragResize(options: DockablePanelDragResizeOptio
       const current = panelStateRef.current;
       const content = getContentBounds();
       const start = resizeStartRef.current;
+      const pointer = resizeDirection === 'w' ? event.clientX : event.clientY;
+      const moved = (pointer - start.pointer) / getAppZoomFactor();
       if (resizeDirection === 'w') {
         current.setSize({
-          width: Math.max(
-            safeMinWidth,
-            Math.min(content.width, start.width - (event.clientX - start.pointer))
-          ),
+          width: Math.max(safeMinWidth, Math.min(content.width, start.width - moved)),
           height: current.size.height,
         });
         return;
       }
       current.setSize({
         width: current.size.width,
-        height: Math.max(
-          safeMinHeight,
-          Math.min(content.height, start.height - (event.clientY - start.pointer))
-        ),
+        height: Math.max(safeMinHeight, Math.min(content.height, start.height - moved)),
       });
     };
 

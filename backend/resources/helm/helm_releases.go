@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -30,6 +31,8 @@ import (
 	release "helm.sh/helm/v4/pkg/release/v1"
 	"helm.sh/helm/v4/pkg/storage/driver"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/rest"
 )
 
 // ReleaseDetails returns detailed information about a Helm release.
@@ -377,10 +380,29 @@ func (s *Service) initActionConfig(settings *cli.EnvSettings, namespace string) 
 		return s.deps.ActionConfigFactory(settings, namespace)
 	}
 	actionConfig := action.NewConfiguration(action.ConfigurationSetLogger(logHandler{logger: s.deps.Common.Logger}))
-	if err := actionConfig.Init(settings.RESTClientGetter(), namespace, "secret"); err != nil {
+	if err := actionConfig.Init(s.clientGetter(settings), namespace, "secret"); err != nil {
 		return nil, fmt.Errorf("failed to initialize Helm configuration: %w", err)
 	}
 	return actionConfig, nil
+}
+
+// clientGetter makes Helm use the connection of the cluster's clients. By itself, Helm
+// reads the kubeconfig again for each step, and it can name another cluster or account by
+// then, or be half written. So Helm gets an empty one, and a server that it needs to accept
+// that.
+func (s *Service) clientGetter(settings *cli.EnvSettings) genericclioptions.RESTClientGetter {
+	getter := settings.RESTClientGetter()
+	flags, ok := getter.(*genericclioptions.ConfigFlags)
+	if !ok || s.deps.Common.RestConfig == nil {
+		return getter
+	}
+	noFile, noContext := os.DevNull, ""
+	flags.KubeConfig, flags.Context, flags.APIServer = &noFile, &noContext, &s.deps.Common.RestConfig.Host
+	configure := flags.WrapConfigFn
+	flags.WrapConfigFn = func(*rest.Config) *rest.Config {
+		return configure(rest.CopyConfig(s.deps.Common.RestConfig))
+	}
+	return flags
 }
 
 func (s *Service) extractResourcesFromManifest(ctx context.Context, manifest, defaultNamespace string) []HelmResource {

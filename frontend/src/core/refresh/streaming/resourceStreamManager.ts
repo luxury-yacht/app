@@ -556,7 +556,7 @@ export class ResourceStreamManager {
       // Together they localize a dead doorbell to the backend, the wire, or the
       // consumer — so both halves carry the per-cluster label.
       logDebug(
-        `namespaces doorbell ${sourceVersions.object} received for scope ${subscription.storeScope}: advancing the object clock so NamespaceContext refetches the namespace list`,
+        `namespaces doorbell ${sourceVersions.object} received: advancing the object clock so NamespaceContext refetches the namespace list`,
         { clusterId: subscription.clusterId, clusterName: subscription.clusterName }
       );
     }

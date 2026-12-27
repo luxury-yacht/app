@@ -62,6 +62,7 @@ type DataManagementDependencies struct {
 	WorkspaceMutation  func(string, func() error) error
 	ResetRuntime       func() error
 	SearchPathsChanged func()
+	MigrateFavorites   func([]Favorite) error
 }
 
 // DataManagementCoordinator owns portable-state import/export and total live
@@ -82,6 +83,7 @@ type DataManagementCoordinator struct {
 	workspaceMutation  func(string, func() error) error
 	resetRuntime       func() error
 	searchPathsChanged func()
+	migrateFavorites   func([]Favorite) error
 }
 
 func NewDataManagementCoordinator(dependencies DataManagementDependencies) *DataManagementCoordinator {
@@ -94,6 +96,7 @@ func NewDataManagementCoordinator(dependencies DataManagementDependencies) *Data
 		runtimeAvailable: dependencies.RuntimeAvailable, context: dependencies.Context,
 		workspaceMutation: dependencies.WorkspaceMutation, resetRuntime: dependencies.ResetRuntime,
 		searchPathsChanged: dependencies.SearchPathsChanged,
+		migrateFavorites:   dependencies.MigrateFavorites,
 	}
 }
 

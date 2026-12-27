@@ -2,6 +2,7 @@ import { backend } from '@core/backend-api/models';
 import { clusterWorkspaceStore } from '@core/cluster-workspace/clusterWorkspaceStore';
 import { type AppEvents, eventBus } from '@core/events';
 import { clusterReadiness } from '@core/refresh/clusterReadiness';
+import { clusterReadScope } from '@core/refresh/clusterScope';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
 import { getScopedDomainState } from '@core/refresh/store';
 import { getPreference, subscribePreference } from '@core/settings/appPreferences';
@@ -307,7 +308,7 @@ async function readReport(
   try {
     const { data } = await requestData({
       resource: 'cluster-cost-report',
-      scope: clusterId,
+      scope: clusterReadScope(clusterId),
       reason,
       read: () => readClusterCostReport(clusterId),
     });

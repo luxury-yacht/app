@@ -7,6 +7,7 @@
 
 import { useZoom } from '@core/contexts/ZoomContext';
 import { CheckIcon } from '@shared/components/icons/SharedIcons';
+import { setFocusPortalOwner } from '@shared/utils/focusOwnership';
 import { withStableListKeys } from '@shared/utils/stableListKeys';
 import { useKeyboardSurface } from '@ui/shortcuts';
 import type React from 'react';
@@ -35,6 +36,12 @@ interface ContextMenuProps {
   onClose: () => void;
   /** Additional CSS class applied to the menu. */
   className?: string;
+  /**
+   * Leaves focus in the field the menu acts on. A field that saves when it is left
+   * would otherwise settle its value before the chosen action reaches it. The menu
+   * closes when anything else takes focus.
+   */
+  keepFocus?: boolean;
 }
 
 // A choice keeps its icon slot when unchecked so the labels of a set stay aligned.
@@ -60,6 +67,7 @@ const ContextMenuOption = ({
   index,
   menuId,
   isFocused,
+  keepFocus,
   activateItem,
   onFocus,
 }: {
@@ -67,6 +75,7 @@ const ContextMenuOption = ({
   index: number;
   menuId: string;
   isFocused: boolean;
+  keepFocus: boolean;
   activateItem: (item: ContextMenuItem) => void;
   onFocus: () => void;
 }) => {
@@ -81,7 +90,9 @@ const ContextMenuOption = ({
       } ${isFocused ? 'is-focused' : ''}`}
       {...itemRoleProps(item)}
       aria-disabled={item.disabled ? 'true' : 'false'}
-      disabled={item.disabled}
+      // Browsers send no press from a disabled button, so the menu could not stop
+      // one from taking focus out of the field.
+      disabled={item.disabled && !keepFocus}
       tabIndex={-1}
       data-context-action-id={item.actionId}
       data-context-index={index}
@@ -106,7 +117,13 @@ const ContextMenuOption = ({
   );
 };
 
-const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, className }) => {
+const ContextMenu: React.FC<ContextMenuProps> = ({
+  items,
+  position,
+  onClose,
+  className,
+  keepFocus = false,
+}) => {
   const menuRef = useRef<HTMLDivElement>(null);
   // Capture before focusing the menu. Effect replay must not replace the
   // invoker with this menu itself.
@@ -186,6 +203,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, cla
     active: true,
     priority: 925,
     suppressShortcuts: true,
+    ownsAllKeys: keepFocus,
     onEscape: dismissFromKeyboard,
     onKeyDown: (event) => {
       if (event.key === 'Tab') {
@@ -218,12 +236,23 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, cla
       }
     };
 
-    document.addEventListener('mousedown', handleClickOutside);
+    const handleFocusElsewhere = (event: FocusEvent) => {
+      if (event.target !== previousFocus && !menuRef.current?.contains(event.target as Node)) {
+        onClose();
+      }
+    };
+
+    // On window, ahead of the palette, which swallows the press that closes it.
+    window.addEventListener('mousedown', handleClickOutside, true);
+    if (keepFocus) {
+      document.addEventListener('focusin', handleFocusElsewhere);
+    }
 
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('mousedown', handleClickOutside, true);
+      document.removeEventListener('focusin', handleFocusElsewhere);
     };
-  }, [onClose]);
+  }, [keepFocus, onClose, previousFocus]);
 
   // Adjust position for CSS zoom and prevent menu from going off-screen.
   // Uses useLayoutEffect to position before browser paint.
@@ -261,9 +290,15 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, cla
 
       // Browsers reject focus while visibility is hidden; reveal it before
       // the state update commits so the first key reaches this menu.
-      menuRef.current.focus();
+      if (previousFocus) {
+        // Keeps a dialog, palette or dropdown from treating the menu as outside it.
+        setFocusPortalOwner(menuRef.current, previousFocus);
+      }
+      if (!keepFocus) {
+        menuRef.current.focus();
+      }
     }
-  }, [position, zoomLevel]);
+  }, [keepFocus, position, previousFocus, zoomLevel]);
 
   const portalTarget = typeof document !== 'undefined' ? document.body : null;
 
@@ -288,6 +323,9 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, cla
       }}
       role="menu"
       tabIndex={-1}
+      data-focus-portal-owner={menuId}
+      data-keeps-focus={keepFocus || undefined}
+      onMouseDown={keepFocus ? (event) => event.preventDefault() : undefined}
       aria-activedescendant={
         focusedIndex >= 0 ? `context-menu-${menuId}-item-${focusedIndex}` : undefined
       }
@@ -318,6 +356,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose, cla
             index={index}
             menuId={menuId}
             isFocused={index === focusedIndex}
+            keepFocus={keepFocus}
             activateItem={activateItem}
             onFocus={() => setFocusedIndex(index)}
           />

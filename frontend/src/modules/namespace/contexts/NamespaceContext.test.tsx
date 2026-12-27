@@ -16,6 +16,7 @@ import { backend } from '@core/backend-api/models';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { DomainPayloadMap, NamespaceSummary, RefreshDomain } from '@/core/refresh/types';
 import {
@@ -446,6 +447,40 @@ describe('namespace selection', () => {
     await ringNamespaces(alpha, 'v2');
 
     expect(listed()).toEqual([ALL, 'bravo']);
+    expect(selection()).toEqual({ namespace: undefined, clusterId: undefined });
+  });
+
+  // Both events drop the old list. The cluster's change signal can arrive before
+  // the new one, and says nothing about which namespaces exist.
+  it.each(['cluster:permissions-changed', 'cluster:scope-changed'] as const)(
+    'keeps the selected namespace while the list is read again after %s',
+    async (event) => {
+      vi.useFakeTimers();
+      await start();
+      await select('team-a');
+      const releaseAlpha = holdNamespaceReads(alpha, ['team-a', 'team-b']);
+
+      await act(async () => {
+        eventBus.emit(event, { clusterId: alpha.clusterId });
+      });
+      await ringNamespaces(alpha, 'v2');
+      expect(listed()).toEqual([]);
+      expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
+
+      await releaseAlpha();
+      expect(listed()).toEqual([ALL, 'team-a', 'team-b']);
+      expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
+    }
+  );
+
+  it('clears the selection when the cluster has no namespaces left to list', async () => {
+    vi.useFakeTimers();
+    await start();
+    await select('team-a');
+
+    app.namespaces(alpha, []);
+    await ringNamespaces(alpha, 'v2');
+
     expect(selection()).toEqual({ namespace: undefined, clusterId: undefined });
   });
 

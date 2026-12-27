@@ -220,8 +220,21 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   0.9 ms (microbenchmark). At 30,000 events the store retains about 31 MiB, 9% less than the
   former informer cache (measured 2026-10-21). Event is `CatalogNone`, so the
   catalog does not subscribe to its rows.
-- Ingest builds a Gateway kind's reflector only when discovery reports it
-  served.
+- Ingest builds a Gateway kind's reflector only when discovery reports it served
+  at `v1`, the version the Gateway client reads. A kind an older install serves
+  only at another version is an ordinary custom resource: its definition gives it
+  a dynamic source, and no table waits for it.
+- Reflectors and clients are chosen once per generation, so
+  `Subsystem.ObserveAPIResources` compares each discovery with the Gateway kinds
+  the generation was built with. Once the kinds have been stable for
+  `GatewayKindsSettleDelay`, a change is answered by the same generation
+  replacement as a permission change. A generation that starts out of date waits
+  for the next periodic revalidation, so API servers that disagree cannot make
+  replacements follow each other. A discovery that could not read the group is
+  ignored, and a rebuild whose own discovery could not read it keeps the Gateway
+  kinds in use, unless the kubeconfig was edited and can name another server. A
+  replacement skipped because the cluster is busy is asked for again after the same
+  delay.
 - **Namespaces are an owned reflector.** The bundle keeps the namespace itself
   (Aggregate) because the namespaces row joins it at serve with workload
   presence, warning events, and quota pressure; `namespaces` and
@@ -248,6 +261,10 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   re-warm across restarts, and reconcile after sync. The spill marker includes
   the application version and `spillProjectionSchema`. Bump that schema when
   changing retained projections, including changes older files can decode.
+  Saved data belongs to one API server (`apiServerIdentity`: its address and
+  certificate authority), because a kubeconfig context can be pointed at another
+  server. A stop or a cooling that a factory reset overtakes writes no files
+  (`spillUnlessReset`).
   A Cold cluster serves from read-only mmap-aliased stores (column data
   off-heap, indexes resident) instead of tearing down. Cold clusters run no
   object-catalog discovery, capability checks, or sync loops. Cooling stops
@@ -282,8 +299,15 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   before releasing mappings. A failed re-warm keeps the old routed generation
   and its mappings. Partial cooling returns already-swapped mappings to the
   coordinator, which retires and spills those stores before closing them during
-  fallback teardown.
-- **Re-warm** rebuilds through the same per-cluster chokepoint as first builds
+  fallback teardown. Cooling and the final stop of a generation exclude each other
+  (`Subsystem.StopMu`): the stop reads the stores that cooling swaps, and then
+  releases their files. Cooling does nothing once the generation is no longer routed.
+  A generation can be cooled while an older one still serves from the same file names,
+  so a cooled file is replaced, never overwritten (`replaceFile`).
+- **Re-warm** belongs to the
+  [reconnect loop](multi-cluster.md#connection-work-and-failure), not to the
+  governor, so a cluster that is slow or away holds up no other tier change. It
+  rebuilds through the same per-cluster chokepoint as first builds
   without demoting Ready ([refresh-system.md](refresh-system.md#permission-and-readiness)).
   Normal mmap-cooled serving is continuous: cooled stores serve until the
   aggregate re-routes, and fresh stores warm-paint from spill. Stream routing
@@ -295,7 +319,9 @@ paths (see [Boundaries](#boundaries-deliberately-not-this-path)).
   live state; foreground activation never observes the gap between feeds
   stopping and the subsystem being marked Cold. The governor publishes the
   planned tier before executor work and records the applied tier only after it
-  completes; the two maps carry different ordering contracts. Catalog gating
+  completes. A cluster that waits for its re-warm has a live plan but no applied
+  live tier; once it is live, the next reconcile applies it. The two maps carry
+  different ordering contracts. Catalog gating
   (`startObjectCatalogForTarget`, `backend/refresh_object_catalog.go`) reads
   the plan: it closes before cooling stops feeds and opens before re-warm
   starts the catalog. A live tier is reached only when both the subsystem and

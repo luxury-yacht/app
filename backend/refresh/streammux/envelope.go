@@ -30,12 +30,14 @@ func signalForType(t MessageType) Signal {
 	}
 }
 
-// sourceForType returns the clock a resources-WS MessageType advances. Every
-// object-state change and scope resync on this WS is the object clock; control
-// and error frames are not a clock advance and carry no source.
+// sourceForType returns the clock a resources-WS MessageType advances when its
+// producer named none. An object-state change is the object clock. A reset tells
+// the client to reread the whole scope and names no clock: domains follow
+// different clocks, and the client drops a frame naming one its domain does not
+// declare. Control and error frames are not a clock advance either.
 func sourceForType(t MessageType) Source {
 	switch t {
-	case MessageTypeAdded, MessageTypeModified, MessageTypeDeleted, MessageTypeComplete, MessageTypeReset:
+	case MessageTypeAdded, MessageTypeModified, MessageTypeDeleted:
 		return SourceObject
 	default:
 		return ""

@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { getAppZoomFactor } from '@/shared/utils/appZoom';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
-import { getZoomAwareViewport, useZoom } from './ZoomContext';
+import { useZoom } from './ZoomContext';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -75,11 +75,6 @@ describe('application zoom', () => {
       expect(document.body.style.zoom).toBe(`${level}%`);
       expect(document.documentElement.style.zoom).toBe('');
       expect(getAppZoomFactor()).toBe(level / 100);
-      expect(getZoomAwareViewport(level)).toEqual({
-        width: window.innerWidth / (level / 100),
-        height: window.innerHeight / (level / 100),
-        zoomFactor: level / 100,
-      });
     }
   );
 

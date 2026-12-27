@@ -308,8 +308,8 @@ export const parseAnsiTextSegments = (
 
     const rawCodes = (match[1] ?? '')
       .split(';')
-      .filter((value) => value.length > 0)
-      .map((value) => Number.parseInt(value, 10))
+      // An omitted code is 0, a reset.
+      .map((value) => Number.parseInt(value || '0', 10))
       .filter((value) => !Number.isNaN(value));
     activeState = applySgrCodes(rawCodes, activeState, terminalTheme);
     lastIndex = matchIndex + match[0].length;

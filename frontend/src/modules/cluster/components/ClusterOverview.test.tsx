@@ -348,6 +348,22 @@ describe('ClusterOverview', () => {
     expect(overviewReads()).toContain(overviewScope(prod));
   });
 
+  it('titles the page with the kubeconfig file while another open cluster shares the name', async () => {
+    const other = app.cluster({ name: 'other', context: 'dev' });
+    app.namespaces(other, ['team-a']);
+    app.startScreen(other);
+    view = await app.mountApp();
+    const title = () => view.container.querySelector('h1')?.textContent;
+
+    expect(title()).toBe('dev:dev');
+    await view.selectCluster(other);
+    expect(title()).toBe('other:dev');
+
+    await act(async () => view.owners().kubeconfig.closeKubeconfig(dev.selection));
+    await app.settle();
+    expect(title()).toBe('dev');
+  });
+
   it('reconciles the overview once and reports auto-refresh as paused when it is off', async () => {
     app.preferences({ autoRefreshEnabled: false });
     serveOverview(dev, { totalNodes: 3 });
@@ -387,6 +403,20 @@ describe('ClusterOverview', () => {
       vm: statValueFor('vm'),
       virtual: statValueFor('virtual'),
     }).toEqual(expected);
+  });
+
+  it('says access is restricted, not that namespaces are loading, when listing them is denied', async () => {
+    const forbidden = makeErrorStatus('Forbidden', 'namespaces is forbidden');
+    for (const domain of ['namespaces', 'namespace-metrics'] as const) {
+      app.snapshots.fail(domain, buildClusterRefreshScope(domain, dev.clusterId), forbidden);
+    }
+
+    view = await app.mountApp();
+
+    const status = Array.from(view.container.querySelectorAll('.cluster-info-item')).find((item) =>
+      item.textContent?.startsWith('Status')
+    );
+    expect(status?.textContent).toBe('StatusConnected — restricted access');
   });
 
   it('dashes node counts and capacity percentages the backend could not read, and says why', async () => {

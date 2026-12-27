@@ -298,6 +298,28 @@ func TestSpillInternedColumnsRoundTripsNilPointerStructFallback(t *testing.T) {
 	}
 }
 
+// A cluster that was moved out of memory can be loaded again and moved out once more
+// while its previous tables are still being read from the same file. Changing a file that
+// is mapped into memory changes those tables or crashes the app.
+func TestSpillInternedColumnsLeavesAStoreThatServesFromTheFileAlone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.qcm")
+	original := buildSpillStore(t)
+	require.NoError(t, original.SpillInternedColumns(path))
+	serving, closer, err := OpenInternedColumnStore(path, spillSchema())
+	require.NoError(t, err)
+	defer closer()
+
+	next := NewStore(spillSchema())
+	next.Upsert(spillRow{UID: "next", Name: "next"})
+	require.NoError(t, next.SpillInternedColumns(path))
+
+	require.ElementsMatch(t, original.Snapshot(), serving.Snapshot())
+	reopened, closeReopened, err := OpenInternedColumnStore(path, spillSchema())
+	require.NoError(t, err)
+	defer closeReopened()
+	require.Equal(t, next.Snapshot(), reopened.Snapshot())
+}
+
 // TestInternedColumnStoreMmapRoundTrip is the Tier 2.6 dual-mode SERVING gate: spilling the
 // interned columns and reopening as a read-only, mmap-aliased store produces a query-equivalent
 // store — proving a Cold cluster can serve directly from off-heap page cache. spillRow exercises

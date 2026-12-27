@@ -674,6 +674,31 @@ describe('Sidebar', () => {
     });
   });
 
+  it('highlights the open view in Global, and in the cluster after leaving it', async () => {
+    serveCluster(dev);
+    serveCluster(app.cluster({ name: 'dev', context: 'staging' }));
+    view = await app.mountApp();
+    const tab = (label: string) =>
+      requireValue(
+        Array.from(view.container.querySelectorAll<HTMLElement>('[role="tab"]')).find((candidate) =>
+          candidate.textContent?.trim().includes(label)
+        ),
+        `expected the ${label} tab`
+      );
+    const highlighted = () =>
+      Array.from(sidebar().querySelectorAll<HTMLElement>('[aria-current="page"]'), describeTarget);
+
+    await click(tab('Global'));
+    expect(highlighted()).toEqual(['fleet']);
+    await click(requireEntry('[data-sidebar-target-view="global-namespaces"]'));
+    expect(highlighted()).toEqual(['global-namespaces']);
+
+    await click(tab('staging'));
+    expect(requireEntry('[data-sidebar-target-kind="overview"]').getAttribute('aria-current')).toBe(
+      'page'
+    );
+  });
+
   it('opens the namespace command palette from the Namespaces header', async () => {
     serveCluster(dev);
     view = await app.mountApp();

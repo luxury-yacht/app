@@ -93,15 +93,17 @@ const EMPTY_OVERVIEW: ClusterOverviewPayload = {
 };
 
 const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => {
-  const contextLabel = useMemo(() => getClusterContextLabel(clusterContext), [clusterContext]);
-
-  const { selectedClusterId, selectedClusterName } = useKubeconfig();
+  const { selectedClusterId, selectedClusterName, selectedKubeconfigs } = useKubeconfig();
+  const contextLabel = useMemo(
+    () => getClusterContextLabel(clusterContext, selectedKubeconfigs),
+    [clusterContext, selectedKubeconfigs]
+  );
   const { openWithObject } = useObjectPanel();
   const { hydrateClusterMeta } = useObjectPanelState();
   const { getClusterState } = useClusterLifecycle();
   const { getActiveClusterHealth } = useClusterHealthListener(selectedClusterId);
   const authState = useActiveClusterAuthState(selectedClusterId);
-  const { namespaceReady, setSelectedNamespace } = useNamespace();
+  const { namespaceReady, namespacesPermissionDenied, setSelectedNamespace } = useNamespace();
   const { isPaused, suppressPassiveLoading } = useAutoRefreshLoadingState();
   const lifecycleState = selectedClusterId ? getClusterState(selectedClusterId) : undefined;
 
@@ -121,6 +123,7 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
         clusterName: selectedClusterName,
         lifecycleState,
         namespaceReady,
+        namespacesPermissionDenied,
         health,
         isPaused,
         isRefreshing: overviewDomain.status === 'updating',
@@ -132,6 +135,7 @@ const ClusterOverview: React.FC<ClusterOverviewProps> = ({ clusterContext }) => 
       isPaused,
       lifecycleState,
       namespaceReady,
+      namespacesPermissionDenied,
       overviewDomain.status,
       selectedClusterId,
       selectedClusterName,

@@ -84,6 +84,92 @@ func TestReloadMergeAppliesOnlyTheDraftsEdits(t *testing.T) {
 
 		require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
 	})
+
+	t.Run("annotations the live object added survive the draft deleting its own", func(t *testing.T) {
+		annotated := func(annotations string) string {
+			return strings.Replace(widgetYAML(1, "blue"), "  namespace: default\n", "  namespace: default\n"+annotations, 1)
+		}
+		for _, leftover := range []string{"  annotations:\n", ""} {
+			merged, err := mergeReloadDraft(t, widgetGVK,
+				annotated("  annotations: {mine: a}\n"), annotated(leftover), annotated("  annotations: {mine: a, theirs: b}\n"))
+
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{"theirs": "b"}, merged.GetAnnotations())
+		}
+		// Nothing is left of the draft's own: no empty map in the merged text.
+		merged, err := mergeReloadDraft(t, widgetGVK,
+			annotated("  annotations: {mine: a}\n"), annotated(""), annotated("  annotations: {mine: a}\n"))
+
+		require.NoError(t, err)
+		require.NotContains(t, merged.Object["metadata"], "annotations")
+	})
+
+	// Past 2^53 a float64 cannot tell neighbouring whole numbers apart.
+	t.Run("large numbers that differ only in the last digit conflict", func(t *testing.T) {
+		_, err := mergeReloadDraft(t, widgetGVK,
+			widgetYAML(1, "blue"), widgetYAML(1234567890123456788, "blue"), widgetYAML(1234567890123456789, "blue"))
+
+		require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
+	})
+
+	t.Run("a large number the draft did not touch keeps every digit", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, widgetGVK,
+			widgetYAML(1, "blue"), widgetYAML(1, "green"), widgetYAML(1234567890123456789, "blue"))
+
+		require.NoError(t, err)
+		size, _, _ := unstructured.NestedInt64(merged.Object, "spec", "size")
+		require.Equal(t, int64(1234567890123456789), size)
+	})
+}
+
+// A strategic merge patch sends a PodDisruptionBudget's selector whole, edited or
+// not, so the merge must not use one.
+func TestReloadMergeOfAPodDisruptionBudgetSelector(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "policy", Version: "v1", Kind: "PodDisruptionBudget"}
+	web, api := "{matchLabels: {app: web}}", "{matchLabels: {app: api}}"
+	selectedApp := func(t *testing.T, obj *unstructured.Unstructured) string {
+		t.Helper()
+		app, _, err := unstructured.NestedString(obj.Object, "spec", "selector", "matchLabels", "app")
+		require.NoError(t, err)
+		return app
+	}
+
+	t.Run("their change to it survives your edit elsewhere", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, web), disruptionBudgetYAML(2, web), disruptionBudgetYAML(1, api))
+
+		require.NoError(t, err)
+		require.Equal(t, "api", selectedApp(t, merged))
+		minAvailable, _, _ := unstructured.NestedInt64(merged.Object, "spec", "minAvailable")
+		require.Equal(t, int64(2), minAvailable)
+	})
+
+	// The baseline holds their value once the user chose their own over it.
+	t.Run("deleting it goes through when they did not change it", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, api), disruptionBudgetYAML(1, ""), disruptionBudgetYAML(1, api))
+
+		require.NoError(t, err)
+		require.Empty(t, selectedApp(t, merged))
+	})
+
+	t.Run("their change to another label survives your edit of one", func(t *testing.T) {
+		merged, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, "{matchLabels: {app: web, tier: a}}"),
+			disruptionBudgetYAML(1, "{matchLabels: {app: db, tier: a}}"),
+			disruptionBudgetYAML(1, "{matchLabels: {app: web, tier: b}}"))
+
+		require.NoError(t, err)
+		labels, _, _ := unstructured.NestedStringMap(merged.Object, "spec", "selector", "matchLabels")
+		require.Equal(t, map[string]string{"app": "db", "tier": "b"}, labels)
+	})
+
+	t.Run("two different edits of one label conflict", func(t *testing.T) {
+		_, err := mergeReloadDraft(t, gvk,
+			disruptionBudgetYAML(1, web), disruptionBudgetYAML(1, "{matchLabels: {app: db}}"), disruptionBudgetYAML(1, api))
+
+		require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
+	})
 }
 
 // mergeReloadDraft runs the reload merge on parsed baseline, draft, and live

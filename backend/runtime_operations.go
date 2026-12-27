@@ -271,7 +271,7 @@ func (o *OperationsCoordinator) cleanUpRuntimeOperation(clusterID string, entry 
 		return
 	}
 	if err := entry.cleanup(reason); err != nil && o.logger != nil {
-		o.logger.Warn(fmt.Sprintf("Failed to clean up %s operation %s for cluster %s: %v", entry.operation.Type, entry.operation.ID, clusterID, err), logsources.App)
+		o.logger.Warn(fmt.Sprintf("Failed to clean up %s operation %s for cluster %s: %v", entry.operation.Type, entry.operation.ID, entry.operation.ClusterName, err), logsources.App, clusterID, entry.operation.ClusterName)
 	}
 }
 

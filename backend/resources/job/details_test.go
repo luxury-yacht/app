@@ -28,6 +28,24 @@ import (
 	"github.com/luxury-yacht/app/backend/testsupport"
 )
 
+// A failed Job has no completion time. Its run ended when it failed.
+func TestFailedJobStopsCountingItsDuration(t *testing.T) {
+	failed := testsupport.JobFixture("default", "report")
+	started := time.Now().Add(-3 * time.Hour)
+	failed.Status = batchv1.JobStatus{
+		Failed:    1,
+		StartTime: &metav1.Time{Time: started},
+		Conditions: []batchv1.JobCondition{{
+			Type: batchv1.JobFailed, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(started.Add(5 * time.Minute)),
+		}},
+	}
+	deps := newDeps(t, cgofake.NewClientset(failed.DeepCopy()))
+
+	detail, err := job.NewService(deps).Job(context.Background(), "default", "report")
+	require.NoError(t, err)
+	require.Equal(t, "5m", detail.Duration)
+}
+
 func TestJobServiceReturnsDetail(t *testing.T) {
 	jobObj := testsupport.JobFixture("default", "report")
 	jobObj.UID = types.UID("job-report")

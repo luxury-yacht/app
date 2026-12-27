@@ -72,7 +72,7 @@ func buildPodRow(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]
 	model := BuildResourceModel(meta.ClusterID, pod)
 	podFacts := BuildFacts(pod)
 	owner := resolvePodOwner(pod, rsMap, jobOwnerLookup)
-	cpuReq, cpuLim, memReq, memLim := computeResourceTotals(pod)
+	cpuReq, cpuLim, memReq, memLim := CalculatePodResources(*pod)
 	return streamrows.PodSummary{
 		Ref:                   model.Ref,
 		Metadata:              streamrows.NewResourceMetadata(pod),
@@ -92,10 +92,10 @@ func buildPodRow(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]
 		DirectOwnerKind:       owner.directKind,
 		DirectOwnerName:       owner.directName,
 		DirectOwnerAPIVersion: owner.directAPIVersion,
-		CPURequestMilli:       cpuReq,
-		CPULimitMilli:         cpuLim,
-		MemoryRequestBytes:    memReq,
-		MemoryLimitBytes:      memLim,
+		CPURequestMilli:       cpuReq.MilliValue(),
+		CPULimitMilli:         cpuLim.MilliValue(),
+		MemoryRequestBytes:    memReq.Value(),
+		MemoryLimitBytes:      memLim.Value(),
 	}
 }
 
@@ -135,27 +135,6 @@ func resolvePodOwner(pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup Jo
 		}
 	}
 	return resolved
-}
-
-func computeResourceTotals(pod *corev1.Pod) (cpuReq, cpuLim, memReq, memLim int64) {
-	if pod == nil {
-		return 0, 0, 0, 0
-	}
-	for _, container := range pod.Spec.Containers {
-		if cpu := container.Resources.Requests.Cpu(); cpu != nil {
-			cpuReq += cpu.MilliValue()
-		}
-		if cpu := container.Resources.Limits.Cpu(); cpu != nil {
-			cpuLim += cpu.MilliValue()
-		}
-		if mem := container.Resources.Requests.Memory(); mem != nil {
-			memReq += mem.Value()
-		}
-		if mem := container.Resources.Limits.Memory(); mem != nil {
-			memLim += mem.Value()
-		}
-	}
-	return cpuReq, cpuLim, memReq, memLim
 }
 
 func buildReplicaSetDeploymentMapForPod(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup) map[string]string {

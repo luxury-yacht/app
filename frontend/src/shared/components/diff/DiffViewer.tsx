@@ -7,6 +7,7 @@
 
 import type { DisplayDiffLine, TruncationMap } from '@shared/components/diff/diffUtils';
 import { areTruncationMapsEqual } from '@shared/components/diff/diffUtils';
+import { readAppContentRect } from '@shared/utils/appZoom';
 
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -299,7 +300,7 @@ const DiffViewer: React.FC<DiffViewerProps> = ({
       }
 
       const measure = () => {
-        const nextHeight = node.getBoundingClientRect().height;
+        const nextHeight = readAppContentRect(node).height;
         if (nextHeight <= 0) {
           return;
         }
@@ -344,7 +345,7 @@ const DiffViewer: React.FC<DiffViewerProps> = ({
 
     const updateViewport = () => {
       const nextHeight =
-        table.clientHeight || table.getBoundingClientRect().height || DIFF_DEFAULT_VIEWPORT_HEIGHT;
+        table.clientHeight || readAppContentRect(table).height || DIFF_DEFAULT_VIEWPORT_HEIGHT;
       setVirtualViewportHeight((current) =>
         Math.abs(current - nextHeight) < 0.5 ? current : nextHeight
       );

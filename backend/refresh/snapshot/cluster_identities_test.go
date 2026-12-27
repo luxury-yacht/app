@@ -253,6 +253,19 @@ func TestClusterIdentitiesQueriesAllSubjectsAndTracksSourceRemoval(t *testing.T)
 	require.Zero(t, removed.Total)
 }
 
+func TestClusterIdentitiesSortByGrantScope(t *testing.T) {
+	b, rows := identityTestBuilder()
+	for namespace, user := range map[string]string{"team-b": "alice", "team-a": "bob"} {
+		rows[rolebinding.Identity.GVR()] = append(rows[rolebinding.Identity.GVR()], identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: namespace},
+			Subjects:   []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: user}},
+		}))
+	}
+	payload := identityTestBuild(t, b, context.Background(), "?limit=10&sort=grantScopes&sortDirection=asc")
+	require.Len(t, payload.Rows, 2)
+	require.Equal(t, []string{"bob", "alice"}, []string{payload.Rows[0].Name, payload.Rows[1].Name})
+}
+
 func TestClusterIdentitiesPermissionAndReadinessStayPartial(t *testing.T) {
 	b, rows := identityTestBuilder()
 	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor,

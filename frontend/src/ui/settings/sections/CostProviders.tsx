@@ -16,8 +16,11 @@ import {
   reorderCostProviders,
   saveCostProvider,
 } from '@core/settings/costProviders';
-import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
-import { resolveClusterMeta } from '@modules/kubernetes/config/kubeconfigSelection';
+import { useKubeconfigsByClusterId } from '@modules/kubernetes/config/KubeconfigContext';
+import {
+  clusterLabels,
+  kubeconfigSelectionText,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { DeleteIcon, EditIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
@@ -77,18 +80,16 @@ function useCostProviderSettings() {
 
 /** Each kubeconfig context's cluster ID and name. */
 function useClusterNames(): Map<string, string> {
-  const { kubeconfigs } = useKubeconfig();
-  return useMemo(
-    () =>
-      new Map(
-        kubeconfigs.map((config) => {
-          const meta = resolveClusterMeta(`${config.path}:${config.context}`, kubeconfigs);
-          return [meta.id, meta.name];
-        })
-      ),
-    [kubeconfigs]
-  );
+  const kubeconfigs = useKubeconfigsByClusterId();
+  return useMemo(() => {
+    const selections = [...kubeconfigs.values()].map(kubeconfigSelectionText);
+    const labels = [...clusterLabels(selections).values()];
+    return new Map([...kubeconfigs.keys()].map((clusterId, index) => [clusterId, labels[index]]));
+  }, [kubeconfigs]);
 }
+
+const clusterNameFor = (names: Map<string, string>, id: string): string =>
+  names.get(id) ?? `Unavailable cluster (${id})`;
 
 // Every context, then assigned clusters whose context no longer exists.
 const clusterOptionsFor = (
@@ -98,7 +99,7 @@ const clusterOptionsFor = (
   ...[...names].map(([value, label]) => ({ value, label })),
   ...(provider?.clusterIds ?? [])
     .filter((id) => !names.has(id))
-    .map((id) => ({ value: id, label: id })),
+    .map((id) => ({ value: id, label: clusterNameFor(names, id) })),
 ];
 
 /** Each cloud's providers in list order, so the first is the cloud's default. */
@@ -145,7 +146,7 @@ function ProviderCard({
   isDefault: boolean;
   clusterNames: Map<string, string>;
 }>) {
-  const clusters = (provider.clusterIds ?? []).map((id) => clusterNames.get(id) ?? id);
+  const clusters = (provider.clusterIds ?? []).map((id) => clusterNameFor(clusterNames, id));
   return (
     <div className="cost-provider-card">
       <div className="cost-provider-title">
@@ -215,6 +216,7 @@ function ProviderRow({
           <button
             type="button"
             className="settings-list-action"
+            data-row-editor-opener
             onClick={() => onEdit(provider.id)}
             aria-label="Edit provider"
             title="Edit provider"
@@ -382,6 +384,7 @@ export function CostProviders() {
             <button
               type="button"
               className="button generic settings-add-button"
+              data-row-editor-opener
               disabled={!current || clouds.length === 0}
               onClick={() => {
                 setSaveFailure(null);

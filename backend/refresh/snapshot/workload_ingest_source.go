@@ -1,25 +1,24 @@
-// Store resource versions used by snapshots that join retained ingest projections.
+// Store revisions used by snapshots that join retained ingest projections.
 package snapshot
 
 import "k8s.io/apimachinery/pkg/runtime/schema"
 
-// storeResourceVersioner exposes only the watermark required by version consumers.
-type storeResourceVersioner interface {
-	StoreResourceVersion(gvr schema.GroupVersionResource) string
+// storeRevisioner exposes only the change count required by version consumers.
+type storeRevisioner interface {
+	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
-// ingestStoreVersion returns zero for an absent source or a nonnumeric watermark.
-func ingestStoreVersion(source storeResourceVersioner, gvr schema.GroupVersionResource) uint64 {
+// ingestStoreRevision sums the change counts of the named stores: any change in
+// any of them moves the sum, where a maximum would hide the less active stores.
+// It is zero for an absent source. Read it before the rows it describes, so a
+// change landing in between makes the next read newer instead of being missed.
+func ingestStoreRevision(source storeRevisioner, gvrs ...schema.GroupVersionResource) uint64 {
 	if source == nil {
 		return 0
 	}
-	return parseSnapshotResourceVersion(source.StoreResourceVersion(gvr))
-}
-
-func maxIngestStoreVersion(source storeResourceVersioner, gvrs ...schema.GroupVersionResource) uint64 {
-	var version uint64
+	var revision uint64
 	for _, gvr := range gvrs {
-		version = max(version, ingestStoreVersion(source, gvr))
+		revision += source.StoreRevision(gvr)
 	}
-	return version
+	return revision
 }

@@ -109,11 +109,11 @@ describe('navigateToFavorite', () => {
     expect(setActiveKubeconfig).not.toHaveBeenCalled();
   });
 
-  it('does not activate a cluster for a legacy Global favorite', () => {
+  it('does not activate a cluster for a Global favorite', () => {
     const openKubeconfig = vi.fn().mockResolvedValue(undefined);
     const setActiveKubeconfig = vi.fn();
     const setPendingFavorite = vi.fn();
-    const favorite = makeFavorite({ viewType: 'cluster', view: 'fleet' });
+    const favorite = makeFavorite({ viewType: 'global', view: 'fleet' });
 
     navigateToFavorite(favorite, {
       selectedKubeconfigs: ['/kube/alpha:dev', '/kube/beta:prod'],

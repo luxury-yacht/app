@@ -1,3 +1,4 @@
+import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
 import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import { useSidebarState } from '@core/contexts/SidebarStateContext';
 import { useViewState } from '@core/contexts/ViewStateContext';
@@ -55,6 +56,7 @@ const NamespaceMetricsOwner = ({ scope }: { scope: string }) => {
 
 const GlobalViewNamespaces: React.FC = () => {
   const { selectedKubeconfigs, getClusterMeta, setActiveKubeconfig } = useKubeconfig();
+  const resolveClusterName = useClusterNameResolver();
   const { getClusterState } = useClusterLifecycle();
   const { setSelectedNamespace } = useNamespace();
   const namespaceStatesByScope = useNamespaceStatesByScope();
@@ -65,12 +67,12 @@ const GlobalViewNamespaces: React.FC = () => {
   const targets = useMemo<GlobalNamespaceTarget[]>(
     () =>
       selectedKubeconfigs.flatMap((selection) => {
-        const meta = getClusterMeta(selection);
-        return meta.id
-          ? [{ clusterId: meta.id, clusterName: meta.name || meta.id, selection }]
+        const { id: clusterId } = getClusterMeta(selection);
+        return clusterId
+          ? [{ clusterId, clusterName: resolveClusterName(clusterId) ?? clusterId, selection }]
           : [];
       }),
-    [getClusterMeta, selectedKubeconfigs]
+    [getClusterMeta, resolveClusterName, selectedKubeconfigs]
   );
 
   const denied = targets.some((target) => {

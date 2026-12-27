@@ -67,6 +67,19 @@ describe('JobTimeline', () => {
     expect(container.querySelector('.job-timeline-bar--unhealthy')).toBeTruthy();
   });
 
+  it('colors a run whose outcome is decided while its pods still stop', async () => {
+    const startTime = '2024-06-15T11:00:00Z';
+    await renderTimeline({
+      jobs: [
+        { name: 'job-completing', status: 'Completing', startTime, durationSeconds: 60 },
+        { name: 'job-failing', status: 'Failing', startTime, durationSeconds: 60 },
+      ],
+    });
+
+    expect(container.querySelectorAll('.job-timeline-bar--healthy')).toHaveLength(1);
+    expect(container.querySelectorAll('.job-timeline-bar--unhealthy')).toHaveLength(1);
+  });
+
   it('shows empty-state copy when no runs fall within the window', async () => {
     await renderTimeline({
       jobs: [

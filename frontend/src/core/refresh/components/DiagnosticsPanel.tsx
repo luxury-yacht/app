@@ -7,7 +7,7 @@
  */
 
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import './DiagnosticsPanel.css';
 import {
   resetGridTablePerformanceDiagnostics,
@@ -17,11 +17,16 @@ import { type TabDescriptor, Tabs } from '@shared/components/tabs';
 import { DockablePanel } from '@ui/dockable';
 import { useShortcut } from '@ui/shortcuts';
 import { useCapabilityDiagnostics, useUserPermissions } from '@/core/capabilities';
+import { nameClustersInText } from '@/core/cluster-workspace/clusterDisplayName';
+import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import { useViewState } from '@/core/contexts/ViewStateContext';
 import { useBrokerReadDiagnostics } from '@/core/read-diagnostics';
 import { parseClusterScope } from '@/core/refresh/clusterScope';
 import { type ScopeSelector, tryParseRefreshScope } from '@/core/refresh/scopeSelector';
-import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
+import {
+  useKubeconfig,
+  useKubeconfigsByClusterId,
+} from '@/modules/kubernetes/config/KubeconfigContext';
 import { useNamespace } from '@/modules/namespace/contexts/NamespaceContext';
 import type { NormalizedTelemetrySummary } from '../client';
 import { refreshOrchestrator } from '../orchestrator';
@@ -183,10 +188,12 @@ const formatScopeTail = (scope: string): string => {
   return trimmed;
 };
 
+type ResolveClusterName = (clusterId: string) => string;
+
 const resolveScopeDetails = (
   scope: string | undefined,
   activeClusterId: string,
-  getClusterMeta: (config: string) => { id: string; name: string }
+  resolveClusterName: ResolveClusterName
 ): { display: string; tooltip?: string; entry?: ScopeEntry } => {
   const trimmed = (scope ?? '').trim();
   if (!trimmed) {
@@ -196,16 +203,16 @@ const resolveScopeDetails = (
   if (!clusterId) {
     return { display: trimmed, tooltip: trimmed };
   }
-  const clusterName = getClusterMeta(clusterId).name || clusterId;
+  const clusterName = resolveClusterName(clusterId);
   const isActive = clusterId === activeClusterId;
   const display = isActive ? `${clusterName} (active)` : clusterName;
   const tailDisplay = formatScopeTail(scopeTail);
   if (tailDisplay) {
-    return { display: `${display} - ${tailDisplay}`, tooltip: trimmed };
+    return { display: `${display} - ${tailDisplay}`, tooltip: nameClustersInText(trimmed) };
   }
   return {
     display,
-    tooltip: trimmed,
+    tooltip: nameClustersInText(trimmed),
     entry: { label: isActive ? 'Active' : 'Background', clusterName },
   };
 };
@@ -319,7 +326,7 @@ const formatHealthLabel = (status: HealthStatus, reason: string): string =>
 const resolveBrokerReadScope = (
   scopes: string[],
   activeClusterId: string,
-  getClusterMeta: (config: string) => { id: string; name: string }
+  resolveClusterName: ResolveClusterName
 ): { display: string; tooltip?: string } => {
   const trimmedScopes = scopes.map((scope) => scope.trim()).filter(Boolean);
   const trimmed = trimmedScopes[0] ?? '';
@@ -327,7 +334,7 @@ const resolveBrokerReadScope = (
     return { display: '—' };
   }
 
-  const scopeDetails = resolveScopeDetails(trimmed, activeClusterId, getClusterMeta);
+  const scopeDetails = resolveScopeDetails(trimmed, activeClusterId, resolveClusterName);
   const recentScopeCount = trimmedScopes.length;
   if (recentScopeCount <= 1) {
     return {
@@ -338,7 +345,7 @@ const resolveBrokerReadScope = (
 
   return {
     display: `${scopeDetails.display} (+${recentScopeCount - 1} more)`,
-    tooltip: trimmedScopes.join(' || '),
+    tooltip: nameClustersInText(trimmedScopes.join(' || ')),
   };
 };
 
@@ -880,11 +887,9 @@ const buildDomainMetricsDetails = (state: DomainSnapshotState<unknown>, hasMetri
   };
 };
 
-type GetClusterMeta = (config: string) => { id: string; name: string };
-
 interface ScopedRowContext {
   selectedClusterId: string;
-  getClusterMeta: GetClusterMeta;
+  resolveClusterName: ResolveClusterName;
 }
 
 const stateLastUpdated = (state: DomainSnapshotState<unknown>): number | undefined =>
@@ -959,7 +964,7 @@ const buildPodDiagnosticsRow = (
   const scopeDetails = resolveScopeDetails(
     scope,
     context.selectedClusterId,
-    context.getClusterMeta
+    context.resolveClusterName
   );
   const roleDetails = resolveScopeRole('pods', scope);
   const countDetails = buildDiagnosticsCountDetails(payload?.rows?.length ?? 0, state, 'pods');
@@ -1076,7 +1081,7 @@ const buildContainerLogsDiagnosticsRow = (
   const scopeDetails = resolveScopeDetails(
     scope,
     context.selectedClusterId,
-    context.getClusterMeta
+    context.resolveClusterName
   );
   const healthDetails = resolveHealthDetails({
     domain: 'container-logs',
@@ -1135,7 +1140,7 @@ const buildObjectPanelDiagnosticsRow = (
   const scopeDetails = resolveScopeDetails(
     scope,
     context.selectedClusterId,
-    context.getClusterMeta
+    context.resolveClusterName
   );
   const roleDetails = resolveScopeRole(domain, scope);
   const healthDetails = resolveHealthDetails({
@@ -1274,7 +1279,16 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
   const capabilityDiagnostics = useCapabilityDiagnostics();
   const { viewType, activeClusterTab, activeNamespaceTab } = useViewState();
   const { selectedNamespace } = useNamespace();
-  const { selectedClusterId, getClusterMeta } = useKubeconfig();
+  const { selectedClusterId } = useKubeconfig();
+  const kubeconfigsByClusterId = useKubeconfigsByClusterId();
+  const resolveOpenClusterName = useClusterNameResolver();
+  const resolveClusterName = useCallback<ResolveClusterName>(
+    (clusterId) =>
+      resolveOpenClusterName(clusterId) ||
+      kubeconfigsByClusterId.get(clusterId)?.context ||
+      clusterId,
+    [kubeconfigsByClusterId, resolveOpenClusterName]
+  );
   const [diagnosticsClock, setDiagnosticsClock] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1319,7 +1333,11 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
       .filter(({ domain, state }) => !isTransientResourceTableQueryScope(domain, state.scope))
       .map<DiagnosticsRow>(({ domain, state, label, hasMetrics }) => {
         const effectiveScope = state.scope;
-        const scopeDetails = resolveScopeDetails(effectiveScope, selectedClusterId, getClusterMeta);
+        const scopeDetails = resolveScopeDetails(
+          effectiveScope,
+          selectedClusterId,
+          resolveClusterName
+        );
         const roleDetails = resolveScopeRole(domain, effectiveScope);
         const telemetryDetails = buildDomainTelemetryDetails({
           domain,
@@ -1404,7 +1422,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
         };
       });
 
-    const scopedRowContext = { selectedClusterId, getClusterMeta };
+    const scopedRowContext = { selectedClusterId, resolveClusterName };
     const podRows = podScopeEntries.map((entry) => buildPodDiagnosticsRow(entry, scopedRowContext));
 
     const logRows = containerLogsScopeEntries.map((entry) => {
@@ -1477,7 +1495,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
     telemetrySummary,
     resourceStreamStats,
     selectedClusterId,
-    getClusterMeta,
+    resolveClusterName,
   ]);
 
   // Idle scopes nobody uses are noise; an idle scope a live stream serves is in use.
@@ -1493,10 +1511,10 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
       if (!row.clusterId || names[row.clusterId]) {
         return;
       }
-      names[row.clusterId] = getClusterMeta(row.clusterId)?.name || row.clusterId;
+      names[row.clusterId] = resolveClusterName(row.clusterId);
     });
     return names;
-  }, [filteredRows, getClusterMeta]);
+  }, [filteredRows, resolveClusterName]);
 
   // Cluster Data is the demand side: cluster -> domain -> scope, with the
   // domain's transport and callers folded in as columns on the domain row.
@@ -1691,9 +1709,9 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
     () =>
       buildBrokerReadRows(
         brokerReadDiagnostics.filter((entry) => entry.adapter !== 'refresh-domain'),
-        (scopes) => resolveBrokerReadScope(scopes, selectedClusterId, getClusterMeta)
+        (scopes) => resolveBrokerReadScope(scopes, selectedClusterId, resolveClusterName)
       ),
-    [brokerReadDiagnostics, getClusterMeta, selectedClusterId]
+    [brokerReadDiagnostics, resolveClusterName, selectedClusterId]
   );
 
   const connectionsSummary = useMemo(

@@ -40,7 +40,6 @@ import { getKindColorClass } from '@shared/utils/kindBadgeColors';
 import type { DockPosition } from '@ui/dockable';
 import { getGroupForPanel, getGroupTabs } from '@ui/dockable/tabGroupState';
 import type { GroupKey } from '@ui/dockable/tabGroupTypes';
-import { resetRefreshDomain } from '@/core/data-access';
 import { failureMessage, type RefreshFailure } from '@/core/refresh/refreshFailure';
 import { buildObjectDetailModel } from './Details/objectDetailModel';
 
@@ -109,14 +108,11 @@ function ObjectPanel({
   const tabTitle = objectData?.name?.trim() || 'Object';
   const tabKindClass = getKindColorClass(objectData?.kind || objectData?.kindAlias || '');
 
-  // Resource-deleted is panel lifecycle state (the object vanished out from
-  // under us, or a user delete closed the panel) — it is local because it
-  // resets correctly on the unmount/remount caused by cluster switching. All
-  // action execution + modals now live in the shared object action controller
-  // (via ActionsMenu), so the panel no longer carries action/modal flags. The
-  // active sub-tab lives in ObjectPanelStateContext so it survives remount.
-  const [resourceDeleted, setResourceDeleted] = useState(false);
-  const [deletedResourceName, setDeletedResourceName] = useState('');
+  // The object this panel found deleted, by its identity key. All action
+  // execution + modals live in the shared object action controller (via
+  // ActionsMenu), so the panel carries no action/modal flags. The active
+  // sub-tab lives in ObjectPanelStateContext so it survives remount.
+  const [deletedIdentityKey, setDeletedIdentityKey] = useState<string | null>(null);
   const activeTab: ViewType = useObjectPanelActiveTab(panelId) ?? 'details';
 
   // Metrics are collected for the panel's whole life, whatever tab it shows and even behind
@@ -162,31 +158,19 @@ function ObjectPanel({
     bestPractices,
     permissions,
     detailsLoading,
+    detailsReady,
     detailsError,
     fetchResourceDetails,
   } = useObjectPanelRefresh({
     detailScope,
     isOpen: isActiveTab,
-    resourceDeleted,
   });
 
   // Both keys carry cluster + full GVK + namespace/name; keep the panel key
   // when an unsupported resource has no detail scope.
   const objectIdentityKey = detailScope ?? panelId;
 
-  const previousIdentityRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!objectIdentityKey) {
-      return;
-    }
-    if (previousIdentityRef.current !== objectIdentityKey) {
-      previousIdentityRef.current = objectIdentityKey;
-      if (resourceDeleted) {
-        setResourceDeleted(false);
-        setDeletedResourceName('');
-      }
-    }
-  }, [objectIdentityKey, resourceDeleted]);
+  const resourceDeleted = deletedIdentityKey === objectIdentityKey;
 
   // Only a NotFound that names this exact object means it was deleted; a
   // related lookup's NotFound carries no reference.
@@ -195,17 +179,15 @@ function ObjectPanel({
     [detailsError, objectRef]
   );
 
+  // Each poll clears the last error before its answer lands, so the object
+  // counts as deleted until a read finds it again.
   useEffect(() => {
-    if (!isNotFoundError || resourceDeleted) {
-      return;
+    if (isNotFoundError) {
+      setDeletedIdentityKey(objectIdentityKey);
+    } else if (detailsReady) {
+      setDeletedIdentityKey(null);
     }
-    setResourceDeleted(true);
-    setDeletedResourceName(objectData?.name ?? '');
-    if (detailScope) {
-      // Lands once the details lease releases (the deleted panel stops leasing).
-      resetRefreshDomain('object-details', detailScope);
-    }
-  }, [detailScope, isNotFoundError, objectData?.name, resourceDeleted]);
+  }, [detailsReady, isNotFoundError, objectIdentityKey]);
 
   // Wrap setObjectPanelActiveTab into a panelId-bound callback so the hook
   // doesn't have to know about panel identity. The wrapper is stable
@@ -289,7 +271,7 @@ function ObjectPanel({
       namespaceSpec: capabilityStates.removeNamespaceFinalizer,
     },
     resourceDeleted,
-    deletedResourceName,
+    deletedResourceName: objectData?.name ?? '',
     onAfterDelete: close,
     onAfterAction: handleAfterAction,
   };
@@ -351,7 +333,7 @@ function ObjectPanel({
             helmScope={helmScope}
             objectData={objectData}
             resourceDeleted={resourceDeleted}
-            deletedResourceName={deletedResourceName}
+            deletedResourceName={objectData?.name ?? ''}
             onClosePanel={close}
             panelId={panelId}
           />

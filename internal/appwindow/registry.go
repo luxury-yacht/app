@@ -25,6 +25,7 @@ type lifecycleBackend interface {
 	PersistRestartSelection()
 	HoldRestartSelection()
 	NamedWorkspaceAvailableClusters() ([]string, error)
+	ClusterLabel(clusterID string) string
 	SeedNamedWorkspaceWindow(string, []string, string) error
 	WriteRestartSelectionOf(...string)
 	ResolveNamedWorkspaceGeometry(panelwindow.NamedWorkspaceGeometry) (panelwindow.WindowBounds, bool)

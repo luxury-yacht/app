@@ -42,6 +42,7 @@ import {
   tabTransferRequestFromDragPayload,
   tornOffTabSnapshot,
 } from './tabTransfer';
+import { useActivateCluster } from './useActivateCluster';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { useRestoreWorkspacePanels } from './useRestoreWorkspacePanels';
 
@@ -379,25 +380,14 @@ function WorkspaceObjectRouteCoordinator({
 }>) {
   const { getOwnedPanel, showObjectPanelView } = useObjectPanelState();
   const restoreWorkspacePanels = useRestoreWorkspacePanels();
-  const { selectedKubeconfigs, getClusterMeta, setActiveKubeconfig, selectedClusterId } =
-    useKubeconfig();
+  const { selectedClusterId } = useKubeconfig();
   const { tabGroups, focusPanel, detachPanelGroup, discardPanelLayouts } =
     useDockablePanelContext();
   const guards = usePanelLifecycleGuardRegistry();
   const removeLocalTabs = useRemoveWorkspacePanels();
   const sync = usePanelWorkspaceSync();
   const flushPublication = sync.flush;
-  const activateCluster = useCallback(
-    (clusterId: string) => {
-      const selection = selectedKubeconfigs.find(
-        (candidate) => getClusterMeta(candidate).id === clusterId
-      );
-      if (selection) {
-        setActiveKubeconfig(selection);
-      }
-    },
-    [selectedKubeconfigs, getClusterMeta, setActiveKubeconfig]
-  );
+  const activateCluster = useActivateCluster();
   useEffect(() => {
     for (const snapshot of pendingAutoFloatRollbacks) {
       restoreWorkspacePanels(snapshot, 'right');

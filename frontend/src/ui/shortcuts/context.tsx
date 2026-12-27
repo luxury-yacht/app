@@ -70,6 +70,8 @@ export interface KeyboardSurfaceOptions {
   blocking?: boolean;
   captureWhenActive?: boolean;
   suppressShortcuts?: boolean;
+  /** While active, takes keys ahead of whatever has focus, inside this surface or not. */
+  ownsAllKeys?: boolean;
   onApplicationMenuShortcut?: (event: KeyboardEvent, command?: string) => void;
   onKeyDown?: (event: KeyboardEvent) => KeyboardSurfaceKeyResult;
   onEscape?: (event: KeyboardEvent) => KeyboardSurfaceKeyResult;
@@ -83,6 +85,7 @@ interface RegisteredKeyboardSurface extends KeyboardSurfaceOptions {
   blocking: boolean;
   captureWhenActive: boolean;
   suppressShortcuts: boolean;
+  ownsAllKeys: boolean;
   registeredAt: number;
 }
 
@@ -164,6 +167,19 @@ type TextEntryElement = HTMLInputElement | HTMLTextAreaElement;
 const isTextEntryElement = (element: Element | null): element is TextEntryElement =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
+/** The text selected inside a field, or null. A password is never copied. */
+const textEntrySelection = (element: TextEntryElement): string | null => {
+  if (element instanceof HTMLInputElement && element.type === 'password') {
+    return null;
+  }
+  return element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0) || null;
+};
+
+/** The text Copy takes when element is the one acted on. */
+export const selectedTextFor = (element: Element | null): string | null =>
+  (isTextEntryElement(element) ? textEntrySelection(element) : null) ??
+  deriveCopyText(window.getSelection());
+
 export const applySelectAll = (selection: Selection | null, activeElement: Element | null) => {
   // A text box's text is not part of the document selection, so it selects its own.
   if (isTextEntryElement(activeElement)) {
@@ -188,13 +204,12 @@ const cutTextEntrySelection = (element: TextEntryElement): boolean => {
   if (element.readOnly || element.disabled) {
     return false;
   }
-  const start = element.selectionStart;
-  const end = element.selectionEnd;
-  if (start === null || end === null || start === end) {
+  const text = textEntrySelection(element);
+  if (!text) {
     return false;
   }
-  void writeClipboardText(element.value.slice(start, end));
-  element.setRangeText('', start, end, 'end');
+  void writeClipboardText(text);
+  element.setRangeText('');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 };
@@ -243,9 +258,15 @@ const pasteIntoTextEntry = (element: TextEntryElement, text: string): boolean =>
   if (element.readOnly || element.disabled) {
     return false;
   }
-  const start = element.selectionStart ?? element.value.length;
+  if (element.selectionStart === null) {
+    // A checkbox, slider or similar holds no text.
+    return false;
+  }
+  const start = element.selectionStart;
   const end = element.selectionEnd ?? start;
-  element.setRangeText(text, start, end, 'end');
+  // A one-line field drops line breaks, but would still count them for the caret.
+  const kept = element instanceof HTMLInputElement ? text.replace(/[\r\n]/g, '') : text;
+  element.setRangeText(kept, start, end, 'end');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 };
@@ -447,6 +468,24 @@ const routeKeyboardEvent = (event: KeyboardEvent, context: KeyboardEventRoutingC
   dispatchShortcut(event, shortcut);
 };
 
+/**
+ * Offers a key to a menu that left focus in the field it acts on, before the field
+ * sees it. A key the menu has no use for goes no further, so it can't type there.
+ * Command and Control combinations go on to their usual owners.
+ */
+const routeKeyToOwner = (event: KeyboardEvent, context: KeyboardEventRoutingContext) => {
+  if (event.key === 'Tab') {
+    if (!event.ctrlKey && !event.altKey && !event.metaKey) {
+      dispatchKeyThroughSurfaces(event, context.getSurfaceCandidates(event.target));
+    }
+    return;
+  }
+  routeKeyboardEvent(event, context);
+  if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey) {
+    claimKeyboardEvent(event, true);
+  }
+};
+
 export function KeyboardProvider({ children, disabled = false }: Readonly<KeyboardProviderProps>) {
   useKeyboardFocusIndicator();
   const [shortcuts, setShortcuts] = useState<ShortcutMap>(new Map());
@@ -521,6 +560,10 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
     (target: EventTarget | null): RegisteredKeyboardSurface[] => {
       const targetElement = resolveEventElement(target);
       const orderedSurfaces = getOrderedSurfaces();
+      const keyOwner = orderedSurfaces.find((surface) => surface.ownsAllKeys);
+      if (keyOwner) {
+        return [keyOwner];
+      }
 
       if (targetElement) {
         const containingSurfaces = orderedSurfaces.filter((surface) =>
@@ -559,6 +602,7 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       blocking: surface.blocking ?? false,
       captureWhenActive: surface.captureWhenActive ?? false,
       suppressShortcuts: surface.suppressShortcuts ?? false,
+      ownsAllKeys: surface.ownsAllKeys ?? false,
       registeredAt: surfaceIdCounter.current,
     });
     return id;
@@ -620,16 +664,31 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       return;
     }
 
+    const isOwned = (event: KeyboardEvent) =>
+      getSurfaceCandidates(event.target)[0]?.ownsAllKeys === true;
+
+    const handleOwnedKeyDown = (event: KeyboardEvent) => {
+      if (isOwned(event)) {
+        routeKeyToOwner(event, { getSurfaceCandidates, shortcuts });
+      }
+    };
+
     const handleCapturedTabKeyDown = (event: KeyboardEvent) => {
       routeTabKey(event, { getSurfaceCandidates, shortcuts }, hasActiveBlockingSurface());
     };
 
-    const handleKeyDown = (event: KeyboardEvent) =>
-      routeKeyboardEvent(event, { getSurfaceCandidates, shortcuts });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isOwned(event)) {
+        routeKeyboardEvent(event, { getSurfaceCandidates, shortcuts });
+      }
+    };
 
+    // On window, so it runs before a dialog's focus trap on document.
+    window.addEventListener('keydown', handleOwnedKeyDown, true);
     document.addEventListener('keydown', handleCapturedTabKeyDown, true);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.removeEventListener('keydown', handleOwnedKeyDown, true);
       document.removeEventListener('keydown', handleCapturedTabKeyDown, true);
       document.removeEventListener('keydown', handleKeyDown);
     };
@@ -641,7 +700,7 @@ export function KeyboardProvider({ children, disabled = false }: Readonly<Keyboa
       if (dispatchNativeAction('copy')) {
         return;
       }
-      const text = deriveCopyText(window.getSelection());
+      const text = selectedTextFor(document.activeElement);
       if (text) {
         void writeClipboardText(text);
       }

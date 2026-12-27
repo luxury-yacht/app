@@ -1,3 +1,4 @@
+import { readAppContentRect } from '@shared/utils/appZoom';
 import { getWindowIdentity } from '@/core/desktop-runtime';
 import { requestClusterTabTransfer } from '@/core/panel-windows';
 import { ClusterPanelsMenu } from '@/core/panel-windows/ClusterPanelsMenu';
@@ -18,6 +19,7 @@ import {
   subscribeClusterTabOrder,
 } from '@core/persistence/clusterTabOrder';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
+import { clusterLabels } from '@modules/kubernetes/config/kubeconfigSelection';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import { FavoriteFilledIcon, FavoriteOutlineIcon } from '@shared/components/icons/FavoriteIcons';
 import { CloseIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
@@ -127,22 +129,13 @@ const ClusterTabs: React.FC<ClusterTabsProps> = ({ onOpenCluster }) => {
   }, []);
 
   const tabs = useMemo<ClusterTab[]>(() => {
-    // Count occurrences of each context name to detect collisions.
-    const nameCounts = new Map<string, number>();
-    selectedKubeconfigs.forEach((selection) => {
-      const meta = getClusterMeta(selection);
-      const name = meta.name || '';
-      nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
-    });
-
-    return selectedKubeconfigs.map((selection) => {
-      const meta = getClusterMeta(selection);
-      // Use filename:context format when there are name collisions.
-      const hasCollision = (nameCounts.get(meta.name || '') || 0) > 1;
-      const label = hasCollision ? meta.id || selection : meta.name || selection;
-      return { id: selection, label, selection };
-    });
-  }, [getClusterMeta, selectedKubeconfigs]);
+    const labels = clusterLabels(selectedKubeconfigs);
+    return selectedKubeconfigs.map((selection) => ({
+      id: selection,
+      label: labels.get(selection) ?? selection,
+      selection,
+    }));
+  }, [selectedKubeconfigs]);
 
   const selectionOrderIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
 
@@ -280,7 +273,7 @@ const ClusterTabs: React.FC<ClusterTabsProps> = ({ onOpenCluster }) => {
 
     const root = document.documentElement;
     const updateHeight = () => {
-      const height = tabsRef.current?.getBoundingClientRect().height ?? 0;
+      const height = tabsRef.current ? readAppContentRect(tabsRef.current).height : 0;
       root.style.setProperty('--cluster-tabs-height', `${Math.round(height)}px`);
     };
 

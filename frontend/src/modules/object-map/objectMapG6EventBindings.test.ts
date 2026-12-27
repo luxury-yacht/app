@@ -8,6 +8,7 @@ import type { Graph } from '@antv/g6';
 import { CanvasEvent, CommonEvent, EdgeEvent, NodeEvent } from '@antv/g6';
 import type { MutableRefObject } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
 import type { ObjectMapG6Palette } from './objectMapG6Data';
 import { bindObjectMapG6Events, type ObjectMapG6EventHandlers } from './objectMapG6EventBindings';
 import type { ObjectMapLayout } from './objectMapLayout';
@@ -289,6 +290,18 @@ describe('object map G6 event bindings', () => {
     expect(graph.zoomBy).toHaveBeenCalledWith(1.2, false, [100, 100]);
     expect(event.defaultPrevented).toBe(true);
     expect(onUserViewportChangeRef.current).toHaveBeenCalledTimes(1);
+    cleanup();
+  });
+
+  it('zooms the map around the cursor when the app is zoomed', () => {
+    zoomApp(2);
+    const { cleanup, container, graph } = bind();
+
+    container.dispatchEvent(
+      new WheelEvent('wheel', { cancelable: true, clientX: 110, clientY: 120, deltaY: -20 })
+    );
+
+    expect(graph.zoomBy).toHaveBeenCalledWith(1.2, false, [50, 50]);
     cleanup();
   });
 

@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readAppContentRect } from '@/shared/utils/appZoom';
 import { getContentBounds } from './dockablePanelLayout';
 import type { DockPosition } from './useDockablePanelState';
 
@@ -66,10 +67,10 @@ export function useDockablePanelMaximize(options: DockablePanelMaximizeOptions) 
       if (target) {
         maximizeTarget = target;
         // Convert target's viewport rect to content-relative coordinates
-        const targetRect = target.getBoundingClientRect();
+        const targetRect = readAppContentRect(target);
         const contentEl = document.querySelector('.content');
         if (contentEl) {
-          const contentRect = contentEl.getBoundingClientRect();
+          const contentRect = readAppContentRect(contentEl);
           setMaximizedRect(
             new DOMRect(
               targetRect.left - contentRect.left,

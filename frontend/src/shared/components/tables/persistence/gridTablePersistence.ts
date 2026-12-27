@@ -8,10 +8,10 @@
 import {
   ALL_MULTISELECT_FILTER,
   type MultiSelectFilterSelection,
-  migrateLegacyExactMultiSelectFilterSelection,
-  migrateLegacyMultiSelectFilterSelection,
   normalizeExactMultiSelectFilterSelection,
   normalizeMultiSelectFilterSelection,
+  readExactMultiSelectFilterSelection,
+  readMultiSelectFilterSelection,
 } from '@shared/components/dropdowns/multiSelectFilterSelection';
 import {
   type CustomMetadataColumnDefinition,
@@ -51,17 +51,6 @@ export interface GridTablePersistedState {
   filters?: GridTableFilterState;
   pageSize?: number;
 }
-
-interface LegacyGridTablePersistedState {
-  version: 1 | 2;
-  columnVisibility?: Record<string, boolean>;
-  columnWidths?: Record<string, ColumnWidthState>;
-  sort?: { key: string; direction: 'asc' | 'desc' | null };
-  filters?: unknown;
-  pageSize?: number;
-}
-
-type GridTablePersistedInput = GridTablePersistedState | LegacyGridTablePersistedState;
 
 export interface GridTablePersistenceKeyParts {
   clusterHash: string;
@@ -165,6 +154,8 @@ export const computeClusterHash = async (clusterIdentity: string): Promise<strin
 type GridTablePersistenceMap = Record<string, GridTablePersistedState>;
 
 let persistenceCache: GridTablePersistenceMap = {};
+// Entries a restore replaced in this window only, until their table saves them.
+const restoredKeys = new Set<string>();
 const pendingTableSaves = new Map<string, () => void>();
 
 export function registerPendingGridTableSave(key: string, save: () => void): () => void {
@@ -179,63 +170,59 @@ export function registerPendingGridTableSave(key: string, save: () => void): () 
 let hydrated = false;
 let hydrationPromise: Promise<void> | null = null;
 
-const migratePersistedQueryFacets = (
+const readPersistedQueryFacets = (
   value: unknown
 ): Record<string, MultiSelectFilterSelection> | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
-  const migrated: Record<string, MultiSelectFilterSelection> = {};
+  const facets: Record<string, MultiSelectFilterSelection> = {};
   for (const [rawKey, rawSelection] of Object.entries(value)) {
     const key = rawKey.trim();
     if (!key) {
       continue;
     }
-    const selection = migrateLegacyMultiSelectFilterSelection(rawSelection);
+    const selection = readMultiSelectFilterSelection(rawSelection);
     if (selection.mode !== 'all') {
-      migrated[key] = selection;
+      facets[key] = selection;
     }
   }
-  return Object.keys(migrated).length > 0 ? migrated : undefined;
+  return Object.keys(facets).length > 0 ? facets : undefined;
 };
 
-const migratePersistedFilters = (value: unknown): GridTableFilterState | undefined => {
+const readPersistedFilters = (value: unknown): GridTableFilterState | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
-  const legacy = value as Record<string, unknown>;
+  const saved = value as Record<string, unknown>;
   return normalizeGridTableFilterState({
-    search: typeof legacy.search === 'string' ? legacy.search : '',
-    kinds: migrateLegacyMultiSelectFilterSelection(legacy.kinds),
-    namespaces: migrateLegacyMultiSelectFilterSelection(legacy.namespaces),
-    clusters: migrateLegacyExactMultiSelectFilterSelection(legacy.clusters),
-    queryFacets: migratePersistedQueryFacets(legacy.queryFacets),
-    includeMetadata: legacy.includeMetadata === true,
+    search: typeof saved.search === 'string' ? saved.search : '',
+    kinds: readMultiSelectFilterSelection(saved.kinds),
+    namespaces: readMultiSelectFilterSelection(saved.namespaces),
+    clusters: readExactMultiSelectFilterSelection(saved.clusters),
+    queryFacets: readPersistedQueryFacets(saved.queryFacets),
+    includeMetadata: saved.includeMetadata === true,
   });
 };
 
-const migratePersistedState = (value: unknown): GridTablePersistedState | null => {
+const readPersistedState = (value: unknown): GridTablePersistedState | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
-  const input = value as GridTablePersistedInput;
-  if (input.version !== 1 && input.version !== 2 && input.version !== STORAGE_VERSION) {
+  const saved = value as GridTablePersistedState;
+  if (saved.version !== STORAGE_VERSION) {
     return null;
   }
-  const filters = migratePersistedFilters(input.filters);
-  return {
-    ...input,
-    version: STORAGE_VERSION,
-    ...(filters ? { filters } : {}),
-  } as GridTablePersistedState;
+  const filters = readPersistedFilters(saved.filters);
+  return filters ? { ...saved, filters } : saved;
 };
 
 const normalizePersistenceMap = (entries: Record<string, unknown>): GridTablePersistenceMap => {
   const normalized: GridTablePersistenceMap = {};
   Object.entries(entries).forEach(([key, value]) => {
-    const migrated = migratePersistedState(value);
-    if (migrated) {
-      normalized[key] = migrated;
+    const state = readPersistedState(value);
+    if (state) {
+      normalized[key] = state;
     }
   });
   return normalized;
@@ -281,6 +268,7 @@ export const hydrateGridTablePersistence = async (options?: { force?: boolean })
       return;
     }
     persistenceCache = await fetchGridTablePersistence();
+    restoredKeys.clear();
     hydrated = true;
   })();
 
@@ -306,6 +294,9 @@ export const loadPersistedState = (key: string | null): GridTablePersistedState 
   return state;
 };
 
+// Whether the saved table state still differs from what this window shows.
+export const isRestoredStateUnsaved = (key: string): boolean => restoredKeys.has(key);
+
 export const savePersistedState = (
   key: string | null,
   state: GridTablePersistedState | null
@@ -315,6 +306,7 @@ export const savePersistedState = (
   }
 
   persistenceCache[key] = state;
+  restoredKeys.delete(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
@@ -330,6 +322,7 @@ export const clearPersistedState = (key: string | null): void => {
   }
 
   delete persistenceCache[key];
+  restoredKeys.delete(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
@@ -345,6 +338,7 @@ export const deletePersistedStates = (keys: string[]): void => {
   }
   keys.forEach((key) => {
     delete persistenceCache[key];
+    restoredKeys.delete(key);
   });
 
   if (!desktopRuntimeAvailable()) {
@@ -358,6 +352,7 @@ export const deletePersistedStates = (keys: string[]): void => {
 export const clearAllPersistedStates = async (): Promise<number> => {
   const removed = Object.keys(persistenceCache).length;
   persistenceCache = {};
+  restoredKeys.clear();
 
   if (!desktopRuntimeAvailable()) {
     return removed;
@@ -375,13 +370,14 @@ export const clearAllPersistedStates = async (): Promise<number> => {
 // Test helper to clear cached values between runs.
 export const resetGridTablePersistenceCacheForTesting = (): void => {
   persistenceCache = {};
+  restoredKeys.clear();
   hydrated = false;
   hydrationPromise = null;
 };
 
 // Test helper to seed the cache without calling the backend.
 export const setGridTablePersistenceCacheForTesting = (
-  entries: Record<string, GridTablePersistedInput>
+  entries: Record<string, GridTablePersistedState>
 ): void => {
   persistenceCache = normalizePersistenceMap(entries);
   hydrated = true;
@@ -621,11 +617,11 @@ const normalizeStateForPersistence = <T>(
 };
 
 export const prunePersistedState = <T>(
-  persisted: GridTablePersistedInput | null | undefined,
+  persisted: GridTablePersistedState | null | undefined,
   context: GridTablePruneContext<T>
 ): GridTablePersistedState | null => {
-  const migrated = migratePersistedState(persisted);
-  return migrated ? normalizeStateForPersistence(migrated, context) : null;
+  const state = readPersistedState(persisted);
+  return state ? normalizeStateForPersistence(state, context) : null;
 };
 
 export const buildPersistedStateForSave = <T>(
@@ -647,7 +643,7 @@ export const saveSharedNamespaceFilter = (
     filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, namespaces },
   });
   const current = persistenceCache[key] ?? null;
-  if (JSON.stringify(next) === JSON.stringify(current)) {
+  if (!isRestoredStateUnsaved(key) && JSON.stringify(next) === JSON.stringify(current)) {
     return;
   }
   if (next) {
@@ -691,9 +687,17 @@ export const restoreClusterTableState = async (
 
 const installClusterTableState = async (prefix: string, normalized: GridTablePersistenceMap) => {
   await hydrateGridTablePersistence();
-  const remaining = Object.fromEntries(
-    Object.entries(persistenceCache).filter(([key]) => !key.startsWith(prefix))
-  );
+  const remaining: GridTablePersistenceMap = {};
+  for (const [key, state] of Object.entries(persistenceCache)) {
+    if (key.startsWith(prefix)) {
+      restoredKeys.add(key);
+    } else {
+      remaining[key] = state;
+    }
+  }
+  for (const key of Object.keys(normalized)) {
+    restoredKeys.add(key);
+  }
   persistenceCache = { ...remaining, ...structuredClone(normalized) };
 };
 

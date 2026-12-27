@@ -20,7 +20,7 @@ type failingSiblingRuntime struct {
 	failed <-chan struct{}
 }
 
-func (r *failingSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+func (r *failingSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 	if selection.Context == "bad" {
 		return nil, errors.New("cluster client construction failed")
 	}
@@ -48,7 +48,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			failed := make(chan struct{})
 			recordFailure := sync.OnceFunc(func() { close(failed) })
 			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(func(id string, state, _ ClusterLifecycleState) {
-				if id == "config:bad" && state == ClusterStateDisconnected {
+				if id == clusterIDOf("/tmp/config:bad") && state == ClusterStateDisconnected {
 					recordFailure()
 				}
 			})
@@ -86,28 +86,28 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			case "close":
 				w.selectedKubeconfigs = append(append([]string{}, selections...), "/tmp/config:closing")
 				w.GetClusterWorkspaceStateForWindow("app-a")
-				require.NoError(t, w.CloseClusterView("app-a", "config:closing"))
+				require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:closing")))
 			case "startup":
 				w.selectedKubeconfigs = selections
 				require.ErrorContains(t, w.connectSelectedClustersAtStartup(context.Background()), "construction failed")
 			}
 			require.True(t, w.waitForSelectionMutationIdle(time.Second))
-			require.Equal(t, ClusterStateDisconnected, app.ClusterRuntime.clusterLifecycleState("config:bad"))
+			require.Equal(t, ClusterStateDisconnected, app.ClusterRuntime.clusterLifecycleState(clusterIDOf("/tmp/config:bad")))
 			require.Eventually(t, func() bool {
-				return app.ClusterRuntime.clusterLifecycleState("config:good") == ClusterStateReady
+				return app.ClusterRuntime.clusterLifecycleState(clusterIDOf("/tmp/config:good")) == ClusterStateReady
 			}, time.Second, time.Millisecond, "a sibling failure must not cancel healthy client construction or block refresh publication")
-			require.Equal(t, http.StatusOK, namespacePublicationResponse(app.Refresh, "config:good").Code)
+			require.Equal(t, http.StatusOK, namespacePublicationResponse(app.Refresh, clusterIDOf("/tmp/config:good")).Code)
 			require.ElementsMatch(t, selections, w.GetSelectedKubeconfigs(), "failure must preserve admitted tabs")
 			// Closing the only serving tab must retire its routes even when every
 			// remaining client build fails again.
 			w.GetClusterWorkspaceStateForWindow("app-a")
-			require.NoError(t, w.CloseClusterView("app-a", "config:good"))
+			require.NoError(t, w.CloseClusterView("app-a", clusterIDOf("/tmp/config:good")))
 			require.True(t, w.waitForSelectionMutationIdle(time.Second))
 			require.Equal(t, []string{"/tmp/config:bad"}, w.GetSelectedKubeconfigs())
-			require.Nil(t, app.Refresh.getRefreshSubsystem("config:good"))
-			require.Nil(t, app.ClusterRuntime.clusterClientsForID("config:good"))
-			require.Equal(t, http.StatusServiceUnavailable, namespacePublicationResponse(app.Refresh, "config:good").Code)
-			require.Equal(t, ClusterStateDisconnected, app.ClusterRuntime.clusterLifecycleState("config:bad"))
+			require.Nil(t, app.Refresh.getRefreshSubsystem(clusterIDOf("/tmp/config:good")))
+			require.Nil(t, app.ClusterRuntime.clusterClientsForID(clusterIDOf("/tmp/config:good")))
+			require.Equal(t, http.StatusServiceUnavailable, namespacePublicationResponse(app.Refresh, clusterIDOf("/tmp/config:good")).Code)
+			require.Equal(t, ClusterStateDisconnected, app.ClusterRuntime.clusterLifecycleState(clusterIDOf("/tmp/config:bad")))
 		})
 	}
 }
@@ -118,7 +118,7 @@ func TestClusterClientTimeoutLeavesFailedTabDisconnected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{meta: ClusterMeta{ID: "slow"}}
-	err := app.ClusterRuntime.createClusterClients(ctx, []clusterClientCreateTask{task}, func(ctx context.Context, _ kubeconfigSelection, _ ClusterMeta) (*clusterClients, error) {
+	err := app.ClusterRuntime.createClusterClient(ctx, task, func(ctx context.Context, _ kubeconfigReading, _ ClusterMeta) (*clusterClients, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})

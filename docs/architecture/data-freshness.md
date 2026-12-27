@@ -240,8 +240,10 @@ Payload shape and presentation: [resource-metrics.md](resource-metrics.md).
   stream start retries on its own timer (1 s doubling to 30 s). One scope's
   failures never delay another's reads. A poll that outlives its contract
   timeout is a failed read (`TimeoutError`) and backs off like any other; a
-  read its owner cancels (release, kubeconfig or selection change, view reset,
-  foreground activation) records nothing.
+  read its owner cancels (release, kubeconfig change, view reset, foreground
+  activation) records nothing. A selection or kubeconfig change drops the answers
+  already on their way, because they may come from the services it replaces, and
+  asks those scopes again once.
 - Foreground activation is a per-cluster dispatch boundary. Beginning it stops
   that cluster's streams and aborts its in-flight snapshots before the backend
   replaces or re-warms producers. Visible leased work is replayed afterwards

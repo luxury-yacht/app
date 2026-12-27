@@ -164,7 +164,21 @@ func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[strin
 	if revision != finalRevision {
 		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("panels changed during workspace capture")
 	}
+	workspace.ClusterLabels = r.savedClusterLabels(workspace)
 	return workspace, nil
+}
+
+func (r *Registry) savedClusterLabels(workspace panelwindow.NamedWorkspace) map[string]string {
+	labels := make(map[string]string)
+	for _, window := range workspace.AppWindows {
+		for _, tab := range window.ClusterTabs {
+			labels[tab.ClusterID] = r.backend.ClusterLabel(tab.ClusterID)
+		}
+	}
+	for _, panel := range workspace.PanelWindows {
+		labels[panel.Group.ClusterID] = r.backend.ClusterLabel(panel.Group.ClusterID)
+	}
+	return labels
 }
 
 func (r *Registry) readNamedWorkspaceWindows(apps, panels []string, views map[string]panelwindow.NamedWorkspaceAppView) (panelwindow.NamedWorkspace, error) {

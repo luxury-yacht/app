@@ -19,6 +19,7 @@ import (
 	cgotesting "k8s.io/client-go/testing"
 
 	"github.com/luxury-yacht/app/backend/resources/common"
+	"github.com/stretchr/testify/require"
 )
 
 func newResourcePermissionFixture(clusterID string, client *cgofake.Clientset, dynamicClient *dynamicfake.FakeDynamicClient) *resourceGatewayFixture {
@@ -186,34 +187,58 @@ func TestDrainPodPermissionFollowsEvictionSupport(t *testing.T) {
 	}
 }
 
-func TestCancelDrainNodeJobRequiresNodeMaintenancePermission(t *testing.T) {
+// The account can have lost its permissions since the drain began, or the kubeconfig can
+// name another server by now. Pods must not be evicted on because of that.
+func TestRunningDrainCanBeCancelledWithoutPermission(t *testing.T) {
 	const clusterID = "cluster-cancel-denied"
 	const nodeName = "worker-cancel-denied"
 	client := cgofake.NewClientset(&corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: nodeName},
 	})
 	denySelfSubjectAccessReviews(client, "no node maintenance")
-
 	fixture := newResourcePermissionFixture(clusterID, client, nil)
+	job := fixture.nodeMaintenance.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	stopped := false
+	fixture.nodeMaintenance.RegisterCancel(job.ID, func() { stopped = true })
 
-	job := fixture.nodeMaintenance.StartDrainForCluster(
-		nodeName,
-		DrainNodeOptions{},
-		clusterID,
-		clusterID,
-	)
-	err := fixture.gateway.operations.CancelDrainNodeJob(clusterID, job.ID)
-	if err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("expected permission denial, got %v", err)
-	}
+	require.Error(t, fixture.gateway.operations.CancelDrainNodeJob("another-cluster", job.ID))
+	require.False(t, stopped)
+	require.NoError(t, fixture.gateway.operations.CancelDrainNodeJob(clusterID, job.ID))
+	require.True(t, stopped)
+}
 
-	stored, ok := fixture.nodeMaintenance.JobForCluster(job.ID, clusterID)
-	if !ok {
-		t.Fatal("expected drain job to remain in the store")
-	}
-	if stored.Status != nodemaintenance.DrainStatusRunning {
-		t.Fatalf("expected job to remain running after denied cancel, got %s", stored.Status)
-	}
+// The app keeps its drains itself, so they can be read whatever their cluster answers. A
+// window reads them again whenever the running operations are published.
+func TestNodeDrainsAreReadFromTheAppAfterEachChange(t *testing.T) {
+	const clusterID, nodeName = "cluster-drains", "worker-a"
+	store := nodemaintenance.NewStore(5)
+	var published []string
+	var operations *OperationsCoordinator
+	operations = NewOperationsCoordinator(OperationsCoordinatorDependencies{
+		DrainStore: store,
+		EmitEvent: func(name string, _ ...interface{}) {
+			if name == runtimeOperationsListEventName {
+				published = append(published, string(operations.ListNodeDrains(clusterID, nodeName).Drains[0].Status))
+			}
+		},
+	})
+	older := store.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	older.Complete(nodemaintenance.DrainStatusSucceeded, "")
+	store.StartDrainForCluster(nodeName, DrainNodeOptions{}, "another-cluster", "")
+	store.StartDrainForCluster("worker-b", DrainNodeOptions{}, clusterID, clusterID)
+
+	job := store.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	require.True(t, operations.registerDrainOperation(job, operations.clusterOperationEpoch(clusterID)))
+	require.NoError(t, operations.CancelDrainNodeJob(clusterID, job.ID))
+	job.Complete(nodemaintenance.DrainStatusCancelled, "")
+	operations.unregisterRuntimeOperation(job.ID)
+
+	require.Equal(t, []string{"running", "canceling", "cancelled"}, published)
+	listed := operations.ListNodeDrains(clusterID, "Worker-A")
+	require.Len(t, listed.Drains, 2)
+	require.ElementsMatch(t, []string{older.ID, job.ID}, []string{listed.Drains[0].ID, listed.Drains[1].ID})
+	_, version := store.Snapshot(clusterID, nodeName)
+	require.Equal(t, version, listed.Version, "a snapshot of the cluster must be comparable")
 }
 
 func seedDrainEvictionDiscovery(t *testing.T, client *cgofake.Clientset, supported bool) {

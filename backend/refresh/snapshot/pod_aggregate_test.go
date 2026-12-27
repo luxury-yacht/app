@@ -211,35 +211,10 @@ func oraclePodAggregate(pod *corev1.Pod, rsLister appslisters.ReplicaSetLister) 
 		StatusPresentation: podres.BuildResourceModel("", pod).Status.Presentation,
 	}
 
-	// Regular-container resource sums (cluster_overview.go / nodes.go / workloads).
-	for _, c := range pod.Spec.Containers {
-		if cpu := c.Resources.Requests.Cpu(); cpu != nil {
-			agg.CPURequestMilli += cpu.MilliValue()
-		}
-		if cpu := c.Resources.Limits.Cpu(); cpu != nil {
-			agg.CPULimitMilli += cpu.MilliValue()
-		}
-		if mem := c.Resources.Requests.Memory(); mem != nil {
-			agg.MemRequestBytes += mem.Value()
-		}
-		if mem := c.Resources.Limits.Memory(); mem != nil {
-			agg.MemLimitBytes += mem.Value()
-		}
-	}
-	// Init-container resource sums, kept separate.
-	for _, c := range pod.Spec.InitContainers {
-		if cpu := c.Resources.Requests.Cpu(); cpu != nil {
-			agg.InitCPURequestMilli += cpu.MilliValue()
-		}
-		if cpu := c.Resources.Limits.Cpu(); cpu != nil {
-			agg.InitCPULimitMilli += cpu.MilliValue()
-		}
-		if mem := c.Resources.Requests.Memory(); mem != nil {
-			agg.InitMemRequestBytes += mem.Value()
-		}
-		if mem := c.Resources.Limits.Memory(); mem != nil {
-			agg.InitMemLimitBytes += mem.Value()
-		}
+	if !podres.Finished(pod) {
+		cpuRequest, cpuLimit, memRequest, memLimit := podres.CalculatePodResources(*pod)
+		agg.CPURequestMilli, agg.CPULimitMilli = cpuRequest.MilliValue(), cpuLimit.MilliValue()
+		agg.MemRequestBytes, agg.MemLimitBytes = memRequest.Value(), memLimit.Value()
 	}
 
 	facts := podres.BuildFacts(pod)

@@ -4,13 +4,16 @@ import (
 	"encoding/gob"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/podcontainers"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/kubectl/pkg/util/qos"
@@ -46,12 +49,55 @@ type JoinInputs struct {
 	// PodLabels are the labels its pods carry, which Services and budgets
 	// select: the template's, or a pod's own.
 	PodLabels map[string]string
-	// Unprobed names the containers when none of them has a readiness probe;
-	// it is empty when one does, since that probe gates the pod's readiness.
+	// Unprobed names the regular and sidecar containers when none of them has a
+	// readiness probe; it is empty when one does, since that probe gates the
+	// pod's readiness.
 	Unprobed string
 	// Replicas is the desired replica count of a Deployment or StatefulSet,
 	// whose pods a node drain evicts; zero for other kinds.
 	Replicas int32
+	// OrdinalPods is set for a StatefulSet, whose pods each carry labels of
+	// their own on top of PodLabels.
+	OrdinalPods *OrdinalPods
+}
+
+// OrdinalPods numbers a StatefulSet's pods: Replicas of them, from Start.
+// Kubernetes labels each with its name and index, so a Service can select one.
+type OrdinalPods struct {
+	SetName string
+	Start   int32
+}
+
+// SelectedBy reports whether a selector matches any of the object's pods.
+func (j JoinInputs) SelectedBy(selector labels.Selector) bool {
+	if selector.Matches(labels.Set(j.PodLabels)) {
+		return true
+	}
+	ordinal, ok := j.selectedOrdinal(selector)
+	if !ok {
+		return false
+	}
+	index := strconv.Itoa(ordinal)
+	podLabels := labels.Merge(j.PodLabels, labels.Set{
+		appsv1.StatefulSetPodNameLabel: j.OrdinalPods.SetName + "-" + index,
+		appsv1.PodIndexLabel:           index,
+	})
+	return selector.Matches(podLabels)
+}
+
+// selectedOrdinal is the one StatefulSet pod a selector asks for by the pod's
+// own name or index, when the StatefulSet runs that pod.
+func (j JoinInputs) selectedOrdinal(selector labels.Selector) (int, bool) {
+	if j.OrdinalPods == nil {
+		return 0, false
+	}
+	index, found := selector.RequiresExactMatch(appsv1.PodIndexLabel)
+	if name, byName := selector.RequiresExactMatch(appsv1.StatefulSetPodNameLabel); byName {
+		index, found = strings.CutPrefix(name, j.OrdinalPods.SetName+"-")
+	}
+	ordinal, err := strconv.Atoi(index)
+	first := int(j.OrdinalPods.Start)
+	return ordinal, found && err == nil && ordinal >= first && ordinal < first+int(j.Replicas)
 }
 
 // PodSelector is the pod selector a Service routes traffic by or a
@@ -167,10 +213,20 @@ func checkReplicated(meta *metav1.ObjectMeta, spec *corev1.PodSpec, replicas *in
 	return result
 }
 
+// checkStatefulSet also records how the set numbers its pods.
+func checkStatefulSet(set *appsv1.StatefulSet) Result {
+	result := checkReplicated(&set.Spec.Template.ObjectMeta, &set.Spec.Template.Spec, set.Spec.Replicas)
+	result.Join.OrdinalPods = &OrdinalPods{SetName: set.Name}
+	if set.Spec.Ordinals != nil {
+		result.Join.OrdinalPods.Start = set.Spec.Ordinals.Start
+	}
+	return result
+}
+
 func joinInputs(meta *metav1.ObjectMeta, spec *corev1.PodSpec) JoinInputs {
 	inputs := JoinInputs{PodLabels: meta.Labels}
 	names := make([]string, 0, len(spec.Containers))
-	for _, container := range spec.Containers {
+	for container := range podcontainers.LongRunning(spec) {
 		if container.ReadinessProbe != nil {
 			return inputs
 		}
@@ -201,15 +257,15 @@ func ordered(failures []Failure) Result {
 	return Result{Failures: failures}
 }
 
-// resourceFailures checks the containers the scheduler reserves resources for,
-// the regular ones, and the pod's QoS class. Pod-level requests and limits
+// resourceFailures checks the containers the scheduler reserves resources for
+// while the pod runs, the regular ones and the sidecars, and the pod's QoS class. Pod-level requests and limits
 // size every container that sets none of its own. A limit without a request
 // counts as a request: the API server sets the request to the limit when the
 // pod is created.
 func resourceFailures(spec *corev1.PodSpec) []Failure {
 	pod := sizing(spec.Resources)
 	var noMemoryLimit, noMemoryRequest, noCPURequest []string
-	for _, container := range spec.Containers {
+	for container := range podcontainers.LongRunning(spec) {
 		own := sizing(&container.Resources)
 		noMemoryLimit = appendIf(noMemoryLimit, !pod.memoryLimit && !own.memoryLimit, container.Name)
 		noMemoryRequest = appendIf(noMemoryRequest, !pod.memoryRequest && !own.memoryRequest, container.Name)
@@ -323,7 +379,7 @@ func CheckObject(obj runtime.Object) (Result, bool) {
 	case *appsv1.Deployment:
 		return checkReplicated(&typed.Spec.Template.ObjectMeta, &typed.Spec.Template.Spec, typed.Spec.Replicas), true
 	case *appsv1.StatefulSet:
-		return checkReplicated(&typed.Spec.Template.ObjectMeta, &typed.Spec.Template.Spec, typed.Spec.Replicas), true
+		return checkStatefulSet(typed), true
 	case *appsv1.DaemonSet:
 		return CheckTemplate(&typed.Spec.Template.ObjectMeta, &typed.Spec.Template.Spec), true
 	case *batchv1.Job:

@@ -161,7 +161,7 @@ export interface NamedWorkspaceWarningsEvent {
     "windowName": string;
 
     /**
-     * MissingClusters are saved clusters that are no longer available.
+     * MissingClusters names the saved clusters that are no longer available.
      */
     "missingClusters": string[] | null;
 

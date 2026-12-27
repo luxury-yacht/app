@@ -89,10 +89,10 @@ func TestDesktopNamedWorkspaceSaveKeepsPreviousSnapshotOnCaptureFailure(t *testi
 	require.NoError(t, err)
 	require.Equal(t, windows.state.AppWindows, saved.AppWindows)
 
-	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: "config:prod"}
+	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: clusterIDOf("/tmp/config:prod")}
 	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, ""))
 	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable"))
-	require.Equal(t, "config:prod", windows.reply.SelectedClusterID)
+	require.Equal(t, clusterIDOf("/tmp/config:prod"), windows.reply.SelectedClusterID)
 	require.Equal(t, "tables unavailable", windows.failure)
 
 	require.Error(t, service.OpenNamedWorkspace(ctx, "another-window", "Triage", revision))
@@ -311,11 +311,11 @@ func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T
 	app.Workspace.GetClusterWorkspaceStateForWindow("current")
 	available, err := app.Lifecycle.NamedWorkspaceAvailableClusters()
 	require.NoError(t, err)
-	require.Equal(t, []string{"config:prod", "config:stage"}, available)
-	require.Error(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{"config:invalid"}, "config:invalid"))
-	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{"config:stage"}, "config:stage"))
-	require.Equal(t, []string{"config:stage"}, app.Workspace.WindowClusterIDs("new"))
-	require.Equal(t, []string{"config:prod", "config:stage"}, app.Workspace.WindowClusterIDs("current"))
+	require.ElementsMatch(t, []string{clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")}, available)
+	require.Error(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{clusterIDOf("/tmp/config:invalid")}, clusterIDOf("/tmp/config:invalid")))
+	require.NoError(t, app.Lifecycle.SeedNamedWorkspaceWindow("new", []string{clusterIDOf("/tmp/config:stage")}, clusterIDOf("/tmp/config:stage")))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:stage")}, app.Workspace.WindowClusterIDs("new"))
+	require.Equal(t, []string{clusterIDOf("/tmp/config:prod"), clusterIDOf("/tmp/config:stage")}, app.Workspace.WindowClusterIDs("current"))
 	require.Equal(t, selections, app.Workspace.GetSelectedKubeconfigs())
 }
 
@@ -326,7 +326,7 @@ func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
-	selection, clusterID := "/tmp/config:closing", "config:closing"
+	selection, clusterID := "/tmp/config:closing", clusterIDOf("/tmp/config:closing")
 	w.selectedKubeconfigs = []string{selection}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "closing"}}
 	w.GetClusterWorkspaceStateForWindow("workspace-1")
@@ -471,42 +471,4 @@ func TestNamedWorkspaceChangesApplyOnlyToTheListedSnapshot(t *testing.T) {
 	require.Equal(t, 700, windows.opened.AppWindows[0].Geometry.Width)
 	require.NoError(t, service.DeleteNamedWorkspace(ctx, window, "Incident", replaced))
 	require.Empty(t, namedWorkspaceNames(t, NewUIStateStore()))
-}
-
-// Workspaces saved before revisions existed have none. Listing gives each its
-// own, so two of them can no longer be mistaken for each other when one is
-// deleted and the other takes its name.
-func TestNamedWorkspaceSavedBeforeRevisionsIsStampedWhenListed(t *testing.T) {
-	setTestConfigEnv(t)
-	store := NewUIStateStore()
-	sized := func(width int) NamedWorkspace {
-		return NamedWorkspace{SchemaVersion: 1, AppWindows: []NamedWorkspaceAppWindow{{
-			Geometry: panelwindow.NamedWorkspaceGeometry{WindowBounds: panelwindow.WindowBounds{Width: width, Height: 800}},
-		}}}
-	}
-	state, err := store.loadPersistenceFile()
-	require.NoError(t, err)
-	state.Workspaces = map[string]NamedWorkspace{"Legacy": sized(1200), "Other": sized(900)}
-	require.NoError(t, store.savePersistenceFile(state))
-
-	entries, err := store.ListNamedWorkspaces()
-	require.NoError(t, err)
-	require.Len(t, entries, 2)
-	legacy, other := entries[0].Revision, entries[1].Revision
-	require.NotEmpty(t, legacy)
-	require.NotEqual(t, legacy, other)
-	again, err := NewUIStateStore().ListNamedWorkspaces()
-	require.NoError(t, err)
-	require.Equal(t, entries, again, "the revisions are saved, not made up on each listing")
-
-	require.NoError(t, store.DeleteNamedWorkspace("Legacy", legacy))
-	require.NoError(t, store.RenameNamedWorkspace("Other", "Legacy", other))
-	// A dialog that listed the first "Legacy" must not reach the snapshot that
-	// now has its name.
-	_, err = store.GetNamedWorkspace("Legacy", legacy)
-	require.Error(t, err)
-	require.Error(t, store.DeleteNamedWorkspace("Legacy", legacy))
-	saved, err := store.GetNamedWorkspace("Legacy", other)
-	require.NoError(t, err)
-	require.Equal(t, 900, saved.AppWindows[0].Geometry.Width)
 }

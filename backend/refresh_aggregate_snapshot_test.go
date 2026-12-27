@@ -642,7 +642,7 @@ func TestAggregateSnapshotServiceBuildReturnsErrorWhenClusterUnavailable(t *test
 
 	snap, err := aggregate.Build(context.Background(), "namespaces", "cluster-b|")
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "cluster cluster-b not active")
+	require.NotContains(t, err.Error(), "cluster-b")
 	require.Equal(t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
 	require.Nil(t, snap)
 }

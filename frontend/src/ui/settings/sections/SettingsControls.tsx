@@ -6,6 +6,7 @@
  * Enter-to-blur commit convention) and its row, and preference commands.
  */
 
+import NumberInput from '@shared/components/inputs/NumberInput';
 import { errorHandler } from '@utils/errorHandler';
 import type { ComponentType, ReactNode } from 'react';
 import { useCallback, useState } from 'react';
@@ -114,8 +115,7 @@ function PreferenceNumberInput({
 }>) {
   const metadata = getIntegerPreferenceMetadata(prefKey);
   return (
-    <input
-      type="number"
+    <NumberInput
       id={id}
       min={metadata.min}
       max={metadata.max}

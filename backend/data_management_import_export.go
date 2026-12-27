@@ -134,6 +134,12 @@ func (c *DataManagementCoordinator) ImportFavorites() (DataManagementResult, err
 	if err != nil {
 		return DataManagementResult{}, err
 	}
+	// MIGRATION: delete with the migrateFavorites field and dependency.
+	if c.migrateFavorites != nil {
+		if err := c.migrateFavorites(document.Favorites); err != nil {
+			return DataManagementResult{}, fmt.Errorf("convert imported favorites: %w", err)
+		}
+	}
 
 	err = c.favorites.importSnapshot(document.Favorites, document.Clusters)
 	if err != nil {
@@ -294,6 +300,7 @@ func validateImportedThemes(themes []Theme) error {
 	return nil
 }
 
+// MIGRATION: delete with decodeFavoritesDataV1 and its case in decodeFavoritesDataFile.
 // favoritesDataFileV1 is the version 1 export: schema v3 favorites with one
 // table state per split-view pane.
 type favoritesDataFileV1 struct {

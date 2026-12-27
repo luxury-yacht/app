@@ -19,6 +19,10 @@ import {
 } from '@/modules/object-panel/components/ObjectPanel/Helm/helmValuesViewCache';
 import { useObjectPanelRefresh } from '@/modules/object-panel/components/ObjectPanel/hooks/useObjectPanelRefresh';
 import { discoverNodeLogs } from '@/modules/object-panel/components/ObjectPanel/NodeLogs/nodeLogsApi';
+import {
+  useYamlEditSession,
+  type YamlEditSession,
+} from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   getRequestedObjectPanelTab,
@@ -29,6 +33,7 @@ import {
   setPendingFocusRequest,
 } from '@/shared/components/tables/hooks/useGridTableExternalFocus';
 import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
+import { requireValue } from '@/test-utils/requireValue';
 import { installAppStateHarness, type MountedApp, type TestCluster } from './harness';
 
 const app = installAppStateHarness();
@@ -146,7 +151,7 @@ describe('a reused failing scope', () => {
 let shownReplicas: unknown;
 
 function OpenDetails({ detailScope }: Readonly<{ detailScope: string }>) {
-  useObjectPanelRefresh({ detailScope, isOpen: true, resourceDeleted: false });
+  useObjectPanelRefresh({ detailScope, isOpen: true });
   const details = useRefreshScopedDomain('object-details', detailScope);
   shownReplicas = (details.data as { details?: { replicas?: number } } | null)?.details?.replicas;
   return null;
@@ -374,5 +379,29 @@ describe('a reused navigation target', () => {
     podRequest();
 
     expect(peekPendingFocusRequest()).toBeNull();
+  });
+});
+
+describe('a reused panel’s YAML edit', () => {
+  const panelEdit = async (draftYaml?: string) => {
+    let session: YamlEditSession | undefined;
+    const PanelEdit = () => {
+      session = useYamlEditSession('dev:alpha|panel');
+      return null;
+    };
+    await app.render(<PanelEdit />);
+    const edit = requireValue(session, 'panel edit');
+    if (draftYaml) {
+      edit.update({ isEditing: true, draftYaml });
+    }
+    return edit.getState();
+  };
+
+  it('holds the draft being edited', async () => {
+    expect((await panelEdit('kind: Pod')).draftYaml).toBe('kind: Pod');
+  });
+
+  it('holds no draft for the same panel when nothing is edited', async () => {
+    expect((await panelEdit()).isEditing).toBe(false);
   });
 });

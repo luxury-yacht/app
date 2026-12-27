@@ -57,7 +57,6 @@ func TestReaggregateNodeSummaryMatchesFullBuild(t *testing.T) {
 			CPULimitMilli:              200,
 			MemRequestBytes:            1 << 20,
 			MemLimitBytes:              2 << 20,
-			InitCPURequestMilli:        10,
 			RestartCountContainersInit: 3,
 		},
 		{
@@ -97,6 +96,26 @@ func TestReaggregateNodeSummaryMatchesFullBuild(t *testing.T) {
 
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("reaggregated node row mismatch:\n got=%#v\nwant=%#v", got, want)
+	}
+}
+
+// A finished pod no longer uses one of the node's pod slots.
+func TestReaggregateNodeSummaryCountsOnlyUnfinishedPods(t *testing.T) {
+	pods := []streamrows.PodAggregate{
+		{Name: "running", Phase: string(corev1.PodRunning)},
+		{Name: "starting", Phase: string(corev1.PodPending)},
+		{Name: "done", Phase: string(corev1.PodSucceeded)},
+		{Name: "crashed", Phase: string(corev1.PodFailed), RestartCountContainersInit: 2},
+	}
+
+	for capacity, want := range map[string]string{"110": "2/110", "": "2"} {
+		summary := reaggregateNodeSummary(streamrows.NodeSummary{PodsCapacity: capacity}, pods, nil)
+		if summary.Pods != want {
+			t.Errorf("capacity %q: pods = %q, want %q", capacity, summary.Pods, want)
+		}
+		if summary.Restarts != 2 {
+			t.Errorf("capacity %q: restarts = %d, want 2", capacity, summary.Restarts)
+		}
 	}
 }
 

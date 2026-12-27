@@ -189,14 +189,20 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		NodeMaintenanceStore: nodeMaintenanceStore,
 		SettingsBridge:       refreshSettings,
 	})
+	favorites := NewFavoritesService()
+	uiState := NewUIStateStore()
+	// MIGRATION: delete savedData, MigrateFoundClusters, MigrateFavorites and
+	// MigrateSavedData here.
+	savedData := &savedDataMigration{
+		logger: appLogs.Logger(), clusterRuntime: clusterRuntime,
+		preferences: preferences, favorites: favorites, uiState: uiState,
+	}
 	workspace := newWorkspaceCoordinator(WorkspaceCoordinatorDependencies{
 		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace, Refresh: refresh,
 		Preferences: preferences, Operations: operations, Logger: appLogs.Logger(),
 		Context: signals.CtxOrBackground, RuntimeAvailable: signals.runtimeAvailable, EmitEvent: signals.emitEvent,
-		IsWorkspaceWindow: isWorkspaceWindow,
+		IsWorkspaceWindow: isWorkspaceWindow, MigrateFoundClusters: savedData.convertFoundClusters,
 	})
-	favorites := NewFavoritesService()
-	uiState := NewUIStateStore()
 	staticState := newStaticAppStateCleaner("luxury-yacht")
 	dataManagement := NewDataManagementCoordinator(DataManagementDependencies{
 		Preferences: preferences, Favorites: favorites, UIState: uiState,
@@ -205,7 +211,7 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		AppLogs: appLogs, DesktopShell: desktopShell,
 		RuntimeAvailable: signals.runtimeAvailable, Context: signals.CtxOrBackground,
 		WorkspaceMutation: func(name string, action func() error) error {
-			return workspace.runSelectionMutation(name, func(_ *selectionMutation) error { return action() })
+			return workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
 		ResetRuntime: func() error {
 			if err := workspace.clearKubeconfigSelection(true); err != nil {
@@ -214,11 +220,13 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 			return refresh.ResetRuntimeState()
 		},
 		SearchPathsChanged: workspace.refreshKubeconfigDiscoveryAfterSearchPathChange,
+		MigrateFavorites:   savedData.convertImportedFavorites,
 	})
 	lifecycle := newApplicationLifecycle(signals, ApplicationLifecycleDependencies{
 		DesktopShell: desktopShell, Logger: appLogs.Logger(), StartupState: staticState, Preferences: preferences,
 		ErrorReporting: errorReporting, ClusterRuntime: clusterRuntime, Refresh: refresh,
 		Workspace: workspace, Operations: operations, Updates: updates,
+		MigrateSavedData: savedData.run,
 	})
 	refresh.initGovernor()
 

@@ -26,8 +26,7 @@ interface DrainProgressCardProps {
   job: NodeMaintenanceDrainJob;
   isActive: boolean;
   onCancel?: () => void;
-  cancelDisabled?: boolean;
-  cancelDisabledReason?: string | null;
+  cancelPending?: boolean;
 }
 
 const ACTIVE_STATUSES: ReadonlySet<DrainJobStatus> = new Set<DrainJobStatus>([
@@ -35,16 +34,41 @@ const ACTIVE_STATUSES: ReadonlySet<DrainJobStatus> = new Set<DrainJobStatus>([
   'canceling',
 ]);
 
+const elapsedLabel = (progress: ReturnType<typeof deriveDrainProgress>, now: number): string => {
+  if (progress.completedAt) {
+    return `Duration ${formatElapsed(progress.completedAt - progress.startedAt)}`;
+  }
+  const timeout = progress.timeoutSeconds
+    ? ` / ${formatElapsed(progress.timeoutSeconds * 1000)}`
+    : '';
+  return `Elapsed ${formatElapsed(now - progress.startedAt)}${timeout}`;
+};
+
+function CancelDrainButton({
+  canceling,
+  onCancel,
+}: Readonly<{ canceling: boolean; onCancel: () => void }>) {
+  return (
+    <button
+      type="button"
+      className="button warning"
+      onClick={onCancel}
+      disabled={canceling}
+      data-maintenance-action="cancel-drain"
+    >
+      {canceling ? 'Canceling…' : 'Cancel Drain'}
+    </button>
+  );
+}
+
 export function DrainProgressCard({
   job,
   isActive,
   onCancel,
-  cancelDisabled,
-  cancelDisabledReason,
+  cancelPending = false,
 }: Readonly<DrainProgressCardProps>) {
   const progress = useMemo(() => deriveDrainProgress(job), [job]);
   const [now, setNow] = useState(() => Date.now());
-  const showCancel = ACTIVE_STATUSES.has(job.status) && Boolean(onCancel);
   const [detailsOpen, setDetailsOpen] = useState<boolean>(progress.hasError);
 
   useEffect(() => {
@@ -61,13 +85,6 @@ export function DrainProgressCard({
     }
   }, [progress.hasError]);
 
-  const elapsedMs = (progress.completedAt ?? now) - progress.startedAt;
-  const timeoutMs = progress.timeoutSeconds ? progress.timeoutSeconds * 1000 : undefined;
-  const timeoutLabel = timeoutMs ? ` / ${formatElapsed(timeoutMs)}` : '';
-  const elapsedLabel = progress.completedAt
-    ? `Duration ${formatElapsed(elapsedMs)}`
-    : `Elapsed ${formatElapsed(elapsedMs)}${timeoutLabel}`;
-
   return (
     <div className="drain-progress-card">
       <div className="drain-progress-card-header">
@@ -76,23 +93,15 @@ export function DrainProgressCard({
         </span>
         <div className="drain-progress-card-meta">
           <span>Started {formatTimestamp(progress.startedAt)}</span>
-          <span data-test="drain-elapsed">{elapsedLabel}</span>
+          <span data-test="drain-elapsed">{elapsedLabel(progress, now)}</span>
           <span>{phaseLabel(progress.phase, isActive)}</span>
         </div>
-        {!!showCancel && (
-          <button
-            type="button"
-            className="button warning"
-            onClick={onCancel}
-            disabled={cancelDisabled || job.status === 'canceling'}
-            title={cancelDisabledReason ?? undefined}
-            data-maintenance-action="cancel-drain"
-          >
-            {job.status === 'canceling' || (cancelDisabled && !cancelDisabledReason)
-              ? 'Canceling…'
-              : 'Cancel Drain'}
-          </button>
-        )}
+        {onCancel && ACTIVE_STATUSES.has(job.status) ? (
+          <CancelDrainButton
+            canceling={cancelPending || job.status === 'canceling'}
+            onCancel={onCancel}
+          />
+        ) : null}
       </div>
 
       <div className="drain-progress-summary" data-test="drain-progress-summary">

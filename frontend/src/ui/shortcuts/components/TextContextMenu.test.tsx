@@ -102,6 +102,21 @@ function clearSelection(): void {
   } as unknown as Selection);
 }
 
+/** Selects text inside a field, which the document selection does not report. */
+function selectInField(field: HTMLInputElement | HTMLTextAreaElement, start: number, end: number) {
+  document.body.appendChild(field);
+  onTestFinished(() => field.remove());
+  field.focus();
+  field.setSelectionRange(start, end);
+}
+
+function menuItem(label: string) {
+  return requireValue(
+    capturedMenuProps?.items.find((item) => item.label === label),
+    `expected a ${label} menu item`
+  );
+}
+
 function itemLabels(): string[] {
   return requireValue(capturedMenuProps, 'expected test value in TextContextMenu.test.tsx')
     .items.filter((i) => !i.divider)
@@ -173,39 +188,89 @@ describe('TextContextMenu', () => {
     logs.remove();
   });
 
-  it('shows Cut, Copy, Paste, Select All on editable textarea', () => {
-    const ta = document.createElement('textarea');
-    ta.value = 'editable';
-    document.body.appendChild(ta);
-
-    stubSelection('editable');
-    act(() => fireContextMenu(ta));
+  it.each(['input', 'textarea'] as const)('copies and cuts the text selected in a %s', (tag) => {
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'execCommand');
+    });
+    const field = document.createElement(tag);
+    field.value = 'hello world';
+    selectInField(field, 6, 11);
+    act(() => fireContextMenu(field));
     expect(itemLabels()).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
-    ta.remove();
+    expect([menuItem('Cut').disabled, menuItem('Copy').disabled]).toEqual([false, false]);
+
+    clipboardMocks.writeClipboardText.mockClear();
+    act(() => menuItem('Copy').onClick?.());
+    expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['world']]);
+
+    act(() => fireContextMenu(field));
+    act(() => menuItem('Cut').onClick?.());
+    expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['world'], ['world']]);
+    expect(execCommand).toHaveBeenCalledWith('delete');
   });
 
-  it('shows Cut, Copy, Paste, Select All on editable text input', () => {
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.value = 'test';
-    document.body.appendChild(input);
+  // The field keeps focus while the menu is open, so a shortcut can still edit it.
+  it('acts on what is selected when an item is chosen, not when the menu opened', () => {
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    onTestFinished(() => {
+      Reflect.deleteProperty(document, 'execCommand');
+    });
+    const field = document.createElement('input');
+    field.value = '12345';
+    selectInField(field, 3, 5);
+    act(() => fireContextMenu(field));
+    clipboardMocks.writeClipboardText.mockClear();
 
-    stubSelection('test');
-    act(() => fireContextMenu(input));
-    expect(itemLabels()).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
-    input.remove();
+    field.setRangeText('');
+    act(() => menuItem('Cut').onClick?.());
+    expect(clipboardMocks.writeClipboardText).not.toHaveBeenCalled();
+    expect(execCommand).not.toHaveBeenCalled();
+
+    field.setSelectionRange(0, 2);
+    act(() => menuItem('Copy').onClick?.());
+    expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['12']]);
   });
 
-  it('treats read-only textarea as non-editable', () => {
-    const ta = document.createElement('textarea');
-    ta.readOnly = true;
-    ta.value = 'locked';
-    document.body.appendChild(ta);
+  // A log that keeps following drops the rows that scroll away, selection included.
+  it('copies the page text that was selected when the menu opened', () => {
+    const line = document.createElement('p');
+    document.body.appendChild(line);
+    onTestFinished(() => line.remove());
+    stubSelection('line-296 hello', line);
+    act(() => fireContextMenu(line));
+    clipboardMocks.writeClipboardText.mockClear();
 
-    stubSelection('locked');
-    act(() => fireContextMenu(ta));
+    clearSelection();
+    act(() => menuItem('Copy').onClick?.());
+    expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['line-296 hello']]);
+  });
+
+  it('offers no Cut or Copy for a field with nothing selected or a password', () => {
+    const field = document.createElement('input');
+    field.value = 'hello';
+    selectInField(field, 2, 2);
+    act(() => fireContextMenu(field));
+    expect([menuItem('Cut').disabled, menuItem('Copy').disabled]).toEqual([true, true]);
+
+    const password = document.createElement('input');
+    password.type = 'password';
+    password.value = 'secret';
+    selectInField(password, 0, 6);
+    act(() => fireContextMenu(password));
+    expect([menuItem('Cut').disabled, menuItem('Copy').disabled]).toEqual([true, true]);
+  });
+
+  it('copies from a read-only field but cannot cut or paste there', () => {
+    const field = document.createElement('textarea');
+    field.readOnly = true;
+    field.value = 'locked';
+    selectInField(field, 0, 6);
+    act(() => fireContextMenu(field));
     expect(itemLabels()).toEqual(['Copy', 'Select All']);
-    ta.remove();
+    expect(menuItem('Copy').disabled).toBe(false);
   });
 
   it('does not show on checkbox inputs', () => {
@@ -322,7 +387,6 @@ describe('TextContextMenu', () => {
     document.body.appendChild(input);
     const selectSpy = vi.spyOn(input, 'select');
 
-    stubSelection('hello');
     act(() => fireContextMenu(input));
 
     const selectAllItem = requireValue(

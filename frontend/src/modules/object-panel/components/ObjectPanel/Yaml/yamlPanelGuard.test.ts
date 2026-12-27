@@ -30,6 +30,12 @@ describe('hasUnsavedYamlEdits', () => {
     expect(hasUnsavedYamlEdits('kind: Pod\n', 'kind: Pod\n')).toBe(false);
   });
 
+  it('reports text typed under a key that has no value yet', () => {
+    const source = 'kind: Pod\nmetadata:\n  name: demo\n';
+
+    expect(hasUnsavedYamlEdits(`${source}  labels:\n    # team: payments\n`, source)).toBe(true);
+  });
+
   it('does not treat fields omitted from the editable draft as user changes', () => {
     const source = `apiVersion: v1
 kind: Pod

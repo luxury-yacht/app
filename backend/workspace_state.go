@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
@@ -11,6 +12,9 @@ func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
 	if a == nil {
 		return
 	}
+	a.kubeconfigsMu.Lock()
+	delete(a.closedClusters, clusterID)
+	a.kubeconfigsMu.Unlock()
 	a.PanelWorkspaceDirectory().RemoveCluster(clusterID)
 	a.clusterWorkspace.removeClusterWorkspaceRuntimeState(clusterID)
 	// Diagnostics begin during client construction, so retirement cannot depend
@@ -64,18 +68,34 @@ func (a *WorkspaceCoordinator) buildClusterWorkspaceState(windowID string) Clust
 	health, revisions := a.clusterWorkspace.clusterWorkspaceRuntimeState()
 	mergeClusterHealthStates(state.Clusters, health)
 	mergeClusterScopeRevisions(state.Clusters, revisions)
-	a.nameConnectingClusters(state.Clusters)
+	a.describeClusters(state)
 	return state
 }
 
-// nameConnectingClusters names the clusters whose clients, which normally carry
-// the name, do not exist yet.
-func (a *WorkspaceCoordinator) nameConnectingClusters(clusters map[string]ClusterWorkspaceClusterState) {
-	for clusterID, cluster := range clusters {
+// describeClusters adds what people know each cluster by: its name, which its
+// clients carry only once they exist, and the kubeconfig context it opens. Every
+// open tab is listed: a tab whose kubeconfig cannot be read has left discovery,
+// so a window learns the tab's cluster ID here.
+func (a *WorkspaceCoordinator) describeClusters(state ClusterWorkspaceState) {
+	for _, value := range state.SelectedKubeconfigs {
+		selection, err := parseKubeconfigSelection(value)
+		if err != nil {
+			continue
+		}
+		meta := clusterMetaForSelection(selection)
+		cluster := clusterWorkspaceStateWithDefaults(meta.ID, state.Clusters[meta.ID])
+		cluster.ClusterName = cmp.Or(cluster.ClusterName, meta.Name)
+		cluster.Kubeconfig = selection.String()
+		state.Clusters[meta.ID] = cluster
+	}
+	for clusterID, cluster := range state.Clusters {
 		if cluster.ClusterName == "" {
 			cluster.ClusterName = a.clusterRuntime.clusterNameForID(clusterID)
-			clusters[clusterID] = cluster
 		}
+		if selection, known := a.clusterRuntime.clusterSelectionForID(clusterID); known {
+			cluster.Kubeconfig = selection.String()
+		}
+		state.Clusters[clusterID] = cluster
 	}
 }
 
@@ -232,12 +252,9 @@ func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 	if selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
 		return nil, nil
 	}
-	intent, err := a.prepareKubeconfigSelection(mutation, union)
-	if err != nil {
-		return nil, err
-	}
-	a.commitKubeconfigSelection(mutation, &intent)
-	return &intent, nil
+	intent := a.ownedSelectionIntent(mutation, union)
+	a.commitKubeconfigSelection(mutation, intent)
+	return intent, nil
 }
 
 // ReleaseWorkspaceWindow relinquishes both foreground demand and every cluster

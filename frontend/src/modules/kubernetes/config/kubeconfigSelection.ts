@@ -3,6 +3,7 @@ import {
   getClusterTabOrder,
   getNextClusterTabSelectionAfterClose,
 } from '@core/persistence/clusterTabOrder';
+import type { ClusterWorkspaceWireState } from '@/core/cluster-workspace/clusterWorkspaceStore';
 
 const hasWindowsDrivePrefix = (value: string): boolean => {
   if (!value || value.length < 2) {
@@ -19,59 +20,113 @@ const hasWindowsDrivePrefix = (value: string): boolean => {
   return value[2] !== ':';
 };
 
+const colonIndex = (value: string): number =>
+  value.indexOf(':', hasWindowsDrivePrefix(value) ? 2 : 0);
+
+// Ends a path that has a colon of its own (colonPathDelimiter in
+// backend/kubeconfig_selection_contract.go).
+const COLON_PATH_DELIMITER = '\0';
+
+/**
+ * The text that stands for a kubeconfig context here, in the backend and in saved
+ * data. People read clusterLabels or clusterFileLabel.
+ */
+export const kubeconfigSelectionText = ({ path, context }: { path: string; context: string }) =>
+  `${path}${colonIndex(path) >= 0 ? COLON_PATH_DELIMITER : ':'}${context}`;
+
 const splitSelectionComponents = (selection: string): { path: string; context: string } => {
-  const trimmed = selection.trim();
-  if (!trimmed) {
-    return { path: '', context: '' };
-  }
-  const startIndex = hasWindowsDrivePrefix(trimmed) ? 2 : 0;
-  const delimiterIndex = trimmed.indexOf(':', startIndex);
+  const ownDelimiterIndex = selection.indexOf(COLON_PATH_DELIMITER);
+  const delimiterIndex = ownDelimiterIndex >= 0 ? ownDelimiterIndex : colonIndex(selection);
   if (delimiterIndex === -1) {
-    return { path: trimmed, context: '' };
+    return { path: selection, context: '' };
   }
   return {
-    path: trimmed.slice(0, delimiterIndex),
-    context: trimmed.slice(delimiterIndex + 1),
+    path: selection.slice(0, delimiterIndex),
+    context: selection.slice(delimiterIndex + 1),
   };
 };
 
-export const resolveClusterMeta = (selection: string, configs: types.KubeconfigInfo[]) => {
-  const trimmed = selection.trim();
-  if (!trimmed) {
-    return { id: '', name: '' };
-  }
+export const selectionContext = (selection: string): string =>
+  splitSelectionComponents(selection).context;
 
-  const { path, context } = splitSelectionComponents(trimmed);
+/** A kubeconfig context and the cluster ID the backend assigned it (clusterIDFor). */
+export type KnownKubeconfig = Pick<types.KubeconfigInfo, 'path' | 'context' | 'clusterId'>;
 
+// A context the backend has not reported has no ID, so nothing can act on it.
+export const resolveClusterMeta = (selection: string, configs: readonly KnownKubeconfig[]) => {
+  const { path, context } = splitSelectionComponents(selection);
   const match = configs.find((config) => config.path === path && config.context === context);
-  if (match) {
-    return { id: `${match.name}:${match.context}`, name: match.context };
-  }
+  return { id: match?.clusterId ?? '', name: context };
+};
 
-  const pathParts = path.split(/[/\\]/);
-  const filename = pathParts[pathParts.length - 1] ?? '';
-  if (!filename && !context) {
-    return { id: '', name: '' };
+/** The contexts the backend's open clusters use, whether discovery lists them or not. */
+export const openKubeconfigs = (
+  clusters: ClusterWorkspaceWireState['clusters'] | undefined
+): KnownKubeconfig[] =>
+  Object.entries(clusters ?? {}).flatMap(([clusterId, cluster]) =>
+    cluster?.kubeconfig ? [{ ...splitSelectionComponents(cluster.kubeconfig), clusterId }] : []
+  );
+
+/** Adds newly reported contexts to the ones already seen. */
+export const rememberKubeconfigs = (
+  known: readonly KnownKubeconfig[],
+  reported: readonly KnownKubeconfig[]
+): KnownKubeconfig[] => {
+  const byClusterId = new Map<string, KnownKubeconfig>();
+  for (const config of [...reported, ...known]) {
+    if (!byClusterId.has(config.clusterId)) {
+      byClusterId.set(config.clusterId, config);
+    }
   }
-  if (!context) {
-    return { id: filename, name: '' };
+  return [...byClusterId.values()];
+};
+
+/**
+ * A selection's file name, or its full path when another of `selections` has
+ * the same file name and context.
+ */
+export const kubeconfigFileName = (selection: string, selections: Iterable<string>): string => {
+  const parse = (value: string) => {
+    const { path, context } = splitSelectionComponents(value);
+    return { path, context, file: path.split(/[/\\]/).pop() ?? path };
+  };
+  const own = parse(selection);
+  const isShared = [...selections].some((other) => {
+    const { context, file } = parse(other);
+    return other !== selection && file === own.file && context === own.context;
+  });
+  return isShared ? own.path : own.file;
+};
+
+/** `file:context` for a selection, with the file named by kubeconfigFileName. */
+export const clusterFileLabel = (selection: string, selections: Iterable<string>): string =>
+  `${kubeconfigFileName(selection, selections)}:${selectionContext(selection)}`;
+
+/** Each selection's cluster name: its context, or clusterFileLabel when the context repeats. */
+export const clusterLabels = (selections: readonly string[]): ReadonlyMap<string, string> => {
+  const counts = new Map<string, number>();
+  for (const context of selections.map(selectionContext)) {
+    counts.set(context, (counts.get(context) ?? 0) + 1);
   }
-  if (!filename) {
-    return { id: context, name: context };
-  }
-  return { id: `${filename}:${context}`, name: context };
+  return new Map(
+    selections.map((selection) => {
+      const context = selectionContext(selection);
+      const isUnique = context && counts.get(context) === 1;
+      return [selection, isUnique ? context : clusterFileLabel(selection, selections)];
+    })
+  );
 };
 
 // Selection identity includes the full path and context; equal context names
-// from different kubeconfig files remain separate selections.
-export const normalizeSelections = (selections: string[]): string[] => {
-  const trimmed = selections.map((selection) => selection.trim()).filter(Boolean);
-  return [...new Set(trimmed)];
-};
+// from different kubeconfig files remain separate selections. A context name can
+// end in a space.
+export const normalizeSelections = (selections: string[]): string[] => [
+  ...new Set(selections.filter((selection) => selection.trim())),
+];
 
 export const selectedClusterIdsFor = (
   selections: string[],
-  configs: types.KubeconfigInfo[]
+  configs: readonly KnownKubeconfig[]
 ): string[] => {
   const ids = selections.map((selection) => resolveClusterMeta(selection, configs).id);
   return [...new Set(ids.filter(Boolean))];
@@ -143,7 +198,7 @@ export const buildSelectionTransitionPlan = (
   previousActive: string,
   normalizedSelections: string[],
   activeSelection: string | undefined,
-  configs: types.KubeconfigInfo[]
+  configs: readonly KnownKubeconfig[]
 ): SelectionTransitionPlan => {
   const nextActive = resolveNextActiveSelection(
     previousSelections,

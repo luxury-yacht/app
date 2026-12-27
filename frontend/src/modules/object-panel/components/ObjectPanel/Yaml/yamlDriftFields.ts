@@ -10,8 +10,8 @@
  */
 
 import * as YAML from 'yaml';
+import { isRecord, parseKubernetesYaml, printKubernetesYaml, storedValues } from './kubernetesYaml';
 import { sanitizeYamlForSemanticCompare } from './yamlFieldPolicy';
-import { YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
 
 /** A path step: an object key, or the list item with this name. */
 export type DriftPathStep = string | { name: string };
@@ -27,6 +27,8 @@ export interface DriftField {
   started?: string;
   now?: string;
   draft?: string;
+  /** False while the draft's text has an error, so its values are not known. */
+  draftRead: boolean;
   /** The draft changed the field from its value when editing began. */
   edited: boolean;
   /** The draft changed the field too, to a value other than the live one. */
@@ -34,9 +36,6 @@ export interface DriftField {
 }
 
 type Leaf = { path: DriftFieldPath; value: unknown };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const itemName = (item: unknown): string | null =>
   isRecord(item) && typeof item.name === 'string' ? item.name : null;
@@ -89,17 +88,29 @@ const flatten = (value: unknown, path: DriftPathStep[], leaves: Map<string, Leaf
 };
 
 const leavesOf = (yaml: string): Map<string, Leaf> | null => {
-  const doc = YAML.parseDocument(sanitizeYamlForSemanticCompare(yaml));
+  const doc = parseKubernetesYaml(sanitizeYamlForSemanticCompare(yaml));
   if (doc.errors.length > 0) {
     return null;
   }
   const leaves = new Map<string, Leaf>();
-  flatten(doc.toJS(), [], leaves);
+  flatten(storedValues(doc.toJS()), [], leaves);
   return leaves;
 };
 
+// JSON with keys in alphabetical order, as the server returns them, and whole
+// numbers (BigInt) written out in full: each is marked, then unquoted.
+const jsonText = (value: unknown): string | undefined =>
+  JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === 'bigint') {
+      return `\u0000${item}`;
+    }
+    return isRecord(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : item;
+  })?.replace(/"\\u0000(-?\d+)"/g, '$1');
+
 const sameValue = (left?: Leaf, right?: Leaf): boolean =>
-  JSON.stringify(left?.value) === JSON.stringify(right?.value);
+  jsonText(left?.value) === jsonText(right?.value);
 
 const display = (leaf?: Leaf): string | undefined => {
   if (!leaf) {
@@ -109,7 +120,7 @@ const display = (leaf?: Leaf): string | undefined => {
   if (typeof value === 'string') {
     return value;
   }
-  return value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+  return value !== null && typeof value === 'object' ? jsonText(value) : String(value);
 };
 
 /** The fields someone else changed since the edit began, in the live document's order. */
@@ -147,6 +158,7 @@ export const compareDriftFields = ({
         started: display(before),
         now: display(after),
         draft: draft ? display(mine) : undefined,
+        draftRead: draft !== null,
         edited,
         conflict: edited && !sameValue(mine, after),
       },
@@ -247,20 +259,101 @@ const insertionIndex = (sourceList: unknown[], index: number, targetList: unknow
   return targetList.length;
 };
 
+// A copy of `parent` with one entry set: a list for an index, a map for a key.
+const withEntry = (parent: unknown, key: string | number, value: unknown): unknown => {
+  if (typeof key === 'number') {
+    const list: unknown[] = Array.isArray(parent) ? [...parent] : [];
+    list[key] = value;
+    return list;
+  }
+  return { ...(isRecord(parent) ? parent : {}), [key]: value };
+};
+
+// Whether `node` can hold an entry for `key`: an index in a list, a key in a map.
+const holdsEntry = (node: unknown, key: string | number): boolean =>
+  typeof key === 'number' ? YAML.isSeq(node) : YAML.isMap(node);
+
+// Sets `value` at `path`, writing out the blocks on the way that the target has
+// no node for: a missing one, a key without a value, an alias, or a list where a
+// map belongs. The library's setIn cannot: it writes a missing map as an ordered
+// one (`!!omap`), which the server reads as a list, and throws at the others.
+// `root` is the target's values.
+const setValue = (
+  target: YAML.Document,
+  root: unknown,
+  path: ReadonlyArray<string | number>,
+  value: unknown
+): void => {
+  let depth = path.length - 1;
+  while (depth >= 0 && !holdsEntry(target.getIn(path.slice(0, depth)), path[depth])) {
+    depth -= 1;
+  }
+  const node = target.createNode(
+    path
+      .slice(depth + 1)
+      .reduceRight<unknown>(
+        (inner, key, index) =>
+          withEntry(valueAt(root, path.slice(0, depth + 1 + index)), key, inner),
+        value
+      )
+  );
+  const at = path.slice(0, depth + 1);
+  const replaced = target.getIn(at, true);
+  if (YAML.isScalar(replaced) && YAML.isCollection(node)) {
+    // Keep what the user wrote beside or under the key without a value.
+    node.commentBefore = [replaced.commentBefore, replaced.comment].filter(Boolean).join('\n');
+  }
+  if (at.length === 0) {
+    target.contents = node;
+  } else {
+    target.setIn(at, node);
+  }
+};
+
+// Removes the value at `path`, and each block that leaves empty where the
+// source has none, putting back what the source has there instead. An empty
+// block can mean something else than no block: an empty selector matches
+// everything.
+const removeValue = (
+  target: YAML.Document,
+  source: YAML.Document,
+  roots: { target: unknown; source: unknown },
+  path: DriftFieldPath
+): void => {
+  const targetPath = concretePath(roots.target, path, false);
+  if (!targetPath) {
+    return;
+  }
+  target.deleteIn(targetPath);
+  for (let end = path.length - 1; end > 0; end -= 1) {
+    const blockPath = targetPath.slice(0, end);
+    const block = target.getIn(blockPath);
+    const sourcePath = concretePath(roots.source, path.slice(0, end), false);
+    const sourceNode = sourcePath ? source.getIn(sourcePath, true) : undefined;
+    const sourceHasBlock = holdsEntry(sourceNode, targetPath[end]);
+    if (!YAML.isCollection(block) || block.items.length > 0 || sourceHasBlock) {
+      return;
+    }
+    if (YAML.isNode(sourceNode)) {
+      target.setIn(blockPath, sourceNode.clone());
+      return;
+    }
+    target.deleteIn(blockPath);
+  }
+};
+
 // Adds the source's whole item to the target's list at its source position,
 // creating the list where the target has none, or removes the target's whole
 // item.
 const copyWholeItem = (
   target: YAML.Document,
+  source: YAML.Document,
   roots: { target: unknown; source: unknown },
   prefix: DriftFieldPath,
   inSource: boolean
 ): void => {
   if (!inSource) {
-    const itemPath = concretePath(roots.target, prefix, false);
-    if (itemPath) {
-      target.deleteIn(itemPath);
-    }
+    removeValue(target, source, roots, prefix);
     return;
   }
   const listPath = concretePath(roots.target, prefix.slice(0, -1), true);
@@ -271,7 +364,7 @@ const copyWholeItem = (
   const item = valueAt(roots.source, sourcePath);
   const targetList = valueAt(roots.target, listPath);
   if (!Array.isArray(targetList)) {
-    target.setIn(listPath, target.createNode([item]));
+    setValue(target, roots.target, listPath, [item]);
     return;
   }
   // Splicing the list node keeps the comments on its other items.
@@ -300,26 +393,51 @@ export const copyDriftField = (
   sourceYaml: string,
   path: DriftFieldPath
 ): string => {
-  const target = YAML.parseDocument(targetYaml);
-  const source = YAML.parseDocument(sourceYaml);
+  const target = parseKubernetesYaml(targetYaml);
+  const source = parseKubernetesYaml(sourceYaml);
   if (target.errors.length > 0 || source.errors.length > 0) {
     return targetYaml;
   }
   const roots = { target: target.toJS() as unknown, source: source.toJS() as unknown };
   const oneSided = firstOneSidedItem(roots.target, roots.source, path);
   if (oneSided) {
-    copyWholeItem(target, roots, oneSided.prefix, oneSided.inSource);
-    return target.toString(YAML_STRINGIFY_OPTIONS);
+    copyWholeItem(target, source, roots, oneSided.prefix, oneSided.inSource);
+    return printKubernetesYaml(target);
   }
   const targetPath = concretePath(roots.target, path, true);
   if (!targetPath) {
     return targetYaml;
   }
   const sourcePath = concretePath(roots.source, path, false);
-  if (sourcePath) {
-    target.setIn(targetPath, target.createNode(valueAt(roots.source, sourcePath)));
-  } else {
-    target.deleteIn(targetPath);
+  if (!sourcePath) {
+    removeValue(target, source, roots, path);
+    return printKubernetesYaml(target);
   }
-  return target.toString(YAML_STRINGIFY_OPTIONS);
+  const value = target.createNode(valueAt(roots.source, sourcePath));
+  const sourceNode = source.getIn(sourcePath, true);
+  if (YAML.isScalar(value) && YAML.isScalar(sourceNode)) {
+    // Your value comes back with the comment you wrote beside it.
+    value.comment = sourceNode.comment;
+  }
+  setValue(target, roots.target, targetPath, value);
+  return printKubernetesYaml(target);
+};
+
+/**
+ * Whether copying the field at `copied` into `beforeYaml` had to write out a
+ * block that would hold the field at `path` too, such as a selector that draft
+ * did not have.
+ */
+export const wroteBlockAround = (
+  beforeYaml: string,
+  copied: DriftFieldPath,
+  path: DriftFieldPath
+): boolean => {
+  const root = parseKubernetesYaml(beforeYaml).toJS() as unknown;
+  const end = path.findIndex((step, index) => {
+    const blockPath = index > 0 ? concretePath(root, path.slice(0, index), false) : [];
+    const block = blockPath ? valueAt(root, blockPath) : undefined;
+    return !(typeof step === 'string' ? isRecord(block) : Array.isArray(block));
+  });
+  return end > 0 && JSON.stringify(copied.slice(0, end)) === JSON.stringify(path.slice(0, end));
 };

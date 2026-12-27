@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	_ "time/tzdata" // Windows has no time zone database for CronJob schedules to use.
 
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/resources/common"
@@ -127,13 +128,7 @@ func computeRunMarkers(cronJob *batchv1.CronJob, jobs *batchv1.JobList) (*metav1
 
 		lastManual = latestMarker(lastManual, manualRunMarker(job))
 
-		// A Job is "failed" when its backoffLimit is exhausted. Use
-		// CompletionTime when present, otherwise the failure-condition
-		// timestamp via Conditions, otherwise the Job's StartTime as
-		// a coarse fallback.
-		if isFailedJob(job) {
-			lastFailure = latestMarker(lastFailure, failureTimestamp(job))
-		}
+		lastFailure = latestMarker(lastFailure, jobres.FailedAt(job))
 	}
 	return lastManual, lastFailure
 }
@@ -158,32 +153,6 @@ func latestMarker(current, candidate *metav1.Time) *metav1.Time {
 		return candidate
 	}
 	return current
-}
-
-func isFailedJob(job *batchv1.Job) bool {
-	backoffLimit := defaultInt32(job.Spec.BackoffLimit, 6)
-	if job.Status.Failed > 0 && backoffLimit > 0 && job.Status.Failed >= backoffLimit {
-		return true
-	}
-	for _, cond := range job.Status.Conditions {
-		if cond.Type == batchv1.JobFailed && cond.Status == corev1.ConditionTrue {
-			return true
-		}
-	}
-	return false
-}
-
-func failureTimestamp(job *batchv1.Job) *metav1.Time {
-	for _, cond := range job.Status.Conditions {
-		if cond.Type == batchv1.JobFailed && cond.Status == corev1.ConditionTrue {
-			t := cond.LastTransitionTime
-			return &t
-		}
-	}
-	if job.Status.CompletionTime != nil {
-		return job.Status.CompletionTime
-	}
-	return job.Status.StartTime
 }
 
 func describeActiveJobs(cronJob *batchv1.CronJob, jobs *batchv1.JobList) []restypes.JobReference {
@@ -325,19 +294,12 @@ func summarizeJobSimple(clusterID string, job *batchv1.Job) restypes.JobSimpleIn
 		AgeTimestamp:     ageTimestamp,
 	}
 
-	// Duration: elapsed time from start to completion, or start to now if still running.
-	// Also surface in seconds so the frontend can plot bars without parsing
-	// the human-readable string back into a number.
-	if info.StartTime != nil {
-		if job.Status.CompletionTime != nil {
-			info.CompletionTime = job.Status.CompletionTime
-			duration := job.Status.CompletionTime.Time.Sub(info.StartTime.Time)
-			info.Duration = common.FormatAge(time.Now().Add(-duration))
-			info.DurationSeconds = int64(duration.Seconds())
-		} else {
-			info.Duration = common.FormatAge(info.StartTime.Time)
-			info.DurationSeconds = int64(time.Since(info.StartTime.Time).Seconds())
-		}
+	// Also surface the duration in seconds so the frontend can plot bars without
+	// parsing the human-readable string back into a number.
+	if duration, started := jobres.RunTime(job); started {
+		info.CompletionTime = job.Status.CompletionTime
+		info.Duration = common.FormatAge(time.Now().Add(-duration))
+		info.DurationSeconds = int64(duration.Seconds())
 	}
 
 	return info
@@ -359,13 +321,6 @@ func ownedByJob(pod corev1.Pod, jobUID k8stypes.UID) bool {
 		}
 	}
 	return false
-}
-
-func defaultInt32(ptr *int32, fallback int32) int32 {
-	if ptr != nil {
-		return *ptr
-	}
-	return fallback
 }
 
 func summarizeCronJob(details *CronJobDetails) string {
@@ -390,7 +345,11 @@ func calculateNextScheduleAt(schedule string, timeZone *string, now time.Time) (
 	// k8s CronJob uses the standard 5-field format (no seconds) plus
 	// the @yearly/@hourly/@daily descriptors. cron.ParseStandard covers
 	// both, matching the kube-controller-manager parser.
-	expr, err := cron.ParseStandard(formatCronJobSchedule(schedule, timeZone))
+	zoned, err := zonedCronJobSchedule(schedule, timeZone)
+	if err != nil {
+		return "", ""
+	}
+	expr, err := cron.ParseStandard(zoned)
 	if err != nil {
 		return "", ""
 	}
@@ -401,15 +360,20 @@ func calculateNextScheduleAt(schedule string, timeZone *string, now time.Time) (
 	return nextTime.Format(time.RFC3339), common.FormatAge(time.Now().Add(-nextTime.Sub(now)))
 }
 
-func formatCronJobSchedule(schedule string, timeZone *string) string {
+// zonedCronJobSchedule names the zone the schedule is read in. Without one, the
+// controller uses its own zone. The API does not report it, so this assumes UTC,
+// which is what a control plane normally runs in. An unknown zone is an error:
+// Kubernetes does not run such a CronJob.
+func zonedCronJobSchedule(schedule string, timeZone *string) (string, error) {
 	if strings.Contains(schedule, "TZ") {
-		return schedule
+		return schedule, nil
 	}
-	if timeZone == nil {
-		return schedule
+	zone := "UTC"
+	if timeZone != nil {
+		zone = *timeZone
 	}
-	if _, err := time.LoadLocation(*timeZone); err != nil {
-		return schedule
+	if _, err := time.LoadLocation(zone); err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("TZ=%s %s", *timeZone, schedule)
+	return fmt.Sprintf("TZ=%s %s", zone, schedule), nil
 }

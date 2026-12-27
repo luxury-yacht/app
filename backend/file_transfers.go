@@ -1034,7 +1034,7 @@ func (o *OperationsCoordinator) stopFileTransfer(id string) {
 	case <-transfer.done:
 	case <-deadline.C:
 		if o.logger != nil {
-			o.logger.Warn(fmt.Sprintf("File copy %s on cluster %s did not stop within %s", id, transfer.clusterID, config.FileTransferStopTimeout), logsources.App)
+			o.logger.Warn(fmt.Sprintf("File copy %s on cluster %s did not stop within %s", id, transfer.clusterName, config.FileTransferStopTimeout), logsources.App, transfer.clusterID, transfer.clusterName)
 		}
 	}
 }

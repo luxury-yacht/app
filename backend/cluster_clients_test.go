@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +70,7 @@ func TestBuildClusterClientsWithManagerWiresTransportToProvidedManager(t *testin
 
 	clients, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: configPath, Context: "test-context"},
+		readKubeconfig(kubeconfigSelection{Path: configPath, Context: "test-context"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		mgr,
 	)
@@ -104,7 +103,7 @@ func TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError(t *test
 
 	_, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: filepath.Join(t.TempDir(), "missing"), Context: "nope"},
+		readKubeconfig(kubeconfigSelection{Path: filepath.Join(t.TempDir(), "missing"), Context: "nope"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		mgr,
 	)
@@ -117,23 +116,6 @@ func TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError(t *test
 	require.Eventually(t, func() bool {
 		return mgr.IsValid()
 	}, time.Second, 5*time.Millisecond, "reused manager must not be shut down by a failed build")
-}
-
-func TestClusterClientBuildConcurrencyLimit(t *testing.T) {
-	require.Equal(t, 0, clusterClientBuildConcurrencyLimit(0))
-	require.Equal(t, 1, clusterClientBuildConcurrencyLimit(1))
-
-	limit := runtime.GOMAXPROCS(0)
-	if limit <= 0 {
-		limit = 1
-	}
-
-	// Small batches run at full batch width.
-	require.Equal(t, 2, clusterClientBuildConcurrencyLimit(2))
-
-	// Large batches are capped at runtime parallelism.
-	taskCount := limit + 3
-	require.Equal(t, limit, clusterClientBuildConcurrencyLimit(taskCount))
 }
 
 // TestProtobufRestConfigNegotiatesProtobufWithJSONFallback pins the content-type
@@ -196,7 +178,7 @@ func TestOwnedReflectorListsNegotiateProtobuf(t *testing.T) {
 	app := newClusterRuntimeTestFixture(t)
 	clients, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"},
+		readKubeconfig(kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		nil,
 	)

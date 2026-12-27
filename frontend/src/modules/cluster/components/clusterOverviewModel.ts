@@ -1,3 +1,4 @@
+import { clusterLabels, selectionContext } from '@modules/kubernetes/config/kubeconfigSelection';
 import type { ResourceCalculations } from '@shared/utils/resourceCalculations';
 import { formatCpuValue, formatMemoryValue } from '@shared/utils/resourceCalculations';
 import type { ClusterLifecycleState } from '@/core/contexts/clusterLifecycleState';
@@ -8,15 +9,24 @@ import type { ClusterOverviewMetrics, ClusterOverviewPayload } from '@/core/refr
 import { type ClusterWorkloadUsageKey, clusterWorkloadUsageValue } from '@/core/resource-metrics';
 import type { OverviewRestriction } from './ClusterOverviewRestrictionNotice';
 
-export const getClusterContextLabel = (clusterContext: string): string => {
-  if (!clusterContext || clusterContext === 'Default') {
+const shortClusterName = (selection: string): string => {
+  if (!selection || selection === 'Default') {
     return 'default';
   }
-  const lastColonIndex = clusterContext.lastIndexOf(':');
-  if (lastColonIndex === -1) {
-    return clusterContext;
-  }
-  return clusterContext.substring(lastColonIndex + 1) || 'default';
+  const name = selectionContext(selection) || selection;
+  return name.slice(name.lastIndexOf(':') + 1) || 'default';
+};
+
+/** The cluster's short name, or its tab's label while another open cluster shares that name. */
+export const getClusterContextLabel = (
+  clusterContext: string,
+  openSelections: readonly string[]
+): string => {
+  const name = shortClusterName(clusterContext);
+  const isShared = openSelections.some(
+    (other) => other !== clusterContext && shortClusterName(other) === name
+  );
+  return (isShared && clusterLabels(openSelections).get(clusterContext)) || name;
 };
 
 // The snapshot's value when it belongs to the selected cluster: by the

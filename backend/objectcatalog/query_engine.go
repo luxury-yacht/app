@@ -674,8 +674,8 @@ func newCatalogFacetFilters(opts QueryOptions) catalogFacetFilters {
 }
 
 type catalogFacetSets struct {
-	allKinds       map[string]bool
-	dependentKinds map[string]bool
+	allKinds       map[KindInfo]struct{}
+	dependentKinds map[KindInfo]struct{}
 	namespaces     map[string]struct{}
 }
 
@@ -683,8 +683,8 @@ type catalogFacetSets struct {
 // predicate: maintained rows use query matches; snapshot rows use the universe.
 func collectCatalogFacets(rows []Summary, filters catalogFacetFilters, includeNamespace func(Summary) bool) catalogFacetSets {
 	facets := catalogFacetSets{
-		allKinds:       make(map[string]bool),
-		dependentKinds: make(map[string]bool),
+		allKinds:       make(map[KindInfo]struct{}),
+		dependentKinds: make(map[KindInfo]struct{}),
 		namespaces:     make(map[string]struct{}),
 	}
 	for _, item := range rows {
@@ -692,10 +692,10 @@ func collectCatalogFacets(rows []Summary, filters catalogFacetFilters, includeNa
 			continue
 		}
 		if item.Ref.Kind != "" {
-			facets.allKinds[item.Ref.Kind] = item.Scope == ScopeNamespace
+			facets.allKinds[kindInfoOf(item)] = struct{}{}
 		}
 		if item.Ref.Kind != "" && filters.matchesDependentKind(item) {
-			facets.dependentKinds[item.Ref.Kind] = item.Scope == ScopeNamespace
+			facets.dependentKinds[kindInfoOf(item)] = struct{}{}
 		}
 		if includeNamespace(item) && item.Ref.Namespace != "" {
 			facets.namespaces[item.Ref.Namespace] = struct{}{}

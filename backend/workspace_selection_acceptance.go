@@ -6,11 +6,11 @@ import "fmt"
 // close while preflight is still running; runtime publication and teardown keep
 // the existing serialized mutation lease and shutdown drain.
 func (a *WorkspaceCoordinator) acceptWorkspaceSelection(windowID string, command ClusterWorkspaceCommand) ClusterWorkspaceResult {
-	a.cancelObsoleteWorkspaceConnection(windowID, command.SelectedKubeconfigs)
+	policy := a.workspaceSelectionPolicy(windowID, command.SelectedKubeconfigs)
 	accepted := make(chan ClusterWorkspaceResult, 1)
 	go func() {
 		committed := false
-		err := a.runOrderedSelectionMutation("apply-cluster-workspace", func(mutation *selectionMutation) error {
+		err := a.runSelectionMutationWithQueuePolicy("apply-cluster-workspace", policy, func(mutation *selectionMutation) error {
 			intent, err := a.commitWorkspaceSelections(mutation, windowID, command.SelectedKubeconfigs)
 			if err != nil {
 				return err
@@ -34,10 +34,10 @@ func (a *WorkspaceCoordinator) acceptWorkspaceSelection(windowID string, command
 
 // Ownership-only edits must preserve another view's in-flight authentication.
 // Only a different process-wide selection can preempt connection work.
-func (a *WorkspaceCoordinator) cancelObsoleteWorkspaceConnection(windowID string, selections []string) {
+func (a *WorkspaceCoordinator) workspaceSelectionPolicy(windowID string, selections []string) selectionQueuePolicy {
 	_, normalized, err := a.normalizeSelectionSet(selections)
 	if err != nil {
-		return
+		return selectionOrdered
 	}
 	a.workspaceSelectionsMu.RLock()
 	wanted := make(map[string]struct{})
@@ -56,9 +56,10 @@ func (a *WorkspaceCoordinator) cancelObsoleteWorkspaceConnection(windowID string
 	}
 	current := a.GetSelectedKubeconfigs()
 	a.workspaceSelectionsMu.RUnlock()
-	if !workspaceSelectionMatches(wanted, current) {
-		a.cancelActiveSelectionGeneration()
+	if workspaceSelectionMatches(wanted, current) {
+		return selectionOrdered
 	}
+	return selectionTabChange
 }
 
 func workspaceSelectionMatches(wanted map[string]struct{}, current []string) bool {

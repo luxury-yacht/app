@@ -8,6 +8,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 	"k8s.io/apimachinery/pkg/util/mergepatch"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	yamlutil "k8s.io/apimachinery/pkg/util/yaml"
@@ -114,7 +116,7 @@ func (g *ResourceGateway) mergeObjectYamlWithLatest(
 				Causes:                 []string{err.Error()},
 			}}
 		}
-		return nil, fmt.Errorf("failed to build reload merge patch: %w", err)
+		return nil, wrapKubernetesError(err, "failed to build reload merge patch")
 	}
 
 	mergedObj, err := applyReloadMergePatch(currentObj, patch, patchMeta)
@@ -276,31 +278,49 @@ func buildReloadMergePatch(
 	gvk schema.GroupVersionKind,
 	baseObj, draftObj, currentObj *unstructured.Unstructured,
 ) ([]byte, strategicpatch.LookupPatchMeta, error) {
+	patchMeta, err := strategicPatchMeta(gvk)
+	if err != nil {
+		return nil, nil, err
+	}
+	baseObj, draftObj, currentObj = sanitizeForMerge(baseObj), sanitizeForMerge(draftObj), sanitizeForMerge(currentObj)
+	draft := draftObj.DeepCopy().Object
+	var listConflict error
+	if patchMeta != nil {
+		listConflict = mergeSharedKeyLists(baseObj.Object, draftObj.Object, currentObj.Object, patchMeta)
+	}
 	baseJSON, draftJSON, currentJSON, err := marshalMergeDocuments(baseObj, draftObj, currentObj)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	typedObj, err := kubescheme.Scheme.New(gvk)
-	if err != nil {
+	if patchMeta == nil {
 		patch, patchErr := buildJSONReloadMergePatch(baseJSON, draftJSON, currentJSON)
 		return patch, nil, patchErr
 	}
-	patchMeta, err := strategicpatch.NewPatchMetaFromStruct(typedObj)
-	if err != nil {
-		return nil, nil, err
+	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, draft, patchMeta)
+	if err == nil {
+		err = listConflict
 	}
-	patch, err := buildStrategicReloadMergePatch(baseJSON, draftJSON, currentJSON, patchMeta)
 	return patch, patchMeta, err
+}
+
+// strategicPatchMeta returns the list-merge rules of a kind whose edits are
+// strategic merge patches, and nil for a kind that takes JSON merge patches.
+func strategicPatchMeta(gvk schema.GroupVersionKind) (strategicpatch.LookupPatchMeta, error) {
+	typedObj, err := kubescheme.Scheme.New(gvk)
+	if err != nil || usesJSONMergePatch(gvk) {
+		return nil, nil
+	}
+	return strategicpatch.NewPatchMetaFromStruct(typedObj)
 }
 
 func buildStrategicReloadMergePatch(
 	baseJSON, draftJSON, currentJSON []byte,
+	draft map[string]interface{},
 	patchMeta strategicpatch.LookupPatchMeta,
 ) ([]byte, error) {
 	edits, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, draftJSON, patchMeta)
 	if err != nil {
-		return nil, err
+		return nil, cmp.Or(unfinishedListEntry(draft, patchMeta, ""), err)
 	}
 	changed, err := strategicpatch.CreateTwoWayMergePatchUsingLookupPatchMeta(baseJSON, currentJSON, patchMeta)
 	if err != nil {
@@ -335,10 +355,11 @@ func requireReloadMergeEditsApply(
 	hasConflicts func(editsMap, changedMap map[string]interface{}) (bool, error),
 ) error {
 	var editsMap, changedMap map[string]interface{}
-	if err := json.Unmarshal(edits, &editsMap); err != nil {
+	// utiljson keeps whole numbers exact; two large ones must not round alike.
+	if err := utiljson.Unmarshal(edits, &editsMap); err != nil {
 		return fmt.Errorf("failed to decode draft edits: %w", err)
 	}
-	if err := json.Unmarshal(changed, &changedMap); err != nil {
+	if err := utiljson.Unmarshal(changed, &changedMap); err != nil {
 		return fmt.Errorf("failed to decode live changes: %w", err)
 	}
 	for _, precondition := range []mergepatch.PreconditionFunc{
@@ -386,15 +407,15 @@ func dropListDirectives(value interface{}) {
 func marshalMergeDocuments(
 	baseObj, draftObj, currentObj *unstructured.Unstructured,
 ) ([]byte, []byte, []byte, error) {
-	baseJSON, err := json.Marshal(sanitizeForMerge(baseObj).Object)
+	baseJSON, err := marshalForPatch(baseObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode baseline object: %w", err)
 	}
-	draftJSON, err := json.Marshal(sanitizeForMerge(draftObj).Object)
+	draftJSON, err := marshalForPatch(draftObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode draft object: %w", err)
 	}
-	currentJSON, err := json.Marshal(sanitizeForMerge(currentObj).Object)
+	currentJSON, err := marshalForPatch(currentObj)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to encode live object: %w", err)
 	}
@@ -424,6 +445,12 @@ func applyReloadMergePatch(
 	mergedObj := &unstructured.Unstructured{}
 	if err := mergedObj.UnmarshalJSON(mergedJSON); err != nil {
 		return nil, fmt.Errorf("failed to decode merged object: %w", err)
+	}
+	// A patch that removes a map's last entry leaves the empty map behind.
+	for _, field := range metadataMaps {
+		if entries, found, _ := unstructured.NestedMap(mergedObj.Object, "metadata", field); found && len(entries) == 0 {
+			unstructured.RemoveNestedField(mergedObj.Object, "metadata", field)
+		}
 	}
 	return mergedObj, nil
 }

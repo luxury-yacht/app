@@ -12,9 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 
 	"github.com/luxury-yacht/app/backend/internal/errorcapture"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -1052,6 +1056,46 @@ current-context: ctx
 
 			require.NoError(t, change(service))
 			require.Equal(t, "shop-ns", objectNamespace)
+		})
+	}
+}
+
+// The app checks that a cluster's clients use its latest kubeconfig before it acts. Helm
+// must not read the file again after that: it can name another cluster by then.
+func TestHelmUsesTheConnectionThatTheAppChecked(t *testing.T) {
+	var checked, later atomic.Int32
+	server := func(requests *atomic.Int32) *httptest.Server {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"kind":"SecretList","apiVersion":"v1","metadata":{},"items":[]}`)
+		}))
+		t.Cleanup(server.Close)
+		return server
+	}
+	connection := &rest.Config{Host: server(&checked).URL}
+	for name, content := range map[string]string{
+		"the file names another server now": `{apiVersion: v1, kind: Config,
+clusters: [{name: c, cluster: {server: "` + server(&later).URL + `"}}],
+users: [{name: u, user: {}}],
+contexts: [{name: ctx, context: {cluster: c, user: u}}]}`,
+		"the file is written just now":     `{apiVersion: v1, kind:`,
+		"the file has other contexts only": `{apiVersion: v1, kind: Config}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			kubeconfig := filepath.Join(t.TempDir(), "config")
+			require.NoError(t, os.WriteFile(kubeconfig, []byte(content), 0o600))
+			service := NewService(Dependencies{Common: common.Dependencies{
+				EnsureClient:       func(string) error { return nil },
+				SelectedKubeconfig: kubeconfig,
+				SelectedContext:    "ctx",
+				RestConfig:         connection,
+			}})
+			checked.Store(0)
+			_, err := service.DeleteRelease("shop-ns", "demo")
+			require.Error(t, err, "the cluster has no such release")
+			require.NotZero(t, checked.Load())
+			require.Zero(t, later.Load(), "Helm asked the server that the file names now")
 		})
 	}
 }

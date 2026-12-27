@@ -135,10 +135,15 @@ const scopeRows = (): ScopeRow[] => {
   return rows;
 };
 
-const rowOf = (domain: string, key?: string) =>
+/** A scope as its tooltip shows it, with the cluster's name for its ID. */
+const shownScope = (scope: string) => scope.replace(dev.clusterId, dev.clusterName);
+
+const rowOf = (domain: string, scope?: string) =>
   requireValue(
-    scopeRows().find((row) => row.domain === domain && (key === undefined || row.key === key)),
-    `expected a ${domain} row${key ? ` for ${key}` : ''}`
+    scopeRows().find(
+      (row) => row.domain === domain && (scope === undefined || row.key === shownScope(scope))
+    ),
+    `expected a ${domain} row${scope ? ` for ${scope}` : ''}`
   );
 
 /** The fields the row's expander shows, as label -> value. */
@@ -267,6 +272,16 @@ describe('DiagnosticsPanel Cluster Data', () => {
     await openClusterData();
 
     expect((await detailsOf(rowOf('ObjPanel - Values - web-release'))).Namespace).toBe('team-a');
+  });
+
+  it('tells apart two clusters that share a name', async () => {
+    app.namespaces(app.cluster({ name: 'stg', context: 'alpha' }), ['team-a']);
+    await start();
+    await openClusterData();
+
+    expect(new Set(scopeRows().map((row) => row.cluster))).toEqual(
+      new Set(['dev:alpha', 'stg:alpha'])
+    );
   });
 
   // Every open cluster's scopes stay listed under that cluster; only the
@@ -438,7 +453,7 @@ describe('DiagnosticsPanel Cluster Data', () => {
       scopeRows()
         .filter((row) => row.domain === 'Nodes')
         .map((row) => row.key)
-    ).toEqual([nodesScope]);
+    ).toEqual([shownScope(nodesScope)]);
     expect((await detailsOf(rowOf('Nodes'))).Role).toBe('Live Scope');
 
     await act(async () => releasePage());

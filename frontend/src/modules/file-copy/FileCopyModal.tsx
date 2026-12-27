@@ -976,7 +976,7 @@ const FileCopyModalContent = ({
     (name: string) => joinRemotePath(remote.listing?.path ?? '/', name),
     [remote.listing?.path]
   );
-  const clusterName = pod.clusterName ?? resolveClusterName(pod.clusterId) ?? pod.clusterId;
+  const clusterName = resolveClusterName(pod.clusterId) ?? pod.clusterName ?? pod.clusterId;
   const activeSide = running ? null : (selection?.side ?? null);
 
   return (

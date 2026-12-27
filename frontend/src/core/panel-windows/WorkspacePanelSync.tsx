@@ -23,6 +23,7 @@ import { ClusterPanelActivity } from './clusterPanelActivity';
 import { onPanelWorkspaceChanged, openPanelWorkspaceObject, publishDockedPanels } from './index';
 import { PanelLayoutLifecycle } from './PanelLayoutLifecycle';
 import { nativePanelPublication, workspacePanelPublication } from './publicationQueue';
+import { useAdoptDockedPanels } from './useAdoptDockedPanels';
 import { settlePanelClose, useClosedPanelIntents } from './useClosedPanelIntents';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { useRendererReadiness } from './useRendererReadiness';
@@ -92,16 +93,18 @@ function incomingGroupTransfers(
   });
 }
 
+// The panel shown in a dock now, if it has any.
+type ActivePanelLookup = (clusterId: string, edge: 'right' | 'bottom') => string | undefined;
+
 // A local tab is foreign when the directory places it elsewhere and is not
-// moving it here, or when it was an incoming copy whose source has disappeared.
+// moving it here, or when it was shown only because the directory listed it.
 function isForeignLocalPanel(
   panel: panelwindow.WorkspacePanel | undefined,
-  panelId: string,
   windowName: string,
-  wasIncoming: ReadonlySet<string> | undefined
+  wasListed: () => boolean
 ): boolean {
   if (!panel) {
-    return Boolean(wasIncoming?.has(panelId));
+    return wasListed();
   }
   return panel.location.windowName !== windowName && !targetsWindow(panel, windowName);
 }
@@ -198,6 +201,57 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
   );
   const current = useRef({ selectedClusterIds, local, groups });
   current.current = { selectedClusterIds, local, groups };
+  const isShown = useCallback(
+    (clusterId: string) =>
+      !activity.isClosing(clusterId) && current.current.selectedClusterIds.includes(clusterId),
+    [activity]
+  );
+  const mountPanels = useCallback(
+    (clusterId: string, panels: panelwindow.WorkspacePanel[], shownPanelId?: ActivePanelLookup) => {
+      for (const edge of ['right', 'bottom'] as const) {
+        const group = panels.filter(
+          (panel) => (panel.location.groupId === 'bottom' ? 'bottom' : 'right') === edge
+        );
+        if (!group.length) {
+          continue;
+        }
+        const active =
+          shownPanelId?.(clusterId, edge) ??
+          group.find((panel) => panel.location.active)?.tab.panelId ??
+          group[0].tab.panelId;
+        restoreWorkspacePanels(
+          {
+            clusterId,
+            tabs: group.map((panel) => panel.tab),
+            activePanelId: active,
+          },
+          edge
+        );
+      }
+    },
+    [restoreWorkspacePanels]
+  );
+  // Adopted panels join a group behind the tab the user has opened there meanwhile.
+  const mountAdopted = useCallback(
+    (clusterId: string, panels: panelwindow.WorkspacePanel[]) =>
+      mountPanels(
+        clusterId,
+        panels,
+        (cluster, edge) =>
+          current.current.groups.find(
+            (group) => group.clusterId === cluster && group.groupId === edge
+          )?.activePanelId
+      ),
+    [mountPanels]
+  );
+  const { noteOpened, noteUnmounted, releaseUnlisted, adoptDockedPanels } = useAdoptDockedPanels({
+    windowName,
+    activity,
+    queue: queue.current,
+    local,
+    isShown,
+    mount: mountAdopted,
+  });
   const sync = useMemo<WorkspaceSync>(
     () => ({
       flush: () => queue.current.flush(),
@@ -214,9 +268,19 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         }
         const result = await activity.run(clusterId, async () => {
           await settlePanelClose(queue.current, clusterId, tab.panelId);
-          return openPanelWorkspaceObject(windowName, tab);
+          const opened = await openPanelWorkspaceObject(windowName, tab);
+          if (opened.render) {
+            noteOpened(opened.panel.tab.panelId);
+          }
+          return opened;
         });
-        return activity.isClosing(clusterId) ? null : result;
+        if (!activity.isClosing(clusterId)) {
+          return result;
+        }
+        if (result?.render) {
+          noteUnmounted([result.panel]);
+        }
+        return null;
       },
       quiesceCluster: async (clusterId) => {
         const settle = (closed: boolean) => activity.settle(clusterId, closed);
@@ -229,7 +293,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         }
       },
     }),
-    [activity, windowName]
+    [activity, windowName, noteOpened, noteUnmounted]
   );
 
   useEffect(() => {
@@ -263,13 +327,17 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
       const moved = (current.current.local[clusterId] ?? [])
         .map((tab) => tab.panelId)
         .filter((panelId) =>
-          isForeignLocalPanel(listed.get(panelId), panelId, windowName, wasIncoming)
+          isForeignLocalPanel(
+            listed.get(panelId),
+            windowName,
+            () => releaseUnlisted(panelId) || Boolean(wasIncoming?.has(panelId))
+          )
         );
       if (moved.length) {
         removeWorkspacePanels(clusterId, moved);
       }
     },
-    [windowName, removeWorkspacePanels]
+    [windowName, removeWorkspacePanels, releaseUnlisted]
   );
 
   const applyIncomingTransfers = useCallback(
@@ -306,36 +374,9 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
     );
   }, [selectedClusterIds]);
 
-  const mountRetained = useCallback(
-    (clusterId: string, claimed: panelwindow.WorkspacePanel[]) => {
-      for (const edge of ['right', 'bottom'] as const) {
-        const group = claimed.filter(
-          (panel) => (panel.location.groupId === 'bottom' ? 'bottom' : 'right') === edge
-        );
-        if (!group.length) {
-          continue;
-        }
-        const active =
-          group.find((panel) => panel.location.active)?.tab.panelId ?? group[0].tab.panelId;
-        restoreWorkspacePanels(
-          {
-            clusterId,
-            tabs: group.map((panel) => panel.tab),
-            activePanelId: active,
-          },
-          edge
-        );
-      }
-    },
-    [restoreWorkspacePanels]
-  );
-
   const claimRetainedPanel = useCallback(
     async (clusterId: string, panel: panelwindow.WorkspacePanel) => {
-      if (
-        activity.isClosing(clusterId) ||
-        !current.current.selectedClusterIds.includes(clusterId)
-      ) {
+      if (!isShown(clusterId)) {
         return null;
       }
       const result = await sync.openPanel(panel.tab);
@@ -344,7 +385,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
       }
       return result.render ? { ...result.panel, location: panel.location } : null;
     },
-    [sync, activity]
+    [sync, isShown]
   );
 
   const restoreRetained = useCallback(
@@ -361,15 +402,14 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
           }
         }
       } finally {
-        if (
-          !activity.isClosing(clusterId) &&
-          current.current.selectedClusterIds.includes(clusterId)
-        ) {
-          mountRetained(clusterId, claimed);
+        if (isShown(clusterId)) {
+          mountPanels(clusterId, claimed);
+        } else {
+          noteUnmounted(claimed);
         }
       }
     },
-    [mountRetained, claimRetainedPanel, activity]
+    [mountPanels, claimRetainedPanel, activity, isShown, noteUnmounted]
   );
 
   useEffect(() => {
@@ -378,10 +418,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
     const refreshing = new Set<string>();
     const pending = new Set<string>();
     const isLive = (clusterId: string) =>
-      !disposed &&
-      !closingClusters.has(clusterId) &&
-      !activity.isClosing(clusterId) &&
-      current.current.selectedClusterIds.includes(clusterId);
+      !disposed && !closingClusters.has(clusterId) && isShown(clusterId);
     const shouldApply = (clusterId: string, revision: number) =>
       isLive(clusterId) && revision >= (revisions.get(clusterId) ?? 0);
     const reportRefreshError = (clusterId: string, error: unknown) => {
@@ -405,6 +442,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         const panels = snapshot.panels || [];
         removeForeignPlacements(clusterId, panels);
         applyIncomingTransfers(clusterId, panels);
+        await adoptDockedPanels(clusterId, panels);
         await restoreRetained(clusterId, panels);
       } catch (error) {
         reportRefreshError(clusterId, error);
@@ -446,9 +484,10 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
     selectedClusterIds,
     removeForeignPlacements,
     applyIncomingTransfers,
+    adoptDockedPanels,
     restoreRetained,
     sync,
-    activity,
+    isShown,
     closingClusters,
   ]);
 

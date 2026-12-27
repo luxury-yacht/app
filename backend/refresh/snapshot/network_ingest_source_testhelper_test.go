@@ -31,8 +31,8 @@ func (s fakeNetworkIngestSource) Rows(gvr schema.GroupVersionResource) []interfa
 	return out
 }
 
-func (s fakeNetworkIngestSource) StoreResourceVersion(gvr schema.GroupVersionResource) string {
-	return s.rv[gvr]
+func (s fakeNetworkIngestSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
+	return parseSnapshotResourceVersion(s.rv[gvr])
 }
 
 // newFakeNetworkIngestSource projects the supplied typed network objects (any mix of

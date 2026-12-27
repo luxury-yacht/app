@@ -66,6 +66,7 @@ type operationsDrainStore interface {
 	JobForCluster(string, string) (nodemaintenance.DrainJob, bool)
 	CancelDrainForCluster(string, string) error
 	CancelDrainForClusterLifecycle(string, string, string) bool
+	Snapshot(string, string) (nodemaintenance.Snapshot, uint64)
 }
 
 type spdyExecutorFactoryFunc func(*rest.Config, string, *url.URL) (remotecommand.Executor, error)
@@ -251,7 +252,7 @@ func (o *OperationsCoordinator) stopShellStarts(clusterID string) {
 		case <-start.done:
 		case <-deadline.C:
 			if o.logger != nil {
-				o.logger.Warn(fmt.Sprintf("Shell starts for cluster %q did not finish cleanup within %s", clusterID, config.ShellStartDrainTimeout), logsources.ShellSession)
+				o.logger.Warn(fmt.Sprintf("Shell starts did not finish cleanup within %s", config.ShellStartDrainTimeout), logsources.ShellSession, clusterID)
 			}
 			return
 		}

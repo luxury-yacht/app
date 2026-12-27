@@ -1,13 +1,61 @@
 ### Added
 
+- Webhook configurations list their webhooks in the Details tab of the Object Panel, with what each one checks, where it applies, what it calls, and what happens if that fails.
+
 ### Changed
 
-- Cost views have toolbar buttons for "Separate idle costs" and "Round to two decimal places", so you no longer have to open Settings to change them.
-- Helm releases are now managed with Helm v4. Deleting a release leaves any object that no longer belongs to it or that you can't read, and the app lists what was left, naming the cluster. When a chart hook doesn't finish in time, the error names the hook.
+- Clusters are now identified by their kubeconfig file's full path and context, to prevent conflicts between files that have the same filename but are in different directories.
+  - Your saved settings, table layouts, favorites, and workspaces are converted the first time you start this version.
+  - Moving or renaming a kubeconfig file now makes it a new cluster.
+- Helm releases are now managed with Helm v4. If deleting a release leaves objects behind, the app lists them.
+- Cost views have toolbar buttons to separate idle costs and to round to two decimal places.
 
 ### Fixed
 
-- Helm releases are always read and changed on the selected cluster, even when `HELM_KUBEAPISERVER`, `HELM_KUBETOKEN` or similar variables are set.
-- Confirmation dialogs for actions such as delete and rollback show that the action is running and can't be confirmed a second time.
-- Clusters opened after launch are named as on their tab in confirmations and notices, instead of by their internal ID.
-- Linux packages include AppStream metadata, so software centers show the app's icon and screenshots.
+- Helm releases are always read and changed on the selected cluster, even when Helm environment variables point somewhere else.
+- Connecting to clusters is more reliable.
+  - A slow or unreachable cluster no longer holds up the others, and it loads by itself once it answers.
+  - An unreachable cluster is no longer shown as connected. Its status now says the app is trying to reconnect.
+  - Clusters no longer get stuck on "connecting" or "Loading namespaces".
+  - Some clusters that work with `kubectl` were missing or marked as invalid. Files with "token", "credential" or "cache" in their name are now listed, and kubeconfigs can use relative certificate paths, or have no user when they connect through `kubectl proxy`.
+  - Changes to kubeconfig files are always picked up, and a missing or unreadable one no longer stops you opening or closing other clusters.
+  - After you point a kubeconfig at another server or account, actions wait for the new connection instead of using the old one. They also wait while the file can't be read.
+  - Lists the old account couldn't read load by themselves once the new one is connected.
+  - The app uses a new OpenID Connect login without a restart, and no longer loses a renewed one that it can't save to the kubeconfig.
+- Tables stay up to date, sort correctly, and remember your layout.
+  - Gateway API and custom resources no longer go missing while they're being installed or upgraded.
+  - Objects from the old server no longer stay in the tables after you point a kubeconfig at a new one.
+  - The Kinds filter lists every kind in the table, and RBAC objects whose names differ only by case are listed separately.
+- Some numbers and statuses will look different, because they're now correct.
+  - CPU and memory totals count sidecars and leave out finished pods. Node pod counts leave out finished pods too.
+  - Pod, Job, and CronJob statuses match what's happening. READY counts sidecars, and OOMKilled shows as an error.
+  - Each container in a pod shows its own state and restart count.
+  - "Next Scheduled" uses UTC when a CronJob sets no time zone.
+  - Best Practices checks sidecars, so you may see new findings.
+- The YAML editor is safer and faster.
+  - Unsaved edits are kept when you switch clusters or a refresh fails.
+  - Saving no longer changes the wrong port when TCP and UDP share a number, or rounds very large numbers.
+  - Saving no longer undoes someone else's changes to a PodDisruptionBudget's selector, or removes labels they added when you delete your last one.
+  - When you both changed a field, you can pick their value even after deleting the block it's in, and picking yours again restores what you had.
+  - Unfinished list entries are pointed out instead of saved, and errors point to the right line.
+  - Text such as an unquoted `*.example.com` shows an error instead of breaking the editor.
+  - There are fewer false warnings, and large objects open faster.
+- Workload and node actions are more reliable.
+  - Rolling back a StatefulSet during a rollout offers the right revision.
+  - "Trigger now" works for CronJobs with long names, and more than once in the same second.
+  - Confirmation dialogs show when an action is running, can't be confirmed twice, and always use the cluster's name.
+  - Cordoning one node no longer closes another node's dialog.
+  - A running drain can always be cancelled, even while its cluster is reconnecting.
+- Windows, tabs, and workspaces
+  - Docked panels come back after a window reloads, and keep their size.
+  - An open namespace view stays open when your permissions or namespace scope change.
+  - On the Global tab, Close no longer closes a cluster you can't see, and choosing a cluster with a shortcut or the command palette takes you to it.
+  - The sidebar keeps its highlight after you visit Global.
+  - If a saved workspace can't be opened, the message says why and names the clusters that weren't found.
+- Text fields, zoom, shell, and logs
+  - Copy, Cut, and Paste work in text and number fields.
+  - Escape closes the right-click menu or cancels the Settings edit you're in, instead of closing the whole dialog.
+  - Resizing, tooltips, and text selection work at every zoom level.
+  - The shell fits its panel as soon as it opens, and shows non-English characters correctly.
+  - Log colors reset correctly, and spaces before or after the filter text are ignored.
+- Linux packages include AppStream metadata, so software centers that support it, such as GNOME Software and KDE Discover, can show the app's icon and screenshots.

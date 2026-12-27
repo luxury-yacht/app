@@ -190,6 +190,14 @@ func newWorkspaceCoordinatorTestFixture(t testing.TB, reporters ...sentryreporti
 		ClusterRuntime: refreshFixture.ClusterRuntime, Refresh: refreshFixture.Refresh,
 		Workspace: workspace, Operations: refreshFixture.Operations,
 	})
+	// A recheck after the test would write to the settings of a later one.
+	t.Cleanup(func() {
+		workspace.kubeconfigChangesMu.Lock()
+		defer workspace.kubeconfigChangesMu.Unlock()
+		for _, recheck := range workspace.kubeconfigRechecks {
+			recheck.Stop()
+		}
+	})
 	return &workspaceCoordinatorTestFixture{
 		refreshCoordinatorTestFixture: refreshFixture,
 		Workspace:                     workspace,
@@ -259,7 +267,7 @@ func newSettingsEffectsTestFixture(t testing.TB, reporters ...sentryreporting.Re
 		AppLogs: fixture.AppLogs, DesktopShell: fixture.DesktopShell,
 		RuntimeAvailable: fixture.signals.runtimeAvailable, Context: fixture.signals.CtxOrBackground,
 		WorkspaceMutation: func(name string, action func() error) error {
-			return fixture.Workspace.runSelectionMutation(name, func(_ *selectionMutation) error { return action() })
+			return fixture.Workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
 		ResetRuntime: func() error {
 			if err := fixture.Workspace.clearKubeconfigSelection(true); err != nil {

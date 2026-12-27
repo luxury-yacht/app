@@ -264,26 +264,25 @@ describe('TablePaginationControls', () => {
     );
   };
 
+  const typePage = (input: HTMLInputElement, page: string) =>
+    act(() => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, page);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
   it('commits a page jump on blur (tab-out), clamped, same as Enter', () => {
     const onPageJump = vi.fn();
     const input = renderWithJump(onPageJump);
 
-    // Blur with an edited, in-range value jumps (blur() drives React's onBlur
-    // via the delegated focusout).
-    act(() => {
-      input.focus();
-      input.value = '4';
-      input.blur();
-    });
+    typePage(input, '4');
+    act(() => input.blur());
     expect(onPageJump).toHaveBeenCalledWith(4);
 
-    // Blur with an out-of-range value clamps to the last page (1068/250 = 5).
+    // An out-of-range value clamps to the last page (1068/250 = 5).
     onPageJump.mockClear();
-    act(() => {
-      input.focus();
-      input.value = '99';
-      input.blur();
-    });
+    typePage(input, '99');
+    act(() => input.blur());
     expect(onPageJump).toHaveBeenCalledWith(5);
   });
 
@@ -300,12 +299,15 @@ describe('TablePaginationControls', () => {
     expect(input.value).toBe('2');
 
     // Clearing then blurring does not jump and restores the current page.
-    act(() => {
-      input.focus();
-      input.value = '';
-      input.blur();
-    });
+    typePage(input, '');
+    act(() => input.blur());
     expect(onPageJump).not.toHaveBeenCalled();
     expect(input.value).toBe('2');
+  });
+
+  it('tells assistive technology the page being typed', () => {
+    const input = renderWithJump(vi.fn());
+    typePage(input, '4');
+    expect(input.getAttribute('aria-valuenow')).toBe('4');
   });
 });

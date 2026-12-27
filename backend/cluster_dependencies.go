@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -70,13 +71,12 @@ func (m *ClusterRuntimeManager) resourceDependenciesForClusterID(clusterID strin
 	if clients == nil {
 		return common.Dependencies{}, false
 	}
+	return m.resourceDependenciesForClients(clients, clusterID), true
+}
 
-	selection := kubeconfigSelection{
-		Path:    clients.kubeconfigPath,
-		Context: clients.kubeconfigContext,
-	}
-
-	return m.resourceDependenciesForSelection(selection, clients, clusterID), true
+func (m *ClusterRuntimeManager) resourceDependenciesForClients(clients *clusterClients, clusterID string) common.Dependencies {
+	selection := kubeconfigSelection{Path: clients.kubeconfigPath, Context: clients.kubeconfigContext}
+	return m.resourceDependenciesForSelection(selection, clients, clusterID)
 }
 
 // resolveClusterDependencies ensures callers operate on a specific active cluster.
@@ -86,10 +86,13 @@ func (m *ClusterRuntimeManager) resolveClusterDependencies(clusterID string) (co
 		return common.Dependencies{}, "", fmt.Errorf("cluster id is required")
 	}
 
+	clients, wait := m.clusterClientsForAction(trimmed)
+	if clients == nil {
+		return common.Dependencies{}, "", m.clusterNotActive(trimmed)
+	}
 	// Check auth state before returning dependencies.
 	// This prevents making requests to clusters with invalid auth.
-	clients := m.clusterClientsForID(trimmed)
-	if clients != nil && clients.authManager != nil && !clients.authManager.IsValid() {
+	if clients.authManager != nil && !clients.authManager.IsValid() {
 		clusterName := trimmed
 		if clients.meta.Name != "" {
 			clusterName = clients.meta.Name
@@ -97,13 +100,31 @@ func (m *ClusterRuntimeManager) resolveClusterDependencies(clusterID string) (co
 		return common.Dependencies{}, "", errorstatus.CredentialsRejected(fmt.Errorf("auth failed for %s: check your kubeconfig credentials", clusterName))
 	}
 
-	deps, ok := m.resourceDependenciesForClusterID(trimmed)
-	if !ok {
-		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", trimmed))
+	if wait != nil {
+		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("%w: %w", m.clusterNotActive(trimmed), wait))
 	}
+
+	deps := m.resourceDependenciesForClients(clients, trimmed)
 	deps.Logger = applog.OperationScoped(deps.Logger, applog.NextOperationID("wails"))
 
 	return deps, trimmed, nil
+}
+
+// Actions on a cluster end with one of these until it uses its kubeconfig as it is now.
+var (
+	errClusterReplaced    = errors.New("it is reconnecting because its kubeconfig changed")
+	errKubeconfigUnusable = errors.New("its kubeconfig cannot be used")
+)
+
+// actionsWait reports whether an action was refused without asking the cluster.
+func actionsWait(err error) bool {
+	return errors.Is(err, errClusterReplaced) || errors.Is(err, errKubeconfigUnusable)
+}
+
+// clusterNotActive uses words that transientPermissionErrors.ts looks for: a permission
+// check that ends with them has denied nothing.
+func (m *ClusterRuntimeManager) clusterNotActive(clusterID string) error {
+	return errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", m.clusterLabelForID(clusterID)))
 }
 
 func (m *ClusterRuntimeManager) ResolveClusterDependencies(clusterID string) (common.Dependencies, string, error) {

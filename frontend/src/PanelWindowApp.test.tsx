@@ -14,6 +14,8 @@
 import { TAB_DRAG_DATA_TYPE } from '@shared/components/tabs/dragCoordinator';
 import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { getPermissionKey, getUserPermissionMap } from '@/core/capabilities/permissionStore';
+import { eventBus } from '@/core/events';
 import { usePanelLifecycleGuard } from '@/core/panel-windows/panelLifecycleGuards';
 import { objectPanelTabSnapshot } from '@/core/panel-windows/tabTransfer';
 import { makePodSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
@@ -236,6 +238,24 @@ describe('booting from its descriptor', () => {
     expect(document.documentElement.style.getPropertyValue('--color-object-panel-link')).toBe(
       '#aa0000'
     );
+  });
+
+  it('asks again what the account may do once its cluster’s permissions change', async () => {
+    let admin = false;
+    app.permissions(() => admin);
+    await openPanelWindow();
+    const mayDelete = () =>
+      getUserPermissionMap().get(getPermissionKey('Pod', 'delete', 'default', null, dev.clusterId))
+        ?.allowed;
+    expect(mayDelete()).toBe(false);
+
+    admin = true;
+    await act(async () => {
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+    });
+    await app.settle();
+
+    expect(mayDelete()).toBe(true);
   });
 
   it('shows a warning inside the floating window that raised it', async () => {

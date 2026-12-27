@@ -10,6 +10,7 @@ import type { DisplayDiffLine } from '@shared/components/diff/diffUtils';
 import { act } from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { zoomApp } from '@/test-utils/appZoom';
 import { requireValue } from '@/test-utils/requireValue';
 import DiffViewer from './DiffViewer';
 
@@ -269,6 +270,39 @@ describe('DiffViewer', () => {
       rows[0].querySelector('.object-diff-line-number')?.textContent ?? '0'
     );
     expect(firstVisibleNumber).toBeGreaterThan(1);
+  });
+
+  it('scrolls to the same lines when the app is zoomed', async () => {
+    const count = 250;
+    const text = buildContextText(count);
+    const lines = Array.from({ length: count }, (_, index) => contextLine(index + 1));
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    const totalAt = async (zoom: number) => {
+      // The browser reports a zoomed row's height in screen pixels.
+      HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+        const rect = measure.call(this);
+        return new DOMRect(0, 0, rect.width * zoom, rect.height * zoom);
+      };
+      act(() => {
+        root.render(<DiffViewer key={zoom} lines={lines} leftText={text} rightText={text} />);
+      });
+      await waitForFrames();
+      const table = requireValue(
+        container.querySelector<HTMLElement>('.object-diff-table'),
+        'diff table'
+      );
+      return Array.from(table.querySelectorAll<HTMLElement>('*'), (node) => node.style.height)
+        .filter(Boolean)
+        .join();
+    };
+    try {
+      const unzoomed = await totalAt(1);
+      expect(unzoomed).not.toBe('');
+      zoomApp(1.5);
+      expect(await totalAt(1.5)).toBe(unzoomed);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = measure;
+    }
   });
 
   it('keeps expanded state stable when virtualized rows unmount and remount', async () => {

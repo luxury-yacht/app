@@ -5,8 +5,7 @@ import "strings"
 const clusterScopeDelimiter = "|"
 
 // SplitClusterScope separates the optional cluster prefix from a scope string.
-// The prefix is one opaque cluster ID ("<kubeconfig file>:<context>"), never a
-// list; it may itself contain commas.
+// The prefix is one opaque cluster ID, never a list.
 func SplitClusterScope(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

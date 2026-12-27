@@ -1,8 +1,9 @@
 import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
+import NumberInput from '@shared/components/inputs/NumberInput';
 import { formatShortcut } from '@ui/shortcuts/utils';
 import type React from 'react';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { isMacPlatform } from '@/utils/platform';
 import './TablePaginationControls.css';
 
@@ -92,6 +93,43 @@ const PaginationArrowIcon: React.FC<{ direction: 'previous' | 'next' }> = ({ dir
   </svg>
 );
 
+// Jumps on Enter or on leaving the field. Mount it with the page as its key.
+const PageJumpInput: React.FC<{
+  pageIndex: number;
+  totalPages: number;
+  disabled: boolean;
+  onPageJump: (page: number) => void;
+}> = ({ pageIndex, totalPages, disabled, onPageJump }) => {
+  const [draft, setDraft] = useState(String(pageIndex));
+  const commit = (typed: string) => {
+    const page = Math.min(Number(typed), totalPages);
+    if (page < 1 || page === pageIndex) {
+      setDraft(String(pageIndex));
+      return;
+    }
+    onPageJump(page);
+  };
+
+  return (
+    <NumberInput
+      className="table-pagination-page-jump-input"
+      value={draft}
+      min={1}
+      max={totalPages}
+      disabled={disabled}
+      aria-label={`Page ${pageIndex} of ${totalPages} — edit to jump`}
+      title={`Go to page (1 to ${formatCount(totalPages)})`}
+      onChange={(event) => setDraft(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          commit(event.currentTarget.value);
+        }
+      }}
+      onBlur={(event) => commit(event.target.value)}
+    />
+  );
+};
+
 const TablePaginationControls: React.FC<TablePaginationControlsProps> = ({
   idPrefix,
   pageIndex,
@@ -137,21 +175,10 @@ const TablePaginationControls: React.FC<TablePaginationControlsProps> = ({
     totalCount,
     totalIsExact,
   });
-  const showPageJump = Boolean(onPageJump) && totalIsExact && totalPages > 1;
+  const canJump = totalIsExact && totalPages > 1;
   const pageNavigationModifiers = isMacPlatform() ? { meta: true } : { ctrl: true };
   const previousPageTitle = `Previous page (${formatShortcut('ArrowLeft', pageNavigationModifiers)})`;
   const nextPageTitle = `Next page (${formatShortcut('ArrowRight', pageNavigationModifiers)})`;
-
-  const commitPageJump = (input: HTMLInputElement) => {
-    const value = Number(input.value);
-    const target =
-      Number.isFinite(value) && value >= 1 ? Math.min(Math.floor(value), totalPages) : null;
-    if (target === null || target === pageIndex) {
-      input.value = String(pageIndex);
-      return;
-    }
-    onPageJump?.(target);
-  };
 
   return (
     <nav className="table-pagination-controls" aria-label="Table pagination">
@@ -197,24 +224,14 @@ const TablePaginationControls: React.FC<TablePaginationControlsProps> = ({
         >
           <PaginationArrowIcon direction="previous" />
         </button>
-        {showPageJump ? (
+        {onPageJump && canJump ? (
           <span className="table-pagination-page-jump">
-            <input
+            <PageJumpInput
               key={pageIndex}
-              type="number"
-              className="table-pagination-page-jump-input"
-              defaultValue={pageIndex}
-              min={1}
-              max={totalPages}
+              pageIndex={pageIndex}
+              totalPages={totalPages}
               disabled={loading}
-              aria-label={`Page ${pageIndex} of ${totalPages} — edit to jump`}
-              title={`Go to page (1 to ${formatCount(totalPages)})`}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  commitPageJump(event.currentTarget);
-                }
-              }}
-              onBlur={(event) => commitPageJump(event.currentTarget)}
+              onPageJump={onPageJump}
             />
             <span className="table-pagination-page-jump-total">/ {formatCount(totalPages)}</span>
           </span>

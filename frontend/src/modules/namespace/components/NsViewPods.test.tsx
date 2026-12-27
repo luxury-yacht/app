@@ -247,6 +247,26 @@ describe('NsViewPods', () => {
     expect(await portForward('worker-0')).toBe('true');
   });
 
+  it.each(['Port Forward', 'Copy Files'])(
+    'says in %s which of two clusters that share a name the pod is in',
+    async (action) => {
+      app.namespaces(app.cluster({ name: 'stg', context: 'alpha' }), ['team-a']);
+      app.backend.answer('GetTargetPorts', () => []);
+      app.backend.answer('GetPodContainers', () => []);
+      app.backend.answer('ListLocalDirectory', () => ({
+        path: '/home',
+        parent: '',
+        home: '/home',
+        entries: [],
+      }));
+      await start([pod({ portForwardAvailable: true })]);
+      await openRowMenu('api-0');
+      await activate(() => menuItem(action).click());
+
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('dev:alpha');
+    }
+  );
+
   it('opens a pod on its Logs tab from Open Logs and on its Events tab from Open Events', async () => {
     const panel = app.servePanel(
       dev,

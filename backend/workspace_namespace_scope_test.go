@@ -179,7 +179,7 @@ func TestPerformClusterScopeRebuildEmitsScopeChangedEvent(t *testing.T) {
 
 	// No live subsystem/clients: teardown and rebuild are warn-level no-ops,
 	// but the frontend must still hear that the scope epoch changed.
-	app.Workspace.performClusterScopeRebuild("kc:ctx")
+	app.Workspace.performClusterScopeRebuild(context.Background(), "kc:ctx")
 
 	require.Equal(t, []string{"cluster:scope:changed"}, events,
 		"the frontend restarts streams and refetches on this event")

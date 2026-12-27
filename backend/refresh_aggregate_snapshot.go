@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -48,7 +49,7 @@ func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope stri
 
 	service := services[target]
 	if service == nil {
-		return nil, errorstatus.ClusterNotReady(fmt.Errorf("snapshot service unavailable for %s", target))
+		return nil, errorstatus.ClusterNotReady(errors.New("the snapshot service is unavailable for the cluster"))
 	}
 	scoped := refresh.JoinClusterScope(target, scopeValue)
 	snapshotData, err := service.Build(ctx, domain, scoped)
@@ -99,7 +100,7 @@ func requireActiveTarget[T any](domain, target string, active map[string]T) erro
 		return errorstatus.BadRequest(fmt.Errorf("cluster scope is required for domain %s", domain))
 	}
 	if _, ok := active[target]; !ok {
-		return errorstatus.ClusterNotReady(fmt.Errorf("cluster %s not active", target))
+		return errorstatus.ClusterNotReady(errors.New("the cluster is not active"))
 	}
 	return nil
 }

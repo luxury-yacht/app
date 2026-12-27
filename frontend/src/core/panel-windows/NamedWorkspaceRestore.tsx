@@ -27,7 +27,7 @@ function savedTabOrder(states: { clusterId: string }[], selectionById: Map<strin
   return states.map(({ clusterId }) => {
     const selection = selectionById.get(clusterId);
     if (!selection) {
-      throw new Error(`Saved cluster ${clusterId} could not be opened`);
+      throw new Error('A saved cluster could not be opened');
     }
     return selection;
   });

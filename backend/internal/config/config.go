@@ -147,6 +147,10 @@ const (
 	// PermissionCacheTTL controls how long SSAR permission decisions are cached.
 	PermissionCacheTTL = 2 * time.Minute
 
+	// GatewayKindsSettleDelay is how long the Gateway API kinds a cluster serves must
+	// stay unchanged before its refresh subsystem is rebuilt for them.
+	GatewayKindsSettleDelay = 3 * time.Second
+
 	// PermissionCacheStaleGracePeriod is the extra window beyond TTL during which
 	// a stale cached permission decision can be returned immediately while a
 	// background refresh is triggered. Beyond TTL + grace, the caller blocks.
@@ -211,6 +215,10 @@ const (
 
 	// ClusterOperationTimeout bounds coordinated per-cluster operations.
 	ClusterOperationTimeout = 90 * time.Second
+
+	// ClusterReconnectInterval is how often the clusters that could not start their
+	// data services are asked whether they answer again.
+	ClusterReconnectInterval = 10 * time.Second
 )
 
 // Resource governor settings. The governor bounds RAM when many clusters are
@@ -432,11 +440,16 @@ const (
 
 // Kubeconfig settings.
 const (
-	// KubeconfigSelectionChangeWorkTimeout bounds async work after changing cluster selection.
-	KubeconfigSelectionChangeWorkTimeout = 2 * time.Minute
-
 	// KubeconfigWatcherDebounceInterval coalesces kubeconfig filesystem events.
 	KubeconfigWatcherDebounceInterval = 500 * time.Millisecond
+
+	// KubeconfigChangeInterval is how often a change of one kubeconfig may start the
+	// connections and data services of its clusters again.
+	KubeconfigChangeInterval = 10 * time.Second
+
+	// KubeconfigChangeMaxInterval is the longest wait, which doubles for as long as the
+	// changes keep coming. A slow cluster then gets the time to load between them.
+	KubeconfigChangeMaxInterval = 2 * time.Minute
 )
 
 // Port forward settings.

@@ -20,18 +20,20 @@ import (
 )
 
 type refreshClusterRuntime interface {
-	buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error)
+	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
 	buildNamespacesReadiness(*aggregateSnapshotService, string)
+	clientsAreOutdated(string, *clusterClients) bool
 	clusterClientsForID(string) *clusterClients
-	clusterClientsForSelection(kubeconfigSelection) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
-	clusterMetaForSelection(kubeconfigSelection) ClusterMeta
 	clusterNameForID(string) string
-	ensureClusterClientsForSelections(context.Context, []kubeconfigSelection) error
-	replaceClusterClient(string, *clusterClients)
+	clusterLabelForID(string) string
+	readKubeconfigForClients(kubeconfigSelection) kubeconfigReading
+	forgetKubeconfigEntries(string)
+	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)
 	resourceDependenciesForSelection(kubeconfigSelection, *clusterClients, string) common.Dependencies
 	runBackgroundClusterOperation(context.Context, string, func(context.Context) error) error
+	runWaitingClusterOperation(context.Context, string, func(context.Context) error) error
 	setClusterLifecycleState(string, ClusterLifecycleState)
 	snapshotClusterIDs() []string
 	startHeartbeatLoop(context.Context)
@@ -85,12 +87,21 @@ type RefreshCoordinator struct {
 	containerLogsTargetLimiterMu sync.Mutex
 	containerLogsTargetLimiter   *containerlogsstream.GlobalTargetLimiter
 
+	// refreshTopologyMu makes each change of the served clusters one step: the
+	// subsystem map, the routes built from it, and the clients that belong to it.
+	// Clusters connect, reconnect and close side by side, and a route update from
+	// an older map would drop a cluster that was added meanwhile. Nothing may wait
+	// for a cluster, or for its services to stop, while it holds this lock.
+	refreshTopologyMu   sync.Mutex
 	refreshSubsystemsMu sync.RWMutex
 	refreshSubsystems   map[string]*system.Subsystem
 	refreshAggregates   atomic.Pointer[refreshAggregateHandlers]
 
 	refreshGenerationMu       sync.Mutex
 	refreshGenerationRuntimes map[*system.Subsystem]refreshGenerationRuntime
+
+	// reconnectNow wakes the reconnect loop before its next turn.
+	reconnectNow chan struct{}
 
 	governorReconcileMu sync.Mutex
 	governorMu          sync.Mutex
@@ -105,7 +116,11 @@ type RefreshCoordinator struct {
 	governorBudget      uint64
 	governorNow         func() time.Time
 	spillRoot           string
-	spillFormat         string
+	// spillMu keeps a factory reset apart from the saving of table data, and
+	// spillEpoch counts the resets.
+	spillMu     sync.RWMutex
+	spillEpoch  atomic.Uint64
+	spillFormat string
 
 	cooledMu          sync.Mutex
 	cooledMmapClosers map[*system.Subsystem][]func() error
@@ -117,6 +132,7 @@ type RefreshCoordinator struct {
 type refreshResourceGateway interface {
 	responseCacheInvalidator
 	clearCaches()
+	forgetClusterResponses(clusterID string)
 	objectDetailProvider() snapshot.ObjectDetailProvider
 }
 
@@ -141,6 +157,7 @@ type RefreshCoordinatorDependencies struct {
 func newRefreshCoordinator(dependencies RefreshCoordinatorDependencies) *RefreshCoordinator {
 	requireRefreshCoordinatorDependencies(dependencies)
 	coordinator := &RefreshCoordinator{
+		reconnectNow:              make(chan struct{}, 1),
 		clusterRuntime:            dependencies.ClusterRuntime,
 		clusterWorkspace:          dependencies.ClusterWorkspace,
 		attention:                 dependencies.Attention,
@@ -243,7 +260,7 @@ func (r *RefreshCoordinator) refreshAllowedNamespaces(clusterID string) []string
 	namespaces, err := r.allowedNamespaces(clusterID)
 	if err != nil {
 		r.logger.Warn(
-			fmt.Sprintf("Could not read allowed namespaces for cluster %s (running cluster-wide): %v", clusterID, err),
+			fmt.Sprintf("Could not read allowed namespaces for cluster %s (running cluster-wide): %v", r.clusterRuntime.clusterLabelForID(clusterID), err),
 			logsources.Settings, clusterID, r.clusterRuntime.clusterNameForID(clusterID),
 		)
 		return nil

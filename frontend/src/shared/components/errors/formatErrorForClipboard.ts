@@ -7,6 +7,7 @@
  * and serializable context).
  */
 
+import { nameClustersInText } from '@core/cluster-workspace/clusterDisplayName';
 import type { ErrorDetails } from '@utils/errorHandler';
 
 /**
@@ -38,7 +39,7 @@ export const formatErrorForClipboard = (error: ErrorDetails): string => {
 
   const technical = error.technicalMessage?.trim();
   if (technical && technical !== primary) {
-    lines.push('', 'Technical details:', technical);
+    lines.push('', 'Technical details:', nameClustersInText(technical));
   }
 
   if (error.suggestions && error.suggestions.length > 0) {
@@ -50,7 +51,7 @@ export const formatErrorForClipboard = (error: ErrorDetails): string => {
 
   const context = serializeContext(error.context);
   if (context) {
-    lines.push('', 'Context:', context);
+    lines.push('', 'Context:', nameClustersInText(context));
   }
 
   return lines.join('\n');

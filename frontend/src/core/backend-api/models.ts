@@ -2,6 +2,7 @@ export * as capabilities from '@bindings/github.com/luxury-yacht/app/backend/cap
 export * as appupdates from '@bindings/github.com/luxury-yacht/app/backend/internal/appupdates/models';
 export * as filetransfer from '@bindings/github.com/luxury-yacht/app/backend/internal/filetransfer/models';
 export * as backend from '@bindings/github.com/luxury-yacht/app/backend/models';
+export * as nodemaintenance from '@bindings/github.com/luxury-yacht/app/backend/nodemaintenance/models';
 export * as objectcatalog from '@bindings/github.com/luxury-yacht/app/backend/objectcatalog/models';
 export * as panelmetrics from '@bindings/github.com/luxury-yacht/app/backend/panelmetrics/models';
 export * as snapshot from '@bindings/github.com/luxury-yacht/app/backend/refresh/snapshot/models';

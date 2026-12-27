@@ -100,6 +100,7 @@ let preferenceRevision = 0;
 let hydrationPromise: Promise<HydratedAppPreferences> | null = null;
 
 const APPEARANCE_MODE_STORAGE_KEY = 'app-appearance-mode-preference';
+// MIGRATION: delete with its removeItem below.
 const OLD_APPEARANCE_MODE_STORAGE_KEY = 'app-theme-preference';
 
 const persistAppearanceModeToLocalStorage = (mode: AppearanceMode): void => {

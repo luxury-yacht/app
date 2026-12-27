@@ -20,6 +20,7 @@ import { deriveCopyText } from '@ui/shortcuts/context';
 import CodeMirror, { ExternalChange } from '@uiw/react-codemirror';
 import type React from 'react';
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useCallerDocument } from '@/core/codemirror/callerDocument';
 import {
   copyCodeMirrorSelection,
   cutCodeMirrorSelection,
@@ -548,6 +549,8 @@ const YamlEditor = ({
     [canEdit]
   );
 
+  const callerDocumentExtension = useCallerDocument(editorViewRef, value);
+
   const editorExtensions = useMemo<Extension[]>(
     () => [
       yamlLang(),
@@ -555,12 +558,14 @@ const YamlEditor = ({
       highlightExtension,
       ...searchExtensions,
       ...protectedExtensions,
+      callerDocumentExtension,
       ...readModeExtensions,
       keymap.of(editorKeyBindings),
       contextMenuExtension,
       ...extraExtensions,
     ],
     [
+      callerDocumentExtension,
       contextMenuExtension,
       editorKeyBindings,
       extraExtensions,

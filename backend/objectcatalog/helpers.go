@@ -27,18 +27,6 @@ func cloneSet(src map[string]struct{}) map[string]struct{} {
 	return copySet
 }
 
-// cloneKindSet creates a shallow copy of a kind-to-namespaced map.
-func cloneKindSet(src map[string]bool) map[string]bool {
-	if len(src) == 0 {
-		return nil
-	}
-	copySet := make(map[string]bool, len(src))
-	for key, namespaced := range src {
-		copySet[key] = namespaced
-	}
-	return copySet
-}
-
 // listTargets returns the target namespaces for a descriptor.
 func listTargets(desc Descriptor, namespaces []string) []string {
 	if desc.Namespaced {
@@ -177,7 +165,7 @@ func compareCatalogIdentity(left, right Summary) int {
 }
 
 // snapshotSortedKeys returns a sorted slice of keys from a set.
-func snapshotSortedKeys(set map[string]struct{}) []string {
+func snapshotSortedKeys[V any](set map[string]V) []string {
 	if len(set) == 0 {
 		return nil
 	}
@@ -189,17 +177,26 @@ func snapshotSortedKeys(set map[string]struct{}) []string {
 	return result
 }
 
-// snapshotSortedKindInfos returns a sorted slice of KindInfo from a kind-to-namespaced map.
-func snapshotSortedKindInfos(set map[string]bool) []KindInfo {
+// kindInfoOf is a row's entry in the Kinds facet. Two API groups can use one
+// kind name at different scopes, so the scope is part of the entry.
+func kindInfoOf(row Summary) KindInfo {
+	return KindInfo{Kind: row.Ref.Kind, Namespaced: row.Scope == ScopeNamespace}
+}
+
+// snapshotSortedKindInfos returns the set's entries by kind, cluster-scoped first.
+func snapshotSortedKindInfos[V any](set map[KindInfo]V) []KindInfo {
 	if len(set) == 0 {
 		return nil
 	}
 	result := make([]KindInfo, 0, len(set))
-	for kind, namespaced := range set {
-		result = append(result, KindInfo{Kind: kind, Namespaced: namespaced})
+	for kind := range set {
+		result = append(result, kind)
 	}
 	sort.Slice(result, func(i, j int) bool {
-		return result[i].Kind < result[j].Kind
+		if result[i].Kind != result[j].Kind {
+			return result[i].Kind < result[j].Kind
+		}
+		return !result[i].Namespaced && result[j].Namespaced
 	})
 	return result
 }

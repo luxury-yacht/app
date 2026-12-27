@@ -11,7 +11,7 @@ func TestPanelReferenceKeepsClusterAfterLastAppTabCloses(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	selection := "/tmp/config:prod"
-	clusterID := "config:prod"
+	clusterID := clusterIDOf("/tmp/config:prod")
 	app.Workspace.kubeconfigsMu.Lock()
 	app.Workspace.setSelectedKubeconfigsLocked([]string{selection})
 	app.Workspace.kubeconfigsMu.Unlock()
@@ -31,7 +31,7 @@ func TestRemovingClusterViewRetainsItsDockedPanels(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	selection := "/tmp/config:prod"
-	clusterID := "config:prod"
+	clusterID := clusterIDOf("/tmp/config:prod")
 	app.Workspace.kubeconfigsMu.Lock()
 	app.Workspace.setSelectedKubeconfigsLocked([]string{selection})
 	app.Workspace.kubeconfigsMu.Unlock()
@@ -53,7 +53,7 @@ func TestPanelRendererProjectionDoesNotAcquireOtherClusterViews(t *testing.T) {
 	coordinator.kubeconfigsMu.Lock()
 	coordinator.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod", "/tmp/config:stage"})
 	coordinator.kubeconfigsMu.Unlock()
-	require.NoError(t, coordinator.RetainPanelCluster("panel-1", "config:prod"))
+	require.NoError(t, coordinator.RetainPanelCluster("panel-1", clusterIDOf("/tmp/config:prod")))
 	state := coordinator.GetClusterWorkspaceStateForWindow("panel-1")
 	require.Equal(t, []string{"/tmp/config:prod"}, state.SelectedKubeconfigs)
 	coordinator.workspaceSelectionsMu.RLock()
@@ -71,7 +71,7 @@ func TestClosingLastAppAndPanelKeepsRestartSelections(t *testing.T) {
 	app.Workspace.kubeconfigsMu.Unlock()
 	require.NoError(t, app.Preferences.SaveSelectedKubeconfigs([]string{selection}))
 	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1")
-	require.NoError(t, app.Workspace.RetainPanelCluster("panel-1", "config:prod"))
+	require.NoError(t, app.Workspace.RetainPanelCluster("panel-1", clusterIDOf("/tmp/config:prod")))
 	app.Workspace.ReleaseWorkspaceWindow("workspace-1")
 	require.NoError(t, app.Workspace.ReleasePanelCluster("panel-1"))
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs(), "runtime resources must still be released")

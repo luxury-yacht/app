@@ -1,7 +1,7 @@
 import type { ProtectedYamlRange } from '@shared/components/yaml';
 import fieldPolicyContract from '@yaml-field-policy-contract';
 import * as YAML from 'yaml';
-import { YAML_STRINGIFY_OPTIONS } from './yamlTabConfig';
+import { parseKubernetesYaml, printKubernetesYaml } from './kubernetesYaml';
 
 export type YAMLFieldBackendBehavior = 'reject' | 'strip' | 'preserve' | 'allow';
 export type YAMLFieldWorkflow = 'edit' | 'create';
@@ -76,7 +76,7 @@ const pruneEmptyYamlCollection = (doc: YAML.Document, path: YAMLFieldPath) => {
 
 export const sanitizeYamlForSemanticCompare = (raw: string): string => {
   try {
-    const doc = YAML.parseDocument(raw);
+    const doc = parseKubernetesYaml(raw);
     if (doc.errors.length > 0) {
       throw doc.errors[0];
     }
@@ -89,7 +89,7 @@ export const sanitizeYamlForSemanticCompare = (raw: string): string => {
     pruneEmptyYamlCollection(doc, ['metadata', 'annotations']);
     pruneEmptyYamlCollection(doc, ['metadata']);
 
-    return doc.toString(YAML_STRINGIFY_OPTIONS);
+    return printKubernetesYaml(doc);
   } catch {
     return raw;
   }
@@ -189,7 +189,7 @@ export const resolveProtectedYamlRanges = (
   workflow: YAMLFieldWorkflow = 'edit'
 ): ProtectedYamlRange[] => {
   try {
-    const doc = YAML.parseDocument(value, { keepSourceTokens: true });
+    const doc = parseKubernetesYaml(value, { keepSourceTokens: true });
     if (doc.errors.length > 0) {
       return [];
     }

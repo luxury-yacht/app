@@ -88,26 +88,10 @@ func TestSetupEnvironmentAddsHomeLocalBin(t *testing.T) {
 	require.Contains(t, pathVar, target)
 }
 
-func TestSetupRefreshSubsystemRequiresSelections(t *testing.T) {
-	app := NewApplicationRuntime(nil)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-
-	err := app.Workspace.setupRefreshSubsystem()
-	require.Error(t, err)
-}
-
-func TestSetupRefreshSubsystemRequiresContext(t *testing.T) {
-	app := NewApplicationRuntime(nil)
-
-	err := app.Workspace.setupRefreshSubsystem()
-	require.Error(t, err)
-}
-
 func TestEnsureRefreshRuntimeContextGuardsMissingContextAndReusesLiveRuntime(t *testing.T) {
 	var nilRefresh *RefreshCoordinator
 	require.Nil(t, nilRefresh.ensureRefreshRuntimeContext())
 	require.Nil(t, nilRefresh.currentRefreshRuntimeContext())
-	nilRefresh.stopRefreshRuntimeContext()
 
 	app := NewApplicationRuntime(nil)
 	require.Nil(t, app.Refresh.ensureRefreshRuntimeContext())
@@ -159,7 +143,7 @@ func TestEnsureRefreshRuntimeContextSharesOneRuntimeAcrossLifecycleCallers(t *te
 	}
 }
 
-func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
+func TestConnectedClusterPassesItsClientsToItsDataServices(t *testing.T) {
 	app := NewApplicationRuntime(nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -178,7 +162,7 @@ func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
 		Context: "selection",
 	}}
 	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:selection"}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: "/tmp/config", Context: "selection"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: "/tmp/config", Context: "selection"}).ID
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "selection"},
@@ -204,8 +188,7 @@ func TestSetupRefreshSubsystemDoesNotStorePermissionCache(t *testing.T) {
 	}
 	defer func() { newRefreshSubsystemWithServices = original }()
 
-	err := app.Workspace.setupRefreshSubsystem()
-	require.NoError(t, err)
+	require.NoError(t, app.Refresh.startClusterSubsystem(ctx, kubeconfigSelection{Path: "/tmp/config", Context: "selection"}))
 	defer app.Refresh.teardownRefreshSubsystem()
 
 	// Note: app.refreshManager is now nil by design - there is no global primary cluster.
@@ -319,7 +302,7 @@ users:
 		Context: "test",
 	}}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":test"}
-	clusterID := app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test"}).ID
+	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test"}).ID
 	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "test"},
@@ -341,7 +324,7 @@ users:
 
 	err := app.Workspace.connectSelectedClustersAtStartup(ctx)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "failed to initialise refresh subsystem")
+	require.ErrorContains(t, err, "boom")
 	require.Nil(t, app.Refresh.objectCatalogServiceForCluster(""))
 	require.Nil(t, app.Refresh.currentTelemetryRecorder())
 	// Note: clusterClients were pre-seeded by this test and are not cleared on refresh failure.
@@ -736,4 +719,73 @@ func TestApplicationUpdateCoordinatorFollowsProcessRuntimeLifecycle(t *testing.T
 
 	require.NoError(t, app.Lifecycle.ServiceShutdown())
 	require.Equal(t, 1, coordinator.stopCalls)
+}
+
+// MIGRATION: delete with saved_data_migration.go.
+// A disk that is mounted while the app is open brings its kubeconfigs back, and a click
+// opens such a cluster. By then its namespace scope has to be there.
+func TestKubeconfigThatComesBackHasItsNamespaceScopeAtOnce(t *testing.T) {
+	for name, comeBack := range map[string]func(*ApplicationRuntime, oldInstall) string{
+		"in a watched folder": func(app *ApplicationRuntime, install oldInstall) string {
+			usb := install.kubeconfig(".kube/usb.yaml", "usb")
+			app.Workspace.handleKubeconfigChange([]string{filepath.Join(install.home, ".kube/usb.yaml")})
+			return usb
+		},
+		"in a folder added since": func(app *ApplicationRuntime, install oldInstall) string {
+			usb := install.kubeconfig("mnt/usb.yaml", "usb")
+			require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{filepath.Join(install.home, ".kube"), filepath.Join(install.home, "mnt")}))
+			return usb
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			install := newOldInstall(t)
+			install.kubeconfig(".kube/prod.yaml", "prod")
+			install.write("persistence.json", oldEmptyPersistence)
+			install.write("settings.json", `{"schemaVersion":1,"clusters":{"usb.yaml:usb":{"allowedNamespaces":["team-a"]}}}`)
+			app := NewApplicationRuntime(nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			require.NoError(t, app.Lifecycle.ServiceStartup(ctx, application.ServiceOptions{}))
+			require.True(t, app.Lifecycle.markRuntimeReady())
+
+			usb := comeBack(app, install)
+
+			namespaces, err := app.Preferences.clusterAllowedNamespaces(usb)
+			require.NoError(t, err)
+			require.Equal(t, []string{"team-a"}, namespaces)
+		})
+	}
+}
+
+// MIGRATION: delete with saved_data_migration.go.
+// The first window deletes the table layouts of clusters it does not know, so the
+// conversion must be over by then.
+func TestStartupConvertsDataSavedByAnOlderVersion(t *testing.T) {
+	install := newOldInstall(t)
+	prod := install.kubeconfig(".kube/prod.yaml", "prod")
+	install.write("persistence.json", `{"schemaVersion":1,"clusterTabs":{"order":[]},"tables":{"gridtable":{"v1":{
+		"gridtable:v1:3adf21b07320:cluster-nodes":{"version":3,"pageSize":50}}}}}`)
+	export := filepath.Join(install.home, "favorites-export.json")
+	writeTestFileWithParents(t, export, []byte(`{"format":"luxury-yacht-favorites","schemaVersion":2,"favorites":[
+		{"id":"f","name":"Prod namespaces","viewType":"cluster","view":"global-namespaces",
+			"filters":{"clusters":{"mode":"some","values":["prod.yaml:prod"]}}}]}`), 0o600)
+	app := NewApplicationRuntime(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	require.NoError(t, app.Lifecycle.ServiceStartup(ctx, application.ServiceOptions{}))
+
+	layouts, err := app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.Contains(t, layouts, "gridtable:v1:"+layoutHash(prod)+":cluster-nodes")
+
+	// An export stays in its old form until someone imports it.
+	require.True(t, app.Lifecycle.markRuntimeReady())
+	app.DesktopShell.openFileDialog = func(*application.OpenFileDialogOptions) (string, error) { return export, nil }
+	_, err = app.DataManagement.ImportFavorites()
+	require.NoError(t, err)
+	favorites, err := app.Favorites.GetFavorites()
+	require.NoError(t, err)
+	require.Equal(t, "global", favorites[0].ViewType)
+	require.Equal(t, []string{prod}, favorites[0].Filters.Clusters.Values)
 }

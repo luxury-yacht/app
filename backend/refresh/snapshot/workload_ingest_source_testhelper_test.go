@@ -37,8 +37,8 @@ func (s fakeWorkloadIngestSource) CatalogRows(gvr schema.GroupVersionResource) [
 	return out
 }
 
-func (s fakeWorkloadIngestSource) StoreResourceVersion(gvr schema.GroupVersionResource) string {
-	return s.rv[gvr]
+func (s fakeWorkloadIngestSource) StoreRevision(gvr schema.GroupVersionResource) uint64 {
+	return parseSnapshotResourceVersion(s.rv[gvr])
 }
 
 func (s fakeWorkloadIngestSource) HasSyncedFor(gvr schema.GroupVersionResource) bool {

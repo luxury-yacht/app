@@ -26,28 +26,49 @@ func (a *RefreshCoordinator) ResetRuntimeState() error {
 	if err != nil {
 		return err
 	}
+	a.spillMu.Lock()
+	defer a.spillMu.Unlock()
+	a.spillEpoch.Add(1)
 	return os.RemoveAll(cacheRoot)
 }
 
 func (a *RefreshCoordinator) teardownRefreshSubsystem() {
+	a.teardownRefreshIf(func() bool { return true })
+}
+
+// stopWithoutClusters ends the refresh runtime once no cluster has a connection. A
+// cluster can connect at any time, and publishes only after it has clients.
+func (a *RefreshCoordinator) stopWithoutClusters() (stopped bool) {
+	return a.teardownRefreshIf(func() bool { return len(a.clusterRuntime.snapshotClusterIDs()) == 0 })
+}
+
+// teardownRefreshIf asks for the condition while nothing can be published.
+func (a *RefreshCoordinator) teardownRefreshIf(condition func() bool) bool {
 	// Reverse publication before stopping producers so no new request or stream
 	// can resolve a generation while it is being torn down.
+	a.refreshTopologyMu.Lock()
+	if !condition() {
+		a.refreshTopologyMu.Unlock()
+		return false
+	}
 	a.refreshService.Store(nil)
-	aggregates := a.refreshAggregates.Load()
-	a.refreshAggregates.Store(nil)
+	aggregates := a.refreshAggregates.Swap(nil)
+	subsystems := a.replaceRefreshSubsystems(nil)
+	cancelRuntime := a.detachRefreshRuntimeContext()
+	a.setTelemetryRecorder(nil)
+	a.refreshTopologyMu.Unlock()
+
 	if aggregates != nil && aggregates.resources != nil {
 		aggregates.resources.Stop()
 	}
-	subsystems := a.replaceRefreshSubsystems(nil)
 	a.stopObjectCatalog()
 
 	for clusterID, subsystem := range subsystems {
 		a.stopRefreshGeneration(clusterID, subsystem)
 	}
 	a.stopRemainingRefreshGenerationRuntimes()
-	a.stopRefreshRuntimeContext()
-
-	a.setTelemetryRecorder(nil)
+	cancelRuntime()
+	return true
 }
 
 func (a *RefreshCoordinator) handlePermissionIssues(issues []system.PermissionIssue) {

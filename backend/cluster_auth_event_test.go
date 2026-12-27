@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 )
 
@@ -256,24 +257,28 @@ func TestHandleClusterAuthStateChange_InvalidWithoutCauseIsolatesBackgroundClust
 }
 
 func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock(t *testing.T) {
+	const clusterID = "cluster-background"
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	consumerCtx, cancelConsumer := context.WithCancel(context.Background())
 	t.Cleanup(cancelConsumer)
 	go app.ClusterRuntime.intents.Consume(consumerCtx, app.Workspace.consumeClusterRuntimeIntent)
-	app.Workspace.selectionMutationMu.Lock()
-	selectionLocked := true
-	defer func() {
-		if selectionLocked {
-			app.Workspace.selectionMutationMu.Unlock()
-		}
-	}()
+	app.Refresh.setRefreshSubsystem(clusterID, &system.Subsystem{})
 
+	busy, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = app.ClusterRuntime.runClusterOperation(context.Background(), clusterID, func(context.Context) error {
+			close(busy)
+			<-release
+			return nil
+		})
+	}()
+	<-busy
 	manager := authstate.New(authstate.Config{
 		MaxAttempts:     1,
 		BackoffSchedule: []time.Duration{time.Hour},
 		OnStateChange: func(state authstate.State, diag authstate.FailureDiagnostic) {
-			app.ClusterRuntime.handleClusterAuthStateChange("cluster-background", state, diag)
+			app.ClusterRuntime.handleClusterAuthStateChange(clusterID, state, diag)
 		},
 	})
 	defer manager.Shutdown()
@@ -283,22 +288,14 @@ func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock
 		manager.ReportFailure("credentials rejected")
 		close(reported)
 	}()
-
 	select {
 	case <-reported:
 	case <-time.After(time.Second):
-		app.Workspace.selectionMutationMu.Unlock()
-		selectionLocked = false
-		<-reported
-		require.FailNow(t, "auth state callback blocked on the coordinated mutation")
+		t.Error("auth state callback blocked on the cluster's other work")
 	}
-
-	app.Workspace.selectionMutationMu.Unlock()
-	selectionLocked = false
-	require.Eventually(t, func() bool {
-		diagnostics, err := app.Workspace.GetSelectionDiagnostics()
-		return err == nil && diagnostics.LastReason == "cluster-auth-teardown:cluster-background"
-	}, time.Second, 10*time.Millisecond)
+	close(release)
+	<-reported
+	require.Eventually(t, func() bool { return app.Refresh.getRefreshSubsystem(clusterID) == nil }, time.Second, 10*time.Millisecond)
 	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
 }
 

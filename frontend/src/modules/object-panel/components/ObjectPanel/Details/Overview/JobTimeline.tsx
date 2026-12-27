@@ -10,6 +10,7 @@
  * get a minimum visible width so a one-second job is still findable.
  */
 
+import { readAppContentRect } from '@shared/utils/appZoom';
 import type React from 'react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './JobTimeline.css';
@@ -107,7 +108,7 @@ const parseStart = (raw: unknown): number | null => {
 
 const variantClass = (status?: string): string => {
   const s = (status ?? '').toLowerCase();
-  if (s.includes('complete') || s === 'succeeded') {
+  if (s.includes('complet') || s === 'succeeded') {
     return 'job-timeline-bar--healthy';
   }
   if (s.includes('fail')) {
@@ -237,7 +238,7 @@ export const JobTimeline: React.FC<JobTimelineProps> = ({ jobs, onJobClick }) =>
     if (!el) {
       return;
     }
-    const measured = el.getBoundingClientRect().width;
+    const measured = readAppContentRect(el).width;
     if (measured > 0) {
       setStripWidth(measured);
     }

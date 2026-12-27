@@ -22,8 +22,9 @@ import {
   nodeActionPermissionInputs,
   resolveNodeDrainOperationPermissions,
 } from '@shared/hooks/nodeActionPermissions';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUserPermissions } from '@/core/capabilities';
+import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import {
   acquireRefreshDomainLease,
   releaseRefreshDomainLease,
@@ -44,6 +45,8 @@ export interface NodeActionTarget {
 }
 
 const NODE_IDENTITY = { group: '', version: 'v1', kind: 'Node' };
+
+const nodeKey = ({ clusterId, name }: NodeActionTarget): string => `${clusterId}|${name}`;
 
 type NodeMaintenanceSnapshotState = DomainSnapshotState<NodeMaintenanceSnapshotPayload>;
 
@@ -97,8 +100,9 @@ export const useNodeMaintenanceActions = ({
 }: UseNodeMaintenanceActionsOptions = {}) => {
   const [cordonTarget, setCordonTarget] = useState<NodeActionTarget | null>(null);
   const [drainTarget, setDrainTarget] = useState<NodeActionTarget | null>(null);
-  const [cordonPending, setCordonPending] = useState(false);
+  const pendingCordonsRef = useRef(new Set<string>());
   const permissionMap = useUserPermissions();
+  const resolveClusterName = useClusterNameResolver();
   const { executeMutation, onMutationChange } = usePanelMutationGuard(panelId ?? null);
 
   const watchedClusterIds = useMemo(
@@ -192,10 +196,10 @@ export const useNodeMaintenanceActions = ({
 
   const confirmCordon = useCallback(async () => {
     const target = cordonTarget;
-    if (!target || cordonPending) {
+    if (!target || pendingCordonsRef.current.has(nodeKey(target))) {
       return;
     }
-    setCordonPending(true);
+    pendingCordonsRef.current.add(nodeKey(target));
     const action: 'cordon' | 'uncordon' = target.unschedulable ? 'uncordon' : 'cordon';
     try {
       await executeMutation(() => {
@@ -210,10 +214,13 @@ export const useNodeMaintenanceActions = ({
         name: target.name,
       });
     } finally {
-      setCordonPending(false);
-      setCordonTarget(null);
+      pendingCordonsRef.current.delete(nodeKey(target));
+      // The dialog may have moved on to another node.
+      setCordonTarget((current) =>
+        current && nodeKey(current) === nodeKey(target) ? null : current
+      );
     }
-  }, [cordonPending, cordonTarget, executeMutation, onAfterAction]);
+  }, [cordonTarget, executeMutation, onAfterAction]);
 
   const cordonConfirmation = useMemo(() => {
     if (!cordonTarget) {
@@ -258,9 +265,10 @@ export const useNodeMaintenanceActions = ({
       />
       {!!drainTarget && (
         <DrainNodeModal
+          key={`${drainTarget.clusterId}/${drainTarget.name}`}
           isOpen
           clusterId={drainTarget.clusterId}
-          clusterName={drainTarget.clusterName}
+          clusterName={resolveClusterName(drainTarget.clusterId) ?? drainTarget.clusterName}
           nodeName={drainTarget.name}
           permissions={getDrainPermissions(drainTarget.clusterId)}
           onClose={() => setDrainTarget(null)}

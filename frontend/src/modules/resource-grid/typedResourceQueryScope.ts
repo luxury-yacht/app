@@ -1,6 +1,6 @@
 import type { SortConfig } from '@hooks/useTableSort';
 import type { MultiSelectFilterSelection } from '@shared/components/dropdowns/multiSelectFilterSelection';
-import { migrateLegacyMultiSelectFilterSelection } from '@shared/components/dropdowns/multiSelectFilterSelection';
+import { readMultiSelectFilterSelection } from '@shared/components/dropdowns/multiSelectFilterSelection';
 import type {
   GridTableFilterOptions,
   GridTableFilterState,
@@ -79,7 +79,7 @@ const stableTypedQueryList = (values: string[]) =>
     .sort((a, b) => a.localeCompare(b));
 
 const stableTypedQuerySelection = (selection: unknown) => {
-  const normalized = migrateLegacyMultiSelectFilterSelection(selection);
+  const normalized = readMultiSelectFilterSelection(selection);
   return normalized.mode === 'some' ? stableTypedQueryList(normalized.values) : [];
 };
 
@@ -93,7 +93,7 @@ const stableTypedQueryFacets = (facets: Record<string, MultiSelectFilterSelectio
 
 export const hasExplicitNoneResourceQueryFilter = (filters: GridTableFilterState): boolean =>
   [filters.kinds, filters.namespaces, filters.clusters, ...Object.values(filters.queryFacets ?? {})]
-    .map(migrateLegacyMultiSelectFilterSelection)
+    .map(readMultiSelectFilterSelection)
     .some((selection) => selection.mode === 'none');
 
 export const typedResourceQueryIdentity = ({

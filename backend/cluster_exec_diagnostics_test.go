@@ -83,7 +83,7 @@ func testRestoredClustersPublishRealAuthFailureAndRecovery(t *testing.T, failure
 		}
 		app.ClusterRuntime.availableKubeconfigs = append(app.ClusterRuntime.availableKubeconfigs,
 			KubeconfigInfo{Name: mode, Path: path, Context: "test"})
-		ids[mode] = app.ClusterRuntime.clusterMetaForSelection(kubeconfigSelection{Path: path, Context: "test"}).ID
+		ids[mode] = clusterMetaForSelection(kubeconfigSelection{Path: path, Context: "test"}).ID
 		selections = append(selections, path+":test")
 	}
 	settings := defaultSettingsFile()
@@ -99,8 +99,7 @@ func testRestoredClustersPublishRealAuthFailureAndRecovery(t *testing.T, failure
 		app.ClusterRuntime.consumeIntents(consumerCtx, app.Workspace.consumeClusterRuntimeIntent)
 	}()
 	app.Workspace.kubeClientInitializer = func(ctx context.Context) error {
-		_, err := app.Workspace.preflightSelectedClusterClients(ctx)
-		return err
+		return connectClientsOnly(app.Workspace, ctx, app.Workspace.openSelections())
 	}
 	require.NoError(t, app.Workspace.connectSelectedClustersAtStartup(startupCtx))
 	require.NoError(t, startupCtx.Err())
@@ -149,7 +148,7 @@ func TestClusterPreflightPreservesExecDiagnostic(t *testing.T) {
 			manager := authstate.New(authstate.Config{MaxAttempts: 0})
 			defer manager.Shutdown()
 			clients, err := app.ClusterRuntime.buildClusterClientsWithManager(context.Background(),
-				kubeconfigSelection{Path: path, Context: "test"}, ClusterMeta{ID: mode, Name: mode}, manager)
+				readKubeconfig(kubeconfigSelection{Path: path, Context: "test"}), ClusterMeta{ID: mode, Name: mode}, manager)
 			require.NoError(t, err)
 			if mode == "healthy" {
 				require.False(t, clients.authFailedOnInit)

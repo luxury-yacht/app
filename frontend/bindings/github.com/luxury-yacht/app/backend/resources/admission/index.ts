@@ -6,6 +6,7 @@ export type {
     ValidatingWebhookConfigurationDetails,
     WebhookClientConfig,
     WebhookDetails,
+    WebhookMatchCondition,
     WebhookRule,
     WebhookSelector,
     WebhookSelectorExpression,

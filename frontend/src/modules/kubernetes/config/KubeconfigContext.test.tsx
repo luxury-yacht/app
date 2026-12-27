@@ -19,12 +19,14 @@
  */
 
 import { backend } from '@core/backend-api/models';
+import { computeClusterHash } from '@shared/components/tables/persistence/gridTablePersistence';
 import ClusterTabs from '@ui/layout/ClusterTabs';
 import { act, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { GetClusterWorkspaceStateForWindow } from '@/core/backend-api';
 import { eventBus } from '@/core/events';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
+import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -178,6 +180,7 @@ describe('startup and discovery', () => {
           name: 'config',
           path: 'C:\\Users\\John\\.kube\\config',
           context: 'minikube',
+          clusterId: 'config:minikube',
           isDefault: true,
           isCurrentContext: true,
           invalid: false,
@@ -247,6 +250,46 @@ describe('switching tabs', () => {
     await app.settle();
 
     expect(kube().selectedKubeconfig).toBe(sel('beta'));
+  });
+
+  // Panels, unsaved YAML, and refresh data belong to the cluster ID.
+  it.each(['a failed reload', 'a reload that no longer lists them'])(
+    'keeps open clusters open through %s',
+    async (reload) => {
+      await start(['alpha', 'beta']);
+      app.backend.answer('GetKubeconfigs', () => {
+        if (reload === 'a failed reload') {
+          throw new Error('permission denied');
+        }
+        return {
+          kubeconfigs: [],
+          state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateAvailable,
+          searchPaths: ['/kube'],
+        };
+      });
+
+      await act(async () => {
+        app.events.emit('kubeconfig:available-changed');
+      });
+      await app.settle();
+
+      app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+      expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
+    }
+  );
+
+  // The backend keeps a cluster open while its kubeconfig cannot be read.
+  it('starts a window whose open cluster is missing from the kubeconfig list', async () => {
+    app.backend.answer('GetKubeconfigs', () => ({
+      kubeconfigs: [],
+      state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateNoKubeconfigs,
+      searchPaths: ['/kube'],
+    }));
+    await start(['alpha', 'beta']);
+
+    expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
+    await finish(begin((owner) => owner.closeKubeconfig(sel('beta'))));
+    expect(kube().selectedKubeconfigs).toEqual(sels('alpha'));
   });
 });
 
@@ -353,6 +396,21 @@ describe('opening tabs', () => {
       selectedKubeconfigs: sels('alpha', 'beta', 'gamma'),
       visibleClusterId: id('gamma'),
     });
+  });
+
+  it('opens and closes a cluster whose folder has a colon and whose context ends in a space', async () => {
+    const odd = app.cluster({ name: 'team:a/config', context: 'dev ', open: false });
+    app.namespaces(odd, ['default']);
+    await start(['alpha']);
+
+    await finish(begin((owner) => owner.openKubeconfig(odd.selection)));
+
+    expect(kube().selectedClusterId).toBe(odd.clusterId);
+    expect((await backendWorkspace()).selectedKubeconfigs).toEqual([sel('alpha'), odd.selection]);
+
+    await finish(begin((owner) => owner.closeKubeconfig(odd.selection)));
+
+    expect(kube().selectedKubeconfigs).toEqual([sel('alpha')]);
   });
 
   it('keeps a newer tab switch when an earlier open finishes', async () => {
@@ -830,5 +888,35 @@ describe('closing tabs', () => {
 
     expect(lastOf(membershipWrites())).toEqual(sels('alpha', 'beta', 'gamma'));
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha', 'beta', 'gamma'));
+  });
+});
+
+describe('saved table layouts at launch', () => {
+  // The Global tables show every cluster, so no kubeconfig lists their owner.
+  // Before the kubeconfigs are read, no cluster is known yet: nothing may go.
+  it('drops only the layouts of clusters that no kubeconfig lists', async () => {
+    const deleted: string[] = [];
+    app.backend.answer('DeleteGridTablePersistenceEntries', (keys) => {
+      deleted.push(...(keys ?? []));
+    });
+    const kubeconfigsRead = app.backend.hold('GetKubeconfigs');
+    const layoutOf = async (owner: string, viewId: string) =>
+      `gridtable:v1:${await computeClusterHash(owner)}:${viewId}`;
+    const kept = [
+      await layoutOf(GLOBAL_TABLE_OWNERS.clusters.identity, 'cluster-fleet'),
+      await layoutOf(GLOBAL_TABLE_OWNERS.namespaces.identity, 'global-namespaces'),
+    ];
+    const known = app.cluster({ name: 'dev', context: 'alpha', open: false }).clusterId;
+    kept.push(await layoutOf(known, 'cluster-nodes'));
+    const unknown = await layoutOf('removed-cluster', 'cluster-nodes');
+    app.backend.answer('GetGridTablePersistence', () =>
+      Object.fromEntries([...kept, unknown].map((key) => [key, { version: 3, pageSize: 50 }]))
+    );
+
+    view = await app.render(null);
+    expect(deleted).toEqual([]);
+
+    await release(kubeconfigsRead);
+    expect(deleted).toEqual([unknown]);
   });
 });

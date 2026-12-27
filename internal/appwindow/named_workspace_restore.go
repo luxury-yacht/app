@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,7 +188,7 @@ func (r *Registry) replaceNamedWorkspace(ctx context.Context, source string, sna
 	snapshot, missing := availableWorkspaceLayout(snapshot, available)
 	saved := len(snapshot.AppWindows) + len(snapshot.PanelWindows)
 	if saved == 0 {
-		return panelwindow.WorkspaceConflict(fmt.Sprintf("no workspace windows can be restored; missing clusters: %v", missing))
+		return panelwindow.WorkspaceConflict("none of its clusters were found: " + strings.Join(missing, ", "))
 	}
 	apps, panels := r.lifecycle.Names(), r.panels.Names("")
 	guard, err := r.beginWorkspaceReplacement(source, append(slices.Clone(apps), panels...))
@@ -488,7 +489,7 @@ func availableWorkspaceLayout(snapshot panelwindow.NamedWorkspace, available []s
 	next.PanelWindows = slices.DeleteFunc(slices.Clone(snapshot.PanelWindows), func(panel panelwindow.NamedWorkspacePanelWindow) bool { return !keep(panel.Group.ClusterID) })
 	unavailable := make([]string, 0, len(missing))
 	for id := range missing {
-		unavailable = append(unavailable, id)
+		unavailable = append(unavailable, cmp.Or(snapshot.ClusterLabels[id], id))
 	}
 	slices.Sort(unavailable)
 	return next, unavailable
@@ -619,6 +620,10 @@ func (r *Registry) giveUpRestoredAppView(restore *namedWorkspaceRestore, target 
 	r.workspaceMu.Lock()
 	r.workspace.RemoveWindow(target.name)
 	r.workspaceMu.Unlock()
+	// A page that loaded shows the panels the directory docked in it, and must drop them.
+	for _, cluster := range target.clusters {
+		r.emitWorkspaceChanged(cluster)
+	}
 	restore.abandoned.clusters = append(restore.abandoned.clusters, target.clusters...)
 }
 

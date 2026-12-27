@@ -11,7 +11,10 @@
  * down its own app; unexpected error reports fail the test.
  */
 
-import { resolveClusterMeta } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  kubeconfigSelectionText,
+  resolveClusterMeta,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { useObjectPanelState } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -376,6 +379,7 @@ const workspaceClusterState = (
 ): WorkspaceClusterState => ({
   clusterId: cluster.clusterId,
   clusterName: cluster.clusterName,
+  kubeconfig: cluster.selection,
   lifecycle,
   auth: { ...NO_AUTH, ...auth },
   health,
@@ -400,7 +404,12 @@ const applyClusterChange = (
   if (change.lifecycle) {
     events.push([
       'cluster:lifecycle',
-      { ...identity, state: change.lifecycle, previousState: state.lifecycle },
+      {
+        ...identity,
+        kubeconfig: state.kubeconfig,
+        state: change.lifecycle,
+        previousState: state.lifecycle,
+      },
     ]);
     next = { ...next, lifecycle: change.lifecycle };
   }
@@ -789,6 +798,7 @@ const answerBootRpcs = (session: Session): void => {
     };
   });
   rpc.answer('ListRuntimeOperations', () => []);
+  rpc.answer('ListNodeDrains', () => ({ version: 0, drains: [] }));
   rpc.answer('ListShellSessions', () => []);
   rpc.answer('ListPortForwards', () => []);
   rpc.answer('GetFavorites', () => []);
@@ -1299,13 +1309,15 @@ export const installAppStateHarness = (
         name,
         path: `/kube/${name}`,
         context,
+        // Opaque like the backend's hash, so nothing can read a name out of it.
+        clusterId: `id-${name}-${context}`,
         isDefault: false,
         isCurrentContext: false,
         invalid: false,
         invalidReason: '',
       };
       active.kubeconfigs.push(info);
-      const selection = `${info.path}:${context}`;
+      const selection = kubeconfigSelectionText(info);
       const meta = resolveClusterMeta(selection, active.kubeconfigs);
       const cluster: TestCluster = { selection, clusterId: meta.id, clusterName: meta.name };
       if (open) {

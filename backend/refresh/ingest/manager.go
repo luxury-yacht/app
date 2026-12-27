@@ -1241,19 +1241,15 @@ func (m *IngestManager) RewriteBundlesByIndex(
 	return store.RewriteBundlesByIndex(indexName, values, rewrite)
 }
 
-// StoreResourceVersion returns the latest list/watch resourceVersion gvr's store has
-// observed (from its relist or a watch bookmark), or "" when the manager has no entry
-// for gvr. It is the ingest equivalent of the highest object resourceVersion a typed
-// lister would expose: for a kind whose objects share one cluster-wide RV counter (the
-// core group), it advances on every add/update/delete the reflector sees, so a snapshot
-// domain can fold it into its monotonic version watermark in place of the per-object RV
-// it can no longer read from the dropped typed objects.
-func (m *IngestManager) StoreResourceVersion(gvr schema.GroupVersionResource) string {
+// StoreRevision returns the number of changes made to gvr's store, or 0 when the
+// manager has no entry for gvr. Snapshot domains fold it into their version in
+// place of the per-object resourceVersion the projected rows no longer carry.
+func (m *IngestManager) StoreRevision(gvr schema.GroupVersionResource) uint64 {
 	store := m.StoreFor(gvr)
 	if store == nil {
-		return ""
+		return 0
 	}
-	return store.LastStoreSyncResourceVersion()
+	return store.Revision()
 }
 
 // Tracks reports whether the manager has an entry (a registered reflector + store) for gvr.

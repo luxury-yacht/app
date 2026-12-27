@@ -12,6 +12,7 @@ import {
   getColumnMaxWidth,
   getColumnMinWidth,
 } from '@shared/components/tables/hooks/gridTableColumnWidthMath';
+import { getAppZoomFactor } from '@shared/utils/appZoom';
 import { acquireColumnResizeCursor } from '@shared/utils/columnResizeCursor';
 import type React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -185,7 +186,7 @@ export function useColumnResizeController<T>({
         return;
       }
 
-      const diff = event.clientX - resizing.startX;
+      const diff = (event.clientX - resizing.startX) / getAppZoomFactor();
       pendingResizeRef.current = draggedColumnWidth(leftColumn, resizing.leftStartWidth + diff);
 
       if (typeof resizeRafRef.current === 'number') {

@@ -4,6 +4,7 @@
  * Hook for useSidebarResize.
  * Handles sidebar resize drag behavior with document-level mouse tracking.
  */
+import { getAppZoomFactor } from '@shared/utils/appZoom';
 import { useCallback, useEffect } from 'react';
 
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -52,7 +53,7 @@ export function useSidebarResize({
 }: SidebarResizeOptions): void {
   const handleMouseMove = useCallback(
     (e: MouseEvent) => {
-      const newWidth = Math.max(minWidth, Math.min(maxWidth, e.clientX));
+      const newWidth = Math.max(minWidth, Math.min(maxWidth, e.clientX / getAppZoomFactor()));
       onWidthChange(newWidth);
     },
     [minWidth, maxWidth, onWidthChange]

@@ -10,10 +10,12 @@ package job
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // BuildResourceModel builds the Job resource model. Facts are owned by this
@@ -82,15 +84,45 @@ func BuildStatusPresentation(job *batchv1.Job) resourcemodel.ResourceStatusPrese
 	if status, ok := resourcemodel.DeletingObjectStatus(job.ObjectMeta, jobState(facts), signals, lifecycle); ok {
 		return status
 	}
-	if failed := findCondition(job, batchv1.JobFailed); failed != nil && failed.Status == corev1.ConditionTrue {
-		return resourcemodel.WorkloadConditionStatus(resourcemodel.ConditionFacts{Type: string(batchv1.JobFailed), Status: string(failed.Status), Reason: failed.Reason, Message: failed.Message}, "Failed", "error", signals, lifecycle)
+	if failed := trueCondition(job, batchv1.JobFailed); failed != nil {
+		return resourcemodel.WorkloadConditionStatus(*failed, "Failed", "error", signals, lifecycle)
 	}
-	if complete := findCondition(job, batchv1.JobComplete); complete != nil && complete.Status == corev1.ConditionTrue {
-		return resourcemodel.WorkloadConditionStatus(resourcemodel.ConditionFacts{Type: string(batchv1.JobComplete), Status: string(complete.Status), Reason: complete.Reason, Message: complete.Message}, "Completed", "ready", signals, lifecycle)
+	if complete := trueCondition(job, batchv1.JobComplete); complete != nil {
+		return resourcemodel.WorkloadConditionStatus(*complete, "Completed", "ready", signals, lifecycle)
 	}
-	if facts.Succeeded >= facts.DesiredReplicas && facts.DesiredReplicas > 0 {
-		return resourcemodel.ObjectSourceStatus("Completed", strconv.FormatInt(int64(facts.Succeeded), 10), "", "", "ready", signals, lifecycle)
+	// The outcome is decided already, but some of its pods have not stopped yet.
+	if failing := trueCondition(job, batchv1.JobFailureTarget); failing != nil {
+		return resourcemodel.WorkloadConditionStatus(*failing, "Failing", "error", signals, lifecycle)
 	}
+	if status, ok := completedByCount(job, facts, signals, lifecycle); ok {
+		return status
+	}
+	if completing := trueCondition(job, batchv1.JobSuccessCriteriaMet); completing != nil {
+		return resourcemodel.WorkloadConditionStatus(*completing, "Completing", "ready", signals, lifecycle)
+	}
+	return unfinishedStatus(facts, signals, lifecycle)
+}
+
+func trueCondition(job *batchv1.Job, conditionType batchv1.JobConditionType) *resourcemodel.ConditionFacts {
+	condition := findCondition(job, conditionType)
+	if condition == nil || condition.Status != corev1.ConditionTrue {
+		return nil
+	}
+	return &resourcemodel.ConditionFacts{
+		Type: string(conditionType), Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
+	}
+}
+
+func completedByCount(job *batchv1.Job, facts Facts, signals []resourcemodel.ResourceStatusSignal, lifecycle resourcemodel.ResourceLifecycle) (resourcemodel.ResourceStatusPresentation, bool) {
+	// Without a completion count the Job is done only when its workers have ended.
+	workersRunning := job.Spec.Completions == nil && facts.Active > 0
+	if facts.Succeeded < facts.DesiredReplicas || facts.DesiredReplicas <= 0 || workersRunning {
+		return resourcemodel.ResourceStatusPresentation{}, false
+	}
+	return resourcemodel.ObjectSourceStatus("Completed", strconv.FormatInt(int64(facts.Succeeded), 10), "", "", "ready", signals, lifecycle), true
+}
+
+func unfinishedStatus(facts Facts, signals []resourcemodel.ResourceStatusSignal, lifecycle resourcemodel.ResourceLifecycle) resourcemodel.ResourceStatusPresentation {
 	if facts.Suspended {
 		return resourcemodel.ObjectSourceStatus("Suspended", "true", "Suspended", "", "warning", signals, lifecycle)
 	}
@@ -98,9 +130,39 @@ func BuildStatusPresentation(job *batchv1.Job) resourcemodel.ResourceStatusPrese
 		return resourcemodel.ObjectSourceStatus("Running", strconv.FormatInt(int64(facts.Active), 10), "", "", "ready", signals, lifecycle)
 	}
 	if facts.Failed > 0 {
-		return resourcemodel.ObjectSourceStatus("Failed", strconv.FormatInt(int64(facts.Failed), 10), "", "", "error", signals, lifecycle)
+		// A Job that is out of retries has a condition that says so.
+		return resourcemodel.ObjectSourceStatus("Retrying", strconv.FormatInt(int64(facts.Failed), 10), "", "", "warning", signals, lifecycle)
 	}
 	return resourcemodel.ObjectSourceStatus("Pending", strconv.FormatInt(int64(facts.Active), 10), "", "", "warning", signals, lifecycle)
+}
+
+// FailedAt returns when the Job ran out of retries or time, or nil if it has not.
+func FailedAt(job *batchv1.Job) *metav1.Time {
+	failed := findCondition(job, batchv1.JobFailed)
+	if failed == nil || failed.Status != corev1.ConditionTrue {
+		return nil
+	}
+	if failed.LastTransitionTime.IsZero() {
+		return job.Status.StartTime
+	}
+	return &failed.LastTransitionTime
+}
+
+// RunTime returns how long the Job ran, or has been running so far. It is false
+// for a Job that has not started.
+func RunTime(job *batchv1.Job) (time.Duration, bool) {
+	if job.Status.StartTime == nil {
+		return 0, false
+	}
+	started := job.Status.StartTime.Time
+	// Kubernetes sets a completion time only on success.
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime.Sub(started), true
+	}
+	if failedAt := FailedAt(job); failedAt != nil {
+		return failedAt.Sub(started), true
+	}
+	return time.Since(started), true
 }
 
 func jobSignals(facts Facts) []resourcemodel.ResourceStatusSignal {

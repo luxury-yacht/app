@@ -6,6 +6,7 @@ type QueuedOperation = {
 };
 
 type FailedOperation = QueuedOperation & { error: unknown };
+type FailedCommand = { command: QueuedOperation; error: unknown };
 
 // Keep failures separate from the tail: the next operation may recover the
 // transport, but a close or transfer must not mistake a caught error for success.
@@ -18,7 +19,9 @@ export class PanelPublicationQueue {
   // commands to land do not wait on reports queued after it.
   #lastCommand: Promise<void> = Promise.resolve();
   #failure: FailedOperation | null = null;
-  #failedCommands: FailedOperation[] = [];
+  #failedCommands: FailedCommand[] = [];
+  // Every command whose effect the backend does not have yet: queued, running, or failed.
+  readonly #unlandedCommands = new Set<QueuedOperation>();
 
   publish(operation: () => Promise<void>, onError?: (error: unknown) => void): void {
     this.#tail = this.#tail.then(operation).then(
@@ -42,17 +45,21 @@ export class PanelPublicationQueue {
   async settleCommands(key?: string): Promise<void> {
     await this.#landCommands();
     const matches = (command: QueuedOperation) => key === undefined || command.key === key;
-    const failed = this.#failedCommands.filter(matches);
-    this.#failedCommands = this.#failedCommands.filter((command) => !matches(command));
-    for (const command of failed) {
+    const failed = this.#failedCommands.filter(({ command }) => matches(command));
+    this.#failedCommands = this.#failedCommands.filter(({ command }) => !matches(command));
+    for (const { command } of failed) {
       this.#enqueueCommand(command, false);
     }
     // Also waits for retries a concurrent settle queued.
     await this.#landCommands();
-    const stillFailed = this.#failedCommands.find(matches);
+    const stillFailed = this.#failedCommands.find(({ command }) => matches(command));
     if (stillFailed) {
       throw stillFailed.error;
     }
+  }
+
+  hasUnlandedCommand(key: string): boolean {
+    return Array.from(this.#unlandedCommands).some((command) => command.key === key);
   }
 
   async flush(): Promise<void> {
@@ -71,12 +78,18 @@ export class PanelPublicationQueue {
   }
 
   #enqueueCommand(command: QueuedOperation, report: boolean): void {
-    this.#tail = this.#tail.then(command.operation).then(undefined, (error: unknown) => {
-      this.#failedCommands.push({ ...command, error });
-      if (report) {
-        command.onError?.(error);
+    this.#unlandedCommands.add(command);
+    this.#tail = this.#tail.then(command.operation).then(
+      () => {
+        this.#unlandedCommands.delete(command);
+      },
+      (error: unknown) => {
+        this.#failedCommands.push({ command, error });
+        if (report) {
+          command.onError?.(error);
+        }
       }
-    });
+    );
     this.#lastCommand = this.#tail;
   }
 
@@ -86,6 +99,7 @@ export class PanelPublicationQueue {
     this.#lastCommand = Promise.resolve();
     this.#failure = null;
     this.#failedCommands = [];
+    this.#unlandedCommands.clear();
   }
 
   #landCommands(): Promise<void> {

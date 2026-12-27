@@ -16,6 +16,12 @@ export const settlePanelClose = (
   panelId: string
 ): Promise<void> => queue.settleCommands(closeKey(clusterId, panelId));
 
+export const hasUnlandedPanelClose = (
+  queue: PanelPublicationQueue,
+  clusterId: string,
+  panelId: string
+): boolean => queue.hasUnlandedCommand(closeKey(clusterId, panelId));
+
 // Publications only arrange a renderer's panels, so a close must reach the
 // directory as its own intent. It joins the renderer's outbound queue as a
 // command: a failed close stays pending until a retry lands, and a flush (before

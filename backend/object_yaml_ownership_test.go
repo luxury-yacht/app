@@ -8,7 +8,9 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	cgotesting "k8s.io/client-go/testing"
 )
@@ -106,6 +108,64 @@ func TestCheckObjectYamlOwnershipReportsControllerConflictsAndFiltersBenignManag
 	}
 	if conflict.Message == "" {
 		t.Error("expected conflict message to be populated")
+	}
+}
+
+// A field someone else changed since editing began is not the user's edit, so
+// saving takes nothing over there and must not ask about it.
+func TestCheckObjectYamlOwnershipIgnoresFieldsTheUserDidNotEdit(t *testing.T) {
+	const revision = "deployment.kubernetes.io/revision"
+	withRevision := func(yaml string) string {
+		return strings.Replace(yaml, "  uid: demo-uid\n", "  uid: demo-uid\n  annotations:\n    "+revision+": \"1\"\n", 1)
+	}
+	app, dynamicClient, clusterID := setupYAMLTestApp(t)
+	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	live, err := dynamicClient.Resource(gvr).Namespace("default").Get(t.Context(), "demo", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to read the live deployment: %v", err)
+	}
+	live.SetAnnotations(map[string]string{revision: "2"})
+	if err := dynamicClient.Tracker().Update(gvr, live, "default"); err != nil {
+		t.Fatalf("failed to change the live deployment: %v", err)
+	}
+
+	// The API server reports a conflict for each field another manager owns
+	// whose applied value differs from the stored one.
+	dynamicClient.Fake.PrependReactor("patch", "*", func(action cgotesting.Action) (bool, runtime.Object, error) {
+		patchAction := action.(cgotesting.PatchActionImpl)
+		if patchAction.GetPatchType() != types.ApplyPatchType {
+			return false, nil, nil
+		}
+		intent := &unstructured.Unstructured{}
+		if err := intent.UnmarshalJSON(patchAction.GetPatch()); err != nil {
+			t.Fatalf("failed to decode apply intent: %v", err)
+		}
+		var causes []metav1.StatusCause
+		if intent.GetAnnotations()[revision] != "2" {
+			causes = append(causes, metav1.StatusCause{
+				Type:    metav1.CauseTypeFieldManagerConflict,
+				Message: `conflict with "kube-controller-manager" using apps/v1`,
+				Field:   ".metadata.annotations." + revision,
+			})
+		}
+		if replicas, _, _ := unstructured.NestedInt64(intent.Object, "spec", "replicas"); replicas != 1 {
+			causes = append(causes, metav1.StatusCause{
+				Type:    metav1.CauseTypeFieldManagerConflict,
+				Message: `conflict with "flux" using apps/v1`,
+				Field:   ".spec.replicas",
+			})
+		}
+		return true, nil, apierrors.NewApplyConflict(causes, "Apply failed")
+	})
+
+	req := ownershipRequest(withRevision(ownershipEditedYAML()))
+	req.BaseYAML = withRevision(baseYAML())
+	response, err := app.CheckObjectYamlOwnership(clusterID, req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(response.Conflicts) != 1 || response.Conflicts[0].Field != ".spec.replicas" {
+		t.Fatalf("expected only the edited field, got %#v", response.Conflicts)
 	}
 }
 

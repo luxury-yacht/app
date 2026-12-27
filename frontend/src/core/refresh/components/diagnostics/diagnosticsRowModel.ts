@@ -16,6 +16,7 @@ import {
   type PermissionStatus,
   permissionFeatureLabel,
 } from '@/core/capabilities';
+import { nameClustersInText } from '@/core/cluster-workspace/clusterDisplayName';
 import type { BrokerReadDiagnosticsEntry } from '@/core/read-diagnostics';
 import type { KubernetesAPIClientDiagnostics, SelectionDiagnostics } from '../../client';
 import type { DomainSnapshotState } from '../../store';
@@ -274,7 +275,7 @@ export const buildKubernetesAPIClientRows = (
     return {
       key: entry.clusterId || clusterName,
       cluster: clusterName,
-      clusterTooltip: entry.clusterId || clusterName,
+      clusterTooltip: nameClustersInText(entry.clusterId || clusterName),
       configured: `${entry.configuredQPS} / ${entry.configuredBurst}`,
       qps1s: formatQPS(entry.qps1s),
       qps10s: formatQPS(entry.qps10s),

@@ -268,19 +268,29 @@ describe('AppLogsPanel', () => {
       panel().querySelector<HTMLInputElement>('.app-logs-text-filter'),
       'expected the text filter'
     );
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-        text,
-        'missing'
-      );
-      text.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await app.settle();
+    const typeText = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          text,
+          value
+        );
+        text.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await app.settle();
+    };
+    await typeText('missing');
     expect(lineCount()).toBe('(0 / 2)');
     expect(rows()).toEqual([]);
+
+    // Spaces around the text are not part of the search.
+    await typeText(' System ready ');
+    expect(messages()).toEqual(['System ready']);
   });
 
-  it('filters by cluster, with lines from no cluster under Global', async () => {
+  it('filters by cluster, named by kubeconfig file, with lines from no cluster under Global', async () => {
+    const bravo = app.cluster({ name: 'kube-bravo', context: 'bravo', open: false });
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
     backendLines([
       logLine(1, 'Settings loaded', { source: 'Settings' }),
       logLine(2, 'Cluster A ready', {
@@ -290,8 +300,7 @@ describe('AppLogsPanel', () => {
       }),
       logLine(3, 'Cluster B ready', {
         source: 'Auth',
-        clusterId: 'kube-bravo:bravo',
-        clusterName: 'bravo',
+        clusterId: bravo.clusterId,
       }),
     ]);
     await openPanel();

@@ -31,7 +31,6 @@ interface UseObjectPanelRefreshArgs {
   detailScope: string | null;
   // False while another tab of the panel's dock group is showing.
   isOpen: boolean;
-  resourceDeleted: boolean;
 }
 
 interface ObjectPanelRefreshResult {
@@ -51,6 +50,8 @@ interface ObjectPanelRefreshResult {
   // A service account's Permissions section; null for every other kind.
   permissions: ObjectPermissions | null;
   detailsLoading: boolean;
+  /** The last read succeeded. */
+  detailsReady: boolean;
   detailsError: RefreshFailure | null;
   fetchResourceDetails: (reason?: DataRequestReason) => Promise<void>;
 }
@@ -93,7 +94,6 @@ const selectDetailSnapshot = (
 export const useObjectPanelRefresh = ({
   detailScope,
   isOpen,
-  resourceDeleted,
 }: UseObjectPanelRefreshArgs): ObjectPanelRefreshResult => {
   const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
   // Refresh context sync lives in RefreshSyncProvider; this hook only manages object-detail refreshes.
@@ -133,7 +133,8 @@ export const useObjectPanelRefresh = ({
     [detailScope]
   );
 
-  const leased = Boolean(detailScope && isOpen && !resourceDeleted);
+  // A deleted object is still read, so the panel notices when it exists again.
+  const leased = Boolean(detailScope && isOpen);
   useScopedRefreshDomainLifecycle({
     domain: 'object-details',
     scope: detailScope,
@@ -151,6 +152,7 @@ export const useObjectPanelRefresh = ({
     bestPractices,
     permissions,
     detailsLoading,
+    detailsReady: detailStatus === 'ready',
     detailsError,
     fetchResourceDetails,
   };

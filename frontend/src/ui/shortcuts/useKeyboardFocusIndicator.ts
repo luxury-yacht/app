@@ -100,7 +100,12 @@ export function useKeyboardFocusIndicator() {
       const control = event.target.closest<HTMLElement>(
         'button, a[href], summary, [role="button"], [role="tab"]'
       );
-      if (control && !control.matches(':disabled') && !control.closest('[inert]')) {
+      // A menu that leaves focus in the field it acts on keeps it there when clicked.
+      if (
+        control &&
+        !control.matches(':disabled') &&
+        !control.closest('[inert],[data-keeps-focus]')
+      ) {
         // WebKit does not consistently focus buttons on click. Establish the
         // invoking control before its action opens a popup or changes regions.
         control.focus({ preventScroll: true });

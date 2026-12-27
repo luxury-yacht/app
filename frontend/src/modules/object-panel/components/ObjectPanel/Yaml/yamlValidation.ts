@@ -2,7 +2,8 @@
  * frontend/src/modules/object-panel/components/ObjectPanel/Yaml/yamlValidation.ts
  */
 
-import * as YAML from 'yaml';
+import type * as YAML from 'yaml';
+import { findEmptyListEntry, parseKubernetesYamlDocuments } from './kubernetesYaml';
 
 export interface ObjectIdentity {
   apiVersion: string;
@@ -35,8 +36,7 @@ const extractLinePos = (error: YAML.YAMLParseError) => {
   if (!pos) {
     return null;
   }
-  const { line, col } = pos as { line: number; col: number };
-  return { line: line + 1, column: col + 1 };
+  return { line: pos.line, column: pos.col };
 };
 
 const reportDocError = (doc: YAML.Document.Parsed) => {
@@ -59,7 +59,7 @@ export const parseObjectIdentity = (yamlContent: string): ObjectIdentity | null 
     return null;
   }
 
-  const docs = YAML.parseAllDocuments(yamlContent);
+  const docs = parseKubernetesYamlDocuments(yamlContent);
   if (docs.length === 0) {
     return null;
   }
@@ -110,7 +110,7 @@ const parseSingleYamlDocument = (draft: string): ParsedDocumentResult => {
   if (!ensureNonEmptyString(draft)) {
     return validationFailure('YAML content is required.');
   }
-  const documents = YAML.parseAllDocuments(draft);
+  const documents = parseKubernetesYamlDocuments(draft);
   if (documents.length === 0) {
     return validationFailure('YAML content cannot be empty.');
   }
@@ -120,6 +120,11 @@ const parseSingleYamlDocument = (draft: string): ParsedDocumentResult => {
   const document = documents[0];
   if (document.errors.length > 0) {
     return validationFailure(reportDocError(document));
+  }
+  const emptyEntry = findEmptyListEntry(document);
+  if (emptyEntry !== undefined) {
+    const line = draft.slice(0, emptyEntry).split('\n').length;
+    return validationFailure(`The list entry on line ${line} is empty. Finish it or remove it.`);
   }
   return { isValid: true, document };
 };

@@ -70,3 +70,36 @@ func TestCatalogFacetPathsPreserveTheirNamespaceUniverses(t *testing.T) {
 		})
 	}
 }
+
+// Two API groups may use one kind name with different scopes. A view of one
+// scope offers that kind only if the facet lists it at that scope too.
+func TestKindFacetListsAKindAtEachScopeItExists(t *testing.T) {
+	namespaced := Summary{Ref: resourcemodel.ResourceRef{ClusterID: "c1", Group: "a.example.com", Version: "v1", Kind: "Policy", Resource: "policies", Namespace: "team-a", Name: "one"}, Scope: ScopeNamespace}
+	clusterWide := Summary{Ref: resourcemodel.ResourceRef{ClusterID: "c1", Group: "b.example.com", Version: "v1", Kind: "Policy", Resource: "policies", Name: "two"}, Scope: ScopeCluster}
+	want := []KindInfo{{Kind: "Policy"}, {Kind: "Policy", Namespaced: true}}
+	for _, rows := range [][]Summary{{namespaced, clusterWide}, {clusterWide, namespaced}} {
+		maintained, _ := catalogEngineFacets(rows, QueryOptions{Groups: []string{"a.example.com", "b.example.com"}}, nil, nil, true)
+		snapshot, _ := catalogEngineSnapshotFacets(rows, QueryOptions{}, true)
+		if !reflect.DeepEqual(maintained, want) || !reflect.DeepEqual(snapshot, want) {
+			t.Fatalf("facets = %v / %v, want %v", maintained, snapshot, want)
+		}
+
+		// Cold start publishes rows in batches, then the whole catalog, then single changes.
+		svc := NewService(Dependencies{ClusterID: "c1"}, nil)
+		aggregator := newStreamingAggregator(svc)
+		for _, row := range rows {
+			aggregator.emit([]Summary{row})
+		}
+		if got := svc.Query(QueryOptions{}).Kinds; !reflect.DeepEqual(got, want) {
+			t.Fatalf("kinds while loading = %v, want %v", got, want)
+		}
+		publishTestSummaries(svc, rows, nil)
+		if got := svc.Query(QueryOptions{}).Kinds; !reflect.DeepEqual(got, want) {
+			t.Fatalf("published kinds = %v, want %v", got, want)
+		}
+		svc.publishCatalogChangesLocked([]catalogChange{{previous: &clusterWide}})
+		if got := svc.Query(QueryOptions{}).Kinds; !reflect.DeepEqual(got, want[1:]) {
+			t.Fatalf("kinds after the cluster-wide object went = %v, want %v", got, want[1:])
+		}
+	}
+}

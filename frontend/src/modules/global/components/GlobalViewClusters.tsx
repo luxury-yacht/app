@@ -1,3 +1,4 @@
+import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
 import { isConfirmedAuthFailure, useAuthError } from '@core/contexts/AuthErrorContext';
 import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import type { ClusterLifecycleState } from '@core/contexts/clusterLifecycleState';
@@ -7,6 +8,7 @@ import { useScopedRefreshDomainLifecycle } from '@core/data-access/useScopedRefr
 import { canActivateClusterOverviewRefresh } from '@core/refresh/clusterOverviewLifecycle';
 import { clusterOverviewCpuValue, clusterOverviewMemoryValue } from '@core/resource-metrics';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
+import { clusterFileLabel } from '@modules/kubernetes/config/kubeconfigSelection';
 import { boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
@@ -22,6 +24,7 @@ import type {
   ClusterOverviewPayload,
   ClusterOverviewSnapshotPayload,
 } from '@/core/refresh/types';
+import { type ClusterHealthStatus, useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
 import { errorHandler } from '@/utils/errorHandler';
 import { GLOBAL_TABLE_OWNERS } from '../globalTableOwner';
 import './GlobalViewClusters.css';
@@ -81,16 +84,28 @@ const GlobalClusterOverviewOwner: React.FC<GlobalClusterOverviewOwnerProps> = ({
   return null;
 };
 
+/** What a cluster that fails its health checks shows instead of its last state. */
+const FAILED_HEALTH_CONNECTION: Partial<Record<ClusterLifecycleState, string>> = {
+  ready: 'Connection degraded',
+  degraded: 'Connection degraded',
+  loading_slow: 'Reconnecting',
+};
+
 const connectionFor = (
   lifecycle: ClusterLifecycleState | undefined,
   confirmedAuthFailure: boolean,
-  recovering: boolean
+  recovering: boolean,
+  health: ClusterHealthStatus
 ): string => {
   if (confirmedAuthFailure) {
     return 'Authentication required';
   }
   if (recovering || lifecycle === 'reconnecting') {
     return 'Reconnecting';
+  }
+  const failedHealth = health === 'degraded' && lifecycle && FAILED_HEALTH_CONNECTION[lifecycle];
+  if (failedHealth) {
+    return failedHealth;
   }
   switch (lifecycle) {
     case 'ready':
@@ -159,11 +174,27 @@ const createClusterResourceColumn = (
   };
 };
 
+/** The cells an unread overview leaves empty. */
+const overviewCells = (overview: ClusterOverviewPayload | undefined) => ({
+  clusterType: overview?.clusterType || '—',
+  clusterVersion: overview?.clusterVersion || '—',
+  readyNodes: overview?.readyNodes ?? null,
+  totalNodes: overview?.totalNodes ?? null,
+  notReadyNodes: overview?.notReadyNodes ?? null,
+  readyPods: overview?.readyPods ?? null,
+  totalPods: overview?.totalPods ?? null,
+  failingPods: overview?.failingPods ?? null,
+  pendingPods: overview?.pendingPods ?? null,
+  totalNamespaces: overview?.totalNamespaces ?? null,
+});
+
 const GlobalViewClusters: React.FC = () => {
   const { selectedKubeconfigs, kubeconfigsLoading, getClusterMeta, setActiveKubeconfig } =
     useKubeconfig();
+  const resolveClusterName = useClusterNameResolver();
   const { getClusterState } = useClusterLifecycle();
   const { getClusterAuthState } = useAuthError();
+  const { getClusterHealth } = useClusterHealthListener();
   const { setClusterNavigationTarget, activateClusterWorkspace } = useViewState();
   const { setSidebarSelectionForCluster } = useSidebarState();
   const overviewStates = useRefreshScopedDomainStates('cluster-overview');
@@ -175,12 +206,14 @@ const GlobalViewClusters: React.FC = () => {
         if (!meta.id) {
           return [];
         }
+        const clusterName = resolveClusterName(meta.id) ?? meta.id;
         const lifecycle = getClusterState(meta.id);
         const auth = getClusterAuthState(meta.id);
         const connection = connectionFor(
           lifecycle,
           isConfirmedAuthFailure(auth),
-          auth.hasError && auth.isRecovering
+          auth.hasError && auth.isRecovering,
+          getClusterHealth(meta.id)
         );
         const scope = buildClusterRefreshScope('cluster-overview', meta.id);
         const snapshot = overviewStates[scope]?.data as ClusterOverviewSnapshotPayload | null;
@@ -190,27 +223,26 @@ const GlobalViewClusters: React.FC = () => {
           {
             kind: 'Cluster',
             clusterId: meta.id,
-            clusterName: meta.name || meta.id,
-            name: meta.name || meta.id,
+            clusterName,
+            name: clusterName,
             selection,
             connection,
-            clusterType: overview?.clusterType || '—',
-            clusterVersion: overview?.clusterVersion || '—',
-            readyNodes: overview?.readyNodes ?? null,
-            totalNodes: overview?.totalNodes ?? null,
-            notReadyNodes: overview?.notReadyNodes ?? null,
-            readyPods: overview?.readyPods ?? null,
-            totalPods: overview?.totalPods ?? null,
-            failingPods: overview?.failingPods ?? null,
-            pendingPods: overview?.pendingPods ?? null,
-            totalNamespaces: overview?.totalNamespaces ?? null,
+            ...overviewCells(overview),
             metrics: metricsLabel(metrics),
             overview,
             metricsInfo: metrics,
           },
         ];
       }),
-    [getClusterAuthState, getClusterMeta, getClusterState, overviewStates, selectedKubeconfigs]
+    [
+      getClusterAuthState,
+      getClusterHealth,
+      getClusterMeta,
+      getClusterState,
+      overviewStates,
+      resolveClusterName,
+      selectedKubeconfigs,
+    ]
   );
 
   const refreshTargets = useMemo(
@@ -224,9 +256,9 @@ const GlobalViewClusters: React.FC = () => {
         ) {
           return [];
         }
-        return [{ clusterId: meta.id, label: meta.name || meta.id }];
+        return [{ clusterId: meta.id, label: resolveClusterName(meta.id) ?? meta.id }];
       }),
-    [getClusterAuthState, getClusterMeta, getClusterState, selectedKubeconfigs]
+    [getClusterAuthState, getClusterMeta, getClusterState, resolveClusterName, selectedKubeconfigs]
   );
 
   const navigateToOverview = useCallback(
@@ -354,7 +386,7 @@ const GlobalViewClusters: React.FC = () => {
     filterAccessors: {
       getSearchText: (row) => [
         row.name,
-        row.clusterId,
+        clusterFileLabel(row.selection, selectedKubeconfigs),
         row.clusterType,
         row.clusterVersion,
         row.connection,

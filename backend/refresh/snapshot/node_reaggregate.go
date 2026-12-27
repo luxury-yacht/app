@@ -85,7 +85,7 @@ func reaggregateNodeSummary(
 ) streamrows.NodeSummary {
 	summary := own
 
-	cpuReq, cpuLim, memReq, memLim, restarts := aggregatePodResources(pods)
+	cpuReq, cpuLim, memReq, memLim, restarts, unfinished := aggregatePodResources(pods)
 	summary.CPURequestsMilli = cpuReq
 	summary.CPULimitsMilli = cpuLim
 	summary.MemoryRequestsBytes = memReq
@@ -93,9 +93,9 @@ func reaggregateNodeSummary(
 	summary.Restarts = restarts
 
 	if capacity := nodePodsCapacityValue(own.PodsCapacity); capacity > 0 {
-		summary.Pods = fmt.Sprintf("%d/%d", len(pods), capacity)
+		summary.Pods = fmt.Sprintf("%d/%d", unfinished, capacity)
 	} else {
-		summary.Pods = fmt.Sprintf("%d", len(pods))
+		summary.Pods = fmt.Sprintf("%d", unfinished)
 	}
 
 	// A node with no sample, or a sample that predates the node's creation (a recreated

@@ -223,7 +223,7 @@ const concurrencyVariant = (policy: string): StatusChipVariant => {
  *  to a chip variant. Falls back to info for unknown values. */
 const jobStatusVariant = (status: string): StatusChipVariant => {
   const s = status.toLowerCase();
-  if (s.includes('complete') || s === 'succeeded') {
+  if (s.includes('complet') || s === 'succeeded') {
     return 'healthy';
   }
   if (s.includes('fail')) {

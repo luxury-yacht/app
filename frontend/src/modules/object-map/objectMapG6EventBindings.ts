@@ -6,6 +6,7 @@
 
 import type { Graph } from '@antv/g6';
 import { CanvasEvent, CommonEvent, EdgeEvent, GraphEvent, NodeEvent } from '@antv/g6';
+import { pointInAppElement } from '@shared/utils/appZoom';
 import type { MutableRefObject } from 'react';
 import { reportOperationalError } from '@/utils/errorHandler';
 import type { ObjectMapG6Palette } from './objectMapG6Data';
@@ -258,8 +259,8 @@ export const bindObjectMapG6Events = (options: ObjectMapG6EventBindingOptions): 
     }
     onUserViewportChangeRef.current?.();
     event.preventDefault();
-    const rect = container.getBoundingClientRect();
-    const origin: [number, number] = [event.clientX - rect.left, event.clientY - rect.top];
+    const pointer = pointInAppElement(event.clientX, event.clientY, container);
+    const origin: [number, number] = [pointer.x, pointer.y];
     void graph.zoomBy(objectMapWheelZoomRatio(event), false, origin).catch((error: unknown) => {
       if (!graph.destroyed) {
         reportOperationalError(error, { source: 'ObjectMapG6Renderer', action: 'zoomGraph' });

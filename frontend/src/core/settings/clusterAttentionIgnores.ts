@@ -7,6 +7,7 @@ import {
   RestoreClusterAttentionObjectFinding,
   RestoreGlobalAttentionFindingType,
 } from '@/core/backend-api';
+import { clusterReadScope } from '@/core/refresh/clusterScope';
 import type { AttentionIgnoreRules, ResourceRef } from '@/core/refresh/types';
 
 const requireClusterId = (clusterId: string) => {
@@ -29,7 +30,7 @@ export async function loadClusterFindingIgnores(
   const result = await requestAppState({
     resource: 'cluster-finding-ignores',
     adapter: 'persistence-read',
-    scope: clusterId,
+    scope: clusterReadScope(clusterId, domain),
     read: () => readClusterFindingIgnores(clusterId, domain),
   });
   if (result?.clusterId !== clusterId) {

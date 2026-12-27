@@ -179,6 +179,28 @@ func TestAppLoadWindowSettingsReadsExistingFile(t *testing.T) {
 	require.Equal(t, want, app.Preferences.windowSettings)
 }
 
+func TestZoomChangeWaitsForAnotherSettingsSave(t *testing.T) {
+	setTestConfigEnv(t)
+	preferences := newSettingsEffectsTestFixture(t).Preferences
+
+	// Another save has read the file and not written it yet.
+	preferences.settingsMu.Lock()
+	settings, err := preferences.loadSettingsFile()
+	require.NoError(t, err)
+	zoomed := make(chan error, 1)
+	go func() { zoomed <- preferences.SetZoomLevel(150) }()
+	time.Sleep(50 * time.Millisecond)
+	settings.Preferences.AppearanceMode = "dark"
+	require.NoError(t, preferences.saveSettingsFile(settings))
+	preferences.settingsMu.Unlock()
+
+	require.NoError(t, <-zoomed)
+	saved, err := preferences.loadSettingsFile()
+	require.NoError(t, err)
+	require.Equal(t, "dark", saved.Preferences.AppearanceMode)
+	require.Equal(t, 150, saved.UI.ZoomLevel)
+}
+
 func TestAppSaveWindowSettingsPreservesInMemoryKubeconfigSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -1401,6 +1423,7 @@ func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
 	require.Equal(t, 1, skipped)
 }
 
+// MIGRATION: delete this test.
 func TestLoadSettingsFileMigratesOldAppearanceModePreference(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
@@ -1553,4 +1576,13 @@ func TestSettingsFileWithRemovedBackgroundRefreshKeyStillLoads(t *testing.T) {
 	saved, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.NotContains(t, string(saved), `"background"`)
+}
+
+// clusterIDOf is the ID of the cluster a "path:context" selection opens.
+func clusterIDOf(selection string) string {
+	parsed, err := parseKubeconfigSelection(selection)
+	if err != nil {
+		panic(err)
+	}
+	return clusterMetaForSelection(parsed).ID
 }

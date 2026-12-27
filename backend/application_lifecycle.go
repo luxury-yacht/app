@@ -59,6 +59,8 @@ type ApplicationLifecycle struct {
 	workspace      lifecycleWorkspace
 	operations     operationsShutdowner
 	updates        lifecycleUpdates
+
+	migrateSavedData func()
 }
 
 type lifecycleDesktopShell interface {
@@ -84,6 +86,7 @@ type installationMetricRegistrationScheduler interface {
 
 type lifecycleClusterRuntime interface {
 	GetKubeconfigs() (KubeconfigDiscoveryResult, error)
+	clusterLabelForID(string) string
 	consumeIntents(context.Context, func(ClusterRuntimeIntent))
 	discoverKubeconfigs() error
 	initializeClusterLifecycle()
@@ -125,16 +128,17 @@ type lifecycleUpdates interface {
 }
 
 type ApplicationLifecycleDependencies struct {
-	DesktopShell   lifecycleDesktopShell
-	Logger         *Logger
-	StartupState   startupStateCleaner
-	Preferences    lifecyclePreferences
-	ErrorReporting installationMetricRegistrationScheduler
-	ClusterRuntime lifecycleClusterRuntime
-	Refresh        refreshSubsystemTeardowner
-	Workspace      lifecycleWorkspace
-	Operations     operationsShutdowner
-	Updates        lifecycleUpdates
+	DesktopShell     lifecycleDesktopShell
+	Logger           *Logger
+	StartupState     startupStateCleaner
+	Preferences      lifecyclePreferences
+	ErrorReporting   installationMetricRegistrationScheduler
+	ClusterRuntime   lifecycleClusterRuntime
+	Refresh          refreshSubsystemTeardowner
+	Workspace        lifecycleWorkspace
+	Operations       operationsShutdowner
+	Updates          lifecycleUpdates
+	MigrateSavedData func()
 }
 
 func newApplicationLifecycle(
@@ -160,6 +164,8 @@ func newApplicationLifecycle(
 		workspace:      dependencies.Workspace,
 		operations:     dependencies.Operations,
 		updates:        dependencies.Updates,
+
+		migrateSavedData: dependencies.MigrateSavedData,
 	}
 }
 
@@ -180,6 +186,11 @@ func (a *ApplicationLifecycle) ServiceStartup(ctx context.Context, _ application
 	a.configureStartupLogging()
 	a.setupEnvironment()
 	a.logger.Debug("Environment setup completed", logsources.App)
+	// MIGRATION: delete with the migrateSavedData field and dependency.
+	// This must finish before the first window reads the saved data.
+	if a.migrateSavedData != nil {
+		a.migrateSavedData()
+	}
 	return nil
 }
 
@@ -446,6 +457,11 @@ func (a *ApplicationLifecycle) NamedWorkspaceAvailableClusters() ([]string, erro
 	return slices.Sorted(maps.Keys(selections)), err
 }
 
+// ClusterLabel names a cluster in text people read.
+func (a *ApplicationLifecycle) ClusterLabel(clusterID string) string {
+	return a.clusterRuntime.clusterLabelForID(clusterID)
+}
+
 // PersistRestartSelection writes the clusters the next launch opens, once a
 // workspace switch has committed.
 func (a *ApplicationLifecycle) PersistRestartSelection() {
@@ -478,7 +494,7 @@ func (a *ApplicationLifecycle) SeedNamedWorkspaceWindow(window string, clusters 
 	for _, id := range clusters {
 		selection, exists := selectionByID[id]
 		if !exists {
-			return fmt.Errorf("saved cluster %q is no longer available", id)
+			return errors.New("a saved cluster is no longer available")
 		}
 		selections = append(selections, selection)
 	}

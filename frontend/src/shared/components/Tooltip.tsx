@@ -16,6 +16,7 @@
 
 import { useZoom } from '@core/contexts/ZoomContext';
 import { TooltipInfoIcon } from '@shared/components/icons/SharedIcons';
+import { readAppContentRect } from '@shared/utils/appZoom';
 import type React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -144,12 +145,10 @@ const Tooltip: React.FC<TooltipProps> = ({
     }
 
     const zoomFactor = zoomLevel / 100;
-    const triggerRect = triggerRef.current.getBoundingClientRect();
+    // In the zoomed app's CSS pixels, like the tooltip's own size and position.
+    const triggerRect = readAppContentRect(triggerRef.current, zoomFactor);
     const tooltipEl = tooltipRef.current;
 
-    // getBoundingClientRect, offsetWidth/Height, and CSS left/top are all in
-    // the same CSS coordinate space — no zoom conversion needed between them.
-    // Only window.innerWidth/Height are "unzoomed" (see ZoomContext docs).
     const tooltipWidth = tooltipEl.offsetWidth;
     const tooltipHeight = tooltipEl.offsetHeight;
 

@@ -17,8 +17,7 @@ describe('parseClusterScope', () => {
     });
   });
 
-  // Cluster ids are "<kubeconfig file>:<context>"; either part may contain a
-  // comma, which must not split one cluster into several.
+  // A cluster id is opaque: nothing in it may split one cluster into several.
   it('keeps a comma-containing cluster id whole', () => {
     expect(parseClusterScope('prod,eu.yaml:ctx|')).toEqual({
       clusterId: 'prod,eu.yaml:ctx',

@@ -404,6 +404,10 @@ export function ListNamedWorkspaces(): $CancellablePromise<panelwindow$0.NamedWo
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListNamedWorkspaces");
 }
 
+export function ListNodeDrains(clusterID: string, nodeName: string): $CancellablePromise<$models.NodeDrains> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListNodeDrains", clusterID, nodeName);
+}
+
 export function ListPortForwards(): $CancellablePromise<$models.PortForwardSession[] | null> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ListPortForwards");
 }

@@ -1,6 +1,7 @@
 import { backend, nodes } from '@core/backend-api/models';
 import { readNodeCostEstimate, requestData } from '@core/data-access';
 import { eventBus } from '@core/events';
+import { clusterReadScope } from '@core/refresh/clusterScope';
 import { describePricingIssue, formatCostUSD } from '@core/settings/costDisplay';
 import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { usePreference } from '@core/settings/usePreference';
@@ -136,7 +137,7 @@ export function NodeCostItem({
     requestData({
       resource: 'node-cost-estimate',
       reason: request.reason,
-      scope: clusterId,
+      scope: clusterReadScope(clusterId, `node:${name}`),
       read: () => {
         setEstimate({ status: 'loading' });
         return readNodeCostEstimate({ clusterId, group, version, kind, namespace, name });

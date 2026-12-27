@@ -151,7 +151,12 @@ and the catalog does not subscribe to their rows.
 - Before adding affected-kind collection, measure a warm full pass at realistic
   object counts, recording API LISTs (including aggregated APIs) separately
   from in-memory work.
-- Gateway API kinds are ingest-owned: collection and changes come from their
+- When a definition's preferred version changes, `moveRowsToCurrentVersions` moves
+  the rows it already has to the new version before replaced rows are removed, so
+  objects stay listed while the new version cannot be read yet.
+- A kind facet is a kind at one scope. Two API groups that share a kind name but
+  not a scope publish two facets, and each view keeps the one for its scope.
+- Gateway API kinds the cluster serves at `v1` are ingest-owned: collection and changes come from their
   owned reflectors' catalog sinks, like every other registry kind. Publish membership, counts/facets, and
   finalizer findings before the bridge invalidates snapshot caches and emits the
   catalog signal; another domain's notification never establishes catalog

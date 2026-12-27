@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -50,7 +51,7 @@ func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRe
 
 	svc := g.objectCatalogServiceForCluster(target.ClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", target.ClusterID)
+		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(target.ClusterID), target.ClusterID))
 	}
 
 	match, ok := svc.FindExactMatch(target.Namespace, target.Group, target.Version, target.Kind, target.Name)
@@ -79,7 +80,7 @@ func (g *ResourceGateway) FindCatalogObjectByUID(clusterID, uid string) (*object
 
 	svc := g.objectCatalogServiceForCluster(trimmedClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", trimmedClusterID)
+		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(trimmedClusterID), trimmedClusterID))
 	}
 
 	match, ok := svc.FindByUID(trimmedUID)
@@ -123,7 +124,7 @@ func (g *ResourceGateway) prepareCatalogHydration(clusterID string, rows []snaps
 		return nil, nil, snapshot.ClusterMeta{}, nil, err
 	}
 	if deps.DynamicClient == nil {
-		return nil, nil, snapshot.ClusterMeta{}, nil, fmt.Errorf("dynamic client unavailable for cluster %q", trimmedClusterID)
+		return nil, nil, snapshot.ClusterMeta{}, nil, fmt.Errorf("dynamic client unavailable for cluster %q", deps.ClusterName)
 	}
 	meta := snapshot.ClusterMeta{ClusterID: deps.ClusterID, ClusterName: deps.ClusterName}
 	ctx := g.CtxOrBackground()

@@ -31,10 +31,10 @@ describe('gridTablePersistenceGC', () => {
   it('drops entries with unknown view ids or cluster hashes', async () => {
     const clusterHash = await computeClusterHash('path:context');
     setGridTablePersistenceCacheForTesting({
-      [`gridtable:v1:${clusterHash}:cluster-nodes`]: { version: 1 },
-      [`gridtable:v1:${clusterHash}:unknown-view`]: { version: 1 },
-      'gridtable:v1:abc123:namespace-pods:team-a': { version: 1 },
-      'not-gridtable:key': { version: 1 },
+      [`gridtable:v1:${clusterHash}:cluster-nodes`]: { version: 3 },
+      [`gridtable:v1:${clusterHash}:unknown-view`]: { version: 3 },
+      'gridtable:v1:abc123:namespace-pods:team-a': { version: 3 },
+      'not-gridtable:key': { version: 3 },
     });
 
     const result = await runGridTableGC({

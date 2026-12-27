@@ -108,10 +108,21 @@ Scope tails are one executable contract:
   (`permissions.Grants`), owned reflectors, snapshot service and resource stream (the doorbell every producer receives at
   construction), permission preflight and ordered domain registration, the
   stream's owner-heal sources, queue, manager start, then revalidation.
-- Construction uses the caller's context and has no total deadline (a slow
-  reachable cluster still connects); only caller cancellation aborts, and a
-  cancelled build publishes no permission-denied fallback domains. The context
-  is separate from the process refresh lifetime. `PermissionPrimeTimeout` and
+- Every change to the published clusters (subsystem, clients, aggregate routes,
+  refresh service) is one step under `refreshTopologyMu`, so clusters that connect
+  side by side cannot drop each other's routes. Nothing waits for a cluster or a
+  stopping producer while holding it. Publication first checks that the tab it
+  was built for is still open.
+- A cluster that answers none of the first permission checks gets no subsystem
+  (`requireClusterAnswer`); it would only refuse every view, which reads as
+  missing access. Only a decision of the API server is an answer
+  (`errorstatus.ClusterAnswered`): a rejected login, an overloaded server, or an
+  error on the way to it is not.
+- Construction uses the caller's context and sets no total deadline (a slow
+  reachable cluster still connects); only that context ends it, by cancellation
+  or by the [cluster operation's time limit](multi-cluster.md#open-and-selection-ordering),
+  and a cancelled build publishes no permission-denied fallback domains. The
+  context is separate from the process refresh lifetime. `PermissionPrimeTimeout` and
   `PermissionPreflightTimeout` bound only their priming batches; registration
   checks reviews a batch left uncached; `PermissionCheckTimeout` bounds each
   review.
@@ -239,7 +250,10 @@ typed `Rows` ([large-data.md](large-data.md), [GridTable](../frontend/gridtable.
   `backend/refresh/system/permission_gate.go`. Denied domains
   (`RegisterPermissionDeniedDomain`) return typed settled state with
   `PermissionIssue` diagnostics instead of vanishing or retrying forever.
-  Permission and discovery failures keep distinct diagnostics.
+  Permission and discovery failures keep distinct diagnostics. A list or watch
+  review the cluster did not answer is not a denial: its domain (`RegisterUnansweredDomain`)
+  returns a retryable cluster-not-ready error until permission revalidation
+  replaces the generation.
 - Each completed cluster client is published `connected` inside its
   per-cluster operation without waiting for siblings; startup selection
   ordering is in [multi-cluster.md](multi-cluster.md#startup-and-search-paths).

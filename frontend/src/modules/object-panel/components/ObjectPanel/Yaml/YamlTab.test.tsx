@@ -49,6 +49,8 @@ interface CodeMirrorHarness {
     state: {
       selection: { main: SelectionRange; ranges?: SelectionRange[] };
       sliceDoc: (from?: number, to?: number) => string;
+      doc: { eq: () => boolean };
+      toText: (text: string) => string;
     };
     dispatch: (transaction: unknown) => void;
     focus: () => void;
@@ -63,6 +65,9 @@ const codeMirrorState = vi.hoisted(
       state: {
         selection: { main: { from: 0, to: 0 }, ranges: [] },
         sliceDoc: () => '',
+        // It always shows the value it was given.
+        doc: { eq: () => true },
+        toText: (text) => text,
       },
       dispatch: () => undefined,
       focus: () => undefined,
@@ -219,6 +224,21 @@ spec:
   containers:
     - name: demo
       image: demo:v2
+`.trim();
+
+// The same object as UPDATED_YAML. The server keeps none of this: not the
+// quotes, the comment, the order of the keys, or how a list or number is written.
+const UPDATED_YAML_WRITTEN_DIFFERENTLY = `
+kind: Pod
+apiVersion: "v1"
+metadata:
+  namespace: default
+  name: "demo"
+  resourceVersion: "123"
+spec:
+  # the new release
+  containers: [{ image: 'demo:v2', name: demo }]
+  priority: 0x10
 `.trim();
 
 const SECOND_UPDATED_YAML = `
@@ -595,6 +615,15 @@ describe('YamlTab', () => {
     expect(codeMirrorState.value).toContain('managedFields');
   });
 
+  it('shows strings and large integers as the cluster stores them', async () => {
+    serveYaml(YAML.replace('spec:', 'spec:\n  priority: 9007199254740993\n  hostname: "yes"'));
+
+    await renderYamlTab();
+
+    expect(codeMirrorState.value).toContain('priority: 9007199254740993');
+    expect(codeMirrorState.value).toContain('hostname: "yes"');
+  });
+
   it('wraps YAML lines by default from the toggle next to managedFields', async () => {
     const { container } = await renderYamlTab();
     const toolbarButtons = Array.from(
@@ -875,6 +904,53 @@ describe('YamlTab', () => {
     expect(takeReports('loadLatestObjectYAML')).toEqual([['inline']]);
   });
 
+  it('does not claim other changes when the stored object holds the submitted values', async () => {
+    answerApply('789');
+    answerLiveYaml(`${VERIFIED_APPLIED_YAML}\n  priority: 16`);
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+
+    await save();
+
+    expect(getIconButton('Edit YAML')).not.toBeNull();
+    expect(container.querySelector('.yaml-post-apply-notice')).toBeNull();
+  });
+
+  it('shows only the values that differ from the submission, not how they were written', async () => {
+    answerApply('789');
+    answerLiveYaml(`${POST_APPLY_MUTATED_YAML}\n  priority: 16`);
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+
+    await save();
+
+    const changed = Array.from(container.querySelectorAll('.yaml-drift-diff-line')).map(
+      (line) => line.textContent
+    );
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toContain('restartPolicy: Always');
+  });
+
+  it('does not report drift from how a saved draft was written when it could not be read back', async () => {
+    vi.useFakeTimers();
+    answerApply('789');
+    app.backend.answer('GetObjectYAMLByGVK', () => {
+      throw new Error('live read failed');
+    });
+    const { container } = await renderYamlTab();
+    await editTo(UPDATED_YAML_WRITTEN_DIFFERENTLY);
+    await save();
+    takeReports('loadLatestObjectYAML');
+    await clickButton('Edit YAML');
+
+    // A controller updates only the status, which bumps the resourceVersion.
+    const churned = VERIFIED_APPLIED_YAML.replace('"789"', '"790"');
+    await pollLiveYaml(`${churned}\n  priority: 16\nstatus:\n  phase: Running`);
+
+    expect(getIconButton('Save YAML')).not.toBeNull();
+    expect(container.querySelector('.yaml-drift-notice')).toBeNull();
+  });
+
   it('does not warn when the stored object only adds generated annotations', async () => {
     answerApply('789');
     answerLiveYaml(VERIFIED_APPLIED_YAML_WITH_GENERATED_ANNOTATION);
@@ -1072,6 +1148,133 @@ describe('YamlTab', () => {
     expect(driftRow('containers[demo].image')?.choice).toBe('yours');
   });
 
+  it.each([
+    ['deleted the block it is in', ''],
+    ['left only the first line of its block', '  labels:\n'],
+  ])('takes their value into a draft that %s', async (_edit, leftover) => {
+    vi.useFakeTimers();
+    const labelled = (labels: string, resourceVersion = '123') =>
+      YAML.replace('"123"', `"${resourceVersion}"`).replace('spec:', `${labels}spec:`);
+    serveYaml(labelled('  labels:\n    team: a\n'));
+    await renderYamlTab();
+    await editTo(labelled(leftover));
+
+    await pollLiveYaml(labelled('  labels:\n    team: b\n', '124'));
+    await chooseInRow('labels.team', 'theirs');
+
+    expect(parseYaml(codeMirrorState.value).metadata.labels).toEqual({ team: 'b' });
+    expect(driftRow('labels.team')?.choice).toBe('theirs');
+    expect(getIconButton('Save YAML')?.disabled).toBe(false);
+  });
+
+  // Left behind empty, some blocks mean something else than none: an empty
+  // selector matches everything.
+  it.each([
+    ['in the same order', ['disk', 'zone']],
+    ['in reverse', ['zone', 'disk']],
+  ])(
+    'leaves no empty block when every field in one you deleted is set back to yours %s',
+    async (_order, back) => {
+      vi.useFakeTimers();
+      const selecting = (nodeSelector: string, resourceVersion = '123') =>
+        `${YAML.replace('"123"', `"${resourceVersion}"`)}\n${nodeSelector}`;
+      serveYaml(selecting('  nodeSelector:\n    disk: ssd\n    zone: a\n'));
+      await renderYamlTab();
+      await editTo(selecting(''));
+      await pollLiveYaml(selecting('  nodeSelector:\n    disk: hdd\n    zone: b\n', '124'));
+
+      await chooseInRow('nodeSelector.disk', 'theirs');
+      await chooseInRow('nodeSelector.zone', 'theirs');
+      expect(parseYaml(codeMirrorState.value).spec.nodeSelector).toEqual({
+        disk: 'hdd',
+        zone: 'b',
+      });
+      for (const label of back) {
+        await chooseInRow(`nodeSelector.${label}`, 'yours');
+      }
+
+      expect(parseYaml(codeMirrorState.value).spec).not.toHaveProperty('nodeSelector');
+    }
+  );
+
+  // Their value for one of its fields brings back a container you had deleted.
+  it.each([
+    ['typed another value', '      imagePullPolicy: IfNotPresent\n'],
+    ['removed the field', ''],
+  ])('keeps a container their value brought back where you %s since', async (_edit, typed) => {
+    vi.useFakeTimers();
+    const withSidecar = (image: string, policy: string, resourceVersion = '123') =>
+      `${YAML.replace('"123"', `"${resourceVersion}"`)}\n    - name: side\n      image: ${image}\n${policy}`;
+    serveYaml(withSidecar('side:v1', '      imagePullPolicy: Always\n'));
+    await renderYamlTab();
+    await editTo(YAML);
+    await pollLiveYaml(withSidecar('side:v2', '      imagePullPolicy: Never\n', '124'));
+    await chooseInRow('containers[side].image', 'theirs');
+    const draft = withSidecar('side:v2', typed);
+    await typeDraft(draft);
+
+    await chooseInRow('containers[side].imagePullPolicy', 'theirs');
+    await chooseInRow('containers[side].imagePullPolicy', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec).toEqual(parseYaml(draft).spec);
+  });
+
+  it.each([
+    ['emptied', '  nodeSelector: {}\n'],
+    ['retyped as text', '  nodeSelector: later\n'],
+  ])('keeps a block their value brought back that you %s since', async (_edit, typed) => {
+    vi.useFakeTimers();
+    const selecting = (nodeSelector: string, resourceVersion = '123') =>
+      `${YAML.replace('"123"', `"${resourceVersion}"`)}\n${nodeSelector}`;
+    serveYaml(selecting('  nodeSelector:\n    disk: ssd\n    zone: a\n'));
+    await renderYamlTab();
+    await editTo(selecting(''));
+    await pollLiveYaml(selecting('  nodeSelector:\n    disk: hdd\n    zone: b\n', '124'));
+    await chooseInRow('nodeSelector.disk', 'theirs');
+    await typeDraft(selecting(typed));
+
+    await chooseInRow('nodeSelector.zone', 'theirs');
+    await chooseInRow('nodeSelector.zone', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec).toEqual(parseYaml(selecting(typed)).spec);
+  });
+
+  it('keeps a value you typed over theirs when you try theirs again', async () => {
+    vi.useFakeTimers();
+    await renderYamlTab();
+    await editTo(UPDATED_YAML.replace('image: demo:v2', 'image: demo:v3'));
+    await pollLiveYaml(LATER_MUTATED_YAML);
+    await chooseInRow('containers[demo].image', 'theirs');
+    await typeDraft(codeMirrorState.value.replace('demo:v2', 'demo:v4'));
+
+    await chooseInRow('containers[demo].image', 'theirs');
+    await chooseInRow('containers[demo].image', 'yours');
+
+    expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v4');
+  });
+
+  // Your value cannot be put back into text that cannot be read, so it must not look so.
+  it('offers your value again only once the draft can be read', async () => {
+    vi.useFakeTimers();
+    await renderYamlTab();
+    await editTo(UPDATED_YAML.replace('image: demo:v2', 'image: demo:v3'));
+    await pollLiveYaml(LATER_MUTATED_YAML);
+    await chooseInRow('containers[demo].image', 'theirs');
+    const readable = codeMirrorState.value;
+    const yoursOption = () => {
+      const row = requireValue(driftRowElement('containers[demo].image'), 'expected the row');
+      return requireValue(rowOption(row, YOURS_CELL), 'expected your value on offer');
+    };
+
+    await typeDraft(`${readable}broken: *x\n`);
+    expect(yoursOption().disabled).toBe(true);
+
+    await typeDraft(readable);
+    expect(yoursOption().disabled).toBe(false);
+    await chooseInRow('containers[demo].image', 'yours');
+    expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v3');
+  });
+
   it('merges their other changes while keeping your value for a field you chose', async () => {
     vi.useFakeTimers();
     app.backend.answer('MergeObjectYamlWithLatest', () => ({
@@ -1095,6 +1298,20 @@ describe('YamlTab', () => {
     );
     expect(parseYaml(request.baseYAML).spec.containers[0].image).toBe('demo:v2');
     expect(parseYaml(request.draftYAML).spec.containers[0].image).toBe('demo:v3');
+  });
+
+  it('does not merge a draft with an empty list entry, which would come back as a null', async () => {
+    vi.useFakeTimers();
+    const { container } = await renderYamlTab();
+    const draft = `${UPDATED_YAML}\n  tolerations:\n    -`;
+    await editTo(draft);
+    await pollLiveYaml(LATER_MUTATED_YAML);
+
+    await clickText('Merge changes and continue editing');
+
+    expect(app.backend.calls('MergeObjectYamlWithLatest')).toHaveLength(0);
+    expect(codeMirrorState.value).toBe(draft);
+    expect(container.textContent).toMatch(/line 12\b/i);
   });
 
   it('saves your value over theirs once you choose it', async () => {
