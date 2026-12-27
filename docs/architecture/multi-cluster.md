@@ -283,9 +283,11 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   again, because the file can name another server now. Only tabs whose context is
   gone close in the queue. Replacing or renaming the file's folder counts as a change
   to the file.
-- A cluster's entries are its context, server, and user, with the contents of the
-  certificate authority file (`kubeconfigEntries`), as its latest client build read
-  them. A renewed client certificate is no change, because client-go reads its file
+- A cluster's entries (`kubeconfigEntries`) include its context, server, user, and
+  both the resolved path and contents of its certificate authority file. Changing
+  to another file with the same contents or embedding the certificate rebuilds
+  the clients because client-go reloads the named file when certificates rotate.
+  A renewed client certificate is no change, because client-go reads its file
   again by itself. While a file that they name is missing, the kubeconfig counts as
   unreadable. Clients are built from the same reading of the file as the entries they
   carry (`kubeconfigReading`), so a write in between cannot make the two differ. Helm
@@ -305,15 +307,16 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   clients through `ResolveClusterDependencies`, which checks this. Another server or
   account, or a kubeconfig that cannot be read, counts as soon as the app sees it, also
   when the edit is applied later. The app looks at an unreadable one again every
-  `ClusterReconnectInterval`, because the watcher can miss what mends it. Renewed credentials count once they are applied,
-  because a login helper can write new ones at each connect. Undoing the edit ends the
+  `ClusterReconnectInterval`, because the watcher can miss what mends it. Recognized
+  renewals count once they are applied. Undoing the edit ends the
   wait. If no reconnect follows, `cluster:permissions:changed` is sent then
   (`askPermissionsAgain`), because permission checks waited too.
-- `kubeconfigAccounts` tells another account from renewed credentials. The same user
-  entry with a new password, key, or token means the same account, unless the
-  certificate names another subject or the JSON Web Token another issuer or subject.
-  Other tokens do not say who they are for, so one for another account under the same
-  user name counts as renewed: actions use the old account until it is applied.
+- `kubeconfigAccounts` compares the certificate subject and the issuer and subject
+  of a JSON Web Token. A new password or key alone counts as a renewal. For an
+  opaque bearer token or an OpenID Connect login without a known account, the app
+  compares the token digest or login key. A change makes new actions wait immediately
+  but keeps the ordinary reconnect interval. If a helper rewrites an opaque token
+  at every connection, actions can stay blocked until the token stabilizes.
 - client-go keeps one OpenID Connect login (`auth-provider: oidc`) per server, issuer,
   and client ID until the app ends. `openIDLogins` gives each login in a kubeconfig its
   own, so new clients use the one that the file holds. Clients with the same login share
@@ -357,6 +360,11 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   and rediscover, classify removed selections, then reconcile refresh,
   selections, clients/auth, operations, projection state, and the persisted
   remainder.
+- Discovery marks a context `Invalid` when client-go's `ConfirmUsable` rejects it, for
+  example because an entry or a certificate file is missing. The command palette and
+  the favorite dialog do not offer it, and a saved workspace does not open it; the
+  backend itself does not refuse it. Relative file paths start at the kubeconfig's
+  folder, for discovery and for the clients, as they do for kubectl.
 - Every rediscovery retargets the watcher first, so a folder created after
   launch is watched before it is read. A watched folder that was removed or
   renamed starts a new fsnotify watcher, because on macOS the old one keeps

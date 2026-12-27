@@ -201,6 +201,44 @@ func TestSlowClusterLoadsAlthoughItsCredentialsKeepChanging(t *testing.T) {
 	})
 }
 
+// An opaque token can switch accounts under the same user name. A helper that
+// keeps changing it must still give the cluster time to finish loading.
+func TestActionsWaitForTheLatestOpaqueToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "edited", "other")
+		require.Nil(t, f.open("edited", "other"))
+		f.settle()
+		setToken := func(token string) {
+			f.rewrite("edited", func(c *clientcmdapi.Config) { c.AuthInfos["test-user"].Token = token })
+			f.Workspace.handleKubeconfigChange([]string{f.path("edited")})
+		}
+		setToken("first")
+		f.settle()
+		f.requireServed("edited")
+		before := f.clients("edited")
+
+		setToken("second")
+		synctest.Wait()
+		f.requireActionsWait("edited")
+		require.Same(t, before, f.clients("edited"), "repeated edits must respect the reconnect interval")
+		_, err := f.actionServer("other")
+		require.NoError(t, err)
+
+		setToken("first")
+		_, err = f.actionServer("edited")
+		require.NoError(t, err, "undoing the edit should release actions immediately")
+
+		setToken("third")
+		f.requireActionsWait("edited")
+		time.Sleep(config.KubeconfigChangeInterval)
+		synctest.Wait()
+		f.settle()
+		deps, _, err := f.ClusterRuntime.ResolveClusterDependencies(clusterIDOf(f.tab("edited")))
+		require.NoError(t, err)
+		require.Equal(t, "third", deps.RestConfig.BearerToken)
+	})
+}
+
 // An edit connects its cluster apart from the tab commands, so one of them can close
 // the tab meanwhile.
 func TestEditedClusterWhoseTabClosedIsNotKept(t *testing.T) {
@@ -512,6 +550,42 @@ func TestEditWhoseCertificateComesLaterLoadsByItself(t *testing.T) {
 	require.Equal(t, next.URL, f.clients("moved").restConfig.Host)
 }
 
+// Two identical CA files can rotate independently. The connection must follow
+// the file the user selected, even before its contents change.
+func TestActionsFollowTheNewCAFile(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"major":"1","minor":"34"}`)
+	}))
+	t.Cleanup(server.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	for _, file := range []string{"old.crt", "new.crt"} {
+		require.NoError(t, os.WriteFile(f.path(file), cert, 0o600))
+	}
+	f.pointAt("edited", server)
+	f.rewrite("edited", func(c *clientcmdapi.Config) {
+		cluster := c.Clusters["test-cluster"]
+		cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority = false, "old.crt"
+	})
+	require.Nil(t, f.open("edited"))
+	f.settle()
+	f.requireServed("edited")
+	t.Cleanup(f.clients("edited").authManager.Shutdown)
+
+	f.pointAtServer("edited", server.URL, "new.crt")
+	f.settle()
+	f.requireServed("edited")
+	deps, _, err := f.ClusterRuntime.ResolveClusterDependencies(clusterIDOf(f.tab("edited")))
+	require.NoError(t, err)
+	require.Equal(t, f.path("new.crt"), deps.RestConfig.CAFile)
+	require.Empty(t, deps.RestConfig.CAData, "the transport must still reload the file")
+
+	// The next edit is delayed, but it changes which file the client trusts.
+	f.pointAtServer("edited", server.URL, "old.crt")
+	f.requireActionsWait("edited")
+}
+
 // startAfter holds up the first work that ends older work of one cluster.
 type startAfter struct {
 	workspaceClusterRuntime
@@ -603,8 +677,15 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 		"its credentials":           {change: func(c *clientcmdapi.Config) { c.AuthInfos["own"].Token = "new" }},
 		"its user":                  {change: func(c *clientcmdapi.Config) { c.Contexts["own"].AuthInfo = "other" }},
 		"its certificate authority": {change: func(*clientcmdapi.Config) { require.NoError(t, os.WriteFile(certificate, []byte("new"), 0o600)) }},
-		"its context is gone":       {change: func(c *clientcmdapi.Config) { delete(c.Contexts, "own") }},
-		"its file is missing":       {change: func(*clientcmdapi.Config) { require.NoError(t, os.Remove(certificate)) }},
+		"the same CA file by absolute path": {change: func(c *clientcmdapi.Config) {
+			c.Clusters["own"].CertificateAuthority = certificate
+		}, same: true},
+		"the same CA embedded in the kubeconfig": {change: func(c *clientcmdapi.Config) {
+			c.Clusters["own"].CertificateAuthority = ""
+			c.Clusters["own"].CertificateAuthorityData = []byte("old")
+		}},
+		"its context is gone": {change: func(c *clientcmdapi.Config) { delete(c.Contexts, "own") }},
+		"its file is missing": {change: func(*clientcmdapi.Config) { require.NoError(t, os.Remove(certificate)) }},
 	} {
 		t.Run(strings.ReplaceAll(name, " ", "-"), func(t *testing.T) {
 			require.NoError(t, os.WriteFile(certificate, []byte("old"), 0o600))

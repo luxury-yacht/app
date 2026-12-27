@@ -109,6 +109,11 @@ func (m *ClusterRuntimeManager) appendKubeconfigFromFile(path string, name strin
 	// Parse the file as a kubeconfig to validate it.
 	m.logger.Debug(fmt.Sprintf("Validating kubeconfig file: %s", cleanedPath), logsources.KubeconfigManager)
 	config, err := clientcmd.LoadFromFile(cleanedPath)
+	if err == nil {
+		// ConfirmUsable opens the certificate files, whose paths can be relative to the
+		// kubeconfig. The clients resolve them the same way (readKubeconfig).
+		err = clientcmd.ResolveLocalPaths(config)
+	}
 	if err != nil {
 		m.logger.Debug(fmt.Sprintf("Skipping %s - not a valid kubeconfig: %v", cleanedPath, err), logsources.KubeconfigManager)
 		return

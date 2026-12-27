@@ -143,6 +143,44 @@ users:
 	assert.NotEmpty(t, broken.InvalidReason)
 }
 
+// kubectl reads relative paths from the folder of the kubeconfig, whichever folder
+// it runs in. A context that the app marks invalid cannot be opened.
+func TestRelativeFilePathsInAKubeconfigStartAtItsFolder(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "certs"), 0o700))
+	for _, name := range []string{"ca.crt", "me.crt", "me.key"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "certs", name), testCertificate(t), 0o600))
+	}
+	path := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(path, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: cluster
+  cluster: {server: "https://127.0.0.1:6443", certificate-authority: certs/ca.crt}
+- name: missing-ca
+  cluster: {server: "https://127.0.0.1:6443", certificate-authority: certs/gone.crt}
+users:
+- name: user
+  user: {client-certificate: certs/me.crt, client-key: ./certs/me.key}
+contexts:
+- name: complete
+  context: {cluster: cluster, user: user}
+- name: missing-ca
+  context: {cluster: missing-ca, user: user}
+`), 0o600))
+
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.ClusterRuntime.appendKubeconfigFromFile(path, "config", "", false, map[string]struct{}{})
+
+	complete := findKubeconfig(app.ClusterRuntime.availableKubeconfigs, path, "complete")
+	require.NotNil(t, complete)
+	assert.False(t, complete.Invalid, complete.InvalidReason)
+	missing := findKubeconfig(app.ClusterRuntime.availableKubeconfigs, path, "missing-ca")
+	require.NotNil(t, missing)
+	assert.True(t, missing.Invalid)
+	assert.Contains(t, missing.InvalidReason, filepath.Join(dir, "certs", "gone.crt"), "the reason names the file to look for")
+}
+
 func TestApp_discoverKubeconfigs(t *testing.T) {
 	tests := []struct {
 		name        string

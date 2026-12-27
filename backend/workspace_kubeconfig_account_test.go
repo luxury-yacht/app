@@ -64,7 +64,6 @@ func TestActionsWaitForAnotherAccountButNotForRenewedCredentials(t *testing.T) {
 		wait          bool
 	}{
 		"a renewed token":             {before: func(u *user) { u.Token = tokenFor(t, "admin") }, after: func(u *user) { u.Token = tokenFor(t, "admin") }},
-		"a token that names nobody":   {before: func(u *user) { u.Token = "first" }, after: func(u *user) { u.Token = "second" }},
 		"a renewed login":             {before: func(u *user) { u.AuthProvider = login("first", "admin") }, after: func(u *user) { u.AuthProvider = login("second", "admin") }},
 		"a renewed certificate":       {before: func(u *user) { u.ClientCertificateData = certificateFor(t, "admin") }, after: func(u *user) { u.ClientCertificateData = certificateFor(t, "admin") }},
 		"a token for another account": {before: func(u *user) { u.Token = tokenFor(t, "admin") }, after: func(u *user) { u.Token = tokenFor(t, "viewer") }, wait: true},
@@ -251,6 +250,9 @@ func TestAServerEditDoesNotWaitForALoginHelper(t *testing.T) {
 	load()
 	f.settle()
 	f.requireServed("edited")
+	// The earlier build finished with a different opaque token. Its clients
+	// must not release actions waiting for the second edit.
+	f.requireActionsWait("edited")
 
 	next := newAnsweringServer(t, http.StatusServiceUnavailable)
 	next.answers.Store(true)

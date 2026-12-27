@@ -172,10 +172,9 @@ type kubeconfigChange struct {
 	actionsResumed bool
 }
 
-// compareKubeconfig makes actions wait from here on if the kubeconfig of a cluster names
-// another server or account, or cannot be used, and no longer once the user has undone
-// that. Renewed credentials alone hold up nothing yet: a login helper can write new ones
-// each time the cluster connects.
+// compareKubeconfig makes actions wait as soon as the server or account may
+// have changed, and releases them on undo. A changed opaque token could be a
+// renewal on every connect, so it keeps the ordinary reconnect interval.
 func (m *ClusterRuntimeManager) compareKubeconfig(selection kubeconfigSelection) kubeconfigChange {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
@@ -186,7 +185,8 @@ func (m *ClusterRuntimeManager) compareKubeconfig(selection kubeconfigSelection)
 	waited := m.actionsWaitLocked(clusterID) != nil
 	latest, read := m.kubeconfigEntries[clusterID]
 	edited := reading.err != nil || !read || latest != reading.entries
-	if !edited || reading.entries.target != m.actionEntries[clusterID].target {
+	current := m.actionEntries[clusterID]
+	if !edited || reading.entries.target != current.target || reading.entries.opaque != current.opaque {
 		m.setActionEntriesLocked(clusterID, reading.entries)
 	}
 	// Actions can wait for renewed credentials of the same account too.

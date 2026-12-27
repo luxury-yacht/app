@@ -154,6 +154,30 @@ func TestARenewedLoginIsSharedByLaterConnections(t *testing.T) {
 	require.Equal(t, 1, k.renewals)
 }
 
+// With only a refresh token, the app can recognize its own renewal but
+// cannot tell who a replacement login belongs to.
+func TestActionsWaitForAnUnidentifiedLogin(t *testing.T) {
+	k := newOpenIDKubeconfig(t)
+	k.logIn("alice-first", "")
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	meta := clusterMetaForSelection(k.selection)
+	reading := runtime.readKubeconfigForClients(k.selection)
+	require.NoError(t, reading.err)
+	require.True(t, runtime.installClusterClient(t.Context(), clusterClientCreateTask{meta: meta}, &clusterClients{
+		meta: meta, kubeconfigEntries: reading.entries,
+	}))
+
+	require.Equal(t, "https://issuer alice", k.connect()())
+	runtime.compareKubeconfig(k.selection)
+	_, _, err := runtime.ResolveClusterDependencies(meta.ID)
+	require.NoError(t, err, "the app renewed the same login")
+
+	k.logIn("bob-first", "")
+	runtime.compareKubeconfig(k.selection)
+	_, _, err = runtime.ResolveClusterDependencies(meta.ID)
+	require.ErrorIs(t, err, errClusterReplaced)
+}
+
 // Nobody has to log in again only because the app cannot write the kubeconfig, as when it
 // is read-only or another program was stopped while it held the lock.
 func TestARenewedLoginIsUsedWhenItCannotBeWritten(t *testing.T) {

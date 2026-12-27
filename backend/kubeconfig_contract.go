@@ -292,10 +292,12 @@ func inspectKubeconfigFile(path string) kubeconfigFileInspection {
 	return kubeconfigFileInspection{contexts: contexts}
 }
 
-// kubeconfigEntries holds digests of what a kubeconfig says about one cluster: which
-// server and account it names, and everything. It is empty for a kubeconfig that cannot
-// be used.
-type kubeconfigEntries struct{ target, all [sha256.Size]byte }
+// kubeconfigEntries is empty for a kubeconfig that cannot be used.
+type kubeconfigEntries struct {
+	target [sha256.Size]byte // the server and account, for reconnect priority
+	opaque opaqueTokens      // credentials whose account cannot be identified
+	all    [sha256.Size]byte // all entries of the selected context
+}
 
 // kubeconfigReading is one reading of the kubeconfig of a cluster. Its clients are built
 // from the reading that says what they use, so a file that changes meanwhile cannot make
@@ -343,16 +345,21 @@ func (r kubeconfigReading) restConfig() (*rest.Config, error) {
 	return config, nil
 }
 
-// kubeconfigEntriesOf includes the certificate authority that the server's file holds. A
-// client certificate counts by its file name: tools renew it, and client-go reads it
-// again by itself. A kubeconfig that names a missing file is not complete yet.
+// kubeconfigEntriesOf counts client certificates by file name because client-go
+// rereads them when tools renew them. Missing files still make the config unusable.
 func kubeconfigEntriesOf(config *clientcmdapi.Config) (kubeconfigEntries, error) {
 	content := config.DeepCopy()
 	if err := clientcmdapi.FlattenConfig(content); err != nil {
 		return kubeconfigEntries{}, err
 	}
+	// FlattenConfig removes the CA path. Keep both path and bytes on the
+	// comparison copy because client-go reloads the named file on rotation.
+	for name, cluster := range content.Clusters {
+		cluster.CertificateAuthority = config.Clusters[name].CertificateAuthority
+	}
 	content.AuthInfos = config.AuthInfos
-	target, err := clientcmd.Write(clientcmdapi.Config{Clusters: content.Clusters, AuthInfos: kubeconfigAccounts(config.AuthInfos)})
+	accounts, opaque := kubeconfigAccounts(config.AuthInfos)
+	target, err := clientcmd.Write(clientcmdapi.Config{Clusters: content.Clusters, AuthInfos: accounts})
 	if err != nil {
 		return kubeconfigEntries{}, err
 	}
@@ -360,5 +367,5 @@ func kubeconfigEntriesOf(config *clientcmdapi.Config) (kubeconfigEntries, error)
 	if err != nil {
 		return kubeconfigEntries{}, err
 	}
-	return kubeconfigEntries{target: sha256.Sum256(target), all: sha256.Sum256(all)}, nil
+	return kubeconfigEntries{target: sha256.Sum256(target), opaque: opaque, all: sha256.Sum256(all)}, nil
 }
