@@ -12,11 +12,9 @@ Reduce complexity while preserving exact behavior. The goal is faster
 comprehension, not fewer lines: would a new team member understand the result
 faster than the original?
 
-A local pass defaults to recently modified code; do not refactor unrelated code
-unless asked. For a repository-wide or systematic effort, follow the
-[systematic simplification workflow](../../../docs/workflows/code-simplification.md)
-and resume its active ledger under `docs/plans/`; it owns inventory, domain
-rotation, batch sizing, validation cadence, and coverage tracking.
+A pass defaults to recently modified code; do not refactor unrelated code
+unless asked. For a repository-wide effort, use the
+[app-review skill](../app-review/SKILL.md) to choose the areas first.
 
 Do not simplify code that is already clear, code you do not yet understand, a
 performance-critical path where the simpler form is measurably slower, or a

@@ -123,11 +123,11 @@ close sequences: [dockable-panels.md](../frontend/dockable-panels.md).
   workspace-only controls.
 - Windows disables WebView2 non-client regions and composition hosting so
   pointer input reaches Wails' DOM resize-before-drag handler.
-- Pinned Wails beta.17 hit-tests edges and invokes native resize on
-  Windows/Linux without a CSS opt-in, but collapses eight regions into four
-  axis cursors; the shell projects the matching directional cursor, including
-  over descendant controls. Column drag cursors use a separate body class so
-  Wails cannot restore an expired inline cursor.
+- Wails hit-tests edges and invokes native resize on Windows, and on Linux for
+  frameless windows (ours are), without a CSS opt-in. It collapses eight
+  regions into four axis cursors; the shell projects the matching directional
+  cursor, including over descendant controls. Column drag cursors use a separate
+  body class so Wails cannot restore an expired inline cursor.
 - Transparent DOM edge surfaces (platform handle sizes, removed while
   maximized) stop native scrollbars from taking resize gestures.
 - Zoom scales the body (including portals), never the root viewport, and

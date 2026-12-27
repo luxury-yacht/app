@@ -12,13 +12,10 @@ touches those trees.
   Before introducing an exception, explain the requirement the existing pattern
   cannot meet and justify the added complexity. Extensibility or fewer lines of
   code alone do not justify a separate implementation pattern.
-- **Ground every externally checkable claim.** Cite evidence gathered this turn
-  (`file:line` or command and output) in the same statement, or prefix it with
-  **`[unverified]`** / **`[assumed]`**. A code path is not runtime behavior, a
-  producer is not its consumers, and a microbenchmark is not a system test.
-  Without inline evidence, do not call code dead, unused, safe, complete, done,
-  identical, impossible, fine, simple, trivial, tested, verified, near-zero, or
-  claim no consumers or nothing else is affected.
+- **Verify before you claim.** Check a claim about the code or the app before
+  making it, and say plainly what you checked and what you did not. A code path
+  is not runtime behavior, a producer is not its consumers, and a microbenchmark
+  is not a system test.
 - **Keep cluster data cluster-scoped.** Data access, refresh domains, caches,
   commands, persistence keys, navigation, events, and object actions carry
   `clusterId`. Fix touched code that drops, guesses, or ignores it.
@@ -118,8 +115,9 @@ source contract is unclear.
   prints serves frontend assets only, so a browser or Playwright on that URL
   gets no backend data, bindings, or streams and is not app evidence. Drive
   the native window through the Wails MCP server (`EXTRA_TAGS=mcp`), and use
-  Storybook for component visuals. Ask the user which cluster the app may
-  reach before launching it. Follow `.agents/setup/browser-automation.md`.
+  Storybook for component visuals. Use a temporary Kind cluster and an isolated
+  `HOME` without asking; ask before the app may reach any other cluster. Follow
+  `.agents/setup/browser-automation.md`.
 
 ## Routing and documentation
 
@@ -134,5 +132,5 @@ source contract is unclear.
   `docs/frontend`, workflows in `docs/workflows`, temporary phased plans in
   `docs/plans`, and release fragments in `docs/release/pending.md`.
 - Move durable guidance out of a finished temporary plan before deleting it.
-- Persistent agent memory belongs only in `.agents/memory/`; follow
-  `.agents/setup/agent-memory.md` and never store credentials or transient logs.
+- Shared guidance belongs in tracked docs, not in agent memory. Never store
+  credentials, kubeconfigs, or captured user data in memory.

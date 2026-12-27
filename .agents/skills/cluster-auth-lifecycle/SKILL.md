@@ -35,7 +35,7 @@ changed path crosses that boundary.
   `cluster_runtime_kubeconfig_discovery.go`, `cluster_runtime_auth.go`,
   `workspace_auth.go`, `workspace_cluster_clients.go`,
   `workspace_kubeconfigs.go`, `workspace_state.go`, `backend/internal/authstate`.
-- Refresh lifecycle: `backend/refresh_setup.go`, `refresh_update.go`,
+- Refresh lifecycle: `backend/refresh_setup.go`, `refresh_connect.go`,
   `refresh_subsystems.go`, `refresh_recovery.go`, `refresh_object_catalog.go`.
 - Frontend: `frontend/src/core/cluster-workspace`,
   `frontend/src/modules/kubernetes/config`, `frontend/src/modules/cluster`,

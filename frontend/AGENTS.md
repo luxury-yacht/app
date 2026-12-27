@@ -89,7 +89,4 @@ Read the matching route only when that contract changes:
   (`installAppStateHarness()`). The
   [testing standard](../docs/workflows/testing.md#frontend-state-the-real-state-harness)
   covers its boundary, mount modes, seeding, and isolation rules.
-- For behavior changes, practice red/green/refactor TDD: write the failing
-  `*.test.ts[x]` case first, run Vitest to watch it fail for the right reason,
-  then write the minimum to make it pass, then refactor under green.
 - Frontend specs mirror their features (for example `DiagnosticsPanel.test.tsx`) and run with Vitest; append `--watch` for interactive loops.

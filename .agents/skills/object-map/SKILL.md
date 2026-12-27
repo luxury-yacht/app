@@ -25,8 +25,10 @@ changed path crosses that boundary.
 
 - Backend: `backend/refresh/snapshot/object_map.go`; per-kind
   `backend/resources/<kind>/objectmap*.go`, dispatched via
-  `backend/refresh/snapshot/object_map_collector_registry.go` and
-  `object_map_edge_registry.go`; `backend/refresh/system/registrations.go`;
+  `backend/refresh/snapshot/object_map_collector_registry.go`; each object's
+  edges are projected at intake by `backend/kind/objectmapnode/node.go` and
+  matched to their targets in the snapshot;
+  `backend/refresh/system/registrations.go`;
   `backend/refresh/snapshot/object_map_test.go` and adjacent object-map tests.
 - Frontend support gate: `frontend/src/modules/object-panel/objectPanelRef.ts`
   (`isObjectMapSupportedRef`, `hasCompleteObjectMapReference`). It matches the

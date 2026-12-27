@@ -56,7 +56,7 @@ guard is removed.
 3. **Trace the contract** per the root cross-layer rules before editing any
    type that crosses a boundary, lifecycle, refresh domain, cluster identity,
    or object reference. Names are not contracts.
-4. **Rank and present** like the `improve-*` skills: a numbered list, each with
+4. **Rank and present** like the `improve` skill: a numbered list, each with
    the invalid value it permits today and the proposed representation. Let the
    user pick one; never batch a module-wide rewrite.
 5. **TDD.** Red: pin the behavior (for a chokepoint, that invalid construction

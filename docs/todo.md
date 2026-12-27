@@ -4,3 +4,12 @@
     - Seven tests call a render helper twice on the same root, so React remounts the hook instead of rerendering it. Decide per test whether it should rerender or unmount between calls: `useObjectPanelCapabilities.test.tsx:163` and `:647` (cluster switch), `useObjectPanelTabs.test.tsx:236` and `:295`, `useLogKeyboardShortcuts.test.tsx:129`, `useLogPresentation.test.tsx:150`, `ApplicationMenuShortcuts.test.tsx:122`.
     - Mocks named like components (`IsWindows` in `wailsDragRuntime.test.helpers.ts`, the constructors in `ShellTab.test.tsx`) pass the rule as `vi.fn(() => …)` or an anonymous `function`.
     - `--only` runs the rule even where the config turns it off. To count the remaining errors, temporarily remove the override and run `biome lint --reporter=summary .` from `frontend/`.
+- Best Practices, Flux and service account Permissions shipped in v2.15.0 without a check in the running app on a kind cluster. `test/kind/workloads.sh install dev --best-practices --flux --service-account-permissions` installs samples for all three. The number of Best Practices findings in `kube-system` was never measured either.
+- Ideas postponed in December 2026, each needing its own decision:
+    - RBAC risk checks in Best Practices: accounts bound to `cluster-admin`, wildcard rules, cluster-wide Secret reads, `escalate`/`bind`/`impersonate` and `pods/exec`. They can reuse `backend/rbacaccess`.
+    - Namespace checks in Best Practices, such as no NetworkPolicy.
+    - A small Overview card that links to Best Practices.
+    - A "Check" box in service account Permissions that uses SubjectAccessReview to answer whether the account can do one exact action. Show it only when the user may create those reviews.
+    - A "who can do X?" view, which would need role rules kept in ingest.
+    - Permissions for Users and Groups in Identities, which reverses that view's rule against inferring effective access.
+    - Counting only warnings and errors in the Attention badge, so deliberate states (Scaled to 0, Idle, Suspended) stop showing a permanent count.

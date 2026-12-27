@@ -1,24 +1,8 @@
----
-name: improve-frontend
-description: Use when wanting to systematically improve the React/TypeScript frontend - scans for security vulnerabilities, stability risks, performance issues, and code simplification opportunities, then presents 5 ranked findings for the user to choose from
----
+# Frontend Checklist
 
-# Improve Frontend
-
-Scan the React/TypeScript frontend, present exactly 5 concrete findings ranked
-security > stability > performance > simplicity, wait for the user to pick one
-(or ask for a rescan of another area), then fix only that one.
-
-`/improve-frontend [area]` takes an optional focus area (for example `refresh`,
-`object-panel`, `browse`, `tables`, `streaming`); without one, scan broadly.
-
-## Scan
-
-With `[area]`, limit discovery to that module or directory. Otherwise sample
-8-12 files across `core/`, `modules/`, `shared/`, and `ui/`, weighted toward
-recent git activity (fresh churn often harbors fresh bugs) or high line counts.
-Open backend contracts only when a candidate crosses into a backend producer.
-Check the tiers in order:
+Without an area, sample files across `core/`, `modules/`, `shared/`, and `ui/`.
+Example areas: `refresh`, `object-panel`, `browse`, `tables`, `streaming`. Open
+backend contracts only when a candidate crosses into a backend producer.
 
 | Tier | Category | Look for |
 | --- | --- | --- |
@@ -46,37 +30,8 @@ Check the tiers in order:
 | Simplicity | Consolidation | Near-identical utilities or type definitions that could be unified |
 | Simplicity | Stale patterns | Class components, legacy context API, patterns the codebase has moved away from |
 
-For each finding, note cross-boundary effects: the backend sends data the
-frontend processes unsafely, the fix needs a backend response-shape change, or
-a frontend performance issue is really backend over-fetching.
+Cross-boundary effects to note: the backend sends data the frontend processes
+unsafely, the fix needs a backend response-shape change, or a frontend
+performance issue is really backend over-fetching.
 
-## Present
-
-List findings in priority order, then by impact within a tier:
-
-```
-N. **[SECURITY|STABILITY|PERFORMANCE|SIMPLICITY] Category — file:line**
-   One-line description of the issue.
-   Impact: What could go wrong / what improves.
-   [Cross-boundary: backend effect, if any]
-```
-
-Then ask: **"Which one should we fix? (pick a number, or say 'rescan' for a
-different area)"**
-
-## Fix
-
-- Read the full context around the issue. When a component's props or a hook's
-  return type changes, update every consumer.
-- A fix that crosses into backend producers changes both layers together; read
-  the owning backend guidance first.
-
-## Do not
-
-- Report style-only issues (formatting, import order); Biome owns style.
-- Propose comments, JSDoc, or type annotations as an improvement.
-- Flag intentional patterns documented in AGENTS.md or owning docs, or
-  consolidations recorded in the
-  [settled findings](../app-review/references/settled-findings.md).
-- Present a large-scale refactor as one finding; break it down.
-- Change dependencies without strong justification (CVE, bug).
+Biome owns formatting and import order.

@@ -36,15 +36,22 @@ Luxury Yacht UI.
 Wails compiles an MCP server into the app when the `mcp` build tag is set. It
 drives the real WKWebView window. Builds without the tag do not contain it.
 
-1. Ask the user which cluster the app may reach. Launching reconnects the
-   clusters saved as selected in the app's settings, and the app keeps a live
-   connection while you work. For a check that needs no cluster, build the
-   binary to a scratch path
-   (`wails3 task darwin:build DEV=true EXTRA_TAGS=mcp OUTPUT=<path>`) and run
-   it with `HOME` set to an empty scratch directory: it then reads no saved
-   settings and finds no kubeconfigs, and `bin/` keeps its untagged build.
+1. Control which clusters the app can reach. Launching it with the user's
+   `HOME` reconnects the clusters saved as selected in the app's settings, and
+   the app keeps a live connection while you work, so isolate it by default:
+   - Build the binary to a scratch path
+     (`wails3 task darwin:build DEV=true EXTRA_TAGS=mcp OUTPUT=<path>`) and run
+     it with `HOME` set to an empty scratch directory and `KUBECONFIG` unset.
+     It then reads no saved settings and finds no kubeconfigs, and `bin/` keeps
+     its untagged build.
+   - For a check that needs a cluster, create a temporary one with
+     `kind create cluster --name <name> --kubeconfig <path>` and copy only that
+     kubeconfig to `.kube/config` in the scratch `HOME`. This needs no
+     approval. Delete the cluster when done.
+   - Ask the user before the app may reach any other cluster.
 2. Start the app with the tag and a fresh random bearer token (for example
-   from `openssl rand -hex 24`):
+   from `openssl rand -hex 24`). A scratch build takes the same
+   `WAILS_MCP_TOKEN`; with `wails3 dev`:
 
    ```sh
    EXTRA_TAGS=mcp WAILS_MCP_TOKEN=<token> mise exec -- wails3 dev
@@ -109,28 +116,23 @@ drives the real WKWebView window. Builds without the tag do not contain it.
    animated cursor is drawn in the page and shows in screenshots. Add
    `WAILS_MCP_HIDE_CURSOR=1` to the launch command to keep it out.
 6. Treat object actions (delete, scale, restart, drain, edit, shell) and
-   `call_bound_method` as cluster writes: get the user's approval first.
+   `call_bound_method` as cluster writes: outside a temporary Kind cluster you
+   created, get the user's approval first.
 7. When done, `window_control` with `action: close` quits the app. Confirm
    that `wails3 dev` and Vite have exited. `bin/luxury-yacht` and
    `bin/Luxury Yacht.dev.app` keep the `mcp` tag until the next build, so do
    not launch them directly.
 
-## Playwright for Browser Pages
+## Browser Pages
 
 These rules apply to pages a browser can fully render, such as Storybook.
 
-- Use a directly registered Playwright MCP server, starting with its navigation
-  tool (commonly `mcp__playwright__browser_navigate`, then `browser_snapshot`,
-  `browser_click`, `browser_find`, `browser_take_screenshot`). If the runtime
-  names them differently, use the equivalent navigation, snapshot,
-  DOM-interaction, and screenshot operations.
-- Do not route these checks through an unrelated browser plugin that cannot
-  reach the registered Playwright server.
+- Use whichever browser tool the runtime provides, such as the Claude desktop
+  app's browser pane or a registered Playwright MCP server.
 - Use snapshots and DOM inspection for structure and interaction; use
   screenshots for layout and visual checks.
 - Before reporting browser control unavailable, inspect the runtime's active
-  tools and registered MCP servers, and report the exact discovery check and
-  result.
+  tools and registered MCP servers, and say what you checked.
 
 ## Codex CLI
 

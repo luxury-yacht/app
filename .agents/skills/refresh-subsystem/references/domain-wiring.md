@@ -9,7 +9,7 @@ permission gate, or streamed table registration. Contract rules live in
 | Concern | Code landmarks |
 | --- | --- |
 | Per-cluster construction and readiness | `backend/refresh_setup.go`, `backend/refresh/system/manager.go` |
-| Selection changes and subsystem swaps | `backend/refresh_update.go`, `backend/refresh_subsystems.go` |
+| Cluster connect, reconnect, and subsystem swaps | `backend/refresh_connect.go`, `backend/refresh_subsystems.go` |
 | Teardown and auth recovery | `backend/refresh_recovery.go` |
 | Domain registration | `domainRegistrations()` in `backend/refresh/system/registrations.go` (dependencies set order) |
 | Owned reflectors (feed) | `backend/refresh/ingest/manager.go`; readiness hub in `backend/refresh/system/ingest_hub.go` |

@@ -1,23 +1,8 @@
----
-name: improve-backend
-description: Use when wanting to systematically improve the Go backend - scans for security vulnerabilities, stability risks, performance issues, and code simplification opportunities, then presents 5 ranked findings for the user to choose from
----
+# Backend Checklist
 
-# Improve Backend
-
-Scan the Go backend, present exactly 5 concrete findings ranked security >
-stability > performance > simplicity, wait for the user to pick one (or ask for
-a rescan of another area), then fix only that one.
-
-`/improve-backend [area]` takes an optional focus area (for example `refresh`,
-`resources`, `portforward`, `objectcatalog`); without one, scan broadly.
-
-## Scan
-
-With `[area]`, limit discovery to that package tree. Otherwise sample 8-12
-files across packages, weighted toward recent git activity (fresh churn often
-harbors fresh bugs) or high line counts. Open frontend contracts only when a
-candidate crosses into a frontend consumer. Check the tiers in order:
+Without an area, sample packages across the Go backend. Example areas:
+`refresh`, `resources`, `portforward`, `objectcatalog`. Open frontend contracts
+only when a candidate crosses into a frontend consumer.
 
 | Tier | Category | Look for |
 | --- | --- | --- |
@@ -44,37 +29,8 @@ candidate crosses into a frontend consumer. Check the tiers in order:
 | Simplicity | Consolidation | Near-identical small functions that could be unified |
 | Simplicity | Stale patterns | Patterns the rest of the codebase has moved away from |
 
-For each finding, note cross-boundary effects: the frontend assumes a response
-shape the fix would change, must stop sending certain data, or could simplify
-its caching after the fix.
+Cross-boundary effects to note: the frontend assumes a response shape the fix
+would change, must stop sending certain data, or could simplify its caching
+after the fix.
 
-## Present
-
-List findings in priority order, then by impact within a tier:
-
-```
-N. **[SECURITY|STABILITY|PERFORMANCE|SIMPLICITY] Category — file:line**
-   One-line description of the issue.
-   Impact: What could go wrong / what improves.
-   [Cross-boundary: frontend effect, if any]
-```
-
-Then ask: **"Which one should we fix? (pick a number, or say 'rescan' for a
-different area)"**
-
-## Fix
-
-- Read the full context around the issue. When a function signature or
-  response shape changes, update every caller.
-- A fix that crosses into frontend consumers changes both layers together;
-  read the owning frontend guidance first.
-
-## Do not
-
-- Report style-only issues (naming, formatting); `gofmt` owns formatting.
-- Propose comments or documentation as an improvement.
-- Flag intentional patterns documented in AGENTS.md or owning docs, or
-  consolidations recorded in the
-  [settled findings](../app-review/references/settled-findings.md).
-- Present a large-scale refactor as one finding; break it down.
-- Change dependencies without strong justification (CVE, bug).
+`gofmt` owns formatting.

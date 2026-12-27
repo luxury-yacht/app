@@ -26,19 +26,10 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 | New Storybook story | `.agents/skills/new-story/SKILL.md` | component and its real providers/hooks |
 | Release notes | `.agents/skills/draft-release-notes/SKILL.md` | git log and `docs/release/pending.md` |
 
-## Architecture ownership
+## Find an owning doc
 
-| Concern | Contract | Entry points |
-| --- | --- | --- |
-| Multi-cluster and auth | `docs/architecture/multi-cluster.md`, `docs/architecture/auth.md` | app lifecycle/client setup, cluster contexts |
-| Freshness and refresh | `docs/architecture/data-freshness.md`, `docs/architecture/refresh-system.md` | `backend/refresh`, `frontend/src/core/refresh` |
-| Catalog and Browse | `docs/architecture/catalog.md` | `backend/objectcatalog`, catalog snapshot, Browse |
-| Shared resource model | `docs/architecture/shared-resource-model.md` | `backend/resourcemodel`, kind registry, status/link consumers |
-| Frontend data access | `docs/architecture/data-access.md` | `frontend/src/core/data-access`, app-state access |
-| Permissions | `docs/architecture/permissions.md` | permission gates, capabilities, action hooks |
-| Large tables | `docs/architecture/large-data.md`, `docs/frontend/gridtable.md` | typed queries, resource tables, `GridTable` |
-| Object panel/map | `docs/frontend/component-structure.md`, `docs/workflows/object-map.md` | object panel and map modules |
-| Operations | `docs/workflows/logs/overview.md`, `docs/workflows/operation-lifecycle.md`, `docs/workflows/shell-debug.md`, `docs/workflows/file-copy.md` | log/session/maintenance services and UI |
+[docs/README.md](../docs/README.md) is the index of architecture, frontend, and
+workflow contracts.
 
 Shared data/UI boundaries (snapshot vs `backend/resources`, `dataAccess`,
 `statusPresentation`, `ResourceLink.ref`, resource metrics, live age) are
