@@ -409,6 +409,10 @@ func (a *WorkspaceCoordinator) handleKubeconfigChange(changedPaths []string) {
 
 	present, missing := a.splitByDiscovery(a.openSelectionsIn(changedKubeconfigPathSet(changedPaths)))
 	a.reconnectEditedClusters(present)
+	for _, selection := range missing {
+		// The user can have changed anything in a kubeconfig that cannot be read.
+		a.compareKubeconfig(selection)
+	}
 	if len(missing) == 0 {
 		return
 	}
@@ -438,41 +442,40 @@ func (a *WorkspaceCoordinator) splitByDiscovery(selections []kubeconfigSelection
 // login helper can write the kubeconfig each time a cluster connects or loads, and
 // other programs add contexts to a shared one.
 func (a *WorkspaceCoordinator) reconnectEditedClusters(selections []kubeconfigSelection) {
-	edited := slices.DeleteFunc(selections, func(selection kubeconfigSelection) bool {
-		unchanged, actionsResumed := a.clusterRuntime.kubeconfigEntriesUnchanged(selection)
-		if actionsResumed {
-			// Permission checks waited too, and no reconnect follows that asks them again.
-			a.refresh.askPermissionsAgain(clusterMetaForSelection(selection).ID)
+	edited := make(map[kubeconfigChangeKey][]kubeconfigSelection)
+	for _, selection := range selections {
+		if change := a.compareKubeconfig(selection); change.edited {
+			key := kubeconfigChangeKey{path: filepath.Clean(selection.Path), replaced: change.replaced}
+			edited[key] = append(edited[key], selection)
 		}
-		return unchanged
-	})
-	for _, selection := range a.dueKubeconfigChanges(edited) {
-		a.reconnectEditedCluster(selection)
+	}
+	for key, clusters := range edited {
+		if !a.applyKubeconfigChange(key) {
+			continue
+		}
+		for _, selection := range clusters {
+			a.reconnectEditedCluster(selection)
+		}
 	}
 }
 
-// dueKubeconfigChanges returns the changes to apply now. Entries that change each time
-// their cluster connects or loads must not keep starting that again. A change that
-// follows another one of the same file too soon comes back once its time has come.
-func (a *WorkspaceCoordinator) dueKubeconfigChanges(edited []kubeconfigSelection) (due []kubeconfigSelection) {
+func (a *WorkspaceCoordinator) compareKubeconfig(selection kubeconfigSelection) kubeconfigChange {
+	change := a.clusterRuntime.compareKubeconfig(selection)
+	if change.actionsResumed {
+		// Permission checks waited too, and no reconnect follows that asks them again.
+		a.refresh.askPermissionsAgain(clusterMetaForSelection(selection).ID)
+	}
+	return change
+}
+
+// applyKubeconfigChange reports whether to apply a change now. Entries that change each
+// time their cluster connects or loads must not keep starting that again. A change that
+// follows another one of the same kind too soon comes back once its time has come.
+func (a *WorkspaceCoordinator) applyKubeconfigChange(key kubeconfigChangeKey) bool {
 	now := time.Now()
-	applied := make(map[string]bool)
 	a.kubeconfigChangesMu.Lock()
 	defer a.kubeconfigChangesMu.Unlock()
-	for _, selection := range edited {
-		path := filepath.Clean(selection.Path)
-		if _, decided := applied[path]; !decided {
-			applied[path] = a.applyKubeconfigChangeLocked(path, now)
-		}
-		if applied[path] {
-			due = append(due, selection)
-		}
-	}
-	return due
-}
-
-func (a *WorkspaceCoordinator) applyKubeconfigChangeLocked(path string, now time.Time) bool {
-	limit := a.kubeconfigChanges[path]
+	limit := a.kubeconfigChanges[key]
 	if limit.scheduled {
 		return false
 	}
@@ -481,7 +484,7 @@ func (a *WorkspaceCoordinator) applyKubeconfigChangeLocked(path string, now time
 	case !apply:
 		limit.scheduled = true
 		limit.interval = min(2*limit.interval, config.KubeconfigChangeMaxInterval)
-		time.AfterFunc(limit.next.Sub(now), func() { a.applyScheduledKubeconfigChange(path) })
+		time.AfterFunc(limit.next.Sub(now), func() { a.applyScheduledKubeconfigChange(key) })
 	case now.Sub(limit.next) >= limit.interval:
 		// No change came for a while, so the next one is a new edit.
 		limit.interval = config.KubeconfigChangeInterval
@@ -490,20 +493,20 @@ func (a *WorkspaceCoordinator) applyKubeconfigChangeLocked(path string, now time
 		limit.next = now.Add(limit.interval)
 	}
 	if a.kubeconfigChanges == nil {
-		a.kubeconfigChanges = make(map[string]kubeconfigChangeLimit)
+		a.kubeconfigChanges = make(map[kubeconfigChangeKey]kubeconfigChangeLimit)
 	}
-	a.kubeconfigChanges[path] = limit
+	a.kubeconfigChanges[key] = limit
 	return apply
 }
 
-func (a *WorkspaceCoordinator) applyScheduledKubeconfigChange(path string) {
+func (a *WorkspaceCoordinator) applyScheduledKubeconfigChange(key kubeconfigChangeKey) {
 	a.kubeconfigChangesMu.Lock()
-	limit := a.kubeconfigChanges[path]
+	limit := a.kubeconfigChanges[key]
 	limit.scheduled = false
-	a.kubeconfigChanges[path] = limit
+	a.kubeconfigChanges[key] = limit
 	a.kubeconfigChangesMu.Unlock()
 	if a.CtxOrBackground().Err() == nil {
-		a.handleKubeconfigChange([]string{path})
+		a.handleKubeconfigChange([]string{key.path})
 	}
 }
 

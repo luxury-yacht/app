@@ -12,6 +12,7 @@ import {
   type NodeDrainOperationPermissions,
   resolveDrainStartPermissionStatus,
 } from '@shared/hooks/nodeActionPermissions';
+import { useRunningDrain } from '@shared/hooks/useRunningDrain';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { CancelDrainNodeJob } from '@/core/backend-api';
 import { requestRefreshDomain, useScopedRefreshDomainLifecycle } from '@/core/data-access';
@@ -27,6 +28,7 @@ import {
   buildDrainOptionsPayload,
   resolveDrainStartPermissionReason,
   withAcceptedCancel,
+  withRunningDrain,
 } from './drainNodeModalModel';
 import { useDrainOptionsForm } from './useDrainOptionsForm';
 import { useModalFocusTrap } from './useModalFocusTrap';
@@ -122,9 +124,16 @@ const DrainNodeModal = ({
     }
   }, [scope]);
 
+  const { runningDrain, readRunningDrain } = useRunningDrain(clusterId, nodeName);
   const drains = useMemo(
-    () => (scope ? withAcceptedCancel(snapshot.data?.drains ?? [], canceledJobId) : []),
-    [canceledJobId, scope, snapshot.data]
+    () =>
+      scope
+        ? withAcceptedCancel(
+            withRunningDrain(snapshot.data?.drains ?? [], runningDrain),
+            canceledJobId
+          )
+        : [],
+    [canceledJobId, runningDrain, scope, snapshot.data]
   );
 
   const drainJobs = useMemo(() => buildDrainJobPresentation(drains), [drains]);
@@ -175,7 +184,7 @@ const DrainNodeModal = ({
         buildObjectActionTarget({ clusterId, kind: 'Node', name: nodeName }, 'drain'),
         buildDrainOptionsPayload(drainOptions)
       );
-      await refreshMaintenance();
+      await Promise.all([readRunningDrain(), refreshMaintenance()]);
     } catch (error) {
       const details = errorHandler.handle(toDrainOperationError(error, 'Drain failed'), {
         source: 'drain-modal',
@@ -186,7 +195,15 @@ const DrainNodeModal = ({
       setDrainPending(false);
       onMutationChange?.(false);
     }
-  }, [clusterId, drainOptions, nodeName, onMutationChange, refreshMaintenance, startDisabled]);
+  }, [
+    clusterId,
+    drainOptions,
+    nodeName,
+    onMutationChange,
+    readRunningDrain,
+    refreshMaintenance,
+    startDisabled,
+  ]);
 
   const cancelActiveDrain = useCallback(async () => {
     if (!clusterId || !activeDrainJob || cancelDrainPending) {

@@ -11,7 +11,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -172,7 +171,7 @@ func (o *OperationsCoordinator) waitForPortForwardReconnect(ctx context.Context,
 	}
 
 	// Re-resolve the pod (it may have changed for workloads/services).
-	if err := o.reresolvePod(ctx, session); err != nil && !errors.Is(err, errClusterReplaced) {
+	if err := o.reresolvePod(ctx, session); err != nil && !actionsWait(err) {
 		if o.logger != nil {
 			o.logger.Warn(fmt.Sprintf("Failed to re-resolve pod for %s: %v", session.ID, err), logsources.PortForward)
 		}
@@ -193,7 +192,7 @@ func (o *OperationsCoordinator) preparePortForwardReconnect(session *portForward
 	// Attempt reconnection with exponential backoff.
 	session.mu.Lock()
 	// A cluster that takes no actions until it uses its edited kubeconfig was not asked.
-	if !errors.Is(err, errClusterReplaced) {
+	if !actionsWait(err) {
 		session.reconnectAttempt++
 	}
 	attempt := max(session.reconnectAttempt, 1)

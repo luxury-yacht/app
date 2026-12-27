@@ -15,7 +15,7 @@ type pendingTabRuntime struct {
 	once    sync.Once
 }
 
-func (r *pendingTabRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+func (r *pendingTabRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 	r.once.Do(func() { close(r.started) })
 	<-ctx.Done()
 	// A late external helper may still return clients after cancellation.

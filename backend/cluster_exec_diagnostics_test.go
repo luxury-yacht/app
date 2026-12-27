@@ -148,7 +148,7 @@ func TestClusterPreflightPreservesExecDiagnostic(t *testing.T) {
 			manager := authstate.New(authstate.Config{MaxAttempts: 0})
 			defer manager.Shutdown()
 			clients, err := app.ClusterRuntime.buildClusterClientsWithManager(context.Background(),
-				kubeconfigSelection{Path: path, Context: "test"}, ClusterMeta{ID: mode, Name: mode}, manager)
+				readKubeconfig(kubeconfigSelection{Path: path, Context: "test"}), ClusterMeta{ID: mode, Name: mode}, manager)
 			require.NoError(t, err)
 			if mode == "healthy" {
 				require.False(t, clients.authFailedOnInit)

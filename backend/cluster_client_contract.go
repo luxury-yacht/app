@@ -11,7 +11,6 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 
@@ -64,7 +63,7 @@ type builtClusterClientDependencies struct {
 
 type clusterClientBuilder func(
 	context.Context,
-	kubeconfigSelection,
+	kubeconfigReading,
 	ClusterMeta,
 ) (*clusterClients, error)
 
@@ -110,24 +109,11 @@ func shutdownClusterAuthManagerIfOwned(manager *authstate.Manager, owned bool) {
 	}
 }
 
-// loadSelectionRESTConfig reads the selected file afresh; callers retain their
-// own transport, diagnostic, and timeout policies.
-func loadSelectionRESTConfig(selection kubeconfigSelection) (*rest.Config, error) {
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	loadingRules.ExplicitPath = selection.Path
-	overrides := &clientcmd.ConfigOverrides{}
-	if selection.Context != "" {
-		overrides.CurrentContext = selection.Context
-	}
-	clientConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, overrides)
-	return clientConfig.ClientConfig()
-}
-
 // configureClusterRecoveryTest rebuilds credentials rather than probing with a
 // clientset that may still cache credentials from the failed request.
 func configureClusterRecoveryTest(manager *authstate.Manager, selection kubeconfigSelection) {
 	manager.SetRecoveryTest(func() error {
-		freshConfig, err := loadSelectionRESTConfig(selection)
+		freshConfig, err := readKubeconfig(selection).restConfig()
 		if err != nil {
 			return fmt.Errorf("failed to load kubeconfig: %w", err)
 		}

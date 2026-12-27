@@ -14,8 +14,8 @@ import (
 
 type workspaceClusterRuntime interface {
 	availableKubeconfigCount() int
-	buildClusterClientsWithContext(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error)
-	buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error)
+	buildClusterClientsWithContext(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error)
+	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
 	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clearClusterClientPool() []removedClusterClient
 	clusterAuthDisplayName(string) string
@@ -31,7 +31,7 @@ type workspaceClusterRuntime interface {
 	discoverableKubeconfigSelections() map[kubeconfigSelectionKey]struct{}
 	endClusterOperations(string)
 	holdActions(kubeconfigSelection)
-	kubeconfigEntriesUnchanged(kubeconfigSelection) (unchanged, actionsResumed bool)
+	compareKubeconfig(kubeconfigSelection) kubeconfigChange
 	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
 	getTransportState(string) *transportFailureState
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
@@ -141,7 +141,7 @@ type WorkspaceCoordinator struct {
 	connectionWork atomic.Uint64
 	// kubeconfigChanges holds when a change of each path may be applied again.
 	kubeconfigChangesMu sync.Mutex
-	kubeconfigChanges   map[string]kubeconfigChangeLimit
+	kubeconfigChanges   map[kubeconfigChangeKey]kubeconfigChangeLimit
 	// selectionReplacements counts tab-set replacement requests, so a queued one
 	// can tell that a newer one makes it obsolete.
 	selectionReplacements atomic.Uint64
@@ -156,6 +156,13 @@ type WorkspaceCoordinator struct {
 
 	requestClusterScopeRebuildFn func(clusterID string)
 	scopeRebuildQueued           sync.Map
+}
+
+// kubeconfigChangeKey keeps the credentials that a login helper renews from holding up
+// a user who names another server or account in the same file.
+type kubeconfigChangeKey struct {
+	path     string
+	replaced bool
 }
 
 type kubeconfigChangeLimit struct {

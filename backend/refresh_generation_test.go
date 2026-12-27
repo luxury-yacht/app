@@ -18,7 +18,7 @@ type failingPermissionRebuildRuntime struct {
 	clients  *clusterClients
 }
 
-func (r *failingPermissionRebuildRuntime) buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error) {
+func (r *failingPermissionRebuildRuntime) buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error) {
 	r.attempts++
 	return r.clients, r.err
 }

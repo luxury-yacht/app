@@ -33,7 +33,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 			resume := make(chan struct{})
 			app.Workspace.kubeClientInitializer = func(ctx context.Context) error {
 				return connectClientsWith(app.Workspace, ctx, app.Workspace.openSelections(),
-					func(_ context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+					func(_ context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 						started <- struct{}{}
 						<-resume
 						manager := authstate.New(authstate.Config{MaxAttempts: 0})
@@ -117,7 +117,7 @@ func TestRemovingStartupSelectionCancelsBuildAndRejectsItsLateClient(t *testing.
 	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1")
 	started, resume := make(chan struct{}), make(chan struct{})
 	app.Workspace.kubeClientInitializer = func(ctx context.Context) error {
-		return connectClientsWith(app.Workspace, ctx, []kubeconfigSelection{{Path: "/tmp/config", Context: "removed"}}, func(_ context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+		return connectClientsWith(app.Workspace, ctx, []kubeconfigSelection{{Path: "/tmp/config", Context: "removed"}}, func(_ context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 			close(started)
 			<-resume
 			return &clusterClients{meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context, client: createHealthyClient()}, nil

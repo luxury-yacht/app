@@ -603,14 +603,12 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 			require.NoError(t, os.WriteFile(clientCertificate, []byte("old"), 0o600))
 			require.NoError(t, clientcmd.WriteToFile(original, path))
 			runtime := &ClusterRuntimeManager{}
-			runtime.recordKubeconfigEntries(selection)
-			unchanged, _ := runtime.kubeconfigEntriesUnchanged(selection)
-			require.True(t, unchanged)
+			runtime.readKubeconfigForClients(selection)
+			require.False(t, runtime.compareKubeconfig(selection).edited)
 			changed := original.DeepCopy()
 			test.change(changed)
 			require.NoError(t, clientcmd.WriteToFile(*changed, path))
-			unchanged, _ = runtime.kubeconfigEntriesUnchanged(selection)
-			require.Equal(t, test.same, unchanged)
+			require.Equal(t, test.same, !runtime.compareKubeconfig(selection).edited)
 		})
 	}
 }
@@ -790,11 +788,6 @@ func TestActionsWaitForAnEditThatIsAppliedLater(t *testing.T) {
 	server, err := f.actionServer("edited")
 	require.NoError(t, err)
 	require.Equal(t, second.URL, server)
-
-	// A login helper can write its token each time the cluster connects.
-	f.edit("edited")
-	_, err = f.actionServer("edited")
-	require.NoError(t, err)
 	f.settle()
 }
 
@@ -868,7 +861,7 @@ func TestActionsWorkAgainOnceAnEditIsUndone(t *testing.T) {
 	f.requireActionsWait("edited")
 
 	require.NoError(t, os.WriteFile(f.path("edited"), content, 0o600))
-	f.Workspace.applyScheduledKubeconfigChange(f.path("edited"))
+	f.Workspace.applyScheduledKubeconfigChange(kubeconfigChangeKey{path: f.path("edited"), replaced: true})
 	f.reconnectAttempts()()
 	f.settle()
 	f.requireServed("edited")

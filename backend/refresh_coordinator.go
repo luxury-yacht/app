@@ -20,14 +20,14 @@ import (
 )
 
 type refreshClusterRuntime interface {
-	buildClusterClientsWithManager(context.Context, kubeconfigSelection, ClusterMeta, *authstate.Manager) (*clusterClients, error)
+	buildClusterClientsWithManager(context.Context, kubeconfigReading, ClusterMeta, *authstate.Manager) (*clusterClients, error)
 	buildNamespacesReadiness(*aggregateSnapshotService, string)
 	clientsAreOutdated(string, *clusterClients) bool
 	clusterClientsForID(string) *clusterClients
 	clusterLifecycleState(string) ClusterLifecycleState
 	clusterNameForID(string) string
 	clusterLabelForID(string) string
-	recordKubeconfigEntries(kubeconfigSelection) kubeconfigEntries
+	readKubeconfigForClients(kubeconfigSelection) kubeconfigReading
 	forgetKubeconfigEntries(string)
 	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)

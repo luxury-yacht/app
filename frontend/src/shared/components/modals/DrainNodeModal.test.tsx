@@ -54,6 +54,20 @@ const serveDrains = (drains: NodeMaintenanceDrainJob[]) => {
   });
 };
 
+/** The drains that the backend runs, whatever their cluster answers (runtime_operations.go). */
+const runDrains = (...drains: Array<{ id: string; nodeName?: string; clusterId?: string }>) => {
+  const operations = drains.map(({ id, nodeName = 'node-a', clusterId = dev.clusterId }) => ({
+    id,
+    type: 'drain',
+    clusterId,
+    target: { clusterId, group: '', version: 'v1', kind: 'Node', name: nodeName },
+    status: 'running',
+    startedAt: '2026-05-18T00:00:00Z',
+  }));
+  app.backend.answer('ListRuntimeOperations', () => operations as never);
+  return () => app.events.emit('runtime-operations:list', operations);
+};
+
 const showModal = async (props: Partial<ComponentProps<typeof DrainNodeModal>> = {}) => {
   view = await app.render(null);
   await view.show(
@@ -273,6 +287,58 @@ describe('DrainNodeModal', () => {
 
     expect(control('[data-test="drain-job-status"]').textContent).toBe('Running');
     expect(app.errors.take((record) => record.context?.source === 'drain-modal')).toHaveLength(1);
+  });
+
+  // The maintenance state above stays as it was while the cluster reconnects, but the
+  // drain evicts pods all the same.
+  it('lets a drain be cancelled that its cluster has not shown yet', async () => {
+    app.backend.answer('RunObjectAction', () => {
+      runDrains({ id: 'drain-new' });
+      return { jobId: 'drain-new' };
+    });
+    app.backend.answer('CancelDrainNodeJob', () => undefined);
+    await showModal();
+
+    await clickControl('[data-test="drain-modal-start"]');
+
+    expect(control('[data-test="drain-job-status"]').textContent).toBe('Running');
+    expect(startButton()).toBeNull();
+    await clickControl('[data-maintenance-action="cancel-drain"]');
+    expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-new']]);
+    expect(control('[data-test="drain-job-status"]').textContent).toBe('Canceling');
+  });
+
+  it('shows a running drain when it is opened again before its cluster has shown it', async () => {
+    serveDrains([drainJob('failed')]);
+    runDrains(
+      { id: 'drain-other-node', nodeName: 'node-b' },
+      { id: 'drain-other-cluster', clusterId: 'cluster-b' },
+      { id: 'drain-new' }
+    );
+    app.backend.answer('CancelDrainNodeJob', () => undefined);
+
+    await showModal();
+
+    expect(document.querySelector('[data-test="drain-modal-retry"]')).toBeNull();
+    await clickControl('[data-maintenance-action="cancel-drain"]');
+    expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-new']]);
+  });
+
+  it('offers a drain again only once the running one has ended', async () => {
+    runDrains(
+      { id: 'drain-other-node', nodeName: 'node-b' },
+      { id: 'drain-other-cluster', clusterId: 'cluster-b' }
+    );
+    await showModal();
+    expect(startButton()).not.toBeNull();
+
+    await act(async () => runDrains({ id: 'drain-new' })());
+    await app.settle();
+    expect(startButton()).toBeNull();
+
+    await act(async () => runDrains()());
+    await app.settle();
+    expect(startButton()).not.toBeNull();
   });
 
   // Pods would be evicted on where the drain began, whatever this account may do now.

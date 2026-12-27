@@ -287,7 +287,10 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   certificate authority file (`kubeconfigEntries`), as its latest client build read
   them. A renewed client certificate is no change, because client-go reads its file
   again by itself. While a file that they name is missing, the kubeconfig counts as
-  unreadable. A change that leaves them as they were restarts nothing: a
+  unreadable. Clients are built from the same reading of the file as the entries they
+  carry (`kubeconfigReading`), so a write in between cannot make the two differ. Helm
+  uses the connection settings of these clients too, not the file.
+- A change that leaves the entries as they were restarts nothing: a
   credential helper can write its kubeconfig each time its cluster connects, and other
   programs add contexts to a shared file. A build that failed forgets them, so saving
   the file again retries it.
@@ -298,13 +301,18 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   the work that cancelled it, or to the re-warm of a cluster that was cooled meanwhile.
 - Actions on a cluster are refused as `ClusterNotReady` while its clients were built
   from other entries than the ones that count for it (`actionEntries`): they can belong
-  to a server that the user no longer means. Every action resolves its clients through
-  `ResolveClusterDependencies`, which checks this. An edit of the server, or a
-  kubeconfig that cannot be read, counts as soon as the app sees it, also when the
-  edit is applied later. Other credentials alone count once they are applied, because
-  a login helper can write new ones at each connect. Undoing the edit ends the wait.
-  If no reconnect follows, `cluster:permissions:changed` is sent then
+  to a server or an account that the user no longer means. Every action resolves its
+  clients through `ResolveClusterDependencies`, which checks this. Another server or
+  account, or a kubeconfig that cannot be read, counts as soon as the app sees it, also
+  when the edit is applied later. Renewed credentials count once they are applied,
+  because a login helper can write new ones at each connect. Undoing the edit ends the
+  wait. If no reconnect follows, `cluster:permissions:changed` is sent then
   (`askPermissionsAgain`), because permission checks waited too.
+- `kubeconfigAccounts` tells another account from renewed credentials. The same user
+  entry with a new password, key, or token means the same account, unless the
+  certificate names another subject or the JSON Web Token another issuer or subject.
+  Other tokens do not say who they are for, so one for another account under the same
+  user name counts as renewed: actions use the old account until it is applied.
 - What was started before the edit goes on with its old clients: shells, port
   forwards, and drains. A port forward that lost its pod waits for the new clients
   without using up its attempts. Cancelling a drain asks the cluster nothing, not even
@@ -315,7 +323,9 @@ Owner map and dependency directions: [backend-services](backend-services.md).
 - Entries that do change each time are applied at most once every
   `KubeconfigChangeInterval` per file. A later change within that time is applied
   when it is over, and the interval doubles up to `KubeconfigChangeMaxInterval` while
-  changes keep coming, so that a slow cluster can finish loading in between.
+  changes keep coming, so that a slow cluster can finish loading in between. Another
+  server or account has an interval of its own (`kubeconfigChangeKey`), so renewed
+  credentials do not hold it up.
 - When no cluster has clients left, the refresh runtime stops
   (`stopWithoutClusters`). A tab whose clients could not be built stays admitted and
   `disconnected` until its kubeconfig file changes, another connection command runs,

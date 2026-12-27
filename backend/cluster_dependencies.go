@@ -100,8 +100,8 @@ func (m *ClusterRuntimeManager) resolveClusterDependencies(clusterID string) (co
 		return common.Dependencies{}, "", errorstatus.CredentialsRejected(fmt.Errorf("auth failed for %s: check your kubeconfig credentials", clusterName))
 	}
 
-	if wait {
-		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("%w: %w", m.clusterNotActive(trimmed), errClusterReplaced))
+	if wait != nil {
+		return common.Dependencies{}, "", errorstatus.ClusterNotReady(fmt.Errorf("%w: %w", m.clusterNotActive(trimmed), wait))
 	}
 
 	deps := m.resourceDependenciesForClients(clients, trimmed)
@@ -110,8 +110,16 @@ func (m *ClusterRuntimeManager) resolveClusterDependencies(clusterID string) (co
 	return deps, trimmed, nil
 }
 
-// errClusterReplaced ends actions on a cluster until it uses its edited kubeconfig.
-var errClusterReplaced = errors.New("it is reconnecting because its kubeconfig changed")
+// Actions on a cluster end with one of these until it uses its kubeconfig as it is now.
+var (
+	errClusterReplaced    = errors.New("it is reconnecting because its kubeconfig changed")
+	errKubeconfigUnusable = errors.New("its kubeconfig cannot be used")
+)
+
+// actionsWait reports whether an action was refused without asking the cluster.
+func actionsWait(err error) bool {
+	return errors.Is(err, errClusterReplaced) || errors.Is(err, errKubeconfigUnusable)
+}
 
 // clusterNotActive uses words that transientPermissionErrors.ts looks for: a permission
 // check that ends with them has denied nothing.

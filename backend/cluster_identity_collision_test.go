@@ -18,7 +18,7 @@ import (
 
 type instantClientRuntime struct{ workspaceClusterRuntime }
 
-func (r *instantClientRuntime) buildClusterClientsWithContext(_ context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+func (r *instantClientRuntime) buildClusterClientsWithContext(_ context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 	return &clusterClients{
 		meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context,
 		client: cgofake.NewClientset(),

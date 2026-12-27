@@ -37,10 +37,10 @@ users:
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(kubeconfig), 0o600))
 
-	cfg, err := app.ClusterRuntime.buildRestConfigForSelection(kubeconfigSelection{
+	cfg, err := app.ClusterRuntime.buildRestConfig(readKubeconfig(kubeconfigSelection{
 		Path:    configPath,
 		Context: "test-context",
-	}, ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)
+	}), ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, float32(appconfig.KubernetesClientQPS), cfg.QPS)
 	require.Equal(t, appconfig.KubernetesClientBurst, cfg.Burst)
@@ -55,10 +55,10 @@ users:
 		KubernetesClientBurst: 500,
 	}
 	app.ClusterRuntime.SetKubernetesClientRateLimits(250, 500)
-	cfg, err = app.ClusterRuntime.buildRestConfigForSelection(kubeconfigSelection{
+	cfg, err = app.ClusterRuntime.buildRestConfig(readKubeconfig(kubeconfigSelection{
 		Path:    configPath,
 		Context: "test-context",
-	}, ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)
+	}), ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)
 	require.NoError(t, err)
 	require.Equal(t, float32(250), cfg.QPS)
 	require.Equal(t, 500, cfg.Burst)
@@ -418,8 +418,8 @@ func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBu
 	var releaseBOnce sync.Once
 	t.Cleanup(func() { releaseBOnce.Do(func() { close(releaseB) }) })
 
-	build := func(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
-		if selection == selB {
+	build := func(ctx context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
+		if selection.kubeconfigSelection == selB {
 			select {
 			case <-releaseB:
 			case <-ctx.Done():
@@ -431,7 +431,7 @@ func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBu
 			kubeconfigPath:    selection.Path,
 			kubeconfigContext: selection.Context,
 		}
-		if selection == selA {
+		if selection.kubeconfigSelection == selA {
 			aBuiltOnce.Do(func() { close(aBuilt) })
 		}
 		return clients, nil
@@ -468,7 +468,7 @@ func TestSyncClusterClientPoolValidatesBuilderAndSetsLifecycle(t *testing.T) {
 
 	err := connectClientsWith(app.Workspace, context.Background(), []kubeconfigSelection{selection}, func(
 		_ context.Context,
-		selection kubeconfigSelection,
+		selection kubeconfigReading,
 		meta ClusterMeta,
 	) (*clusterClients, error) {
 		return &clusterClients{
@@ -487,7 +487,7 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 	t.Run("builder error", func(t *testing.T) {
 		app := newWorkspaceCoordinatorTestFixture(t)
 		buildErr := errors.New("build failed")
-		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error) {
+		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error) {
 			return nil, buildErr
 		})
 		require.ErrorIs(t, err, buildErr)
@@ -495,7 +495,7 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 
 	t.Run("nil clients", func(t *testing.T) {
 		app := newWorkspaceCoordinatorTestFixture(t)
-		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error) {
+		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error) {
 			return nil, nil
 		})
 		require.ErrorContains(t, err, "returned nil clients")
@@ -505,7 +505,7 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 		app := newWorkspaceCoordinatorTestFixture(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		manager := authstate.New(authstate.Config{MaxAttempts: 0})
-		err := app.ClusterRuntime.buildAndInstallClusterClient(ctx, task, func(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error) {
+		err := app.ClusterRuntime.buildAndInstallClusterClient(ctx, task, func(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error) {
 			cancel()
 			return &clusterClients{authManager: manager}, nil
 		})
@@ -518,7 +518,7 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 		app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
 		app.ClusterRuntime.clusterClients[task.meta.ID] = &clusterClients{meta: task.meta}
 		called := false
-		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigSelection, ClusterMeta) (*clusterClients, error) {
+		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error) {
 			called = true
 			return &clusterClients{}, nil
 		})

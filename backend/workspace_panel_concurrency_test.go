@@ -13,7 +13,7 @@ type pendingPanelSiblingRuntime struct {
 	started chan context.Context
 }
 
-func (r *pendingPanelSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, _ kubeconfigSelection, _ ClusterMeta) (*clusterClients, error) {
+func (r *pendingPanelSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, _ kubeconfigReading, _ ClusterMeta) (*clusterClients, error) {
 	r.started <- ctx
 	<-ctx.Done()
 	return nil, ctx.Err()

@@ -85,7 +85,8 @@ failure behavior, and diagnostics.
   asked again (`permissionStore.ts`); it does not change namespace-scope revisions. An
   edited kubeconfig sends it too, because its account can be another one. Checks of
   single actions are only forgotten, and the open menu or toolbar asks again. An
-  answer still on its way can be about the old account, so it is not kept.
+  answer still on its way, or its failure, can be about the old account, so it is
+  never recorded: a newer answer can be there already.
 - Every window has its own permission store. The app window and each panel window
   attach it to their cluster with `useActivePermissionCluster`, also before the cluster
   has connected; without that a window hears of none of these changes.

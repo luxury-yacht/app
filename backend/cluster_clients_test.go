@@ -70,7 +70,7 @@ func TestBuildClusterClientsWithManagerWiresTransportToProvidedManager(t *testin
 
 	clients, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: configPath, Context: "test-context"},
+		readKubeconfig(kubeconfigSelection{Path: configPath, Context: "test-context"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		mgr,
 	)
@@ -103,7 +103,7 @@ func TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError(t *test
 
 	_, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: filepath.Join(t.TempDir(), "missing"), Context: "nope"},
+		readKubeconfig(kubeconfigSelection{Path: filepath.Join(t.TempDir(), "missing"), Context: "nope"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		mgr,
 	)
@@ -178,7 +178,7 @@ func TestOwnedReflectorListsNegotiateProtobuf(t *testing.T) {
 	app := newClusterRuntimeTestFixture(t)
 	clients, err := app.ClusterRuntime.buildClusterClientsWithManager(
 		context.Background(),
-		kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"},
+		readKubeconfig(kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}),
 		ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 		nil,
 	)

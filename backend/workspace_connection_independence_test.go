@@ -777,7 +777,7 @@ func TestClusterThatNeverAnsweredItsClientsReconnects(t *testing.T) {
 	limited, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
-	require.NoError(t, f.ClusterRuntime.createClusterClient(limited, task, func(ctx context.Context, _ kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+	require.NoError(t, f.ClusterRuntime.createClusterClient(limited, task, func(ctx context.Context, _ kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 		<-ctx.Done()
 		return &clusterClients{meta: meta, client: cgofake.NewClientset()}, nil
 	}))

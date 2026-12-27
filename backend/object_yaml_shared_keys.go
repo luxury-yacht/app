@@ -118,13 +118,11 @@ func mergeSharedKeyList(
 	}
 	shared := sharedKeys(before, mine, theirs, mergeKey)
 	if len(shared) == 0 {
+		beforeByKey, theirsByKey := itemsByKey(before, mergeKey), itemsByKey(theirs, mergeKey)
 		var conflict error
 		for _, item := range mine {
-			fields := asFields(item)
-			conflict = cmp.Or(conflict, mergeSharedKeyLists(
-				itemWithKey(before, mergeKey, fields[mergeKey]), fields,
-				itemWithKey(theirs, mergeKey, fields[mergeKey]), itemSchema,
-			))
+			key := itemIDOf(item, mergeKey).key
+			conflict = cmp.Or(conflict, mergeSharedKeyLists(beforeByKey[key], asFields(item), theirsByKey[key], itemSchema))
 		}
 		return conflict
 	}
@@ -183,6 +181,10 @@ func sharedKeys(before, mine, theirs []interface{}, mergeKey string) map[string]
 // (theirs), in the edit's order with items added elsewhere where they were added.
 func mergeSharedKeyItems(before, mine, theirs []interface{}, mergeKey string, shared map[string]bool) ([]interface{}, bool) {
 	began, edited, live := listItems(before, mergeKey, shared), listItems(mine, mergeKey, shared), listItems(theirs, mergeKey, shared)
+	if countPairs(began, edited, live) > maxItemPairs {
+		merged, conflict := mergeEdit(before, mine, theirs)
+		return asItems(merged), conflict
+	}
 	for index := range began {
 		began[index].number = index
 	}
@@ -203,6 +205,25 @@ func mergeSharedKeyItems(before, mine, theirs []interface{}, mergeKey string, sh
 		}
 	}
 	return merged, conflict
+}
+
+// maxItemPairs limits the time and memory for pairing items that repeat an identity. A
+// list with more, such as one that repeats a variable over 500 times, is merged as one value.
+const maxItemPairs = 250_000
+
+// countPairs returns how many pairs of items can have to be compared.
+func countPairs(versions ...[]listItem) int {
+	most := map[itemID]int{}
+	for _, items := range versions {
+		for id, places := range placesByID(items) {
+			most[id] = max(most[id], len(places))
+		}
+	}
+	pairs := 0
+	for _, count := range most {
+		pairs += count * count
+	}
+	return pairs
 }
 
 // listItem is an item of one version of a list. Its number is the same in every
@@ -228,6 +249,26 @@ func listItems(items []interface{}, mergeKey string, shared map[string]bool) []l
 		listed[index] = listItem{itemID: id, value: item, number: notNumbered}
 	}
 	return listed
+}
+
+// placesByID returns where the items with each identity are, in order.
+func placesByID(items []listItem) map[itemID][]int {
+	places := make(map[itemID][]int, len(items))
+	for place, item := range items {
+		places[item.itemID] = append(places[item.itemID], place)
+	}
+	return places
+}
+
+// numberSet returns the numbers that the items have.
+func numberSet(items []listItem) map[int]bool {
+	numbers := make(map[int]bool, len(items))
+	for _, item := range items {
+		if item.number != notNumbered {
+			numbers[item.number] = true
+		}
+	}
+	return numbers
 }
 
 func numbersOf(items []listItem) []int {
@@ -263,41 +304,93 @@ func pairScore(earlier, later listItem) int {
 // around them: in one order, with as many unchanged items as possible. Counting
 // repeats instead would take the second for the first once the first is deleted.
 func pairItems(earlier, later []listItem) {
-	// best[i][j] is the highest score for the items from i and from j on.
-	best := make([][]int, len(earlier)+1)
-	best[len(earlier)] = make([]int, len(later)+1)
-	for i := len(earlier) - 1; i >= 0; i-- {
-		best[i] = make([]int, len(later)+1)
-		for j := len(later) - 1; j >= 0; j-- {
-			best[i][j] = max(best[i+1][j], best[i][j+1], best[i+1][j+1]+pairScore(earlier[i], later[j]))
-		}
-	}
-	for i, j := 0, 0; i < len(earlier) && j < len(later); {
-		score := pairScore(earlier[i], later[j])
-		switch {
-		case score > 0 && best[i][j] == best[i+1][j+1]+score:
-			later[j].number = earlier[i].number
-			i, j = i+1, j+1
-		case best[i][j] == best[i+1][j]:
-			i++
-		default:
-			j++
-		}
+	pairsByBest, best := scorePairs(earlier, later)
+	for i, j := 0, 0; best > 0; {
+		pair := nextPair(pairsByBest[best], i, j)
+		later[pair.later].number = earlier[pair.earlier].number
+		i, j, best = pair.earlier+1, pair.later+1, best-pair.score
 	}
 	pairMovedItems(earlier, later)
+}
+
+// itemPair is a place in each of two lists whose items match.
+type itemPair struct{ earlier, later, score int }
+
+// scorePairs returns the pairs of matching items by the highest score that a pair and
+// ones after it in both lists reach together, and the highest of these scores. It looks
+// at matching pairs only: a table of all pairs takes too much memory for a long list.
+func scorePairs(earlier, later []listItem) (map[int][]itemPair, int) {
+	places := placesByID(later)
+	pairsByBest := map[int][]itemPair{}
+	reached := make(suffixMaximum, len(later)+1)
+	for i := len(earlier) - 1; i >= 0; i-- {
+		matches := places[earlier[i].itemID]
+		totals := make([]int, len(matches))
+		for index, j := range matches {
+			score := pairScore(earlier[i], later[j])
+			totals[index] = score + reached.from(j+1)
+			pairsByBest[totals[index]] = append(pairsByBest[totals[index]], itemPair{i, j, score})
+		}
+		for index, j := range matches {
+			reached.raise(j, totals[index])
+		}
+	}
+	return pairsByBest, reached.from(0)
+}
+
+// nextPair chooses between pairs that lead to the same score, from the places i and j
+// on: one with the later item at j, else the last earlier item that has one.
+func nextPair(pairs []itemPair, i, j int) itemPair {
+	next := itemPair{earlier: -1}
+	for _, pair := range pairs {
+		if pair.earlier < i || pair.later < j {
+			continue
+		}
+		switch atJ, nextAtJ := pair.later == j, next.later == j; {
+		case next.earlier < 0, atJ && !nextAtJ:
+			next = pair
+		case atJ && pair.earlier < next.earlier:
+			next = pair
+		case !nextAtJ && pair.earlier > next.earlier:
+			next = pair
+		case !nextAtJ && pair.earlier == next.earlier && pair.later < next.later:
+			next = pair
+		}
+	}
+	return next
+}
+
+// suffixMaximum holds a value for each place of a list and answers the highest one from
+// a place on, in few steps (a Fenwick tree, counted from the end).
+type suffixMaximum []int
+
+func (m suffixMaximum) raise(place, value int) {
+	for node := len(m) - 1 - place; node < len(m); node += node & -node {
+		m[node] = max(m[node], value)
+	}
+}
+
+func (m suffixMaximum) from(place int) int {
+	highest := 0
+	for node := len(m) - 1 - place; node > 0; node -= node & -node {
+		highest = max(highest, m[node])
+	}
+	return highest
 }
 
 // pairMovedItems pairs the items that are left because their order changed: those
 // whose identity is unique, and unchanged ones.
 func pairMovedItems(earlier, later []listItem) {
+	earlierPlaces, laterPlaces, used := placesByID(earlier), placesByID(later), numberSet(later)
 	for j, item := range later {
-		if item.number == notNumbered {
-			unique := countOf(earlier, item.itemID) == 1 && countOf(later, item.itemID) == 1
-			later[j].number = unusedNumber(earlier, later, func(other listItem) bool {
-				score := pairScore(other, item)
-				return score > 1 || (unique && score > 0)
-			})
+		if item.number != notNumbered {
+			continue
 		}
+		places := earlierPlaces[item.itemID]
+		unique := len(places) == 1 && len(laterPlaces[item.itemID]) == 1
+		later[j].number = unusedNumber(earlier, places, used, func(other listItem) bool {
+			return unique || pairScore(other, item) > 1
+		})
 	}
 }
 
@@ -307,37 +400,38 @@ func pairMovedItems(earlier, later []listItem) {
 // is the same item, not two that were each removed by someone. They cannot when both
 // sides kept another value of it between the two, because the last value counts.
 func pairEqualItems(earlier, later, other []listItem) {
+	places, used, usedByOther := placesByID(earlier), numberSet(later), numberSet(other)
 	kept := unchangedNumbers(earlier, other)
-	for _, number := range unchangedNumbers(earlier, later) {
-		if slices.Contains(kept, number) {
+	for place, item := range later {
+		number := item.number
+		if number == notNumbered || kept[number] || pairScore(earlier[number], item) <= 1 {
 			continue
 		}
-		equal := unusedNumber(earlier, later, func(item listItem) bool {
-			return slices.Contains(kept, item.number) && pairScore(item, earlier[number]) > 1 &&
-				!keptBetween(earlier, later, other, item.number, number)
+		equal := unusedNumber(earlier, places[item.itemID], used, func(candidate listItem) bool {
+			return kept[candidate.number] && pairScore(candidate, item) > 1 &&
+				!keptBetween(earlier, candidate.number, number, used, usedByOther)
 		})
 		if equal != notNumbered {
-			later[slices.Index(numbersOf(later), number)].number = equal
+			later[place].number = equal
+			delete(used, number)
 		}
 	}
 }
 
 // keptBetween reports whether both sides kept another value of the same item between
-// two equal ones of the baseline.
-func keptBetween(earlier, later, other []listItem, first, second int) bool {
-	inLater, inOther := numbersOf(later), numbersOf(other)
+// two equal ones of the baseline. It gets the numbers that each side has.
+func keptBetween(earlier []listItem, first, second int, mine, theirs map[int]bool) bool {
 	return slices.ContainsFunc(earlier[min(first, second):max(first, second)], func(item listItem) bool {
-		return item.itemID == earlier[first].itemID && pairScore(item, earlier[first]) == 1 &&
-			slices.Contains(inLater, item.number) && slices.Contains(inOther, item.number)
+		return mine[item.number] && theirs[item.number] && pairScore(item, earlier[first]) == 1
 	})
 }
 
 // unchangedNumbers returns the numbers of the items that are as they were earlier.
-func unchangedNumbers(earlier, later []listItem) []int {
-	numbers := []int{}
+func unchangedNumbers(earlier, later []listItem) map[int]bool {
+	numbers := map[int]bool{}
 	for _, item := range later {
 		if item.number != notNumbered && pairScore(earlier[item.number], item) > 1 {
-			numbers = append(numbers, item.number)
+			numbers[item.number] = true
 		}
 	}
 	return numbers
@@ -354,14 +448,14 @@ func numberNewItems(began, edited, live []listItem) {
 			next++
 		}
 	}
+	beganPlaces, editedPlaces, used := placesByID(began), placesByID(edited), numberSet(live)
 	for j, item := range live {
 		if item.number != notNumbered {
 			continue
 		}
-		repeats := countOf(began, item.itemID) > 0
-		number := unusedNumber(edited, live, func(other listItem) bool {
-			score := pairScore(other, item)
-			return other.number >= len(began) && (score > 1 || (!repeats && score > 0))
+		repeats := len(beganPlaces[item.itemID]) > 0
+		number := unusedNumber(edited, editedPlaces[item.itemID], used, func(other listItem) bool {
+			return other.number >= len(began) && (!repeats || pairScore(other, item) > 1)
 		})
 		if number == notNumbered {
 			number = next
@@ -371,22 +465,12 @@ func numberNewItems(began, edited, live []listItem) {
 	}
 }
 
-func countOf(items []listItem, id itemID) int {
-	count := 0
-	for _, item := range items {
-		if item.itemID == id {
-			count++
-		}
-	}
-	return count
-}
-
-// unusedNumber returns the number of the first item that fits and that no item of
-// the other list has yet.
-func unusedNumber(items, other []listItem, fits func(listItem) bool) int {
-	used := numbersOf(other)
-	for _, item := range items {
-		if fits(item) && !slices.Contains(used, item.number) {
+// unusedNumber returns the number of the first of the items at the places that fits and
+// that the other list has not used yet, and marks it as used.
+func unusedNumber(items []listItem, places []int, used map[int]bool, fits func(listItem) bool) int {
+	for _, place := range places {
+		if item := items[place]; !used[item.number] && fits(item) {
+			used[item.number] = true
 			return item.number
 		}
 	}
@@ -394,31 +478,33 @@ func unusedNumber(items, other []listItem, fits func(listItem) bool) int {
 }
 
 // withLiveItems adds the live items that the edit does not list: each after the live
-// items before it, and the first one before those after it. Order can carry meaning:
+// items before it, and the first ones before those after them. Order can carry meaning:
 // an environment variable can refer only to earlier ones.
 func withLiveItems(edited, live []int) []int {
-	numbers := slices.Clone(edited)
-	placesOf := func(items []int) (places []int) {
-		for _, item := range items {
-			if place := slices.Index(numbers, item); place >= 0 {
-				places = append(places, place)
-			}
-		}
-		return places
+	places := make(map[int]int, len(edited))
+	for place, number := range edited {
+		places[number] = place
 	}
-	for index, number := range live {
-		if slices.Contains(numbers, number) {
-			continue
+	at := len(edited)
+	for _, number := range live {
+		if place, listed := places[number]; listed {
+			at = min(at, place)
 		}
-		at := len(numbers)
-		if index > 0 {
-			at = slices.Max(placesOf(live[:index])) + 1
-		} else if later := placesOf(live); len(later) > 0 {
-			at = slices.Min(later)
-		}
-		numbers = slices.Insert(numbers, at, number)
 	}
-	return numbers
+	// added holds the live items to add before each place of the edit, and at its end.
+	added := make([][]int, len(edited)+1)
+	for _, number := range live {
+		if place, listed := places[number]; listed {
+			at = max(at, place+1)
+		} else {
+			added[at] = append(added[at], number)
+		}
+	}
+	numbers := make([]int, 0, len(edited)+len(live))
+	for place, number := range edited {
+		numbers = append(append(numbers, added[place]...), number)
+	}
+	return append(numbers, added[len(edited)]...)
 }
 
 // mergeEdit returns the edited value where the edit changed it and the live one
@@ -463,13 +549,12 @@ func itemIDOf(item interface{}, mergeKey string) itemID {
 	return id
 }
 
-func itemWithKey(items []interface{}, mergeKey string, value interface{}) map[string]interface{} {
+func itemsByKey(items []interface{}, mergeKey string) map[string]map[string]interface{} {
+	byKey := make(map[string]map[string]interface{}, len(items))
 	for _, item := range items {
-		if fields := asFields(item); fields != nil && reflect.DeepEqual(fields[mergeKey], value) {
-			return fields
-		}
+		byKey[itemIDOf(item, mergeKey).key] = asFields(item)
 	}
-	return nil
+	return byKey
 }
 
 func asFields(value interface{}) map[string]interface{} {

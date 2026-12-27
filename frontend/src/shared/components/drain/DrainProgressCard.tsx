@@ -94,7 +94,7 @@ export function DrainProgressCard({
         <div className="drain-progress-card-meta">
           <span>Started {formatTimestamp(progress.startedAt)}</span>
           <span data-test="drain-elapsed">{elapsedLabel(progress, now)}</span>
-          <span>{phaseLabel(progress.phase, isActive)}</span>
+          {progress.phase !== 'pending' && <span>{phaseLabel(progress.phase, isActive)}</span>}
         </div>
         {onCancel && ACTIVE_STATUSES.has(job.status) ? (
           <CancelDrainButton
@@ -221,6 +221,9 @@ function summaryLine(progress: DrainProgress, usingDelete: boolean): string {
     head = `${progress.done} of ${total} pods ${verb}`;
   } else if (seen > 0) {
     head = `${progress.done} of ${seen} pods ${verb}`;
+  } else if (progress.phase === 'pending') {
+    // The cluster has not reported any step yet, or cannot while it is reconnecting.
+    head = 'Waiting for progress…';
   } else {
     head = 'Preparing drain…';
   }
@@ -290,13 +293,11 @@ function podStatusLabel(status: DrainPodStatus): string {
   }
 }
 
-function phaseLabel(phase: DrainPhase, isActive: boolean): string {
+function phaseLabel(phase: Exclude<DrainPhase, 'pending'>, isActive: boolean): string {
   if (!isActive) {
     return phase === 'completed' ? 'Finished' : capitalize(phase);
   }
   switch (phase) {
-    case 'pending':
-      return 'Queued';
     case 'cordoning':
       return 'Cordoning node';
     case 'planning':

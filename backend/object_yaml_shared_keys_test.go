@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -341,6 +343,69 @@ func TestReloadMergeOfAPortInARemovedContainerConflicts(t *testing.T) {
 			require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
 		})
 	}
+}
+
+// containerWithVariables is a Pod whose container has the variables NAME=value.
+func containerWithVariables(variables [][2]string) *unstructured.Unstructured {
+	env := make([]interface{}, len(variables))
+	for index, variable := range variables {
+		env[index] = map[string]interface{}{"name": variable[0], "value": variable[1]}
+	}
+	return &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]interface{}{"name": "demo", "namespace": "default"},
+		"spec": map[string]interface{}{"containers": []interface{}{
+			map[string]interface{}{"name": "app", "image": "app:v1", "env": env},
+		}},
+	}}
+}
+
+// The memory for pairing the entries of a long list must not grow with its square:
+// one repeated name in 10,000 variables took 1.6 GB, and the app can run out.
+func TestMergingALongListWithARepeatedEntryNeedsLittleMemory(t *testing.T) {
+	const count = 10_000
+	variables := make([][2]string, count)
+	for index := range variables {
+		variables[index] = [2]string{fmt.Sprintf("V%d", index), "began"}
+	}
+	variables[1][0] = "V0"
+	mine, live := slices.Clone(variables), slices.Clone(variables)
+	mine[0][1], live[count-1][1] = "mine", "live"
+	base, edited, stored := containerWithVariables(variables), containerWithVariables(mine), containerWithVariables(live)
+	schema, err := strategicPatchMeta(schema.GroupVersionKind{Version: "v1", Kind: "Pod"})
+	require.NoError(t, err)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	require.NoError(t, mergeSharedKeyLists(base.Object, edited.Object, stored.Object, schema))
+	runtime.ReadMemStats(&after)
+
+	require.Less(t, (after.TotalAlloc-before.TotalAlloc)>>20, uint64(100), "MiB allocated")
+	variables[0][1], variables[count-1][1] = "mine", "live"
+	want := asFields(asItems(asFields(containerWithVariables(variables).Object["spec"])["containers"])[0])["env"]
+	merged := asItems(asFields(asItems(asFields(edited.Object["spec"])["containers"])[0])["env"])
+	require.Equal(t, want, merged[:count])
+}
+
+// Pairing repeats by their content takes too long when there are very many. Such a
+// list still has to be saved, without dropping what someone else changed unnoticed.
+func TestAListOfVeryManyRepeatsIsMergedAsOneValue(t *testing.T) {
+	gvk := schema.GroupVersionKind{Version: "v1", Kind: "Pod"}
+	variables := make([][2]string, 3_000)
+	for index := range variables {
+		variables[index] = [2]string{"SAME", fmt.Sprint(index)}
+	}
+	mine, live := slices.Clone(variables), slices.Clone(variables)
+	mine[7][1], live[2_000][1] = "mine", "live"
+
+	patch, patchMeta, err := buildReloadMergePatch(gvk, containerWithVariables(variables), containerWithVariables(mine), containerWithVariables(variables))
+	require.NoError(t, err)
+	merged, err := applyReloadMergePatch(containerWithVariables(variables), patch, patchMeta)
+	require.NoError(t, err)
+	require.Equal(t, containerWithVariables(mine).Object["spec"], merged.Object["spec"])
+
+	_, _, err = buildReloadMergePatch(gvk, containerWithVariables(variables), containerWithVariables(mine), containerWithVariables(live))
+	require.True(t, mergepatch.IsConflict(err), "expected a merge conflict, got %v", err)
 }
 
 // An unfinished entry is the user's to correct: the error must say which one it

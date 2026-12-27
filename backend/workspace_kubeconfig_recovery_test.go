@@ -34,7 +34,7 @@ type gatedClusterRuntime struct {
 	started chan string
 }
 
-func (r *gatedClusterRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+func (r *gatedClusterRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 	r.mu.Lock()
 	gate, broken, real := r.gates[selection.Context], r.broken[selection.Context], r.real[selection.Context]
 	if r.helper[selection.Context] {

@@ -76,25 +76,26 @@ func clusterMetaForSelection(selection kubeconfigSelection) ClusterMeta {
 	return ClusterMeta{ID: clusterIDFor(selection.Path, selection.Context), Name: selection.Context}
 }
 
-// recordKubeconfigEntries remembers and returns what the clients that are about to be
-// built read. It returns nothing for a kubeconfig that cannot be read now.
-func (m *ClusterRuntimeManager) recordKubeconfigEntries(selection kubeconfigSelection) kubeconfigEntries {
+// readKubeconfigForClients reads the kubeconfig that the clients of a cluster are about
+// to be built from, and remembers what it says.
+func (m *ClusterRuntimeManager) readKubeconfigForClients(selection kubeconfigSelection) kubeconfigReading {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
+	reading := readKubeconfig(selection)
 	clusterID := clusterMetaForSelection(selection).ID
-	entries, err := readKubeconfigEntries(selection)
-	if err != nil {
-		m.forgetKubeconfigEntries(clusterID)
-		return kubeconfigEntries{}
-	}
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
+	reading.actionsWaited = m.actionsWaitLocked(clusterID) != nil
+	if reading.err != nil {
+		delete(m.kubeconfigEntries, clusterID)
+		return reading
+	}
 	if m.kubeconfigEntries == nil {
 		m.kubeconfigEntries = make(map[string]kubeconfigEntries)
 	}
-	m.kubeconfigEntries[clusterID] = entries
-	m.setActionEntriesLocked(clusterID, entries)
-	return entries
+	m.kubeconfigEntries[clusterID] = reading.entries
+	m.setActionEntriesLocked(clusterID, reading.entries)
+	return reading
 }
 
 // forgetKubeconfigEntries makes the next change of the kubeconfig count as an edit.
@@ -118,23 +119,30 @@ func (m *ClusterRuntimeManager) setActionEntriesLocked(clusterID string, entries
 func (m *ClusterRuntimeManager) holdActions(selection kubeconfigSelection) {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
-	entries, _ := readKubeconfigEntries(selection)
+	reading := readKubeconfig(selection)
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
-	m.setActionEntriesLocked(clusterMetaForSelection(selection).ID, entries)
+	m.setActionEntriesLocked(clusterMetaForSelection(selection).ID, reading.entries)
 }
 
-// clusterClientsForAction also reports whether actions have to wait for new clients.
-func (m *ClusterRuntimeManager) clusterClientsForAction(clusterID string) (clients *clusterClients, wait bool) {
+// clusterClientsForAction also returns why actions have to wait for new clients, or nil.
+func (m *ClusterRuntimeManager) clusterClientsForAction(clusterID string) (clients *clusterClients, wait error) {
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
 	return m.clusterClients[clusterID], m.actionsWaitLocked(clusterID)
 }
 
-func (m *ClusterRuntimeManager) actionsWaitLocked(clusterID string) bool {
+func (m *ClusterRuntimeManager) actionsWaitLocked(clusterID string) error {
 	clients := m.clusterClients[clusterID]
 	entries, known := m.actionEntries[clusterID]
-	return clients != nil && known && entries != clients.kubeconfigEntries
+	switch {
+	case clients == nil || !known || entries == clients.kubeconfigEntries:
+		return nil
+	case entries == kubeconfigEntries{}:
+		return errKubeconfigUnusable
+	default:
+		return errClusterReplaced
+	}
 }
 
 // clientsAreOutdated reports whether work has read other kubeconfig entries than these
@@ -147,22 +155,39 @@ func (m *ClusterRuntimeManager) clientsAreOutdated(clusterID string, clients *cl
 	return !read || latest != clients.kubeconfigEntries
 }
 
-// kubeconfigEntriesUnchanged reports whether the latest clients of the cluster, or the
-// ones being built, already use its kubeconfig as it is now. Actions wait from here on if
-// it names another server, or cannot be read, and no longer once the user has undone
-// that. Other credentials alone hold up nothing yet: a login helper can write new ones
+// kubeconfigChange says what a write of a kubeconfig means for one cluster.
+type kubeconfigChange struct {
+	// edited is false if its latest clients, or the ones being built, already use the
+	// kubeconfig as it is now.
+	edited bool
+	// replaced is true if the kubeconfig names another server or account, or if actions
+	// wait for new clients.
+	replaced bool
+	// actionsResumed is true if actions waited and no longer have to.
+	actionsResumed bool
+}
+
+// compareKubeconfig makes actions wait from here on if the kubeconfig of a cluster names
+// another server or account, or cannot be used, and no longer once the user has undone
+// that. Renewed credentials alone hold up nothing yet: a login helper can write new ones
 // each time the cluster connects.
-func (m *ClusterRuntimeManager) kubeconfigEntriesUnchanged(selection kubeconfigSelection) (unchanged, actionsResumed bool) {
+func (m *ClusterRuntimeManager) compareKubeconfig(selection kubeconfigSelection) kubeconfigChange {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
-	entries, err := readKubeconfigEntries(selection)
+	reading := readKubeconfig(selection)
 	clusterID := clusterMetaForSelection(selection).ID
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
-	waited := m.actionsWaitLocked(clusterID)
-	unchanged = err == nil && m.kubeconfigEntries[clusterID] == entries
-	if unchanged || err != nil || entries.server != m.actionEntries[clusterID].server {
-		m.setActionEntriesLocked(clusterID, entries)
+	waited := m.actionsWaitLocked(clusterID) != nil
+	latest, read := m.kubeconfigEntries[clusterID]
+	edited := reading.err != nil || !read || latest != reading.entries
+	if !edited || reading.entries.target != m.actionEntries[clusterID].target {
+		m.setActionEntriesLocked(clusterID, reading.entries)
 	}
-	return unchanged, waited && !m.actionsWaitLocked(clusterID)
+	waiting := m.actionsWaitLocked(clusterID) != nil
+	return kubeconfigChange{
+		edited:         edited,
+		replaced:       waiting || latest.target != reading.entries.target,
+		actionsResumed: waited && !waiting,
+	}
 }

@@ -584,7 +584,9 @@ const applyNamespaceQueryResponse = (
       completeTransientNamespaceQuery(target, transientError);
       continue;
     }
-    applyResults(targetResults, target.batch);
+    if (!outdatedQueries.has(target.requestKey)) {
+      applyResults(targetResults, target.batch);
+    }
     completeSuccessfulQuery(target.diagnosticsKey, target.startedAt, response, target.batch.length);
   }
 };
@@ -602,9 +604,11 @@ const recordQueryError = (item: QueryBatchItem, reason: string): void => {
 const applyNamespaceQueryFailure = (chunk: NamespaceQueryTarget[], error: unknown): void => {
   const reason = String(error);
   for (const target of chunk) {
-    target.batch.forEach((item) => {
-      recordQueryError(item, reason);
-    });
+    if (!outdatedQueries.has(target.requestKey)) {
+      target.batch.forEach((item) => {
+        recordQueryError(item, reason);
+      });
+    }
     completeQueryDiagnostics({
       queryKey: target.diagnosticsKey,
       success: false,
@@ -624,11 +628,10 @@ const finalizeNamespaceQuery = (
   // The metadata records the interest so cluster-ready can replay it. The
   // timestamp represents freshness and is valid only for definitive answers.
   recordNamespaceQueryMetadata(target);
-  if (!transientTargets.has(target)) {
-    recordQueryTimestamp(target.requestKey);
-  }
   if (outdatedQueries.delete(target.requestKey)) {
     void queryNamespacesPermissions([target], { force: true, specLists: target.specLists });
+  } else if (!transientTargets.has(target)) {
+    recordQueryTimestamp(target.requestKey);
   }
 };
 
@@ -756,7 +759,9 @@ export const queryClusterPermissions = (clusterId: string): void => {
         return;
       }
 
-      applyResults(response.results, batch);
+      if (!outdatedQueries.has(queryKey)) {
+        applyResults(response.results, batch);
+      }
       completeSuccessfulQuery(queryKey, startTime, response);
     })
     .catch((err) => {
@@ -764,7 +769,7 @@ export const queryClusterPermissions = (clusterId: string): void => {
         return;
       }
       const queryError = String(err);
-      for (const item of batch) {
+      for (const item of outdatedQueries.has(queryKey) ? [] : batch) {
         recordQueryError(item, queryError);
       }
       completeQueryDiagnostics({ queryKey, success: false, errorMessage: queryError, startTime });
@@ -775,11 +780,12 @@ export const queryClusterPermissions = (clusterId: string): void => {
       }
       inFlightQueries.delete(queryKey);
       pendingSpecs.delete(queryKey);
-      if (shouldRecordTimestamp) {
+      const outdated = outdatedQueries.delete(queryKey);
+      if (shouldRecordTimestamp && !outdated) {
         recordQueryTimestamp(queryKey);
       }
       notify();
-      if (outdatedQueries.delete(queryKey)) {
+      if (outdated) {
         queryClusterPermissions(clusterId);
       }
     });

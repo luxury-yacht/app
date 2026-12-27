@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	"k8s.io/client-go/util/homedir"
@@ -291,35 +292,66 @@ func inspectKubeconfigFile(path string) kubeconfigFileInspection {
 	return kubeconfigFileInspection{contexts: contexts}
 }
 
-// kubeconfigEntries holds digests of what a kubeconfig says about one cluster: how to
-// reach its server, and everything. It is empty for a kubeconfig that cannot be read.
-type kubeconfigEntries struct{ server, all [sha256.Size]byte }
+// kubeconfigEntries holds digests of what a kubeconfig says about one cluster: which
+// server and account it names, and everything. It is empty for a kubeconfig that cannot
+// be used.
+type kubeconfigEntries struct{ target, all [sha256.Size]byte }
 
-// readKubeconfigEntries reads a cluster's context, server and user, with the certificate
-// authority that the server's file holds. A client certificate counts by its file name:
-// tools renew it, and client-go reads it again by itself. A kubeconfig that names a
-// missing file is not complete yet.
-func readKubeconfigEntries(selection kubeconfigSelection) (kubeconfigEntries, error) {
-	config, err := clientcmd.LoadFromFile(selection.Path)
+// kubeconfigReading is one reading of the kubeconfig of a cluster. Its clients are built
+// from the reading that says what they use, so a file that changes meanwhile cannot make
+// the two differ.
+type kubeconfigReading struct {
+	kubeconfigSelection
+	source  clientcmd.ConfigAccess // where client-go writes a login that it has renewed
+	config  *clientcmdapi.Config   // the context, server and user of the cluster
+	entries kubeconfigEntries
+	err     error // why the kubeconfig cannot be used
+	// actionsWaited is true if actions on the cluster waited for this reading.
+	actionsWaited bool
+}
+
+func readKubeconfig(selection kubeconfigSelection) kubeconfigReading {
+	source := clientcmd.NewDefaultClientConfigLoadingRules()
+	source.ExplicitPath = selection.Path
+	reading := kubeconfigReading{kubeconfigSelection: selection, source: source}
+	if reading.config, reading.err = source.Load(); reading.err != nil {
+		return reading
+	}
+	if selection.Context != "" {
+		reading.config.CurrentContext = selection.Context
+	}
+	if reading.err = clientcmdapi.MinifyConfig(reading.config); reading.err != nil {
+		return reading
+	}
+	reading.entries, reading.err = kubeconfigEntriesOf(reading.config)
+	return reading
+}
+
+// restConfig returns new connection settings. Callers retain their own transport,
+// diagnostic, and timeout policies.
+func (r kubeconfigReading) restConfig() (*rest.Config, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	return clientcmd.NewNonInteractiveClientConfig(*r.config, r.config.CurrentContext, &clientcmd.ConfigOverrides{}, r.source).ClientConfig()
+}
+
+// kubeconfigEntriesOf includes the certificate authority that the server's file holds. A
+// client certificate counts by its file name: tools renew it, and client-go reads it
+// again by itself. A kubeconfig that names a missing file is not complete yet.
+func kubeconfigEntriesOf(config *clientcmdapi.Config) (kubeconfigEntries, error) {
+	content := config.DeepCopy()
+	if err := clientcmdapi.FlattenConfig(content); err != nil {
+		return kubeconfigEntries{}, err
+	}
+	content.AuthInfos = config.AuthInfos
+	target, err := clientcmd.Write(clientcmdapi.Config{Clusters: content.Clusters, AuthInfos: kubeconfigAccounts(config.AuthInfos)})
 	if err != nil {
 		return kubeconfigEntries{}, err
 	}
-	config.CurrentContext = selection.Context
-	if err := clientcmdapi.MinifyConfig(config); err != nil {
-		return kubeconfigEntries{}, err
-	}
-	users := config.DeepCopy().AuthInfos
-	if err := clientcmdapi.FlattenConfig(config); err != nil {
-		return kubeconfigEntries{}, err
-	}
-	config.AuthInfos = users
-	server, err := clientcmd.Write(clientcmdapi.Config{Clusters: config.Clusters})
+	all, err := clientcmd.Write(*content)
 	if err != nil {
 		return kubeconfigEntries{}, err
 	}
-	all, err := clientcmd.Write(*config)
-	if err != nil {
-		return kubeconfigEntries{}, err
-	}
-	return kubeconfigEntries{server: sha256.Sum256(server), all: sha256.Sum256(all)}, nil
+	return kubeconfigEntries{target: sha256.Sum256(target), all: sha256.Sum256(all)}, nil
 }

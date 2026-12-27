@@ -447,6 +447,53 @@ describe('when a cluster’s permissions change', () => {
     expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
   });
 
+  // The repeated question can take long, or fail while the cluster is reconnecting.
+  it.each(['denies it', 'fails'])(
+    'keeps a newer answer when a late one about the account before %s',
+    async (outcome) => {
+      const late: Array<() => void> = [];
+      let answerNow = false;
+      app.backend.answer('QueryPermissions', (queries) => {
+        const response = respond(queries, () => ({ allowed: answerNow, source: 'ssrr' }));
+        return answerNow
+          ? response
+          : new Promise<typeof response>((resolve, reject) =>
+              late.push(() =>
+                outcome === 'fails' ? reject(new Error('timed out')) : resolve(response)
+              )
+            );
+      });
+      initializePermissionStore('cluster-1');
+      void queryNamespacesPermissions([{ namespace: 'team-a', clusterId: 'cluster-1' }], {
+        specLists: [POD_PERMISSIONS],
+      });
+      await settle();
+      const about = late.splice(0);
+      expect(about).toHaveLength(2);
+
+      answerNow = true;
+      eventBus.emit('cluster:permissions-changed', { clusterId: 'cluster-1' });
+      queryPermissionChecks([
+        { clusterId: 'cluster-1', resourceKind: 'Pod', verb: 'delete', namespace: 'team-a' },
+        { clusterId: 'cluster-1', resourceKind: 'Node', verb: 'patch' },
+      ]);
+      await settle();
+      const allowed = () => [
+        permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed,
+        permission('Node', 'patch', null, 'cluster-1')?.allowed,
+      ];
+      expect(allowed()).toEqual([true, true]);
+
+      answerNow = false;
+      for (const answer of about) {
+        answer();
+      }
+      await settle();
+      expect(late).toHaveLength(2);
+      expect(allowed()).toEqual([true, true]);
+    }
+  );
+
   it('takes a cluster that is reconnecting for no denial of an object’s action', async () => {
     let active = false;
     answerEach((query) =>

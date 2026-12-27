@@ -71,7 +71,10 @@ app shell.
   its progress, and closing that dialog cancels it.
 - Drain progress and history render in
   `frontend/src/shared/components/modals/DrainNodeModal.tsx`; the active or most
-  recent drain attempt stays visible after a drain starts or completes.
+  recent drain attempt stays visible after a drain starts or completes. A cluster
+  that is reconnecting serves no new maintenance state, so the modal also reads the
+  running drains from the runtime operations (`useRunningDrain`). It shows such a drain
+  without progress, and it can be cancelled.
 
 ## Drain Target Binding
 

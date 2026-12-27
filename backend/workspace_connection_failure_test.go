@@ -20,7 +20,7 @@ type failingSiblingRuntime struct {
 	failed <-chan struct{}
 }
 
-func (r *failingSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+func (r *failingSiblingRuntime) buildClusterClientsWithContext(ctx context.Context, selection kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 	if selection.Context == "bad" {
 		return nil, errors.New("cluster client construction failed")
 	}
@@ -118,7 +118,7 @@ func TestClusterClientTimeoutLeavesFailedTabDisconnected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{meta: ClusterMeta{ID: "slow"}}
-	err := app.ClusterRuntime.createClusterClient(ctx, task, func(ctx context.Context, _ kubeconfigSelection, _ ClusterMeta) (*clusterClients, error) {
+	err := app.ClusterRuntime.createClusterClient(ctx, task, func(ctx context.Context, _ kubeconfigReading, _ ClusterMeta) (*clusterClients, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})

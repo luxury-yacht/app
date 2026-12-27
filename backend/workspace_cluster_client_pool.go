@@ -41,9 +41,9 @@ func (t *clusterConnectionTimes) report(phases *selectionMutationPhases) {
 func (a *WorkspaceCoordinator) newClusterConnection() clusterConnection {
 	times := &clusterConnectionTimes{}
 	return clusterConnection{
-		build: func(ctx context.Context, selection kubeconfigSelection, meta ClusterMeta) (*clusterClients, error) {
+		build: func(ctx context.Context, reading kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
 			defer times.record(&times.phases.clientSync, time.Now())
-			return a.clusterRuntime.buildClusterClientsWithContext(ctx, selection, meta)
+			return a.clusterRuntime.buildClusterClientsWithContext(ctx, reading, meta)
 		},
 		start: func(ctx context.Context, selection kubeconfigSelection) error {
 			defer times.record(&times.phases.refresh, time.Now())

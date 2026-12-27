@@ -204,6 +204,9 @@ already editing is spent.
 - An item with a key of its own is the same item after its second key changes. If
   someone replaces 53/UDP with 53/TCP while you edit the UDP port, saving applies
   your edit to the TCP port.
+- A list that repeats one item more often than `maxItemPairs` allows (500 times) is
+  merged as one value: if someone else changed it too, Merge reports a conflict and
+  saving anyway writes the draft's list.
 - Items that repeat their whole identity, such as an environment variable listed
   twice, are paired by their content and by the items around them (`pairItems`).
   Equal ones can stand in for each other (`pairEqualItems`).

@@ -179,15 +179,15 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 	if a.clusterClientAlreadyInstalled(task) {
 		return nil
 	}
-	entries := a.recordKubeconfigEntries(task.selection)
-	clients, err := build(ctx, task.selection, task.meta)
+	reading := a.readKubeconfigForClients(task.selection)
+	clients, err := build(ctx, reading, task.meta)
 	if err != nil {
 		return err
 	}
 	if clients == nil {
 		return fmt.Errorf("cluster client builder returned nil clients for %s", task.meta.Name)
 	}
-	clients.kubeconfigEntries = entries
+	clients.kubeconfigEntries = reading.entries
 	clients.timedOutOnInit = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if !a.installClusterClient(ctx, task, clients) {
 		shutdownClusterClientAuthManager(clients)
@@ -286,24 +286,24 @@ func (m *ClusterRuntimeManager) kubernetesClientRateLimits() (int, int) {
 	return m.kubernetesQPS, m.kubernetesBurst
 }
 
-// buildClusterClientsWithContext initializes client-go dependencies for a specific kubeconfig selection.
+// buildClusterClientsWithContext initializes client-go dependencies from a reading of a kubeconfig.
 // The preflight check is context-bound so superseding selection generations can preempt stale work.
 func (a *ClusterRuntimeManager) buildClusterClientsWithContext(
 	ctx context.Context,
-	selection kubeconfigSelection,
+	reading kubeconfigReading,
 	meta ClusterMeta,
 ) (*clusterClients, error) {
-	return a.buildClusterClientsWithManager(ctx, selection, meta, nil)
+	return a.buildClusterClientsWithManager(ctx, reading, meta, nil)
 }
 
-// buildClusterClientsWithManager initializes client-go dependencies for a specific
-// kubeconfig selection. When existingMgr is non-nil (subsystem rebuilds), the new
+// buildClusterClientsWithManager initializes client-go dependencies from a reading of a
+// kubeconfig. When existingMgr is non-nil (subsystem rebuilds), the new
 // clients' transports are wired to it so auth failures keep reaching the manager
 // the app tracks; otherwise a fresh per-cluster manager is created. A reused
 // manager is never shut down here — the previous clients still reference it.
 func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 	ctx context.Context,
-	selection kubeconfigSelection,
+	reading kubeconfigReading,
 	meta ClusterMeta,
 	existingMgr *authstate.Manager,
 ) (*clusterClients, error) {
@@ -314,7 +314,7 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		clusterAuthMgr = a.createClusterAuthManager(meta)
 	}
 
-	config, err := a.buildRestConfigForSelection(selection, meta, clusterAuthMgr)
+	config, err := a.buildRestConfig(reading, meta, clusterAuthMgr)
 	if err != nil {
 		shutdownClusterAuthManagerIfOwned(clusterAuthMgr, ownsManager)
 		return nil, err
@@ -330,13 +330,13 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		return nil, err
 	}
 
-	configureClusterRecoveryTest(clusterAuthMgr, selection)
+	configureClusterRecoveryTest(clusterAuthMgr, reading.kubeconfigSelection)
 	authFailedOnInit := a.clusterAuthFailedOnPreflight(ctx, dependencies.client, config, clusterAuthMgr, meta)
 
 	return &clusterClients{
 		meta:                meta,
-		kubeconfigPath:      selection.Path,
-		kubeconfigContext:   selection.Context,
+		kubeconfigPath:      reading.Path,
+		kubeconfigContext:   reading.Context,
 		client:              dependencies.client,
 		gatewayClient:       dependencies.gatewayClient,
 		gatewayAPIPresence:  dependencies.gatewayAPIPresence,
@@ -478,12 +478,12 @@ func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *auth
 	})
 }
 
-// buildRestConfigForSelection loads the selected config and attaches the cluster's
-// rate limiter, diagnostics, and auth-aware transport.
-func (a *ClusterRuntimeManager) buildRestConfigForSelection(selection kubeconfigSelection, meta ClusterMeta, clusterAuthMgr *authstate.Manager) (*rest.Config, error) {
-	config, err := loadSelectionRESTConfig(selection)
+// buildRestConfig attaches the cluster's rate limiter, diagnostics, and auth-aware
+// transport to the connection settings of its kubeconfig.
+func (a *ClusterRuntimeManager) buildRestConfig(reading kubeconfigReading, meta ClusterMeta, clusterAuthMgr *authstate.Manager) (*rest.Config, error) {
+	config, err := reading.restConfig()
 	if err != nil {
-		return nil, fmt.Errorf("failed to build config from %s: %w", selection.Path, err)
+		return nil, fmt.Errorf("failed to build config from %s: %w", reading.Path, err)
 	}
 
 	if err := a.execDiagnostics.prepare(meta.ID, config); err != nil {
