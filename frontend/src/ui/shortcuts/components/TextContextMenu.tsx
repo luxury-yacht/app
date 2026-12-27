@@ -20,15 +20,7 @@ interface TextContextMenuState {
 }
 
 /** Input types that represent textual content (not buttons, checkboxes, etc.). */
-const TEXTUAL_INPUT_TYPES = new Set([
-  'text',
-  'search',
-  'url',
-  'email',
-  'password',
-  'tel',
-  'number',
-]);
+const TEXTUAL_INPUT_TYPES = new Set(['text', 'search', 'url', 'email', 'password', 'tel']);
 
 function isTextualInput(el: HTMLInputElement): boolean {
   return TEXTUAL_INPUT_TYPES.has(el.type);

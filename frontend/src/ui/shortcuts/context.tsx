@@ -167,29 +167,10 @@ type TextEntryElement = HTMLInputElement | HTMLTextAreaElement;
 const isTextEntryElement = (element: Element | null): element is TextEntryElement =>
   element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
 
-/** A number field reports no selection range, and refuses edits made by range. */
-const isNumberField = (element: TextEntryElement): boolean =>
-  element instanceof HTMLInputElement && element.type === 'number';
-
-/**
- * The digits selected in a number field. They are in the document selection while
- * the field has focus, but it calls itself collapsed. One that doesn't is holding
- * text from elsewhere on the page.
- */
-const numberFieldSelection = (element: TextEntryElement): string | null => {
-  const selection = window.getSelection();
-  return document.activeElement === element && selection?.isCollapsed
-    ? selection.toString() || null
-    : null;
-};
-
 /** The text selected inside a field, or null. A password is never copied. */
 const textEntrySelection = (element: TextEntryElement): string | null => {
   if (element instanceof HTMLInputElement && element.type === 'password') {
     return null;
-  }
-  if (isNumberField(element)) {
-    return numberFieldSelection(element);
   }
   return element.value.slice(element.selectionStart ?? 0, element.selectionEnd ?? 0) || null;
 };
@@ -228,10 +209,6 @@ const cutTextEntrySelection = (element: TextEntryElement): boolean => {
     return false;
   }
   void writeClipboardText(text);
-  if (isNumberField(element)) {
-    // The browser's own edit fires the input event itself.
-    return document.execCommand('delete');
-  }
   element.setRangeText('');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
@@ -281,17 +258,15 @@ const pasteIntoTextEntry = (element: TextEntryElement, text: string): boolean =>
   if (element.readOnly || element.disabled) {
     return false;
   }
-  if (isNumberField(element)) {
-    // Drops characters the field can't hold, such as a trailing newline.
-    return document.execCommand('insertText', false, text);
-  }
   if (element.selectionStart === null) {
     // A checkbox, slider or similar holds no text.
     return false;
   }
   const start = element.selectionStart;
   const end = element.selectionEnd ?? start;
-  element.setRangeText(text, start, end, 'end');
+  // A one-line field drops line breaks, but would still count them for the caret.
+  const kept = element instanceof HTMLInputElement ? text.replace(/[\r\n]/g, '') : text;
+  element.setRangeText(kept, start, end, 'end');
   element.dispatchEvent(new Event('input', { bubbles: true }));
   return true;
 };

@@ -153,15 +153,6 @@
   gap: var(--spacing-xs);
 }
 
-.setting-item-inline input[type="number"] {
-  width: 6.5ch;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  border: 1px solid var(--color-border);
-  border-radius: var(--border-radius-sm);
-  background-color: var(--color-bg);
-  color: var(--color-text);
-}
-
 .setting-item-inline input[type="text"] {
   min-width: 28ch;
   max-width: min(56ch, 100%);
@@ -170,6 +161,12 @@
   border-radius: var(--border-radius-sm);
   background-color: var(--color-bg);
   color: var(--color-text);
+}
+
+/* Number fields are text inputs too. */
+.setting-item-inline input[inputmode="numeric"] {
+  width: 6.5ch;
+  min-width: auto;
 }
 
 /* Object Panel Defaults */
@@ -210,10 +207,6 @@
 
 .object-panel-defaults .opd-warning li {
   margin: 0;
-}
-
-[data-appearance-mode="dark"] .setting-item-inline input[type="number"] {
-  color-scheme: dark;
 }
 
 [data-appearance-mode="dark"] .setting-item-inline input[type="text"] {

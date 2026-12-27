@@ -1,6 +1,7 @@
 import { DrainProgressCard } from '@shared/components/drain/DrainProgressCard';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { DrainIcon } from '@shared/components/icons/SharedIcons';
+import NumberInput from '@shared/components/inputs/NumberInput';
 import Tooltip from '@shared/components/Tooltip';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { NodeMaintenanceDrainJob } from '@/core/refresh/types';
@@ -134,8 +135,7 @@ export const DrainOptionsSection = ({
             }
           />
           <span className="drain-node-modal-grace-label">Override grace period</span>
-          <input
-            type="number"
+          <NumberInput
             min={1}
             max={MAX_NODE_DRAIN_GRACE_SECONDS}
             value={customGraceSeconds}
@@ -164,9 +164,8 @@ export const DrainOptionsSection = ({
             }
           />
           <span className="drain-node-modal-grace-label">Drain timeout</span>
-          <input
+          <NumberInput
             data-test="drain-modal-timeout-input"
-            type="number"
             min={1}
             value={customTimeoutSeconds}
             disabled={!hasCustomTimeout}

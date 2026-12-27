@@ -325,7 +325,6 @@
 }
 
 .modal-input,
-.modal-form-field-inline input[type="number"],
 .modal-form-field-inline input[type="text"] {
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 1px solid var(--color-border);
@@ -337,10 +336,6 @@
 
 .modal-input {
   width: 100%;
-}
-
-.modal-form-field-inline input[type="number"] {
-  width: 7ch;
 }
 
 .modal-form-field-inline input[type="text"] {
@@ -363,7 +358,6 @@
 }
 
 [data-appearance-mode="dark"] .modal-input,
-[data-appearance-mode="dark"] .modal-form-field-inline input[type="number"],
 [data-appearance-mode="dark"] .modal-form-field-inline input[type="text"] {
   color-scheme: dark;
 }

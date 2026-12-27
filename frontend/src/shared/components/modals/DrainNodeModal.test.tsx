@@ -209,7 +209,9 @@ describe('DrainNodeModal', () => {
       await clickControl(`[data-test="drain-modal-${option}"]`);
     }
     const [grace, timeout] = Array.from(
-      document.querySelectorAll<HTMLInputElement>('.drain-node-modal-grace input[type="number"]')
+      document.querySelectorAll<HTMLInputElement>(
+        '.drain-node-modal-grace input[inputmode="numeric"]'
+      )
     );
     await changeNumber(requireValue(grace, 'grace input'), '1200');
     await changeNumber(requireValue(timeout, 'timeout input'), '9.8');

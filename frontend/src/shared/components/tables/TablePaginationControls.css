@@ -148,14 +148,6 @@
   color: var(--color-text);
   font-size: var(--font-size-sm, 0.875rem);
   text-align: center;
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
-.table-pagination-page-jump-input::-webkit-outer-spin-button,
-.table-pagination-page-jump-input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
 }
 
 .table-pagination-page-jump-input:focus-visible {

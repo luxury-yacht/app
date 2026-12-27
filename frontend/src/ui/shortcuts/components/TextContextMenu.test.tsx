@@ -248,33 +248,6 @@ describe('TextContextMenu', () => {
     expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['line-296 hello']]);
   });
 
-  it('offers Cut and Copy for digits selected in the focused number field only', () => {
-    const [focused, other] = ['8080', '9090'].map((value) => {
-      const field = document.createElement('input');
-      field.type = 'number';
-      field.value = value;
-      document.body.appendChild(field);
-      onTestFinished(() => field.remove());
-      return field;
-    });
-    focused.focus();
-    // The document selection holds the field's digits but calls itself collapsed.
-    vi.spyOn(window, 'getSelection').mockReturnValue({
-      toString: () => '80',
-      isCollapsed: true,
-      anchorNode: document.body,
-    } as unknown as Selection);
-
-    act(() => fireContextMenu(other));
-    expect([menuItem('Cut').disabled, menuItem('Copy').disabled]).toEqual([true, true]);
-
-    act(() => fireContextMenu(focused));
-    expect([menuItem('Cut').disabled, menuItem('Copy').disabled]).toEqual([false, false]);
-    clipboardMocks.writeClipboardText.mockClear();
-    act(() => menuItem('Copy').onClick?.());
-    expect(clipboardMocks.writeClipboardText.mock.calls).toEqual([['80']]);
-  });
-
   it('offers no Cut or Copy for a field with nothing selected or a password', () => {
     const field = document.createElement('input');
     field.value = 'hello';

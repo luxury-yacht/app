@@ -86,7 +86,8 @@ describe('ObjectPanelSection', () => {
     await showSection();
     const width = sizeInput('Floating width');
     const height = sizeInput('Floating height');
-    expect([width.value, width.min, height.value, height.min]).toEqual([
+    const minimum = (field: HTMLInputElement) => field.getAttribute('aria-valuemin');
+    expect([width.value, minimum(width), height.value, minimum(height)]).toEqual([
       '720',
       '450',
       '520',

@@ -183,6 +183,9 @@ Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout
   it first, because the palette never shares the screen with a dialog. The app-rendered menu closes itself before its own accelerator
   runs. Ordinary shortcuts stay suppressed; cut/copy/paste/select-all stay
   native editing.
+- Cut, Copy, and Paste reach a focused field as events and edit its selected
+  text. Use `NumberInput` for a whole number, never `type="number"`: a native
+  number input hides its selection, so those events could not edit it.
 - Panel windows mount `PanelWindowShortcuts`, not `GlobalShortcuts`. Close,
   zoom, inspector, and window commands run in the child renderer; workspace
   commands (Settings, About, Open Cluster, sidebar, diagnostics, object diff,

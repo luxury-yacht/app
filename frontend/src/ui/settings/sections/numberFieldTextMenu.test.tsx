@@ -4,8 +4,9 @@
  * A Settings number field settles its value when it is left. The right-click
  * text menu acts on the field, so opening it and choosing an item must not count
  * as leaving: an emptied field took its old value back before the paste arrived,
- * and pasting 700 over 600 saved 600700 as the maximum. Runs the real section
- * and menu inside the production shell.
+ * and pasting 700 over 600 saved 600700 as the maximum. Cut and Paste from the
+ * Edit menu act on the selected digits only. Runs the real section and menu inside
+ * the production shell.
  */
 
 import { act } from 'react';
@@ -85,4 +86,23 @@ it.each([
 
   expect(field.value).toBe(scenario.pasted);
   expect(document.activeElement).toBe(field);
+});
+
+it('cuts and pastes the selected digit from the Edit menu, and saves the result', async () => {
+  const field = widthField();
+  act(() => {
+    field.focus();
+    field.setSelectionRange(0, 1);
+  });
+
+  await act(async () => app.events.emit('menu:cut'));
+  expect(clipboard.write).toHaveBeenCalledWith('6');
+  expect(field.value).toBe('00');
+
+  await act(async () => app.events.emit('menu:paste', '7'));
+  await app.settle();
+  expect(field.value).toBe('700');
+  expect(
+    app.backend.calls('UpdateAppPreferences').flatMap(([request]) => request.changes ?? [])
+  ).toContainEqual(expect.objectContaining({ key: 'objectPanelDockedRightWidth', value: 700 }));
 });
