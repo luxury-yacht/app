@@ -17,6 +17,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
+import { eventBus } from '@/core/events';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -462,6 +463,24 @@ describe('useCapabilities with named-object capabilities', () => {
     await show(descriptors, { refreshKey: 1 });
 
     expect(namedChecks()).toHaveLength(checked + 1);
+  });
+
+  it('re-checks a named object when its cluster is used with another account', async () => {
+    const dev = openCluster('dev', 'alpha');
+    let admin = false;
+    app.backend.answer('QueryPermissions', (queries) =>
+      respond(queries, () => ({ allowed: admin, source: 'ssar' }))
+    );
+    await start();
+    await show([namedNode(dev)]);
+    expect(capabilities().getState('cordon').allowed).toBe(false);
+
+    await settle(() => {
+      admin = true;
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+    });
+
+    expect(capabilities().getState('cordon').allowed).toBe(true);
   });
 
   it('waits for an operational cluster before checking a named object', async () => {

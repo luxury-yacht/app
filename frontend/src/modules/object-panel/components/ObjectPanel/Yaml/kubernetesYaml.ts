@@ -90,16 +90,90 @@ const FAST_READ = { ...SERVER_YAML, uniqueKeys: false } satisfies YAML.ParseOpti
   YAML.DocumentOptions &
   YAML.SchemaOptions;
 
+const valueErrorAt = (node: YAML.Node, text: string, message: string): YAML.YAMLParseError => {
+  const [start, end] = node.range ?? [0, 0];
+  const lines = text.slice(0, start).split('\n');
+  const error = new YAML.YAMLParseError([start, end], 'BAD_ALIAS', message);
+  error.linePos = [{ line: lines.length, col: lines[lines.length - 1].length + 1 }];
+  return error;
+};
+
+// Where the text uses an anchor that nothing before it defines, or merges
+// something that is not a map, and what to do about it.
+const findValueError = (
+  document: YAML.Document.Parsed,
+  text: string
+): YAML.YAMLParseError | undefined => {
+  let found: YAML.YAMLParseError | undefined;
+  const anchored = new Map<string, YAML.Node>();
+  const follow = (node: unknown) =>
+    YAML.isAlias(node) ? (anchored.get(node.source) ?? node) : node;
+  // An alias still standing here has no anchor, which is reported on its own.
+  const isMap = (node: unknown) => YAML.isMap(node) || YAML.isAlias(node);
+  const canMerge = (value: unknown) => {
+    const source = follow(value);
+    return YAML.isSeq(source) ? source.items.every((item) => isMap(follow(item))) : isMap(source);
+  };
+  YAML.visit(document, {
+    Alias: (_key, node) => {
+      if (anchored.has(node.source)) {
+        return undefined;
+      }
+      const alias = `*${node.source}`;
+      found = valueErrorAt(
+        node,
+        text,
+        `Nothing before ${alias} defines the anchor it refers to. To use it as text, put it in quotes.`
+      );
+      return YAML.visit.BREAK;
+    },
+    Pair: (_key, { key, value }) => {
+      if (YAML.isScalar(key) && typeof key.value === 'symbol' && !canMerge(value)) {
+        found = valueErrorAt(key, text, '<< can only merge a map or a list of maps.');
+        return YAML.visit.BREAK;
+      }
+      return undefined;
+    },
+    Value: (_key, node) => {
+      if (node.anchor) {
+        anchored.set(node.anchor, node);
+      }
+    },
+  });
+  return found;
+};
+
+// The library reads some text without an error and throws only when asked for its
+// values, which every reader does. So that counts as an error of the document.
+const withValueErrors = <T extends YAML.Document.Parsed>(document: T, text: string): T => {
+  if (document.errors.length > 0) {
+    return document;
+  }
+  try {
+    document.toJS();
+  } catch (error) {
+    document.errors.push(
+      findValueError(document, text) ??
+        new YAML.YAMLParseError([-1, -1], 'BAD_ALIAS', (error as Error).message)
+    );
+  }
+  return document;
+};
+
 export const parseKubernetesYaml = (text: string, options?: ReadOptions) => {
   const document = YAML.parseDocument(text, { ...FAST_READ, ...options });
-  return hasRepeatedKey(document)
-    ? YAML.parseDocument(text, { ...SERVER_YAML, ...options })
-    : document;
+  return withValueErrors(
+    hasRepeatedKey(document) ? YAML.parseDocument(text, { ...SERVER_YAML, ...options }) : document,
+    text
+  );
 };
 
 export const parseKubernetesYamlDocuments = (text: string) => {
   const documents = YAML.parseAllDocuments(text, FAST_READ);
-  return documents.some(hasRepeatedKey) ? YAML.parseAllDocuments(text, SERVER_YAML) : documents;
+  const checked = documents.some(hasRepeatedKey)
+    ? YAML.parseAllDocuments(text, SERVER_YAML)
+    : documents;
+  return checked.map((document) => withValueErrors(document, text));
 };
 
 // Where the text has a list entry with nothing in it: a "- " still to be
@@ -149,7 +223,7 @@ export const printYamlValues = (text: string): string => {
   try {
     const document = parseKubernetesYaml(text);
     if (document.errors.length > 0) {
-      throw document.errors[0];
+      return text;
     }
     return printKubernetesYaml(
       new YAML.Document(storedValues(document.toJS()), {

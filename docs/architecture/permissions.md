@@ -81,8 +81,9 @@ failure behavior, and diagnostics.
   per generation; recovery rearms that stage, and a changed error reports
   immediately. Report suppression never suppresses rebuild attempts.
 - After successful publication, `cluster:permissions:changed` clears only that
-  cluster's frontend denial and stream latches; it does not change
-  namespace-scope revisions.
+  cluster's frontend denial and stream latches, and its recorded permission checks are
+  asked again (`permissionStore.ts`); it does not change namespace-scope revisions. An
+  edited kubeconfig sends it too, because its account can be another one.
 
 ## UI Permission Rules
 
@@ -92,8 +93,10 @@ failure behavior, and diagnostics.
 - `ResourceGateway` (`backend/resource_gateway_permissions.go`,
   `backend/response_cache_permissions.go`) owns UI permission evaluation, its
   cluster-scoped SSRR caches, and permission-aware validation of cached
-  responses. It reads the injected `PermissionFetchPolicy` and never reads
-  settings or acquires a refresh/subsystem lock.
+  responses. An SSRR cache lasts as long as the client that filled it (`clusterRules`):
+  a new client can belong to another account. The gateway reads the injected
+  `PermissionFetchPolicy` and never reads settings or acquires a refresh/subsystem
+  lock.
 - `PermissionFetchPolicy` (`backend/runtime_setting_policies.go`) owns
   process-wide SSRR fan-out concurrency: backend default at start, then one-way
   pushes from successful preference load, startup fallback, update, and import.

@@ -324,7 +324,7 @@ func (a *RefreshCoordinator) replaceOutdatedGeneration(ctx context.Context, clus
 
 func (a *RefreshCoordinator) replaceGeneration(ctx context.Context, clusterID string, expected *system.Subsystem, failures *clusterRebuildFailures) {
 	stillServed := func() bool {
-		return !errors.Is(ctx.Err(), context.Canceled) && a.getRefreshSubsystem(clusterID) == expected
+		return !clusterOperationCancelled(ctx) && a.getRefreshSubsystem(clusterID) == expected
 	}
 	if !stillServed() {
 		return
@@ -343,7 +343,17 @@ func (a *RefreshCoordinator) replaceGeneration(ctx context.Context, clusterID st
 		rebuild.endFailed(ctx, clients)
 		return
 	}
+	a.announcePermissions(clients)
+}
+
+// announcePermissions makes the windows ask again for what the account was denied, once
+// these clients are in use. It may be another account, or have other permissions.
+func (a *RefreshCoordinator) announcePermissions(clients *clusterClients) {
+	clients.permissionsUnannounced = false
+	if a.resources != nil {
+		a.resources.forgetClusterResponses(clients.meta.ID)
+	}
 	if a.emitEventFn != nil {
-		a.emitEventFn(clusterPermissionsChangedEventName, ClusterPermissionsChangedEvent{ClusterID: clusterID})
+		a.emitEventFn(clusterPermissionsChangedEventName, ClusterPermissionsChangedEvent{ClusterID: clients.meta.ID})
 	}
 }

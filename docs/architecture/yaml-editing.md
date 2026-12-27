@@ -109,8 +109,14 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
      variables. Such a list, or one where the draft and a change made elsewhere
      each added a different item with the same key, is merged here instead, item
      by item (`object_yaml_shared_keys.go`), and sent whole with
-     `$patch: replace`. A test compares the fields that tell the items apart
+     `$patch: replace`. An item added elsewhere stays behind the item it follows in
+     the live object, because `$(NAME)` in an environment variable only sees the
+     variables before it. A test compares the fields that tell the items apart
      with Kubernetes' schema.
+   - Text can be valid YAML and still have no value, such as an unquoted
+     `*.example.com`, which is an alias without an anchor. `parseKubernetesYaml` reports
+     that like a syntax error, by line, so every reader finds it in
+     `document.errors` and none has to guard `toJS()`.
    - The live check, Save and Merge refuse a list entry with nothing in it
      (`findEmptyListEntry`), by line: Kubernetes would store it as an entry with
      every field unset. A written-out `null` is allowed; custom resources can use

@@ -17,6 +17,7 @@ import (
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/luxury-yacht/app/backend/capabilities"
 	"github.com/luxury-yacht/app/backend/internal/applog"
@@ -517,53 +518,34 @@ func (g *ResourceGateway) buildDiagnostics(nsDiag map[string]*nsDiagEntry, ssarB
 	return diagnostics
 }
 
-// getOrCreateSSRRCache returns the SSRR cache for a cluster, creating it
-// lazily if needed. Returns nil if cluster dependencies cannot be resolved.
+// clusterRules caches what one client was told it may do. Other clients of the cluster
+// can belong to another account.
+type clusterRules struct {
+	client kubernetes.Interface
+	cache  *capabilities.SSRRCache
+}
+
+// getOrCreateSSRRCache returns the rules of the cluster's current client. Returns nil
+// if cluster dependencies cannot be resolved.
 func (g *ResourceGateway) getOrCreateSSRRCache(clusterID string) *capabilities.SSRRCache {
+	deps, _, err := g.resolveClusterDependencies(clusterID)
+	if err != nil || deps.KubernetesClient == nil {
+		return nil
+	}
+
 	g.ssrrCachesMu.Lock()
 	defer g.ssrrCachesMu.Unlock()
-
-	if g.ssrrCaches == nil {
-		g.ssrrCaches = make(map[string]*capabilities.SSRRCache)
+	if rules, ok := g.ssrrCaches[clusterID]; ok && rules.client == deps.KubernetesClient {
+		return rules.cache
 	}
-
-	if cache, ok := g.ssrrCaches[clusterID]; ok {
-		return cache
-	}
-
-	deps, _, err := g.resolveClusterDependencies(clusterID)
-	if err != nil {
-		return nil
-	}
-
-	if deps.KubernetesClient == nil {
-		return nil
-	}
-
 	fetchFunc := capabilities.NewSSRRFetchFunc(deps.KubernetesClient, config.SSRRFetchTimeout)
 	cache := capabilities.NewSSRRCache(clusterID, config.PermissionCacheTTL, config.PermissionCacheStaleGracePeriod, fetchFunc, nil)
-	g.ssrrCaches[clusterID] = cache
+	g.ssrrCaches[clusterID] = clusterRules{client: deps.KubernetesClient, cache: cache}
 	return cache
 }
 
-// ClearSSRRCache removes the cached SSRR rules for a specific cluster.
-func (g *ResourceGateway) ClearSSRRCache(clusterID string) {
+func (g *ResourceGateway) clearClusterRules() {
 	g.ssrrCachesMu.Lock()
 	defer g.ssrrCachesMu.Unlock()
-
-	if cache, ok := g.ssrrCaches[clusterID]; ok {
-		cache.Clear()
-		delete(g.ssrrCaches, clusterID)
-	}
-}
-
-// ClearAllSSRRCaches removes all cached SSRR rules for every cluster.
-func (g *ResourceGateway) ClearAllSSRRCaches() {
-	g.ssrrCachesMu.Lock()
-	defer g.ssrrCachesMu.Unlock()
-
-	for _, cache := range g.ssrrCaches {
-		cache.Clear()
-	}
-	g.ssrrCaches = make(map[string]*capabilities.SSRRCache)
+	clear(g.ssrrCaches)
 }

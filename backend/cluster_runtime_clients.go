@@ -100,6 +100,9 @@ func (m *ClusterRuntimeManager) removeClusterLifecycleState(clusterID string) {
 		return
 	}
 	m.forgetKubeconfigEntries(clusterID)
+	m.clusterClientsMu.Lock()
+	delete(m.actionEntries, clusterID)
+	m.clusterClientsMu.Unlock()
 	if m.clusterLifecycle != nil {
 		m.clusterLifecycle.Remove(clusterID)
 	}
@@ -157,7 +160,7 @@ func (a *ClusterRuntimeManager) createClusterClient(ctx context.Context, task cl
 	}
 	err := a.runClusterOperation(ctx, task.meta.ID, func(opCtx context.Context) error {
 		buildErr := a.buildAndInstallClusterClient(opCtx, task, build)
-		if buildErr != nil && !errors.Is(opCtx.Err(), context.Canceled) {
+		if buildErr != nil && !clusterOperationCancelled(opCtx) {
 			a.forgetKubeconfigEntries(task.meta.ID)
 			a.setClusterLifecycleState(task.meta.ID, ClusterStateDisconnected)
 		}
@@ -188,8 +191,8 @@ func (a *ClusterRuntimeManager) buildAndInstallClusterClient(ctx context.Context
 	clients.timedOutOnInit = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if !a.installClusterClient(ctx, task, clients) {
 		shutdownClusterClientAuthManager(clients)
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return ctx.Err()
+		if clusterOperationCancelled(ctx) {
+			return context.Canceled
 		}
 		return nil
 	}
@@ -208,7 +211,7 @@ func (a *ClusterRuntimeManager) clusterClientAlreadyInstalled(task clusterClient
 func (a *ClusterRuntimeManager) installClusterClient(ctx context.Context, task clusterClientCreateTask, clients *clusterClients) bool {
 	a.clusterClientsMu.Lock()
 	defer a.clusterClientsMu.Unlock()
-	if errors.Is(ctx.Err(), context.Canceled) || a.clusterClients[task.meta.ID] != nil {
+	if clusterOperationCancelled(ctx) || a.clusterClients[task.meta.ID] != nil {
 		return false
 	}
 	a.setClusterClientLocked(task.meta.ID, clients)

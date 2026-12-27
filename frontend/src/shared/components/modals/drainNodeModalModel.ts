@@ -96,10 +96,13 @@ export const resolveDrainStartPermissionReason = (
     : 'You need permission to create Pod evictions before starting a drain.';
 };
 
+/** Only a known denial prevents canceling: the drain goes on while a cluster reconnects. */
 export const resolveDrainCancelPermissionReason = (
   permissions: NodeDrainOperationPermissions | undefined
 ): string | null =>
-  permissions ? resolveNodeMutationPermissionReason(permissions, 'canceling') : null;
+  permissions?.nodeMutation?.pending === false
+    ? resolveNodeMutationPermissionReason(permissions, 'canceling')
+    : null;
 
 export const buildDrainJobPresentation = (
   drains: NodeMaintenanceDrainJob[]

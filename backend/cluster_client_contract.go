@@ -24,7 +24,7 @@ type clusterClients struct {
 	meta                ClusterMeta
 	kubeconfigPath      string
 	kubeconfigContext   string
-	kubeconfigEntries   string // what the kubeconfig said when these clients were built
+	kubeconfigEntries   kubeconfigEntries // what the kubeconfig said when these clients were built
 	client              kubernetes.Interface
 	gatewayClient       gatewayversioned.Interface
 	gatewayAPIPresence  common.GatewayAPIPresence
@@ -43,6 +43,10 @@ type clusterClients struct {
 	// timedOutOnInit is true if the cluster had not answered when the time for
 	// building these clients ran out. They are usable once it does.
 	timedOutOnInit bool
+	// permissionsUnannounced is true for clients built from an edited kubeconfig until
+	// the windows know that permissions may differ. Only work in the cluster's
+	// operation slot uses it.
+	permissionsUnannounced bool
 	// fallbackResourceResolver is used only before the object catalog service is
 	// available. It avoids rebuilding the built-in identity seed on every
 	// cold-start lookup.

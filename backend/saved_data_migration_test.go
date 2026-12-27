@@ -357,6 +357,21 @@ func TestChangesMadeInAnOlderVersionSinceTheUpdateAreKept(t *testing.T) {
 	require.Len(t, settings.Clusters[prod].Attention.ObjectFindings, 1)
 }
 
+// Layout data that cannot be read says nothing about which version ran last. What this
+// version saved stays then: an older version would have made the file readable.
+func TestSettingsMadeSinceTheUpdateAreKeptBesideUnreadableLayouts(t *testing.T) {
+	install := newOldInstall(t)
+	prod := install.kubeconfig(".kube/prod.yaml", "prod")
+	install.write("settings.json", fmt.Sprintf(`{"schemaVersion":1,"clusters":{
+		"prod.yaml:prod":{"allowedNamespaces":["before"]},%q:{"allowedNamespaces":["since"]}}}`, prod))
+	install.write("persistence.json", `not JSON`)
+
+	settings, err := install.start().Preferences.loadSettingsFile()
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"since"}, settings.Clusters[prod].AllowedNamespaces)
+}
+
 // Without the settings file, or without any kubeconfig (a disk that is not mounted
 // yet), nothing can be matched to a cluster. That must not count as converted.
 func TestDataIsConvertedOnceItsClustersCanBeFound(t *testing.T) {
@@ -388,6 +403,89 @@ func TestDataIsConvertedOnceItsClustersCanBeFound(t *testing.T) {
 			namespaces, err := install.start().Preferences.clusterAllowedNamespaces(prod)
 			require.NoError(t, err)
 			require.Equal(t, []string{"team-a"}, namespaces)
+		})
+	}
+}
+
+// One kubeconfig can be missing at the first launch, for example on a disk that is not
+// mounted, while others are found. Its cluster must not lose what was saved for it: one
+// that is limited to some namespaces would silently be read as a whole.
+func TestDataOfAMissingKubeconfigIsConvertedOnceItIsBack(t *testing.T) {
+	const layouts = `"tables":{"gridtable":{"v1":{"gridtable:v1:abc:global-namespaces":{"version":3,"filters":{"clusters":{"mode":"some","values":["usb.yaml:usb"]}}}}}}`
+	const workspace = `{"schemaVersion":1,"appWindows":[{"geometry":{"width":1200,"height":800},"selectedClusterId":"usb.yaml:usb",
+		"clusterTabs":[{"clusterId":"usb.yaml:usb","viewState":{"clusterId":"usb.yaml:usb"}}]}]}`
+	const favorite = `{"id":"f","name":"USB","viewType":"global","view":"fleet","filters":{"clusters":{"mode":"some","values":["usb.yaml:usb"]}}}`
+	for name, saved := range map[string]struct {
+		clusters, favorites, persistence string
+		current                          func(*testing.T, *settingsEffectsTestFixture) string
+	}{
+		"settings": {
+			clusters: `"usb.yaml:usb":{"allowedNamespaces":["team-a"]}`,
+			current: func(t *testing.T, app *settingsEffectsTestFixture) string {
+				settings, err := app.Preferences.loadSettingsFile()
+				require.NoError(t, err)
+				for id, section := range settings.Clusters {
+					if len(section.AllowedNamespaces) > 0 && section.AllowedNamespaces[0] == "team-a" {
+						return id
+					}
+				}
+				return ""
+			},
+		},
+		"favorite": {
+			favorites: favorite,
+			current: func(t *testing.T, app *settingsEffectsTestFixture) string {
+				favorites, err := app.Favorites.GetFavorites()
+				require.NoError(t, err)
+				return favorites[0].Filters.Clusters.Values[0]
+			},
+		},
+		"table filter": {
+			persistence: `,` + layouts,
+			current: func(t *testing.T, app *settingsEffectsTestFixture) string {
+				layouts, err := app.UIState.GetGridTablePersistence()
+				require.NoError(t, err)
+				var layout struct {
+					Filters struct{ Clusters FavoriteFilterSelection }
+				}
+				require.NoError(t, json.Unmarshal(layouts["gridtable:v1:abc:global-namespaces"], &layout))
+				return layout.Filters.Clusters.Values[0]
+			},
+		},
+		"workspace": {
+			persistence: `,"workspaces":{"USB":` + workspace + `}`,
+			current: func(t *testing.T, app *settingsEffectsTestFixture) string {
+				state, err := app.UIState.loadPersistenceFile()
+				require.NoError(t, err)
+				return state.Workspaces["USB"].AppWindows[0].ClusterTabs[0].ClusterID
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			install := newOldInstall(t)
+			prod := install.kubeconfig(".kube/prod.yaml", "prod")
+			install.write("settings.json", `{"schemaVersion":1,"clusters":{"prod.yaml:prod":{"allowedNamespaces":["team-b"]}`+
+				map[bool]string{true: ",", false: ""}[saved.clusters != ""]+saved.clusters+`}}`)
+			install.write("favorites.json", `{"schemaVersion":4,"favorites":[`+saved.favorites+`]}`)
+			install.write("persistence.json", `{"schemaVersion":1`+saved.persistence+`}`)
+
+			app := install.start()
+			require.Equal(t, "usb.yaml:usb", saved.current(t, app))
+			_, err := app.Preferences.saveClusterAllowedNamespaces(prod, []string{"set-since"})
+			require.NoError(t, err)
+			require.NoError(t, app.UIState.SetClusterTabOrder([]string{"/kube/prod.yaml:prod"}))
+			usb := install.kubeconfig(".kube/usb.yaml", "usb")
+
+			app = install.start()
+			require.Equal(t, usb, saved.current(t, app))
+			namespaces, err := app.Preferences.clusterAllowedNamespaces(prod)
+			require.NoError(t, err)
+			require.Equal(t, []string{"set-since"}, namespaces)
+
+			// Nothing waits any more, so a later launch leaves the files alone.
+			before := install.read("persistence.json")
+			install.start()
+			require.Equal(t, before, install.read("persistence.json"))
 		})
 	}
 }

@@ -209,10 +209,17 @@ export const useCapabilities = (
         setRetryVersion((version) => version + 1);
       }
     });
+    // A ready cluster can start to use another account without leaving that state.
+    const unsubscribePermissions = eventBus.on('cluster:permissions-changed', (payload) => {
+      if (clusterIds.has(payload.clusterId)) {
+        setRetryVersion((version) => version + 1);
+      }
+    });
 
     return () => {
       unsubscribeSelection();
       unsubscribeLifecycle();
+      unsubscribePermissions();
     };
   }, [enabled, namedDescriptors]);
 

@@ -180,28 +180,193 @@ func sharedKeys(before, mine, theirs []interface{}, mergeKey string) map[string]
 }
 
 // mergeSharedKeyItems applies the edit (before → mine) to the live items
-// (theirs), in the edit's order with items added elsewhere at the end.
+// (theirs), in the edit's order with items added elsewhere where they were added.
 func mergeSharedKeyItems(before, mine, theirs []interface{}, mergeKey string, shared map[string]bool) ([]interface{}, bool) {
-	_, beforeByID := itemsByID(before, mergeKey, shared)
-	mineIDs, mineByID := itemsByID(mine, mergeKey, shared)
-	theirIDs, theirsByID := itemsByID(theirs, mergeKey, shared)
-
-	ids := mineIDs
-	for _, id := range theirIDs {
-		if _, listed := mineByID[id]; !listed {
-			ids = append(ids, id)
-		}
+	began, edited, live := listItems(before, mergeKey, shared), listItems(mine, mergeKey, shared), listItems(theirs, mergeKey, shared)
+	for index := range began {
+		began[index].number = index
 	}
+	pairItems(began, edited)
+	pairItems(began, live)
+	numberNewItems(began, edited, live)
+
+	beganValues, editedValues, liveValues := valuesByNumber(began), valuesByNumber(edited), valuesByNumber(live)
 	merged := []interface{}{}
 	conflict := false
-	for _, id := range ids {
-		item, clash := mergeEdit(beforeByID[id], mineByID[id], theirsByID[id])
+	for _, number := range withLiveItems(numbersOf(edited), numbersOf(live)) {
+		item, clash := mergeEdit(beganValues[number], editedValues[number], liveValues[number])
 		conflict = conflict || clash
 		if item != nil {
 			merged = append(merged, item)
 		}
 	}
 	return merged, conflict
+}
+
+// listItem is an item of one version of a list. Its number is the same in every
+// version that has the item.
+type listItem struct {
+	itemID
+	value  interface{}
+	number int
+}
+
+// notNumbered is the number of an item that is not found in another version yet.
+const notNumbered = -1
+
+// listItems identifies items by their merge key, and those that share it by their
+// second key too.
+func listItems(items []interface{}, mergeKey string, shared map[string]bool) []listItem {
+	listed := make([]listItem, len(items))
+	for index, item := range items {
+		id := itemIDOf(item, mergeKey)
+		if !shared[id.key] {
+			id.second = ""
+		}
+		listed[index] = listItem{itemID: id, value: item, number: notNumbered}
+	}
+	return listed
+}
+
+func numbersOf(items []listItem) []int {
+	numbers := make([]int, len(items))
+	for index, item := range items {
+		numbers[index] = item.number
+	}
+	return numbers
+}
+
+func valuesByNumber(items []listItem) map[int]interface{} {
+	values := make(map[int]interface{}, len(items))
+	for _, item := range items {
+		values[item.number] = item.value
+	}
+	return values
+}
+
+// pairScore says how well two items match: not at all, changed, or unchanged.
+func pairScore(earlier, later listItem) int {
+	switch {
+	case earlier.itemID != later.itemID:
+		return 0
+	case reflect.DeepEqual(earlier.value, later.value):
+		return 3
+	}
+	return 1
+}
+
+// pairItems gives the items of a later list the numbers they have in the earlier
+// one. Items can share their whole identity (Kubernetes tolerates that for
+// environment variables), so they are paired by their content and by the items
+// around them: in one order, with as many unchanged items as possible. Counting
+// repeats instead would take the second for the first once the first is deleted.
+func pairItems(earlier, later []listItem) {
+	// best[i][j] is the highest score for the items from i and from j on.
+	best := make([][]int, len(earlier)+1)
+	best[len(earlier)] = make([]int, len(later)+1)
+	for i := len(earlier) - 1; i >= 0; i-- {
+		best[i] = make([]int, len(later)+1)
+		for j := len(later) - 1; j >= 0; j-- {
+			best[i][j] = max(best[i+1][j], best[i][j+1], best[i+1][j+1]+pairScore(earlier[i], later[j]))
+		}
+	}
+	for i, j := 0, 0; i < len(earlier) && j < len(later); {
+		score := pairScore(earlier[i], later[j])
+		switch {
+		case score > 0 && best[i][j] == best[i+1][j+1]+score:
+			later[j].number = earlier[i].number
+			i, j = i+1, j+1
+		case best[i][j] == best[i+1][j]:
+			i++
+		default:
+			j++
+		}
+	}
+	pairMovedItems(earlier, later)
+}
+
+// pairMovedItems pairs the items that are left because their order changed: those
+// whose identity is unique, and unchanged ones.
+func pairMovedItems(earlier, later []listItem) {
+	for j, item := range later {
+		if item.number == notNumbered {
+			unique := countOf(earlier, item.itemID) == 1 && countOf(later, item.itemID) == 1
+			later[j].number = unusedNumber(earlier, later, func(other listItem) bool {
+				score := pairScore(other, item)
+				return score > 1 || (unique && score > 0)
+			})
+		}
+	}
+}
+
+// numberNewItems numbers the items that the baseline does not have. The edit and a
+// live change can have added the same one. An item that adds to repeats of its
+// identity is one more, unless both added an equal one.
+func numberNewItems(began, edited, live []listItem) {
+	next := len(began)
+	for i := range edited {
+		if edited[i].number == notNumbered {
+			edited[i].number = next
+			next++
+		}
+	}
+	for j, item := range live {
+		if item.number != notNumbered {
+			continue
+		}
+		repeats := countOf(began, item.itemID) > 0
+		number := unusedNumber(edited, live, func(other listItem) bool {
+			score := pairScore(other, item)
+			return other.number >= len(began) && (score > 1 || (!repeats && score > 0))
+		})
+		if number == notNumbered {
+			number = next
+			next++
+		}
+		live[j].number = number
+	}
+}
+
+func countOf(items []listItem, id itemID) int {
+	count := 0
+	for _, item := range items {
+		if item.itemID == id {
+			count++
+		}
+	}
+	return count
+}
+
+// unusedNumber returns the number of the first item that fits and that no item of
+// the other list has yet.
+func unusedNumber(items, other []listItem, fits func(listItem) bool) int {
+	used := numbersOf(other)
+	for _, item := range items {
+		if fits(item) && !slices.Contains(used, item.number) {
+			return item.number
+		}
+	}
+	return notNumbered
+}
+
+// withLiveItems adds the live items that the edit does not list: each after the live
+// item before it, and the first ones before the next live item that the edit lists.
+// Order can carry meaning: an environment variable can refer only to earlier ones.
+func withLiveItems(edited, live []int) []int {
+	numbers := slices.Clone(edited)
+	for index, number := range live {
+		if slices.Contains(numbers, number) {
+			continue
+		}
+		at := len(numbers)
+		if index > 0 {
+			at = slices.Index(numbers, live[index-1]) + 1
+		} else if next := slices.IndexFunc(live, func(later int) bool { return slices.Contains(numbers, later) }); next >= 0 {
+			at = slices.Index(numbers, live[next])
+		}
+		numbers = slices.Insert(numbers, at, number)
+	}
+	return numbers
 }
 
 // mergeEdit returns the edited value where the edit changed it and the live one
@@ -234,12 +399,8 @@ func mergeEdit(before, mine, theirs interface{}) (interface{}, bool) {
 	return fields, conflict
 }
 
-// itemID identifies a list item. Kubernetes tolerates lists that repeat even the
-// second key (environment variables), so repeats are told apart by their order.
-type itemID struct {
-	key, second string
-	repeat      int
-}
+// itemID identifies a list item.
+type itemID struct{ key, second string }
 
 func itemIDOf(item interface{}, mergeKey string) itemID {
 	fields, second := asFields(item), secondItemKeys[mergeKey]
@@ -248,25 +409,6 @@ func itemIDOf(item interface{}, mergeKey string) itemID {
 		id.second = fmt.Sprint(value)
 	}
 	return id
-}
-
-// itemsByID identifies items by their merge key, and those that share it by all
-// of their identity.
-func itemsByID(items []interface{}, mergeKey string, shared map[string]bool) ([]itemID, map[itemID]interface{}) {
-	ids := make([]itemID, 0, len(items))
-	byID := make(map[itemID]interface{}, len(items))
-	for _, item := range items {
-		id := itemIDOf(item, mergeKey)
-		if !shared[id.key] {
-			id.second = ""
-		}
-		for byID[id] != nil {
-			id.repeat++
-		}
-		ids = append(ids, id)
-		byID[id] = item
-	}
-	return ids, byID
 }
 
 func itemWithKey(items []interface{}, mergeKey string, value interface{}) map[string]interface{} {

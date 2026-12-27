@@ -190,7 +190,8 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   services (`Subsystem.StopMu`). Closing the tab ends all work in the slot. The time
   limit covers the work, not the wait. A client build that reaches it keeps its clients
   (`timedOutOnInit`), and like data services that reach it, leaves the cluster
-  `reconnecting`.
+  `reconnecting`. A context keeps its first error, so past the limit only
+  `clusterOperationCancelled` still tells whether the tab closed or newer work took over.
 - Selection acknowledgement follows the membership and restart-selection
   commit, before connecting; the connection work after it stays inside the
   serialized mutation and shutdown drain.
@@ -295,6 +296,13 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   read others applies them even when it fails (`endFailed`): it ends the old data
   services and leaves the cluster to the reconnect loop. A cancelled one leaves them to
   the work that cancelled it, or to the re-warm of a cluster that was cooled meanwhile.
+- Once an edit is applied, actions on the cluster are refused as `ClusterNotReady`
+  until clients built since are in use (`holdActions`): the old ones can belong to a
+  server that the user no longer means. Every action resolves its clients through
+  `ResolveClusterDependencies`, which checks this.
+- Clients built from an edited kubeconfig can belong to another account. Once their data
+  services are published, `cluster:permissions:changed` announces them
+  (`announcePermissions`), also when a later attempt is the first that succeeds.
 - Entries that do change each time are applied at most once every
   `KubeconfigChangeInterval` per file. A later change within that time is applied
   when it is over, and the interval doubles up to `KubeconfigChangeMaxInterval` while

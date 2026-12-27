@@ -137,6 +137,10 @@ let diagnosticsNotifyHandle: number | null = null;
 // avoid duplicate Wails RPC round-trips.
 const inFlightQueries = new Set<string>();
 
+// Queries in flight whose answer can be about the account before the cluster's
+// permissions changed. They are asked again once it is in.
+const outdatedQueries = new Set<string>();
+
 // Pending specs for queries that haven't returned yet.
 // Used to build "pending" PermissionStatus entries before results arrive.
 const pendingSpecs = new Map<string, PendingSpecItem[]>();
@@ -157,6 +161,7 @@ let unsubChanging: UnsubscribeFn | null = null;
 let unsubChanged: UnsubscribeFn | null = null;
 let unsubSelectionChanged: UnsubscribeFn | null = null;
 let unsubClusterLifecycle: UnsubscribeFn | null = null;
+let unsubPermissionsChanged: UnsubscribeFn | null = null;
 
 // ---------------------------------------------------------------------------
 // PermissionStatus builder
@@ -622,6 +627,9 @@ const finalizeNamespaceQuery = (
   if (!transientTargets.has(target)) {
     recordQueryTimestamp(target.requestKey);
   }
+  if (outdatedQueries.delete(target.requestKey)) {
+    void queryNamespacesPermissions([target], { force: true, specLists: target.specLists });
+  }
 };
 
 const queryNamespaceChunk = async (chunk: NamespaceQueryTarget[]): Promise<void> => {
@@ -771,6 +779,9 @@ export const queryClusterPermissions = (clusterId: string): void => {
         recordQueryTimestamp(queryKey);
       }
       notify();
+      if (outdatedQueries.delete(queryKey)) {
+        queryClusterPermissions(clusterId);
+      }
     });
 };
 
@@ -822,6 +833,14 @@ const normalizeCheck = (check: PermissionCheck) => {
   };
 };
 
+const CHECK_QUERY_PREFIX = 'check:';
+
+// Forgets one check, so that the next menu or toolbar that needs it asks again.
+const forgetPermissionCheck = (queryKey: string): void => {
+  lastQueryTimestamps.delete(queryKey);
+  permissionResults.delete(queryKey.slice(CHECK_QUERY_PREFIX.length));
+};
+
 const askedRecently = (queryKey: string): boolean => {
   const lastQuery = lastQueryTimestamps.get(queryKey);
   return (
@@ -834,7 +853,7 @@ const askedRecently = (queryKey: string): boolean => {
 // within the refresh interval.
 const pendingCheckFor = (check: PermissionCheck): PendingCheck | null => {
   const normalized = normalizeCheck(check);
-  const queryKey = normalized ? `check:${normalized.id}` : '';
+  const queryKey = normalized ? `${CHECK_QUERY_PREFIX}${normalized.id}` : '';
   if (!normalized || askedRecently(queryKey)) {
     return null;
   }
@@ -894,7 +913,11 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
         return;
       }
       for (const result of response.results) {
-        recordPermissionResult(result, PERMISSION_FEATURES.objectActions);
+        // A cluster that is still connecting has denied nothing. It is asked again once
+        // it is ready.
+        if (!isTransientPermissionResultError(result)) {
+          recordPermissionResult(result, PERMISSION_FEATURES.objectActions);
+        }
       }
     })
     .catch(() => {
@@ -909,6 +932,9 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
         inFlightQueries.delete(queryKey);
         pendingSpecs.delete(queryKey);
         recordQueryTimestamp(queryKey);
+        if (outdatedQueries.delete(queryKey)) {
+          forgetPermissionCheck(queryKey);
+        }
       }
       notify();
     });
@@ -1178,6 +1204,35 @@ const stopRefreshTimer = (): void => {
 // ---------------------------------------------------------------------------
 
 /**
+ * Asks again for everything that was asked about the cluster, however recently. Checks of
+ * single actions are only forgotten: the menu or toolbar that needs one asks again.
+ */
+const recheckClusterPermissions = (clusterId: string): void => {
+  for (const [queryKey, items] of pendingSpecs) {
+    if (items[0]?.clusterId === clusterId) {
+      outdatedQueries.add(queryKey);
+    }
+  }
+  for (const queryKey of lastQueryTimestamps.keys()) {
+    if (queryKey.startsWith(`${CHECK_QUERY_PREFIX}${clusterId}|`)) {
+      forgetPermissionCheck(queryKey);
+    }
+  }
+  notify();
+  if (clusterId === currentClusterId) {
+    queryClusterPermissions(clusterId);
+  }
+  for (const metadata of namespaceQueryMetadata.values()) {
+    if (metadata.clusterId === clusterId) {
+      void queryNamespacesPermissions([{ namespace: metadata.namespace, clusterId }], {
+        force: true,
+        specLists: metadata.specLists,
+      });
+    }
+  }
+};
+
+/**
  * Initializes the permission store for a cluster. Sets the current
  * cluster ID, queries cluster-scoped permissions, starts the refresh
  * timer, and subscribes to event bus lifecycle events.
@@ -1200,26 +1255,17 @@ export const initializePermissionStore = (clusterId: string): void => {
       queryClusterPermissions(currentClusterId);
     }
   });
+  // Surfaces that queried while the cluster was connecting (e.g. restored object
+  // panels) got transient errors and have no other re-query trigger of their own.
   unsubClusterLifecycle ??= eventBus.on('cluster:lifecycle', (payload) => {
-    if (!isClusterOperationalState(payload.state)) {
-      return;
+    if (isClusterOperationalState(payload.state)) {
+      recheckClusterPermissions(payload.clusterId);
     }
-    if (payload.clusterId === currentClusterId) {
-      queryClusterPermissions(currentClusterId);
-    }
-    // Re-issue recorded namespace queries for the cluster that just became
-    // operational. Surfaces that queried while it was connecting (e.g. restored
-    // object panels) got transient errors and have no other re-query
-    // trigger of their own.
-    for (const metadata of namespaceQueryMetadata.values()) {
-      if (metadata.clusterId !== payload.clusterId) {
-        continue;
-      }
-      void queryNamespacesPermissions(
-        [{ namespace: metadata.namespace, clusterId: metadata.clusterId }],
-        { force: true, specLists: metadata.specLists }
-      );
-    }
+  });
+  // The cluster may be used with another account now, and what is recorded is about
+  // the one before.
+  unsubPermissionsChanged ??= eventBus.on('cluster:permissions-changed', (payload) => {
+    recheckClusterPermissions(payload.clusterId);
   });
 };
 
@@ -1278,6 +1324,7 @@ export const resetPermissionStore = (): void => {
   permissionResults.clear();
   pendingSpecs.clear();
   inFlightQueries.clear();
+  outdatedQueries.clear();
   lastQueryTimestamps.clear();
   namespaceQueryMetadata.clear();
   diagnosticsMap.clear();
@@ -1310,5 +1357,9 @@ export const __resetForTests = (): void => {
   if (unsubClusterLifecycle) {
     unsubClusterLifecycle();
     unsubClusterLifecycle = null;
+  }
+  if (unsubPermissionsChanged) {
+    unsubPermissionsChanged();
+    unsubPermissionsChanged = null;
   }
 };

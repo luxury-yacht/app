@@ -34,14 +34,18 @@ type savedDataMigration struct {
 	uiState        *UIStateStore
 }
 
-// unfinishedConversionVersion marks a persistence.json that this version wrote while
-// something was left to convert. Every save by an older version stamps 1.
-const unfinishedConversionVersion = 2
+const (
+	// Every save of persistence.json by an older version stamps this.
+	olderSavedVersion = 1
+	// unfinishedConversionVersion marks one that this version wrote while something was
+	// left to convert, as long as a kubeconfig that the files name is missing.
+	unfinishedConversionVersion = 2
+)
 
 // run converts the files until persistence.json has the current version. Each file
 // is converted as far as it can be, whatever happens to the others. That finishes
-// the conversion when all of them were and there were kubeconfigs to match clusters
-// with; otherwise the next launch converts again. Converting twice changes nothing.
+// the conversion when all of them were and every cluster was found; otherwise the
+// next launch converts again. Converting twice changes nothing.
 func (m *savedDataMigration) run() {
 	version, err := m.savedVersion()
 	if err != nil || version >= persistenceSchemaVersion {
@@ -49,16 +53,29 @@ func (m *savedDataMigration) run() {
 		return
 	}
 	ids, err := m.olderClusterIDs()
-	ids.savedLast = version < unfinishedConversionVersion
+	ids.savedLast = version == olderSavedVersion
 	if err == nil {
 		err = m.convertSettings(ids)
 	}
 	err = errors.Join(err, m.convertFavoritesFile(ids))
-	version = persistenceSchemaVersion
-	if err != nil || len(ids.clusters) == 0 {
-		version = unfinishedConversionVersion
+	finished := err == nil && len(ids.found.clusters) > 0
+	m.report(errors.Join(err, m.convertUIState(ids, finished)))
+}
+
+// convertFoundClusters converts the settings of clusters whose kubeconfig came back
+// since the launch, because a click can open them now. The windows have read the
+// favorites and workspaces already, so those wait for the next launch.
+func (m *savedDataMigration) convertFoundClusters() {
+	version, err := m.savedVersion()
+	if err != nil || version != unfinishedConversionVersion {
+		m.report(err)
+		return
 	}
-	m.report(errors.Join(err, m.convertUIState(ids, version)))
+	ids, err := m.olderClusterIDs()
+	if err == nil {
+		err = m.convertSettings(ids)
+	}
+	m.report(err)
 }
 
 func (m *savedDataMigration) report(err error) {
@@ -100,29 +117,49 @@ func savedFileExists(resolve func() (string, error)) bool {
 	return err == nil
 }
 
-// olderClusterIDs lists, under each ID an older version used, the clusters that
-// had it. Two kubeconfigs with one file name and context shared an ID.
+// olderClusterIDs says which clusters had an ID that an older version used.
 type olderClusterIDs struct {
-	clusters map[string][]string
-	// opened is the one of them that a saved workspace opened.
-	opened map[string][]string
+	found currentClusterIDs
+	// opened has only the one of them that a saved workspace opened.
+	opened currentClusterIDs
 	// savedLast says that an older version saved after this one did. Then an entry
 	// under an older ID is newer than the one under the current ID.
 	savedLast bool
 }
 
+// currentClusterIDs lists clusters under their older ID. Two kubeconfigs with one file
+// name and context shared an ID.
+type currentClusterIDs struct {
+	clusters map[string][]string
+	missing  *bool // set once an older ID was asked for whose kubeconfig was not found
+}
+
+// of returns nothing for an ID that is current, or whose kubeconfig was not found.
+func (c currentClusterIDs) of(clusterID string) []string {
+	current := c.clusters[clusterID]
+	// Only an older ID has a colon, before its context.
+	if len(current) == 0 && strings.Contains(clusterID, ":") {
+		*c.missing = true
+	}
+	return current
+}
+
 func (m *savedDataMigration) olderClusterIDs() (olderClusterIDs, error) {
-	ids := olderClusterIDs{clusters: map[string][]string{}, opened: map[string][]string{}}
+	missing := new(bool)
+	ids := olderClusterIDs{
+		found:  currentClusterIDs{clusters: map[string][]string{}, missing: missing},
+		opened: currentClusterIDs{clusters: map[string][]string{}, missing: missing},
+	}
 	discovered, err := m.clusterRuntime.GetKubeconfigs()
 	if err != nil {
 		return ids, err
 	}
 	for _, config := range discovered.Kubeconfigs {
 		older := kubeconfigSelection{Path: config.Path, Context: config.Context}.fileLabel()
-		ids.clusters[older] = append(ids.clusters[older], config.ClusterID)
+		ids.found.clusters[older] = append(ids.found.clusters[older], config.ClusterID)
 		// A workspace opened the last usable one that discovery found.
-		if !config.Invalid || len(ids.opened[older]) == 0 {
-			ids.opened[older] = []string{config.ClusterID}
+		if !config.Invalid || len(ids.opened.clusters[older]) == 0 {
+			ids.opened.clusters[older] = []string{config.ClusterID}
 		}
 	}
 	return ids, nil
@@ -140,9 +177,9 @@ func (m *savedDataMigration) convertSettings(ids olderClusterIDs) error {
 	if err != nil {
 		return err
 	}
-	for older, clusterIDs := range ids.clusters {
-		section, saved := settings.Clusters[older]
-		if !saved {
+	for _, older := range slices.Collect(maps.Keys(settings.Clusters)) {
+		clusterIDs, section := ids.found.of(older), settings.Clusters[older]
+		if len(clusterIDs) == 0 {
 			continue
 		}
 		for _, id := range clusterIDs {
@@ -228,7 +265,7 @@ func (m *savedDataMigration) convertImportedFavorites(favorites []Favorite) erro
 func convertFavorites(favorites []Favorite, ids olderClusterIDs) {
 	for i := range favorites {
 		favorite := &favorites[i]
-		favorite.Filters.Clusters.Values = currentClusterIDs(favorite.Filters.Clusters.Values, ids.clusters)
+		favorite.Filters.Clusters.Values = ids.found.replaceIn(favorite.Filters.Clusters.Values)
 		if favorite.ViewType != "cluster" {
 			continue
 		}
@@ -261,11 +298,11 @@ func convertCRDsFavorite(favorite *Favorite) {
 	favorite.TableState = table
 }
 
-// currentClusterIDs replaces older IDs in a list and leaves other values alone.
-func currentClusterIDs(values []string, clusters map[string][]string) []string {
+// replaceIn replaces older IDs in a list and leaves other values alone.
+func (c currentClusterIDs) replaceIn(values []string) []string {
 	var current []string
 	for _, value := range values {
-		if ids, older := clusters[value]; older {
+		if ids := c.of(value); len(ids) > 0 {
 			current = append(current, ids...)
 			continue
 		}
@@ -274,7 +311,8 @@ func currentClusterIDs(values []string, clusters map[string][]string) []string {
 	return current
 }
 
-func (m *savedDataMigration) convertUIState(ids olderClusterIDs, version int) error {
+// convertUIState comes last: only then is known whether a kubeconfig is missing.
+func (m *savedDataMigration) convertUIState(ids olderClusterIDs, finished bool) error {
 	m.uiState.mu.Lock()
 	defer m.uiState.mu.Unlock()
 	state, err := m.uiState.loadPersistenceFile()
@@ -282,11 +320,14 @@ func (m *savedDataMigration) convertUIState(ids olderClusterIDs, version int) er
 		return err
 	}
 	layouts := state.Tables.GridTable[gridTablePersistenceVersionKey]
-	state.Tables.GridTable[gridTablePersistenceVersionKey] = convertLayouts(layouts, ids.clusters)
+	state.Tables.GridTable[gridTablePersistenceVersionKey] = convertLayouts(layouts, ids.found)
 	for name, workspace := range state.Workspaces {
 		state.Workspaces[name] = m.convertWorkspace(workspace, ids)
 	}
-	state.SchemaVersion = version
+	state.SchemaVersion = persistenceSchemaVersion
+	if !finished || *ids.found.missing {
+		state.SchemaVersion = unfinishedConversionVersion
+	}
 	return m.uiState.savePersistenceFile(state)
 }
 
@@ -294,11 +335,11 @@ func (m *savedDataMigration) convertUIState(ids olderClusterIDs, version int) er
 // cluster ID: gridtable:v1:<hash>:<view>[:<namespace>]. A table never has a layout
 // under both its older and its current key: each version's first window deletes the
 // layouts whose key it does not know.
-func convertLayouts(layouts map[string]json.RawMessage, clusters map[string][]string) map[string]json.RawMessage {
-	hashes := currentLayoutHashes(clusters)
+func convertLayouts(layouts map[string]json.RawMessage, ids currentClusterIDs) map[string]json.RawMessage {
+	hashes := currentLayoutHashes(ids.clusters)
 	converted := make(map[string]json.RawMessage, len(layouts))
 	for key, layout := range layouts {
-		layout = convertLayout(layout, clusters)
+		layout = convertLayout(layout, ids)
 		older, view, _ := strings.Cut(strings.TrimPrefix(key, "gridtable:v1:"), ":")
 		current, moved := hashes[older]
 		if !moved {
@@ -346,25 +387,25 @@ func layoutFallbackHash(clusterID string) string {
 
 // convertLayout converts the filters of one saved table. Versions 1 and 2 saved
 // each filter as a plain list, where an empty list meant everything.
-func convertLayout(layout json.RawMessage, clusters map[string][]string) json.RawMessage {
+func convertLayout(layout json.RawMessage, ids currentClusterIDs) json.RawMessage {
 	return editJSONObject(layout, func(fields map[string]json.RawMessage) {
 		if version := string(fields["version"]); version == "1" || version == "2" {
 			fields["version"] = json.RawMessage("3")
 		}
 		editJSONField(fields, "filters", func(filters map[string]json.RawMessage) {
-			convertLayoutFilter(filters, "kinds", nil)
-			convertLayoutFilter(filters, "namespaces", nil)
-			convertLayoutFilter(filters, "clusters", clusters)
+			convertLayoutFilter(filters, "kinds", slices.Clone)
+			convertLayoutFilter(filters, "namespaces", slices.Clone)
+			convertLayoutFilter(filters, "clusters", ids.replaceIn)
 			editJSONField(filters, "queryFacets", func(facets map[string]json.RawMessage) {
 				for name := range facets {
-					convertLayoutFilter(facets, name, nil)
+					convertLayoutFilter(facets, name, slices.Clone)
 				}
 			})
 		})
 	})
 }
 
-func convertLayoutFilter(filters map[string]json.RawMessage, name string, clusters map[string][]string) {
+func convertLayoutFilter(filters map[string]json.RawMessage, name string, convert func([]string) []string) {
 	var selection FavoriteFilterSelection
 	var list []string
 	if err := json.Unmarshal(filters[name], &list); err == nil {
@@ -372,14 +413,14 @@ func convertLayoutFilter(filters map[string]json.RawMessage, name string, cluste
 	} else if err := json.Unmarshal(filters[name], &selection); err != nil || selection.Mode != "some" {
 		return
 	}
-	selection.Values = currentClusterIDs(selection.Values, clusters)
+	selection.Values = convert(selection.Values)
 	filters[name] = mustMarshalJSON(selection)
 }
 
 func (m *savedDataMigration) convertWorkspace(workspace NamedWorkspace, ids olderClusterIDs) NamedWorkspace {
 	labels := map[string]string{}
 	current := func(clusterID string) string {
-		if opened, older := ids.opened[clusterID]; older {
+		if opened := ids.opened.of(clusterID); len(opened) > 0 {
 			clusterID = opened[0]
 		}
 		if label := m.clusterRuntime.clusterLabelForID(clusterID); label != clusterID {
@@ -410,7 +451,7 @@ func (m *savedDataMigration) convertWorkspace(workspace NamedWorkspace, ids olde
 	return workspace
 }
 
-func convertClusterViewState(state json.RawMessage, clusters map[string][]string, current func(string) string) json.RawMessage {
+func convertClusterViewState(state json.RawMessage, ids currentClusterIDs, current func(string) string) json.RawMessage {
 	return editJSONObject(state, func(fields map[string]json.RawMessage) {
 		var clusterID string
 		if err := json.Unmarshal(fields["clusterId"], &clusterID); err == nil {
@@ -424,7 +465,7 @@ func convertClusterViewState(state json.RawMessage, clusters map[string][]string
 		})
 		var tables map[string]json.RawMessage
 		if err := json.Unmarshal(fields["tables"], &tables); err == nil && tables != nil {
-			fields["tables"] = mustMarshalJSON(convertLayouts(tables, clusters))
+			fields["tables"] = mustMarshalJSON(convertLayouts(tables, ids))
 		}
 	})
 }

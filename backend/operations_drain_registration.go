@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -41,6 +42,11 @@ func (o *OperationsCoordinator) CancelDrainNodeJob(clusterID, jobID string) erro
 		return fmt.Errorf("cluster access not initialized")
 	}
 	deps, _, err := o.clusterAccess.ResolveClusterDependencies(clusterID)
+	if errors.Is(err, errClusterReplaced) {
+		// The drain keeps running on the server where it began, which cannot be asked
+		// any more. Stopping it only ends requests of this app.
+		return o.drainStore.CancelDrainForCluster(trimmedJobID, strings.TrimSpace(clusterID))
+	}
 	if err != nil {
 		return err
 	}

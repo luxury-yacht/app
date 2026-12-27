@@ -326,6 +326,123 @@ describe('queryNamespacesPermissions transient errors', () => {
   });
 });
 
+describe('when a cluster’s permissions change', () => {
+  it('checks again at once what was denied, in that cluster only', async () => {
+    let admin = false;
+    answerEach(() => ({ allowed: admin, source: 'ssrr' }));
+    initializePermissionStore('cluster-1');
+    await queryNamespacesPermissions(
+      [
+        { namespace: 'team-a', clusterId: 'cluster-1' },
+        { namespace: 'team-a', clusterId: 'cluster-2' },
+      ],
+      { specLists: [POD_PERMISSIONS] }
+    );
+    await settle();
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(false);
+    expect(permission('Node', 'patch', null, 'cluster-1')?.allowed).toBe(false);
+
+    admin = true;
+    eventBus.emit('cluster:permissions-changed', { clusterId: 'cluster-1' });
+    await settle();
+
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
+    expect(permission('Node', 'patch', null, 'cluster-1')?.allowed).toBe(true);
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-2')?.allowed).toBe(false);
+  });
+
+  /** What a menu or toolbar asks for a custom kind that no other check covers. */
+  const widget = (clusterId: string) => ({
+    clusterId,
+    group: 'example.com',
+    version: 'v1',
+    resourceKind: 'Widget',
+    verb: 'delete',
+    namespace: 'team-a',
+  });
+  const widgetPermission = (clusterId: string) =>
+    getUserPermissionMap().get(
+      getPermissionKey('Widget', 'delete', 'team-a', null, clusterId, 'example.com', 'v1')
+    );
+
+  it('lets an object’s menu ask again for an action that was denied, in that cluster only', async () => {
+    let admin = false;
+    answerEach(() => ({ allowed: admin, source: 'ssrr' }));
+    initializePermissionStore('cluster-1');
+    queryPermissionChecks([widget('cluster-1'), widget('cluster-2')]);
+    await settle();
+    expect(widgetPermission('cluster-1')?.allowed).toBe(false);
+
+    admin = true;
+    eventBus.emit('cluster:permissions-changed', { clusterId: 'cluster-1' });
+    await settle();
+    // A menu asks for each action that has no answer.
+    expect(widgetPermission('cluster-1')).toBeUndefined();
+    expect(widgetPermission('cluster-2')?.allowed).toBe(false);
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+    expect(widgetPermission('cluster-1')?.allowed).toBe(true);
+  });
+
+  it('keeps no answer about the account before that arrives later', async () => {
+    let admin = false;
+    const late: Array<() => void> = [];
+    let hold = true;
+    app.backend.answer('QueryPermissions', (queries) => {
+      const response = respond(queries, () => ({ allowed: admin, source: 'ssrr' }));
+      return hold
+        ? new Promise<typeof response>((resolve) => late.push(() => resolve(response)))
+        : response;
+    });
+    initializePermissionStore('cluster-1');
+    void queryNamespacesPermissions([{ namespace: 'team-a', clusterId: 'cluster-1' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+    expect(late).toHaveLength(3);
+
+    hold = false;
+    admin = true;
+    eventBus.emit('cluster:permissions-changed', { clusterId: 'cluster-1' });
+    late.forEach((answer) => {
+      answer();
+    });
+    await settle();
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
+    expect(permission('Node', 'patch', null, 'cluster-1')?.allowed).toBe(true);
+    expect(widgetPermission('cluster-1')?.allowed).toBe(true);
+  });
+
+  it('takes a cluster that is reconnecting for no denial of an object’s action', async () => {
+    let active = false;
+    answerEach((query) =>
+      active
+        ? { allowed: true, source: 'ssrr' }
+        : { allowed: false, source: 'error', error: notActive(query.resourceKind, query.clusterId) }
+    );
+    initializePermissionStore('cluster-1');
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+    expect(widgetPermission('cluster-1')).toBeUndefined();
+    // A menu renders again on every change, and must not keep asking meanwhile.
+    const asked = checks().length;
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+    expect(checks()).toHaveLength(asked);
+
+    active = true;
+    eventBus.emit('cluster:lifecycle', { clusterId: 'cluster-1', state: 'ready' });
+    await settle();
+    queryPermissionChecks([widget('cluster-1')]);
+    await settle();
+    expect(widgetPermission('cluster-1')?.allowed).toBe(true);
+  });
+});
+
 describe('queryClusterPermissions', () => {
   it('shows only cluster-wide binding list checks for Identities while retaining RBAC diagnostics', async () => {
     app.permissions((query) => !['ServiceAccount', 'RoleBinding'].includes(query.resourceKind));

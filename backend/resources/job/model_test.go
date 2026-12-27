@@ -85,6 +85,46 @@ func TestBuildResourceModelStatus(t *testing.T) {
 			wantLabel:        "Failed",
 			wantPresentation: "error",
 		},
+		// Kubernetes decides that a Job has failed before its last pods have stopped.
+		{
+			name: "out of retries while its pods stop",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Status: batchv1.JobStatus{
+					Failed:     1,
+					Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded"}},
+				},
+			},
+			wantState:        "True",
+			wantLabel:        "Failing",
+			wantPresentation: "error",
+		},
+		{
+			name: "out of time while its pods stop",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Status: batchv1.JobStatus{
+					Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: corev1.ConditionTrue, Reason: "DeadlineExceeded"}},
+				},
+			},
+			wantState:        "True",
+			wantLabel:        "Failing",
+			wantPresentation: "error",
+		},
+		{
+			name: "success rule met while its other pods stop",
+			job: &batchv1.Job{
+				ObjectMeta: metav1.ObjectMeta{Name: "batch-job", Namespace: "default"},
+				Spec:       batchv1.JobSpec{Completions: ptrInt32(3)},
+				Status: batchv1.JobStatus{
+					Succeeded: 1, Failed: 1,
+					Conditions: []batchv1.JobCondition{{Type: batchv1.JobSuccessCriteriaMet, Status: corev1.ConditionTrue, Reason: "SuccessPolicy"}},
+				},
+			},
+			wantState:        "True",
+			wantLabel:        "Completing",
+			wantPresentation: "ready",
+		},
 	}
 
 	for _, tt := range tests {

@@ -62,14 +62,14 @@ var sharedKeyEdits = []struct {
 		began: `[{name: tcp, port: 53, protocol: TCP, targetPort: 5354}]`,
 		mine:  `[{name: tcp, port: 53, protocol: TCP, targetPort: 6000}]`,
 		live:  `[{name: udp, port: 53, protocol: UDP}, {name: tcp, port: 53, protocol: TCP, targetPort: 5354}]`,
-		saved: `[{name: tcp, port: 53, protocol: TCP, targetPort: 6000}, {name: udp, port: 53, protocol: UDP}]`,
+		saved: `[{name: udp, port: 53, protocol: UDP}, {name: tcp, port: 53, protocol: TCP, targetPort: 6000}]`,
 	},
 	{
 		name: "each added a port with the same number", list: "service ports",
 		began: `[{name: web, port: 80, protocol: TCP}]`,
 		mine:  `[{name: web, port: 80, protocol: TCP}, {name: udp, port: 53, protocol: UDP}]`,
 		live:  `[{name: web, port: 80, protocol: TCP}, {name: tcp, port: 53, protocol: TCP, targetPort: 5353}]`,
-		saved: `[{name: web, port: 80, protocol: TCP}, {name: udp, port: 53, protocol: UDP}, {name: tcp, port: 53, protocol: TCP, targetPort: 5353}]`,
+		saved: `[{name: web, port: 80, protocol: TCP}, {name: tcp, port: 53, protocol: TCP, targetPort: 5353}, {name: udp, port: 53, protocol: UDP}]`,
 	},
 	{
 		name: "protocol of a single port changed beside their change to it", list: "service ports",
@@ -119,6 +119,65 @@ var sharedKeyEdits = []struct {
 		mine:  `[{name: MODE, value: a}, {name: MODE, value: c}]`,
 		live:  "same",
 		saved: `[{name: MODE, value: a}, {name: MODE, value: c}]`,
+	},
+	{
+		// Kubernetes expands $(BASE) only when BASE comes earlier in the list. It
+		// stores entries that share a key next to each other.
+		name: "a variable they added before the one that uses it", list: "environment",
+		began: `[{name: MODE, value: a}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: b}]`,
+		mine:  `[{name: MODE, value: a}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: c}]`,
+		live:  `[{name: MODE, value: a}, {name: BASE, value: http}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: b}]`,
+		saved: `[{name: MODE, value: a}, {name: MODE, value: c}, {name: BASE, value: http}, {name: URL, value: "$(BASE)/x"}]`,
+	},
+	{
+		name: "variables they added first, where the edit deleted one", list: "environment",
+		began: `[{name: OLD, value: o}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		mine:  `[{name: URL, value: "$(BASE)/x"}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		live:  `[{name: HOST, value: h}, {name: OLD, value: o}, {name: BASE, value: "$(HOST)"}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		saved: `[{name: HOST, value: h}, {name: BASE, value: "$(HOST)"}, {name: URL, value: "$(BASE)/x"}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+	},
+	{
+		// The last of several entries with one name is the one that counts.
+		name: "a repeat they added first, beside an edit of another variable", list: "environment",
+		began: `[{name: URL, value: u}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		mine:  `[{name: URL, value: edited}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		live:  `[{name: MODE, value: first}, {name: URL, value: u}, {name: MODE, value: a}, {name: MODE, value: b}]`,
+		saved: `[{name: MODE, value: first}, {name: MODE, value: a}, {name: MODE, value: b}, {name: URL, value: edited}]`,
+	},
+	{
+		name: "a repeat they added before the only one, beside an edit of another variable", list: "environment",
+		began: `[{name: URL, value: u}, {name: MODE, value: a}]`,
+		mine:  `[{name: URL, value: edited}, {name: MODE, value: a}]`,
+		live:  `[{name: MODE, value: added}, {name: URL, value: u}, {name: MODE, value: a}]`,
+		saved: `[{name: MODE, value: added}, {name: MODE, value: a}, {name: URL, value: edited}]`,
+	},
+	{
+		name: "a variable they added after the repeat it uses, where the edit deleted the other", list: "environment",
+		began: `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, value: b}]`,
+		mine:  `[{name: URL, value: u}, {name: MODE, value: b}]`,
+		live:  `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, value: b}, {name: COPY, value: "$(MODE)/x"}]`,
+		saved: `[{name: URL, value: u}, {name: MODE, value: b}, {name: COPY, value: "$(MODE)/x"}]`,
+	},
+	{
+		name: "the edit deleted one repeat and changed the other", list: "environment",
+		began: `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, valueFrom: {configMapKeyRef: {name: m, key: k}}}]`,
+		mine:  `[{name: URL, value: edited}, {name: MODE, valueFrom: {configMapKeyRef: {name: mine, key: k}}}]`,
+		live:  `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, valueFrom: {configMapKeyRef: {name: m, key: theirs}}}]`,
+		saved: `[{name: URL, value: edited}, {name: MODE, valueFrom: {configMapKeyRef: {name: mine, key: theirs}}}]`,
+	},
+	{
+		name: "each deleted another repeat", list: "environment",
+		began: `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, value: b}]`,
+		mine:  `[{name: URL, value: u}, {name: MODE, value: b}]`,
+		live:  `[{name: MODE, value: a}, {name: URL, value: u}]`,
+		saved: `[{name: URL, value: u}]`,
+	},
+	{
+		name: "each added a different repeat", list: "environment",
+		began: `[{name: MODE, value: a}]`,
+		mine:  `[{name: MODE, value: a}, {name: MODE, value: mine}]`,
+		live:  `[{name: MODE, value: a}, {name: MODE, valueFrom: {secretKeyRef: {name: s, key: k}}}]`,
+		saved: `[{name: MODE, value: a}, {name: MODE, valueFrom: {secretKeyRef: {name: s, key: k}}}, {name: MODE, value: mine}]`,
 	},
 }
 

@@ -495,15 +495,16 @@ drops it is decided when it is written.
 - `schemaVersion` in `persistence.json` records whether it ran. An older version
   stamps 1 whenever it saves that file. The conversion raises it to
   `persistenceSchemaVersion` once every file was converted, and to
-  `unfinishedConversionVersion` when another file could not be or no kubeconfig was
-  found. Below the current version, the next launch converts again, so each step
-  must change nothing the second time.
+  `unfinishedConversionVersion` when another file could not be, or the files still name
+  a cluster whose kubeconfig was not found. Below the current version, the next launch
+  converts again, so each step must change nothing the second time.
 - A cluster can then have settings under both its older and its current ID. After 1
   the older version saved last, so its values win; after
   `unfinishedConversionVersion` this one did, so the current values win.
-- A cluster whose kubeconfig is missing while others are found keeps its settings
-  and workspaces under its older ID. Nothing converts them until an older version
-  has saved again, and then they win.
+- A kubeconfig that comes back while the app is open has its cluster's settings
+  converted at once (`convertFoundClusters`), because a click can open it: without its
+  namespace scope it would be read as a whole. The windows have read the favorites and
+  workspaces already, so those wait for the next launch.
 - The first window that knows any cluster deletes the table layouts of all others.
   So layouts are lost when their kubeconfig is missing while others are found, or
   appears only after launch.

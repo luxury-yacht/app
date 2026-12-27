@@ -30,14 +30,20 @@ type ClusterRuntimeManager struct {
 	clusterClientsMu sync.Mutex
 	clusterClients   map[string]*clusterClients
 	// kubeconfigEntries holds what the latest clients of each cluster read.
-	kubeconfigEntries map[string]string
-	clusterOps        *clusterOperationCoordinator
-	clusterLifecycle  *clusterLifecycle
-	kubeAPIMetrics    *kubernetesAPIMetricsRegistry
-	execDiagnostics   execDiagnosticStore
-	rateLimitMu       sync.RWMutex
-	kubernetesQPS     int
-	kubernetesBurst   int
+	kubeconfigEntries map[string]kubeconfigEntries
+	// actionEntries holds what the clients of each cluster must have read before an
+	// action may use them: what the user has made of the kubeconfig since.
+	actionEntries map[string]kubeconfigEntries
+	// kubeconfigReadMu keeps an earlier read of a kubeconfig from replacing a later one.
+	// It is taken before clusterClientsMu.
+	kubeconfigReadMu sync.Mutex
+	clusterOps       *clusterOperationCoordinator
+	clusterLifecycle *clusterLifecycle
+	kubeAPIMetrics   *kubernetesAPIMetricsRegistry
+	execDiagnostics  execDiagnosticStore
+	rateLimitMu      sync.RWMutex
+	kubernetesQPS    int
+	kubernetesBurst  int
 
 	transportStatesMu sync.RWMutex
 	transportStates   map[string]*transportFailureState

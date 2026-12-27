@@ -46,7 +46,7 @@ func (r clusterSubsystemRebuild) firstPublication(ctx context.Context) error {
 		return nil
 	}
 	err := r.buildFirstServices(ctx, clients)
-	if err == nil || errors.Is(err, errClusterClosed) || errors.Is(ctx.Err(), context.Canceled) {
+	if err == nil || errors.Is(err, errClusterClosed) || clusterOperationCancelled(ctx) {
 		// Without a result, closing the tab or newer work for the cluster ended this one.
 		return nil
 	}

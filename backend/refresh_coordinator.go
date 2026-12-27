@@ -27,7 +27,7 @@ type refreshClusterRuntime interface {
 	clusterLifecycleState(string) ClusterLifecycleState
 	clusterNameForID(string) string
 	clusterLabelForID(string) string
-	recordKubeconfigEntries(kubeconfigSelection) string
+	recordKubeconfigEntries(kubeconfigSelection) kubeconfigEntries
 	forgetKubeconfigEntries(string)
 	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)
@@ -132,6 +132,7 @@ type RefreshCoordinator struct {
 type refreshResourceGateway interface {
 	responseCacheInvalidator
 	clearCaches()
+	forgetClusterResponses(clusterID string)
 	objectDetailProvider() snapshot.ObjectDetailProvider
 }
 

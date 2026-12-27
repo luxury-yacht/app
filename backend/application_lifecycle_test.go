@@ -722,6 +722,42 @@ func TestApplicationUpdateCoordinatorFollowsProcessRuntimeLifecycle(t *testing.T
 }
 
 // MIGRATION: delete with saved_data_migration.go.
+// A disk that is mounted while the app is open brings its kubeconfigs back, and a click
+// opens such a cluster. By then its namespace scope has to be there.
+func TestKubeconfigThatComesBackHasItsNamespaceScopeAtOnce(t *testing.T) {
+	for name, comeBack := range map[string]func(*ApplicationRuntime, oldInstall) string{
+		"in a watched folder": func(app *ApplicationRuntime, install oldInstall) string {
+			usb := install.kubeconfig(".kube/usb.yaml", "usb")
+			app.Workspace.handleKubeconfigChange([]string{filepath.Join(install.home, ".kube/usb.yaml")})
+			return usb
+		},
+		"in a folder added since": func(app *ApplicationRuntime, install oldInstall) string {
+			usb := install.kubeconfig("mnt/usb.yaml", "usb")
+			require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{filepath.Join(install.home, ".kube"), filepath.Join(install.home, "mnt")}))
+			return usb
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			install := newOldInstall(t)
+			install.kubeconfig(".kube/prod.yaml", "prod")
+			install.write("persistence.json", oldEmptyPersistence)
+			install.write("settings.json", `{"schemaVersion":1,"clusters":{"usb.yaml:usb":{"allowedNamespaces":["team-a"]}}}`)
+			app := NewApplicationRuntime(nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			require.NoError(t, app.Lifecycle.ServiceStartup(ctx, application.ServiceOptions{}))
+			require.True(t, app.Lifecycle.markRuntimeReady())
+
+			usb := comeBack(app, install)
+
+			namespaces, err := app.Preferences.clusterAllowedNamespaces(usb)
+			require.NoError(t, err)
+			require.Equal(t, []string{"team-a"}, namespaces)
+		})
+	}
+}
+
+// MIGRATION: delete with saved_data_migration.go.
 // The first window deletes the table layouts of clusters it does not know, so the
 // conversion must be over by then.
 func TestStartupConvertsDataSavedByAnOlderVersion(t *testing.T) {

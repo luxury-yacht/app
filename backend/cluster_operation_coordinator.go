@@ -173,6 +173,18 @@ func (m *ClusterRuntimeManager) runQueuedClusterOperation(ctx context.Context, c
 	return m.runClusterOperationWithAdmission(ctx, clusterID, fn, clusterOperationQueue)
 }
 
+type untimedOperationKey struct{}
+
+// clusterOperationCancelled reports whether closing the tab, or newer work for the
+// cluster, has ended the operation. A context keeps its first error, so once the time
+// of the operation is up its own no longer tells.
+func clusterOperationCancelled(ctx context.Context) bool {
+	if untimed, ok := ctx.Value(untimedOperationKey{}).(context.Context); ok {
+		ctx = untimed
+	}
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
 func (m *ClusterRuntimeManager) runClusterOperationWithAdmission(ctx context.Context, clusterID string, fn func(context.Context) error, admission clusterOperationAdmission) error {
 	if fn == nil {
 		return nil
@@ -183,7 +195,7 @@ func (m *ClusterRuntimeManager) runClusterOperationWithAdmission(ctx context.Con
 	// The limit covers the work, not the wait for another operation on the
 	// cluster: queued work that expired while waiting would never run.
 	limited := func(opCtx context.Context) error {
-		opCtx, cancel := context.WithTimeout(opCtx, config.ClusterOperationTimeout)
+		opCtx, cancel := context.WithTimeout(context.WithValue(opCtx, untimedOperationKey{}, opCtx), config.ClusterOperationTimeout)
 		defer cancel()
 		return fn(opCtx)
 	}

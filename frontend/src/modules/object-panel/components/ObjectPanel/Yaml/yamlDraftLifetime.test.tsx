@@ -252,6 +252,29 @@ describe('an unsaved YAML edit', () => {
     app.errors.take(() => true);
   });
 
+  it('keeps text that cannot be read, and says why, also when the object changes', async () => {
+    vi.useFakeTimers();
+    await openPanel();
+    await clickButton('Edit YAML');
+    const unreadable = podYaml({ extra: '  hostname: *.example.com\n' });
+
+    await type(unreadable);
+    await poll(1_000);
+    expect(document.body.textContent).toContain('line 9');
+    expect(button('Save YAML')?.disabled).toBe(true);
+
+    serveYaml(podYaml({ version: '456', image: 'demo:theirs' }));
+    await poll();
+    expect(isEditing()).toBe(true);
+    expect(editor()?.value).toBe(unreadable);
+    expect(document.body.textContent).toContain('line 9');
+
+    await type(podYaml({ extra: '  hostname: "*.example.com"\n' }));
+    await poll(1_000);
+    expect(document.body.textContent).not.toContain('line 9');
+    expect(document.body.textContent).toContain('demo:theirs');
+  });
+
   it('cannot be typed into while a merge that replaces it is running', async () => {
     vi.useFakeTimers();
     await openPanel();

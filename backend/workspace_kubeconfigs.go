@@ -34,6 +34,7 @@ func (a *WorkspaceCoordinator) refreshKubeconfigDiscoveryAfterSearchPathChange()
 	if err := a.clusterRuntime.refreshKubeconfigDiscoveryAndWatch(); err != nil {
 		a.logger.Warn(fmt.Sprintf("Failed to refresh kubeconfig discovery: %v", err), logsources.KubeconfigManager)
 	}
+	a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
 	a.pruneSelectionsAgainstDiscoveredKubeconfigs()
 }
 
@@ -403,6 +404,7 @@ func (a *WorkspaceCoordinator) handleKubeconfigChange(changedPaths []string) {
 		return
 	}
 	a.logKubeconfigDiscoveryComplete()
+	a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
 	a.emitEvent(kubeconfigAvailableChangedEventName)
 
 	present, missing := a.splitByDiscovery(a.openSelectionsIn(changedKubeconfigPathSet(changedPaths)))
@@ -499,8 +501,10 @@ func (a *WorkspaceCoordinator) applyScheduledKubeconfigChange(path string) {
 }
 
 // reconnectEditedCluster makes one open cluster use its edited kubeconfig. It ends
-// older work for the cluster, which read the kubeconfig before it changed.
+// older work for the cluster, which read the kubeconfig before it changed. That can take
+// a while, and so can the new connection, so actions wait from here on.
 func (a *WorkspaceCoordinator) reconnectEditedCluster(selection kubeconfigSelection) {
+	a.clusterRuntime.holdActions(selection)
 	a.runSelectionWorkInBackground("kubeconfig-change-reconnect", func() error {
 		attempts := &clusterAttempts{}
 		attempts.start(func() error {

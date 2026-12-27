@@ -228,6 +228,13 @@ func (g *ResourceGateway) responseCacheDelete(selectionKey, cacheKey string) {
 	g.responseCache.delete(fullKey)
 }
 
+// forgetClusterResponses evicts everything that was read from the cluster.
+func (g *ResourceGateway) forgetClusterResponses(clusterID string) {
+	if g.hasResponseCache() && clusterID != "" {
+		g.responseCache.deletePrefix(clusterID + "|")
+	}
+}
+
 // responseCacheDeletePrefix evicts every entry of the selection whose key starts
 // with prefix.
 func (g *ResourceGateway) responseCacheDeletePrefix(selectionKey, prefix string) {

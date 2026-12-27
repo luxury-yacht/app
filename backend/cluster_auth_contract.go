@@ -96,6 +96,9 @@ func (r clusterSubsystemRebuild) run(ctx context.Context) (rebuilt bool) {
 		r.endFailed(ctx, newClients)
 		return false
 	}
+	if newClients.permissionsUnannounced {
+		r.refresh.announcePermissions(newClients)
+	}
 	r.refresh.logger.Info(fmt.Sprintf("Successfully rebuilt subsystem for cluster %s", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 	return true
 }
@@ -118,7 +121,7 @@ func (r *clusterSubsystemRebuild) build(ctx context.Context) (*clusterClients, *
 // kubeconfig: the user has replaced what they use, and the report of the edit may have
 // come and gone while this work was applying it.
 func (r clusterSubsystemRebuild) endFailed(ctx context.Context, latest *clusterClients) {
-	if r.edited() && !errors.Is(ctx.Err(), context.Canceled) {
+	if r.edited() && !clusterOperationCancelled(ctx) {
 		r.refresh.teardownClusterSubsystem(r.clusterID)
 	}
 	r.holdForReconnect(latest)
@@ -126,7 +129,7 @@ func (r clusterSubsystemRebuild) endFailed(ctx context.Context, latest *clusterC
 
 // edited reports whether the kubeconfig changed since the clients in use were built.
 func (r clusterSubsystemRebuild) edited() bool {
-	return r.entries != "" && r.entries != r.oldClients.kubeconfigEntries
+	return r.entries != kubeconfigEntries{} && r.entries != r.oldClients.kubeconfigEntries
 }
 
 func (r clusterSubsystemRebuild) activate(newClients *clusterClients, subsystem *system.Subsystem) bool {
@@ -242,7 +245,7 @@ type clusterSubsystemRebuild struct {
 	clusterName string
 	selection   kubeconfigSelection
 	oldClients  *clusterClients
-	entries     string // what the kubeconfig said when this work read it
+	entries     kubeconfigEntries // what the kubeconfig said when this work read it
 	failures    *clusterRebuildFailures
 }
 
@@ -289,7 +292,12 @@ func (r *clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterC
 		r.reportBuildError("clients", err)
 		return nil, false
 	}
+	if (r.entries == kubeconfigEntries{}) {
+		// A file that it names has appeared since, or the clients could not be built.
+		r.entries = r.refresh.clusterRuntime.recordKubeconfigEntries(r.selection)
+	}
 	clients.kubeconfigEntries = r.entries
+	clients.permissionsUnannounced = r.edited() || r.oldClients.permissionsUnannounced
 	if clusterClientsAuthInvalid(clients) {
 		r.refresh.logger.Warn(fmt.Sprintf("Skipping subsystem rebuild for cluster %s: auth not valid after client rebuild", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return nil, false

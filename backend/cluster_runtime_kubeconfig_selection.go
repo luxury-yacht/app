@@ -78,19 +78,22 @@ func clusterMetaForSelection(selection kubeconfigSelection) ClusterMeta {
 
 // recordKubeconfigEntries remembers and returns what the clients that are about to be
 // built read. It returns nothing for a kubeconfig that cannot be read now.
-func (m *ClusterRuntimeManager) recordKubeconfigEntries(selection kubeconfigSelection) string {
+func (m *ClusterRuntimeManager) recordKubeconfigEntries(selection kubeconfigSelection) kubeconfigEntries {
+	m.kubeconfigReadMu.Lock()
+	defer m.kubeconfigReadMu.Unlock()
 	clusterID := clusterMetaForSelection(selection).ID
-	entries, err := kubeconfigEntries(selection)
+	entries, err := readKubeconfigEntries(selection)
 	if err != nil {
 		m.forgetKubeconfigEntries(clusterID)
-		return ""
+		return kubeconfigEntries{}
 	}
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
 	if m.kubeconfigEntries == nil {
-		m.kubeconfigEntries = make(map[string]string)
+		m.kubeconfigEntries = make(map[string]kubeconfigEntries)
 	}
 	m.kubeconfigEntries[clusterID] = entries
+	m.setActionEntriesLocked(clusterID, entries)
 	return entries
 }
 
@@ -99,6 +102,35 @@ func (m *ClusterRuntimeManager) forgetKubeconfigEntries(clusterID string) {
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
 	delete(m.kubeconfigEntries, clusterID)
+}
+
+func (m *ClusterRuntimeManager) setActionEntriesLocked(clusterID string, entries kubeconfigEntries) {
+	if m.actionEntries == nil {
+		m.actionEntries = make(map[string]kubeconfigEntries)
+	}
+	m.actionEntries[clusterID] = entries
+}
+
+// holdActions makes actions on a cluster wait for clients that use its kubeconfig as it
+// is now. Older ones could reach another cluster, or use another account, than the user
+// means. Work that ends meanwhile can install such clients, so this holds for the
+// cluster, whatever clients it has.
+func (m *ClusterRuntimeManager) holdActions(selection kubeconfigSelection) {
+	m.kubeconfigReadMu.Lock()
+	defer m.kubeconfigReadMu.Unlock()
+	entries, _ := readKubeconfigEntries(selection)
+	m.clusterClientsMu.Lock()
+	defer m.clusterClientsMu.Unlock()
+	m.setActionEntriesLocked(clusterMetaForSelection(selection).ID, entries)
+}
+
+// clusterClientsForAction also reports whether actions have to wait for new clients.
+func (m *ClusterRuntimeManager) clusterClientsForAction(clusterID string) (clients *clusterClients, wait bool) {
+	m.clusterClientsMu.Lock()
+	defer m.clusterClientsMu.Unlock()
+	clients = m.clusterClients[clusterID]
+	entries, known := m.actionEntries[clusterID]
+	return clients, clients != nil && known && entries != clients.kubeconfigEntries
 }
 
 // clientsAreOutdated reports whether work has read other kubeconfig entries than these
@@ -112,13 +144,20 @@ func (m *ClusterRuntimeManager) clientsAreOutdated(clusterID string, clients *cl
 }
 
 // kubeconfigEntriesUnchanged reports whether the latest clients of the cluster, or the
-// ones being built, already use its kubeconfig as it is now.
+// ones being built, already use its kubeconfig as it is now. Actions wait from here on if
+// it names another server, or cannot be read, and no longer once the user has undone
+// that. Other credentials alone hold up nothing yet: a login helper can write new ones
+// each time the cluster connects.
 func (m *ClusterRuntimeManager) kubeconfigEntriesUnchanged(selection kubeconfigSelection) bool {
-	entries, err := kubeconfigEntries(selection)
-	if err != nil {
-		return false
-	}
+	m.kubeconfigReadMu.Lock()
+	defer m.kubeconfigReadMu.Unlock()
+	entries, err := readKubeconfigEntries(selection)
+	clusterID := clusterMetaForSelection(selection).ID
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
-	return m.kubeconfigEntries[clusterMetaForSelection(selection).ID] == entries
+	unchanged := err == nil && m.kubeconfigEntries[clusterID] == entries
+	if unchanged || err != nil || entries.server != m.actionEntries[clusterID].server {
+		m.setActionEntriesLocked(clusterID, entries)
+	}
+	return unchanged
 }

@@ -93,6 +93,30 @@ describe('validateYamlDraft', () => {
     });
   });
 
+  // The library reads these without an error and throws when asked for the values.
+  it.each([
+    ['an unquoted wildcard', 'spec:\n  rules:\n    - host: *.example.com\n', 7, 13],
+    ['an alias used before its anchor', 'spec:\n  a: *x\n  b: &x 1\n', 6, 6],
+    ['a merge of text', 'spec:\n  a: 1\n  <<: text\n', 7, 3],
+    ['a merge of a list of text', 'spec:\n  <<: [text]\n', 6, 3],
+    ['a merge of an alias to text', 'spec:\n  a: &x text\n  b:\n    <<: *x\n', 8, 5],
+  ])('refuses %s, naming where', (_what, spec, line, column) => {
+    const result = validateYamlDraft(
+      `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n${spec}`,
+      baseIdentity
+    );
+
+    expect(result).toMatchObject({
+      isValid: false,
+      message: expect.stringContaining(`Invalid YAML at line ${line}, column ${column}: `),
+    });
+  });
+
+  it('refuses text that repeats an alias too often to read', () => {
+    const yaml = `${baseYaml}  a: &x [1]\n  b: [${'*x, '.repeat(200)}]\n`;
+    expect(validateYamlDraft(yaml, baseIdentity).isValid).toBe(false);
+  });
+
   // A custom resource may allow null in a list, and shows it written out.
   it('accepts a null written out in a list, and other empty values', () => {
     const yaml = `${baseYaml}  allowed: [a, null, ~, ""]\n  empty: []\n  unset:\n`;

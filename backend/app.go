@@ -189,20 +189,21 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		NodeMaintenanceStore: nodeMaintenanceStore,
 		SettingsBridge:       refreshSettings,
 	})
-	workspace := newWorkspaceCoordinator(WorkspaceCoordinatorDependencies{
-		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace, Refresh: refresh,
-		Preferences: preferences, Operations: operations, Logger: appLogs.Logger(),
-		Context: signals.CtxOrBackground, RuntimeAvailable: signals.runtimeAvailable, EmitEvent: signals.emitEvent,
-		IsWorkspaceWindow: isWorkspaceWindow,
-	})
 	favorites := NewFavoritesService()
 	uiState := NewUIStateStore()
-	staticState := newStaticAppStateCleaner("luxury-yacht")
-	// MIGRATION: delete savedData, MigrateFavorites and MigrateSavedData here.
+	// MIGRATION: delete savedData, MigrateFoundClusters, MigrateFavorites and
+	// MigrateSavedData here.
 	savedData := &savedDataMigration{
 		logger: appLogs.Logger(), clusterRuntime: clusterRuntime,
 		preferences: preferences, favorites: favorites, uiState: uiState,
 	}
+	workspace := newWorkspaceCoordinator(WorkspaceCoordinatorDependencies{
+		ClusterRuntime: clusterRuntime, ClusterWorkspace: clusterWorkspace, Refresh: refresh,
+		Preferences: preferences, Operations: operations, Logger: appLogs.Logger(),
+		Context: signals.CtxOrBackground, RuntimeAvailable: signals.runtimeAvailable, EmitEvent: signals.emitEvent,
+		IsWorkspaceWindow: isWorkspaceWindow, MigrateFoundClusters: savedData.convertFoundClusters,
+	})
+	staticState := newStaticAppStateCleaner("luxury-yacht")
 	dataManagement := NewDataManagementCoordinator(DataManagementDependencies{
 		Preferences: preferences, Favorites: favorites, UIState: uiState,
 		Updates: updates, StaticState: staticState,

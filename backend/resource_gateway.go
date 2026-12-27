@@ -6,7 +6,6 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/luxury-yacht/app/backend/capabilities"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
@@ -158,7 +157,7 @@ type ResourceGateway struct {
 
 	responseCache *responseCache
 	ssrrCachesMu  sync.Mutex
-	ssrrCaches    map[string]*capabilities.SSRRCache
+	ssrrCaches    map[string]clusterRules
 
 	// openAPIClientFn returns a cluster's OpenAPI v3 client; tests replace it.
 	openAPIClientFn func(common.Dependencies) (openapi.Client, error)
@@ -198,7 +197,7 @@ func newResourceGateway(dependencies resourceGatewayDependencies) *ResourceGatew
 		openAPIClientFn: func(deps common.Dependencies) (openapi.Client, error) {
 			return clusterOpenAPIClient(deps, explainDocuments)
 		},
-		ssrrCaches: make(map[string]*capabilities.SSRRCache),
+		ssrrCaches: make(map[string]clusterRules),
 	}
 }
 
@@ -281,5 +280,5 @@ func (g *ResourceGateway) clearCaches() {
 		return
 	}
 	g.responseCache.clear()
-	g.ClearAllSSRRCaches()
+	g.clearClusterRules()
 }

@@ -325,6 +325,32 @@ func TestCronJobReportsOnlyJobsThatFailed(t *testing.T) {
 	}
 }
 
+// Kubernetes also refuses an Indexed Job whose name with its highest index at the
+// end does not fit into a pod's host name, of 63 characters.
+func TestTriggerManualJobLeavesRoomForTheIndex(t *testing.T) {
+	cronJob := testsupport.CronJobFixture("default", "an-indexed-cronjob-with-a-longish-name")
+	indexed, completions := batchv1.IndexedCompletion, int32(1000)
+	cronJob.Spec.JobTemplate.Spec.CompletionMode = &indexed
+	cronJob.Spec.JobTemplate.Spec.Completions = &completions
+	created, err := cronjob.TriggerManualJob(context.Background(), cgofake.NewClientset(cronJob), "default", cronJob.Name)
+	require.NoError(t, err)
+	require.Empty(t, validation.IsDNS1123Label(created+"-999"), created)
+}
+
+// Two clicks in one second, or two CronJobs whose long names begin alike, must each
+// start a Job.
+func TestTriggersInTheSameSecondEachStartAJob(t *testing.T) {
+	const begin = "a-cronjob-with-a-name-as-long-as-kubernetes-allo"
+	client := cgofake.NewClientset(testsupport.CronJobFixture("default", begin+"ws-1"), testsupport.CronJobFixture("default", begin+"ws-2"))
+	for _, name := range []string{begin + "ws-1", begin + "ws-1", begin + "ws-2"} {
+		_, err := cronjob.TriggerManualJob(context.Background(), client, "default", name)
+		require.NoError(t, err)
+	}
+	jobs, err := client.BatchV1().Jobs("default").List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 3)
+}
+
 // Job names become a pod label, which holds 63 characters. CronJob names go to 52.
 func TestTriggerManualJobKeepsLongNamesValid(t *testing.T) {
 	for _, name := range []string{"nightly", "a-cronjob-with-a-name-as-long-as-kubernetes-allows52", "cronjob-name-whose-cut-would-end-on-a-da-sh-character"[:52]} {

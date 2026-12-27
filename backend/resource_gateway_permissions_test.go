@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/capabilities"
+	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
@@ -74,8 +75,8 @@ func TestQueryPermissions_FetchesNamespaceSSRRsConcurrently(t *testing.T) {
 	}
 
 	gateway := newPermissionResourceFixture(clusterID, "Concurrent", client, nil).gateway
-	gateway.ssrrCaches = map[string]*capabilities.SSRRCache{
-		clusterID: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil),
+	gateway.ssrrCaches = map[string]clusterRules{
+		clusterID: {client: client, cache: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil)},
 	}
 
 	queries := make([]capabilities.PermissionQuery, 0, namespaceCount)
@@ -136,8 +137,8 @@ func TestQueryPermissions_UsesConfiguredSSRRFetchConcurrency(t *testing.T) {
 
 	gateway := newPermissionResourceFixture(clusterID, "Serial", client, nil).gateway
 	gateway.permissionFetchPolicy.SetPermissionFetchConcurrency(1)
-	gateway.ssrrCaches = map[string]*capabilities.SSRRCache{
-		clusterID: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil),
+	gateway.ssrrCaches = map[string]clusterRules{
+		clusterID: {client: client, cache: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil)},
 	}
 
 	queries := make([]capabilities.PermissionQuery, 0, namespaceCount)
@@ -163,6 +164,37 @@ func TestQueryPermissions_UsesConfiguredSSRRFetchConcurrency(t *testing.T) {
 	if maxActive.Load() != 1 {
 		t.Fatalf("expected SSRR fetch concurrency cap of 1, max active fetches was %d", maxActive.Load())
 	}
+}
+
+// Another login, or edited credentials, give the cluster new clients. What the account
+// before was denied says nothing about this one.
+func TestQueryPermissions_AsksAgainWithNewClients(t *testing.T) {
+	const clusterID = "cluster-edited"
+	clientFor := func(verbs ...string) *clusterClients {
+		client := cgofake.NewClientset()
+		client.Fake.PrependReactor("create", "selfsubjectrulesreviews", func(action cgotesting.Action) (bool, runtime.Object, error) {
+			review := action.(cgotesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectRulesReview)
+			review.Status = authorizationv1.SubjectRulesReviewStatus{ResourceRules: []authorizationv1.ResourceRule{
+				{Verbs: verbs, APIGroups: []string{""}, Resources: []string{"pods"}},
+			}}
+			return true, review, nil
+		})
+		return &clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Edited"}, kubeconfigPath: "/path", kubeconfigContext: "ctx", client: client}
+	}
+	fixture := newResourceGatewayFixture()
+	canDelete := func() bool {
+		response, err := fixture.gateway.QueryPermissions([]capabilities.PermissionQuery{{
+			ID: "delete", ClusterId: clusterID, Version: "v1", ResourceKind: "Pod", Verb: "delete", Namespace: "default",
+		}})
+		require.NoError(t, err)
+		return response.Results[0].Allowed
+	}
+	fixture.setCluster(clusterID, clientFor("list"))
+	require.False(t, canDelete())
+
+	fixture.setCluster(clusterID, clientFor("list", "delete"))
+
+	require.True(t, canDelete())
 }
 
 func TestQueryPermissions_ValidationErrors(t *testing.T) {

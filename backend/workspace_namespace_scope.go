@@ -2,7 +2,6 @@ package backend
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -117,7 +116,7 @@ func (a *WorkspaceCoordinator) markScopeRebuildStarted(clusterID string) {
 func (a *WorkspaceCoordinator) performClusterScopeRebuild(ctx context.Context, clusterID string) {
 	a.refresh.teardownClusterSubsystem(clusterID)
 	a.refresh.rebuildClusterSubsystem(ctx, clusterID)
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if clusterOperationCancelled(ctx) {
 		// The tab was closed, and a revision would outlive it.
 		return
 	}

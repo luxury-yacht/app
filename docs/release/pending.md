@@ -18,6 +18,7 @@
   - An unreachable cluster is no longer shown as connected. Its status now says the app is trying to reconnect.
   - Clusters no longer get stuck on "connecting" or "Loading namespaces".
   - Changes to kubeconfig files are always picked up, and a missing or unreadable one no longer stops you opening or closing other clusters.
+  - After you point a kubeconfig at another server or account, actions no longer reach the old one, and lists the old account couldn't read load by themselves.
 - Tables stay up to date, sort correctly, and remember your layout.
   - Gateway API and custom resources no longer go missing while they're being installed or upgraded.
   - Objects from the old server no longer stay in the tables after you point a kubeconfig at a new one.
@@ -34,10 +35,11 @@
   - Saving no longer undoes someone else's changes to a PodDisruptionBudget's selector, or removes labels they added when you delete your last one.
   - When you both changed a field, you can pick their value even after deleting the block it's in, and picking yours again restores what you had.
   - Unfinished list entries are pointed out instead of saved, and errors point to the right line.
+  - Text such as an unquoted `*.example.com` shows an error instead of breaking the editor.
   - There are fewer false warnings, and large objects open faster.
 - Workload and node actions are more reliable.
   - Rolling back a StatefulSet during a rollout offers the right revision.
-  - "Trigger now" works for CronJobs with long names.
+  - "Trigger now" works for CronJobs with long names, and more than once in the same second.
   - Confirmation dialogs show when an action is running, can't be confirmed twice, and always use the cluster's name.
   - Cordoning one node no longer closes another node's dialog.
 - Windows, tabs, and workspaces

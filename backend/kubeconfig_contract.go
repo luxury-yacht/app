@@ -291,28 +291,35 @@ func inspectKubeconfigFile(path string) kubeconfigFileInspection {
 	return kubeconfigFileInspection{contexts: contexts}
 }
 
-// kubeconfigEntries returns a digest of what a kubeconfig says about one cluster: its
-// context, server and user, with the certificate authority that the server's file holds.
-// A client certificate counts by its file name: tools renew it, and client-go reads it
-// again by itself. A kubeconfig that names a missing file is not complete yet.
-func kubeconfigEntries(selection kubeconfigSelection) (string, error) {
+// kubeconfigEntries holds digests of what a kubeconfig says about one cluster: how to
+// reach its server, and everything. It is empty for a kubeconfig that cannot be read.
+type kubeconfigEntries struct{ server, all [sha256.Size]byte }
+
+// readKubeconfigEntries reads a cluster's context, server and user, with the certificate
+// authority that the server's file holds. A client certificate counts by its file name:
+// tools renew it, and client-go reads it again by itself. A kubeconfig that names a
+// missing file is not complete yet.
+func readKubeconfigEntries(selection kubeconfigSelection) (kubeconfigEntries, error) {
 	config, err := clientcmd.LoadFromFile(selection.Path)
 	if err != nil {
-		return "", err
+		return kubeconfigEntries{}, err
 	}
 	config.CurrentContext = selection.Context
 	if err := clientcmdapi.MinifyConfig(config); err != nil {
-		return "", err
+		return kubeconfigEntries{}, err
 	}
 	users := config.DeepCopy().AuthInfos
 	if err := clientcmdapi.FlattenConfig(config); err != nil {
-		return "", err
+		return kubeconfigEntries{}, err
 	}
 	config.AuthInfos = users
-	content, err := clientcmd.Write(*config)
+	server, err := clientcmd.Write(clientcmdapi.Config{Clusters: config.Clusters})
 	if err != nil {
-		return "", err
+		return kubeconfigEntries{}, err
 	}
-	digest := sha256.Sum256(content)
-	return string(digest[:]), nil
+	all, err := clientcmd.Write(*config)
+	if err != nil {
+		return kubeconfigEntries{}, err
+	}
+	return kubeconfigEntries{server: sha256.Sum256(server), all: sha256.Sum256(all)}, nil
 }

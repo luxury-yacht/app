@@ -123,13 +123,6 @@ describe('drainNodeModalModel', () => {
     expect(resolveDrainCancelPermissionReason(undefined)).toBeNull();
     expect(
       resolveDrainCancelPermissionReason({
-        nodeMutation: pending,
-        podEvictionCreate: allowed,
-        podDelete: allowed,
-      })
-    ).toBe('Checking Node maintenance permissions…');
-    expect(
-      resolveDrainCancelPermissionReason({
         nodeMutation: denied,
         podEvictionCreate: allowed,
         podDelete: allowed,
@@ -140,6 +133,17 @@ describe('drainNodeModalModel', () => {
         nodeMutation: allowed,
         podEvictionCreate: allowed,
         podDelete: allowed,
+      })
+    ).toBeNull();
+  });
+
+  // A cluster that is reconnecting answers no permission check, while the drain goes on.
+  it('lets a running drain be canceled while the permission is not known', () => {
+    expect(
+      resolveDrainCancelPermissionReason({
+        nodeMutation: pending,
+        podEvictionCreate: pending,
+        podDelete: pending,
       })
     ).toBeNull();
   });

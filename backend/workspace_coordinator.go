@@ -30,6 +30,7 @@ type workspaceClusterRuntime interface {
 	desiredClusterClientSelections([]kubeconfigSelection) map[string]kubeconfigSelection
 	discoverableKubeconfigSelections() map[kubeconfigSelectionKey]struct{}
 	endClusterOperations(string)
+	holdActions(kubeconfigSelection)
 	kubeconfigEntriesUnchanged(kubeconfigSelection) bool
 	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
 	getTransportState(string) *transportFailureState
@@ -102,6 +103,7 @@ type WorkspaceCoordinator struct {
 	context               func() context.Context
 	runtimeAvailableFn    func() bool
 	isWorkspaceWindowFn   func(string) bool
+	migrateFoundClusters  func() // MIGRATION: delete with saved_data_migration.go.
 	emitEventFn           func(string, ...interface{})
 	kubeClientInitializer func(context.Context) error
 
@@ -172,6 +174,8 @@ type WorkspaceCoordinatorDependencies struct {
 	RuntimeAvailable  func() bool
 	IsWorkspaceWindow func(string) bool
 	EmitEvent         func(string, ...interface{})
+	// MIGRATION: delete with saved_data_migration.go. Nil has nothing to convert.
+	MigrateFoundClusters func()
 }
 
 func newWorkspaceCoordinator(dependencies WorkspaceCoordinatorDependencies) *WorkspaceCoordinator {
@@ -189,6 +193,12 @@ func newWorkspaceCoordinator(dependencies WorkspaceCoordinatorDependencies) *Wor
 		emitEventFn:         dependencies.EmitEvent,
 		workspaceSelections: make(map[string][]string),
 		clusterIntentLatest: make(map[clusterRuntimeIntentKey]uint64),
+		// MIGRATION: delete with saved_data_migration.go.
+		migrateFoundClusters: dependencies.MigrateFoundClusters,
+	}
+	// MIGRATION: delete with saved_data_migration.go.
+	if workspace.migrateFoundClusters == nil {
+		workspace.migrateFoundClusters = func() {}
 	}
 	return workspace
 }

@@ -16,8 +16,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/system"
+	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/tools/clientcmd"
@@ -311,6 +315,8 @@ func TestFailedRebuildKeepsTheDataServices(t *testing.T) {
 				work(f, id)
 				require.Same(t, serving, f.Refresh.getRefreshSubsystem(id))
 				f.requireServed("open")
+				_, err := f.actionServer("open")
+				require.NoError(t, err)
 			})
 		}
 	}
@@ -605,4 +611,399 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 			require.Equal(t, test.same, runtime.kubeconfigEntriesUnchanged(selection))
 		})
 	}
+}
+
+// actionServer returns the server that an action on the cluster would reach. Clients
+// built without a server have none.
+func (f *kubeconfigRecoveryFixture) actionServer(name string) (string, error) {
+	deps, _, err := f.ClusterRuntime.ResolveClusterDependencies(clusterIDOf(f.tab(name)))
+	if err != nil {
+		return "", err
+	}
+	if deps.RestConfig == nil {
+		return "", nil
+	}
+	return deps.RestConfig.Host, nil
+}
+
+func (f *kubeconfigRecoveryFixture) requireActionsWait(name string) {
+	f.t.Helper()
+	_, err := f.actionServer(name)
+	require.Error(f.t, err, "an action would reach the server that the user replaced")
+	require.Equal(f.t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
+	// transientPermissionErrors.ts knows by these words that this denies nothing.
+	require.Regexp(f.t, `\bcluster\b.*\bnot active\b`, err.Error())
+}
+
+// The user has replaced the server, so a save from an open editor, or any other action,
+// must not reach the old one, however long the new one takes to be usable.
+func TestActionsNeverReachTheServerThatAnEditReplaced(t *testing.T) {
+	for name, needsCertificate := range map[string]bool{"while the new one loads": false, "while the new one cannot be used": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newKubeconfigRecoveryFixture(t, "edited")
+			old, next := newAnsweringServer(t, http.StatusServiceUnavailable), newAnsweringServer(t, http.StatusServiceUnavailable)
+			old.answers.Store(true)
+			next.answers.Store(true)
+			f.pointAt("edited", old.Server)
+			services := f.gateDataServices()
+			require.Nil(t, f.open("edited"))
+			f.requireServed("edited")
+			f.settle()
+			t.Cleanup(f.clients("edited").authManager.Shutdown)
+			server, err := f.actionServer("edited")
+			require.NoError(t, err)
+			require.Equal(t, old.URL, server)
+			require.Equal(t, "edited", <-services.started)
+
+			hold := make(chan struct{})
+			load := sync.OnceFunc(func() { close(hold) })
+			t.Cleanup(load)
+			services.setHold("edited", hold)
+			f.rewrite("edited", func(content *clientcmdapi.Config) {
+				cluster := content.Clusters["test-cluster"]
+				cluster.Server = next.URL
+				if needsCertificate {
+					cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority = false, "ca.crt"
+				}
+			})
+			f.Workspace.handleKubeconfigChange([]string{f.path("edited")})
+			if needsCertificate {
+				f.settle()
+				f.reconnectAttempts()()
+				f.requireActionsWait("edited")
+				require.NoError(t, os.WriteFile(filepath.Join(f.dir, "ca.crt"), testCertificate(t), 0o600))
+				load()
+				f.reconnectAttempts()()
+			} else {
+				require.Equal(t, "edited", <-services.started)
+				f.requireActionsWait("edited")
+				load()
+			}
+
+			f.requireServed("edited")
+			server, err = f.actionServer("edited")
+			require.NoError(t, err)
+			require.Equal(t, next.URL, server)
+			f.settle()
+		})
+	}
+}
+
+// pointAtServer edits the server, and the file with its certificate authority if it
+// names one, and reports the edit.
+func (f *kubeconfigRecoveryFixture) pointAtServer(name, server, authority string) {
+	f.t.Helper()
+	f.rewrite(name, func(content *clientcmdapi.Config) {
+		cluster := content.Clusters["test-cluster"]
+		cluster.Server, cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority = server, authority == "", authority
+	})
+	f.Workspace.handleKubeconfigChange([]string{f.path(name)})
+}
+
+// openOnServer opens a cluster whose data services the test controls.
+func (f *kubeconfigRecoveryFixture) openOnServer(name string) (*dataServiceGate, *answeringServer) {
+	f.t.Helper()
+	server := newAnsweringServer(f.t, http.StatusServiceUnavailable)
+	server.answers.Store(true)
+	f.pointAt(name, server.Server)
+	services := f.gateDataServices()
+	require.Nil(f.t, f.open(name))
+	f.requireServed(name)
+	f.settle()
+	f.t.Cleanup(f.clients(name).authManager.Shutdown)
+	require.Equal(f.t, name, <-services.started)
+	return services, server
+}
+
+// Other work for the cluster can end after an edit and connect to the server it read
+// before. Actions must not reach that one either.
+func TestActionsWaitForAnEditThatOtherWorkHasNotRead(t *testing.T) {
+	for name, begin := range map[string]func(f *kubeconfigRecoveryFixture, id string){
+		"an earlier edit loads": func(f *kubeconfigRecoveryFixture, _ string) {
+			server := newAnsweringServer(f.t, http.StatusServiceUnavailable)
+			server.answers.Store(true)
+			f.pointAtServer("edited", server.URL, "")
+			// As long after that edit as a user needs for the next one.
+			f.Workspace.kubeconfigChangesMu.Lock()
+			defer f.Workspace.kubeconfigChangesMu.Unlock()
+			f.Workspace.kubeconfigChanges = nil
+		},
+		"the namespaces change": func(f *kubeconfigRecoveryFixture, id string) { f.Workspace.requestClusterScopeRebuild(id) },
+		"it reconnects": func(f *kubeconfigRecoveryFixture, id string) {
+			f.Refresh.teardownClusterSubsystem(id)
+			f.ClusterRuntime.setClusterLifecycleState(id, ClusterStateReconnecting)
+			attempt := f.reconnectAttempts()
+			var attempts sync.WaitGroup
+			attempts.Go(attempt)
+			f.t.Cleanup(attempts.Wait)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKubeconfigRecoveryFixture(t, "edited")
+			services, _ := f.openOnServer("edited")
+			hold := make(chan struct{})
+			load := sync.OnceFunc(func() { close(hold) })
+			t.Cleanup(load)
+			services.setHold("edited", hold)
+			begin(f, clusterIDOf(f.tab("edited")))
+			require.Equal(t, "edited", <-services.started)
+
+			next := newAnsweringServer(t, http.StatusServiceUnavailable)
+			next.answers.Store(true)
+			f.pointAtServer("edited", next.URL, "ca.crt")
+			load()
+			f.settle()
+			for range 2 {
+				f.requireActionsWait("edited")
+				f.reconnectAttempts()()
+			}
+
+			require.NoError(t, os.WriteFile(filepath.Join(f.dir, "ca.crt"), testCertificate(t), 0o600))
+			f.reconnectAttempts()()
+			f.requireServed("edited")
+			server, err := f.actionServer("edited")
+			require.NoError(t, err)
+			require.Equal(t, next.URL, server)
+			f.settle()
+		})
+	}
+}
+
+// Edits that follow each other closely are applied later, but the user has replaced the
+// server already.
+func TestActionsWaitForAnEditThatIsAppliedLater(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	f.openOnServer("edited")
+	second := newAnsweringServer(t, http.StatusServiceUnavailable)
+	second.answers.Store(true)
+	f.pointAtServer("edited", second.URL, "")
+	f.settle()
+	f.requireServed("edited")
+
+	f.pointAtServer("edited", "https://third.invalid", "")
+	f.requireActionsWait("edited")
+
+	// Undoing it needs no new connection.
+	f.pointAtServer("edited", second.URL, "")
+	server, err := f.actionServer("edited")
+	require.NoError(t, err)
+	require.Equal(t, second.URL, server)
+
+	// A login helper can write its token each time the cluster connects.
+	f.edit("edited")
+	_, err = f.actionServer("edited")
+	require.NoError(t, err)
+	f.settle()
+}
+
+// A drain keeps evicting pods on the server where it began, so it must be possible to
+// stop it whatever has become of the kubeconfig.
+func TestRunningDrainCanBeCancelledWhileActionsWait(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	require.Nil(t, f.open("edited"))
+	f.requireServed("edited")
+	f.settle()
+	id, drains := clusterIDOf(f.tab("edited")), nodemaintenance.NewStore(5)
+	operations := newApplicationOperationsCoordinator(f.ClusterRuntime, nil, drains, context.Background, nil, nil)
+	job := drains.StartDrainForCluster("node-1", restypes.DrainNodeOptions{}, id, "edited")
+	stopped := false
+	drains.RegisterCancel(job.ID, func() { stopped = true })
+	f.pointAtServer("edited", "https://next.invalid", "missing.crt")
+	f.settle()
+	f.requireActionsWait("edited")
+
+	require.NoError(t, operations.CancelDrainNodeJob(id, job.ID))
+	require.True(t, stopped)
+}
+
+// The new connection can take longer than a broken port forward keeps trying.
+func TestPortForwardWaitsForAnEditedCluster(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "edited")
+		require.Nil(t, f.open("edited"))
+		f.settle()
+		f.requireServed("edited")
+		f.pointAtServer("edited", "https://next.invalid", "missing.crt")
+		f.settle()
+		f.requireActionsWait("edited")
+
+		id := clusterIDOf(f.tab("edited"))
+		operations := newApplicationOperationsCoordinator(f.ClusterRuntime, nil, nodemaintenance.NewStore(5), context.Background, nil, nil)
+		session := &portForwardSessionInternal{
+			PortForwardSession: PortForwardSession{
+				ID: "forward", ClusterID: id, Target: *runtimeOperationTarget(id, "apps", "v1", "Deployment", "default", "web"), Status: PortForwardStatusActive,
+			},
+			stopChan: make(chan struct{}), readyChan: make(chan error, 1),
+		}
+		operations.portForwardSessions = map[string]*portForwardSessionInternal{session.ID: session}
+		go operations.runPortForwarder(t.Context(), session)
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		require.Equal(t, PortForwardStatusReconnecting, session.snapshot().Status)
+		close(session.stopChan)
+		synctest.Wait()
+	})
+}
+
+// A user who undoes an edit that did not work gets back what they had.
+func TestActionsWorkAgainOnceAnEditIsUndone(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	server := newAnsweringServer(t, http.StatusServiceUnavailable)
+	server.answers.Store(true)
+	f.pointAt("edited", server.Server)
+	require.Nil(t, f.open("edited"))
+	f.requireServed("edited")
+	f.settle()
+	t.Cleanup(f.clients("edited").authManager.Shutdown)
+	content, err := os.ReadFile(f.path("edited"))
+	require.NoError(t, err)
+	f.rewrite("edited", func(content *clientcmdapi.Config) {
+		cluster := content.Clusters["test-cluster"]
+		cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority = false, "missing.crt"
+	})
+	f.Workspace.handleKubeconfigChange([]string{f.path("edited")})
+	f.settle()
+	f.requireActionsWait("edited")
+
+	require.NoError(t, os.WriteFile(f.path("edited"), content, 0o600))
+	f.Workspace.applyScheduledKubeconfigChange(f.path("edited"))
+	f.reconnectAttempts()()
+	f.settle()
+	f.requireServed("edited")
+	_, err = f.actionServer("edited")
+	require.NoError(t, err)
+}
+
+// Work that is under way when the edit is reported can take a while to end.
+func TestActionsWaitAlreadyWhileAnEditWaitsForOtherWork(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	require.Nil(t, f.open("edited"))
+	f.requireServed("edited")
+	f.settle()
+	started, work := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(work) })
+	t.Cleanup(finish)
+	go func() {
+		_ = f.ClusterRuntime.runBackgroundClusterOperation(context.Background(), clusterIDOf(f.tab("edited")), func(context.Context) error {
+			close(started)
+			<-work
+			return nil
+		})
+	}()
+	<-started
+
+	f.edit("edited")
+	f.requireActionsWait("edited")
+
+	finish()
+	f.settle()
+	f.requireServed("edited")
+	_, err := f.actionServer("edited")
+	require.NoError(t, err)
+}
+
+// The window dropped every list the old account could not read, and asks for one again
+// only when it hears that the permissions changed.
+func TestEditedCredentialsAnnounceTheirPermissions(t *testing.T) {
+	announcements := func(f *kubeconfigRecoveryFixture) *atomic.Int32 {
+		var count atomic.Int32
+		emit := f.Refresh.emitEventFn
+		f.Refresh.emitEventFn = func(name string, args ...interface{}) {
+			if name == clusterPermissionsChangedEventName {
+				assert.Equal(f.t, []interface{}{ClusterPermissionsChangedEvent{ClusterID: clusterIDOf(f.tab("edited"))}}, args)
+				count.Add(1)
+			}
+			if emit != nil {
+				emit(name, args...)
+			}
+		}
+		return &count
+	}
+	open := func(t *testing.T) (*kubeconfigRecoveryFixture, *dataServiceGate, *atomic.Int32) {
+		f := newKubeconfigRecoveryFixture(t, "edited")
+		services := f.gateDataServices()
+		count := announcements(f)
+		require.Nil(t, f.open("edited"))
+		f.requireServed("edited")
+		f.settle()
+		return f, services, count
+	}
+	t.Run("once they are in use", func(t *testing.T) {
+		f, _, count := open(t)
+		id, gateway := clusterIDOf(f.tab("edited")), f.Refresh.resources.(*ResourceGateway)
+		gateway.responseCacheStore(id, "details", "as the old account saw them", gateway.responseCacheGeneration())
+		_, cached := gateway.responseCacheLookup(id, "details")
+		require.True(t, cached)
+		f.edit("edited")
+		f.settle()
+		f.requireServed("edited")
+		require.EqualValues(t, 1, count.Load())
+		_, cached = gateway.responseCacheLookup(id, "details")
+		require.False(t, cached)
+	})
+	t.Run("once a later attempt succeeds", func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "edited")
+		server := newAnsweringServer(t, http.StatusServiceUnavailable)
+		server.answers.Store(true)
+		f.pointAt("edited", server.Server)
+		services, count := f.gateDataServices(), announcements(f)
+		require.Nil(t, f.open("edited"))
+		f.requireServed("edited")
+		f.settle()
+		t.Cleanup(f.clients("edited").authManager.Shutdown)
+		services.setFailure("edited", errors.New("the server is too busy"))
+		f.edit("edited")
+		f.settle()
+		require.Zero(t, count.Load())
+		services.setFailure("edited", nil)
+		f.reconnectAttempts()()
+		f.requireServed("edited")
+		require.EqualValues(t, 1, count.Load())
+	})
+	// The sidebar starts over on this event, so it must not follow every rebuild.
+	t.Run("but not when nothing was edited", func(t *testing.T) {
+		f, _, count := open(t)
+		require.NoError(t, f.Workspace.rebuildClusterTransport(clusterIDOf(f.tab("edited")), "timeout", nil))
+		f.requireServed("edited")
+		require.Zero(t, count.Load())
+	})
+}
+
+// A login helper cannot be interrupted, so it can outlast the time its connection has.
+// If its tab closes only after that, nobody would ever end what it connects.
+func TestLoginThatEndsAfterItsTimeAndItsTabConnectsNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "slow", "kept")
+		login := make(chan struct{})
+		f.runtime.setGate("slow", login)
+		f.runtime.helper["slow"] = true
+		require.Nil(t, f.open("kept", "slow"))
+		synctest.Wait()
+		time.Sleep(config.ClusterOperationTimeout + time.Second)
+		require.Nil(t, f.open("kept"))
+		synctest.Wait()
+
+		close(login)
+		f.settle()
+		synctest.Wait()
+		require.Nil(t, f.clients("slow"))
+		require.Empty(t, f.state("slow"))
+		f.requireServed("kept")
+	})
+}
+
+// Without a closed tab the same login still connects.
+func TestLoginThatEndsAfterItsTimeStillConnectsAnOpenTab(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "slow")
+		login := make(chan struct{})
+		f.runtime.setGate("slow", login)
+		f.runtime.helper["slow"] = true
+		require.Nil(t, f.open("slow"))
+		synctest.Wait()
+		time.Sleep(config.ClusterOperationTimeout + time.Second)
+		close(login)
+		f.settle()
+		require.NotNil(t, f.clients("slow"))
+	})
 }
