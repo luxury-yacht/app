@@ -34,8 +34,8 @@ type SchemaTag = YAML.CollectionTag | YAML.ScalarTag;
 // large to hold, such as the commit 123e456, as infinity. To the server all
 // three are strings.
 const SERVER_FLOATS = [
-  { example: '1e1', test: /^[-+]?(?:\.[0-9]+|[0-9][0-9_]*(?:\.[0-9_]*)?)[eE][-+]?[0-9]+$/ },
-  { example: '1.0', test: /^[-+]?(?:\.[0-9]+|[0-9][0-9_]*\.[0-9_]*)$/ },
+  { example: '1e1', test: /^[-+]?(?:\.\d+|\d[\d_]*(?:\.[\d_]*)?)[eE][-+]?\d+$/ },
+  { example: '1.0', test: /^[-+]?(?:\.\d+|\d[\d_]*\.[\d_]*)$/ },
 ];
 
 const readFloatsAsTheServer = (tag: SchemaTag): SchemaTag => {

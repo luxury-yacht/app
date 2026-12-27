@@ -94,7 +94,9 @@ func (a *RefreshCoordinator) detachRefreshRuntimeContext() context.CancelFunc {
 	a.refreshDone = nil
 	a.refreshRuntimeStopped = true
 	if cancel == nil {
-		return func() {}
+		return func() {
+			// The refresh lifetime never started, or was already detached.
+		}
 	}
 	return cancel
 }

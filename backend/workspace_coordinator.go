@@ -208,7 +208,9 @@ func newWorkspaceCoordinator(dependencies WorkspaceCoordinatorDependencies) *Wor
 	}
 	// MIGRATION: delete with saved_data_migration.go.
 	if workspace.migrateFoundClusters == nil {
-		workspace.migrateFoundClusters = func() {}
+		workspace.migrateFoundClusters = func() {
+			// Nothing to convert without saved data.
+		}
 	}
 	return workspace
 }

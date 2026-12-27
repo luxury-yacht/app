@@ -223,7 +223,9 @@ func (a *RefreshCoordinator) stopRemainingRefreshGenerationRuntimes() {
 // or partially built subsystem generation. It is generation-aware so stopping
 // a replaced subsystem cannot cancel its routed replacement's revalidator.
 func (a *RefreshCoordinator) stopRefreshGeneration(clusterID string, subsystem *system.Subsystem) {
-	a.stopRefreshGenerationAfter(clusterID, subsystem, func() {})
+	a.stopRefreshGenerationAfter(clusterID, subsystem, func() {
+		// Nothing to save: only teardownSubsystems keeps the tables.
+	})
 }
 
 // stopRefreshGenerationAfter lets save read the tables once they are quiescent, before

@@ -260,10 +260,14 @@ const insertionIndex = (sourceList: unknown[], index: number, targetList: unknow
 };
 
 // A copy of `parent` with one entry set: a list for an index, a map for a key.
-const withEntry = (parent: unknown, key: string | number, value: unknown): unknown =>
-  typeof key === 'number'
-    ? Object.assign(Array.isArray(parent) ? [...parent] : [], { [key]: value })
-    : { ...(isRecord(parent) ? parent : {}), [key]: value };
+const withEntry = (parent: unknown, key: string | number, value: unknown): unknown => {
+  if (typeof key === 'number') {
+    const list: unknown[] = Array.isArray(parent) ? [...parent] : [];
+    list[key] = value;
+    return list;
+  }
+  return { ...(isRecord(parent) ? parent : {}), [key]: value };
+};
 
 // Whether `node` can hold an entry for `key`: an index in a list, a key in a map.
 const holdsEntry = (node: unknown, key: string | number): boolean =>
