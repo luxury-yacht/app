@@ -19,7 +19,9 @@ func (a *ClusterRuntimeManager) resolveKubeconfigSelection(selection string) (ku
 	return parsed, nil
 }
 
-// normalizeKubeconfigSelection ensures a selection has an explicit context when available.
+// normalizeKubeconfigSelection resolves a bare path to its first discovered context.
+// An unnamed context was also saved as a bare path, so check the whole file before
+// choosing a context on the user's behalf.
 func (a *ClusterRuntimeManager) normalizeKubeconfigSelection(selection string) (kubeconfigSelection, error) {
 	parsed, err := parseKubeconfigSelection(selection)
 	if err != nil {
@@ -32,13 +34,20 @@ func (a *ClusterRuntimeManager) normalizeKubeconfigSelection(selection string) (
 	a.discoveryMu.RLock()
 	defer a.discoveryMu.RUnlock()
 	for _, kc := range a.availableKubeconfigs {
-		if kc.Path == parsed.Path {
+		if kc.Path != parsed.Path {
+			continue
+		}
+		if kc.Context == "" {
+			return kubeconfigSelection{}, fmt.Errorf("kubeconfig %s contains an unnamed context, select a context by name", parsed.Path)
+		}
+		if parsed.Context == "" {
 			parsed.Context = kc.Context
-			return parsed, nil
 		}
 	}
-
-	return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found for path: %s", parsed.Path)
+	if parsed.Context == "" {
+		return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found for path: %s", parsed.Path)
+	}
+	return parsed, nil
 }
 
 // validateKubeconfigSelection ensures the selection matches a discovered kubeconfig context.

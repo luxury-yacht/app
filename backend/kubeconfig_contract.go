@@ -327,6 +327,10 @@ type kubeconfigReading struct {
 // refuses, and a context for which kubectl asks for a login. kubectl looks at the login
 // only for a server that uses TLS, so one behind "kubectl proxy" needs none.
 func confirmContextUsable(config *clientcmdapi.Config, name string) error {
+	// client-go treats an empty context name as a request for the current context.
+	if name == "" {
+		return errors.New("kubeconfig context must have a name")
+	}
 	selected, exists := config.Contexts[name]
 	if !exists {
 		return fmt.Errorf("context %q is not in this kubeconfig", name)
@@ -352,14 +356,11 @@ func readKubeconfig(selection kubeconfigSelection) kubeconfigReading {
 	if reading.config, reading.err = loadKubeconfigFile(selection.Path); reading.err != nil {
 		return reading
 	}
-	if selection.Context != "" {
-		reading.config.CurrentContext = selection.Context
-	}
-	selected := reading.config.CurrentContext
-	if reading.err = confirmContextUsable(reading.config, selected); reading.err != nil {
+	if reading.err = confirmContextUsable(reading.config, selection.Context); reading.err != nil {
 		return reading
 	}
-	keepEntriesOfContext(reading.config, selected)
+	reading.config.CurrentContext = selection.Context
+	keepEntriesOfContext(reading.config, selection.Context)
 	reading.entries, reading.err = kubeconfigEntriesOf(reading.config)
 	return reading
 }

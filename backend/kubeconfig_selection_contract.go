@@ -18,17 +18,17 @@ type kubeconfigSelection struct {
 // colons and slashes too, so only a character that no path can contain tells them apart.
 const colonPathDelimiter = "\x00"
 
-// splitSelectionParts separates a selection into path/context, preserving Windows drive
-// letters. Both can start or end in a space.
-func splitSelectionParts(selection string) (path, context string) {
+// splitSelectionParts distinguishes a bare path from an explicitly empty context,
+// preserving Windows drive letters and spaces in both names.
+func splitSelectionParts(selection string) (path, context string, hasDelimiter bool) {
 	if path, context, found := strings.Cut(selection, colonPathDelimiter); found {
-		return path, context
+		return path, context, true
 	}
 	delimiter := selectionDelimiterIndex(selection)
 	if delimiter == -1 {
-		return selection, ""
+		return selection, "", false
 	}
-	return selection[:delimiter], selection[delimiter+1:]
+	return selection[:delimiter], selection[delimiter+1:], true
 }
 
 // selectionDelimiterIndex finds the path/context delimiter while skipping Windows drive prefixes.
@@ -75,10 +75,13 @@ func parseKubeconfigSelection(selection string) (kubeconfigSelection, error) {
 		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection is empty"))
 	}
 
-	path, ctx := splitSelectionParts(selection)
+	path, ctx, hasDelimiter := splitSelectionParts(selection)
 	parsed := kubeconfigSelection{Path: path, Context: ctx, Raw: selection}
 	if strings.TrimSpace(parsed.Path) == "" {
 		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing path"))
+	}
+	if hasDelimiter && ctx == "" {
+		return kubeconfigSelection{}, errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing context"))
 	}
 	return parsed, nil
 }

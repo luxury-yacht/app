@@ -140,6 +140,32 @@ func TestStartupClusterConnectionFailsWithInvalidSelection(t *testing.T) {
 	require.Error(t, err, "startup connection should fail with invalid kubeconfig path")
 }
 
+func TestWorkspaceNeverSubstitutesAnotherClusterForAnUnnamedContext(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
+		{Path: "/tmp/mixed", Context: "prod"},
+		{Path: "/tmp/mixed", Context: "", Invalid: true},
+		{Path: "/tmp/unnamed", Context: "", Invalid: true},
+		{Path: "/tmp/team:a", Context: "dev"},
+		{Path: "/tmp/other", Context: "dev"},
+	}
+	// A saved unnamed context could be just the path. An explicit empty
+	// context must also fail if the file has since been fixed.
+	invalid := []string{"/tmp/mixed", "/tmp/unnamed", "/tmp/other:", "/tmp/team:a\x00"}
+	app.Preferences.appSettings = getDefaultAppSettings()
+	app.Preferences.SetSelectedKubeconfigsSnapshot(append(invalid, "/tmp/other"))
+	app.Workspace.restoreKubeconfigSelection()
+	require.Equal(t, []string{"/tmp/other:dev"}, app.Workspace.GetSelectedKubeconfigs())
+
+	for _, selection := range invalid {
+		_, err := app.Workspace.buildSelectionChangeIntent([]string{selection}, 1)
+		require.Error(t, err, "selection %q", selection)
+	}
+	intent, err := app.Workspace.buildSelectionChangeIntent([]string{"/tmp/mixed:prod"}, 1)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/tmp/mixed:prod"}, intent.normalizedSelectionText)
+}
+
 func TestWorkspaceSelectionResolutionPreservesRestoreAndCommandPolicies(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{

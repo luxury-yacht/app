@@ -367,6 +367,11 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   or `MinifyConfig` functions: they also refuse or drop entries that `kubectl` uses, such
   as a context without a user for an `http` address (`kubectl proxy`). Relative file
   paths start at the kubeconfig's folder.
+- A context must have a name, even when it refers to an unnamed cluster or user.
+  Discovery marks an unnamed context invalid. Reject an empty context after a
+  selection delimiter. Older saved selections can be bare paths, so if the file
+  contains an unnamed context, require an explicit name to avoid opening a
+  different cluster.
 - Over `https`, `kubectl` asks for a name and password when a context has no user. The
   app cannot, so it marks such a context `Invalid`. The command palette and the
   favorite dialog do not offer an `Invalid` context, and a saved workspace does not open

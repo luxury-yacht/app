@@ -206,6 +206,41 @@ func TestCertificateBehindALinkMakesItsKubeconfigUsable(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 }
 
+func TestUnnamedContextCannotOpenTheCurrentCluster(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	path := writeKubeconfigText(t, filepath.Join(t.TempDir(), "config"), `apiVersion: v1
+kind: Config
+clusters:
+- {name: one, cluster: {server: "http://127.0.0.1:1"}}
+- {name: two, cluster: {server: "http://127.0.0.1:2"}}
+contexts:
+- {name: "", context: {cluster: one}}
+- {name: prod, context: {cluster: two}}
+current-context: prod
+`)
+	listed := listedKubeconfigs(t, app, filepath.Dir(path))
+
+	t.Run("discovery", func(t *testing.T) {
+		unnamed := findKubeconfig(listed, path, "")
+		require.NotNil(t, unnamed)
+		require.True(t, unnamed.Invalid)
+		require.NotEmpty(t, unnamed.InvalidReason)
+	})
+	t.Run("connection", func(t *testing.T) {
+		_, err := readKubeconfig(kubeconfigSelection{Path: path}).restConfig()
+		require.Error(t, err)
+	})
+	t.Run("named context still opens", func(t *testing.T) {
+		prod := findKubeconfig(listed, path, "prod")
+		require.NotNil(t, prod)
+		require.False(t, prod.Invalid, prod.InvalidReason)
+		settings, err := readKubeconfig(kubeconfigSelection{Path: path, Context: "prod"}).restConfig()
+		require.NoError(t, err)
+		require.Equal(t, "http://127.0.0.1:2", settings.Host)
+	})
+}
+
 // kubectl also finds entries that have no name.
 func TestUnnamedUserAndClusterAreUsed(t *testing.T) {
 	path := writeKubeconfigText(t, filepath.Join(t.TempDir(), "config"), `apiVersion: v1
