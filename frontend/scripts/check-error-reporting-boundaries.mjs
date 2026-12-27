@@ -1,8 +1,9 @@
 import { readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as ts from 'typescript/unstable/ast';
-import { API as TypeScriptAPI } from 'typescript/unstable/sync';
+import * as ts from 'typescript/ast';
+import { createFileSystemLayer } from 'typescript/fs';
+import { flattenDiagnosticMessage, API as TypeScriptAPI } from 'typescript/sync';
 
 const ERROR_CONSTRUCTORS = new Set(['AggregateError', 'DOMException', 'Error']);
 const ERROR_HANDLER_MODULES = new Set(['@/utils/errorHandler', '@utils/errorHandler']);
@@ -14,8 +15,6 @@ const REJECTION_HANDLER_INDEXES = new Map([
   ['catch', 0],
   ['then', 1],
 ]);
-const virtualSources = new Map();
-let analysisSequence = 0;
 let typescriptAPI;
 
 const isErrorOwner = (fileName) => {
@@ -89,62 +88,35 @@ const typeContainsError = (node) => {
 };
 
 const getTypeScriptAPI = () => {
-  if (!typescriptAPI) {
-    typescriptAPI = new TypeScriptAPI({
-      cwd: process.cwd(),
-      fs: {
-        fileExists: (candidate) => (virtualSources.has(path.resolve(candidate)) ? true : undefined),
-        readFile: (candidate) => virtualSources.get(path.resolve(candidate)),
-      },
-    });
-  }
+  typescriptAPI ??= new TypeScriptAPI({ cwd: process.cwd() });
   return typescriptAPI;
 };
 
 process.once('exit', () => typescriptAPI?.close());
 
 const parseTsx = (source, fileName) => {
-  analysisSequence += 1;
-  const virtualFileName = path.resolve(
-    process.cwd(),
-    'src',
-    `__error_reporting_boundary_${process.pid}_${analysisSequence}.tsx`
-  );
-  virtualSources.set(virtualFileName, source);
-  const api = getTypeScriptAPI();
-  const snapshot = api.updateSnapshot({
-    fileChanges: { created: [virtualFileName] },
+  // Placed in src/ so the app's tsconfig applies. The file exists only in this
+  // snapshot, which layers it over the files on disk.
+  const virtualFileName = path.resolve(process.cwd(), 'src', '__error_reporting_boundary.tsx');
+  const snapshot = getTypeScriptAPI().createSnapshot({
+    fileSystem: createFileSystemLayer([[virtualFileName, source]]),
     openFiles: [virtualFileName],
   });
-  const project = snapshot.getDefaultProjectForFile(virtualFileName);
-  const sourceFile = project?.program.getSourceFile(virtualFileName);
-  if (!project || !sourceFile) {
+  try {
+    const project = snapshot.getDefaultProjectForFile(virtualFileName);
+    const sourceFile = project?.program.getSourceFile(virtualFileName);
+    if (!project || !sourceFile) {
+      throw new Error(`Unable to parse ${fileName} with the TypeScript project`);
+    }
+    const [diagnostic] = project.program.getSyntacticDiagnostics(virtualFileName);
+    if (diagnostic) {
+      throw new Error(`Unable to parse ${fileName}: ${flattenDiagnosticMessage(diagnostic, '\n')}`);
+    }
+    return { checker: project.checker, dispose: () => snapshot.dispose(), project, sourceFile };
+  } catch (error) {
     snapshot.dispose();
-    virtualSources.delete(virtualFileName);
-    throw new Error(`Unable to parse ${fileName} with the TypeScript project`);
+    throw error;
   }
-  const diagnostics = project.program.getSyntacticDiagnostics(virtualFileName);
-  if (diagnostics.length > 0) {
-    snapshot.dispose();
-    virtualSources.delete(virtualFileName);
-    const message = String(diagnostics[0].messageText ?? 'unknown syntax error');
-    throw new Error(`Unable to parse ${fileName}: ${message}`);
-  }
-  return {
-    checker: project.checker,
-    dispose: () => {
-      snapshot.dispose();
-      api
-        .updateSnapshot({
-          closeFiles: [virtualFileName],
-          fileChanges: { deleted: [virtualFileName] },
-        })
-        .dispose();
-      virtualSources.delete(virtualFileName);
-    },
-    project,
-    sourceFile,
-  };
 };
 
 const importModuleForSymbol = (symbol, project) => {
@@ -774,12 +746,9 @@ const collectFiles = (directory) => {
 
 export const checkErrorReportingBoundaries = (sourceDirectory) => {
   const configFileName = path.resolve(process.cwd(), 'tsconfig.json');
-  const api = getTypeScriptAPI();
-  const snapshot = api.updateSnapshot({ openProjects: [configFileName] });
+  const snapshot = getTypeScriptAPI().createSnapshot({ openProjects: [configFileName] });
   try {
-    const project = snapshot
-      .getProjects()
-      .find((candidate) => path.resolve(candidate.configFileName) === configFileName);
+    const project = snapshot.getConfiguredProject(configFileName);
     if (!project) {
       throw new Error(`Unable to load the TypeScript project at ${configFileName}`);
     }
@@ -795,7 +764,6 @@ export const checkErrorReportingBoundaries = (sourceDirectory) => {
     });
   } finally {
     snapshot.dispose();
-    api.updateSnapshot({ closeProjects: [configFileName] }).dispose();
   }
 };
 
