@@ -1253,6 +1253,28 @@ describe('YamlTab', () => {
     expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v4');
   });
 
+  // Your value cannot be put back into text that cannot be read, so it must not look so.
+  it('offers your value again only once the draft can be read', async () => {
+    vi.useFakeTimers();
+    await renderYamlTab();
+    await editTo(UPDATED_YAML.replace('image: demo:v2', 'image: demo:v3'));
+    await pollLiveYaml(LATER_MUTATED_YAML);
+    await chooseInRow('containers[demo].image', 'theirs');
+    const readable = codeMirrorState.value;
+    const yoursOption = () => {
+      const row = requireValue(driftRowElement('containers[demo].image'), 'expected the row');
+      return requireValue(rowOption(row, YOURS_CELL), 'expected your value on offer');
+    };
+
+    await typeDraft(`${readable}broken: *x\n`);
+    expect(yoursOption().disabled).toBe(true);
+
+    await typeDraft(readable);
+    expect(yoursOption().disabled).toBe(false);
+    await chooseInRow('containers[demo].image', 'yours');
+    expect(parseYaml(codeMirrorState.value).spec.containers[0].image).toBe('demo:v3');
+  });
+
   it('merges their other changes while keeping your value for a field you chose', async () => {
     vi.useFakeTimers();
     app.backend.answer('MergeObjectYamlWithLatest', () => ({

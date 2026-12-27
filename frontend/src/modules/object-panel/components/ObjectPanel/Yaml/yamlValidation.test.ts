@@ -100,6 +100,9 @@ describe('validateYamlDraft', () => {
     ['a merge of text', 'spec:\n  a: 1\n  <<: text\n', 7, 3],
     ['a merge of a list of text', 'spec:\n  <<: [text]\n', 6, 3],
     ['a merge of an alias to text', 'spec:\n  a: &x text\n  b:\n    <<: *x\n', 8, 5],
+    ['a map that contains itself', 'spec:\n  a: &x\n    b: *x\n', 7, 8],
+    ['a list that contains itself', 'spec:\n  a: &x [1, [*x]]\n', 6, 14],
+    ['a map merged into itself', 'spec:\n  a: &x\n    <<: *x\n', 7, 9],
   ])('refuses %s, naming where', (_what, spec, line, column) => {
     const result = validateYamlDraft(
       `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: demo\n${spec}`,
@@ -121,6 +124,11 @@ describe('validateYamlDraft', () => {
   it('accepts a null written out in a list, and other empty values', () => {
     const yaml = `${baseYaml}  allowed: [a, null, ~, ""]\n  empty: []\n  unset:\n`;
     expect(validateYamlDraft(yaml, baseIdentity).isValid).toBe(true);
+  });
+
+  it('accepts an anchor defined again inside the block that had it', () => {
+    const yaml = `${baseYaml}  a: &x\n    b: &x 1\n    c: *x\n`;
+    expect(validateYamlDraft(yaml, baseIdentity)).toMatchObject({ isValid: true });
   });
 
   it('accepts the same key in different maps, and repeated merge keys', () => {

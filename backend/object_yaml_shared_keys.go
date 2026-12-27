@@ -188,6 +188,8 @@ func mergeSharedKeyItems(before, mine, theirs []interface{}, mergeKey string, sh
 	}
 	pairItems(began, edited)
 	pairItems(began, live)
+	pairEqualItems(began, edited, live)
+	pairEqualItems(began, live, edited)
 	numberNewItems(began, edited, live)
 
 	beganValues, editedValues, liveValues := valuesByNumber(began), valuesByNumber(edited), valuesByNumber(live)
@@ -299,6 +301,48 @@ func pairMovedItems(earlier, later []listItem) {
 	}
 }
 
+// pairEqualItems pairs an unchanged item with an equal one of the baseline that the
+// other version kept unchanged, if that version changed or removed its own. Equal items
+// can stand in for each other: when each side removes one of two, the one that is left
+// is the same item, not two that were each removed by someone. They cannot when both
+// sides kept another value of it between the two, because the last value counts.
+func pairEqualItems(earlier, later, other []listItem) {
+	kept := unchangedNumbers(earlier, other)
+	for _, number := range unchangedNumbers(earlier, later) {
+		if slices.Contains(kept, number) {
+			continue
+		}
+		equal := unusedNumber(earlier, later, func(item listItem) bool {
+			return slices.Contains(kept, item.number) && pairScore(item, earlier[number]) > 1 &&
+				!keptBetween(earlier, later, other, item.number, number)
+		})
+		if equal != notNumbered {
+			later[slices.Index(numbersOf(later), number)].number = equal
+		}
+	}
+}
+
+// keptBetween reports whether both sides kept another value of the same item between
+// two equal ones of the baseline.
+func keptBetween(earlier, later, other []listItem, first, second int) bool {
+	inLater, inOther := numbersOf(later), numbersOf(other)
+	return slices.ContainsFunc(earlier[min(first, second):max(first, second)], func(item listItem) bool {
+		return item.itemID == earlier[first].itemID && pairScore(item, earlier[first]) == 1 &&
+			slices.Contains(inLater, item.number) && slices.Contains(inOther, item.number)
+	})
+}
+
+// unchangedNumbers returns the numbers of the items that are as they were earlier.
+func unchangedNumbers(earlier, later []listItem) []int {
+	numbers := []int{}
+	for _, item := range later {
+		if item.number != notNumbered && pairScore(earlier[item.number], item) > 1 {
+			numbers = append(numbers, item.number)
+		}
+	}
+	return numbers
+}
+
 // numberNewItems numbers the items that the baseline does not have. The edit and a
 // live change can have added the same one. An item that adds to repeats of its
 // identity is one more, unless both added an equal one.
@@ -350,19 +394,27 @@ func unusedNumber(items, other []listItem, fits func(listItem) bool) int {
 }
 
 // withLiveItems adds the live items that the edit does not list: each after the live
-// item before it, and the first ones before the next live item that the edit lists.
-// Order can carry meaning: an environment variable can refer only to earlier ones.
+// items before it, and the first one before those after it. Order can carry meaning:
+// an environment variable can refer only to earlier ones.
 func withLiveItems(edited, live []int) []int {
 	numbers := slices.Clone(edited)
+	placesOf := func(items []int) (places []int) {
+		for _, item := range items {
+			if place := slices.Index(numbers, item); place >= 0 {
+				places = append(places, place)
+			}
+		}
+		return places
+	}
 	for index, number := range live {
 		if slices.Contains(numbers, number) {
 			continue
 		}
 		at := len(numbers)
 		if index > 0 {
-			at = slices.Index(numbers, live[index-1]) + 1
-		} else if next := slices.IndexFunc(live, func(later int) bool { return slices.Contains(numbers, later) }); next >= 0 {
-			at = slices.Index(numbers, live[next])
+			at = slices.Max(placesOf(live[:index])) + 1
+		} else if later := placesOf(live); len(later) > 0 {
+			at = slices.Min(later)
 		}
 		numbers = slices.Insert(numbers, at, number)
 	}

@@ -206,6 +206,7 @@ func TestApp_HandleKubeconfigChange_TransientInvalidWriteDoesNotDeselect(t *test
 	// Simulate an editor intermediate write that leaves the file temporarily invalid.
 	require.NoError(t, os.WriteFile(configPath, []byte("not: valid: yaml: ["), 0o644))
 	app.Workspace.handleKubeconfigChange([]string{configPath})
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(5*time.Second))
 
 	assert.Equal(t, []string{configPath + ":ctx"}, app.Workspace.GetSelectedKubeconfigs())
 	_, stillPresent := app.ClusterRuntime.clusterClients[meta.ID]

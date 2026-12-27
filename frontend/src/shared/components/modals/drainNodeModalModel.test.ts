@@ -6,7 +6,6 @@ import {
   hasPositiveDrainOption,
   normalizeGraceSeconds,
   normalizeTimeoutSeconds,
-  resolveDrainCancelPermissionReason,
   resolveDrainStartLabel,
   resolveDrainStartPermissionReason,
 } from './drainNodeModalModel';
@@ -116,35 +115,6 @@ describe('drainNodeModalModel', () => {
         { nodeMutation: allowed, podEvictionCreate: allowed, podDelete: allowed },
         true
       )
-    ).toBeNull();
-  });
-
-  it('resolves cancel permission explanations', () => {
-    expect(resolveDrainCancelPermissionReason(undefined)).toBeNull();
-    expect(
-      resolveDrainCancelPermissionReason({
-        nodeMutation: denied,
-        podEvictionCreate: allowed,
-        podDelete: allowed,
-      })
-    ).toContain('canceling a drain');
-    expect(
-      resolveDrainCancelPermissionReason({
-        nodeMutation: allowed,
-        podEvictionCreate: allowed,
-        podDelete: allowed,
-      })
-    ).toBeNull();
-  });
-
-  // A cluster that is reconnecting answers no permission check, while the drain goes on.
-  it('lets a running drain be canceled while the permission is not known', () => {
-    expect(
-      resolveDrainCancelPermissionReason({
-        nodeMutation: pending,
-        podEvictionCreate: pending,
-        podDelete: pending,
-      })
     ).toBeNull();
   });
 

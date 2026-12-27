@@ -31,7 +31,7 @@ type workspaceClusterRuntime interface {
 	discoverableKubeconfigSelections() map[kubeconfigSelectionKey]struct{}
 	endClusterOperations(string)
 	holdActions(kubeconfigSelection)
-	kubeconfigEntriesUnchanged(kubeconfigSelection) bool
+	kubeconfigEntriesUnchanged(kubeconfigSelection) (unchanged, actionsResumed bool)
 	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
 	getTransportState(string) *transportFailureState
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
@@ -60,6 +60,7 @@ type workspaceClusterProjection interface {
 }
 
 type workspaceRefresh interface {
+	askPermissionsAgain(string)
 	SetVisibleCluster(string)
 	SetWindowVisibleCluster(string, string)
 	currentTelemetryRecorder() *telemetry.Recorder

@@ -27,6 +27,8 @@ export interface DriftField {
   started?: string;
   now?: string;
   draft?: string;
+  /** False while the draft's text has an error, so its values are not known. */
+  draftRead: boolean;
   /** The draft changed the field from its value when editing began. */
   edited: boolean;
   /** The draft changed the field too, to a value other than the live one. */
@@ -156,6 +158,7 @@ export const compareDriftFields = ({
         started: display(before),
         now: display(after),
         draft: draft ? display(mine) : undefined,
+        draftRead: draft !== null,
         edited,
         conflict: edited && !sameValue(mine, after),
       },

@@ -505,6 +505,9 @@ drops it is decided when it is written.
   converted at once (`convertFoundClusters`), because a click can open it: without its
   namespace scope it would be read as a whole. The windows have read the favorites and
   workspaces already, so those wait for the next launch.
+- An older ID says only a file name and context. Settings that wait for a missing
+  kubeconfig therefore go to the first one found that has both, wherever it is, and
+  a second one found later gets none.
 - The first window that knows any cluster deletes the table layouts of all others.
   So layouts are lost when their kubeconfig is missing while others are found, or
   appears only after launch.

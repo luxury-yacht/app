@@ -438,7 +438,14 @@ func (a *WorkspaceCoordinator) splitByDiscovery(selections []kubeconfigSelection
 // login helper can write the kubeconfig each time a cluster connects or loads, and
 // other programs add contexts to a shared one.
 func (a *WorkspaceCoordinator) reconnectEditedClusters(selections []kubeconfigSelection) {
-	edited := slices.DeleteFunc(selections, a.clusterRuntime.kubeconfigEntriesUnchanged)
+	edited := slices.DeleteFunc(selections, func(selection kubeconfigSelection) bool {
+		unchanged, actionsResumed := a.clusterRuntime.kubeconfigEntriesUnchanged(selection)
+		if actionsResumed {
+			// Permission checks waited too, and no reconnect follows that asks them again.
+			a.refresh.askPermissionsAgain(clusterMetaForSelection(selection).ID)
+		}
+		return unchanged
+	})
 	for _, selection := range a.dueKubeconfigChanges(edited) {
 		a.reconnectEditedCluster(selection)
 	}

@@ -353,7 +353,12 @@ func (a *RefreshCoordinator) announcePermissions(clients *clusterClients) {
 	if a.resources != nil {
 		a.resources.forgetClusterResponses(clients.meta.ID)
 	}
+	a.askPermissionsAgain(clients.meta.ID)
+}
+
+// askPermissionsAgain makes the windows ask again for what they have no valid answer to.
+func (a *RefreshCoordinator) askPermissionsAgain(clusterID string) {
 	if a.emitEventFn != nil {
-		a.emitEventFn(clusterPermissionsChangedEventName, ClusterPermissionsChangedEvent{ClusterID: clients.meta.ID})
+		a.emitEventFn(clusterPermissionsChangedEventName, ClusterPermissionsChangedEvent{ClusterID: clusterID})
 	}
 }

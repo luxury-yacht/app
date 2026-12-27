@@ -9,7 +9,6 @@ import { type ReactNode, useCallback, useEffect } from 'react';
 import '@styles/index.css';
 import './App.css';
 import { AuthErrorProvider } from '@core/contexts/AuthErrorContext';
-import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import { ErrorProvider } from '@core/contexts/ErrorContext';
 import { FavoritesProvider } from '@core/contexts/FavoritesContext';
 // Contexts
@@ -26,8 +25,7 @@ import TextContextMenu from '@ui/shortcuts/components/TextContextMenu';
 import { errorHandler } from '@utils/errorHandler';
 import { installTypingAssistPolicyObserver } from '@utils/inputAssistPolicy';
 import type { backend } from '@/core/backend-api/models';
-import { setActivePermissionCluster } from '@/core/capabilities';
-import { isClusterOperationalState } from '@/core/contexts/clusterLifecycleState';
+import { useActivePermissionCluster } from '@/core/capabilities/useActivePermissionCluster';
 import { requestContextRefresh } from '@/core/data-access';
 import { openDevTools } from '@/core/desktop-runtime';
 import { eventBus } from '@/core/events';
@@ -65,15 +63,8 @@ function AppContent({ children }: Readonly<{ children: ReactNode }>) {
   const viewState = useViewState();
   const { selectedClusterId, selectedClusterName, kubeconfigsLoading } = useKubeconfig();
   const { resetZoom, zoomIn, zoomOut } = useZoom();
-  const { getClusterState } = useClusterLifecycle();
-  const selectedClusterOperational = selectedClusterId
-    ? isClusterOperationalState(getClusterState(selectedClusterId))
-    : false;
 
-  // Track the selected cluster in the permission store.
-  useEffect(() => {
-    setActivePermissionCluster(selectedClusterId, { operational: selectedClusterOperational });
-  }, [selectedClusterId, selectedClusterOperational]);
+  useActivePermissionCluster(selectedClusterId);
 
   // Disable browser typing assistance for every current and future input-like
   // field in the app. This keeps search boxes, forms, and editable surfaces

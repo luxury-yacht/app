@@ -143,10 +143,42 @@ const findValueError = (
   return found;
 };
 
+// Where a map or list refers to itself, which gives values without an end.
+const findEndlessValue = (
+  document: YAML.Document.Parsed,
+  text: string
+): YAML.YAMLParseError | undefined => {
+  let found: YAML.YAMLParseError | undefined;
+  const anchored = new Map<string, YAML.Node>();
+  YAML.visit(document, {
+    Alias: (_key, node, path) => {
+      const source = anchored.get(node.source);
+      if (!source || !path.includes(source)) {
+        return undefined;
+      }
+      found = valueErrorAt(node, text, `*${node.source} refers to the block it is in.`);
+      return YAML.visit.BREAK;
+    },
+    Value: (_key, node) => {
+      if (node.anchor) {
+        anchored.set(node.anchor, node);
+      }
+    },
+  });
+  return found;
+};
+
 // The library reads some text without an error and throws only when asked for its
-// values, which every reader does. So that counts as an error of the document.
+// values, which every reader does, or gives values without an end. So that counts
+// as an error of the document.
 const withValueErrors = <T extends YAML.Document.Parsed>(document: T, text: string): T => {
   if (document.errors.length > 0) {
+    return document;
+  }
+  // Only text with an anchor can have one, and most has none.
+  const endless = text.includes('&') ? findEndlessValue(document, text) : undefined;
+  if (endless) {
+    document.errors.push(endless);
     return document;
   }
   try {

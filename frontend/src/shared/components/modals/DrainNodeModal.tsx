@@ -25,8 +25,8 @@ import { DrainNodeModalView } from './DrainNodeModalView';
 import {
   buildDrainJobPresentation,
   buildDrainOptionsPayload,
-  resolveDrainCancelPermissionReason,
   resolveDrainStartPermissionReason,
+  withAcceptedCancel,
 } from './drainNodeModalModel';
 import { useDrainOptionsForm } from './useDrainOptionsForm';
 import { useModalFocusTrap } from './useModalFocusTrap';
@@ -68,6 +68,7 @@ const DrainNodeModal = ({
   const [drainPending, setDrainPending] = useState(false);
   const [drainError, setDrainError] = useState<string | null>(null);
   const [cancelDrainPending, setCancelDrainPending] = useState(false);
+  const [canceledJobId, setCanceledJobId] = useState<string | null>(null);
   const clearDrainError = useCallback(() => setDrainError(null), []);
   const {
     options: drainOptions,
@@ -122,8 +123,8 @@ const DrainNodeModal = ({
   }, [scope]);
 
   const drains = useMemo(
-    () => (scope ? (snapshot.data?.drains ?? []) : []),
-    [scope, snapshot.data]
+    () => (scope ? withAcceptedCancel(snapshot.data?.drains ?? [], canceledJobId) : []),
+    [canceledJobId, scope, snapshot.data]
   );
 
   const drainJobs = useMemo(() => buildDrainJobPresentation(drains), [drains]);
@@ -158,10 +159,6 @@ const DrainNodeModal = ({
   const startPermissionReason = useMemo(
     () => resolveDrainStartPermissionReason(permissions, disableEviction),
     [disableEviction, permissions]
-  );
-  const cancelPermissionReason = useMemo(
-    () => resolveDrainCancelPermissionReason(permissions),
-    [permissions]
   );
   const startDisabled =
     drainPending || Boolean(startPermissionReason) || selectedStartPermission?.allowed === false;
@@ -200,6 +197,7 @@ const DrainNodeModal = ({
     onMutationChange?.(true);
     try {
       await CancelDrainNodeJob(clusterId, activeDrainJob.id);
+      setCanceledJobId(activeDrainJob.id);
       await refreshMaintenance();
     } catch (error) {
       const details = errorHandler.handle(toDrainOperationError(error, 'Cancel drain failed'), {
@@ -233,7 +231,6 @@ const DrainNodeModal = ({
       primaryDrainJob={primaryDrainJob}
       earlierDrains={earlierDrains}
       cancelDrainPending={cancelDrainPending}
-      cancelPermissionReason={cancelPermissionReason}
       drainsLoading={drainsLoadingState.loading}
       drainError={drainError}
       startPermissionReason={startPermissionReason}

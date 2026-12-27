@@ -108,7 +108,7 @@ const parseStart = (raw: unknown): number | null => {
 
 const variantClass = (status?: string): string => {
   const s = (status ?? '').toLowerCase();
-  if (s.includes('complete') || s === 'succeeded') {
+  if (s.includes('complet') || s === 'succeeded') {
     return 'job-timeline-bar--healthy';
   }
   if (s.includes('fail')) {

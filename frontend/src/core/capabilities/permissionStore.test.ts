@@ -266,20 +266,20 @@ describe('queryNamespacesPermissions', () => {
   });
 });
 
+const answerNotActiveOnce = () => {
+  let namespaceChecks = 0;
+  answerEach((query) => {
+    if (query.namespace !== 'team-a') {
+      return { allowed: true, source: 'ssar' };
+    }
+    return namespaceChecks++ < POD_PERMISSIONS.specs.length
+      ? { allowed: false, source: 'error', error: notActive('Pod', query.clusterId) }
+      : { allowed: true, source: 'ssrr' };
+  });
+};
+
 describe('queryNamespacesPermissions transient errors', () => {
   /** The first namespace check finds the cluster not active; later ones succeed. */
-  const answerNotActiveOnce = () => {
-    let namespaceChecks = 0;
-    answerEach((query) => {
-      if (query.namespace !== 'team-a') {
-        return { allowed: true, source: 'ssar' };
-      }
-      return namespaceChecks++ < POD_PERMISSIONS.specs.length
-        ? { allowed: false, source: 'error', error: notActive('Pod', query.clusterId) }
-        : { allowed: true, source: 'ssrr' };
-    });
-  };
-
   it('does not cache cluster-not-active responses as namespace permission denials', async () => {
     answerNotActiveOnce();
 
@@ -415,6 +415,36 @@ describe('when a cluster’s permissions change', () => {
     expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
     expect(permission('Node', 'patch', null, 'cluster-1')?.allowed).toBe(true);
     expect(widgetPermission('cluster-1')?.allowed).toBe(true);
+  });
+
+  it('keeps a newer answer when one about the account before arrives after it', async () => {
+    let admin = false;
+    const late: Array<() => void> = [];
+    app.backend.answer('QueryPermissions', (queries) => {
+      const response = respond(queries, () => ({ allowed: admin, source: 'ssrr' }));
+      return admin
+        ? response
+        : new Promise<typeof response>((resolve) => late.push(() => resolve(response)));
+    });
+    initializePermissionStore('cluster-1');
+    // An object's menu and its namespace ask for the same permission.
+    queryPermissionChecks([
+      { clusterId: 'cluster-1', resourceKind: 'Pod', verb: 'delete', namespace: 'team-a' },
+    ]);
+    await settle();
+    admin = true;
+    eventBus.emit('cluster:permissions-changed', { clusterId: 'cluster-1' });
+    await queryNamespacesPermissions([{ namespace: 'team-a', clusterId: 'cluster-1' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
+
+    late.forEach((answer) => {
+      answer();
+    });
+    await settle();
+
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-1')?.allowed).toBe(true);
   });
 
   it('takes a cluster that is reconnecting for no denial of an object’s action', async () => {
@@ -727,6 +757,21 @@ describe('setActivePermissionCluster', () => {
     await settle();
 
     expect(checks()).toHaveLength(1);
+  });
+
+  // A window can open with an object's panel in it before its cluster has connected.
+  it('asks again for what the window asked while its first cluster was connecting', async () => {
+    answerNotActiveOnce();
+    setActivePermissionCluster('cluster-a', { operational: false });
+    await queryNamespacesPermissions([{ namespace: 'team-a', clusterId: 'cluster-a' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-a')).toBeUndefined();
+
+    eventBus.emit('cluster:lifecycle', { clusterId: 'cluster-a', state: 'ready' });
+    await settle();
+
+    expect(permission('Pod', 'delete', 'team-a', 'cluster-a')?.allowed).toBe(true);
   });
 
   it('resets the store when no cluster is selected', async () => {

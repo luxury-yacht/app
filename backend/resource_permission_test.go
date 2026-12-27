@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -19,6 +18,7 @@ import (
 	cgotesting "k8s.io/client-go/testing"
 
 	"github.com/luxury-yacht/app/backend/resources/common"
+	"github.com/stretchr/testify/require"
 )
 
 func newResourcePermissionFixture(clusterID string, client *cgofake.Clientset, dynamicClient *dynamicfake.FakeDynamicClient) *resourceGatewayFixture {
@@ -186,34 +186,24 @@ func TestDrainPodPermissionFollowsEvictionSupport(t *testing.T) {
 	}
 }
 
-func TestCancelDrainNodeJobRequiresNodeMaintenancePermission(t *testing.T) {
+// The account can have lost its permissions since the drain began, or the kubeconfig can
+// name another server by now. Pods must not be evicted on because of that.
+func TestRunningDrainCanBeCancelledWithoutPermission(t *testing.T) {
 	const clusterID = "cluster-cancel-denied"
 	const nodeName = "worker-cancel-denied"
 	client := cgofake.NewClientset(&corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: nodeName},
 	})
 	denySelfSubjectAccessReviews(client, "no node maintenance")
-
 	fixture := newResourcePermissionFixture(clusterID, client, nil)
+	job := fixture.nodeMaintenance.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	stopped := false
+	fixture.nodeMaintenance.RegisterCancel(job.ID, func() { stopped = true })
 
-	job := fixture.nodeMaintenance.StartDrainForCluster(
-		nodeName,
-		DrainNodeOptions{},
-		clusterID,
-		clusterID,
-	)
-	err := fixture.gateway.operations.CancelDrainNodeJob(clusterID, job.ID)
-	if err == nil || !strings.Contains(err.Error(), "permission denied") {
-		t.Fatalf("expected permission denial, got %v", err)
-	}
-
-	stored, ok := fixture.nodeMaintenance.JobForCluster(job.ID, clusterID)
-	if !ok {
-		t.Fatal("expected drain job to remain in the store")
-	}
-	if stored.Status != nodemaintenance.DrainStatusRunning {
-		t.Fatalf("expected job to remain running after denied cancel, got %s", stored.Status)
-	}
+	require.Error(t, fixture.gateway.operations.CancelDrainNodeJob("another-cluster", job.ID))
+	require.False(t, stopped)
+	require.NoError(t, fixture.gateway.operations.CancelDrainNodeJob(clusterID, job.ID))
+	require.True(t, stopped)
 }
 
 func seedDrainEvictionDiscovery(t *testing.T, client *cgofake.Clientset, supported bool) {

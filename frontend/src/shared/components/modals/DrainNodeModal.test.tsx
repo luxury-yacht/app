@@ -247,4 +247,45 @@ describe('DrainNodeModal', () => {
     expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-1']]);
     expect(maintenanceReads().length).toBeGreaterThan(readsBefore);
   });
+
+  // A cluster that is reconnecting serves no new maintenance state.
+  it('shows an accepted cancel while the drain still reads as running', async () => {
+    serveDrains([drainJob('running')]);
+    app.backend.answer('CancelDrainNodeJob', () => undefined);
+    await showModal();
+
+    await clickControl('[data-maintenance-action="cancel-drain"]');
+
+    expect(control('[data-test="drain-job-status"]').textContent).toBe('Canceling');
+    expect(control<HTMLButtonElement>('[data-maintenance-action="cancel-drain"]').disabled).toBe(
+      true
+    );
+  });
+
+  it('keeps a running drain as it is when its cancel is refused', async () => {
+    serveDrains([drainJob('running')]);
+    app.backend.answer('CancelDrainNodeJob', () => {
+      throw new Error('drain job drain-1 is not running');
+    });
+    await showModal();
+
+    await clickControl('[data-maintenance-action="cancel-drain"]');
+
+    expect(control('[data-test="drain-job-status"]').textContent).toBe('Running');
+    expect(app.errors.take((record) => record.context?.source === 'drain-modal')).toHaveLength(1);
+  });
+
+  // Pods would be evicted on where the drain began, whatever this account may do now.
+  it('cancels a running drain without the permission to start one', async () => {
+    serveDrains([drainJob('running')]);
+    app.backend.answer('CancelDrainNodeJob', () => undefined);
+    const denied = { allowed: false, pending: false } as never;
+    await showModal({
+      permissions: { nodeMutation: denied, podEvictionCreate: denied, podDelete: denied },
+    });
+
+    await clickControl('[data-maintenance-action="cancel-drain"]');
+
+    expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-1']]);
+  });
 });

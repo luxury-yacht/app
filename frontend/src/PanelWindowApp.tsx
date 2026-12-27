@@ -23,6 +23,7 @@ import { KeyboardProvider } from '@ui/shortcuts';
 import TextContextMenu from '@ui/shortcuts/components/TextContextMenu';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
+import { useActivePermissionCluster } from '@/core/capabilities/useActivePermissionCluster';
 import { clusterDisplayNames } from '@/core/cluster-workspace/clusterDisplayName';
 import { useClusterWorkspaceSnapshot } from '@/core/cluster-workspace/useClusterWorkspace';
 import {
@@ -118,6 +119,7 @@ function PanelWindowSurface({
   const activeTabs = useObjectPanelActiveTabs();
   const guards = usePanelLifecycleGuardRegistry();
   useYamlPanelGuard();
+  useActivePermissionCluster(descriptor.clusterId);
   const [ready, setReady] = useState(false);
   useEffect(
     () =>

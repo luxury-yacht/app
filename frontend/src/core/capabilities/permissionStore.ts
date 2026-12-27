@@ -913,9 +913,10 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
         return;
       }
       for (const result of response.results) {
-        // A cluster that is still connecting has denied nothing. It is asked again once
-        // it is ready.
-        if (!isTransientPermissionResultError(result)) {
+        // An outdated answer is about the account before, and a cluster that is still
+        // connecting has denied nothing. Both are asked again.
+        const outdated = outdatedQueries.has(`${CHECK_QUERY_PREFIX}${result.id}`);
+        if (!outdated && !isTransientPermissionResultError(result)) {
           recordPermissionResult(result, PERMISSION_FEATURES.objectActions);
         }
       }
@@ -933,7 +934,7 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
         pendingSpecs.delete(queryKey);
         recordQueryTimestamp(queryKey);
         if (outdatedQueries.delete(queryKey)) {
-          forgetPermissionCheck(queryKey);
+          lastQueryTimestamps.delete(queryKey);
         }
       }
       notify();
@@ -1241,7 +1242,10 @@ export const initializePermissionStore = (clusterId: string): void => {
   currentClusterId = clusterId;
   queryClusterPermissions(clusterId);
   startRefreshTimer();
+  subscribeToClusterEvents();
+};
 
+const subscribeToClusterEvents = (): void => {
   unsubChanging ??= eventBus.on('kubeconfig:changing', () => {
     resetPermissionStore();
   });
@@ -1274,8 +1278,8 @@ export const initializePermissionStore = (clusterId: string): void => {
  * lifecycle entry point for selection changes:
  *
  * - no cluster selected → clear all permission state;
- * - selected but not operational → record the id (key-building fallback) and keep
- *   existing state: a non-operational ACTIVE cluster must not invalidate other
+ * - selected but not operational → record the id (key-building fallback), listen for
+ *   when it can answer, and keep existing state: a non-operational ACTIVE cluster must not invalidate other
  *   clusters' (or other namespaces') entries, and one-shot consumers such as
  *   open object panels have no re-query path after a wipe. Stale-allowed is
  *   safe — the backend re-validates every action — and the store re-queries
@@ -1296,6 +1300,7 @@ export const setActivePermissionCluster = (
   }
 
   if (!operational) {
+    subscribeToClusterEvents();
     return;
   }
 

@@ -116,7 +116,8 @@ backend and object panel. Editor mechanics: [YAML editor](../frontend/yaml-edito
    - Text can be valid YAML and still have no value, such as an unquoted
      `*.example.com`, which is an alias without an anchor. `parseKubernetesYaml` reports
      that like a syntax error, by line, so every reader finds it in
-     `document.errors` and none has to guard `toJS()`.
+     `document.errors` and none has to guard `toJS()`. It reports a block that refers
+     to itself in the same way, because its values have no end.
    - The live check, Save and Merge refuse a list entry with nothing in it
      (`findEmptyListEntry`), by line: Kubernetes would store it as an entry with
      every field unset. A written-out `null` is allowed; custom resources can use
@@ -203,6 +204,13 @@ already editing is spent.
 - An item with a key of its own is the same item after its second key changes. If
   someone replaces 53/UDP with 53/TCP while you edit the UDP port, saving applies
   your edit to the TCP port.
+- Items that repeat their whole identity, such as an environment variable listed
+  twice, are paired by their content and by the items around them (`pairItems`).
+  Equal ones can stand in for each other (`pairEqualItems`).
+  If you delete one repeat and change another in one edit, nothing says which is
+  which, and a change someone else made to one of them can go to the other.
+  If you delete one of two equal repeats while someone adds another value between
+  them, that value can become the last one, which counts, without a conflict.
 - When a patch touches a list that repeats a key, the API server stores the
   repeated items next to each other. For environment variables listed twice, that
   can change what a `$(NAME)` reference between them resolves to.

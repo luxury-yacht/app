@@ -230,9 +230,11 @@ func TestUnreachableClusterConnectsOnceItAnswers(t *testing.T) {
 	attempt := f.reconnectAttempts()
 	server.answers.Store(true)
 	f.pointAt("down", moved.Server)
-	attempt()
-	require.Equal(t, moved.URL, f.clients("down").restConfig.Host,
-		"the next attempts must ask the server the kubeconfig names now")
+	// An attempt is skipped while the app's own one is still busy with the cluster.
+	require.Eventually(t, func() bool {
+		attempt()
+		return f.clients("down").restConfig.Host == moved.URL
+	}, 5*time.Second, time.Millisecond, "the next attempts must ask the server the kubeconfig names now")
 	attempt()
 	attempt()
 	require.Equal(t, ClusterStateReconnecting, f.state("down"))
@@ -408,14 +410,17 @@ func TestEditedKubeconfigReloadsQuickClustersFirst(t *testing.T) {
 	f.requireServed("slow")
 }
 
-// closingRuntime closes a tab at one exact point of its connection.
+// closingRuntime closes a tab at one exact point of its connection, once armed.
 type closingRuntime struct {
 	refreshClusterRuntime
+	armed    atomic.Bool
 	closeTab func()
 }
 
 func (r *closingRuntime) replaceClusterClient(id string, previous, clients *clusterClients) bool {
-	r.closeTab()
+	if r.armed.Load() {
+		r.closeTab()
+	}
 	return r.refreshClusterRuntime.replaceClusterClient(id, previous, clients)
 }
 
@@ -428,14 +433,8 @@ func TestTabClosedWhileItsResultIsInstalledStaysClosed(t *testing.T) {
 			f.pointAt("down", server.Server)
 			services := f.gateDataServices()
 			services.setFailure("down", errorstatus.ClusterNotReady(errors.New("the cluster did not answer")))
-			require.Nil(t, f.open("down", "other"))
-			f.settle()
-			require.Equal(t, ClusterStateReconnecting, f.state("down"))
-			if answers {
-				services.setFailure("down", nil)
-			}
 			closed := make(chan struct{})
-			f.Refresh.clusterRuntime = &closingRuntime{
+			runtime := &closingRuntime{
 				refreshClusterRuntime: f.Refresh.clusterRuntime,
 				closeTab: sync.OnceFunc(func() {
 					go func() {
@@ -446,6 +445,15 @@ func TestTabClosedWhileItsResultIsInstalledStaysClosed(t *testing.T) {
 					require.Eventually(t, func() bool { return f.clients("down") == nil }, 5*time.Second, time.Millisecond)
 				}),
 			}
+			// The app tries by itself too, so this is in place before anything starts.
+			f.Refresh.clusterRuntime = runtime
+			require.Nil(t, f.open("down", "other"))
+			f.settle()
+			require.Equal(t, ClusterStateReconnecting, f.state("down"))
+			if answers {
+				services.setFailure("down", nil)
+			}
+			runtime.armed.Store(true)
 			f.reconnectAttempts()()
 			<-closed
 			require.Nil(t, f.clients("down"))

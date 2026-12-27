@@ -42,6 +42,7 @@
   - "Trigger now" works for CronJobs with long names, and more than once in the same second.
   - Confirmation dialogs show when an action is running, can't be confirmed twice, and always use the cluster's name.
   - Cordoning one node no longer closes another node's dialog.
+  - A running drain can always be cancelled, even while its cluster is reconnecting.
 - Windows, tabs, and workspaces
   - Docked panels come back after a window reloads, and keep their size.
   - An open namespace view stays open when your permissions or namespace scope change.

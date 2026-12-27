@@ -438,7 +438,8 @@ const DriftFieldRow = ({
     offersChoice
       ? {
           state: stateOf(choice),
-          disabled: isBusy,
+          // No value can be put into a draft that cannot be read.
+          disabled: isBusy || !field.draftRead,
           label: `${choice === 'theirs' ? 'Use the external edit' : 'Keep your edit'} for ${field.key}: ${value ?? 'absent'}`,
           onChoose: stateOf(choice) === 'chosen' ? undefined : onChoose,
         }

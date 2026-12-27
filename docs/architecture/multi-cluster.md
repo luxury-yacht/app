@@ -296,10 +296,19 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   read others applies them even when it fails (`endFailed`): it ends the old data
   services and leaves the cluster to the reconnect loop. A cancelled one leaves them to
   the work that cancelled it, or to the re-warm of a cluster that was cooled meanwhile.
-- Once an edit is applied, actions on the cluster are refused as `ClusterNotReady`
-  until clients built since are in use (`holdActions`): the old ones can belong to a
-  server that the user no longer means. Every action resolves its clients through
-  `ResolveClusterDependencies`, which checks this.
+- Actions on a cluster are refused as `ClusterNotReady` while its clients were built
+  from other entries than the ones that count for it (`actionEntries`): they can belong
+  to a server that the user no longer means. Every action resolves its clients through
+  `ResolveClusterDependencies`, which checks this. An edit of the server, or a
+  kubeconfig that cannot be read, counts as soon as the app sees it, also when the
+  edit is applied later. Other credentials alone count once they are applied, because
+  a login helper can write new ones at each connect. Undoing the edit ends the wait.
+  If no reconnect follows, `cluster:permissions:changed` is sent then
+  (`askPermissionsAgain`), because permission checks waited too.
+- What was started before the edit goes on with its old clients: shells, port
+  forwards, and drains. A port forward that lost its pod waits for the new clients
+  without using up its attempts. Cancelling a drain asks the cluster nothing, not even
+  for permission (`CancelDrainNodeJob`): it only ends requests of this app.
 - Clients built from an edited kubeconfig can belong to another account. Once their data
   services are published, `cluster:permissions:changed` announces them
   (`announcePermissions`), also when a later attempt is the first that succeeds.

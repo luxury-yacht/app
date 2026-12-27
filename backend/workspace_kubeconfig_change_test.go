@@ -604,11 +604,13 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 			require.NoError(t, clientcmd.WriteToFile(original, path))
 			runtime := &ClusterRuntimeManager{}
 			runtime.recordKubeconfigEntries(selection)
-			require.True(t, runtime.kubeconfigEntriesUnchanged(selection))
+			unchanged, _ := runtime.kubeconfigEntriesUnchanged(selection)
+			require.True(t, unchanged)
 			changed := original.DeepCopy()
 			test.change(changed)
 			require.NoError(t, clientcmd.WriteToFile(*changed, path))
-			require.Equal(t, test.same, runtime.kubeconfigEntriesUnchanged(selection))
+			unchanged, _ = runtime.kubeconfigEntriesUnchanged(selection)
+			require.Equal(t, test.same, unchanged)
 		})
 	}
 }
@@ -959,6 +961,26 @@ func TestEditedCredentialsAnnounceTheirPermissions(t *testing.T) {
 		f.reconnectAttempts()()
 		f.requireServed("edited")
 		require.EqualValues(t, 1, count.Load())
+	})
+	// What was asked while actions waited got no answer, and no reconnect follows.
+	t.Run("once an edit is undone before it was applied", func(t *testing.T) {
+		f := newKubeconfigRecoveryFixture(t, "edited")
+		f.openOnServer("edited")
+		second := newAnsweringServer(t, http.StatusServiceUnavailable)
+		second.answers.Store(true)
+		f.pointAtServer("edited", second.URL, "")
+		f.settle()
+		f.requireServed("edited")
+		count := announcements(f)
+
+		f.pointAtServer("edited", "https://third.invalid", "")
+		f.requireActionsWait("edited")
+		require.Zero(t, count.Load())
+		f.pointAtServer("edited", second.URL, "")
+		_, err := f.actionServer("edited")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, count.Load())
+		f.settle()
 	})
 	// The sidebar starts over on this event, so it must not follow every rebuild.
 	t.Run("but not when nothing was edited", func(t *testing.T) {

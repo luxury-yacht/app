@@ -166,6 +166,13 @@ var sharedKeyEdits = []struct {
 		saved: `[{name: URL, value: edited}, {name: MODE, valueFrom: {configMapKeyRef: {name: mine, key: theirs}}}]`,
 	},
 	{
+		name: "a repeat they added last, where the edit moved another variable up", list: "environment",
+		began: `[{name: MODE, value: a}, {name: MODE, value: b}, {name: URL, value: u}]`,
+		mine:  `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, value: b}]`,
+		live:  `[{name: MODE, value: a}, {name: MODE, value: b}, {name: URL, value: u}, {name: MODE, value: last}]`,
+		saved: `[{name: MODE, value: a}, {name: MODE, value: b}, {name: MODE, value: last}, {name: URL, value: u}]`,
+	},
+	{
 		name: "each deleted another repeat", list: "environment",
 		began: `[{name: MODE, value: a}, {name: URL, value: u}, {name: MODE, value: b}]`,
 		mine:  `[{name: URL, value: u}, {name: MODE, value: b}]`,
@@ -178,6 +185,41 @@ var sharedKeyEdits = []struct {
 		mine:  `[{name: MODE, value: a}, {name: MODE, value: mine}]`,
 		live:  `[{name: MODE, value: a}, {name: MODE, valueFrom: {secretKeyRef: {name: s, key: k}}}]`,
 		saved: `[{name: MODE, value: a}, {name: MODE, valueFrom: {secretKeyRef: {name: s, key: k}}}, {name: MODE, value: mine}]`,
+	},
+	{
+		name: "both removed one of two equal variables and they added another", list: "environment",
+		began: `[{name: A, value: "1"}, {name: A, value: "1"}]`,
+		mine:  `[{name: A, value: "1"}]`,
+		live:  `[{name: B, value: "1"}, {name: A, value: "1"}]`,
+		saved: `[{name: B, value: "1"}, {name: A, value: "1"}]`,
+	},
+	{
+		name: "each removed the other of two equal variables", list: "environment",
+		began: `[{name: A, value: "1"}, {name: C, value: c}, {name: A, value: "1"}]`,
+		mine:  `[{name: C, value: c}, {name: A, value: "1"}]`,
+		live:  `[{name: A, value: "1"}, {name: C, value: c}]`,
+		saved: `[{name: C, value: c}, {name: A, value: "1"}]`,
+	},
+	{
+		name: "removal of one of two equal variables while they changed one", list: "environment", clash: true,
+		began: `[{name: A, value: "3"}, {name: A, value: "3"}]`,
+		mine:  `[{name: A, value: "3"}]`,
+		live:  `[{name: A, value: "1"}, {name: A, value: "3"}]`,
+		saved: `[{name: A, value: "3"}]`,
+	},
+	{
+		name: "change of one of two equal variables while they removed one", list: "environment", clash: true,
+		began: `[{name: A, value: "3"}, {name: A, value: "3"}]`,
+		mine:  `[{name: A, value: "1"}, {name: A, value: "3"}]`,
+		live:  `[{name: A, value: "3"}]`,
+		saved: `[{name: A, value: "1"}, {name: A, value: "3"}]`,
+	},
+	{
+		name: "each removed another of two equal variables around a different value", list: "environment",
+		began: `[{name: A, value: "1"}, {name: A, value: "2"}, {name: A, value: "1"}]`,
+		mine:  `[{name: A, value: "2"}, {name: A, value: "1"}]`,
+		live:  `[{name: A, value: "1"}, {name: A, value: "2"}]`,
+		saved: `[{name: A, value: "2"}]`,
 	},
 }
 

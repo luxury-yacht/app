@@ -128,9 +128,13 @@ func (m *ClusterRuntimeManager) holdActions(selection kubeconfigSelection) {
 func (m *ClusterRuntimeManager) clusterClientsForAction(clusterID string) (clients *clusterClients, wait bool) {
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
-	clients = m.clusterClients[clusterID]
+	return m.clusterClients[clusterID], m.actionsWaitLocked(clusterID)
+}
+
+func (m *ClusterRuntimeManager) actionsWaitLocked(clusterID string) bool {
+	clients := m.clusterClients[clusterID]
 	entries, known := m.actionEntries[clusterID]
-	return clients, clients != nil && known && entries != clients.kubeconfigEntries
+	return clients != nil && known && entries != clients.kubeconfigEntries
 }
 
 // clientsAreOutdated reports whether work has read other kubeconfig entries than these
@@ -148,16 +152,17 @@ func (m *ClusterRuntimeManager) clientsAreOutdated(clusterID string, clients *cl
 // it names another server, or cannot be read, and no longer once the user has undone
 // that. Other credentials alone hold up nothing yet: a login helper can write new ones
 // each time the cluster connects.
-func (m *ClusterRuntimeManager) kubeconfigEntriesUnchanged(selection kubeconfigSelection) bool {
+func (m *ClusterRuntimeManager) kubeconfigEntriesUnchanged(selection kubeconfigSelection) (unchanged, actionsResumed bool) {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
 	entries, err := readKubeconfigEntries(selection)
 	clusterID := clusterMetaForSelection(selection).ID
 	m.clusterClientsMu.Lock()
 	defer m.clusterClientsMu.Unlock()
-	unchanged := err == nil && m.kubeconfigEntries[clusterID] == entries
+	waited := m.actionsWaitLocked(clusterID)
+	unchanged = err == nil && m.kubeconfigEntries[clusterID] == entries
 	if unchanged || err != nil || entries.server != m.actionEntries[clusterID].server {
 		m.setActionEntriesLocked(clusterID, entries)
 	}
-	return unchanged
+	return unchanged, waited && !m.actionsWaitLocked(clusterID)
 }

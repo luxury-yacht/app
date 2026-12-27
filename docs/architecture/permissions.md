@@ -83,7 +83,14 @@ failure behavior, and diagnostics.
 - After successful publication, `cluster:permissions:changed` clears only that
   cluster's frontend denial and stream latches, and its recorded permission checks are
   asked again (`permissionStore.ts`); it does not change namespace-scope revisions. An
-  edited kubeconfig sends it too, because its account can be another one.
+  edited kubeconfig sends it too, because its account can be another one. Checks of
+  single actions are only forgotten, and the open menu or toolbar asks again. An
+  answer still on its way can be about the old account, so it is not kept.
+- Every window has its own permission store. The app window and each panel window
+  attach it to their cluster with `useActivePermissionCluster`, also before the cluster
+  has connected; without that a window hears of none of these changes.
+- A cluster that is not active answers a check with an error, which is never recorded
+  as a denial. The check is asked again once the cluster is ready.
 
 ## UI Permission Rules
 

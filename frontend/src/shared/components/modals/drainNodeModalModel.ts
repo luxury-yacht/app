@@ -56,14 +56,13 @@ export const buildDrainOptionsPayload = (options: DrainOptionsState): types.Drai
 };
 
 const resolveNodeMutationPermissionReason = (
-  permissions: NodeDrainOperationPermissions,
-  action: 'canceling' | 'starting'
+  permissions: NodeDrainOperationPermissions
 ): string | null => {
   if (!permissions.nodeMutation || permissions.nodeMutation.pending) {
     return 'Checking Node maintenance permissions…';
   }
   if (!permissions.nodeMutation.allowed) {
-    return `You need permission to get and patch this Node before ${action} a drain.`;
+    return 'You need permission to get and patch this Node before starting a drain.';
   }
   return null;
 };
@@ -75,7 +74,7 @@ export const resolveDrainStartPermissionReason = (
   if (!permissions) {
     return null;
   }
-  const nodeReason = resolveNodeMutationPermissionReason(permissions, 'starting');
+  const nodeReason = resolveNodeMutationPermissionReason(permissions);
   if (nodeReason) {
     return nodeReason;
   }
@@ -96,13 +95,17 @@ export const resolveDrainStartPermissionReason = (
     : 'You need permission to create Pod evictions before starting a drain.';
 };
 
-/** Only a known denial prevents canceling: the drain goes on while a cluster reconnects. */
-export const resolveDrainCancelPermissionReason = (
-  permissions: NodeDrainOperationPermissions | undefined
-): string | null =>
-  permissions?.nodeMutation?.pending === false
-    ? resolveNodeMutationPermissionReason(permissions, 'canceling')
-    : null;
+/**
+ * Shows a drain whose cancel was accepted as canceling, as the backend does. Its next
+ * state can be a while: a cluster that is reconnecting serves none.
+ */
+export const withAcceptedCancel = (
+  drains: NodeMaintenanceDrainJob[],
+  jobId: string | null
+): NodeMaintenanceDrainJob[] =>
+  drains.map((job) =>
+    job.id === jobId && job.status === 'running' ? { ...job, status: 'canceling' } : job
+  );
 
 export const buildDrainJobPresentation = (
   drains: NodeMaintenanceDrainJob[]

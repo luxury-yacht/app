@@ -32,7 +32,6 @@ export {
   queryNamespacePermissions,
   queryNamespacesPermissions,
   queryPermissionChecks,
-  setActivePermissionCluster,
 } from './permissionStore';
 export type {
   PermissionMap,

@@ -190,7 +190,6 @@ interface CurrentDrainProps {
   activeDrainJob: NodeMaintenanceDrainJob | null;
   primaryDrainJob: NodeMaintenanceDrainJob | null;
   cancelDrainPending: boolean;
-  cancelPermissionReason: string | null;
   onCancel: () => void;
 }
 
@@ -198,7 +197,6 @@ const CurrentDrain = ({
   activeDrainJob,
   primaryDrainJob,
   cancelDrainPending,
-  cancelPermissionReason,
   onCancel,
 }: CurrentDrainProps) => {
   if (!primaryDrainJob) {
@@ -211,10 +209,7 @@ const CurrentDrain = ({
         job={primaryDrainJob}
         isActive={isActive}
         onCancel={isActive ? onCancel : undefined}
-        cancelDisabled={
-          isActive ? cancelDrainPending || Boolean(cancelPermissionReason) : undefined
-        }
-        cancelDisabledReason={isActive ? cancelPermissionReason : undefined}
+        cancelPending={cancelDrainPending}
       />
     </div>
   );
@@ -311,7 +306,6 @@ export interface DrainNodeModalViewProps extends DrainOptionsSectionProps {
   primaryDrainJob: NodeMaintenanceDrainJob | null;
   earlierDrains: NodeMaintenanceDrainJob[];
   cancelDrainPending: boolean;
-  cancelPermissionReason: string | null;
   drainsLoading: boolean;
   drainError: string | null;
   startPermissionReason: string | null;
@@ -330,7 +324,6 @@ export const DrainNodeModalView = ({
   primaryDrainJob,
   earlierDrains,
   cancelDrainPending,
-  cancelPermissionReason,
   drainsLoading,
   drainError,
   startPermissionReason,
@@ -370,7 +363,6 @@ export const DrainNodeModalView = ({
         activeDrainJob={optionsProps.activeDrainJob}
         primaryDrainJob={primaryDrainJob}
         cancelDrainPending={cancelDrainPending}
-        cancelPermissionReason={cancelPermissionReason}
         onCancel={onCancel}
       />
       <DrainOptionsSection {...optionsProps} />
