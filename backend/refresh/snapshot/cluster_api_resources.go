@@ -46,8 +46,8 @@ type ClusterAPIResourceEntry struct {
 	ShortNames []string `json:"shortNames"`
 	Verbs      []string `json:"verbs"`
 	Categories []string `json:"categories"`
-	// Type is "Built-in" or "Custom"; empty when the identity cannot list
-	// CustomResourceDefinitions, so the two cannot be told apart.
+	// Type is "Built-in" or "Custom"; empty while the CustomResourceDefinition list is
+	// incomplete or denied, so the two cannot be told apart.
 	Type               string                     `json:"type"`
 	Definition         *resourcemodel.ResourceRef `json:"definition,omitempty"`
 	definitionSearch   []string

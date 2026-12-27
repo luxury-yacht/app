@@ -171,9 +171,9 @@ const normalizeIdentityField = (value: string | null | undefined): string => val
  * to {@link ClusterObjectReference} in place (the original object — including
  * raw K8s payload fields — is preserved, unlike the builders).
  *
- * This is the runtime defense for incomplete object refs, sitting at the
- * single chokepoint where every object reference flows into the panel system
- * (useObjectPanel.openWithObject). It catches construction shapes the
+ * This is the runtime defense for incomplete object refs, sitting where loose
+ * references open a panel (useObjectPanel.openWithObject); restored and
+ * transferred panels validate through buildObjectPanelRef. It catches construction shapes the
  * literal-walking audit can't see: helpers that build refs, mappers that
  * return refs, destructure-and-rebuild patterns, and any future programmatic
  * construction.

@@ -57,7 +57,7 @@ type ObjectYAMLReloadMergeResponse struct {
 // MergeObjectYamlWithLatest reloads the live object from the target cluster and
 // applies the user's local edits onto it using the same patch family kubectl
 // edit uses: strategic merge for registered built-ins, JSON merge patch
-// fallback otherwise.
+// otherwise and for the kinds in usesJSONMergePatch.
 func (g *ResourceGateway) MergeObjectYamlWithLatest(
 	clusterID string,
 	req ObjectYAMLReloadMergeRequest,

@@ -19,8 +19,8 @@ and teardown" and "Backend subscription lifetime".
 
 Applies to `namespaces`, `namespace-metrics`, the three Events domains,
 `cluster-overview`, and any new doorbell-backed snapshot domain. Ordering rules
-(invalidate before broadcast, `stream-signal` reason, `signalVersions` with a
-first-signal sentinel, one trailing latch, echo skipping, conditional polling)
+(invalidate before broadcast, `stream-signal` reason, `signalVersions`, one
+trailing latch, echo skipping, conditional polling)
 are in `docs/architecture/data-freshness.md` "Signals and source clocks";
 server-owned namespace readiness is in `docs/architecture/refresh-system.md`
 "Permission and readiness".

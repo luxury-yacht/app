@@ -127,7 +127,7 @@ func (provider *gitHubManifestUpdateProvider) Check(
 	release.Artifact = artifact
 	release.Verification = verification
 	// Wails' Download reads this key, which it set to the API asset URL. Replace
-	// it so the file fetched is at the URL the signed manifest just authenticated.
+	// it so the file fetched is at the URL the manifest names.
 	release.Metadata["github.asset.url"] = selectedURL
 	return release, nil
 }

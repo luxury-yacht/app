@@ -222,16 +222,18 @@ const (
 )
 
 // Resource governor settings. The governor bounds RAM when many clusters are
-// open by keeping only the visible cluster plus a small warm set running fully
-// and tearing the rest down.
+// open by keeping only the visible cluster plus a small warm set running fully.
+// The rest are cooled: their producers stop and frozen stores keep serving. One that
+// cannot be cooled under memory pressure is torn down.
 const (
 	// GovernorKeepWarm is the default number of non-visible clusters kept warm
 	// (Background) when not under memory pressure. Beyond it, clusters go Cold.
 	GovernorKeepWarm = 2
 
 	// GovernorHeapBudgetBytes is the default HeapInuse budget. When the process
-	// exceeds it, the warm set collapses to 0 so non-visible clusters are torn
-	// down to reclaim heap. A value of 0 disables pressure-driven demotion.
+	// exceeds it, the warm set collapses to 0 so non-visible clusters are cooled
+	// to reclaim heap. A value of 0 disables pressure-driven demotion. The governor
+	// compares sampled HeapInuse; it deliberately does not use GOMEMLIMIT.
 	GovernorHeapBudgetBytes = 1 << 30 // 1 GiB
 
 	// GovernorPressureInterval is how often the governor samples heap usage to

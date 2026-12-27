@@ -270,8 +270,7 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, identity refresh.ObjectScopeIdentity, detail ObjectDetail, resourceModel *resourcemodel.ResourceModel) *refresh.Snapshot {
 	meta, permissions := b.optionalReads(ctx, identity)
 	// The object's resourceVersion is the source clock: a change to the object
-	// (new image tag → new resourceVersion) changes the snapshot Version and thus
-	// the source-version ETag, so the panel refreshes instead of getting a 304.
+	// (new image tag → new resourceVersion) changes the snapshot Version.
 	version := parseSnapshotResourceVersion(meta.ResourceVersion)
 
 	return &refresh.Snapshot{

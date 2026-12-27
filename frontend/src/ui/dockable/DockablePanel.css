@@ -15,6 +15,7 @@
 
 .dockable-panel {
   position: absolute;
+  /* The panel is a <dialog>: the next four lines reset the browser's own dialog styles. */
   height: auto;
   margin: 0;
   padding: 0;

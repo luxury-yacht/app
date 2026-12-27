@@ -33,8 +33,8 @@ export interface KubernetesMetadata {
  * - Raw K8s API format with `metadata` object
  * - Flattened format with properties at top level
  *
- * ViewStateContext handles both formats by checking:
- * `obj?.metadata?.kind || obj?.kind`
+ * Only buildGridTableFocusRequest reads both. Opening a panel needs the
+ * top-level fields.
  */
 export interface KubernetesObjectReference extends NullableResourceRefFields {
   kindAlias?: string | null;

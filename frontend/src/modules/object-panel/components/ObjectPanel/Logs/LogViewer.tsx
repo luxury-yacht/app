@@ -377,8 +377,8 @@ const shouldShowPausedLogEmptyState = ({
   entryCount === 0 &&
   !showPreviousContainerLogs;
 
-// The logs shown: table rows in the Table view, which has rows only for JSON
-// lines, and the filtered lines otherwise.
+// The logs shown: table rows in the Table view, which has rows only for structured
+// lines (JSON, klog, logfmt), and the filtered lines otherwise.
 const shownContainerLogCount = (
   isParsedView: boolean,
   parsedCount: number,

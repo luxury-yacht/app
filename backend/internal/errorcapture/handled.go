@@ -20,9 +20,9 @@ type telemetryHandled interface {
 	telemetryHandled()
 }
 
-// MarkTelemetryHandled prevents a broader fallback boundary from reporting an
-// error a second time. It is also used when a specific boundary deliberately
-// suppresses telemetry, such as expected context cancellation.
+// MarkTelemetryHandled records that telemetry was decided for err, by reporting it or
+// by deliberately not doing so, as for an expected cancellation. Nothing reports an
+// unmarked error later, so the producer must report it.
 func MarkTelemetryHandled(err error) error {
 	if err == nil || IsTelemetryHandled(err) {
 		return err

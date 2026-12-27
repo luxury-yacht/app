@@ -106,8 +106,8 @@ func (a *RefreshCoordinator) setGovernorVisibleLocked(clusterID string) {
 }
 
 // SetVisibleCluster records the cluster the user is currently viewing and
-// re-tiers the open clusters accordingly. It is Wails-bound so the frontend
-// calls it whenever the active cluster tab changes.
+// re-tiers the open clusters accordingly, for commands that name no window.
+// Windows use SetWindowVisibleCluster.
 //
 // Moving the cluster to the front of the MRU keeps the most-recently-viewed
 // clusters warm; the governor policy then decides which stay Background and

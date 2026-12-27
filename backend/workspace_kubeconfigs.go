@@ -81,21 +81,8 @@ func (a *WorkspaceCoordinator) SetKubeconfig(selection string) error {
 	return nil
 }
 
-// SetSelectedKubeconfigs updates the active kubeconfig selection set for multi-cluster support.
-//
-// This function is the primary entry point for changing which Kubernetes clusters the application
-// is connected to. It's called by the frontend when the user selects one or more clusters from the UI.
-//
-// The function performs several critical operations in sequence:
-//  1. Validates and normalizes the incoming selection strings
-//  2. Persists the selection to disk so it survives app restarts
-//  3. Creates/updates Kubernetes API clients for each selected cluster
-//  4. Initializes or updates the refresh subsystem (the HTTP server that serves data to the frontend)
-//  5. Starts the object catalog service (required for the Browse/All Objects views)
-//
-// IMPORTANT: This function is called at runtime when the user changes their cluster selection.
-// Startup follows the same client, refresh, and object-catalog initialization sequence through
-// connectSelectedClustersAtStartup.
+// SetSelectedKubeconfigs replaces the process's whole cluster selection. The frontend does
+// not call it: a window changes its own tabs through ApplyClusterWorkspace.
 func (a *WorkspaceCoordinator) SetSelectedKubeconfigs(selections []string) error {
 	return a.runSelectionMutation("set-selected-kubeconfigs", func(mutation *selectionMutation) error {
 		return a.setSelectedKubeconfigs(mutation, selections)

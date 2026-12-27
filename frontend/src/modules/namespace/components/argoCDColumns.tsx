@@ -23,8 +23,8 @@ export function argoCDColumns(
   return withAutoWidthColumns([
     ...parts.baseColumns.filter((column) => column.key === 'kind' || column.key === 'name'),
     // Health and sync status are separate signals (a synced Application can still be degraded),
-    // so each gets its own chip. Objects that report neither (ApplicationSets, AppProjects) show
-    // the empty placeholder. The sync column keeps its key so saved column settings still apply.
+    // so each gets its own chip. An ApplicationSet reports only health and an AppProject neither;
+    // what is missing shows the empty placeholder. The sync column keeps its key so saved column settings still apply.
     createStatusChipColumn<CustomResourceGridRow>(
       'health',
       'Health',

@@ -1,275 +1,127 @@
 # Permissions Contract
 
-Permissions gate refresh domains, UI actions, and backend mutations through
-three separate evaluators; they share identity rules but differ in cache shape,
-failure behavior, and diagnostics.
+Three separate evaluators share identity rules, but not caches, failure behavior, or
+diagnostics. Never use one in place of another.
 
-| Evaluator | Purpose |
-| --- | --- |
-| Refresh-domain permissions | Whether backend domains can list/watch/build data |
-| UI permission/capability reads | Gate visible actions, controls, and diagnostics |
-| Backend mutation checks | Final write/operation authorization |
+| Evaluator | Decides | Code |
+| --- | --- | --- |
+| Refresh-domain permissions | Whether a domain can list, watch, and build data | `backend/refresh/{domainpermissions,permissions,system}` |
+| UI permission reads | Which actions and controls show | `backend/resource_gateway_permissions.go`, `backend/capabilities`, `frontend/src/core/capabilities` |
+| Backend mutation checks | Whether a write may run; the final authority | The write and action paths |
 
-## Agent Contract
+## Rules for Every Check
 
-- Concrete-object checks carry full object identity plus verb and, when
-  applicable, subresource.
-- Backend mutation checks stay the final authority before changing cluster
-  state; backend write/action paths check before mutating.
-- Never authorize cluster-scoped resources from namespace-only SSRR data when
-  that can produce false positives.
-- Permission-denied state is data: surface it, keep denied domains visible in
-  diagnostics aligned with user-visible state, and never present missing data as
-  an empty success.
-- Changes that keep descriptor catalogs, action matrices, and backend checks
-  aligned need parity tests; cover allowed, denied, and resolution-error cases.
+- A concrete-object check carries full object identity plus verb and, where it applies,
+  subresource. Resolve the resource through the object catalog; never guess it from kind.
+- Never authorize a cluster-scoped resource from namespace-only SSRR data.
+- Denied is data. Show it, keep the domain visible in diagnostics, and never present
+  missing data as an empty success.
+- A check the cluster did not answer is not a denial. Two exceptions: an `Optional`
+  resource then counts as missing, and a cluster that rejects the review itself has
+  answered. Known gap: refresh and UI checks ignore a review's `evaluationError`, so a
+  "no" that carries one is recorded as a denial. Only mutation checks treat it as failed.
+- Changes to descriptor catalogs, action matrices, or backend checks need parity tests
+  for allowed, denied, and failed checks.
 
 ## Refresh Permission Rules
 
-- Runtime policies: `backend/refresh/domainpermissions`. Startup registration
-  gates and permission-denied placeholders: `backend/refresh/system`
-  (`registrations.go`, `permission_gate.go`) and `backend/refresh/snapshot`.
-  Checker: `backend/refresh/permissions`. Scope matching:
-  [namespace scope](namespace-scope.md#the-source-scope-rule).
-- Single-resource domains are all-or-nothing. Multi-resource domains degrade to
-  partial data when showing permitted resources is useful; partial builders
-  guard nil or missing listers.
-- A resource a domain reads but does not require, such as the pods behind
-  Nodes' pod counts, is an `Optional` runtime resource. Each read checks it and
-  records the result in the domain's allowed resources, so the builder can
-  report it as missing; it never denies the domain or joins its feed
-  readiness. A builder must not check a resource its policy omits: an
-  unevaluated resource reads as denied.
-- `namespaces` is deliberately fail-fast with no degraded fallback: the sidebar
-  shows an explicit permission message, and a permission-denied build still
-  fires the cluster-Ready transition.
-- Resource-stream permissions (`backend/refresh/resourcestream/projection_descriptors.go`,
-  primary/related resources per descriptor) match the snapshot runtime
-  permission contract.
-- Discovery-backed custom-resource streams check list and watch at each exact
-  informer namespace; denied namespaces start no informer while permitted ones
-  keep providing partial change signals.
-- Frontend handling of typed denials (stamp, settle, stream block, latch
-  release): [fail-fast contract](namespace-scope.md#fail-fast-contract-for-denied-domains).
+Scope matching: [namespace scope](namespace-scope.md#the-source-scope-rule). Frontend
+handling of a denial:
+[fail-fast contract](namespace-scope.md#fail-fast-contract-for-denied-domains).
+
+- A single-resource domain is all or nothing. A multi-resource domain degrades to
+  partial data when that is useful, and its builder guards missing listers.
+- A resource a domain reads but does not need is `Optional`: it never denies the domain
+  or joins its readiness. A builder must not check a resource its policy omits, because
+  an unevaluated resource reads as denied.
+- `namespaces` fails fast on purpose, with no degraded fallback. A denied build still
+  completes the cluster's Ready transition.
+- Resource-stream permissions must match the snapshot runtime contract.
+- Custom-resource streams check list and watch in each exact informer namespace.
 
 ### Revalidation
 
-- Revalidation compares both allowed and denied decisions against the exact
-  scopes used to build the generation. Denied decisions share the normal cache
-  so restored grants are detected. A failed admission review stays unresolved
-  until a successful review triggers reconstruction. A `ModeAny` domain can
-  register and serve independently allowed sources in the meantime.
-- The CustomResourceDefinition reflector records admission in the same
-  cluster-wide LIST and WATCH grants as preflight. If preflight times out,
-  revalidation can still recover a CRD reflector skipped at startup when
-  access is restored. Best Practices and Identities track exact LIST and WATCH
-  grants per scoped partition. Their cluster-wide sources require a current
-  LIST decision, including when a review times out after a cached grant expires.
-  Service account Permissions uses the Identities decision for bindings.
-  Domain grants drive revalidation for other built-in kinds.
-  Every reflector checks its own partition and requires current permission
-  before restoring cached rows. Discovery-backed custom sources recheck admission
-  during catalog reconciliation.
-- Revocation and restoration, and [a change in the Gateway API kinds the cluster
-  serves](data-layer.md), delegate replacement to `RefreshCoordinator`; the
-  revalidator never stops a still-routed subsystem. A failed replacement leaves
-  the old generation serving and revalidating.
-- Background revalidation skips a busy cluster instead of canceling its
-  foreground operation; client reconstruction receives the operation
-  cancellation context.
-- An unchanged construction error is logged and captured once per failing stage
-  per generation; recovery rearms that stage, and a changed error reports
-  immediately. Report suppression never suppresses rebuild attempts.
-- After successful publication, `cluster:permissions:changed` clears only that
-  cluster's frontend denial and stream latches, and its recorded permission checks are
-  asked again (`permissionStore.ts`); it does not change namespace-scope revisions. An
-  edited kubeconfig sends it too, because its account can be another one. Checks of
-  single actions are only forgotten, and the open menu or toolbar asks again. An
-  answer still on its way, or its failure, can be about the old account, so it is
-  never recorded: a newer answer can be there already.
-- Every window has its own permission store. The app window and each panel window
-  attach it to their cluster with `useActivePermissionCluster`, also before the cluster
-  has connected; without that a window hears of none of these changes.
-- A cluster that is not active answers a check with an error, which is never recorded
-  as a denial. The check is asked again once the cluster is ready.
+- Compare allowed and denied decisions against the exact scopes that built the
+  generation, so restored grants are found too. A failed review stays unresolved until
+  one succeeds.
+- Every reflector needs a current permission before it restores cached rows.
+- The revalidator never stops a subsystem that is still routed. `RefreshCoordinator`
+  replaces it, and a failed replacement leaves the old generation serving. After an
+  edited kubeconfig the old one is torn down instead, because the user has replaced what
+  it uses.
+- Background revalidation skips a busy cluster; it never cancels foreground work.
+- An unchanged construction error is reported once per stage and generation. That never
+  suppresses the rebuild attempts.
+- `cluster:permissions:changed` clears only that cluster's frontend denials and asks its
+  recorded checks again. An edited kubeconfig sends it too, because its account can be
+  another one. Never record an answer that was on its way when it arrived.
+- Every window has its own permission store. App and panel windows attach theirs with
+  `useActivePermissionCluster`, even before the cluster connects, or they hear of no
+  change.
 
 ## UI Permission Rules
 
-- `QueryPermissions` is the backend query surface. UI action permissions use
-  frontend capability descriptors plus `QueryPermissions`; no ad hoc
-  per-component permission calls.
-- `ResourceGateway` (`backend/resource_gateway_permissions.go`,
-  `backend/response_cache_permissions.go`) owns UI permission evaluation, its
-  cluster-scoped SSRR caches, and permission-aware validation of cached
-  responses. An SSRR cache lasts as long as the client that filled it (`clusterRules`):
-  a new client can belong to another account. The gateway reads the injected
-  `PermissionFetchPolicy` and never reads settings or acquires a refresh/subsystem
-  lock.
-- `PermissionFetchPolicy` (`backend/runtime_setting_policies.go`) owns
-  process-wide SSRR fan-out concurrency: backend default at start, then one-way
-  pushes from successful preference load, startup fallback, update, and import.
-  Permission code never reaches back into `PreferencesService`.
-- Permission and mutation checks resolve exact GVK/GVR through the object
-  catalog in the request's cluster-scoped dependencies (injected
-  `ResourceResolver`); never guess `resource` from kind. Refresh permission
-  state is not a shortcut for request-time mutation checks.
-- The synthetic Helm release identity (`helm.sh/v3 HelmRelease`) names no API
-  resource. `QueryPermissions` evaluates it as the release's storage
-  (`helm.StorageGVK`, core/v1 Secrets) in the release namespace, without the
-  release name, and reports the result under the release identity. Helm
-  mutations check the storage verbs they write (rollback: create and update).
-- Capability query types and rule matching: `backend/capabilities`. Frontend
-  permission store, specs, hooks, and feature labels:
-  `frontend/src/core/capabilities`. Specs and diagnostics filters use stable
-  `PERMISSION_FEATURES` keys, never display labels.
-- `useCapabilities` sends only descriptors with a `name` to `QueryPermissions`.
-  A descriptor without one resolves from the namespace permission store, so its
-  kind/verb/subresource must appear in a static spec list and its consumer must
-  query that namespace with that list (`queryNamespacesPermissions(...,
-  { specLists })`); otherwise it stays unresolved and its control stays hidden.
-  The panel queries only the object's own namespace; checks in any other
-  namespace (node-scoped pods, the node shell's debug pod namespace) query it
-  themselves.
-- Permission caches and diagnostics stay cluster-scoped. A cached permission
-  may serve several features. Diagnostics matches static permission-spec
-  membership at the same scope as well as the last query's feature, so one
-  feature's query cannot hide a shared grant from another. The
-  row takes the matching view feature's label without changing the cached
-  query's provenance; unfiltered views keep the cached feature.
-- Telemetry-bound capability summaries and breadcrumbs may include structural
-  group/version, resource, verb, and scope type, never the caller-supplied
-  permission key, raw namespace, or object name; timing metrics aggregate by
-  scope type.
+- `QueryPermissions` is the only backend query. Components use capability descriptors,
+  never their own permission calls.
+- An SSRR cache lasts as long as the client that filled it, because a new client can
+  belong to another account.
+- The gateway reads its injected `PermissionFetchPolicy`. It never reads settings or
+  takes a refresh or subsystem lock.
+- A Helm release names no API resource. It is checked as its storage (core/v1 Secrets
+  in the release namespace), and a mutation checks the storage verbs it writes. A
+  release delete also accepts delete on ConfigMaps.
+- `useCapabilities` queries only descriptors with a `name`. Any other needs its check in
+  a static spec list **and** a consumer that queries that namespace with the list
+  (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
+  hidden. The object panel queries only its object's namespace.
+- Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
+  permission can serve several features, so one feature's query must not hide a shared
+  grant from another.
+- Telemetry may carry group, version, resource, verb, and scope type, never the
+  permission key, a namespace, or an object name.
 
 ## Object Actions
 
-- Action IDs, labels, backend action names, payload requirements, permission
-  templates, and kind eligibility are backend-authored: catalog in
-  `backend/objectaction`, per-kind eligibility from
-  `backend/kind/kindspec.Descriptor` aggregated through `backend/kind/kindregistry`.
-  `go generate ./backend` writes the action vocabulary to
-  `frontend/src/shared/actions/objectActions.generated.ts` and per-kind
-  eligibility to the kind facets table
-  (`frontend/src/shared/kinds/kindFacets.generated.ts`,
-  [resource-kind-registry.md](resource-kind-registry.md)). Change the source and
-  regenerate; never add a frontend action matrix.
-- `frontend/src/shared/actions/objectActionPolicy.ts`
-  (`resolveObjectActionPolicy`) projects the generated data for contract,
-  policy, and port-forward helpers. Every UI-visible mutating action appears
-  there, including derived ids that reuse one backend mutation (fixed-replica
-  scale variants), and exposes denied/pending reasons.
-- `RunObjectAction` is the execution chokepoint. The generated manifest
-  coordinates presentation and request shape; it replaces no evaluator. An
-  action that succeeds but leaves work undone says so in its response's
-  `warning`, which the action controller shows as an advisory notice that
-  stays until dismissed. Producer: a Helm release delete, with the objects
-  Helm left in the cluster (kept by resource policy, no longer owned by the
-  release, or unreadable to the user); Helm removes the release's history
-  either way. A delete that fails after Helm deleted the objects, such as on
-  a failed post-delete hook, lists them in its error message instead.
-- Family actions are the object actions an add-on family declares
-  (`objectaction.FamilyActionDefinition`: ID, label, kinds, availability over
-  the live object, and a JSON merge patch), aggregated in
-  `customresource.FamilyActions`. They all run as one catalog action,
-  `familyAction`, carrying `familyActionId`; the generator emits their labels
-  (`FAMILY_ACTION_DEFINITIONS`). Custom-resource details and hydrated
-  custom-resource table rows report each declared action with the reason it is
-  unavailable, if any, judged on the live object they were built from. The
-  object panel's Actions menu and those tables' row menus offer them, labeled
-  from the vocabulary and shown disabled with that reason; batch and Browse
-  rows (which carry no live object) do not. The gate is patch on the object
-  itself, the same answer Edit YAML uses. An action may apply only in some
-  states (`Offered`; Flux offers Suspend or Resume, never both, and neither
-  for an OCI HelmRepository): details and
-  rows list only offered actions. The backend refuses an ID not
-  declared for the target's family and kind (`BadRequest`), then checks patch,
-  reads the object, and refuses a replaced object or an action it no longer
-  offers (`Conflict`) before sending the patch. The patch carries the UID and
-  the `resourceVersion` it was judged on (`common.PatchAtVersion`), so a
-  concurrent change is never overwritten: when the API server refuses it as
-  stale, the backend reads and judges the object again, up to five attempts
-  (Argo CD rewrites Application status constantly). The menu sends the UID of
-  the object its details or row describe.
-- Family web links are pages of an add-on's own web UI
-  (`objectaction.FamilyWebLinkDefinition`, listed in
-  `customresource.FamilyWebLinks`; the generator emits their labels as
-  `FAMILY_WEB_LINK_DEFINITIONS`). The family's per-request resolver builds each
-  address from what the cluster holds (Argo CD: `url` in `argocd-cm`), and
-  custom-resource details and hydrated rows report a link only when its address
-  can be built. Unlike a family action, an unreadable or unset address is not
-  shown disabled: the link is left out. The same menus offer them at the end of
-  the navigation section. Opening one writes nothing, so no permission gates it
-  and it never reaches `RunObjectAction`.
-- Copy Files, Edit YAML, Open Logs, and Open Shell are the permission-gated
-  actions with no backend action. Copy Files opens a dialog whose own commands check access
-  ([file-copy.md](../workflows/file-copy.md)), so it never goes through
-  `RunObjectAction` and is not a batch action. Its menu gate is the catalog's
-  `PodExecPermissions` (generated as `POD_EXEC_PERMISSIONS`): get and create on
-  core/v1 Pod `exec` in the pod's namespace, where either one is enough, the
-  same rule as the backend's exec check and the Shell tab. The item is absent,
-  not disabled, while that is denied or unanswered. The gate is
-  namespace-level like Port Forward's, so a role granting exec only through
-  `resourceNames` shows the Shell tab without the menu item.
-- Open Shell opens a pod's panel on its Shell tab and never starts a session;
-  the user connects from the tab. Table and object-map menus offer it above
-  Port Forward for kinds whose `panel.shell` facet is `exec` (pods); the
-  panel's own Actions menu does not. It shares Copy Files' `PodExecPermissions`
-  gate and is absent while that is denied or unanswered. A fresh panel asked for
-  the Shell view keeps it while its own exec check is pending
-  (`shellPending`) and falls back to Details only once that check denies it.
-- Edit YAML opens the object's panel on its YAML tab in edit mode
-  ([YAML editing](yaml-editing.md#opening-in-edit-mode)). Its catalog
-  permission is patch on the object itself, the check the YAML save makes;
-  `buildEditYamlPermissionDescriptor` builds it for both the menu item and the
-  YAML tab's Edit button. Table and object-map menus offer it after Open Events
-  for kinds whose panel has a YAML tab (`offersYamlTab`: every kind except core
-  Event and the Helm release), absent while patch is denied or unanswered; the
-  panel's own Actions menu does not.
-- Open Logs and Open Events open the object's panel on that tab. Table and
-  object-map menus list Open Details, Open Map, Open Logs, Open Events, and Edit
-  YAML, in that order, before Diff; the panel's own Actions menu has neither
-  item. Open Events follows the Events tab (`offersEventsTab`: every kind except
-  core Event and the Helm release) and needs no grant. Open Logs follows the
-  kind's `panel.logs` facet: a node's needs no grant; container logs need the
-  catalog's get on core/v1 Pod `log`, which
-  `buildViewLogsPermissionDescriptor` builds for both the menu item and the
-  Logs tab (the pod's own, or any pod in the namespace for owned pods). The item
-  is absent while that is denied or unanswered. The menu's check is
-  namespace-level, so a role granting a pod's logs only through `resourceNames`
-  shows the Logs tab without the menu item.
-- A target may carry the object's `uid`. The action is then held to that object.
-  For a delete, patch, or scale the API server does the refusing: the delete
-  sends the UID as a precondition (`common.UserDeleteOptions`), the patch sets
-  `metadata.uid` (`common.PatchForUID`), and the scale update carries it on
-  the Scale (`kindspec.ScaleObject`). A drain compares the node's UID itself;
-  its node and pod binding is owned by
-  [operation-lifecycle.md](../workflows/operation-lifecycle.md#drain-target-binding).
-  Delete, force-delete, restart, scale, suspend, cordon, uncordon, drain,
-  start-drain, and family actions bind it (`objectActionsBoundToUID` in
-  `backend/object_actions.go`), and a listed action must bind it for every
-  target it accepts. Any other action, and any action on a Helm release,
-  refuses a UID with `BadRequest` rather than act on whatever now holds the
-  name. Without a UID an action goes by name, as single-object actions do.
-  Batch select sends one with every write.
-- A delete removes what the object owns (background propagation, as
-  `kubectl delete` does), so a Job or ReplicationController takes its Pods with
-  it.
-- A delete's 404 names the object in the error's `ref` only after a read of that
-  exact object also finds nothing (`errorstatus.ConfirmsObjectAbsent`). The
-  delete's own 404 proves nothing: an admission webhook can answer with any
-  status, and an API version no longer served answers 404 to everything. A
-  caller that counts "already gone" as done requires `NotFound` with a `ref`.
-- Delete, force-delete, restart, scale, suspend, cordon, uncordon, start-drain,
-  and family actions run under one deadline, `config.ObjectActionRequestTimeout`
-  (70 seconds, `boundedObjectAction`). It is longer than the API server's
-  default 60-second request limit, so a write the server gives up on normally
-  gets the server's answer first. The deadline covers the whole action: the
-  permission check and any reads before the write share it instead of failing
-  the action sooner, and take from the time left for the write. An error that
-  carries `context.DeadlineExceeded` returns as `DeadlineExceeded`
-  (`errorstatus.NoAnswerInTime`): the cluster stopped answering, and the write
-  may still have landed. Start-drain bounds only its checks; the drain it
-  starts runs under the app's context. A Helm release delete is outside the
-  deadline: its permission check keeps the shorter permission-check timeout,
-  and Helm's uninstall takes no context. Callers wait for the call and never
-  add their own timer, which would free the caller while the call still runs.
+- The backend authors actions: the catalog in `backend/objectaction` and each kind's
+  eligibility in its descriptor. Change the source and run `go generate ./backend`.
+  Never add a frontend action matrix.
+- `resolveObjectActionPolicy` projects them for menus and leaves out what is denied or
+  unanswered. The object panel gates finalizer removal and debug containers itself.
+- `RunObjectAction` is the only execution path, and the generated catalog replaces none
+  of its checks. An action that succeeds but leaves work undone says so in `warning`.
+- **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell
+  have no backend action. They are absent, not disabled, while their permission is
+  denied or unanswered.
+
+  | Item | Permission |
+  | --- | --- |
+  | Copy Files, Open Shell | get **or** create on Pod `exec` (`PodExecPermissions`) |
+  | Edit YAML | patch on the object, the check its save makes |
+  | Open Logs | get on Pod `log`; none for a node |
+  | Open Events | none |
+
+  Exec and log checks are namespace-level, so a role granting them only through
+  `resourceNames` shows the tab but not the menu item. Open Shell never starts a
+  session. The panel's own Actions menu has none of the four that open a tab.
+- **Family actions** are declared by an add-on family (`FamilyActionDefinition`) and all
+  run as `familyAction`, gated by patch on the object. Details and hydrated rows list
+  what the live object offers; batch and Browse rows have no live object and offer none.
+  The backend judges the object again and patches the exact version it judged
+  (`common.PatchAtVersion`), so a concurrent change is never overwritten.
+- **Family web links** open an add-on's own web UI. They write nothing, so no permission
+  gates them and they never reach `RunObjectAction`. A link whose address cannot be
+  built is left out, not disabled.
+- **UID binding:** a target with a `uid` is held to that object, by the API server where
+  it can. Any action that cannot enforce it, and every Helm release action, refuses the
+  UID instead of acting on whatever now holds the name. Batch select always sends one,
+  and family actions send the UID their details or row describe. Every other
+  single-object action, drains included, sends none and goes by name. Drains: [target binding](../workflows/operation-lifecycle.md#drain-target-binding).
+- A delete removes what the object owns, as `kubectl delete` does.
+- A delete's own 404 proves nothing. "Already gone" needs `NotFound` with a `ref`, set
+  only after a read of that exact object also finds nothing.
+- **Deadline:** bounded actions share one deadline, `ObjectActionRequestTimeout`. It is
+  longer than the API server's own limit, so the server normally answers first. After it
+  the write may still have landed. A Helm release delete, trigger, rollback, finalizer
+  removal, port forward, debug container, and the backend-only `drain` are outside it,
+  and start-drain bounds only its checks. Callers never add their own timer: that would free them while
+  the call still runs.

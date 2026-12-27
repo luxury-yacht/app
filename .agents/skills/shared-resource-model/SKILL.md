@@ -17,8 +17,8 @@ changed path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
-| Object references or GVK identity | [shared-resource-model](../../../docs/architecture/shared-resource-model.md#identity), including Frontend Reference Types |
-| Status, lifecycle, facts, segments or relationship projections | [shared-resource-model](../../../docs/architecture/shared-resource-model.md); select Agent Contract, Status, Links, or Use The Model For |
+| Object references or GVK identity | [shared-resource-model](../../../docs/architecture/shared-resource-model.md#identity), including Frontend reference types |
+| Status, lifecycle, facts, segments or relationship projections | [shared-resource-model](../../../docs/architecture/shared-resource-model.md); select Rules, Status, or Links |
 | Per-kind package, descriptor or registry layout | [resource-kind-registry](../../../docs/architecture/resource-kind-registry.md) |
 | Discovery, existence or GVK/GVR resolution | [catalog](../../../docs/architecture/catalog.md) |
 | Refresh payload, scope or stream consumers | [refresh-system](../../../docs/architecture/refresh-system.md) |

@@ -229,8 +229,8 @@ func (b *NodeBuilder) Build(ctx context.Context, scope string) (*refresh.Snapsho
 		scope,
 		nodeIngestSnapshotInputs{
 			ownRows: b.ownRows(),
-			// Both stores count: the rows join pod aggregates, so pod changes
-			// must advance the validator or refetches 304 with stale pod counts.
+			// Both stores count: the rows join pod aggregates, so pod changes must
+			// advance the version or the reused per-build store serves stale pod counts.
 			storeVersion:  version,
 			podAggregates: podAggregatesFromIngest(b.ingest),
 			usage: nodeUsageInputs{
@@ -297,7 +297,7 @@ func (b *NodeListBuilder) Build(ctx context.Context, scope string) (*refresh.Sna
 	// WorkloadKind is unused by the nodes domain, so a nil RS lister is correct here.
 	// Pod RVs fold into the version watermark for the same reason the ingest path
 	// folds the pod store RV: pod changes alter served aggregates and must
-	// advance the validator.
+	// advance it.
 	aggregates := make([]streamrows.PodAggregate, 0, len(pods))
 	var podsVersion uint64
 	for _, pod := range pods {

@@ -1,8 +1,8 @@
 /**
  * DockablePanelGroup.tsx
  *
- * A React component that renders a right- or bottom-docked panel.
- * Floating is a native-window action owned outside this renderer.
+ * A React component that renders one panel group: docked right or bottom in an app
+ * window, or filling a native panel window (nativeWindowMode).
  */
 
 import { getTabbableElements } from '@shared/components/modals/getTabbableElements';

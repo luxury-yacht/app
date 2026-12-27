@@ -513,9 +513,8 @@ func (b *NamespaceBuilder) namespaceSnapshot(
 		// (Version, the "object" source clock) do NOT capture — a workload added/removed changes
 		// presence without changing any namespace's RV, and the empty→populated transition as the
 		// ingest stores sync is exactly such a change. Publish the workload-presence set as its
-		// own source clock so the cache validator (SourceVersion) changes when presence or
-		// readiness changes; otherwise an unchanged validator makes the delivery layer return
-		// 304 Not Modified and the client keeps a stale (e.g. the first, pre-sync) snapshot.
+		// own source clock so SourceVersions says which source moved. The cache validator changes
+		// either way, because it also covers the payload checksum (finalizeSourceVersion).
 		SourceVersions: map[string]string{
 			"workloads":      workloadRollupSignature(inputs.workloadRollups, inputs.workloadReadiness),
 			"warning-events": inputs.warningEvents.signature(),
@@ -524,8 +523,7 @@ func (b *NamespaceBuilder) namespaceSnapshot(
 	}
 	if len(b.scope) > 0 {
 		// Probe flags are content the namespace RV clock cannot carry (a
-		// flagged row has no RV at all) — publish them as their own source
-		// clock so transitions are delivered instead of 304'd.
+		// flagged row has no RV at all), so they are their own source clock.
 		snapshot.SourceVersions["scope-probe"] = scopeProbeSignature(inputs.scopeStatuses)
 	}
 	return snapshot

@@ -72,7 +72,8 @@ func NewKubernetesRequestOperation(request KubernetesRequest) Operation {
 }
 
 // WithPrivateResourceNames supplies identifiers solely for exact replacement
-// inside the SDK privacy boundary. The names never enter telemetryContext.
+// inside the SDK privacy boundary. The names never enter telemetryContext. Text
+// redaction misses a plain unquoted name such as "pod nginx", so pass it here.
 func (o Operation) WithPrivateResourceNames(names ...string) Operation {
 	o.privateResourceNames = append([]string(nil), o.privateResourceNames...)
 	for _, name := range names {

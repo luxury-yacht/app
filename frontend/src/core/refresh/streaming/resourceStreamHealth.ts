@@ -3,7 +3,7 @@
  *
  * Stores resource-stream health snapshots and emits health-change events. This
  * keeps health publication separate from ResourceStreamManager's connection,
- * resync, and row delivery implementation.
+ * resync, and signal delivery.
  */
 
 import { type AppEvents, eventBus } from '@/core/events';

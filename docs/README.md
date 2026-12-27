@@ -85,17 +85,16 @@ be read in full.
 
 ## Maintenance Policy
 
-- Keep each durable doc to 150 lines. `qc:docs` fails a longer one, and the docs
-  listed in `cmd/project/docs_length_test.go` may only get shorter. State each
-  rule once, in its owning doc, and link to it elsewhere. Never restate root
-  `AGENTS.md` (always loaded) or the scoped `backend/AGENTS.md` /
-  `frontend/AGENTS.md`.
+- Keep each durable doc under roughly 150 lines unless the extra detail prevents
+  repeated mistakes. State each rule once, in its owning doc, and link to it
+  elsewhere. Never restate root `AGENTS.md` (always loaded) or the scoped
+  `backend/AGENTS.md` / `frontend/AGENTS.md`.
 - Keep entry rules and skill bodies focused on shared invariants and task
   routing. Put substantial conditional procedures in the owning doc/reference;
   add a route block when it selects a meaningful subset or redirects to another
   file, not merely to repeat the document's headings.
-- Run `mise exec -- wails3 task qc:docs` after changing Markdown. It checks doc
-  length, and local link targets and heading anchors in versioned and
+- Run `mise exec -- wails3 task qc:docs` after changing Markdown links or
+  headings. It checks local link targets and heading anchors in versioned and
   untracked, non-ignored Markdown; external URLs, code-span paths, and dynamic
   release-template destinations are excluded. Code comments also cite docs by
   path and heading text (`git grep -n 'docs/.*\.md' -- ':!*.md'`); keep those

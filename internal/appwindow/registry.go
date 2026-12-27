@@ -1120,6 +1120,8 @@ func (r *Registry) handleClosing(event *application.WindowEvent, name string) {
 	if !tracked {
 		return
 	}
+	// A tab request its source has not accepted yet is not in the directory, so
+	// declinePanelMovesInto cannot see it.
 	r.failPanelTabTransfersForWindow(name, "app window closed during tab transfer")
 	r.declinePanelMovesInto(name)
 	if r.releaseClosedAppView(name, remaining) {
@@ -1416,7 +1418,8 @@ func (r *Registry) finishApprovedApplicationQuitLocked() bool {
 	return false
 }
 
-// PrepareApplicationQuit performs the shared last-window quit preparation.
+// PrepareApplicationQuit answers a request to quit: it asks every ready window, and
+// allows the quit only once all of them have approved.
 func (r *Registry) PrepareApplicationQuit() bool {
 	if r == nil || r.backend == nil || r.lifecycle == nil {
 		return true

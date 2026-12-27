@@ -153,8 +153,8 @@ interface FixedClusterProviderProps {
 
 /**
  * Read-only cluster identity for a native panel webview. It deliberately omits
- * KubeconfigProvider's workspace acquisition and selection transitions: the
- * owner workspace already owns this open cluster tab.
+ * KubeconfigProvider's workspace acquisition and selection transitions: a panel
+ * window belongs to one open cluster and never selects another.
  */
 export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
   children,

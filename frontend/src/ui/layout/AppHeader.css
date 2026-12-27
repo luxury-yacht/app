@@ -14,6 +14,7 @@
   padding-left: calc(80px / var(--app-zoom-factor, 1));
 }
 
+/* Wails removes the GTK decorations and draws no shadow, so the window needs its own edge. */
 .app-header--linux::after {
   content: "";
   position: fixed;

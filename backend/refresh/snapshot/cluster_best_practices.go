@@ -71,7 +71,8 @@ type ObjectBestPractices struct {
 }
 
 // ClusterBestPracticesSnapshot is the Best Practices table. FindingTypes names
-// every check, so the Ignored list can label ignored checks no object fails.
+// every check. The Ignored dialog does not read it: it loads its own labels and
+// rules from GetClusterFindingIgnores.
 type ClusterBestPracticesSnapshot struct {
 	ClusterMeta
 	ResourceQueryEnvelope

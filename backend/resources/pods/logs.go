@@ -1,8 +1,7 @@
 /*
  * backend/resources/pods/logs.go
  *
- * Container log retrieval and follow helpers.
- * - Resolves workloads and streams logs.
+ * One-shot container log fetch; live logs come from refresh/containerlogsstream.
  */
 
 package pods

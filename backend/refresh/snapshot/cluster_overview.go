@@ -801,7 +801,7 @@ type workloadUsageTotals struct {
 // buildWorkloadResourceUsage buckets pod metrics usage by the workload kind each pod
 // belongs to, reading the metrics-bucketing kind from the projected aggregate's
 // WorkloadKind (the controlling owner's kind with a ReplicaSet resolved to its
-// Deployment via the RS lister at projection time). This is the exact resolution the
+// Deployment via the RS index at projection time). This is the exact resolution the
 // old clusterOverviewWorkloadKind/buildClusterOverviewReplicaSetDeploymentMap applied
 // inline — proven byte-equivalent in pod_aggregate_test.go — so the buckets are
 // unchanged, but no typed pod or RS list is read here.

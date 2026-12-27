@@ -78,7 +78,7 @@ describe('GridTable keyboard integration', () => {
           key: 'resource-type',
           getKind: () => 'Pod',
           onClick: openObject,
-          // Event Kind badges suppress click bubbling even when they open the row's object.
+          // A badge that does not allow the row click still opens the object by itself.
           allowRowClick: false,
         }),
         {

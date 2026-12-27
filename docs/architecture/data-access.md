@@ -57,23 +57,24 @@ Composition and dependency directions are owned by
   shared DTOs in the adjacent `models.ts`; DTOs from nested Go packages stay in
   matching generated subdirectories.
 
-| Owner | Commands | Responsibility |
-| --- | ---: | --- |
-| `FavoritesService` | 5 | Favorites persistence |
-| `UIStateStore` | 7 | Grid and cluster-tab UI persistence |
-| `PreferencesService` | 16 | Settings, themes, zoom, kubeconfig search-path reads, cost providers, and cluster provider assignments |
-| `DataManagementCoordinator` | 5 | Import, export, and factory reset |
-| `ClusterAttentionService` | 7 | Read, ignore and restore Attention and Best Practices rules |
-| `WorkspaceCoordinator` | 6 | Window selection, namespace scope, diagnostics, and search-path mutation |
-| `ClusterRuntimeManager` | 3 | Kubeconfig inventory, client diagnostics, and auth retry |
-| `ResourceGateway` | 19 | Resource reads, permissions, YAML, logs, explain, and object actions |
-| `NodeCostService` | 2 | Public AWS and Azure compute estimates for a node or cluster-wide report |
-| `OperationsCoordinator` | 10 | Shell, port-forward, drain, and live-operation lifecycle |
-| `UpdateCoordinator` | 6 | Update checks, download, skip, and restart |
-| `AppLogService` | 5 | Process log reads, writes, and clear |
-| `DesktopShell` | 6 | Native dialogs, CSV and log save, workspace-menu dispatch, and process UI visibility |
-| `DesktopShell` (`PanelWindowCommands`) | 25 | Native panel-window and shared panel-workspace protocol: open, dock, close, tab/cluster transfer, quit preflight |
-| `PanelMetricsService` | 2 | Object panels' live metric samples: append and series reads |
+| Owner | Responsibility |
+| --- | --- |
+| `FavoritesService` | Favorites persistence |
+| `UIStateStore` | Grid and cluster-tab UI persistence |
+| `NamedWorkspaceService` | Named workspaces: save, open, list, rename, and delete |
+| `PreferencesService` | Settings, themes, zoom, kubeconfig search-path reads, cost providers, and cluster provider assignments |
+| `DataManagementCoordinator` | Import, export, and factory reset |
+| `ClusterAttentionService` | Read, ignore and restore Attention and Best Practices rules |
+| `WorkspaceCoordinator` | Window selection, namespace scope, diagnostics, and search-path mutation |
+| `ClusterRuntimeManager` | Kubeconfig inventory, client diagnostics, and auth retry |
+| `ResourceGateway` | Resource reads, permissions, YAML, logs, explain, and object actions |
+| `NodeCostService` | Public AWS, Azure, and GCP compute estimates for a node or cluster-wide report |
+| `OperationsCoordinator` | Shell, port-forward, drain, container file copy, and live-operation lifecycle |
+| `UpdateCoordinator` | Update checks, download, skip, and restart |
+| `AppLogService` | Process log reads, writes, and clear |
+| `DesktopShell` | Native dialogs, local folder listing, CSV and log save, workspace-menu dispatch, and process UI visibility |
+| `DesktopShell` (`PanelWindowCommands`) | Native panel-window and shared panel-workspace protocol: open, dock, close, tab/cluster transfer, quit preflight |
+| `PanelMetricsService` | Object panels' live metric samples: append and series reads |
 
 ### ResourceGateway
 

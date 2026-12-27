@@ -85,8 +85,8 @@ func DynamicResourceRequestOperation(request DynamicResourceRequestSpec) sentryr
 }
 
 // LogResourceRequestFailure is the normal built-in-resource reporting path.
-// Callers that return the failure must propagate the returned error so a
-// broader fallback boundary can recognize that telemetry was already handled.
+// Callers that return the failure must propagate the returned error, which is marked
+// as reported. No later boundary reports one that skipped this.
 func (d Dependencies) LogResourceRequestFailure(
 	err error,
 	what string,
@@ -152,7 +152,7 @@ func (d Dependencies) WithOperationContext(ctx context.Context) Dependencies {
 // rather than raised as an application error. Only ERROR entries are forwarded
 // to error reporting, so this keeps routine cancellations out of Sentry while
 // every real failure still gets there. The returned error preserves the cause
-// and marks its telemetry disposition as decided for broader boundaries.
+// and is marked as reported.
 func (d Dependencies) LogRequestFailure(
 	err error,
 	what string,

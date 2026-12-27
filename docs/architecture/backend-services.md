@@ -21,7 +21,7 @@ ordering in [application-lifecycle.md](application-lifecycle.md).
   afterward.
 - `DesktopService` owns Wails command names, generated-binding reachability, the
   `/api/v2` entry point, and lifecycle delegation, but no behavior. Each of its
-  fourteen command interfaces maps to one owner (`DesktopShell` serves both
+  command interfaces maps to one owner (`DesktopShell` serves both
   desktop-shell and panel-window commands); HTTP and lifecycle are separate
   collaborators. Owners are not Wails-bound and need no `//wails:ignore`.
   Command-to-owner table: [data-access.md](data-access.md#wails-command-boundary).

@@ -90,7 +90,7 @@ var attentionClassificationRules = []attentionClassificationRule{
 		Statuses: []string{"Warning"}, Severity: AttentionSeverityWarning,
 	},
 	{
-		// Reported-status rules have no grace period: Argo CD records no time for a sync
+		// Argo CD rules have no grace period: Argo CD records no time for a sync
 		// transition, so there is nothing to measure one from.
 		ID: "argocd-application-out-of-sync", Label: "Argo CD Application out of sync",
 		Sources: []attentionSource{attentionSourceReportedStatus}, Groups: []string{argoCDGroup},

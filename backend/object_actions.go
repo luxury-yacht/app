@@ -2,7 +2,7 @@
  * backend/object_actions.go
  *
  * Owns the backend side of the object action contract consumed by frontend
- * actions and legacy wrapper methods.
+ * actions.
  */
 
 package backend
@@ -81,8 +81,8 @@ var objectActionHandlers = map[string]objectActionHandler{
 	ObjectActionFamilyAction:         boundedObjectAction(runFamilyObjectAction),
 }
 
-// objectActionsBoundToUID are the actions that tie their writes to target.UID, so
-// the API server refuses them for any other object.
+// objectActionsBoundToUID are the actions that tie their writes to target.UID. The API
+// server refuses them for any other object; a drain compares the node's UID itself.
 var objectActionsBoundToUID = map[string]struct{}{
 	ObjectActionDelete:       {},
 	ObjectActionForceDelete:  {},

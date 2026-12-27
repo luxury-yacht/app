@@ -88,7 +88,7 @@ with current repository evidence that overturns its verdict.
   deliberate; no cost evidence found (2026-10-19).
 - **Appearance live preview:** palette, accent, and link controls keep their
   drafts, so a failed save or another window's change shows after a light/dark
-  switch. Declined; documented in `docs/architecture/app-preferences.md`.
+  switch. Declined.
 
 ## Trigger-gated
 

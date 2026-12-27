@@ -49,7 +49,7 @@ func publicReleaseURL(tag, name string) string {
 }
 
 // gitHubAssetJSON matches the GitHub API: url is the API resource for the asset,
-// and browser_download_url is the public file the signed manifest names.
+// and browser_download_url is the public file the manifest names.
 func gitHubAssetJSON(server *httptest.Server, id int, tag, name string, size int) string {
 	return fmt.Sprintf(
 		`{"id":%d,"name":%q,"content_type":"application/octet-stream","size":%d,"url":%q,"browser_download_url":%q}`,

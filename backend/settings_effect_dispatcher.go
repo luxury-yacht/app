@@ -216,6 +216,9 @@ func allSettingsSideEffects() settingsSideEffects {
 	}
 }
 
+// loadSettingsSideEffects lists the effects pushed when settings load. An effect
+// missing here is not applied after a restart. Error reporting is left out because
+// InitializeErrorReporting applies it at startup.
 func loadSettingsSideEffects() settingsSideEffects {
 	return settingsSideEffects{
 		kubernetesClientRateLimits: true,

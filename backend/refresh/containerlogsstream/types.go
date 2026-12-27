@@ -89,7 +89,7 @@ type Entry struct {
 // session the same way, once no pod with its name has come back. Live batches and
 // warning or issue updates follow. Warnings and Issues, when present, replace
 // the previous lists. A frame with Error is fatal and the stream then closes;
-// Retryable says whether reconnecting can help.
+// Reconnect says whether the client should reconnect.
 type EventPayload struct {
 	Domain           string                       `json:"domain"`
 	Scope            string                       `json:"scope"`

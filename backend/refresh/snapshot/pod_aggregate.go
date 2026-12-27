@@ -62,7 +62,7 @@ func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ow
 		// The grouping key attributes metrics to the visible owning workload.
 		OwnerKey: ownerKey,
 		// WorkloadKind is cluster-overview's metrics-bucketing kind: the controlling
-		// owner's kind, with a ReplicaSet resolved to Deployment via the RS lister
+		// owner's kind, with a ReplicaSet resolved to Deployment via the RS index
 		// (the actual RS owner ref), matching clusterOverviewWorkloadKind exactly.
 		WorkloadKind: workloadKindForPod(pod, sources.ReplicaSetOwner),
 		// Status presentation is derived once from the typed pod (overview reads

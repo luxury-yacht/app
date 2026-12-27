@@ -325,7 +325,8 @@ type kubeconfigReading struct {
 
 // confirmContextUsable says why a context cannot be used, or nil. It refuses what kubectl
 // refuses, and a context for which kubectl asks for a login. kubectl looks at the login
-// only for a server that uses TLS, so one behind "kubectl proxy" needs none.
+// only for a server that uses TLS, so one behind "kubectl proxy" needs none. A missing
+// token file is not refused here: it is only reported when the cluster connects.
 func confirmContextUsable(config *clientcmdapi.Config, name string) error {
 	// client-go treats an empty context name as a request for the current context.
 	if name == "" {

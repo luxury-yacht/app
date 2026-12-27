@@ -405,8 +405,7 @@ function SyncPolicy({ policy, title }: Readonly<{ policy?: ArgoCDSyncPolicy; tit
   ) : null;
 }
 
-// The sync state beside the last operation's phase (e.g. Synced and Succeeded), with the
-// operation's message beneath.
+// The sync state, with the link to the Application in Argo CD.
 function SyncState({
   facts,
   webLinks,
