@@ -287,8 +287,9 @@ func (e *extraction) entry(reader io.Reader, header *tar.Header, relative, top s
 
 // copyEarlierEntry writes a hard-link entry as a copy of the file it refers
 // to. tar archives a second name for a file it already archived this way, so
-// the name is a file that was asked for; no link is created. The reference
-// comes from the container: it must stay inside dir like any entry name, and
+// the name is a file that was asked for. No link is created, so editing one
+// downloaded file never changes another. The reference comes from the
+// container: it must stay inside dir like any entry name, and
 // only a file this extraction wrote is copied, never one that was in the
 // folder already.
 func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int64, error) {
@@ -319,8 +320,8 @@ func (e *extraction) copyEarlierEntry(header *tar.Header, relative string) (int6
 // not written.
 var errNotAFile = errors.New("is there already and is not a file")
 
-// write writes one file's content at its relative path, over a file that is
-// already there, and returns its size.
+// write writes one file's content at its relative path and returns its size.
+// A file that is already there is written over only when its name was agreed.
 func (e *extraction) write(reader io.Reader, relative string, perm fs.FileMode, modified time.Time) (int64, error) {
 	if err := e.mkdir(path.Dir(relative)); err != nil {
 		return 0, err

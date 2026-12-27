@@ -57,7 +57,7 @@ interface FileCopyPaneProps {
   showHidden: boolean;
   /** Outlines the pane whose selection the copy button acts on. */
   active: boolean;
-  /** Set while a copy runs, when nothing here may change. */
+  /** Set while a copy runs, when no folder may open and no row may be selected. */
   disabled: boolean;
   /** Replaces this pane's selection; none of the entries clears it. */
   onSelect: (entries: readonly BrowserEntry[]) => void;
@@ -501,7 +501,7 @@ export function FileCopyPane({
     },
     [navigate, childPath, parent, stale]
   );
-  // Nothing may change while a copy runs, so no name is a way into a folder then.
+  // No folder opens while a copy runs, so no name is a way into one then.
   const canOpen = useCallback(
     (entry: BrowserEntry) => !disabled && opensAsFolder(entry),
     [disabled]
@@ -543,7 +543,7 @@ export function FileCopyPane({
   const paneRef = usePaneActivation(onActivate);
   useOpenFolderGestures({ paneRef, rows, rowKey, openEntry, locked: disabled });
   const idle = pane.status === 'idle';
-  // Nothing may change while a copy runs, and an idle pane has no folder to move around in.
+  // No folder opens while a copy runs, and an idle pane has none to move around in.
   const locked = disabled || idle;
   const missingTool = pane.listing?.missingTool ?? null;
   const failure = paneFailure(pane);

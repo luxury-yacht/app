@@ -20,6 +20,9 @@ type Destination struct {
 }
 
 // OpenDestination anchors a download to the selected directory until Close.
+// os.Root keeps every write inside it. A link that is already there is followed
+// only when it is relative and stays inside; an absolute link is refused even
+// when it points back into the directory.
 func OpenDestination(dir string, replace []string) (*Destination, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {

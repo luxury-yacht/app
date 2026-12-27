@@ -46,7 +46,8 @@ type ContainerDirectoryListing struct {
 	// Parent is the directory above Path, empty at the root.
 	Parent  string               `json:"parent"`
 	Entries []filetransfer.Entry `json:"entries"`
-	// Truncated is set when the directory holds more entries than a listing returns.
+	// Truncated is set when Entries may not be all of them: the directory holds
+	// more than a listing returns, or the container could not report every name.
 	Truncated bool `json:"truncated"`
 	// DetailsAvailable is false when the container could only report names,
 	// because it has no usable `stat`.

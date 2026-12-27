@@ -41,7 +41,8 @@ type Entry struct {
 	Hidden bool `json:"hidden"`
 }
 
-// hiddenName reports a dot-name, which Unix tools hide by convention.
+// hiddenName reports a dot-name, which Unix tools hide by convention. It counts
+// on Windows too, so both panes follow one rule on every OS.
 func hiddenName(name string) bool {
 	return strings.HasPrefix(name, ".")
 }

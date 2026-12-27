@@ -131,6 +131,9 @@ source contract is unclear.
 - Durable contracts live in `docs/architecture`, frontend infrastructure in
   `docs/frontend`, workflows in `docs/workflows`, temporary phased plans in
   `docs/plans`, and release fragments in `docs/release/pending.md`.
+- Change a doc when a rule, an owner, a deliberate decision, or a known gap
+  changes. Everything else a change teaches, such as an edge case or how the
+  code works, goes in a code comment or a test.
 - Move durable guidance out of a finished temporary plan before deleting it.
 - Shared guidance belongs in tracked docs, not in agent memory. Never store
   credentials, kubeconfigs, or captured user data in memory.

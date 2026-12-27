@@ -191,7 +191,9 @@ var (
 	// archiveAsListed archives each entry as it is; a link stays a link.
 	archiveAsListed = archiveForm{mode: "cf"}
 	// archiveLinkedFiles follows links (-h). tar follows every link a command
-	// meets, so this form is only for names known to be links to files.
+	// meets, so this form is only for names known to be links to files: inside
+	// a folder, a link cycle crashes GNU tar and one broken link fails the
+	// whole archive.
 	archiveLinkedFiles = archiveForm{mode: "chf"}
 	// archiveLinkedFolders names each link through itself ("name/."), which
 	// archives the folder it points to and leaves the links inside as links.

@@ -590,7 +590,8 @@ const (
 	FileTransferCancelMemory = time.Minute
 
 	// FileTransferStopTimeout bounds how long cluster removal and app shutdown
-	// wait for a cancelled copy to remove its partial download.
+	// wait for a cancelled copy to end and write nothing more. What it had
+	// written stays.
 	FileTransferStopTimeout = 5 * time.Second
 
 	// FileTransferProgressInterval is how often a running copy reports progress.

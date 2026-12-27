@@ -677,9 +677,9 @@ func (o *OperationsCoordinator) existingDestinations(
 
 // existingContainerEntries asks the container which of names its folder has
 // (`ls -d`), before an upload writes anything. A container without `ls` cannot
-// answer, so nothing is asked and the upload writes over what is there, as
-// `kubectl cp` would. A check that was cut off says nothing about the folder
-// and fails the upload.
+// answer, so no name is reported as taken and the write itself protects what
+// is there (see uploadFiles). A check that was cut off says nothing about the
+// folder and fails the upload.
 func (o *OperationsCoordinator) existingContainerEntries(
 	ctx context.Context,
 	deps common.Dependencies,
@@ -1189,10 +1189,11 @@ func extractionError(err error) error {
 }
 
 // downloadFiles extracts the container's archives straight into the
-// destination folder, the way `kubectl cp` does. A folder that is there is
-// added to and a file that is there is written over, so the names the user
-// did not agree to replace were checked before the copy started. A failed or
-// cancelled download leaves what it had written, a file cut short included.
+// destination folder, the way `kubectl cp` does. A name the user agreed to
+// replace is added to when it is a folder and written over when it is a file;
+// any other name that is there fails the copy (see filetransfer.Destination).
+// A failed or cancelled download leaves what it had written, a file cut short
+// included.
 // A long selection arrives as several archives, one command after another,
 // and a selected link is fetched again as what it points to.
 func downloadFiles(ctx context.Context, transfer *fileTransfer, plan fileTransferPlan) fileCopyResult {

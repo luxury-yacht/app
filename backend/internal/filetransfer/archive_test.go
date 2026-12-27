@@ -123,8 +123,6 @@ func TestWriteTarDoesNotCarryLocalOwnership(t *testing.T) {
 	}
 }
 
-// Like `kubectl cp`, an upload carries a link as a link rather than a copy of
-// what it points at.
 // A link inside a copied folder stays a link: only the entries that were named
 // are followed.
 func TestWriteTarKeepsLinksInsideAFolderAsLinks(t *testing.T) {
@@ -520,8 +518,9 @@ func TestExtractAcceptsAFolderNamedAgainUnderTheSameSpelling(t *testing.T) {
 }
 
 // A download lands in a folder the user already has things in, the way
-// `kubectl cp` does: a folder that is there is added to, and a file that is
-// there is written over. What the archive does not name is left alone.
+// `kubectl cp` does: once its name is agreed, a folder that is there is added to
+// and a file that is there is written over. What the archive does not name is
+// left alone.
 func TestExtractAddsToWhatIsAlreadyThere(t *testing.T) {
 	dest := t.TempDir()
 	writeFile(t, filepath.Join(dest, "conf", "app.yaml"), "the old and longer content")
