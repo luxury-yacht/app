@@ -388,7 +388,7 @@ func TestNormalizeKubeconfigSearchPathsDedupesResolvedPaths(t *testing.T) {
 	paths := []string{
 		"~/config",
 		filepath.Join(homeDir, "config"),
-		"  ~/config  ",
+		"  ",
 	}
 
 	normalized := normalizeKubeconfigSearchPaths(paths)

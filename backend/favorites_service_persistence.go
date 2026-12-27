@@ -546,8 +546,7 @@ func (s *FavoritesService) GetFavoriteClusters() ([]string, error) {
 // favorite clusters and returns the saved list. Adding a favorite again or
 // removing one that is not a favorite leaves the list unchanged.
 func (s *FavoritesService) SetClusterFavorite(selection string, favorite bool) ([]string, error) {
-	selection = strings.TrimSpace(selection)
-	if selection == "" {
+	if strings.TrimSpace(selection) == "" {
 		return nil, errorstatus.BadRequest(fmt.Errorf("favorite cluster selection must not be empty"))
 	}
 	s.mu.Lock()

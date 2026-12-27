@@ -360,11 +360,31 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   and rediscover, classify removed selections, then reconcile refresh,
   selections, clients/auth, operations, projection state, and the persisted
   remainder.
-- Discovery marks a context `Invalid` when client-go's `ConfirmUsable` rejects it, for
-  example because an entry or a certificate file is missing. The command palette and
-  the favorite dialog do not offer it, and a saved workspace does not open it; the
-  backend itself does not refuse it. Relative file paths start at the kubeconfig's
-  folder, for discovery and for the clients, as they do for kubectl.
+- A kubeconfig that works with `kubectl` works in the app. Discovery and the clients
+  share one loader and one check, `loadKubeconfigFile` and `confirmContextUsable`. The
+  check refuses, for example, a missing certificate file. A missing token file is only
+  reported when the cluster connects. Do not use client-go's `clientcmd.ConfirmUsable`
+  or `MinifyConfig` functions: they also refuse or drop entries that `kubectl` uses, such
+  as a context without a user for an `http` address (`kubectl proxy`). Relative file
+  paths start at the kubeconfig's folder.
+- Over `https`, `kubectl` asks for a name and password when a context has no user. The
+  app cannot, so it marks such a context `Invalid`. The command palette and the
+  favorite dialog do not offer an `Invalid` context, and a saved workspace does not open
+  it; the backend refuses to build its clients. Other known differences: a login command
+  that needs a terminal, `KUBECONFIG` (which the app does not read), variables that
+  only the user's shell sets, and a context without a cluster or server, for which
+  `kubectl` tries `http://localhost:8080`.
+- A folder scan leaves out hidden files and copies such as `config.old`, and judges every
+  other file by its contents (`shouldSkipKubeconfigName`). It reads files that may hold
+  secrets, and a parse error can repeat them, so load every kubeconfig with
+  `loadKubeconfigFile`, whose errors do not.
+- The watcher starts a new scan for every change it accepts by name, including files that
+  login helpers rewrite. Do not compare the path with those that kubeconfigs name: they
+  can name a file through a link. An open cluster reconnects only if its own
+  kubeconfig changed what the cluster uses.
+- `kubeconfigSelection.String` and the frontend's `kubeconfigSelectionText` produce the
+  same text for a context, `path:context`. A path that has a colon of its own ends in a NUL
+  character instead. Never trim, split or display that text; use the helpers beside them.
 - Every rediscovery retargets the watcher first, so a folder created after
   launch is watched before it is read. A watched folder that was removed or
   renamed starts a new fsnotify watcher, because on macOS the old one keeps

@@ -17,7 +17,10 @@ import {
   saveCostProvider,
 } from '@core/settings/costProviders';
 import { useKubeconfigsByClusterId } from '@modules/kubernetes/config/KubeconfigContext';
-import { clusterLabels } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  clusterLabels,
+  kubeconfigSelectionText,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
 import { DeleteIcon, EditIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
@@ -79,7 +82,7 @@ function useCostProviderSettings() {
 function useClusterNames(): Map<string, string> {
   const kubeconfigs = useKubeconfigsByClusterId();
   return useMemo(() => {
-    const selections = [...kubeconfigs.values()].map(({ path, context }) => `${path}:${context}`);
+    const selections = [...kubeconfigs.values()].map(kubeconfigSelectionText);
     const labels = [...clusterLabels(selections).values()];
     return new Map([...kubeconfigs.keys()].map((clusterId, index) => [clusterId, labels[index]]));
   }, [kubeconfigs]);

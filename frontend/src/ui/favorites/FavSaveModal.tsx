@@ -8,7 +8,11 @@
 
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { KubeconfigContextLabel } from '@modules/kubernetes/config/KubeconfigContextLabel';
-import { clusterLabels, kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  clusterLabels,
+  kubeconfigFileName,
+  kubeconfigSelectionText,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { Dropdown, type DropdownOption } from '@shared/components/dropdowns/Dropdown';
@@ -723,7 +727,7 @@ const FavSaveModal: React.FC<FavSaveModalProps> = ({
 
   // Cluster dropdown: one row per kubeconfig context, formatted like the Command Palette.
   const clusterOptions = useMemo(() => {
-    const selections = kubeconfigs.map((kc) => `${kc.path}:${kc.context}`);
+    const selections = kubeconfigs.map(kubeconfigSelectionText);
     const labels = clusterLabels(selections);
     return kubeconfigs.map((kc, index): DropdownOption<(typeof kubeconfigs)[number]> => {
       const value = selections[index];

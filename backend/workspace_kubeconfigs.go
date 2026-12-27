@@ -63,10 +63,8 @@ func (a *WorkspaceCoordinator) setSelectedKubeconfigsLocked(selections []string)
 }
 
 // SetKubeconfig switches to a different kubeconfig file and context
-// The parameter should be in the format "path:context"
+// The parameter is the text of a kubeconfigSelection.
 func (a *WorkspaceCoordinator) SetKubeconfig(selection string) error {
-	a.logger.Info(fmt.Sprintf("Switching kubeconfig to: %s", selection), logsources.KubeconfigManager)
-
 	if strings.TrimSpace(selection) == "" {
 		return a.SetSelectedKubeconfigs(nil)
 	}
@@ -144,8 +142,8 @@ func (a *WorkspaceCoordinator) finishKubeconfigSelection(mutation *selectionMuta
 // CloseCluster atomically tears down runtime operations for a selected cluster
 // and removes that cluster from the selected kubeconfig set.
 func (a *WorkspaceCoordinator) CloseCluster(selectionOrClusterID string) error {
-	target := strings.TrimSpace(selectionOrClusterID)
-	if target == "" {
+	target := selectionOrClusterID
+	if strings.TrimSpace(target) == "" {
 		return fmt.Errorf("cluster selection or ID is required")
 	}
 

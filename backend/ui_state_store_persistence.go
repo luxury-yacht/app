@@ -119,20 +119,20 @@ func (s *UIStateStore) savePersistenceFile(state *persistenceFile) error {
 	return nil
 }
 
-// normalizeKubeconfigSelections removes empty entries and duplicates while preserving order.
+// normalizeKubeconfigSelections removes blank entries and duplicates while preserving order.
+// A context name can end in a space.
 func normalizeKubeconfigSelections(order []string) []string {
 	normalized := make([]string, 0, len(order))
 	seen := make(map[string]struct{}, len(order))
 	for _, entry := range order {
-		trimmed := strings.TrimSpace(entry)
-		if trimmed == "" {
+		if strings.TrimSpace(entry) == "" {
 			continue
 		}
-		if _, exists := seen[trimmed]; exists {
+		if _, exists := seen[entry]; exists {
 			continue
 		}
-		seen[trimmed] = struct{}{}
-		normalized = append(normalized, trimmed)
+		seen[entry] = struct{}{}
+		normalized = append(normalized, entry)
 	}
 	return normalized
 }

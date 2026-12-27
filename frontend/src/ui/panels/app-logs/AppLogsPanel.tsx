@@ -6,7 +6,10 @@
  */
 
 import { useKubeconfigsByClusterId } from '@modules/kubernetes/config/KubeconfigContext';
-import { kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  kubeconfigFileName,
+  kubeconfigSelectionText,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { Dropdown } from '@shared/components/dropdowns/Dropdown';
 import {
   DropdownFilterOption,
@@ -109,7 +112,7 @@ function useLogClusters(): ReadonlyMap<string, LogCluster> {
   const kubeconfigs = useKubeconfigsByClusterId();
   return useMemo(() => {
     const configs = [...kubeconfigs];
-    const selections = configs.map(([, { path, context }]) => `${path}:${context}`);
+    const selections = configs.map(([, config]) => kubeconfigSelectionText(config));
     return new Map(
       configs.map(([clusterId, { context }], index) => [
         clusterId,

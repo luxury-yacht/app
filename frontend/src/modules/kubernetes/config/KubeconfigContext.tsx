@@ -594,9 +594,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   );
 
   const openKubeconfig = useCallback(
-    async (selection: string) => {
-      const target = selection.trim();
-      if (!target) {
+    async (target: string) => {
+      if (!target.trim()) {
         return;
       }
       const activeIntent = ++latestActiveIntentRef.current;
@@ -658,9 +657,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   );
 
   const closeKubeconfig = useCallback(
-    (selectionOrClusterId: string): Promise<void> => {
-      const target = selectionOrClusterId.trim();
-      if (!target) {
+    (target: string): Promise<void> => {
+      if (!target.trim()) {
         return Promise.resolve();
       }
 

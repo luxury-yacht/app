@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // discoverKubeconfigs scans configured kubeconfig search paths for kubeconfig files.
@@ -108,14 +107,9 @@ func (m *ClusterRuntimeManager) appendKubeconfigFromFile(path string, name strin
 
 	// Parse the file as a kubeconfig to validate it.
 	m.logger.Debug(fmt.Sprintf("Validating kubeconfig file: %s", cleanedPath), logsources.KubeconfigManager)
-	config, err := clientcmd.LoadFromFile(cleanedPath)
-	if err == nil {
-		// ConfirmUsable opens the certificate files, whose paths can be relative to the
-		// kubeconfig. The clients resolve them the same way (readKubeconfig).
-		err = clientcmd.ResolveLocalPaths(config)
-	}
+	config, err := loadKubeconfigFile(cleanedPath)
 	if err != nil {
-		m.logger.Debug(fmt.Sprintf("Skipping %s - not a valid kubeconfig: %v", cleanedPath, err), logsources.KubeconfigManager)
+		m.logger.Debug(fmt.Sprintf("Skipping a file: %v", err), logsources.KubeconfigManager)
 		return
 	}
 
@@ -129,14 +123,12 @@ func (m *ClusterRuntimeManager) appendKubeconfigFromFile(path string, name strin
 
 	m.logger.Info(fmt.Sprintf("Found valid kubeconfig: %s (%d clusters, %d contexts)", cleanedPath, len(config.Clusters), len(config.Contexts)), logsources.KubeconfigManager)
 
-	// Create an entry for each context in the kubeconfig. Validate each context
-	// structurally (references an existing cluster + user) via ConfirmUsable —
-	// syntax only, no server connectivity — so the Open Cluster UI can flag and
-	// disable broken contexts.
+	// Create an entry for each context in the kubeconfig. The Open Cluster UI flags and
+	// disables the ones that the clients would refuse. This asks no server.
 	for contextName := range config.Contexts {
 		invalid := false
 		invalidReason := ""
-		if err := clientcmd.ConfirmUsable(*config, contextName); err != nil {
+		if err := confirmContextUsable(config, contextName); err != nil {
 			invalid = true
 			invalidReason = err.Error()
 		}

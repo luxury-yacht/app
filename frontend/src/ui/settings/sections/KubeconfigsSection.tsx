@@ -60,14 +60,10 @@ function KubeconfigsSection() {
     setKubeconfigPathsSelecting(true);
     try {
       const selected = await OpenKubeconfigSearchPathDialog();
-      const trimmed = selected?.trim();
-      if (!trimmed) {
+      if (!selected || kubeconfigPaths.includes(selected)) {
         return;
       }
-      if (kubeconfigPaths.some((path) => path.trim() === trimmed)) {
-        return;
-      }
-      await persistKubeconfigPaths([...kubeconfigPaths, trimmed], 'addKubeconfigPath');
+      await persistKubeconfigPaths([...kubeconfigPaths, selected], 'addKubeconfigPath');
     } catch (error) {
       errorHandler.handle(error, { action: 'addKubeconfigPath' });
     } finally {

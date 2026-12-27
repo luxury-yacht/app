@@ -2,7 +2,9 @@ package backend
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -40,13 +42,13 @@ type discoveredSelectionPrune struct {
 	remainingParsed     []kubeconfigSelection
 }
 
-// shouldSkipKubeconfigName filters out obvious non-kubeconfig files in directory scans.
+// shouldSkipKubeconfigName leaves hidden files and the copies that editors and tools make
+// out of directory scans. Any other file is judged by its contents.
 func shouldSkipKubeconfigName(name string) bool {
 	if strings.HasPrefix(name, ".") && name != ".kubeconfig" {
 		return true
 	}
 
-	// Skip common non-kubeconfig files.
 	skipPatterns := []string{
 		".bak", ".backup", ".old", ".tmp", ".swp", ".swo",
 		"~", ".orig", ".rej", ".lock", ".log", ".yaml.bak",
@@ -57,11 +59,6 @@ func shouldSkipKubeconfigName(name string) bool {
 		if strings.HasSuffix(lower, pattern) {
 			return true
 		}
-	}
-
-	// Skip files that are clearly not kubeconfigs by name pattern.
-	if strings.Contains(lower, "cache") || strings.Contains(lower, "token") || strings.Contains(lower, "credential") {
-		return true
 	}
 
 	return false
@@ -92,23 +89,23 @@ func firstExistingKubeconfigDirectory(searchPaths []string) string {
 	return ""
 }
 
-// normalizeKubeconfigSearchPaths trims and deduplicates kubeconfig path entries.
+// normalizeKubeconfigSearchPaths drops blank and repeated entries. A folder name can start
+// or end in a space.
 func normalizeKubeconfigSearchPaths(paths []string) []string {
 	normalized := make([]string, 0, len(paths))
 	seen := make(map[string]struct{}, len(paths))
 
 	for _, path := range paths {
-		trimmed := strings.TrimSpace(path)
-		if trimmed == "" {
+		if strings.TrimSpace(path) == "" {
 			continue
 		}
-		resolved := resolveKubeconfigSearchPath(trimmed)
+		resolved := resolveKubeconfigSearchPath(path)
 		key := kubeconfigPathKey(resolved)
 		if _, exists := seen[key]; exists {
 			continue
 		}
 		seen[key] = struct{}{}
-		normalized = append(normalized, trimmed)
+		normalized = append(normalized, path)
 	}
 
 	return normalized
@@ -116,23 +113,37 @@ func normalizeKubeconfigSearchPaths(paths []string) []string {
 
 // resolveKubeconfigSearchPath expands home directory references for discovery.
 func resolveKubeconfigSearchPath(path string) string {
-	trimmed := strings.TrimSpace(path)
-	if trimmed == "" {
+	if strings.TrimSpace(path) == "" {
 		return ""
 	}
 
-	if strings.HasPrefix(trimmed, "~") {
+	if strings.HasPrefix(path, "~") {
 		home := homedir.HomeDir()
 		if home != "" {
-			if trimmed == "~" {
-				trimmed = home
-			} else if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "~\\") {
-				trimmed = filepath.Join(home, trimmed[2:])
+			if path == "~" {
+				path = home
+			} else if strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~\\") {
+				path = filepath.Join(home, path[2:])
 			}
 		}
 	}
 
-	return filepath.Clean(trimmed)
+	return filepath.Clean(path)
+}
+
+// loadKubeconfigFile reads a kubeconfig. Its errors reach the log and the window, so they
+// do not repeat what the file holds, as a parse error can. That can be a secret.
+func loadKubeconfigFile(path string) (*clientcmdapi.Config, error) {
+	config, err := clientcmd.LoadFromFile(path)
+	if err == nil {
+		// The certificate files can have paths relative to the kubeconfig.
+		err = clientcmd.ResolveLocalPaths(config)
+	}
+	var unreadable *fs.PathError
+	if err != nil && !errors.As(err, &unreadable) {
+		return nil, fmt.Errorf("the contents of %s are not a valid kubeconfig", path)
+	}
+	return config, err
 }
 
 // kubeconfigPathKey normalizes path keys for comparisons.
@@ -281,7 +292,7 @@ func inspectKubeconfigFile(path string) kubeconfigFileInspection {
 	if info.IsDir() {
 		return kubeconfigFileInspection{loadErr: fmt.Errorf("path is a directory")}
 	}
-	config, err := clientcmd.LoadFromFile(path)
+	config, err := loadKubeconfigFile(path)
 	if err != nil {
 		return kubeconfigFileInspection{loadErr: err}
 	}
@@ -312,21 +323,59 @@ type kubeconfigReading struct {
 	actionsWaited bool
 }
 
+// confirmContextUsable says why a context cannot be used, or nil. It refuses what kubectl
+// refuses, and a context for which kubectl asks for a login. kubectl looks at the login
+// only for a server that uses TLS, so one behind "kubectl proxy" needs none.
+func confirmContextUsable(config *clientcmdapi.Config, name string) error {
+	selected, exists := config.Contexts[name]
+	if !exists {
+		return fmt.Errorf("context %q is not in this kubeconfig", name)
+	}
+	cluster, exists := config.Clusters[selected.Cluster]
+	if !exists {
+		return fmt.Errorf("cluster %q of context %q is not in this kubeconfig", selected.Cluster, name)
+	}
+	if _, exists := config.AuthInfos[selected.AuthInfo]; !exists && rest.IsConfigTransportTLS(rest.Config{Host: cluster.Server}) {
+		if selected.AuthInfo == "" {
+			return fmt.Errorf("context %q names no user, and the app cannot ask for a login", name)
+		}
+		return fmt.Errorf("user %q of context %q is not in this kubeconfig, and the app cannot ask for a login", selected.AuthInfo, name)
+	}
+	kubectl := clientcmd.NewNonInteractiveClientConfig(*config, name, &clientcmd.ConfigOverrides{}, nil)
+	return kubectl.(*clientcmd.DirectClientConfig).ConfirmUsable()
+}
+
 func readKubeconfig(selection kubeconfigSelection) kubeconfigReading {
 	source := clientcmd.NewDefaultClientConfigLoadingRules()
 	source.ExplicitPath = selection.Path
 	reading := kubeconfigReading{kubeconfigSelection: selection, source: source}
-	if reading.config, reading.err = source.Load(); reading.err != nil {
+	if reading.config, reading.err = loadKubeconfigFile(selection.Path); reading.err != nil {
 		return reading
 	}
 	if selection.Context != "" {
 		reading.config.CurrentContext = selection.Context
 	}
-	if reading.err = clientcmdapi.MinifyConfig(reading.config); reading.err != nil {
+	selected := reading.config.CurrentContext
+	if reading.err = confirmContextUsable(reading.config, selected); reading.err != nil {
 		return reading
 	}
+	keepEntriesOfContext(reading.config, selected)
 	reading.entries, reading.err = kubeconfigEntriesOf(reading.config)
 	return reading
+}
+
+// keepEntriesOfContext leaves out what a usable context does not name. client-go's
+// MinifyConfig also drops an entry without a name, and refuses a user that is not there.
+// kubectl uses the one and ignores the other.
+func keepEntriesOfContext(config *clientcmdapi.Config, name string) {
+	selected := config.Contexts[name]
+	users := make(map[string]*clientcmdapi.AuthInfo, 1)
+	if user, exists := config.AuthInfos[selected.AuthInfo]; exists {
+		users[selected.AuthInfo] = user
+	}
+	config.Contexts = map[string]*clientcmdapi.Context{name: selected}
+	config.Clusters = map[string]*clientcmdapi.Cluster{selected.Cluster: config.Clusters[selected.Cluster]}
+	config.AuthInfos = users
 }
 
 // restConfig returns new connection settings. Callers retain their own transport,

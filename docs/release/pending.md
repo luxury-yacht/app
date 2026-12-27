@@ -17,7 +17,7 @@
   - A slow or unreachable cluster no longer holds up the others, and it loads by itself once it answers.
   - An unreachable cluster is no longer shown as connected. Its status now says the app is trying to reconnect.
   - Clusters no longer get stuck on "connecting" or "Loading namespaces".
-  - Kubeconfig files that use relative paths for certificates or keys can be opened. They were wrongly marked as invalid.
+  - Some clusters that work with `kubectl` were missing or marked as invalid. Files with "token", "credential" or "cache" in their name are now listed, and kubeconfigs can use relative certificate paths, or have no user when they connect through `kubectl proxy`.
   - Changes to kubeconfig files are always picked up, and a missing or unreadable one no longer stops you opening or closing other clusters.
   - After you point a kubeconfig at another server or account, actions wait for the new connection instead of using the old one. They also wait while the file can't be read.
   - Lists the old account couldn't read load by themselves once the new one is connected.

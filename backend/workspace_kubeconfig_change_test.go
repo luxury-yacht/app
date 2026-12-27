@@ -659,7 +659,7 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 		Clusters: map[string]*clientcmdapi.Cluster{
 			"own": {Server: "https://own", CertificateAuthority: "ca.crt"}, "other": {Server: "https://other"},
 		},
-		AuthInfos: map[string]*clientcmdapi.AuthInfo{"own": {Token: "own", ClientCertificate: "own.crt"}, "other": {Token: "other"}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"own": {Token: "own", ClientCertificate: "own.crt", ClientKey: "own.crt"}, "other": {Token: "other"}},
 	}
 	selection := kubeconfigSelection{Path: path, Context: "own"}
 	for name, test := range map[string]struct {

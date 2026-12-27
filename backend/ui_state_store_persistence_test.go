@@ -77,7 +77,7 @@ func TestAppFavoriteClustersPersistBesideViewFavorites(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, clusters)
 
-	clusters, err = app.Favorites.SetClusterFavorite(" /kube/config:prod ", true)
+	clusters, err = app.Favorites.SetClusterFavorite("/kube/config:prod", true)
 	require.NoError(t, err)
 	require.Equal(t, []string{"/kube/config:prod"}, clusters)
 	clusters, err = app.Favorites.SetClusterFavorite("/kube/config:prod", true)
@@ -431,7 +431,7 @@ func TestAppClusterTabOrderRoundTrip(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newPersistenceTestFixture()
 
-	err := app.UIState.SetClusterTabOrder([]string{" /path/config:prod ", "/path/config:prod", "  ", "/path/other:dev"})
+	err := app.UIState.SetClusterTabOrder([]string{"/path/config:prod", "/path/config:prod", "  ", "/path/other:dev"})
 	require.NoError(t, err)
 
 	order, err := app.UIState.GetClusterTabOrder()

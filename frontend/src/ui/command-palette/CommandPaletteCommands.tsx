@@ -15,7 +15,10 @@ import {
 } from '@core/navigation/useAvailableResourceViews';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { KubeconfigContextLabel } from '@modules/kubernetes/config/KubeconfigContextLabel';
-import { kubeconfigFileName } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  kubeconfigFileName,
+  kubeconfigSelectionText,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { isAllNamespaces } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { FavoriteGenericIcon, FavoritePinIcon } from '@shared/components/icons/FavoriteIcons';
@@ -195,8 +198,6 @@ const getKubeconfigDescription = (config: KubeconfigEntry, file: string) => {
   return file !== config.context ? `From ${file}` : 'Switch to this context';
 };
 
-const kubeconfigSelection = (config: KubeconfigEntry) => `${config.path}:${config.context}`;
-
 // By context (the primary identity users read), then filename to keep duplicate
 // context names deterministic. Favorites are split into their own group.
 const sortKubeconfigs = (kubeconfigs: KubeconfigEntry[]): KubeconfigEntry[] =>
@@ -211,7 +212,7 @@ const buildKubeconfigCommand = (
   favoriteClusters: readonly string[],
   showCluster: (selection: string) => void
 ): Command => {
-  const configValue = kubeconfigSelection(config);
+  const configValue = kubeconfigSelectionText(config);
   const isActive = selectedKubeconfigs.includes(configValue);
   const isFavorite = favoriteClusters.includes(configValue);
   return {
@@ -710,11 +711,11 @@ export function useCommandPaletteCommands() {
       return [];
     }
 
-    const selections = kubeconfigs.map(kubeconfigSelection);
+    const selections = kubeconfigs.map(kubeconfigSelectionText);
     return sortKubeconfigs(kubeconfigs).flatMap((config) => {
       const command = buildKubeconfigCommand(
         config,
-        kubeconfigFileName(kubeconfigSelection(config), selections),
+        kubeconfigFileName(kubeconfigSelectionText(config), selections),
         selectedKubeconfigs,
         favoriteClusters,
         showCluster

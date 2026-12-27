@@ -11,7 +11,10 @@
  * down its own app; unexpected error reports fail the test.
  */
 
-import { resolveClusterMeta } from '@modules/kubernetes/config/kubeconfigSelection';
+import {
+  kubeconfigSelectionText,
+  resolveClusterMeta,
+} from '@modules/kubernetes/config/kubeconfigSelection';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import { useObjectPanelState } from '@modules/object-panel/contexts/ObjectPanelStateContext';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
@@ -1314,7 +1317,7 @@ export const installAppStateHarness = (
         invalidReason: '',
       };
       active.kubeconfigs.push(info);
-      const selection = `${info.path}:${context}`;
+      const selection = kubeconfigSelectionText(info);
       const meta = resolveClusterMeta(selection, active.kubeconfigs);
       const cluster: TestCluster = { selection, clusterId: meta.id, clusterName: meta.name };
       if (open) {

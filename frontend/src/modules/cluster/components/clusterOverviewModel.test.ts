@@ -1,3 +1,4 @@
+import { kubeconfigSelectionText } from '@modules/kubernetes/config/kubeconfigSelection';
 import { calculateResourceMetrics } from '@shared/utils/resourceCalculations';
 import { describe, expect, it } from 'vitest';
 import type { ClusterOverviewPayload } from '@/core/refresh/types';
@@ -24,6 +25,7 @@ describe('clusterOverviewModel', () => {
     ['arn:aws:eks:us-west-2:123:cluster/demo', 'cluster/demo'],
     ['plain-context', 'plain-context'],
     ['prefix:', 'default'],
+    [kubeconfigSelectionText({ path: '/kube/team:a/config', context: 'dev' }), 'dev'],
   ])('derives the display label for %s', (clusterContext, expected) => {
     expect(getClusterContextLabel(clusterContext, [clusterContext])).toBe(expected);
   });

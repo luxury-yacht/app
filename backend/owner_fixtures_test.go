@@ -190,6 +190,14 @@ func newWorkspaceCoordinatorTestFixture(t testing.TB, reporters ...sentryreporti
 		ClusterRuntime: refreshFixture.ClusterRuntime, Refresh: refreshFixture.Refresh,
 		Workspace: workspace, Operations: refreshFixture.Operations,
 	})
+	// A recheck after the test would write to the settings of a later one.
+	t.Cleanup(func() {
+		workspace.kubeconfigChangesMu.Lock()
+		defer workspace.kubeconfigChangesMu.Unlock()
+		for _, recheck := range workspace.kubeconfigRechecks {
+			recheck.Stop()
+		}
+	})
 	return &workspaceCoordinatorTestFixture{
 		refreshCoordinatorTestFixture: refreshFixture,
 		Workspace:                     workspace,

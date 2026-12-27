@@ -51,7 +51,7 @@ func (m *ClusterRuntimeManager) clusterSelectionForID(clusterID string) (kubecon
 func (m *ClusterRuntimeManager) clusterLabelForID(clusterID string) string {
 	if selection, known := m.clusterSelectionForID(clusterID); known {
 		if m.sharesFileLabel(selection) {
-			return selection.String()
+			return selection.label()
 		}
 		return selection.fileLabel()
 	}

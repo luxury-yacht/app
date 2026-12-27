@@ -20,21 +20,34 @@ const hasWindowsDrivePrefix = (value: string): boolean => {
   return value[2] !== ':';
 };
 
+const colonIndex = (value: string): number =>
+  value.indexOf(':', hasWindowsDrivePrefix(value) ? 2 : 0);
+
+// Ends a path that has a colon of its own (colonPathDelimiter in
+// backend/kubeconfig_selection_contract.go).
+const COLON_PATH_DELIMITER = '\0';
+
+/**
+ * The text that stands for a kubeconfig context here, in the backend and in saved
+ * data. People read clusterLabels or clusterFileLabel.
+ */
+export const kubeconfigSelectionText = ({ path, context }: { path: string; context: string }) =>
+  `${path}${colonIndex(path) >= 0 ? COLON_PATH_DELIMITER : ':'}${context}`;
+
 const splitSelectionComponents = (selection: string): { path: string; context: string } => {
-  const trimmed = selection.trim();
-  if (!trimmed) {
-    return { path: '', context: '' };
-  }
-  const startIndex = hasWindowsDrivePrefix(trimmed) ? 2 : 0;
-  const delimiterIndex = trimmed.indexOf(':', startIndex);
+  const ownDelimiterIndex = selection.indexOf(COLON_PATH_DELIMITER);
+  const delimiterIndex = ownDelimiterIndex >= 0 ? ownDelimiterIndex : colonIndex(selection);
   if (delimiterIndex === -1) {
-    return { path: trimmed, context: '' };
+    return { path: selection, context: '' };
   }
   return {
-    path: trimmed.slice(0, delimiterIndex),
-    context: trimmed.slice(delimiterIndex + 1),
+    path: selection.slice(0, delimiterIndex),
+    context: selection.slice(delimiterIndex + 1),
   };
 };
+
+export const selectionContext = (selection: string): string =>
+  splitSelectionComponents(selection).context;
 
 /** A kubeconfig context and the cluster ID the backend assigned it (clusterIDFor). */
 export type KnownKubeconfig = Pick<types.KubeconfigInfo, 'path' | 'context' | 'clusterId'>;
@@ -87,18 +100,17 @@ export const kubeconfigFileName = (selection: string, selections: Iterable<strin
 
 /** `file:context` for a selection, with the file named by kubeconfigFileName. */
 export const clusterFileLabel = (selection: string, selections: Iterable<string>): string =>
-  `${kubeconfigFileName(selection, selections)}:${splitSelectionComponents(selection).context}`;
+  `${kubeconfigFileName(selection, selections)}:${selectionContext(selection)}`;
 
 /** Each selection's cluster name: its context, or clusterFileLabel when the context repeats. */
 export const clusterLabels = (selections: readonly string[]): ReadonlyMap<string, string> => {
-  const contextOf = (selection: string) => splitSelectionComponents(selection).context;
   const counts = new Map<string, number>();
-  for (const context of selections.map(contextOf)) {
+  for (const context of selections.map(selectionContext)) {
     counts.set(context, (counts.get(context) ?? 0) + 1);
   }
   return new Map(
     selections.map((selection) => {
-      const context = contextOf(selection);
+      const context = selectionContext(selection);
       const isUnique = context && counts.get(context) === 1;
       return [selection, isUnique ? context : clusterFileLabel(selection, selections)];
     })
@@ -106,11 +118,11 @@ export const clusterLabels = (selections: readonly string[]): ReadonlyMap<string
 };
 
 // Selection identity includes the full path and context; equal context names
-// from different kubeconfig files remain separate selections.
-export const normalizeSelections = (selections: string[]): string[] => {
-  const trimmed = selections.map((selection) => selection.trim()).filter(Boolean);
-  return [...new Set(trimmed)];
-};
+// from different kubeconfig files remain separate selections. A context name can
+// end in a space.
+export const normalizeSelections = (selections: string[]): string[] => [
+  ...new Set(selections.filter((selection) => selection.trim())),
+];
 
 export const selectedClusterIdsFor = (
   selections: string[],

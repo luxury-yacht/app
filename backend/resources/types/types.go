@@ -22,7 +22,7 @@ type KubeconfigInfo struct {
 	ClusterID        string `json:"clusterId"`        // Opaque cluster ID, unique across kubeconfig files
 	IsDefault        bool   `json:"isDefault"`        // Whether this is from the default config file
 	IsCurrentContext bool   `json:"isCurrentContext"` // Whether this is the current context in the file
-	Invalid          bool   `json:"invalid"`          // Structural validation (clientcmd ConfirmUsable) failed; zero value = valid
+	Invalid          bool   `json:"invalid"`          // The clients would refuse this context (confirmContextUsable); zero value = valid
 	InvalidReason    string `json:"invalidReason"`    // Why the context is invalid (empty when valid)
 }
 

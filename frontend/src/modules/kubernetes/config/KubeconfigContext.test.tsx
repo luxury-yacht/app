@@ -398,6 +398,21 @@ describe('opening tabs', () => {
     });
   });
 
+  it('opens and closes a cluster whose folder has a colon and whose context ends in a space', async () => {
+    const odd = app.cluster({ name: 'team:a/config', context: 'dev ', open: false });
+    app.namespaces(odd, ['default']);
+    await start(['alpha']);
+
+    await finish(begin((owner) => owner.openKubeconfig(odd.selection)));
+
+    expect(kube().selectedClusterId).toBe(odd.clusterId);
+    expect((await backendWorkspace()).selectedKubeconfigs).toEqual([sel('alpha'), odd.selection]);
+
+    await finish(begin((owner) => owner.closeKubeconfig(odd.selection)));
+
+    expect(kube().selectedKubeconfigs).toEqual([sel('alpha')]);
+  });
+
   it('keeps a newer tab switch when an earlier open finishes', async () => {
     await start(['alpha']);
     const admit = app.backend.hold('ApplyClusterWorkspace');

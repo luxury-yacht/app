@@ -21,12 +21,11 @@ const normalizeOrder = (order: string[]): string[] => {
     if (typeof entry !== 'string') {
       return;
     }
-    const trimmed = entry.trim();
-    if (!trimmed || seen.has(trimmed)) {
+    if (!entry.trim() || seen.has(entry)) {
       return;
     }
-    seen.add(trimmed);
-    normalized.push(trimmed);
+    seen.add(entry);
+    normalized.push(entry);
   });
   return normalized;
 };
@@ -103,20 +102,20 @@ export const getNextClusterTabSelectionAfterClose = (
   tabOrder: string[] = cachedOrder,
   activationPreference: ClusterTabActivationPreference = 'right'
 ): string => {
-  const active = activeSelection.trim();
-  const closing = closingSelection.trim();
   const orderedSelections = mergeClusterTabOrder(selectionOrder, tabOrder);
 
-  if (!active || active !== closing) {
-    return orderedSelections.includes(active) ? active : '';
+  if (!activeSelection || activeSelection !== closingSelection) {
+    return orderedSelections.includes(activeSelection) ? activeSelection : '';
   }
 
-  const removedIndex = orderedSelections.indexOf(closing);
+  const removedIndex = orderedSelections.indexOf(closingSelection);
   if (removedIndex < 0) {
     return '';
   }
 
-  const remainingSelections = orderedSelections.filter((selection) => selection !== closing);
+  const remainingSelections = orderedSelections.filter(
+    (selection) => selection !== closingSelection
+  );
   const rightNeighbor = remainingSelections[removedIndex] ?? '';
   const leftNeighbor = remainingSelections[removedIndex - 1] ?? '';
 

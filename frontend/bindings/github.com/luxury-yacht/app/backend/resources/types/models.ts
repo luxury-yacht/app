@@ -347,7 +347,7 @@ export interface KubeconfigInfo {
     "isCurrentContext": boolean;
 
     /**
-     * Structural validation (clientcmd ConfirmUsable) failed; zero value = valid
+     * The clients would refuse this context (confirmContextUsable); zero value = valid
      */
     "invalid": boolean;
 
