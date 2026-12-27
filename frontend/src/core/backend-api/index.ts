@@ -91,6 +91,7 @@ export {
   ListContainerDirectory,
   ListLocalDirectory,
   ListNamedWorkspaces,
+  ListNodeDrains,
   ListPortForwards,
   ListRuntimeOperations,
   ListShellSessions,

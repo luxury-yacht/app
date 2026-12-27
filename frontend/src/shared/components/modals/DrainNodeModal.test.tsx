@@ -54,19 +54,27 @@ const serveDrains = (drains: NodeMaintenanceDrainJob[]) => {
   });
 };
 
-/** The drains that the backend runs, whatever their cluster answers (runtime_operations.go). */
-const runDrains = (...drains: Array<{ id: string; nodeName?: string; clusterId?: string }>) => {
-  const operations = drains.map(({ id, nodeName = 'node-a', clusterId = dev.clusterId }) => ({
-    id,
-    type: 'drain',
-    clusterId,
-    target: { clusterId, group: '', version: 'v1', kind: 'Node', name: nodeName },
-    status: 'running',
-    startedAt: '2026-05-18T00:00:00Z',
-  }));
-  app.backend.answer('ListRuntimeOperations', () => operations as never);
-  return () => app.events.emit('runtime-operations:list', operations);
+/**
+ * The drains of the node that the app itself keeps, whatever their cluster answers
+ * (operations_drain_registration.go). They are newer than every snapshot served before.
+ */
+const keepDrains = (...drains: NodeMaintenanceDrainJob[]) => {
+  const version = 1_000 + app.backend.calls('ListNodeDrains').length;
+  app.backend.answer('ListNodeDrains', (clusterId, nodeName) =>
+    clusterId === dev.clusterId && nodeName === 'node-a'
+      ? ({ version, drains } as never)
+      : { version, drains: [] }
+  );
 };
+
+/** The backend publishes its operations when a drain starts, is cancelled or ends. */
+const changeDrains = async (...drains: NodeMaintenanceDrainJob[]) => {
+  keepDrains(...drains);
+  await act(async () => app.events.emit('runtime-operations:list', []));
+  await app.settle();
+};
+
+const drainStatus = () => control('[data-test="drain-job-status"]').textContent;
 
 const showModal = async (props: Partial<ComponentProps<typeof DrainNodeModal>> = {}) => {
   view = await app.render(null);
@@ -262,20 +270,6 @@ describe('DrainNodeModal', () => {
     expect(maintenanceReads().length).toBeGreaterThan(readsBefore);
   });
 
-  // A cluster that is reconnecting serves no new maintenance state.
-  it('shows an accepted cancel while the drain still reads as running', async () => {
-    serveDrains([drainJob('running')]);
-    app.backend.answer('CancelDrainNodeJob', () => undefined);
-    await showModal();
-
-    await clickControl('[data-maintenance-action="cancel-drain"]');
-
-    expect(control('[data-test="drain-job-status"]').textContent).toBe('Canceling');
-    expect(control<HTMLButtonElement>('[data-maintenance-action="cancel-drain"]').disabled).toBe(
-      true
-    );
-  });
-
   it('keeps a running drain as it is when its cancel is refused', async () => {
     serveDrains([drainJob('running')]);
     app.backend.answer('CancelDrainNodeJob', () => {
@@ -289,56 +283,142 @@ describe('DrainNodeModal', () => {
     expect(app.errors.take((record) => record.context?.source === 'drain-modal')).toHaveLength(1);
   });
 
-  // The maintenance state above stays as it was while the cluster reconnects, but the
-  // drain evicts pods all the same.
+  // The tests below leave the snapshot as it was: a cluster that is reconnecting serves
+  // no new one, but its drain evicts pods all the same.
   it('lets a drain be cancelled that its cluster has not shown yet', async () => {
+    const started = { ...drainJob('running'), id: 'drain-new' };
     app.backend.answer('RunObjectAction', () => {
-      runDrains({ id: 'drain-new' });
+      keepDrains(started);
       return { jobId: 'drain-new' };
     });
-    app.backend.answer('CancelDrainNodeJob', () => undefined);
+    app.backend.answer('CancelDrainNodeJob', () => keepDrains({ ...started, status: 'canceling' }));
     await showModal();
 
     await clickControl('[data-test="drain-modal-start"]');
 
-    expect(control('[data-test="drain-job-status"]').textContent).toBe('Running');
+    expect(drainStatus()).toBe('Running');
     expect(startButton()).toBeNull();
     await clickControl('[data-maintenance-action="cancel-drain"]');
     expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-new']]);
-    expect(control('[data-test="drain-job-status"]').textContent).toBe('Canceling');
+    expect(drainStatus()).toBe('Canceling');
+    expect(control<HTMLButtonElement>('[data-maintenance-action="cancel-drain"]').disabled).toBe(
+      true
+    );
   });
 
-  it('shows a running drain when it is opened again before its cluster has shown it', async () => {
+  it('shows a drain that runs or is being cancelled when it is opened again', async () => {
     serveDrains([drainJob('failed')]);
-    runDrains(
-      { id: 'drain-other-node', nodeName: 'node-b' },
-      { id: 'drain-other-cluster', clusterId: 'cluster-b' },
-      { id: 'drain-new' }
-    );
-    app.backend.answer('CancelDrainNodeJob', () => undefined);
+    keepDrains({ ...drainJob('canceling'), id: 'drain-new' }, drainJob('failed'));
 
     await showModal();
 
+    expect(drainStatus()).toBe('Canceling');
     expect(document.querySelector('[data-test="drain-modal-retry"]')).toBeNull();
-    await clickControl('[data-maintenance-action="cancel-drain"]');
-    expect(app.backend.calls('CancelDrainNodeJob')).toEqual([[dev.clusterId, 'drain-new']]);
   });
 
-  it('offers a drain again only once the running one has ended', async () => {
-    runDrains(
-      { id: 'drain-other-node', nodeName: 'node-b' },
-      { id: 'drain-other-cluster', clusterId: 'cluster-b' }
-    );
+  it('shows how a drain ended, not how an older one did', async () => {
+    const older = drainJob('succeeded');
+    const newer = { ...drainJob('running'), id: 'drain-new' };
+    serveDrains([newer, older]);
     await showModal();
-    expect(startButton()).not.toBeNull();
+    expect(drainStatus()).toBe('Running');
 
-    await act(async () => runDrains({ id: 'drain-new' })());
-    await app.settle();
-    expect(startButton()).toBeNull();
+    await changeDrains({ ...newer, status: 'failed' }, older);
 
-    await act(async () => runDrains()());
+    expect(drainStatus()).toBe('Failed');
+    expect(document.querySelector('[data-test="drain-modal-retry"]')).not.toBeNull();
+  });
+
+  it('keeps the progress of a running drain current', async () => {
+    const plan = { id: 'event-1', timestamp: 1, kind: 'info', phase: 'plan' } as const;
+    keepDrains({ ...drainJob('running'), events: [{ ...plan, message: 'Evicting 2 pods' }] });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await showModal();
+    expect(control('[data-test="drain-progress-summary"]').textContent).toContain('0 of 2');
+
+    keepDrains({
+      ...drainJob('running'),
+      events: [
+        { ...plan, message: 'Evicting 2 pods' },
+        { ...plan, id: 'event-2', kind: 'pod', phase: 'evicted', podNamespace: 'a', podName: 'b' },
+      ],
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
     await app.settle();
-    expect(startButton()).not.toBeNull();
+
+    expect(control('[data-test="drain-progress-summary"]').textContent).toContain('1 of 2');
+  });
+
+  it('offers a drain only once it is known that none runs', async () => {
+    const release = app.backend.hold('ListNodeDrains');
+    await showModal();
+    expect(startButton()?.disabled).toBe(true);
+
+    await act(async () => release());
+    await app.settle();
+
+    expect(startButton()?.disabled).toBe(false);
+  });
+
+  it('offers a drain when it cannot be known whether one runs, and says so once', async () => {
+    app.backend.answer('ListNodeDrains', () => {
+      throw new Error('no answer');
+    });
+    await showModal();
+    await act(async () => app.events.emit('runtime-operations:list', []));
+    await app.settle();
+
+    expect(startButton()?.disabled).toBe(false);
+    expect(app.errors.take((record) => record.context?.source === 'node-drains-read')).toHaveLength(
+      1
+    );
+  });
+
+  it('is not misled by an older answer that comes late', async () => {
+    keepDrains(drainJob('running'));
+    const release = app.backend.hold('ListNodeDrains');
+    await showModal();
+    await changeDrains(drainJob('succeeded'));
+    expect(drainStatus()).toBe('Completed');
+
+    await act(async () => release());
+    await app.settle();
+
+    expect(drainStatus()).toBe('Completed');
+  });
+
+  it('asks for progress again only after the last answer, and not while its window is hidden', async () => {
+    keepDrains(drainJob('running'));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await showModal();
+    const readsIn = async (ms: number) => {
+      const before = app.backend.calls('ListNodeDrains').length;
+      await act(async () => vi.advanceTimersByTimeAsync(ms));
+      return app.backend.calls('ListNodeDrains').length - before;
+    };
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    expect(await readsIn(20_000)).toBe(0);
+    hidden.mockRestore();
+    expect(await readsIn(5_000)).toBe(1);
+
+    const release = app.backend.hold('ListNodeDrains');
+    expect(await readsIn(20_000)).toBe(1);
+    await act(async () => release());
+    await app.settle();
+    expect(await readsIn(5_000)).toBe(1);
+  });
+
+  it('shows the running drain that another window started just before', async () => {
+    app.backend.answer('RunObjectAction', () => {
+      keepDrains(drainJob('running'));
+      throw new Error('drain already running for node node-a');
+    });
+    await showModal();
+
+    await clickControl('[data-test="drain-modal-start"]');
+
+    expect(drainStatus()).toBe('Running');
+    expect(app.errors.take((record) => record.context?.source === 'drain-modal')).toHaveLength(1);
   });
 
   // Pods would be evicted on where the drain began, whatever this account may do now.

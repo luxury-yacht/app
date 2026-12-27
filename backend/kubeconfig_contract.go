@@ -333,7 +333,14 @@ func (r kubeconfigReading) restConfig() (*rest.Config, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
-	return clientcmd.NewNonInteractiveClientConfig(*r.config, r.config.CurrentContext, &clientcmd.ConfigOverrides{}, r.source).ClientConfig()
+	config, err := clientcmd.NewNonInteractiveClientConfig(*r.config, r.config.CurrentContext, &clientcmd.ConfigOverrides{}, r.source).ClientConfig()
+	if err != nil {
+		return nil, err
+	}
+	if err := r.useOwnLogin(config); err != nil {
+		return nil, err
+	}
+	return config, nil
 }
 
 // kubeconfigEntriesOf includes the certificate authority that the server's file holds. A

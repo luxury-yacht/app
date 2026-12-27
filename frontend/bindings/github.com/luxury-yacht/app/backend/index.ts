@@ -71,6 +71,7 @@ export type {
     LocalDirectoryListing,
     LogEntry,
     NodeCostEstimate,
+    NodeDrains,
     NodeLogDiscoveryResponse,
     NodeLogFetchRequest,
     NodeLogFetchResponse,

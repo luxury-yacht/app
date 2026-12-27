@@ -137,6 +137,7 @@ type OperationsCommands interface {
 	CloseShellSession(string) error
 	GetShellSessionBacklog(string) (string, error)
 	ListContainerDirectory(ContainerDirectoryRequest) (*ContainerDirectoryListing, error)
+	ListNodeDrains(string, string) NodeDrains
 	ListPortForwards() []PortForwardSession
 	ListRuntimeOperations() []RuntimeOperation
 	ListShellSessions() []ShellSessionInfo
@@ -606,6 +607,10 @@ func (s *DesktopService) GetShellSessionBacklog(sessionID string) (string, error
 
 func (s *DesktopService) ListContainerDirectory(request ContainerDirectoryRequest) (*ContainerDirectoryListing, error) {
 	return s.operations.ListContainerDirectory(request)
+}
+
+func (s *DesktopService) ListNodeDrains(clusterID, nodeName string) NodeDrains {
+	return s.operations.ListNodeDrains(clusterID, nodeName)
 }
 
 func (s *DesktopService) ListPortForwards() []PortForwardSession {

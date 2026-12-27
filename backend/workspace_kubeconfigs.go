@@ -510,6 +510,36 @@ func (a *WorkspaceCoordinator) applyScheduledKubeconfigChange(key kubeconfigChan
 	}
 }
 
+// recheckKubeconfigLater makes the app look again at a kubeconfig that cannot be read. The
+// watcher can miss what mends it: on macOS it cannot watch a file that it may not open.
+func (a *WorkspaceCoordinator) recheckKubeconfigLater(path string) {
+	a.kubeconfigChangesMu.Lock()
+	defer a.kubeconfigChangesMu.Unlock()
+	if a.kubeconfigRechecks[path] != nil {
+		return
+	}
+	if a.kubeconfigRechecks == nil {
+		a.kubeconfigRechecks = make(map[string]*time.Timer)
+	}
+	a.kubeconfigRechecks[path] = time.AfterFunc(config.ClusterReconnectInterval, func() { a.recheckKubeconfig(path) })
+}
+
+// recheckKubeconfig says nothing while the file is as it was. That discovery lists it again
+// does not tell whether anything compared it with what its clusters use.
+func (a *WorkspaceCoordinator) recheckKubeconfig(path string) {
+	a.kubeconfigChangesMu.Lock()
+	delete(a.kubeconfigRechecks, path)
+	a.kubeconfigChangesMu.Unlock()
+	open := a.openSelectionsIn(changedKubeconfigPathSet([]string{path}))
+	switch {
+	case a.CtxOrBackground().Err() != nil || len(open) == 0:
+	case inspectKubeconfigFile(path).loadErr != nil:
+		a.recheckKubeconfigLater(path)
+	default:
+		a.handleKubeconfigChange([]string{path})
+	}
+}
+
 // reconnectEditedCluster makes one open cluster use its edited kubeconfig. It ends
 // older work for the cluster, which read the kubeconfig before it changed. That can take
 // a while, and so can the new connection, so actions wait from here on.
@@ -644,7 +674,11 @@ func (a *WorkspaceCoordinator) classifyChangedKubeconfig(
 	if _, ok := discoverable[newKubeconfigSelectionKey(selection.Path, selection.Context)]; ok {
 		return changedKubeconfigReconnect
 	}
-	return a.classifyInspectedKubeconfig(selection.Context, inspector.inspect(selection.Path))
+	inspection := inspector.inspect(selection.Path)
+	if inspection.loadErr != nil {
+		a.recheckKubeconfigLater(filepath.Clean(selection.Path))
+	}
+	return a.classifyInspectedKubeconfig(selection.Context, inspection)
 }
 
 func (a *WorkspaceCoordinator) classifyInspectedKubeconfig(contextName string, inspection kubeconfigFileInspection) changedKubeconfigAction {
@@ -653,7 +687,7 @@ func (a *WorkspaceCoordinator) classifyInspectedKubeconfig(contextName string, i
 		a.logger.Info(fmt.Sprintf("Kubeconfig file deleted/renamed for cluster %s, deselecting", contextName), logsources.KubeconfigWatcher)
 		return changedKubeconfigDeselect
 	case inspection.loadErr != nil:
-		a.logger.Warn(fmt.Sprintf("Kubeconfig file for cluster %s changed but is temporarily unreadable (%v); keeping selection until next event", contextName, inspection.loadErr), logsources.KubeconfigWatcher)
+		a.logger.Warn(fmt.Sprintf("Kubeconfig file for cluster %s changed but is temporarily unreadable (%v); keeping selection until it can be read", contextName, inspection.loadErr), logsources.KubeconfigWatcher)
 		return changedKubeconfigKeep
 	case kubeconfigContextExists(inspection, contextName):
 		a.logger.Info(fmt.Sprintf("Kubeconfig context still present on disk for cluster %s; reconnecting", contextName), logsources.KubeconfigWatcher)

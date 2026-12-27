@@ -1073,22 +1073,29 @@ func TestHelmUsesTheConnectionThatTheAppChecked(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server
 	}
-	kubeconfig := filepath.Join(t.TempDir(), "config")
-	require.NoError(t, os.WriteFile(kubeconfig, []byte(`apiVersion: v1
-kind: Config
-clusters: [{name: c, cluster: {server: "`+server(&later).URL+`"}}]
-users: [{name: u, user: {}}]
-contexts: [{name: ctx, context: {cluster: c, user: u}}]
-`), 0o600))
-	service := NewService(Dependencies{Common: common.Dependencies{
-		EnsureClient:       func(string) error { return nil },
-		SelectedKubeconfig: kubeconfig,
-		SelectedContext:    "ctx",
-		RestConfig:         &rest.Config{Host: server(&checked).URL},
-	}})
-
-	_, err := service.DeleteRelease("shop-ns", "demo")
-	require.Error(t, err, "the cluster has no such release")
-	require.NotZero(t, checked.Load())
-	require.Zero(t, later.Load(), "Helm asked the server that the file names now")
+	connection := &rest.Config{Host: server(&checked).URL}
+	for name, content := range map[string]string{
+		"the file names another server now": `{apiVersion: v1, kind: Config,
+clusters: [{name: c, cluster: {server: "` + server(&later).URL + `"}}],
+users: [{name: u, user: {}}],
+contexts: [{name: ctx, context: {cluster: c, user: u}}]}`,
+		"the file is written just now":     `{apiVersion: v1, kind:`,
+		"the file has other contexts only": `{apiVersion: v1, kind: Config}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			kubeconfig := filepath.Join(t.TempDir(), "config")
+			require.NoError(t, os.WriteFile(kubeconfig, []byte(content), 0o600))
+			service := NewService(Dependencies{Common: common.Dependencies{
+				EnsureClient:       func(string) error { return nil },
+				SelectedKubeconfig: kubeconfig,
+				SelectedContext:    "ctx",
+				RestConfig:         connection,
+			}})
+			checked.Store(0)
+			_, err := service.DeleteRelease("shop-ns", "demo")
+			require.Error(t, err, "the cluster has no such release")
+			require.NotZero(t, checked.Load())
+			require.Zero(t, later.Load(), "Helm asked the server that the file names now")
+		})
+	}
 }

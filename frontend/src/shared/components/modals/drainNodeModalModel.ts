@@ -1,6 +1,6 @@
 import type { types } from '@core/backend-api/models';
 import type { NodeDrainOperationPermissions } from '@shared/hooks/nodeActionPermissions';
-import type { RunningDrain } from '@shared/hooks/useRunningDrain';
+import type { NodeDrains } from '@shared/hooks/useNodeDrains';
 import type { NodeMaintenanceDrainJob } from '@/core/refresh/types';
 
 export const MAX_NODE_DRAIN_GRACE_SECONDS = 900;
@@ -96,46 +96,12 @@ export const resolveDrainStartPermissionReason = (
     : 'You need permission to create Pod evictions before starting a drain.';
 };
 
-/**
- * Adds a drain that runs but that the node's maintenance state does not list yet. No more
- * is known about it than that it runs.
- */
-export const withRunningDrain = (
-  drains: NodeMaintenanceDrainJob[],
-  running: RunningDrain | null
-): NodeMaintenanceDrainJob[] => {
-  if (!running?.target || drains.some(({ id }) => id === running.id)) {
-    return drains;
-  }
-  const job: NodeMaintenanceDrainJob = {
-    clusterId: running.clusterId,
-    id: running.id,
-    nodeName: running.target.name ?? '',
-    status: 'running',
-    startedAt: Date.parse(running.startedAt),
-    // Its options only word its progress, which is not known either.
-    options: {
-      ignoreDaemonSets: false,
-      deleteEmptyDirData: false,
-      force: false,
-      disableEviction: false,
-      skipWaitForPodsToTerminate: false,
-    },
-  };
-  return [job, ...drains];
-};
-
-/**
- * Shows a drain whose cancel was accepted as canceling, as the backend does. Its next
- * state can be a while: a cluster that is reconnecting serves none.
- */
-export const withAcceptedCancel = (
-  drains: NodeMaintenanceDrainJob[],
-  jobId: string | null
+/** The newer of what the app keeps and what the cluster's last snapshot told. */
+export const newestDrains = (
+  kept: NodeDrains | null,
+  snapshot: { version?: number; drains: NodeMaintenanceDrainJob[] }
 ): NodeMaintenanceDrainJob[] =>
-  drains.map((job) =>
-    job.id === jobId && job.status === 'running' ? { ...job, status: 'canceling' } : job
-  );
+  kept && kept.version > (snapshot.version ?? 0) ? kept.drains : snapshot.drains;
 
 export const buildDrainJobPresentation = (
   drains: NodeMaintenanceDrainJob[]

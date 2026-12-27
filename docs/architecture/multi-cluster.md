@@ -289,7 +289,7 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   again by itself. While a file that they name is missing, the kubeconfig counts as
   unreadable. Clients are built from the same reading of the file as the entries they
   carry (`kubeconfigReading`), so a write in between cannot make the two differ. Helm
-  uses the connection settings of these clients too, not the file.
+  uses the connection settings of these clients too and never opens the file.
 - A change that leaves the entries as they were restarts nothing: a
   credential helper can write its kubeconfig each time its cluster connects, and other
   programs add contexts to a shared file. A build that failed forgets them, so saving
@@ -304,7 +304,8 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   to a server or an account that the user no longer means. Every action resolves its
   clients through `ResolveClusterDependencies`, which checks this. Another server or
   account, or a kubeconfig that cannot be read, counts as soon as the app sees it, also
-  when the edit is applied later. Renewed credentials count once they are applied,
+  when the edit is applied later. The app looks at an unreadable one again every
+  `ClusterReconnectInterval`, because the watcher can miss what mends it. Renewed credentials count once they are applied,
   because a login helper can write new ones at each connect. Undoing the edit ends the
   wait. If no reconnect follows, `cluster:permissions:changed` is sent then
   (`askPermissionsAgain`), because permission checks waited too.
@@ -313,6 +314,13 @@ Owner map and dependency directions: [backend-services](backend-services.md).
   certificate names another subject or the JSON Web Token another issuer or subject.
   Other tokens do not say who they are for, so one for another account under the same
   user name counts as renewed: actions use the old account until it is applied.
+- client-go keeps one OpenID Connect login (`auth-provider: oidc`) per server, issuer,
+  and client ID until the app ends. `openIDLogins` gives each login in a kubeconfig its
+  own, so new clients use the one that the file holds. Clients with the same login share
+  it, also after the app has renewed it, because an issuer can accept a refresh token
+  only once. Just before the app writes a renewed login back, it checks that the file
+  still holds that login. If it cannot write, only this app has the renewed one, until
+  it quits or a later write succeeds.
 - What was started before the edit goes on with its old clients: shells, port
   forwards, and drains. A port forward that lost its pod waits for the new clients
   without using up its attempts. Cancelling a drain asks the cluster nothing, not even
@@ -352,7 +360,8 @@ Owner map and dependency directions: [backend-services](backend-services.md).
 - Every rediscovery retargets the watcher first, so a folder created after
   launch is watched before it is read. A watched folder that was removed or
   renamed starts a new fsnotify watcher, because on macOS the old one keeps
-  following the renamed folder's files.
+  following the renamed folder's files. A changed file permission is an event like an
+  edit: the app may no longer read the kubeconfig, or may again.
 
 ### Frontend store
 

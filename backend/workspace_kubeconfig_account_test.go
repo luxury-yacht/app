@@ -13,8 +13,10 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,6 +164,145 @@ func TestActionsWaitWhileTheKubeconfigCannotBeRead(t *testing.T) {
 			require.Equal(t, want, server)
 		})
 	}
+}
+
+func (f *kubeconfigRecoveryFixture) recheck(name string) *time.Timer {
+	f.Workspace.kubeconfigChangesMu.Lock()
+	defer f.Workspace.kubeconfigChangesMu.Unlock()
+	return f.Workspace.kubeconfigRechecks[f.path(name)]
+}
+
+// requireRecheck stands for the time until the app looks at the kubeconfig again.
+func (f *kubeconfigRecoveryFixture) requireRecheck(name string) {
+	f.t.Helper()
+	require.Eventually(f.t, func() bool { return f.recheck(name) != nil }, 5*time.Second, time.Millisecond, "nothing looks at the kubeconfig again")
+	f.recheck(name).Reset(0)
+}
+
+// On macOS the watcher cannot watch a file that it may not open, so it does not report
+// that the user may read the file again.
+func TestActionsWorkAgainWhenNothingReportsTheMendedKubeconfig(t *testing.T) {
+	for name, meanwhile := range map[string]func(*kubeconfigRecoveryFixture){
+		"nothing else happens": func(*kubeconfigRecoveryFixture) {},
+		// This lists the mended file again, but says nothing about it.
+		"another kubeconfig is written": func(f *kubeconfigRecoveryFixture) {
+			f.Workspace.handleKubeconfigChange([]string{f.path("other")})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKubeconfigRecoveryFixture(t, "edited", "other")
+			f.openOnServer("edited")
+			path := f.path("edited")
+			content, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, append([]byte("{"), content...), 0o600))
+			f.Workspace.handleKubeconfigChange([]string{path})
+			f.settle()
+			first := f.recheck("edited")
+			f.requireRecheck("edited")
+			require.Eventually(t, func() bool { return f.recheck("edited") != nil && f.recheck("edited") != first }, 5*time.Second, time.Millisecond, "the app looks only once")
+			f.requireActionsWait("edited")
+
+			require.NoError(t, os.WriteFile(path, content, 0o600))
+			meanwhile(f)
+			f.requireRecheck("edited")
+			require.Eventually(t, func() bool { _, err := f.actionServer("edited"); return err == nil }, 5*time.Second, time.Millisecond)
+			f.settle()
+			require.Nil(t, f.recheck("edited"), "the app goes on looking at a file that it can read")
+		})
+	}
+}
+
+// The watcher can miss this one too, for example when a volume goes away.
+func TestActionsWaitOnceARebuildCannotReadTheKubeconfig(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	f.openOnServer("edited")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go f.ClusterRuntime.consumeIntents(ctx, f.Workspace.consumeClusterRuntimeIntent)
+	content, err := os.ReadFile(f.path("edited"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.path("edited"), append([]byte("{"), content...), 0o600))
+
+	_ = f.Workspace.rebuildClusterTransport(clusterIDOf(f.tab("edited")), "test", nil)
+
+	f.requireActionsWait("edited")
+	require.Eventually(t, func() bool { return f.recheck("edited") != nil }, 5*time.Second, time.Millisecond, "the workspace is not told")
+	require.NoError(t, os.WriteFile(f.path("edited"), content, 0o600))
+	f.recheck("edited").Reset(0)
+	require.Eventually(t, func() bool { _, err := f.actionServer("edited"); return err == nil }, 5*time.Second, time.Millisecond)
+	f.settle()
+	f.requireServed("edited")
+}
+
+// A login helper can write the kubeconfig each time its cluster connects, also while an
+// earlier renewal still loads.
+func TestAServerEditDoesNotWaitForALoginHelper(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	services, _ := f.openOnServer("edited")
+	hold := make(chan struct{})
+	load := sync.OnceFunc(func() { close(hold) })
+	t.Cleanup(load)
+	services.setHold("edited", hold)
+	f.edit("edited")
+	require.Equal(t, "edited", <-services.started)
+	f.requireActionsWait("edited")
+	f.edit("edited")
+	load()
+	f.settle()
+	f.requireServed("edited")
+
+	next := newAnsweringServer(t, http.StatusServiceUnavailable)
+	next.answers.Store(true)
+	f.pointAtServer("edited", next.URL, "")
+	f.settle()
+	server, err := f.actionServer("edited")
+	require.NoError(t, err)
+	require.Equal(t, next.URL, server)
+}
+
+// The permission checks that ended while the kubeconfig could not be used are asked again
+// only when the app says so. An expired login can come in between.
+func TestPermissionChecksAreAskedAgainAfterALoginInBetween(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "edited")
+	var asked atomic.Int32
+	f.Refresh.emitEventFn = func(event string, _ ...any) {
+		if event == clusterPermissionsChangedEventName {
+			asked.Add(1)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go f.ClusterRuntime.consumeIntents(ctx, f.Workspace.consumeClusterRuntimeIntent)
+	server := newAnsweringServer(t, http.StatusUnauthorized)
+	server.answers.Store(true)
+	f.pointAt("edited", server.Server)
+	authority := filepath.Join(f.dir, "ca.crt")
+	require.NoError(t, os.WriteFile(authority, testCertificate(t), 0o600))
+	f.rewrite("edited", func(content *clientcmdapi.Config) {
+		cluster := content.Clusters["test-cluster"]
+		cluster.InsecureSkipTLSVerify, cluster.CertificateAuthority = false, authority
+	})
+	require.Nil(t, f.open("edited"))
+	f.requireServed("edited")
+	f.settle()
+	t.Cleanup(f.clients("edited").authManager.Shutdown)
+	require.NoError(t, os.Rename(authority, authority+".moved"))
+	f.Workspace.handleKubeconfigChange([]string{f.path("edited")})
+	f.settle()
+	f.requireActionsWait("edited")
+
+	server.answers.Store(false)
+	require.NoError(t, os.Rename(authority+".moved", authority))
+	f.reconnectAttempts()()
+	f.settle()
+	require.False(t, f.clients("edited").authManager.IsValid())
+	asked.Store(0)
+	server.answers.Store(true)
+	f.ClusterRuntime.RetryClusterAuth(clusterIDOf(f.tab("edited")))
+	require.Eventually(t, func() bool { return asked.Load() > 0 }, 5*time.Second, time.Millisecond)
+	f.requireServed("edited")
+	f.settle()
 }
 
 // rewrittenDuringBuild writes another kubeconfig while clients are built, and puts the

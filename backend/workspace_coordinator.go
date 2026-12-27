@@ -142,6 +142,8 @@ type WorkspaceCoordinator struct {
 	// kubeconfigChanges holds when a change of each path may be applied again.
 	kubeconfigChangesMu sync.Mutex
 	kubeconfigChanges   map[kubeconfigChangeKey]kubeconfigChangeLimit
+	// kubeconfigRechecks holds when to look again at each file that cannot be read.
+	kubeconfigRechecks map[string]*time.Timer
 	// selectionReplacements counts tab-set replacement requests, so a queued one
 	// can tell that a newer one makes it obsolete.
 	selectionReplacements atomic.Uint64

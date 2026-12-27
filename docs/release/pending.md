@@ -20,6 +20,7 @@
   - Changes to kubeconfig files are always picked up, and a missing or unreadable one no longer stops you opening or closing other clusters.
   - After you point a kubeconfig at another server or account, actions wait for the new connection instead of using the old one. They also wait while the file can't be read.
   - Lists the old account couldn't read load by themselves once the new one is connected.
+  - The app uses a new OpenID Connect login without a restart, and no longer loses a renewed one that it can't save to the kubeconfig.
 - Tables stay up to date, sort correctly, and remember your layout.
   - Gateway API and custom resources no longer go missing while they're being installed or upgraded.
   - Objects from the old server no longer stay in the tables after you point a kubeconfig at a new one.

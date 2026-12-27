@@ -285,6 +285,8 @@ func (f *clusterRebuildFailures) clear(component string) {
 func (r *clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterClients, bool) {
 	reading := r.refresh.clusterRuntime.readKubeconfigForClients(r.selection)
 	r.entries = reading.entries
+	// Kept with the old clients too: these may be thrown away, or never be built.
+	r.oldClients.permissionsUnannounced = reading.actionsWaited || r.edited() || r.oldClients.permissionsUnannounced
 	clients, err := r.refresh.clusterRuntime.buildClusterClientsWithManager(
 		ctx, reading, r.oldClients.meta, r.oldClients.authManager,
 	)
@@ -294,7 +296,7 @@ func (r *clusterSubsystemRebuild) rebuildClients(ctx context.Context) (*clusterC
 		return nil, false
 	}
 	clients.kubeconfigEntries = r.entries
-	clients.permissionsUnannounced = reading.actionsWaited || r.edited() || r.oldClients.permissionsUnannounced
+	clients.permissionsUnannounced = r.oldClients.permissionsUnannounced
 	if clusterClientsAuthInvalid(clients) {
 		r.refresh.logger.Warn(fmt.Sprintf("Skipping subsystem rebuild for cluster %s: auth not valid after client rebuild", r.clusterName), logsources.Auth, r.clusterID, r.clusterName)
 		return nil, false

@@ -19,8 +19,8 @@ func kubeconfigAccounts(users map[string]*clientcmdapi.AuthInfo) map[string]*cli
 		account.ClientCertificateData = certificateAccount(user.ClientCertificateData)
 		account.ClientKeyData, account.Password, account.Extensions = nil, "", nil
 		if provider := account.AuthProvider; provider != nil && provider.Config != nil {
-			// client-go writes both back when it renews an OpenID Connect login.
-			provider.Config["id-token"] = tokenAccount(provider.Config["id-token"])
+			// Both change when an OpenID Connect login is renewed.
+			provider.Config["id-token"] = openIDLogins.of(provider.Config).account
 			delete(provider.Config, "refresh-token")
 		}
 		accounts[name] = account

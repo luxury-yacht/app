@@ -265,6 +265,7 @@ export const useNodeMaintenanceActions = ({
       />
       {!!drainTarget && (
         <DrainNodeModal
+          key={`${drainTarget.clusterId}/${drainTarget.name}`}
           isOpen
           clusterId={drainTarget.clusterId}
           clusterName={resolveClusterName(drainTarget.clusterId) ?? drainTarget.clusterName}

@@ -193,19 +193,21 @@ func (m *ClusterRuntimeManager) GetKubeconfigs() (KubeconfigDiscoveryResult, err
 	}, nil
 }
 
+func (m *ClusterRuntimeManager) reportKubeconfigChange(paths []string) {
+	m.intents.Publish(ClusterRuntimeIntent{
+		Kind:       ClusterRuntimeIntentKubeconfigSourceChanged,
+		Generation: m.intentGeneration.Add(1),
+		Paths:      paths,
+	})
+}
+
 // startKubeconfigWatcher creates and starts the kubeconfig directory watcher.
 func (m *ClusterRuntimeManager) startKubeconfigWatcher() error {
 	if m.currentKubeconfigWatcher() != nil {
 		return nil
 	}
 
-	w, err := newKubeconfigWatcher(m.logger, func(paths []string) {
-		m.intents.Publish(ClusterRuntimeIntent{
-			Kind:       ClusterRuntimeIntentKubeconfigSourceChanged,
-			Generation: m.intentGeneration.Add(1),
-			Paths:      paths,
-		})
-	})
+	w, err := newKubeconfigWatcher(m.logger, m.reportKubeconfigChange)
 	if err != nil {
 		return err
 	}

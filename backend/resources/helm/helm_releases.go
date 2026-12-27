@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -386,13 +387,17 @@ func (s *Service) initActionConfig(settings *cli.EnvSettings, namespace string) 
 }
 
 // clientGetter makes Helm use the connection of the cluster's clients. By itself, Helm
-// reads the kubeconfig again, which can name another cluster or account by then.
+// reads the kubeconfig again for each step, and it can name another cluster or account by
+// then, or be half written. So Helm gets an empty one, and a server that it needs to accept
+// that.
 func (s *Service) clientGetter(settings *cli.EnvSettings) genericclioptions.RESTClientGetter {
 	getter := settings.RESTClientGetter()
 	flags, ok := getter.(*genericclioptions.ConfigFlags)
 	if !ok || s.deps.Common.RestConfig == nil {
 		return getter
 	}
+	noFile, noContext := os.DevNull, ""
+	flags.KubeConfig, flags.Context, flags.APIServer = &noFile, &noContext, &s.deps.Common.RestConfig.Host
 	configure := flags.WrapConfigFn
 	flags.WrapConfigFn = func(*rest.Config) *rest.Config {
 		return configure(rest.CopyConfig(s.deps.Common.RestConfig))

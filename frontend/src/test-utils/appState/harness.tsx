@@ -795,6 +795,7 @@ const answerBootRpcs = (session: Session): void => {
     };
   });
   rpc.answer('ListRuntimeOperations', () => []);
+  rpc.answer('ListNodeDrains', () => ({ version: 0, drains: [] }));
   rpc.answer('ListShellSessions', () => []);
   rpc.answer('ListPortForwards', () => []);
   rpc.answer('GetFavorites', () => []);

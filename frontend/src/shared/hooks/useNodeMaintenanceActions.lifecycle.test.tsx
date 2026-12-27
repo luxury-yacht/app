@@ -83,10 +83,10 @@ const drainJob = (clusterId: string): NodeMaintenanceDrainJob => ({
 });
 
 /** The node's own maintenance state, which the drain dialog reads. */
-const serveNoDrains = () => {
+const serveNoDrains = (node = 'worker-1') => {
   const scope = buildRefreshScope('object-maintenance', {
     clusterId: dev.clusterId,
-    selector: { kind: 'node', node: 'worker-1' },
+    selector: { kind: 'node', node },
   });
   app.snapshots.serve('object-maintenance', scope, { clusterId: dev.clusterId, drains: [] });
 };
@@ -249,6 +249,26 @@ describe('node maintenance panel lifecycle', () => {
     expect(requests.count()).toBe(2);
     await requests.settle(0);
     await requests.settle(1);
+  });
+
+  it('never shows one node’s drain as another’s', async () => {
+    serveNoDrains();
+    serveNoDrains('worker-2');
+    app.backend.answer('ListNodeDrains', (_clusterId, nodeName) => ({
+      version: 1_000,
+      drains: nodeName === 'worker-1' ? ([drainJob(dev.clusterId)] as never) : [],
+    }));
+    await start();
+    await act(async () => maintenance().openDrainFor(target()));
+    await app.settle();
+    expect(document.querySelector('[data-test="drain-job-status"]')).not.toBeNull();
+
+    const release = app.backend.hold('ListNodeDrains');
+    await act(async () => maintenance().openDrainFor({ ...target(), name: 'worker-2' }));
+
+    expect(document.querySelector('[data-test="drain-job-status"]')).toBeNull();
+    await act(async () => release());
+    await app.settle();
   });
 
   it('releases the panel after a refused cordon without reporting success', async () => {

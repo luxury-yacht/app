@@ -77,7 +77,8 @@ func clusterMetaForSelection(selection kubeconfigSelection) ClusterMeta {
 }
 
 // readKubeconfigForClients reads the kubeconfig that the clients of a cluster are about
-// to be built from, and remembers what it says.
+// to be built from, and remembers what it says. If it cannot be used, actions wait from
+// here on, and the workspace is told once, since the watcher can have missed it.
 func (m *ClusterRuntimeManager) readKubeconfigForClients(selection kubeconfigSelection) kubeconfigReading {
 	m.kubeconfigReadMu.Lock()
 	defer m.kubeconfigReadMu.Unlock()
@@ -88,6 +89,10 @@ func (m *ClusterRuntimeManager) readKubeconfigForClients(selection kubeconfigSel
 	reading.actionsWaited = m.actionsWaitLocked(clusterID) != nil
 	if reading.err != nil {
 		delete(m.kubeconfigEntries, clusterID)
+		if m.clusterClients[clusterID] != nil && m.actionEntries[clusterID] != reading.entries {
+			m.setActionEntriesLocked(clusterID, reading.entries)
+			m.reportKubeconfigChange([]string{selection.Path})
+		}
 		return reading
 	}
 	if m.kubeconfigEntries == nil {
@@ -160,8 +165,8 @@ type kubeconfigChange struct {
 	// edited is false if its latest clients, or the ones being built, already use the
 	// kubeconfig as it is now.
 	edited bool
-	// replaced is true if the kubeconfig names another server or account, or if actions
-	// wait for new clients.
+	// replaced is true if the kubeconfig names another server or account than the clients
+	// that are in use, or being built.
 	replaced bool
 	// actionsResumed is true if actions waited and no longer have to.
 	actionsResumed bool
@@ -184,10 +189,12 @@ func (m *ClusterRuntimeManager) compareKubeconfig(selection kubeconfigSelection)
 	if !edited || reading.entries.target != m.actionEntries[clusterID].target {
 		m.setActionEntriesLocked(clusterID, reading.entries)
 	}
+	// Actions can wait for renewed credentials of the same account too.
 	waiting := m.actionsWaitLocked(clusterID) != nil
+	waitsForOther := waiting && m.clusterClients[clusterID].kubeconfigEntries.target != reading.entries.target
 	return kubeconfigChange{
 		edited:         edited,
-		replaced:       waiting || latest.target != reading.entries.target,
+		replaced:       waitsForOther || latest.target != reading.entries.target,
 		actionsResumed: waited && !waiting,
 	}
 }

@@ -287,20 +287,24 @@ func testCertificate(t *testing.T) []byte {
 }
 
 // A rebuild that fails, as during a network problem, must not take away data services
-// that work, unless the user has replaced what they use.
+// that work, unless the user has replaced what they use. Only actions wait for a kubeconfig
+// that cannot be used, because they could reach what it named before.
 func TestFailedRebuildKeepsTheDataServices(t *testing.T) {
-	changes := map[string]func(f *kubeconfigRecoveryFixture, renew func()){
-		"nothing changed":            func(*kubeconfigRecoveryFixture, func()) {},
-		"client certificate renewed": func(_ *kubeconfigRecoveryFixture, renew func()) { renew() },
-		"kubeconfig half written": func(f *kubeconfigRecoveryFixture, _ func()) {
+	changes := map[string]struct {
+		apply       func(f *kubeconfigRecoveryFixture, renew func())
+		actionsWait bool
+	}{
+		"nothing changed":            {apply: func(*kubeconfigRecoveryFixture, func()) {}},
+		"client certificate renewed": {apply: func(_ *kubeconfigRecoveryFixture, renew func()) { renew() }},
+		"kubeconfig half written": {actionsWait: true, apply: func(f *kubeconfigRecoveryFixture, _ func()) {
 			require.NoError(f.t, os.WriteFile(f.path("open"), []byte("apiVersion: v1\nclusters: ["), 0o600))
-		},
-		"kubeconfig written up to a file name": func(f *kubeconfigRecoveryFixture, _ func()) {
+		}},
+		"kubeconfig written up to a file name": {actionsWait: true, apply: func(f *kubeconfigRecoveryFixture, _ func()) {
 			f.rewrite("open", func(content *clientcmdapi.Config) { content.AuthInfos["test-user"].ClientCertificate += "t" })
-		},
+		}},
 	}
 	for name, work := range rebuildWork {
-		for change, apply := range changes {
+		for change, test := range changes {
 			t.Run(name+"/"+change, func(t *testing.T) {
 				f := newKubeconfigRecoveryFixture(t, "open")
 				renew := f.nameClientCertificate("open")
@@ -311,10 +315,14 @@ func TestFailedRebuildKeepsTheDataServices(t *testing.T) {
 				id := clusterIDOf(f.tab("open"))
 				serving := f.Refresh.getRefreshSubsystem(id)
 				services.setFailure("open", errors.New("the server is too busy"))
-				apply(f, renew)
+				test.apply(f, renew)
 				work(f, id)
 				require.Same(t, serving, f.Refresh.getRefreshSubsystem(id))
 				f.requireServed("open")
+				if test.actionsWait {
+					f.requireActionsWait("open")
+					return
+				}
 				_, err := f.actionServer("open")
 				require.NoError(t, err)
 			})

@@ -407,9 +407,10 @@ func pairEqualItems(earlier, later, other []listItem) {
 		if number == notNumbered || kept[number] || pairScore(earlier[number], item) <= 1 {
 			continue
 		}
-		equal := unusedNumber(earlier, places[item.itemID], used, func(candidate listItem) bool {
+		sameItem := places[item.itemID]
+		equal := unusedNumber(earlier, sameItem, used, func(candidate listItem) bool {
 			return kept[candidate.number] && pairScore(candidate, item) > 1 &&
-				!keptBetween(earlier, candidate.number, number, used, usedByOther)
+				!keptBetween(earlier, sameItem, candidate.number, number, used, usedByOther)
 		})
 		if equal != notNumbered {
 			later[place].number = equal
@@ -419,10 +420,12 @@ func pairEqualItems(earlier, later, other []listItem) {
 }
 
 // keptBetween reports whether both sides kept another value of the same item between
-// two equal ones of the baseline. It gets the numbers that each side has.
-func keptBetween(earlier []listItem, first, second int, mine, theirs map[int]bool) bool {
-	return slices.ContainsFunc(earlier[min(first, second):max(first, second)], func(item listItem) bool {
-		return mine[item.number] && theirs[item.number] && pairScore(item, earlier[first]) == 1
+// two equal ones of the baseline. It gets the places of the item, and the numbers that
+// each side has. A number of the baseline is a place in it.
+func keptBetween(earlier []listItem, places []int, first, second int, mine, theirs map[int]bool) bool {
+	return slices.ContainsFunc(places, func(place int) bool {
+		return place > min(first, second) && place < max(first, second) &&
+			mine[place] && theirs[place] && pairScore(earlier[place], earlier[first]) == 1
 	})
 }
 

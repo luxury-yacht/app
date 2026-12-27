@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/transport"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 )
@@ -498,17 +499,15 @@ func (a *ClusterRuntimeManager) buildRestConfig(reading kubeconfigReading, meta 
 	// Wrap transport once so diagnostics see real outbound Kubernetes requests,
 	// then preserve the auth-aware layer for per-cluster auth state management.
 	apiMetrics := a.ensureKubernetesAPIMetricsRegistry().getOrCreate(meta, qps, burst)
-	existingWrap := config.WrapTransport
-	config.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if existingWrap != nil {
-			rt = existingWrap(rt)
-		}
+	// The kubeconfig's login stays outside them, where client-go puts its own.
+	login := config.WrapTransport
+	config.WrapTransport = transport.Wrappers(func(rt http.RoundTripper) http.RoundTripper {
 		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: apiMetrics}
 		if clusterAuthMgr != nil {
 			rt = clusterAuthMgr.WrapTransport(rt)
 		}
 		return rt
-	}
+	}, login)
 
 	return config, nil
 }

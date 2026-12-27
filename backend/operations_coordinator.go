@@ -66,6 +66,7 @@ type operationsDrainStore interface {
 	JobForCluster(string, string) (nodemaintenance.DrainJob, bool)
 	CancelDrainForCluster(string, string) error
 	CancelDrainForClusterLifecycle(string, string, string) bool
+	Snapshot(string, string) (nodemaintenance.Snapshot, uint64)
 }
 
 type spdyExecutorFactoryFunc func(*rest.Config, string, *url.URL) (remotecommand.Executor, error)

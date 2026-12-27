@@ -169,8 +169,10 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// isRelevantFSEvent includes a changed permission (Chmod): the app may no longer read a
+// kubeconfig, or may again.
 func isRelevantFSEvent(event fsnotify.Event) bool {
-	return event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove) != 0
+	return event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename|fsnotify.Remove|fsnotify.Chmod) != 0
 }
 
 func (w *kubeconfigWatcher) updateWatchedPaths(paths []watchedPath) error {

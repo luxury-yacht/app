@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -377,4 +378,34 @@ func TestKubeconfigWatcherIgnoresWritesToAFolder(t *testing.T) {
 	require.False(t, watcher.acceptsEvent(fsnotify.Event{Name: folder, Op: fsnotify.Write}))
 	require.True(t, watcher.acceptsEvent(fsnotify.Event{Name: folder, Op: fsnotify.Create}))
 	require.True(t, watcher.acceptsEvent(fsnotify.Event{Name: file, Op: fsnotify.Write}))
+}
+
+// Taking away and restoring the right to read a kubeconfig changes no content, but what
+// the app may do with it. The app reads the file in turn, which must not count as one.
+func TestKubeconfigWatcherReportsAPermissionChangeOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	writeMultiContextKubeconfig(t, path, []string{"alpha"})
+	changes := make(chan []string, 8)
+	w, err := newKubeconfigWatcher(nil, func(paths []string) {
+		_, _ = os.ReadFile(path)
+		changes <- paths
+	})
+	require.NoError(t, err)
+	defer w.stop()
+	require.NoError(t, w.updateWatchedPaths([]watchedPath{{dir: filepath.Dir(path)}}))
+
+	for _, mode := range []os.FileMode{0o000, 0o600} {
+		require.NoError(t, os.Chmod(path, mode))
+		select {
+		case paths := <-changes:
+			require.Equal(t, []string{path}, paths)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no change reported for mode %o", mode)
+		}
+	}
+	select {
+	case paths := <-changes:
+		t.Fatalf("reading the file counted as a change of %v", paths)
+	case <-time.After(3 * config.KubeconfigWatcherDebounceInterval):
+	}
 }

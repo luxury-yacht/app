@@ -93,7 +93,7 @@ Dependencies point toward capabilities, never back to the composition root:
   projection collaborators and owns all operation cleanup.
 - One `nodemaintenance.Store` is a shared leaf keyed by `clusterId` that owns its
   lock and calls no consumer: node actions write drain state, Refresh reads it
-  for `object-maintenance` snapshots, Operations cancels through it.
+  for `object-maintenance` snapshots, Operations lists and cancels through it.
 - `DataManagementCoordinator` may sequence owner reset methods and narrow
   Workspace/Refresh functions; it never owns the state it resets.
 - `DesktopShell` keeps the concrete Wails application. Never add a generic

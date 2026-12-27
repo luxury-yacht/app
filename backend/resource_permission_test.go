@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -204,6 +205,40 @@ func TestRunningDrainCanBeCancelledWithoutPermission(t *testing.T) {
 	require.False(t, stopped)
 	require.NoError(t, fixture.gateway.operations.CancelDrainNodeJob(clusterID, job.ID))
 	require.True(t, stopped)
+}
+
+// The app keeps its drains itself, so they can be read whatever their cluster answers. A
+// window reads them again whenever the running operations are published.
+func TestNodeDrainsAreReadFromTheAppAfterEachChange(t *testing.T) {
+	const clusterID, nodeName = "cluster-drains", "worker-a"
+	store := nodemaintenance.NewStore(5)
+	var published []string
+	var operations *OperationsCoordinator
+	operations = NewOperationsCoordinator(OperationsCoordinatorDependencies{
+		DrainStore: store,
+		EmitEvent: func(name string, _ ...interface{}) {
+			if name == runtimeOperationsListEventName {
+				published = append(published, string(operations.ListNodeDrains(clusterID, nodeName).Drains[0].Status))
+			}
+		},
+	})
+	older := store.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	older.Complete(nodemaintenance.DrainStatusSucceeded, "")
+	store.StartDrainForCluster(nodeName, DrainNodeOptions{}, "another-cluster", "")
+	store.StartDrainForCluster("worker-b", DrainNodeOptions{}, clusterID, clusterID)
+
+	job := store.StartDrainForCluster(nodeName, DrainNodeOptions{}, clusterID, clusterID)
+	require.True(t, operations.registerDrainOperation(job, operations.clusterOperationEpoch(clusterID)))
+	require.NoError(t, operations.CancelDrainNodeJob(clusterID, job.ID))
+	job.Complete(nodemaintenance.DrainStatusCancelled, "")
+	operations.unregisterRuntimeOperation(job.ID)
+
+	require.Equal(t, []string{"running", "canceling", "cancelled"}, published)
+	listed := operations.ListNodeDrains(clusterID, "Worker-A")
+	require.Len(t, listed.Drains, 2)
+	require.ElementsMatch(t, []string{older.ID, job.ID}, []string{listed.Drains[0].ID, listed.Drains[1].ID})
+	_, version := store.Snapshot(clusterID, nodeName)
+	require.Equal(t, version, listed.Version, "a snapshot of the cluster must be comparable")
 }
 
 func seedDrainEvictionDiscovery(t *testing.T, client *cgofake.Clientset, supported bool) {
