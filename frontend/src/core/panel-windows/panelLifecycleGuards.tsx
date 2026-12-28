@@ -237,6 +237,8 @@ export const PanelLifecycleGuardProvider: React.FC<{ children: React.ReactNode }
   );
 };
 
+// Wrap every surface a cluster owns in this, portaled menus included. Closing a cluster
+// tab freezes only what is inside; other tabs, menus, and navigation stay usable.
 export function PanelLifecycleClusterSurface({
   clusterId,
   children,

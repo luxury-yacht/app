@@ -83,7 +83,7 @@ type Config struct {
 	OnStateChange func(state State, diag FailureDiagnostic)
 
 	// OnRecoveryProgress is called periodically during recovery to report progress.
-	// This allows the UI to show countdown timers and attempt counts.
+	// This allows the UI to show a countdown to the next retry.
 	OnRecoveryProgress func(progress RecoveryProgress)
 
 	// OnSnapshotChange marks a committed change to state exposed by State,

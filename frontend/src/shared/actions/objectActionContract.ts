@@ -27,6 +27,7 @@ export {
   FAMILY_WEB_LINK_DEFINITIONS,
   MUTATING_OBJECT_ACTION_IDS,
   OBJECT_ACTIONS,
+  UID_BOUND_OBJECT_ACTIONS,
 } from './objectActions.generated';
 export type {
   MutatingObjectActionId,
@@ -48,7 +49,8 @@ export interface ObjectActionIdentitySource {
 
 export interface ObjectActionPermissionDescriptor {
   id: string;
-  // Copy Files and Edit YAML are gated here without being RunObjectAction actions.
+  // Copy Files, Edit YAML, Open Logs, and Open Shell are gated here without being
+  // RunObjectAction actions.
   actionId: ObjectActionId;
   slot: ObjectActionPermissionSlot;
   clusterId?: string;
@@ -228,7 +230,7 @@ export const buildNodeActionPermissionDescriptorMap = (
 };
 
 /**
- * The alternative pods/exec grants behind Copy Files, in the pod's namespace.
+ * The alternative pods/exec grants behind Copy Files and Open Shell, in the pod's namespace.
  * Any one of them is enough, as the backend's own exec check accepts either.
  */
 export const buildPodExecPermissionDescriptors = (

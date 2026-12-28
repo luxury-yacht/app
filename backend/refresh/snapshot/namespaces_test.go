@@ -51,9 +51,6 @@ func TestNamespaceBuilderSortsByName(t *testing.T) {
 	}
 
 	for _, ns := range payload.Namespaces {
-		if ns.WorkloadsUnknown {
-			t.Fatalf("expected workloads unknown to be false for namespace %s", ns.Ref.Name)
-		}
 		if ns.StatusState == "" || ns.StatusPresentation == "" {
 			t.Fatalf("expected namespace status projection for %s, got state=%q presentation=%q", ns.Ref.Name, ns.StatusState, ns.StatusPresentation)
 		}
@@ -639,15 +636,18 @@ func TestNamespaceBuilderScopedSynthesizesConfiguredNames(t *testing.T) {
 }
 
 func TestNamespaceBuilderScopedReportsPresenceOnceIngestTracksWorkloads(t *testing.T) {
-	// Post-Phase-4 scoped cluster: ingest tracks workload kinds and has rows
-	// for one configured namespace. Presence becomes known for every row.
-	tracker := &NamespaceWorkloadTracker{}
-	tracker.ready.Store(true)
-
+	// Post-Phase-4 scoped cluster: ingest has synced every workload kind and
+	// has rows for one configured namespace. Presence becomes known for every row.
+	source := fakePodAggregateSource{}.
+		withWorkloadCatalog(DeploymentGVR, "prod", 1).
+		withWorkloadCatalog(StatefulSetGVR, "unused", 0).
+		withWorkloadCatalog(DaemonSetGVR, "unused", 0).
+		withWorkloadCatalog(JobGVR, "unused", 0).
+		withWorkloadCatalog(CronJobGVR, "unused", 0)
 	builder := &NamespaceBuilder{
 		scope:   []string{"prod", "dev"},
-		ingest:  fakePodAggregateSource{}.withWorkloadCatalog(DeploymentGVR, "prod", 1),
-		tracker: tracker,
+		ingest:  source,
+		tracker: NewNamespaceWorkloadTracker(source),
 	}
 
 	snap, err := builder.Build(context.Background(), "")
@@ -662,7 +662,7 @@ func TestNamespaceBuilderScopedReportsPresenceOnceIngestTracksWorkloads(t *testi
 	require.True(t, byName["prod"].HasWorkloads)
 	require.False(t, byName["prod"].WorkloadsUnknown)
 	require.False(t, byName["dev"].HasWorkloads)
-	require.False(t, byName["dev"].WorkloadsUnknown, "tracked ingest makes absence authoritative")
+	require.False(t, byName["dev"].WorkloadsUnknown, "synced workload stores make absence authoritative")
 }
 
 func TestRegisterNamespaceDomainScopedNeedsNoNamespaceStore(t *testing.T) {

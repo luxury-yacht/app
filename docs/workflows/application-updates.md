@@ -1,156 +1,95 @@
 # Application Updates
 
-Wails v3 downloads, verifies, stages, replaces, and relaunches. Luxury Yacht
-owns release discovery, installation eligibility, user consent, process
-lifecycle, durable helper reconciliation, and release publication. The website
-hosts only manual recovery guidance, never discovery or payload delivery.
+Wails v3 downloads, verifies, stages, replaces, and relaunches. Luxury Yacht owns
+release discovery, eligibility, consent, process lifecycle, recovery, and publication.
+The website hosts manual recovery guidance only, never discovery or payloads.
+
+Code: `backend/update_*.go`, `backend/internal/appupdates`,
+`internal/{updateidentity,updatestate,updatetemp,windowsinstall}`,
+`cmd/project/*release*.go`, `.github/workflows/release.yml`.
 
 ## Runtime and user contract
 
-- One process-wide `backend.UpdateCoordinator`, started by the first
-  runtime-ready workspace: reconcile a prior helper attempt, check silently,
-  then every six hours. All windows read and act on the same snapshot and
-  `app-update` event. Checks and downloads are cancellable.
-- Wails delivers updater events asynchronously, so `appupdates` projects them
-  only while the check or download that emits them is running; that
-  operation's own result is the final state, and a late event is ignored.
-- Every committed snapshot change takes the next `revision`. Snapshots reach
-  the frontend over `app-update`, the app-info read, and command results, and
-  publication runs outside the coordinator lock, so they can arrive out of
-  order; `useAppInfo` keeps the highest revision it has seen.
-- Checks only discover. The header status control is a label and entry point to
-  About, the single surface for release notes, progress, failures, and recovery.
-  `frontend/src/ui/status/updatePresentation.ts` supplies status copy, badge,
-  tone, and release identity to both, so they cannot disagree.
-- **Download Update** is explicit consent to download and stage one known
-  version. **Restart to Update** is separate consent to persist the handoff,
-  quit all peers through the normal lifecycle, replace, and relaunch. No
-  updater-owned window, background download, or forced restart.
-- Stable builds accept only newer stable releases; beta builds accept newer beta
-  or stable (beta-to-stable convergence). Skip suppresses automatic
-  presentation of that exact normalized version; a manual check may show it.
+- One `UpdateCoordinator` per process checks at startup and every six hours. All
+  windows show the same snapshot. Snapshots can arrive out of order, so consumers keep
+  the highest `revision`.
+- Checks only discover. **Download Update** is consent to download and stage one known
+  version. **Restart to Update** is separate consent to quit, replace, and relaunch. No
+  updater window, background download, or forced restart.
+- About is the only surface for notes, progress, failures, and recovery. The header chip
+  is a label that opens it. Both read `updatePresentation.ts`, so they cannot disagree.
+- Stable builds accept only newer stable releases. Beta builds accept newer beta or
+  stable ones. Skip hides one exact version from automatic checks; a manual check may
+  show it.
 
 ## Installation eligibility
 
-Discovery and in-place installation are separate capabilities, and checking
-requires the platform/architecture payload to be enabled.
+Finding a release and installing it are separate capabilities.
 
-| Installation | Check | Self-update | Required evidence / fallback |
+| Installation | Check | Self-update | Evidence, or what is offered instead |
 | --- | --- | --- | --- |
-| macOS app bundle | Yes | Yes when the volume and bundle parent are writable | Otherwise open the authenticated macOS download. |
-| Windows NSIS, per-user | Yes | Yes | Valid adjacent `luxury-yacht.install.json` with product ID, `nsis`, `user` scope. |
-| Windows NSIS, machine | Yes | No | Exact HKLM ownership plus a valid adjacent machine marker; an otherwise identical legacy registration substitutes only when no marker exists. Open the authenticated Windows download. |
-| Linux portable, per-user | Yes | Yes when the target's parent supports create-and-rename | Valid adjacent marker with `portable`, `user`; otherwise offer the portable download. The running executable cannot be opened for write (`ETXTBSY`); Wails replaces it after the parent exits. |
-| Linux DEB/RPM | Yes, with a valid system package marker | No | Explain package-manager ownership; open package choices. |
-| Development, invalid, or unknown | No | No | Explain updates are unavailable; offer downloads. |
+| macOS app bundle directly in `/Applications` or `~/Applications` | Yes | When the volume and the bundle's parent are writable | Otherwise the authenticated download |
+| Windows, per-user | Yes | Yes | Valid adjacent marker (`nsis`, `user`) |
+| Windows, all-users | Yes | No | Exact HKLM registration (64-bit view, naming the running executable and the `uninstall.exe` beside it) plus a machine marker; the registration alone only when no marker exists. Offers the download |
+| Linux portable, per-user | Yes | When the target's parent supports create and rename | Valid adjacent marker (`portable`, `user`); otherwise the portable download |
+| Linux DEB or RPM | Yes, with a valid package marker | No | Explains that the package manager owns it |
+| Development, server, expired beta, invalid, or unknown | No | No | Offers downloads |
 
-- Never infer ownership from a path or filename. Marker schema, product,
-  distribution, scope, and exact location form the eligibility boundary in
-  `internal/updateidentity`.
-- `luxuryYacht.updaterTargets` in `build/config.yml` is the single publication
-  and eligibility list, embedded at build and required by release tooling. A
-  build whose target is absent never initializes the provider or checks, so an
-  unpublished payload cannot cause recurring missing-asset errors.
+- On Windows and Linux, never infer ownership from a path or filename. The marker's schema,
+  product, distribution, scope, and exact location decide (`internal/updateidentity`).
+  macOS has no marker, so the location above is the evidence.
+- `luxuryYacht.updaterTargets` in `build/config.yml` is the only list of published
+  targets. A build whose target is missing never checks, so it cannot fail repeatedly.
 
 ### Windows distribution
 
-- Releases publish a recommended per-user NSIS installer (LocalAppData) and an
-  optional all-users one (Program Files); each writes an adjacent marker with
-  its scope. The package task builds once: the raw versioned updater executable
-  is a byte-for-byte copy of the binary inside `user-installer.exe` and
-  `system-installer.exe`. Release jobs check its exact name, PE header, and
-  architecture and authenticate its digest through the signed `updater.json`.
-- Legacy all-users installs (no marker) are recognized only when the exact
-  64-bit HKLM uninstall registration names the running executable and its
-  adjacent uninstaller; marked machine installs need the same registration.
-  Both may check but never stage or replace; the update action opens the
-  authenticated download. Automatic update never requests UAC or changes scope.
-- The per-user installer refuses to install over an all-users registration
-  (exit code 66; interactively offers Windows Installed Apps). Scope changes
-  are an explicit uninstall/reinstall.
-- After a raw-executable swap, startup reconciles and clears the durable attempt
-  first; per-user installs then revalidate the marker and HKCU uninstall
-  registration before updating `DisplayVersion` (all-users metadata stays
-  installer-owned). Both keep the configured `v`-prefixed version.
-- CI runs Windows-native identity tests and a silent installer drill for amd64
-  and arm64 (`build/windows/package-drill.ps1`) proving each scope's marker and
-  registry ownership, installer-owned file removal, user-profile settings
-  preservation, side-by-side refusal, and cleanup after partial failure. The
-  premerge gate cross-vets both architectures. Wails refuses a download unless
-  its SHA-512 digest and Ed25519ph signature match the embedded public key.
+- There are two installers, per-user (recommended) and all-users. The package task
+  builds once: the updater executable is a byte-for-byte copy of the installed binary.
+- Automatic update never asks for elevation or changes scope. The per-user installer
+  refuses to install over an all-users one, so changing scope means uninstalling first.
+- After an update, startup clears the recorded attempt before it repairs the uninstall
+  entry's version. The repair first checks the per-user marker and the HKCU registration,
+  and refuses on a mismatch. All-users metadata stays with its installer.
 
 ### Linux distributions
 
-- One binary per architecture feeds DEB, RPM, the portable installer, and the
-  updater archive. DEB/RPM own `/usr/share/luxury-yacht/install.json`
-  (`deb`/`rpm`, `system`), removed with the package; it never makes the
-  executable replaceable.
-- The manual `-portable.tar.gz` `install.sh` installs without elevation below
-  `${XDG_DATA_HOME:-$HOME/.local/share}/luxury-yacht`, writes the adjacent
-  marker (`portable`, `user`), and installs the desktop entry and icon under the
-  same data home. Upgrades validate the installed marker through the same
-  schema/product/distribution/scope boundary, not byte equality with the next
-  archive's marker.
-- Desktop entry and icon use `org.wails.luxury_yacht`, the GTK app ID Wails
-  derives from runtime name `Luxury Yacht`; keep them aligned when renaming or
-  upgrading Wails so Wayland docks match windows to the launcher. Rerunning the
-  installer migrates a former `luxury-yacht.desktop` that points here;
-  binary-only updates never migrate desktop integration.
-- `manage-installation uninstall` removes only that verified installation, and
-  the UID-derived updater temp root only when its full ownership marker matches
-  and every child has an updater staging or helper-log shape; lookalike roots or
-  unknown entries are kept.
-- The portable runtime needs GTK 4 and WebKitGTK 6.0 (archive README lists
-  Debian/Ubuntu and Fedora/RHEL packages).
-- `-updater.tar.gz` is a single-entry tar holding only the executable (the
-  suffix prevents confusion with the portable installer) and the sole Linux
-  `updater.json` artifact; installer tar, DEB, RPM, and AppImage are manual.
-  Pre-publication Wails extraction conformance must yield exactly one executable
-  regular file with the configured binary name.
+- One binary per architecture feeds DEB, RPM, the portable installer, and the updater
+  archive. A package marker never makes an executable replaceable.
+- The portable installer needs no elevation and checks an existing install by its
+  marker, never by comparing bytes.
+- Desktop entry and icon use `org.wails.luxury_yacht`, the ID Wails derives from the app
+  name. Keep them aligned on a rename or Wails upgrade, or Wayland docks lose the icon.
+- Uninstall removes only the installation it verified. It deletes the updater temp root
+  only when the root's marker names this product and user and every entry is updater
+  staging or a helper log.
+- `-updater.tar.gz` holds only the executable and is the only Linux update payload. The
+  suffix keeps it apart from the portable installer.
 
 ## Release and trust contract
 
-- A public GitHub Release is the complete update unit: manual installers,
-  enabled updater payloads, and exactly one `updater.json` giving version,
-  channel, and per payload the immutable asset URL, filename, size, SHA-512
-  digest, and Ed25519ph signature.
-- The runtime picks an eligible release, then fetches that release's
-  `updater.json` from its public download URL, built from the repository and
-  tag. Wails exposes only the API asset URL, which has no sibling path and is
-  not the URL the manifest signs, so the payload download uses the public URL
-  too. Missing, duplicate, oversized, malformed, or mismatched metadata (URL,
-  filename, size, platform, architecture, version, channel, digest, signature)
-  fails closed. Wails verifies the payload against the manifest and the embedded
-  public key.
-- Release tooling takes the target list from `build/config.yml` and exact
-  payload names, rejecting directories, globs, installers in place of payloads,
-  duplicates, missing targets, and ambiguous files.
-- Job order: build manual and updater artifacts (platform-native signing where
-  required); validate each payload as the exact target Wails swaps; create and
-  sign one `updater.json` and verify every payload against the embedded key;
-  upload all with `gh release create --draft`; publish only via the final
-  `gh release edit --draft=false`.
-- A manual **Release** dispatch is a full dry run unless **Create GitHub
-  release** is checked: tests, all builds and package drills, aggregation,
-  manifest signing/verification, asset discovery, release notes, and exact
-  publication inputs, kept as the `prepared-release-assets` artifact.
-  `RELEASE_DRY_RUN=true` stops before any GitHub Releases call, and the website
-  update does not run. The checked input or a matching version tag lets the
-  separately permissioned publication job consume that artifact, reject an
-  existing release, and create it.
-- For faster feedback, a dry-run dispatch can skip the test job and build only
-  some platforms. The `plan` job rejects either choice for a published release.
-  Release preparation needs every updater target, so it only runs when all
-  three platform jobs succeed.
+- A public GitHub Release is the whole update unit: manual installers, updater payloads,
+  and exactly one `updater.json` with the version, channel, and each payload's URL, name,
+  size, SHA-512 digest, and Ed25519ph signature. **Only payload digests are signed.** The
+  manifest's other fields are only as trustworthy as the GitHub release.
+- The app picks a release, then reads that release's `updater.json` from its public
+  download URL. Payloads use the public URL too, because the API URL Wails exposes is
+  not the one the manifest names.
+- Any missing, duplicate, oversized, malformed, or mismatched metadata fails closed.
+  Wails verifies the payload against the manifest and the embedded public key.
+- Release tooling takes targets from `build/config.yml` and exact payload names. It
+  rejects globs, directories, installers in place of payloads, and duplicates.
+- Publish only through a draft: build, validate, sign, and verify everything, upload to
+  a draft, then make it public in one final edit.
+- Never overwrite a release automatically. A failed publish leaves a draft for an
+  operator to repair or delete before rerunning everything.
+- A manual **Release** run is a dry run unless **Create GitHub release** is checked. Only
+  a dry run may skip tests or platforms.
 - Local check with a complete `artifacts/`:
   `RELEASE_DRY_RUN=true mise exec -- wails3 task release:app`.
-- Never overwrite a release automatically. A failed upload or publish leaves an
-  operator-inspected draft; repair or delete it and rerun everything. Release
-  publication is the only rollout pointer (no site, branch, mutable manifest, or
-  cache invalidation).
 
-Before a stable rollout, drill that recovery against a disposable repository
-(`cmd/project/release_draft_drill.go`):
+Before a stable rollout, drill the failed-draft recovery against a disposable repository
+that your `gh` account can create and delete releases in. It refuses
+`luxury-yacht/app`:
 
 ```sh
 RELEASE_DRAFT_DRILL_REPOSITORY=owner/disposable-repository \
@@ -158,96 +97,59 @@ RELEASE_DRAFT_DRILL_CONFIRM=create-and-delete-disposable-draft \
 mise exec -- wails3 task release:failed-draft-drill
 ```
 
-It refuses `luxury-yacht/app`, creates a uniquely tagged draft with a
-disposable asset, fails before `gh release edit --draft=false`, confirms the
-draft remains, and deletes it (reporting the tag on cleanup failure). The
-repository must exist and the `gh` account must create and delete its releases.
-
 ## Staging, restart, and recovery
 
-- `internal/updatetemp` creates and validates a private per-user root before any
-  Wails or child-process dispatch and points the platform temp environment at
-  it, so helper logs and child processes stay under a bounded parent. Unix
-  requires the current UID and owner-only permissions. Windows creates root and
-  marker with an explicit `TOKEN_USER` owner and a protected DACL giving only
-  that user inheritable full control; reused paths owned by any other account or
-  group are rejected.
-- Wails stages each download in a `wails-update-*` directory beside the install
-  target, so its swap is a same-filesystem rename. Eligibility probes that
-  target (`BuildEligibility.TargetPath`), and `internal/updatestate` receives it
-  with whether the installation can self-update now. Recorded staging must sit
-  directly below that directory or the temp root, where builds through 2.7.x
-  staged, so their handoff records still reconcile. Records beside the target
-  stay valid after the installation loses permission to update itself; only a
-  self-updating installation stages a new download or sweeps there.
-- Installable portable Linux targets base the root on the target's XDG data
-  home; package-managed and unverified Linux targets use the system temp base.
-- Startup cleanup may inspect only validated `wails-update-*` children and must
-  keep paths recorded by `internal/updatestate`. In the temp root it removes any
-  other staging and helper logs. The target's directory can be shared (macOS
-  `/Applications`), so there it removes only a directory whose single entry is
-  this app's payload: named like the target, or a `luxury-yacht-v…` release
-  file. Partial downloads, symlinks, and other apps' staging stay.
-- Persist `PreparedUpdate` after a verified download, before exposing ready
-  state. Restart atomically converts it to `UpdateAttempt`, then invokes Wails
-  restart so the detached helper owns replacement and relaunch.
-- `ServiceShutdown` stops the coordinator, cancels in-flight work, and removes
-  prepared staging not yet in a helper attempt; a restart handoff keeps the
-  attempt for the helper and next launch.
-- Launch reconciliation: target version means success; source version means
-  the helper restored the old app (ingest its bounded, sanitized diagnostic and
-  show recovery); any other version means a manual or newer install superseded
-  it (clear without a stale failure).
-- Reconciliation consumes the attempt record, so its outcome (log, recovery,
-  Windows Installed Apps metadata) is acted on even when removing its staging
-  or a later setup step fails. That launch then disables installation and
-  offers no state store; the cleanup entry stays for the next launch to retry.
-- A failed helper relaunch can restore the previous app. Post-launch defects
-  are fixed by a higher signed version or manual installer, never an
-  updater-driven downgrade.
+- `internal/updatetemp` creates and validates a private per-user temp root before any
+  Wails or child process starts. Unix requires the current user and owner-only
+  permissions. Windows creates it with a user-only access list, and rejects a reused path
+  that another account or a group owns.
+- Wails stages beside the install target, so its swap is a rename on one filesystem.
+  Only an installation that can update itself stages or sweeps there. Records already
+  there stay valid if it loses that permission.
+- **Cleanup deletes only what is provably ours.** The orphan sweep never touches a
+  recorded path. In the temp root it removes all other staging and helper logs. Beside the
+  target, which can be shared as `/Applications` is, it removes only a `wails-update-*`
+  directory whose single entry is this app's payload. Recorded staging goes once its
+  update ends, and only from directly below the target's directory or the temp root.
+- Save `PreparedUpdate` after verification and before showing "ready". Restart turns it
+  into an `UpdateAttempt` in one step, then the helper takes over.
+- `ServiceShutdown` cancels work and removes staging that is not part of an attempt.
+- At the next launch, the target version means success and the source version means the
+  helper restored the old app. Any other version means another install replaced it, so
+  the record is cleared without a failure.
+- Reconciling consumes the attempt, so act on its outcome even when a later step fails.
+  That launch disables installation, and the next one retries the cleanup.
+- A defect found after launch is fixed by a higher signed version or a manual installer,
+  never by a downgrade.
 
 ## Factory Reset
 
-Orchestration and static-state sweep:
-[application lifecycle](../architecture/application-lifecycle.md#factory-reset).
+Orchestration: [application lifecycle](../architecture/application-lifecycle.md#factory-reset).
 
-- `UpdateCoordinator` owns live and durable updater reset from its configured
-  `StatePath` and private `TempRoot`. Dynamic prepared, attempt, cleanup,
-  staging, protected, and helper-log paths are validated by
-  `internal/updatestate`/`internal/updatetemp` before deletion and are never raw
-  paths in the static manifest.
-- Reset cancels and awaits an active check or download, then clears
-  pending/prepared/skipped projections and durable state. It is rejected during
-  a restart/application handoff or other non-cancellable durable mutation,
-  keeping recovery state.
-- Cleanup tries every validated artifact, keeps failures for retry, aggregates
-  errors, and deletes the state file only after validated cleanup. Missing state
-  and repeated reset are valid; resolving paths must not create directories.
-- If startup rejected the temp root, updates stay disabled and reset leaves that
-  unvalidated path alone instead of reporting a reset failure.
+- `UpdateCoordinator` resets live and saved updater state. Its paths are validated
+  before deletion and never listed as raw paths in the static manifest.
+- Reset cancels a running check or download first. It is refused during a restart
+  handoff, because that is recovery state.
+- It tries every artifact, keeps failures for a retry, and deletes the state file last.
+  Repeating it is safe.
+- If startup rejected the temp root, updates stay off and reset leaves that path alone.
 
 ## Signing keys
 
-- Commit only the public key. The unencrypted CI private key PEM lives in the
-  protected `UPDATER_PRIVATE_KEY_PEM` secret, is written only to the release
-  runner's temp directory, never logged, and deleted after signing.
-- Wails accepts one active public key. Rotation: ship a release signed by the
-  old key embedding the new key, wait an adoption window, then sign with the new
-  key. Clients that miss it use a manual installer. On suspected compromise,
-  stop publication; never rely on an in-band transition signed by that key.
+- Commit only the public key. The private key is an unencrypted PEM in the protected
+  `UPDATER_PRIVATE_KEY_PEM` secret, reaches only the release runner's temp directory, is
+  never logged, and is deleted after signing. A dry run that builds every platform signs
+  with it too, and keeps the result as `prepared-release-assets`.
+- Wails accepts one public key. To rotate: ship a release signed by the old key that
+  embeds the new one, wait for adoption, then sign with the new key. Clients that miss
+  it need a manual installer.
+- On suspected compromise, stop publishing. Never rely on a transition that the
+  compromised key signs.
 
-## Starting points and validation
+## Validation
 
-- Runtime: `backend/update_coordinator.go`, `backend/update_coordinator_config.go`,
-  `backend/internal/appupdates`, `backend/update_provider.go`
-- Eligibility and state: `internal/updateidentity`, `internal/windowsinstall`,
-  `internal/updatestate`, `internal/updatetemp`
-- UI: `frontend/src/ui/status`, `frontend/src/ui/modals/AboutModal.tsx`
-- Release: `cmd/project/{updater_release,release,linux_portable,windows_updater}.go`,
-  `.github/workflows/release.yml`, `build/linux/portable`,
-  `build/linux/nfpm/nfpm.yaml`, `build/windows/Taskfile.yml`, `build/windows/nsis`
-
-Changes must prove channel selection, fail-closed manifest validation, consent
-boundaries, platform eligibility, shutdown/restart ordering, helper
-reconciliation, local signature verification, draft-before-public ordering, and
-installed-app smoke behavior for every enabled platform/architecture.
+Prove channel selection, fail-closed manifests, consent boundaries, eligibility per
+platform, shutdown and restart order, recovery, signature verification,
+draft-before-public order, and an installed-app smoke test for every enabled platform
+and architecture. CI drills both Windows installers
+(`build/windows/package-drill.ps1`).

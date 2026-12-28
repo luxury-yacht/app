@@ -1,8 +1,8 @@
 /**
  * frontend/src/modules/object-panel/components/ObjectPanel/Details/Overview/karpenterCapacityFormat.ts
  *
- * Quantity formatting and resource ordering shared by the Karpenter capacity blocks
- * (NodePool/NodeOverlay summary rows and the NodeClaim allocatable/capacity grid).
+ * Quantity formatting and resource ordering for the Karpenter capacity table, which every
+ * Karpenter kind shares.
  */
 
 import {

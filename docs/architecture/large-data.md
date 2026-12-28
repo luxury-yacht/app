@@ -28,9 +28,7 @@ export unbounded cluster data without an explicit cap or pagination model.
   Numbered page jumps use the bounded `startRank` contract.
 - Show exact totals and page counts only when the backend reports
   `totalIsExact`; otherwise render the count as approximate with no page-jump
-  UI. Browse prefers exact totals within measured budgets; above its
-  exact-metadata budget the catalog emits `totalIsExact: false` /
-  `facetsExact: false`.
+  UI.
 - Page size comes only from bounded options. Changing it starts a new backend
   query scope and invalidates prior cursors.
 - Make truncation, load-more, degraded, stale, permission-blocked, capped, and

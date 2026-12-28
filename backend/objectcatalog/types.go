@@ -246,7 +246,7 @@ type IngestSource interface {
 	HasSyncedFor(gvr schema.GroupVersionResource) bool
 	// Tracks reports whether the ingest source owns a store for gvr. Static cut kinds
 	// with a tracked store participate in the catalog's pre-collection readiness gate;
-	// unavailable/skipped stores proceed to the existing partial-sync diagnostic.
+	// partitions skipped for permission are collected with LIST instead.
 	Tracks(gvr schema.GroupVersionResource) bool
 }
 

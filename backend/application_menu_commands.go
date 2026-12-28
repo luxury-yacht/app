@@ -239,7 +239,8 @@ func (s *DesktopShell) ExecuteApplicationMenuCommand(
 		return s.createWorkspaceWindowFromMenu()
 	}
 	// Native menu callbacks omit the sender. Resolve it before the no-window
-	// Settings/About paths so a focused panel routes through its workspace owner.
+	// Settings/About paths so a focused panel's command goes to an app window for
+	// its cluster.
 	if windowName == "" {
 		if window, err := s.currentWindowWhenReady(); err == nil {
 			windowName = window.Name()

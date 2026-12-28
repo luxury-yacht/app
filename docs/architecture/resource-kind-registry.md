@@ -79,18 +79,8 @@ types, and tests. Any other new occurrence violates this contract.
   `backend/kind/kindspec/descriptor.go`; registry:
   `backend/kind/kindregistry/registry.go`; representative kind:
   `backend/resources/deployment/{identity,descriptor}.go`.
-- `backend/kind/kindregistry/registry_test.go`: registry well-formedness.
-- `backend/resourcecontract/builtin_identity_sourcing_test.go`: every table row
-  is sourced from a kind's `Identity`, not a restated literal.
-- `backend/refresh/snapshot/registry_drift_test.go`,
-  `backend/objectcatalog/catalog_source_test.go`,
-  `backend/response_cache_invalidation_registry_test.go`: each dispatch surface
-  stays registry-driven.
-- `backend/internal/genkindfacets/render_test.go` (every facet for every kind,
-  today's decisions pinned), `backend/kind_facets_test.go` (generated file current;
-  every listed version passes the backend's target checks), and the agreement
-  tests in `backend/refresh/snapshot/kind_facets_agreement_test.go` (pods by
-  owner/node, metrics and list domains) and
-  `backend/internal/containerlogs/kind_facets_agreement_test.go` (log targets).
+- The registry, identity-sourcing, drift, and facet-agreement tests keep each dispatch
+  surface registry-driven. `backend/internal/genkindfacets/render_test.go` pins every facet
+  for every kind.
 - Done-test: a grep for any kind name hits only its own package, its
   `kindregistry.All` entry, and the sanctioned exceptions.

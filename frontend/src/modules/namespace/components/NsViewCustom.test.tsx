@@ -300,7 +300,11 @@ describe('NsViewCustom', () => {
       [
         {
           action: 'delete',
-          target: { clusterId: dev.clusterId, ...identityOf(documentDbInstance) },
+          target: {
+            clusterId: dev.clusterId,
+            ...identityOf(documentDbInstance),
+            uid: 'documentdb.services.k8s.aws/db-1-uid',
+          },
         },
       ],
     ]);

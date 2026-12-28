@@ -2,7 +2,7 @@
  * backend/object_actions.go
  *
  * Owns the backend side of the object action contract consumed by frontend
- * actions and legacy wrapper methods.
+ * actions.
  */
 
 package backend
@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
@@ -81,26 +82,16 @@ var objectActionHandlers = map[string]objectActionHandler{
 	ObjectActionFamilyAction:         boundedObjectAction(runFamilyObjectAction),
 }
 
-// objectActionsBoundToUID are the actions that tie their writes to target.UID, so
-// the API server refuses them for any other object.
-var objectActionsBoundToUID = map[string]struct{}{
-	ObjectActionDelete:       {},
-	ObjectActionForceDelete:  {},
-	ObjectActionRestart:      {},
-	ObjectActionScale:        {},
-	ObjectActionSuspend:      {},
-	ObjectActionCordon:       {},
-	ObjectActionUncordon:     {},
-	ObjectActionDrain:        {},
-	ObjectActionStartDrain:   {},
-	ObjectActionFamilyAction: {},
-}
+// objectActionsBoundToUID are the actions that tie their writes to target.UID. The API
+// server refuses them for any other object; a drain compares the node's UID itself.
+var objectActionsBoundToUID = backendActionSet(slices.DeleteFunc(
+	slices.Concat(objectaction.FrontendBackendActions, objectaction.BackendOnlyActions),
+	func(definition objectaction.BackendActionDefinition) bool { return !definition.BindsUID },
+))
 
 // requireEnforceableUID refuses a UID the action cannot hold the cluster to. A UID
 // is the caller's promise that only that object changes, so an action that would
-// ignore it must not run against whatever now holds the name. A listed action must
-// bind the UID for every target it accepts. A Helm release is the one target none
-// can bind: Helm stores it, not the cluster.
+// ignore it must not run against whatever now holds the name.
 func requireEnforceableUID(action string, target ObjectActionTargetRef) error {
 	if target.UID == "" {
 		return nil
@@ -129,6 +120,7 @@ func boundedObjectAction(
 		ctx, cancel := common.WithDefaultTimeout(invocation.gateway.CtxOrBackground(), config.ObjectActionRequestTimeout)
 		defer cancel()
 		response, err := handler(ctx, invocation)
+		err = invocation.gateway.explainReplacedTarget(ctx, invocation.target, err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = errorstatus.NoAnswerInTime(errorstatus.WithMessage(objectActionNoAnswerMessage, err))
 		}
@@ -272,6 +264,29 @@ func (g *ResourceGateway) confirmDeletedObjectAbsence(ctx context.Context, targe
 		return err
 	}
 	return errorstatus.ObjectNotFound(objectActionStatusRef(target), err)
+}
+
+// explainReplacedTarget says so when a refused write was meant for an object since
+// replaced under its name. The API server words that as a failed precondition or an
+// immutable metadata.uid, and answers other refusals the same two ways, so only a read
+// that finds another object there decides.
+func (g *ResourceGateway) explainReplacedTarget(ctx context.Context, target ObjectActionTargetRef, err error) error {
+	if target.UID == "" || (!apierrors.IsConflict(err) && !apierrors.IsInvalid(err)) {
+		return err
+	}
+	deps, _, resolveErr := g.resolveClusterDependencies(target.ClusterID)
+	if resolveErr != nil {
+		return err
+	}
+	live, readErr := fetchObjectByGVK(ctx, deps, objectActionTargetGVK(target), target.Namespace, target.Name)
+	if readErr != nil || string(live.GetUID()) == target.UID {
+		return err
+	}
+	return errorstatus.WithMessage(replacedTargetMessage(target), err)
+}
+
+func replacedTargetMessage(target ObjectActionTargetRef) string {
+	return fmt.Sprintf("%s %s was replaced since it was selected", target.Kind, target.Name)
 }
 
 func (g *ResourceGateway) rollbackObjectAction(target ObjectActionTargetRef, revision int64) error {

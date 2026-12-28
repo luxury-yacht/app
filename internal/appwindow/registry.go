@@ -1120,6 +1120,8 @@ func (r *Registry) handleClosing(event *application.WindowEvent, name string) {
 	if !tracked {
 		return
 	}
+	// A tab request its source has not accepted yet is not in the directory, so
+	// declinePanelMovesInto cannot see it.
 	r.failPanelTabTransfersForWindow(name, "app window closed during tab transfer")
 	r.declinePanelMovesInto(name)
 	if r.releaseClosedAppView(name, remaining) {
@@ -1416,7 +1418,8 @@ func (r *Registry) finishApprovedApplicationQuitLocked() bool {
 	return false
 }
 
-// PrepareApplicationQuit performs the shared last-window quit preparation.
+// PrepareApplicationQuit answers a request to quit: it asks every ready window, and
+// allows the quit only once all of them have approved.
 func (r *Registry) PrepareApplicationQuit() bool {
 	if r == nil || r.backend == nil || r.lifecycle == nil {
 		return true
@@ -1519,9 +1522,11 @@ func windowOptionsForPlatform(name, goos string) application.WebviewWindowOption
 }
 
 func sharedWindowOptions(name, goos string) application.WebviewWindowOptions {
-	backgroundType := application.BackgroundTypeTransparent
-	if goos == "windows" {
-		backgroundType = application.BackgroundTypeSolid
+	// A transparent window on Linux shows leftover screen contents until its
+	// first paint, so only macOS asks for one.
+	backgroundType := application.BackgroundTypeSolid
+	if goos == "darwin" {
+		backgroundType = application.BackgroundTypeTransparent
 	}
 	return application.WebviewWindowOptions{
 		Name:             name,

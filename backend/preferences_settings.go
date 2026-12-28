@@ -350,8 +350,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.ObjectPanelFloatingHeight = preferences.ObjectPanelFloatingHeight
 }
 
-// writeAppPreferences maps AppSettings preferences into the settings.json
-// layout. The legacy single-value palette fields stay zero, so omitempty drops them.
+// writeAppPreferences maps AppSettings preferences into the settings.json layout.
 func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings) {
 	preferences.SidebarClusterExtensionsExpanded = settings.SidebarClusterExtensionsExpanded
 	preferences.SidebarClusterCostExpanded = settings.SidebarClusterCostExpanded

@@ -5,20 +5,13 @@ description: Work on Luxury Yacht canonical Kubernetes resource identity, status
 
 # Shared Resource Model
 
-Use this when touching canonical object identity, resource status,
-`statusPresentation`, lifecycle, facts, owner/relationship links,
-`ResourceLink`, event involved-object identity, DTO projection, or parity across
-refresh rows, streams, object panel details, and object map nodes/edges.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
-| Object references or GVK identity | [shared-resource-model](../../../docs/architecture/shared-resource-model.md#identity), including Frontend Reference Types |
-| Status, lifecycle, facts, segments or relationship projections | [shared-resource-model](../../../docs/architecture/shared-resource-model.md); select Agent Contract, Status, Links, or Use The Model For |
+| Object references or GVK identity | [shared-resource-model](../../../docs/architecture/shared-resource-model.md#identity), including Frontend reference types |
+| Status, lifecycle, facts, segments or relationship projections | [shared-resource-model](../../../docs/architecture/shared-resource-model.md); select Rules, Status, or Links |
 | Per-kind package, descriptor or registry layout | [resource-kind-registry](../../../docs/architecture/resource-kind-registry.md) |
 | Discovery, existence or GVK/GVR resolution | [catalog](../../../docs/architecture/catalog.md) |
 | Refresh payload, scope or stream consumers | [refresh-system](../../../docs/architecture/refresh-system.md) |
@@ -47,5 +40,5 @@ Focused checks while iterating:
 ```sh
 mise exec -- go test ./backend/resourcemodel ./backend/refresh/snapshot ./backend/resources/... ./backend
 mise exec -- npm run typecheck --prefix frontend
-mise exec -- npm run test --prefix frontend -- backendStatusPresentation resourceLinkIdentity object-map object-panel
+mise exec -- npm run test --prefix frontend -- resourceLinkIdentity objectIdentity object-map object-panel
 ```

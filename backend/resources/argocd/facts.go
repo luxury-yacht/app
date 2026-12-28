@@ -158,7 +158,6 @@ func BuildFacts(clusterID string, object *unstructured.Unstructured) *Facts {
 	return facts
 }
 
-// revisionHistory is the part of Argo CD's RevisionHistory the panel shows.
 func isArgoCD(object *unstructured.Unstructured) bool {
 	return object != nil && resourcekind.FamilyForResource(object.GroupVersionKind().Group, object.GetKind(), object.GetNamespace() != "") == resourcekind.ArgoCDFamily
 }

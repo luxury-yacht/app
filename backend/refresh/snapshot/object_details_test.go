@@ -146,6 +146,28 @@ func TestObjectDetailsBuilderIncludesCreationTimestampOnTypedPath(t *testing.T) 
 	}
 }
 
+// The panel sends this UID with its actions, so they reach only the object its
+// details describe. Typed and generic details both carry it.
+func TestObjectDetailsBuilderNamesTheLiveObjectByUID(t *testing.T) {
+	for name, provider := range map[string]*stubDetailProvider{
+		"typed details":   {details: ObjectDetail{Type: "pod", Details: map[string]string{}}, meta: ObjectHeaderMetadata{UID: "uid-demo"}},
+		"generic details": {err: ErrObjectDetailNotImplemented, meta: ObjectHeaderMetadata{UID: "uid-demo"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			builder := &ObjectDetailsBuilder{provider: provider, metadataProvider: provider}
+
+			snapshot, err := builder.Build(context.Background(), "default:/v1:Pod:demo")
+			if err != nil {
+				t.Fatalf("Build failed: %v", err)
+			}
+
+			if uid := snapshot.Payload.(ObjectDetailsSnapshotPayload).UID; uid != "uid-demo" {
+				t.Fatalf("details name UID %q, want the live object's", uid)
+			}
+		})
+	}
+}
+
 func TestObjectDetailsBuilderIncludesDeletionMetadataOnTypedPath(t *testing.T) {
 	deletion := &ObjectDeletionMetadata{
 		DeletionTimestamp: "2026-08-09T12:34:56Z",

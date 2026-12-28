@@ -116,14 +116,16 @@ export function useGridTableInteractionWiring<T>({
     if (!(target instanceof Element)) {
       return false;
     }
-    const isOptInTarget = Boolean(target.closest(GRIDTABLE_ROWCLICK_ALLOW_SELECTOR));
-    if (!isOptInTarget && target.closest(GRIDTABLE_ROWCLICK_SUPPRESS_SELECTOR)) {
+    const isControl = Boolean(target.closest(GRIDTABLE_INTERACTIVE_STOP_SELECTOR));
+    // No pointer made this click, so the keyboard did. It reaches a row's controls
+    // and the row separately, so Enter on a control never also activates the row.
+    if (isControl && event.detail === 0) {
       return true;
     }
-    if (!isOptInTarget && target.closest(GRIDTABLE_INTERACTIVE_STOP_SELECTOR)) {
-      return true;
+    if (target.closest(GRIDTABLE_ROWCLICK_ALLOW_SELECTOR)) {
+      return false;
     }
-    return false;
+    return isControl || Boolean(target.closest(GRIDTABLE_ROWCLICK_SUPPRESS_SELECTOR));
   }, []);
 
   const {

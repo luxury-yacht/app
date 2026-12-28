@@ -41,6 +41,7 @@ export interface NodeActionTarget {
   clusterId: string;
   clusterName?: string;
   name: string;
+  uid?: string;
   unschedulable?: boolean;
 }
 
@@ -270,6 +271,7 @@ export const useNodeMaintenanceActions = ({
           clusterId={drainTarget.clusterId}
           clusterName={resolveClusterName(drainTarget.clusterId) ?? drainTarget.clusterName}
           nodeName={drainTarget.name}
+          nodeUid={drainTarget.uid}
           permissions={getDrainPermissions(drainTarget.clusterId)}
           onClose={() => setDrainTarget(null)}
           onMutationChange={onMutationChange}

@@ -10,15 +10,11 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
 
 - There is no "restricted mode". Every enforcement point takes a namespace list;
   empty means cluster-wide, run as the same loop with one cluster-wide entry.
-- `PreferencesService` is only the physical repository (shared settings
-  document, file lock, atomic persistence). Validation,
-  `Get/SetClusterAllowedNamespaces`, scope revision/health replay, coalescing,
-  and persist-before-rebuild belong to `WorkspaceCoordinator`; replay state lives
-  in the leaf `ClusterWorkspaceProjection`; subsystem work is delegated to
-  `RefreshCoordinator`. Preferences never orchestrates namespace scope.
+- `PreferencesService` only stores the scope. `WorkspaceCoordinator` owns validation,
+  coalescing, and saving before the rebuild, and delegates the rebuild to
+  `RefreshCoordinator`.
 - A scope change rebuilds exactly that cluster's subsystem, which recreates the
-  permission checker and so resets its SSAR cache
-  (`NewSubsystemWithServices`, `backend/refresh/system/manager.go`).
+  permission checker and so resets its SSAR cache.
 
 ## The source-scope rule
 
@@ -37,77 +33,47 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
 
 ## Enforcement points
 
-- **Namespaces domain** (`RegisterNamespaceDomain`,
-  `backend/refresh/snapshot/namespaces.go`): scoped clusters synthesize
-  name-only rows from the configured list, without reading the namespace
-  reflector's store, with no cluster permission, and runtime policy exempted. Browse namespace groups serve
-  the same list (`catalogNamespaceGroups`).
-  - Every domain has two permission gates: registration-time (gate/policy table)
-    and serve-time (`ensurePermissions` re-runs the runtime policy per snapshot
-    request, `backend/refresh/snapshot/service.go`). An exemption must cover
-    both; `DomainConfig.RuntimePolicyExempt` is the single declaration the
-    serve-time gate honors.
-  - Workload presence comes from ingest. When nothing is tracked (pre-data or
-    fully denied), rows report `workloadsUnknown` so the sidebar never dims them
-    as authoritatively empty.
-  - `unhealthyWorkloads` counts controller health from the retained object-map
-    status projection plus non-terminal, ownerless pod aggregates (controller
-    pods never count twice). The source signature includes these counts so a
-    status-only transition invalidates the snapshot and rings the debounced
-    doorbell.
-  - Warning Event counts per involved-object namespace carry
-    `warningEventsState`: `available` (authoritative zero), `loading` (allowed
-    store warming), or `unavailable` (list/watch source). The events store's
-    sink feeds the namespace notifier; its signature ignores Normal-event churn
-    and advances the `warning-events` source clock only when a visible count or
-    source state changes. Under a scope, Events partition per configured
-    namespace like every owned namespaced kind, and each namespace's state
-    comes from its own partition: a namespace without Event access reads
-    `unavailable`, not an authoritative zero.
-  - ResourceQuota ingest retains only a compact aggregate (namespace + highest
-    used percentage). Rows expose quota count, strongest percentage, explicit
-    source state, and backend-owned pressure (`warning` at 80%, `critical` at
-    100%). The quota signature ignores churn that leaves the rollup unchanged and
-    re-arms while the store warms, so an empty synced store becomes an
-    authoritative zero.
+- **Namespaces domain** (`backend/refresh/snapshot/namespaces.go`): a scoped cluster gets
+  one row per configured name, with no cluster permission, and Browse namespace groups
+  serve the same list. A cached GET per name fills in real status or says why it cannot:
+  `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
+  - Every domain has two permission gates: at registration, and again on each snapshot
+    request. An exemption must cover both, and `DomainConfig.RuntimePolicyExempt` is its
+    single declaration.
+  - A row says whether its signals are known. Warning Events tell an authoritative
+    zero from loading and from unavailable, per namespace. Quota pressure does too, but
+    with one state for the whole cluster. Workload presence is known or unknown, and only a
+    known-empty namespace is dimmed. One visible workload settles it. Known-empty needs
+    every workload kind to be readable there, as in the Namespace details: a denied kind
+    could be the one it runs. The unhealthy count and reservations carry no such state:
+    they cover only what is readable.
+  - Known gap: a namespace that is denied quotas while another is allowed reads as having
+    none.
+  - Rollup signatures ignore churn that changes no visible value, and cover changes that no
+    namespace `resourceVersion` carries.
   - Utilization is the separate `namespace-metrics` domain
     ([resource-metrics](resource-metrics.md)); metric collections never
     invalidate `namespaces` or ring its doorbell.
 - **Ingest** (`backend/refresh/ingest/partition.go`): one reflector per (kind,
-  namespace) writes one shared store through partition views.
-  `ReplacePartition` defines only its own namespace and fans per-row sink events.
-  Rejected: the bulk kind-wide Replace — it wipes sibling namespaces in
-  maintained stores. Readiness counts only launched partitions; a denied
-  namespace is skipped without blanking or blocking others; spill/restore keeps
-  per-partition RVs for delta resume. It restores only partitions whose access
-  is confirmed, and only a cluster-wide spill resumes a cluster-wide reflector
-  ([data layer](data-layer.md)).
-- **Object catalog**: collection fans out per namespace
-  (`Dependencies.AllowedNamespaces`); one Forbidden namespace target is skipped,
-  never failing the kind (`backend/objectcatalog/collect.go`). RBAC preflight
-  evaluates namespaced descriptors per scope namespace (any-of), not one
-  cluster-wide ask a scoped identity always fails (`preflightNamespaces`,
-  `backend/objectcatalog/sync.go`).
+  namespace) writes one shared store through partition views, and each defines only its own
+  namespace. Rejected: the bulk kind-wide Replace, which wipes sibling namespaces in
+  maintained stores. A denied namespace is skipped without blanking or blocking others.
+  Restore covers only partitions whose access is confirmed, and only a cluster-wide spill
+  resumes a cluster-wide reflector ([data layer](data-layer.md)).
+- **Object catalog** (`backend/objectcatalog`): collection and its permission preflight
+  both run per namespace, and one forbidden namespace never fails the kind.
 - **Runtime-discovered resources**: ingest admits one watch per permitted
   namespace via the same partition filter as registry sources. Catalog LIST
   covers pending and LIST-only namespaces; watch reconciliation preserves those
-  rows. Custom tables use the `catalog` domain with live page hydration.
-- **Metrics**: the pod-metrics poll runs per scope namespace and merges successes
-  (`backend/refresh/metrics/poller.go`); node metrics stay cluster-scoped and
-  permission-degrade.
-- **Object map**: every collector reads ingest-owned stores, which arrive
-  already partitioned to the scope. A kind the identity cannot list+watch is
-  skipped with an insufficient-permissions warning, and HPA ownership stays
-  unknown while any covering HPA partition is not ready. Rejected:
-  per-namespace live-LIST fallback — graph builds issue no LIST calls.
+  rows.
+- **Metrics**: pod metrics are polled per namespace and successes are merged; node metrics
+  stay cluster-scoped and degrade by permission.
+- **Object map**: a kind the identity cannot list and watch is skipped with a warning, and
+  HPA ownership stays unknown while any covering HPA partition is not ready. Rejected: a
+  per-namespace live LIST fallback, because graph builds issue no LIST calls.
 - **UI** (`frontend/src/ui/layout/NamespaceScopeEditor.tsx`): the sidebar
-  namespaces section is the editor (add affordance, per-row hover delete), and
-  its affordances are deliberately the only "scope active" indicator. Validation
-  is syntactic (DNS-1123); the backend re-validates. Scoped rows are enriched by
-  a TTL-cached per-namespace GET probe (`probeScopedNamespace`): reachable
-  namespaces show real phase/status; others carry `scopeStatus` `not-found`
-  (permitted GET returned 404, definitive) or `no-access` (403; existence
-  unknowable). Probe transitions advance the `scope-probe` source clock.
+  namespaces section is the editor, and its affordances are deliberately the only "scope
+  active" indicator. Its validation is syntactic; the backend validates again.
 
 ## Scope-change convergence (the `cluster:scope:changed` event)
 
@@ -118,12 +84,9 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   fresh rebuild.
 - The frontend must not refetch on save: the rebuild takes seconds and an
   immediate fetch caches the stale pre-rebuild snapshot.
-- After the rebuild the backend emits `cluster:scope:changed`
-  (`performClusterScopeRebuild`, `backend/workspace_namespace_scope.go`). The
-  orchestrator clears that cluster's permission-denied latches
-  (`resetPermissionDeniedScopedDomainStates`; a scope rebuild is an in-session
-  permission epoch change), restarts streaming, and NamespaceContext refetches
-  the namespaces domain.
+- After the rebuild the backend emits `cluster:scope:changed`. The orchestrator clears that
+  cluster's permission-denied latches (a scope rebuild is a permission change within the
+  session), restarts its streams, and the namespace list is read again.
 
 ## Fail-fast contract for denied domains
 

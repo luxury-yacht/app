@@ -1,0 +1,55 @@
+---
+name: improve
+description: Use when wanting to systematically improve the Go backend or the React/TypeScript frontend - scans for security vulnerabilities, stability risks, performance issues, and code simplification opportunities, then presents 5 ranked findings for the user to choose from
+---
+
+# Improve
+
+Scan one layer, present exactly 5 concrete findings ranked security >
+stability > performance > simplicity, wait for the user to pick one (or ask for
+a rescan of another area), then fix only that one.
+
+`/improve <backend|frontend> [area]` takes an optional focus area; without one,
+scan the layer broadly. If the request does not make the layer clear, ask.
+
+## Scan
+
+Read the layer's checklist, [backend](references/backend.md) or
+[frontend](references/frontend.md), and check its tiers in order. With `[area]`,
+limit discovery to that package, module, or directory. Otherwise sample 8-12
+files, weighted toward recent git activity (fresh churn often harbors fresh
+bugs) or high line counts.
+
+For each finding, note its effects on the other layer.
+
+## Present
+
+List findings in priority order, then by impact within a tier:
+
+```
+N. **[SECURITY|STABILITY|PERFORMANCE|SIMPLICITY] Category — file:line**
+   One-line description of the issue.
+   Impact: What could go wrong / what improves.
+   [Cross-boundary: effect on the other layer, if any]
+```
+
+Then ask: **"Which one should we fix? (pick a number, or say 'rescan' for a
+different area)"**
+
+## Fix
+
+- Read the full context around the issue. When a function signature, response
+  shape, component's props, or hook's return type changes, update every caller
+  or consumer.
+- A fix that crosses into the other layer changes both together; read that
+  layer's owning guidance first.
+
+## Do not
+
+- Report style-only issues (naming, formatting, import order).
+- Propose comments, documentation, JSDoc, or type annotations as an improvement.
+- Flag intentional patterns documented in AGENTS.md or owning docs, or
+  consolidations recorded in the
+  [settled findings](../app-review/references/settled-findings.md).
+- Present a large-scale refactor as one finding; break it down.
+- Change dependencies without strong justification (CVE, bug).

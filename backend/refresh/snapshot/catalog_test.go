@@ -340,8 +340,7 @@ func TestCatalogSnapshotIssuesDescribeApproximateAndDegradedResults(t *testing.T
 	}
 }
 
-// A degraded/stale sync RETAINS its already-collected data (see
-// restoreDescriptorEntries), and the querypage keyset cursor stays valid across
+// A degraded/stale sync RETAINS its already-collected data, and the querypage keyset cursor stays valid across
 // churn (a mismatched cursor self-resets via CursorInvalid). So pagination MUST
 // keep working while degraded — previously the cursor was cleared, which silently
 // disabled Next for every catalog view whenever a single resource type failed to

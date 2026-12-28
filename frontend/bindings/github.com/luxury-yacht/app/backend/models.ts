@@ -444,7 +444,8 @@ export interface ContainerDirectoryListing {
     "entries": filetransfer$0.Entry[] | null;
 
     /**
-     * Truncated is set when the directory holds more entries than a listing returns.
+     * Truncated is set when Entries may not be all of them: the directory holds
+     * more than a listing returns, or the container could not report every name.
      */
     "truncated": boolean;
 

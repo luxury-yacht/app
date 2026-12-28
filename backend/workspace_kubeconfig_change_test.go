@@ -70,6 +70,8 @@ func TestKubeconfigWriteThatChangesNoOpenClusterRestartsNothing(t *testing.T) {
 		load := make(chan struct{})
 		services.setHold("written", load)
 		require.Nil(t, f.open("written", "login"))
+		// A write before the app has read the file is an edit, and connects again.
+		synctest.Wait()
 		write := func() {
 			f.rewrite("written", func(content *clientcmdapi.Config) {
 				content.CurrentContext = "another"

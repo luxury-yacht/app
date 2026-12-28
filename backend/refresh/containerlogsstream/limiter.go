@@ -5,7 +5,23 @@ import (
 	"sync"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/containerlogs"
 )
+
+// ScopeLimit is the most containers that one Logs tab may read. The user can change it
+// while tabs are open.
+type ScopeLimit interface {
+	Limit() int
+	// Changed is closed when the limit next changes. Take it before Limit, or a change
+	// in between is missed.
+	Changed() <-chan struct{}
+}
+
+// defaultScopeLimit never changes.
+type defaultScopeLimit struct{}
+
+func (defaultScopeLimit) Limit() int               { return containerlogs.DefaultPerScopeTargetLimit }
+func (defaultScopeLimit) Changed() <-chan struct{} { return nil }
 
 type GlobalTargetLimiter struct {
 	mu       sync.Mutex

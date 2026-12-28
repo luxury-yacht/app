@@ -17,9 +17,9 @@ creates `<ComponentName>.stories.tsx` next to the component.
 3. Before writing, read the component and every hook it uses to list the
    providers it needs instead of discovering them one crash at a time.
 4. Reuse `frontend/.storybook/decorators/`: `SidebarProvidersDecorator`
-   (Kubeconfig + Namespace providers), `AppearanceModeProviderDecorator`,
-   `KeyboardProviderDecorator`, `KubeconfigProviderDecorator`,
-   `ZoomProviderDecorator`.
+   installs the app's full provider tree. Use it alone, or combine the single-provider ones:
+   `AppearanceModeProviderDecorator`, `KeyboardProviderDecorator`,
+   `KubeconfigProviderDecorator`, `ZoomProviderDecorator`.
 5. Reuse backend mocks in `frontend/.storybook/mocks/` (`wailsBackendApp.ts`,
    `wailsBackendSettings.ts`).
 6. Behavior and appearance changes belong in production code; stories only

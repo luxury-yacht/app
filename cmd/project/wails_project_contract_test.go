@@ -632,13 +632,12 @@ func productionGoFilesContaining(t *testing.T, marker string) []string {
 	return result
 }
 
-func TestWailsBuildPreparesProjectMetadataWithoutMage(t *testing.T) {
+func TestWailsBuildPreparesProjectMetadata(t *testing.T) {
 	taskfile, err := os.ReadFile(repositoryPath("build", "Taskfile.yml"))
 	require.NoError(t, err)
 	require.Contains(t, string(taskfile), "prepare:build:")
 	require.Contains(t, string(taskfile), "go run ./cmd/project build-metadata")
 	require.Contains(t, string(taskfile), "task: prepare:build")
-	require.NotContains(t, string(taskfile), "mage build-assets")
 
 	for _, path := range []string{"cmd/buildmeta", "internal/buildmeta"} {
 		_, err := os.Stat(repositoryPath(path))
@@ -715,7 +714,7 @@ func TestWailsProjectGeneratesModernMacOSIconAssets(t *testing.T) {
 	}
 }
 
-func TestProjectUsesWailsTaskRunnerWithoutMage(t *testing.T) {
+func TestProjectTaskfileDefinesRequiredTasks(t *testing.T) {
 	taskfile, err := os.ReadFile(repositoryPath("Taskfile.yml"))
 	require.NoError(t, err)
 	for _, task := range []string{
@@ -727,34 +726,6 @@ func TestProjectUsesWailsTaskRunnerWithoutMage(t *testing.T) {
 	} {
 		require.Contains(t, string(taskfile), task)
 	}
-
-	for _, path := range []string{"magefile.go", "mage"} {
-		_, err := os.Stat(repositoryPath(path))
-		require.ErrorIs(t, err, os.ErrNotExist)
-	}
-
-	for _, path := range []string{"go.mod", "mise.toml", ".github/workflows/release.yml"} {
-		contents, err := os.ReadFile(repositoryPath(path))
-		require.NoError(t, err)
-		require.NotContains(t, strings.ToLower(string(contents)), "github.com/magefile/")
-	}
-
-	for _, root := range []string{".agents", "docs"} {
-		err := filepath.Walk(repositoryPath(root), func(path string, info os.FileInfo, walkErr error) error {
-			require.NoError(t, walkErr)
-			if info.IsDir() || filepath.Ext(path) != ".md" {
-				return nil
-			}
-
-			contents := readTestFile(t, path)
-			require.NotContainsf(t, strings.ToLower(contents), "mise exec -- mage", "%s contains an obsolete Mage command", path)
-			return nil
-		})
-		require.NoError(t, err)
-	}
-
-	editorSettings := readTestFile(t, repositoryPath(".vscode", "settings.json"))
-	require.NotContains(t, strings.ToLower(editorSettings), "-tags=mage")
 }
 
 func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {

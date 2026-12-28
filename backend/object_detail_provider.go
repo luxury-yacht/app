@@ -281,6 +281,7 @@ func (p *objectDetailProvider) headerMetadata(ctx context.Context, resolved reso
 
 func objectHeaderMetadata(obj *unstructured.Unstructured) snapshot.ObjectHeaderMetadata {
 	meta := snapshot.ObjectHeaderMetadata{
+		UID:             string(obj.GetUID()),
 		LastModified:    common.FormatLastModified(obj),
 		ResourceVersion: obj.GetResourceVersion(),
 	}

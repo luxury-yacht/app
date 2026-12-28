@@ -53,8 +53,8 @@ const cronJob: ObjectIdentity = {
   name: 'nightly',
 };
 
-/** The panel's object-details payload: a typed detail, and deletion metadata when terminating. */
-type Detail = ObjectDetail & Pick<Partial<DomainPayloadMap['object-details']>, 'deletion'>;
+/** The panel's object-details payload: a typed detail, its object's UID, and deletion metadata when terminating. */
+type Detail = ObjectDetail & Pick<Partial<DomainPayloadMap['object-details']>, 'deletion' | 'uid'>;
 
 /** Opens the object's panel in the full app; its details are `detail`. */
 const openPanel = async (identity: ObjectIdentity, detail: Detail): Promise<TestObject> => {
@@ -176,6 +176,33 @@ describe('an object panel’s Actions menu', () => {
 
     expect(actionCalls()).toEqual([{ action: 'restart', target: target(deployment) }]);
     expect(detailReads(object)).toBeGreaterThan(reads);
+  });
+
+  // A panel stays open by name while its object is replaced, and an event names a static
+  // pod by the kubelet's own ID. So only the details say which object the panel shows.
+  it.each([
+    ['the object its details describe', 'uid-shown', { uid: 'uid-shown' }],
+    ['the name while its details name no object', undefined, {}],
+  ])('acts on %s, not on the UID it was opened with', async (_name, uid, sent) => {
+    const panelDetail: Detail = { ...deploymentDetail(), uid };
+    const object = app.servePanel(
+      dev,
+      deployment,
+      panelDetail as Partial<DomainPayloadMap['object-details']>
+    );
+    view = await app.mountApp();
+    await act(async () => {
+      view.owners().objectPanel.openWithObject({ ...object.ref, uid: 'uid-opened' });
+    });
+    await app.settle();
+
+    await openActions();
+    await click(menuItem('Restart'));
+    await click(dialogButton('Restart'));
+
+    expect(actionCalls()).toEqual([
+      { action: 'restart', target: { ...target(deployment), ...sent } },
+    ]);
   });
 
   it('deletes the object after confirmation and closes its panel', async () => {
@@ -408,7 +435,10 @@ describe('an object panel’s Actions menu', () => {
     );
     // A Node panel asks which node logs it can offer.
     app.backend.answer('DiscoverNodeLogs', () => ({ supported: false, reason: 'unavailable' }));
-    await openPanel(node, objectDetailOf('node', { name: 'node-1', unschedulable: false }));
+    await openPanel(node, {
+      ...objectDetailOf('node', { name: 'node-1', unschedulable: false }),
+      uid: 'uid-node-1',
+    });
     await openActions();
 
     await click(menuItem('Cordon'));
@@ -420,7 +450,9 @@ describe('an object panel’s Actions menu', () => {
     });
     await click(dialogButton('Cordon'));
 
-    expect(actionCalls()).toEqual([{ action: 'cordon', target: target(node) }]);
+    expect(actionCalls()).toEqual([
+      { action: 'cordon', target: { ...target(node), uid: 'uid-node-1' } },
+    ]);
   });
 
   describe('for a CronJob', () => {

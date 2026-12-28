@@ -570,8 +570,8 @@ func maintainedQueryFacetValues[T any](counts map[string]map[string]int, facets 
 }
 
 // resolveMaintainedDirect serves a typed-table query (or window) straight from the
-// persistent maintained store, querying it in place (O(log N + page)) instead of
-// snapshotting every row and rebuilding a fresh per-Build store. Its output is
+// persistent maintained store, querying it in place (O(log N + page), plus two O(N)
+// scans for the in-scope counts) instead of snapshotting every row and rebuilding a fresh per-Build store. Its output is
 // byte-identical to resolveTypedSnapshotPageViaStore(domain, store.rows(namespace,
 // availableKinds), …): same page rows/order, Total (matched count), UnfilteredTotal
 // (in-scope rows before the user's filters/search), facet value lists, and cursor.

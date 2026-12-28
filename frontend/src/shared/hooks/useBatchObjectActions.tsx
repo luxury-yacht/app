@@ -369,7 +369,7 @@ const runEntry = async (run: BatchRun, entry: BatchEntry): Promise<BatchFailure 
     const action = objectActionLabel(definition.actionId).toLowerCase();
     // Bound to the object the user selected: if something else now holds its
     // name, the API server refuses the write.
-    target = { ...actionTargetFor(object, action), uid: object.uid };
+    target = actionTargetFor(object, action);
     await definition.run(target, run);
     return null;
   } catch (error) {

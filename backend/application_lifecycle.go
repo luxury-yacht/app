@@ -463,7 +463,7 @@ func (a *ApplicationLifecycle) ClusterLabel(clusterID string) string {
 }
 
 // PersistRestartSelection writes the clusters the next launch opens, once a
-// workspace switch has committed.
+// workspace switch has committed or has failed.
 func (a *ApplicationLifecycle) PersistRestartSelection() {
 	a.workspace.PersistRestartSelection()
 }

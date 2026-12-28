@@ -64,6 +64,11 @@ export interface ObjectDetailModel {
 
 /** Action-menu inputs, read off whichever detail DTO carries them. */
 export interface DetailActionState {
+  /**
+   * The object the actions are held to: the one the details describe. The reference the
+   * panel was opened with may name one since replaced, or an event's own ID for the object.
+   */
+  uid?: string;
   status?: string;
   ready?: string | number;
   unschedulable?: boolean;
@@ -291,12 +296,16 @@ const actionStateOf = (details: DetailDTO): DetailActionState => ({
 
 export function buildObjectDetailModel(
   objectData: ObjectPanelRef | null,
-  detail: ObjectDetail | null
+  detail: ObjectDetail | null,
+  detailUid: string | null = null
 ): ObjectDetailModel {
   return {
     objectData: objectData ?? null,
     activeDetail: detail,
     ...(detail ? deriveDetailSections(detail) : EMPTY_SECTIONS),
-    actionState: detail ? actionStateOf(detail.details) : {},
+    actionState: {
+      ...(detail ? actionStateOf(detail.details) : {}),
+      uid: detailUid ?? undefined,
+    },
   };
 }

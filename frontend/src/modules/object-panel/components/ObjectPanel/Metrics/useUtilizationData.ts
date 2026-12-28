@@ -194,7 +194,7 @@ function deriveDetailUtilizationData(
 
 export function useUtilizationData(params: UseUtilizationDataParams): UtilizationData | null {
   const { objectData, detail } = params;
-  // Reads the store only: the panel's collector holds the metrics lease and signal refetch.
+  // Reads the store only: the panel's collector holds the metrics lease.
   const liveMetrics = useResourceMetrics(objectData, false);
   const detailMetrics = useMemo(
     () => deriveDetailUtilizationData(objectData, detail),

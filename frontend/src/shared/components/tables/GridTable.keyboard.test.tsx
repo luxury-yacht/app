@@ -78,7 +78,7 @@ describe('GridTable keyboard integration', () => {
           key: 'resource-type',
           getKind: () => 'Pod',
           onClick: openObject,
-          // Event Kind badges suppress click bubbling even when they open the row's object.
+          // A badge that does not allow the row click still opens the object by itself.
           allowRowClick: false,
         }),
         {
@@ -400,6 +400,77 @@ describe('GridTable keyboard integration', () => {
       expect(onRowClick).not.toHaveBeenCalled();
     }
   );
+
+  // A row's links open other objects than the row does: a Pod's Owner, its Node.
+  // The keyboard reaches each link and the row separately, so Enter opens one of them.
+  it('opens only the link on Enter, and the row on Enter from the table', async () => {
+    const openRow = vi.fn();
+    const openOwner = vi.fn();
+    const selectRow = vi.fn();
+    await act(async () =>
+      root.render(
+        <PanelLayoutTestProvider>
+          <KeyboardProvider>
+            <ZoomProvider>
+              <GridTable
+                data={rows}
+                columns={[
+                  createTextColumn<(typeof rows)[number]>('owner', 'Owner', () => 'web', {
+                    onClick: openOwner,
+                  }),
+                ]}
+                keyExtractor={(item) => item.id}
+                onRowClick={openRow}
+                onRowPointerClick={selectRow}
+              />
+            </ZoomProvider>
+          </KeyboardProvider>
+        </PanelLayoutTestProvider>
+      )
+    );
+    const table = requireValue(
+      container.querySelector<HTMLElement>('table[tabindex="0"]'),
+      'table'
+    );
+    const link = requireValue(
+      container.querySelector<HTMLButtonElement>('.gridtable-row button'),
+      'owner link'
+    );
+    const keydown = async (key: string) =>
+      act(async () => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        );
+      });
+    await act(async () => table.focus());
+
+    // A browser clicks the focused button on Enter, with no pointer (detail 0); jsdom does not.
+    await act(async () => link.focus());
+    await keydown('Enter');
+    await act(async () => link.click());
+    expect(openOwner).toHaveBeenCalledTimes(1);
+    expect(openRow).not.toHaveBeenCalled();
+    expect(selectRow).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(link);
+
+    await act(async () => table.focus());
+    await keydown('Enter');
+    expect(openRow).toHaveBeenCalledTimes(1);
+    expect(openOwner).toHaveBeenCalledTimes(1);
+
+    // The mouse still marks the link's row, before and after which Enter opens the link alone.
+    await act(async () => {
+      link.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    expect(openOwner).toHaveBeenCalledTimes(2);
+    expect(selectRow).toHaveBeenCalledTimes(1);
+    await act(async () => link.focus());
+    await act(async () => link.click());
+    expect(openOwner).toHaveBeenCalledTimes(3);
+    expect(selectRow).toHaveBeenCalledTimes(1);
+    expect(openRow).toHaveBeenCalledTimes(1);
+  });
 
   it('recovers table focus when the current row control disappears', async () => {
     const render = async (data: typeof rows) =>

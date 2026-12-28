@@ -253,6 +253,8 @@ func TestApplyClusterWorkspaceKeepsClusterUntilEveryWindowClosesItsTab(t *testin
 	})
 	require.Empty(t, lastClose.Error)
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
+	// The close is answered before its disconnect finishes in the background.
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
 	app.ClusterRuntime.clusterClientsMu.Lock()
 	require.NotContains(t, app.ClusterRuntime.clusterClients, "cluster-a")
 	app.ClusterRuntime.clusterClientsMu.Unlock()

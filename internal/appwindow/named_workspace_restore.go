@@ -51,8 +51,8 @@ type previousWindows struct {
 }
 
 // namedWorkspaceRestore is the workspace being opened: the windows the switch
-// created and what could not be done for them. Nothing here can be undone, so
-// it records problems for the user instead of deciding whether to go on.
+// created and what could not be done for them. Closed windows cannot be brought
+// back, so it records problems for the user instead of deciding whether to go on.
 type namedWorkspaceRestore struct {
 	seed string
 	// Previous renderers read their own layout while the replacement loads.
@@ -300,8 +300,8 @@ func (r *Registry) keepPreviousWindows(restore *namedWorkspaceRestore) error {
 	return fmt.Errorf("no window of the workspace could be created; the current windows are unchanged")
 }
 
-// handOverPanelDirectory claims the saved clusters and drops every panel of the
-// current workspace from the directory. It is the last step that can refuse:
+// handOverPanelDirectory claims the saved clusters and sets every panel of the
+// current workspace aside in the directory. It is the last step that can refuse:
 // the directory rejects the hand-over if anything changed it since the windows
 // approved, a removed cluster included. It returns the clusters whose panel
 // workspaces the previous windows held.

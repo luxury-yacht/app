@@ -37,6 +37,8 @@ const (
 // Used by the command palette.
 const QuerySortRelevance = "relevance"
 
+// Browse prefers exact totals within a measured budget. Above this many matches
+// the catalog reports its totals and facets as approximate.
 var catalogQueryExactMetadataThreshold = 100000
 
 // Query filters catalog entries and returns a paginated result. It serves through the

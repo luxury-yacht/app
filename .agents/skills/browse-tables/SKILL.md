@@ -5,9 +5,7 @@ description: Change cluster or namespace views, Browse/catalog surfaces, shared 
 
 # Browse and Tables
 
-Classify the table task before loading broad table architecture.
-
-## Task tiers
+Classify the task first:
 
 1. **Narrow view edit** (one column, interaction, empty state, or local filter):
    inspect its row producer, identity, persistence, and adjacent tests; do not
@@ -41,6 +39,5 @@ mise exec -- npm run test --prefix frontend -- browse tables cluster namespace
 mise exec -- npm run typecheck --prefix frontend
 ```
 
-Broad shared-table changes also run `mise exec -- wails3 task qc:knip` and keep
-the `gridTableViewRegistry` contract test rejecting unclassified production
-resource-table usage.
+Broad shared-table changes also run `mise exec -- wails3 task qc:knip`. The
+`gridTableViewRegistry` contract test must keep rejecting unclassified tables.

@@ -42,6 +42,7 @@ const DetailOverview = ({
       name={objectData.name ?? ''}
       namespace={objectData.namespace ?? undefined}
       activeDetail={model.activeDetail}
+      uid={actionState.uid}
       status={actionState.status}
       ready={actionState.ready}
       unschedulable={actionState.unschedulable}

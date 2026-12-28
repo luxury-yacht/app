@@ -34,7 +34,7 @@ export interface LogOptionsState {
   regexMatches: boolean;
   /** Which log levels are shown (logLevels.ts values); a frontend filter. */
   levelFilter: MultiSelectFilterSelection;
-  /** Whether warning and error lines show a level marker. */
+  /** Whether debug, warning, and error lines show a level marker. */
   showLevelMarkers: boolean;
   wrapText: boolean;
   showAnsiColors: boolean;

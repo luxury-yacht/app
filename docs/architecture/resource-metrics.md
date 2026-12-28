@@ -54,55 +54,33 @@ freshness presentation, and object-panel leases. It is not a second cache.
 - The app header is the persistent metrics-availability indicator. Table cells
   still receive freshness/error metadata; Cluster Overview may show contextual
   status.
-- Object age follows the live-age contract and never drives metric refresh.
 
 ## Object panel Metrics tab
 
-The **Metrics** tab has CPU and Memory sections, each with a utilization bar
-and a chart of samples collected since the panel opened. The Details tab has
-no utilization section and holds no metrics lease.
+The **Metrics** tab charts CPU and memory from samples collected since the panel opened.
+The Details tab has no utilization section and holds no metrics lease.
 
-- **Availability:** `useObjectPanelTabs` offers the tab when
-  `resolveResourceMetricsScope` serves the object from a refresh domain: its
-  kind facets, matched by complete identity, name a `metricsDomain` (today
-  Pods, Nodes, Deployments, StatefulSets, and DaemonSets). Other kinds, custom
-  resources sharing a built-in kind name, unserved versions, and Helm releases
-  get no tab. Do not gate it with a separate kind list; change the kind's
-  descriptor facet.
-- **Utilization bars** show current usage against requests, limits, and a
-  Node's allocatable, using detail values until the first live sample. The
-  legend lists use, peak (highest charted usage, once samples exist), request,
-  and limit, plus allocatable and overcommitted for a Node; unset values read
-  `-`. Bars stay while auto-refresh is paused and read the store without their
-  own lease, so a doorbell is fetched once, not once per reader.
-- **Collection:** `usePanelMetricsCollector`, mounted in `ObjectPanel`, holds
-  the panel's one metrics lease and signal refetch for the panel's whole life,
-  whatever tab shows and even behind another panel in its dock group. It sends
-  one sample each time `collectedAt` advances, skipping data retained from
-  before it started. Pausing auto-refresh or a cluster switch (which unmounts
-  the panel) pauses collection; samples stay.
+- **Availability:** `useObjectPanelTabs` offers the tab when the object's kind, matched by
+  complete identity, has the `Metrics` facet. Do not gate it with a separate kind list;
+  change the kind's descriptor facet.
+- **Collection:** `usePanelMetricsCollector`, mounted in `ObjectPanel`, holds the panel's
+  one metrics lease for the panel's whole life, whatever tab shows. The utilization bars
+  read the store without a lease of their own. Pausing auto-refresh or a cluster switch pauses collection;
+  samples stay.
 - **Storage:** `PanelMetricsService` keeps samples in backend memory
-  (`backend/panelmetrics`), never on disk, keyed by cluster and panel ID. A
-  sample stores its time and two usage values; requests, limits, capacity, and
-  allocatable are stored only when they change. Each panel keeps at most 720
-  samples (an hour at the default 5-second poll); a shorter poll shortens the
+  (`backend/panelmetrics`), never on disk, keyed by cluster and panel ID. Each panel keeps
+  at most 720 samples (an hour at the default 5-second poll); a shorter poll shortens the
   window instead of growing memory.
-- **Lifetime:** the panel workspace directory owns it. A sample is accepted only
-  for a panel the directory holds (in a window or retained without one); the
-  directory's removal handler drops a panel's samples when it closes (its
-  window republishes without it, or the window or cluster is removed). Moving a
-  panel between windows or retaining it after its app window closes keeps
-  them; snapshots never carry them.
-- **Reading:** the tab reads the whole series when its panel is shown, then only
-  newer samples after each one its window sends, through `dataAccess`
-  (`readPanelMetricSeries`). The show read uses `foreground` so retained
-  samples stay visible while auto-refresh is paused; later reads use
-  `stream-signal`. A spacing over three times the usual one draws as a gap.
-- **Values:** usage is a solid filled line; requests, limits, and a Node's
-  allocatable are dashed and drawn only when reported. Workload values sum pods
-  that have not finished. A missing sample is a gap, never zero.
-- **Charts:** Recharts with theme-token colors; `react-is` must match the
-  installed React version, as the Recharts README requires.
+- **Lifetime:** the panel workspace directory owns it. A sample is accepted only for a panel
+  the directory holds, and removing the panel drops its samples. Moving a panel between
+  windows, or retaining it after its app window closes, keeps them; snapshots never carry
+  them.
+- **Reading:** through `dataAccess` (`readPanelMetricSeries`). The first read when a panel is
+  shown is `foreground`, so retained samples show while auto-refresh is paused; later
+  reads are `stream-signal`.
+- A missing sample is a gap in the chart, never zero. Workload values sum pods that have
+  not finished.
+- Charts use Recharts, which requires `react-is` to match the installed React version.
 - Rejected: stored history and external metrics providers (Prometheus or
   other) — built and removed in October 2026 because per-store auth, cluster
   scoping, query languages, and settings turned the tab into a multi-platform

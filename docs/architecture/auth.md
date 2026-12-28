@@ -10,8 +10,8 @@ poisons other selected clusters.
 - Recovery rebuilds the affected cluster's client and dependent subsystems
   before normal refresh resumes.
 - Transport errors, missing clusters, and auth failures are distinct states.
-- Tests cover failure, retry/progress, recovery, and cluster removal during
-  failure, and show unrelated clusters keep refreshing and accepting actions.
+- Tests show that unrelated clusters keep refreshing and accepting actions through a
+  failure, its recovery, and the removal of the failed cluster.
 
 ## Ownership
 
@@ -26,41 +26,31 @@ poisons other selected clusters.
 
 ## State Model
 
-- Durable state lives in the per-cluster auth manager as explicit states
-  (valid, invalid, recovering, unknown), never derived from error strings or
-  stderr. Captured stderr is only logged.
-- Events: `cluster:auth:failed`, `cluster:auth:recovering`,
-  `cluster:auth:recovered`, `cluster:auth:progress`. Payloads and overlays carry
-  `clusterId` and enough cluster metadata to identify and update only the
-  affected cluster.
+- Durable state lives in the per-cluster auth manager as explicit states, never derived
+  from error strings or stderr. Captured stderr is only logged.
+- Every `cluster:auth:*` event names its cluster, and a consumer updates only that one.
 - Frontend consumers read auth through the store or its facade; never install
   another set of Wails auth listeners or another cluster-keyed auth map
   ([state plane](multi-cluster.md#cluster-workspace-state-plane)).
 
 ### Recovery error classification
 
-One continuous recovery loop owns retry cadence and exits only on a successful
-probe or cancellation. Probe failures are classified (`authstate.ErrorClass`):
+One recovery loop per cluster owns the retry cadence and exits only on a successful probe
+or cancellation. Each failed probe has a class (`authstate.ErrorClass`):
 
-- **auth**: the cluster rejected credentials (HTTP 401/403) or the exec
-  credential plugin failed. The initial burst follows the backoff schedule;
-  `MaxAttempts` auth verdicts settle the state to `invalid`, which is not a
-  stop: probing continues at `ClusterAuthSteadyRetryInterval`, so externally
-  fixed credentials (fresh SSO login) recover without user action.
-- **connectivity**: unreachable (refused, timeout, DNS, TLS). Never consumes
-  attempts; probes at `ClusterAuthConnectivityRetryInterval` and reconnects when
-  the cluster answers. This keeps a cluster upgrade (multi-minute outage, often
-  with transient 401s) from stranding the cluster in `invalid`.
+- **auth**: the cluster rejected the credentials or the exec credential plugin failed.
+  `MaxAttempts` of these settle the state to `invalid`. That is not a stop: probing
+  continues, so credentials fixed outside the app (a fresh SSO login) recover without user
+  action.
+- **connectivity**: the cluster could not be reached. It never consumes attempts, which
+  keeps a cluster upgrade (a multi-minute outage, often with transient 401s) from
+  stranding the cluster in `invalid`.
 
 Rules:
 
-- Only probe results drive transitions: `ReportFailure` moves valid →
-  recovering; the loop settles recovering → invalid and recovers any non-valid
-  state → valid. `TriggerRetry` restarts the loop (immediate probe) without
-  touching state.
-- No public attempt counter. Progress events and the workspace snapshot carry
-  `secondsUntilRetry` (live in recovering and invalid) and the sticky
-  `errorClass` verdict.
+- Only probe results change the verdict. `TriggerRetry` probes at once without touching
+  the state.
+- No public attempt counter. Progress carries `secondsUntilRetry` and the last verdict.
 - The blocking auth overlay appears only for confirmed auth verdicts (settled
   `invalid`, or a probe rejected by the cluster), with one message and a
   next-recheck countdown. Connectivity recovery shows as "Reconnecting" in the
@@ -80,13 +70,11 @@ Rules:
 - Auth and namespace callbacks queue at both the workspace and per-cluster
   operation boundaries and never cancel the client construction that produced
   them.
-- The exec wrapper preserves credential stdout and forwards stderr, keeping a
-  bounded tail. Because client-go discards stderr from exec errors, it writes
-  only a recognized diagnostic kind to a private cluster-scoped temp file that
-  preflight reads to preserve expiry information. File identity is stable per
-  process so client-go's authenticator cache does not grow per probe. Auth
-  shutdown removes the directory and late helpers cannot recreate it. Storage
-  failure keeps ordinary auth, with a local warning and the original diagnostic.
+- client-go drops a credential helper's stderr. The app's exec wrapper forwards it and
+  hands back only a recognized diagnostic kind, never provider output or credentials,
+  through a private per-cluster file. The file's identity stays the same for the process,
+  so client-go's authenticator cache does not grow with each probe. A storage failure
+  keeps ordinary auth.
 - Restricted exec plugin policies keep client-go's original command check and
   are not rewritten for capture; their errors keep the available client-go
   detail. Process-global stderr never supplies a cluster's diagnosis.
@@ -95,9 +83,6 @@ Rules:
   keep refresh guidance even with an exec helper. A nonexistent AWS SSO token is
   `missing-credentials` (credential-refresh guidance), distinct from expiry and
   a missing executable.
-- Proof: real-helper subprocess/startup tests cover saved-cluster restore while
-  ownership commands and auth callbacks arrive, expired and removed SSO tokens,
-  a healthy sibling, and recovery after credentials change.
 
 ### Rebuild wiring invariant
 
@@ -105,8 +90,7 @@ Rules:
 EXISTING auth manager (`buildClusterClientsWithManager`). Rejected: building
 around a fresh manager and swapping afterwards — transports then report to a
 discarded manager, auth failures block all traffic forever while the tracked
-manager stays valid, and `RetryClusterAuth` no-ops. Pinned by
-`TestRebuildClusterSubsystemPreservesAuthManagerWiring`.
+manager stays valid, and `RetryClusterAuth` no-ops.
 
 ### Refresh runtime invariant
 
@@ -121,9 +105,5 @@ manager stays valid, and `RetryClusterAuth` no-ops. Pinned by
   becomes `reconnecting` may reopen the runtime.
 - Failure to schedule the rebuilt manager aborts publication; aggregate routing
   and catalog collection never expose an unscheduled subsystem.
-- Informer/ingest startup then runs concurrently with readiness gates; the
-  recovered cluster's loading → degraded → ready progression follows
-  [refresh-system](refresh-system.md#permission-and-readiness).
-- Pinned by `TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness`,
-  `TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped`, and
-  `TestTeardownRefreshSubsystemBlocksRuntimeResurrectionUntilSetup`.
+- The recovered cluster then follows the ordinary
+  [readiness rules](refresh-system.md#permission-and-readiness).

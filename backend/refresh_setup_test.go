@@ -7,10 +7,15 @@
 package backend
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
+	"github.com/luxury-yacht/app/backend/refresh/system"
+	"github.com/stretchr/testify/require"
 )
 
 // TestSharedContainerLogsTargetLimiterDoesNotDeadlockBeforeSettingsLoad is the
@@ -37,4 +42,31 @@ func TestSharedContainerLogsTargetLimiterDoesNotDeadlockBeforeSettingsLoad(t *te
 	case <-time.After(3 * time.Second):
 		t.Fatal("sharedContainerLogsTargetLimiter deadlocked when app settings were not yet loaded")
 	}
+}
+
+// An open cluster keeps the services it was built with, so they must see a limit that
+// the user changes later.
+func TestPerTabLogLimitReachesAnOpenCluster(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyObjPanelLogsTargetPerScopeLimit, 1))
+	var built system.Config
+	original := newRefreshSubsystemWithServices
+	newRefreshSubsystemWithServices = func(_ context.Context, cfg system.Config) (*system.Subsystem, error) {
+		built = cfg
+		return nil, errors.New("only the configuration matters here")
+	}
+	t.Cleanup(func() { newRefreshSubsystemWithServices = original })
+	_, err := app.Refresh.buildRefreshSubsystemForSelection(context.Background(), &clusterClients{}, ClusterMeta{ID: "cluster-a", Name: "a"})
+	require.Error(t, err)
+	require.Equal(t, 1, built.ContainerLogsPerScopeLimit.Limit())
+
+	changed := built.ContainerLogsPerScopeLimit.Changed()
+	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyObjPanelLogsTargetPerScopeLimit, 2))
+	select {
+	case <-changed:
+	default:
+		t.Fatal("open Logs tabs were not told about the new limit")
+	}
+	require.Equal(t, 2, built.ContainerLogsPerScopeLimit.Limit())
 }

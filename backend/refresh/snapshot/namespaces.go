@@ -153,14 +153,16 @@ func scopeProbeSignature(statuses map[string]NamespaceScopeStatus) string {
 }
 
 // namespacePodIngestSource is the ingest surface the namespace domain reads: the per-kind
-// settlement and concrete data-readiness state used by NewNamespaceWorkloadTracker, plus the
-// projected rows the per-build workload-presence set is computed from (the cut workload kinds'
-// Catalog rows and the pod and ResourceQuota kinds' Aggregate rows).
+// settlement and concrete data-readiness state used by NewNamespaceWorkloadTracker, the
+// per-namespace access that a claim of no workloads needs, plus the projected rows the
+// per-build workload-presence set is computed from (the cut workload kinds' Catalog rows and
+// the pod and ResourceQuota kinds' Aggregate rows).
 type namespacePodIngestSource interface {
 	Tracks(gvr schema.GroupVersionResource) bool
 	HasSyncedFor(gvr schema.GroupVersionResource) bool
 	RawHasSyncedFor(gvr schema.GroupVersionResource) bool
 	PermissionSkippedFor(gvr schema.GroupVersionResource) bool
+	partitionReadinessReporter
 	CatalogRows(gvr schema.GroupVersionResource) []interface{}
 	AggregateRows(gvr schema.GroupVersionResource) []interface{}
 	ObjectMapRows(gvr schema.GroupVersionResource) []interface{}
@@ -306,9 +308,9 @@ func wireNamespaceEvents(
 func wireNamespaceIngestSinks(ingestManager namespacePodIngestSource, builder *NamespaceBuilder, notifier *NamespaceChangeNotifier) {
 	// Bundle sinks fire on every Upsert/Delete/Replace for their GVR, which is all
 	// the notifier needs: the flush decides via the presence signature whether the
-	// event actually flipped a namespace's workload presence. AddBundleSink returns
-	// false for an untracked GVR (permission-skipped) — those kinds then simply
-	// never contribute events, matching the builder's per-build read.
+	// event actually flipped a namespace's workload presence. A permission-skipped
+	// kind keeps its sink but never contributes events, matching the builder's
+	// per-build read.
 	sinks, ok := ingestManager.(interface {
 		AddBundleSink(gvr schema.GroupVersionResource, sink ingest.BundleSink) bool
 	})
@@ -355,6 +357,14 @@ type namespaceNotifierSink struct {
 func (s namespaceNotifierSink) UpsertBundle(ingest.Bundle)     { s.notifier.WorkloadChanged() }
 func (s namespaceNotifierSink) DeleteBundle(ingest.Bundle)     { s.notifier.WorkloadChanged() }
 func (s namespaceNotifierSink) ReplaceBundles([]ingest.Bundle) { s.notifier.WorkloadChanged() }
+func (s namespaceNotifierSink) BeginRelist(string) {
+	// The notifier debounces row changes as they arrive; only EndRelist adds one.
+}
+
+// EndRelist covers a configured namespace whose first list is empty: it settles
+// what the row knows without delivering a row change. The quota and event sinks
+// do the same.
+func (s namespaceNotifierSink) EndRelist(string) { s.notifier.WorkloadChanged() }
 
 type namespaceQuotaNotifierSink struct {
 	notifier *NamespaceChangeNotifier
@@ -363,12 +373,17 @@ type namespaceQuotaNotifierSink struct {
 func (s namespaceQuotaNotifierSink) UpsertBundle(ingest.Bundle)     { s.notifier.QuotaChanged() }
 func (s namespaceQuotaNotifierSink) DeleteBundle(ingest.Bundle)     { s.notifier.QuotaChanged() }
 func (s namespaceQuotaNotifierSink) ReplaceBundles([]ingest.Bundle) { s.notifier.QuotaChanged() }
+func (s namespaceQuotaNotifierSink) BeginRelist(string) {
+	// Row changes arrive one by one and are debounced; only EndRelist adds one.
+}
+func (s namespaceQuotaNotifierSink) EndRelist(string) { s.notifier.QuotaChanged() }
 
 type namespaceBuildInputs struct {
 	meta              ClusterMeta
 	namespaces        []*corev1.Namespace
 	scopeStatuses     map[string]NamespaceScopeStatus
 	workloadReadiness NamespaceWorkloadReadiness
+	workloadAccess    namespaceWorkloadAccess
 	workloadRollups   namespaceWorkloadRollups
 	warningEvents     warningEventRollup
 	quotaRollups      map[string]namespaceQuotaRollup
@@ -392,6 +407,7 @@ func (b *NamespaceBuilder) Build(ctx context.Context, scope string) (*refresh.Sn
 		namespaces:        namespaces,
 		scopeStatuses:     scopeStatuses,
 		workloadReadiness: workloadReadiness,
+		workloadAccess:    namespaceWorkloadAccessFromIngest(b.ingest),
 		workloadRollups:   workloadRollups,
 		warningEvents:     warningEvents,
 		quotaRollups:      quotaRollups,
@@ -441,10 +457,10 @@ func (b *NamespaceBuilder) workloadTrackerReadiness() NamespaceWorkloadReadiness
 	}
 	// Non-blocking: read whether the cut workload + pod ingest stores have synced rather than
 	// waiting on them. The namespace list must paint without blocking on the pod/workload initial
-	// LIST. Positive workload rows are usable immediately; a namespace's absence of workloads is
-	// authoritative only once the tracked stores actually sync or are permission-skipped, so
-	// before then it is reported as not-yet-known and the workload-presence source clock
-	// re-delivers the corrected snapshot.
+	// LIST. Positive workload rows are usable immediately; a namespace's absence of workloads
+	// stays not-yet-known until the tracked stores actually sync or are permission-skipped, when
+	// the workload-presence source clock re-delivers the snapshot. No store's access changes
+	// after that, so namespaceWorkloadAccess needs no signature of its own.
 	return b.tracker.Readiness()
 }
 
@@ -456,11 +472,9 @@ func (b *NamespaceBuilder) buildNamespaceSummaries(inputs namespaceBuildInputs) 
 		_, hasWorkloads := workloadNamespaces[ns.Name]
 		reservations := inputs.workloadRollups.reservations[ns.Name]
 		quota := inputs.quotaRollups[ns.Name]
-		// In scoped mode a tracker that latched synced because NOTHING is
-		// tracked (every workload kind permission-skipped) means presence is
-		// genuinely unknown — reporting it as authoritative would dim every
-		// configured namespace. Unscoped behavior is unchanged.
-		workloadsKnown := hasWorkloads || (inputs.workloadReadiness == NamespaceWorkloadReady && (len(b.scope) == 0 || b.tracksAnyWorkloadKind()))
+		// Tracker readiness is not enough: it counts a permission-denied kind as
+		// settled, so that a denial cannot hold the cluster in loading.
+		workloadsKnown := hasWorkloads || (inputs.workloadReadiness == NamespaceWorkloadReady && inputs.workloadAccess.absenceKnown(ns.Name))
 		model := namespacepkg.BuildResourceModel(inputs.meta.ClusterID, ns, hasWorkloads, workloadsKnown)
 		facts := namespacepkg.BuildFacts(inputs.meta.ClusterID, ns, hasWorkloads, workloadsKnown, nil, nil, resourcemodel.ResourceModelBuildOptions{})
 		items = append(items, NamespaceSummary{
@@ -513,9 +527,8 @@ func (b *NamespaceBuilder) namespaceSnapshot(
 		// (Version, the "object" source clock) do NOT capture — a workload added/removed changes
 		// presence without changing any namespace's RV, and the empty→populated transition as the
 		// ingest stores sync is exactly such a change. Publish the workload-presence set as its
-		// own source clock so the cache validator (SourceVersion) changes when presence or
-		// readiness changes; otherwise an unchanged validator makes the delivery layer return
-		// 304 Not Modified and the client keeps a stale (e.g. the first, pre-sync) snapshot.
+		// own source clock so SourceVersions says which source moved. The cache validator changes
+		// either way, because it also covers the payload checksum (finalizeSourceVersion).
 		SourceVersions: map[string]string{
 			"workloads":      workloadRollupSignature(inputs.workloadRollups, inputs.workloadReadiness),
 			"warning-events": inputs.warningEvents.signature(),
@@ -524,8 +537,7 @@ func (b *NamespaceBuilder) namespaceSnapshot(
 	}
 	if len(b.scope) > 0 {
 		// Probe flags are content the namespace RV clock cannot carry (a
-		// flagged row has no RV at all) — publish them as their own source
-		// clock so transitions are delivered instead of 304'd.
+		// flagged row has no RV at all), so they are their own source clock.
 		snapshot.SourceVersions["scope-probe"] = scopeProbeSignature(inputs.scopeStatuses)
 	}
 	return snapshot
@@ -754,21 +766,31 @@ func workloadRollupSignature(rollups namespaceWorkloadRollups, readiness Namespa
 	return strconv.FormatUint(h.Sum64(), 16)
 }
 
-// tracksAnyWorkloadKind reports whether the ingest manager runs a reflector for
-// at least one workload/pod kind — i.e. whether workload presence is knowable
-// at all for this identity. False when every workload kind was
-// permission-skipped (or there is no ingest), which in scoped mode must read
-// as "unknown", never as "authoritatively empty".
-func (b *NamespaceBuilder) tracksAnyWorkloadKind() bool {
-	if b.ingest == nil {
-		return false
+// namespaceWorkloadAccess holds the partitions of each tracked workload kind,
+// read once per build.
+type namespaceWorkloadAccess [][]ingest.PartitionReadiness
+
+func namespaceWorkloadAccessFromIngest(source namespacePodIngestSource) namespaceWorkloadAccess {
+	if source == nil {
+		return nil
 	}
+	access := make(namespaceWorkloadAccess, 0, len(trackedWorkloadGVRs))
 	for _, gvr := range trackedWorkloadGVRs {
-		if b.ingest.Tracks(gvr) {
-			return true
+		access = append(access, source.PartitionReadinessFor(gvr))
+	}
+	return access
+}
+
+// absenceKnown reports whether a namespace with no workload rows really has no
+// workloads. Every kind must be readable there, the rule the Namespace details
+// follow too: a denied kind could be the one the namespace runs.
+func (a namespaceWorkloadAccess) absenceKnown(namespace string) bool {
+	for _, partitions := range a {
+		if !partitionsComplete(partitions, namespace) {
+			return false
 		}
 	}
-	return false
+	return len(a) > 0
 }
 
 type namespaceWorkloadRollups struct {

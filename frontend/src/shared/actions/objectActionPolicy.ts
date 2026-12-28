@@ -43,7 +43,7 @@ export interface FamilyActionItem {
 
 /**
  * A page of an add-on's own web UI the menu opens, labeled from the generated
- * vocabulary: its address, or the reason it cannot be opened.
+ * vocabulary. One without an address is left out.
  */
 export interface FamilyWebLinkItem {
   id: string;

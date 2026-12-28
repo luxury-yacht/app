@@ -36,6 +36,8 @@ interface UseObjectPanelRefreshArgs {
 interface ObjectPanelRefreshResult {
   /** The object's detail DTO tagged with its type; null until the first snapshot. */
   detail: ObjectDetail | null;
+  // UID of the live object the details describe; null when the backend can't determine it.
+  detailUid: string | null;
   // Object creation time (RFC3339 UTC) from the details envelope; null when the
   // backend can't determine it. The header formats it into Age for every kind.
   creationTimestamp: string | null;
@@ -65,6 +67,7 @@ const selectDetailSnapshot = (
   if (!detailScope) {
     return {
       detail: null,
+      uid: null,
       creationTimestamp: null,
       lastModified: null,
       deletion: null,
@@ -78,6 +81,7 @@ const selectDetailSnapshot = (
   const data = snapshot.data;
   return {
     detail: data ?? null,
+    uid: data?.uid ?? null,
     creationTimestamp: data?.creationTimestamp ?? null,
     lastModified: data?.lastModified ?? null,
     deletion: data?.deletion ?? null,
@@ -101,6 +105,7 @@ export const useObjectPanelRefresh = ({
 
   const {
     detail,
+    uid: detailUid,
     creationTimestamp,
     lastModified,
     deletion,
@@ -145,6 +150,7 @@ export const useObjectPanelRefresh = ({
 
   return {
     detail,
+    detailUid,
     creationTimestamp,
     lastModified,
     deletion,

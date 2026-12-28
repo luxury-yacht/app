@@ -301,10 +301,9 @@ func TestCollectViaIngestListsPartitionsWithoutAWatch(t *testing.T) {
 	require.ElementsMatch(t, []string{"watched", "listed"}, names(svc.Query(QueryOptions{}).Items))
 }
 
-// TestCollectViaIngestAlwaysHandlesCutKind proves a cut kind's collect is ALWAYS
-// served by ingest — even with no rows yet — so the catalog never falls through to
-// a LIST for a kind its owned reflector feeds. An uncut GVR is not handled, so the
-// list path still serves it.
+// TestCollectViaIngestAlwaysHandlesCutKind proves the ingest path ALWAYS handles a cut
+// kind's collect, even with no rows yet, so the catalog never falls through to the next
+// source. An uncut GVR is not handled, so the list path still serves it.
 func TestCollectViaIngestAlwaysHandlesCutKind(t *testing.T) {
 	var cutGVR schema.GroupVersionResource
 	for gvr := range catalogIngestGVRs {

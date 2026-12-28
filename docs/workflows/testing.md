@@ -22,62 +22,46 @@ of app behavior. Add parameterized cases only for distinct failure modes or
 boundary values, not every spelling of equivalent copy.
 
 Resource collection, table-source, watch, cache, and signal changes must meet the
-[freshness acceptance checks](../architecture/data-freshness.md#required-evidence-for-resource-source-changes).
-Treat production wiring as a data contract; isolated producer and consumer tests
-do not prove that the application connects them.
+[freshness acceptance
+checks](../architecture/data-freshness.md#required-evidence-for-resource-source-changes).
+Treat production wiring as a data contract; isolated producer and consumer tests do not
+prove that the application connects them.
 
-Avoid repeating a shared component or hook's contract in every consumer suite.
-Keep consumer tests for distinct wiring, identity, permissions, or outcomes;
-remove repetitions that only feed fixed props through a stub. A mock setter that
-rewrites captured props does not test persistence or resizing. Exercise the real
-state owner for those contracts. Do not add runtime tests for barrel exports,
-type-only importability, trivial getters, or assertions against a fixture created
-inside the test. The compiler and existing behavior tests cover those checks.
+Test a shared component or hook's contract once, not in every consumer suite. Keep
+consumer tests for distinct wiring, identity, permissions, or outcomes. A mock setter
+that rewrites captured props does not test persistence or resizing. Do not test barrel
+exports, type-only imports, trivial getters, or a fixture created inside the test.
 
-For data-driven lookup tables, use representative destinations and distinct
-fallback, alias, or normalization paths. Do not copy an entire production table
-into expected values unless exhaustive membership is itself a required contract
-(for example, an API allowlist or supported wire protocol).
+For lookup tables, test representative entries and each fallback or alias path. Copy the
+whole table only when exact membership is the contract, such as an API allowlist.
 
 ## What to leave to review
 
-Do not create tests solely to freeze sentence wording, headings, tooltips,
-punctuation, capitalization, human-readable date decoration, CSS class names,
-theme tokens, icon dimensions, DOM wrappers, or static render smoke checks.
-Do not scan source text to enforce those presentation choices. Review copy and
-appearance in the rendered UI when changing them.
+Do not create tests solely to freeze wording, date decoration, CSS class names, theme
+tokens, icon sizes, DOM wrappers, or static render smoke checks, and do not scan source
+text for them. Review copy and appearance in the rendered UI.
 
-Strings are not inherently low value. A selector that finds a button by its
-accessible name can support a test that clicks it and checks the result.
-Fixture names prove the correct resource was selected; CSV escaping and URLs
-are data contracts. Unit conversion, timezone handling, and distinguishing
-missing data from zero remain correctness tests. Recovery guidance can be the
-observable decision when no typed outcome exists; assert the minimum needed to
-distinguish the right recovery path, not the surrounding sentence.
+Strings are not worthless. Finding a button by its accessible name is fine when the test
+then uses it and checks the result. A fixture name that proves the right resource was
+selected, CSV escaping, URLs, units, time zones, and missing data versus zero are
+contracts. When recovery guidance is the only sign of a decision, assert the minimum that
+tells the paths apart.
 
-Similarly, a CSS-related test needs an interaction or accessibility contract
-(for example, a surface must not intercept input), not a preferred shade or
-spacing. A jsdom style assertion does not establish native layout or hit testing.
+A CSS test needs an interaction or accessibility contract, such as a surface that must not
+intercept input. A jsdom style assertion proves neither native layout nor hit testing.
 
 ## Maintaining the suite
 
-For a mixed test, remove incidental copy/style assertions and retain the
-behavioral ones. Prefer an existing behavioral test over another render-only
-case of the same path. Delete an entire test only after checking its assertions
-and nearby coverage; do not delete tests mechanically based on names or matchers.
-Remove fixtures and imports left unused by pruning. Moving the same assertions
-into a loop is not pruning; remove redundant obligations instead.
-
-During a pruning pass, check whether the application still reaches the code
-under test. A dependency audit is a candidate list, not proof: search imports,
-re-exports, lazy loaders, and runtime entry points before removing an orphaned
-module and its tests. Preserve styles or helpers still used by the current UI.
-For a shared pass-through path, keep one representative consumer test; vary
-resource kinds only when the asserted behavior actually branches on kind.
-
-Pruning keeps production behavior and test/coverage configuration unchanged.
-Investigate lost coverage of meaningful branches; a drop from removing
-presentation-only tests is acceptable.
+- From a mixed test, remove the copy and style assertions and keep the behavioral ones.
+  Delete a whole test only after checking its assertions and nearby coverage, never by name
+  or matcher. Moving the same assertions into a loop is not pruning.
+- When pruning, check that the app still reaches the code under test. Before removing an
+  orphaned module and its tests, search imports, re-exports, lazy
+  loaders, and runtime entry points. A dependency audit lists candidates; it proves nothing.
+- For a shared pass-through path, keep one consumer test. Vary the kind only when the
+  behavior branches on it.
+- Pruning changes no production behavior and no test or coverage configuration.
+  Investigate lost coverage of meaningful branches; a drop from presentation tests is fine.
 
 ## Frontend state: the real-state harness
 
@@ -190,7 +174,7 @@ file in Vitest's JSON reporter, and compare before and after a change.
 
 ## Test environment
 
-The harness's `settle()` drains microtasks, lazy imports, and fake timers only.
+The harness's `settle()` drains microtasks, lazy imports, and zero-delay fake timers only.
 [vitest.setup.ts](../../frontend/vitest.setup.ts) settles WebCrypto digests,
 which Node runs on its threadpool, within microtasks and with the same bytes.
 Shim any new boundary that settles outside those queues the same way; tests

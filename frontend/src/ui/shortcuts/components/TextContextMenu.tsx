@@ -4,7 +4,7 @@
  * Provides a consistent custom right-click context menu with Copy, Cut,
  * Paste, and Select All on text-relevant elements (inputs, textareas,
  * contenteditable, and selected text). CodeMirror editors are skipped
- * here because YamlTab registers its own handler via domEventHandlers,
+ * here because YamlEditor registers its own handler via domEventHandlers,
  * but both render the same ContextMenu component for visual consistency.
  */
 
@@ -143,7 +143,7 @@ const TextContextMenu: React.FC = () => {
     const handleContextMenu = (event: MouseEvent) => {
       const { target } = event;
       // Skip if already handled (e.g., GridTable or CodeMirror context menus).
-      // CodeMirror editors have their own handler in YamlTab.
+      // CodeMirror editors have their own handler in YamlEditor.
       if (event.defaultPrevented || !(target instanceof Element) || target.closest('.cm-editor')) {
         return;
       }

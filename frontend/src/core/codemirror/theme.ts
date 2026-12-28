@@ -66,9 +66,8 @@ const viewStyleSpec = {
   // .cm-selectionBackground rectangles instead. CodeMirror's base theme
   // styles the focused variant with a higher-specificity selector
   // (&light.cm-focused > .cm-scroller > ...), so this rule must match that
-  // shape or focused (edit-mode) selections fall back to CodeMirror's
-  // hardcoded colors while unfocused (read-mode) selections show the app
-  // color.
+  // shape or focused selections fall back to CodeMirror's hardcoded colors
+  // while unfocused ones show the app color. Read-only editors take focus too.
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground':
     {
       backgroundColor: 'var(--code-selection-bg)',

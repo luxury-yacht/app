@@ -207,6 +207,7 @@ const NodesTable: React.FC<NodesTableProps> = React.memo(
                         clusterId: row.ref.clusterId,
                         clusterName: selectedClusterName || undefined,
                         name: row.ref.name,
+                        uid: row.ref.uid,
                         unschedulable: row.unschedulable,
                       });
                     }}
@@ -370,24 +371,28 @@ const NodesTable: React.FC<NodesTableProps> = React.memo(
           clusterId?: string;
           clusterName?: string;
           name: string;
+          uid?: string;
           unschedulable?: boolean;
         }) =>
           nodeMaintenance.openCordonFor({
             clusterId: object.clusterId ?? '',
             clusterName: object.clusterName,
             name: object.name,
+            uid: object.uid,
             unschedulable: object.unschedulable,
           }),
         onDrain: (object: {
           clusterId?: string;
           clusterName?: string;
           name: string;
+          uid?: string;
           unschedulable?: boolean;
         }) =>
           nodeMaintenance.openDrainFor({
             clusterId: object.clusterId ?? '',
             clusterName: object.clusterName,
             name: object.name,
+            uid: object.uid,
             unschedulable: object.unschedulable,
           }),
       }),

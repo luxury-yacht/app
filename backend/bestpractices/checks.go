@@ -35,7 +35,7 @@ type Failure struct {
 // Result is the outcome of checking one object. A delegated object's pod spec
 // comes from a workload template the view checks instead (a pod created by a
 // ReplicaSet, StatefulSet, DaemonSet or Job, or a Job created by a CronJob),
-// so it is not evaluated and has no failures. Failures are in display order.
+// so it is not evaluated and has no failures. Failures are in Precedence order.
 type Result struct {
 	Delegated bool
 	Failures  []Failure
@@ -137,7 +137,7 @@ type JoinAnswers struct {
 }
 
 // Joined merges the join checks' failures into the object's failures, in
-// display order: no readiness probe when a Service selects its pods, and
+// Precedence order: no readiness probe when a Service selects its pods, and
 // several replicas when no disruption budget covers them. A check whose store
 // is not known is skipped rather than guessed.
 func (r Result) Joined(answers JoinAnswers) []Failure {

@@ -334,8 +334,9 @@ func Lookup(id CheckID) (Check, bool) {
 	return checks[index], true
 }
 
-// Rank is a check's position in display order; lower is worse. An unknown
-// check ranks after every registered one.
+// Rank is a check's position in display order; lower is worse within a category.
+// Precedence compares checks across categories. An unknown check ranks after
+// every registered one.
 func Rank(id CheckID) int {
 	if index, ok := checkOrder[id]; ok {
 		return index

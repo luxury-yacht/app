@@ -72,6 +72,8 @@ type ObjectManagerLink struct {
 // ObjectHeaderMetadata carries the kind-agnostic fields the object panel
 // derives from one live-object read.
 type ObjectHeaderMetadata struct {
+	// UID is the live object's metadata.uid, or "" when unavailable.
+	UID string
 	// CreationTimestamp is the object's creation time in RFC3339 UTC (the same
 	// format the object catalog stores), or "" when unavailable. It is delivered
 	// raw so the frontend formats it with the same Age formatter the Browse table
@@ -134,6 +136,9 @@ type ObjectDetailsBuilder struct {
 type ObjectDetailsSnapshotPayload struct {
 	ClusterMeta
 	ObjectDetail
+	// UID names the live object these details describe; the panel's actions are
+	// held to it. Omitted when unavailable.
+	UID string `json:"uid,omitempty"`
 	// CreationTimestamp is the object's creation time (RFC3339 UTC); the
 	// frontend formats it into the Age field for every kind. Omitted when
 	// unavailable.
@@ -270,8 +275,7 @@ func (b *ObjectDetailsBuilder) fetchHeaderMetadata(ctx context.Context, gvk sche
 func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, identity refresh.ObjectScopeIdentity, detail ObjectDetail, resourceModel *resourcemodel.ResourceModel) *refresh.Snapshot {
 	meta, permissions := b.optionalReads(ctx, identity)
 	// The object's resourceVersion is the source clock: a change to the object
-	// (new image tag → new resourceVersion) changes the snapshot Version and thus
-	// the source-version ETag, so the panel refreshes instead of getting a 304.
+	// (new image tag → new resourceVersion) changes the snapshot Version.
 	version := parseSnapshotResourceVersion(meta.ResourceVersion)
 
 	return &refresh.Snapshot{
@@ -281,6 +285,7 @@ func (b *ObjectDetailsBuilder) buildSnapshot(ctx context.Context, scope string, 
 		Payload: ObjectDetailsSnapshotPayload{
 			ClusterMeta:       ClusterMetaFromContext(ctx),
 			ObjectDetail:      detail,
+			UID:               meta.UID,
 			CreationTimestamp: meta.CreationTimestamp,
 			LastModified:      meta.LastModified,
 			Deletion:          meta.Deletion,

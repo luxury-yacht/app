@@ -5,14 +5,8 @@ description: Work on Luxury Yacht object-map data, missing resource kinds, graph
 
 # Object Map
 
-Use this when touching object-map backend graph data, supported kinds,
-relationship edges, frontend model/layout/rendering, legend/copy, debug
-snapshots, or object-map tests.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
@@ -25,14 +19,14 @@ changed path crosses that boundary.
 
 - Backend: `backend/refresh/snapshot/object_map.go`; per-kind
   `backend/resources/<kind>/objectmap*.go`, dispatched via
-  `backend/refresh/snapshot/object_map_collector_registry.go` and
-  `object_map_edge_registry.go`; `backend/refresh/system/registrations.go`;
+  `backend/refresh/snapshot/object_map_collector_registry.go`; each object's
+  edges are projected at intake by `backend/kind/objectmapnode/node.go` and
+  matched to their targets in the snapshot;
+  `backend/refresh/system/registrations.go`;
   `backend/refresh/snapshot/object_map_test.go` and adjacent object-map tests.
 - Frontend support gate: `frontend/src/modules/object-panel/objectPanelRef.ts`
-  (`isObjectMapSupportedRef`, `hasCompleteObjectMapReference`). It matches the
-  complete group/version/kind against the generated kind facets' `objectMap`
-  facet (`shared/kinds/kindFacets`). It is derived from the registry collectors,
-  so a new collector needs no frontend list edit.
+  (`isObjectMapSupportedRef`, `hasCompleteObjectMapReference`), which reads the generated
+  kind facets, so a new collector needs no frontend list edit.
 - Frontend module `frontend/src/modules/object-map/`: `ObjectMap.tsx`,
   `useObjectMapModel.ts`, `objectMapLayout.ts`, `objectMapVisibleState.ts`,
   `ObjectMapG6Renderer.tsx`, `objectMapEdgeStyle.ts`, `objectMapDebugStore.ts`,
@@ -47,8 +41,6 @@ For missing kinds or links:
    typed collection for each supported kind, complete openable refs, edges from
    shared-resource-model facts, permission checks for newly collected
    resources, and fixtures asserting the nodes and edges (not just no error).
-   Gateway API fake-client tests may need explicit list reactors; use
-   `gatewayfake.NewClientset()`, not deprecated constructors.
 3. Then update the frontend together: regenerate the kind facets
    (`go generate ./backend`, which sets `objectMap`), payload types,
    model/filter/collapse, visible state and layout, renderer and apply-queue

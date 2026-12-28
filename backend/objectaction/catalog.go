@@ -83,6 +83,10 @@ type Definition struct {
 type BackendActionDefinition struct {
 	Key    string
 	Action BackendAction
+	// BindsUID says the action ties its writes to target.UID, for every target it
+	// accepts except a Helm release, which Helm stores and no action can bind. The
+	// frontend sends a UID only for these; the backend refuses one for the rest.
+	BindsUID bool
 }
 
 func stringPointer(value string) *string { return &value }
@@ -151,24 +155,24 @@ var Definitions = []Definition{
 }
 
 var FrontendBackendActions = []BackendActionDefinition{
-	{Key: "delete", Action: BackendDelete},
+	{Key: "delete", Action: BackendDelete, BindsUID: true},
 	{Key: "removeFinalizer", Action: BackendRemoveFinalizer},
-	{Key: "restart", Action: BackendRestart},
-	{Key: "scale", Action: BackendScale},
+	{Key: "restart", Action: BackendRestart, BindsUID: true},
+	{Key: "scale", Action: BackendScale, BindsUID: true},
 	{Key: "trigger", Action: BackendTrigger},
-	{Key: "suspend", Action: BackendSuspend},
-	{Key: "cordon", Action: BackendCordon},
-	{Key: "uncordon", Action: BackendUncordon},
-	{Key: "startDrain", Action: BackendStartDrain},
+	{Key: "suspend", Action: BackendSuspend, BindsUID: true},
+	{Key: "cordon", Action: BackendCordon, BindsUID: true},
+	{Key: "uncordon", Action: BackendUncordon, BindsUID: true},
+	{Key: "startDrain", Action: BackendStartDrain, BindsUID: true},
 	{Key: "startPortForward", Action: BackendPortForward},
 	{Key: "createDebugContainer", Action: BackendDebugContainer},
 	{Key: "rollback", Action: BackendRollback},
-	{Key: "familyAction", Action: BackendFamilyAction},
+	{Key: "familyAction", Action: BackendFamilyAction, BindsUID: true},
 }
 
 var BackendOnlyActions = []BackendActionDefinition{
-	{Key: "forceDelete", Action: BackendForceDelete},
-	{Key: "drain", Action: BackendDrain},
+	{Key: "forceDelete", Action: BackendForceDelete, BindsUID: true},
+	{Key: "drain", Action: BackendDrain, BindsUID: true},
 }
 
 var NodePermissions = []PermissionTemplate{

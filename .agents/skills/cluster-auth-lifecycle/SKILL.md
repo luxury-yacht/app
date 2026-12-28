@@ -5,15 +5,8 @@ description: Work on Luxury Yacht kubeconfig selection, multi-cluster client lif
 
 # Cluster Auth Lifecycle
 
-Use this when touching kubeconfig selection, cluster client setup, auth failure
-overlays, retry/recovery, selected/background cluster state, cluster tabs,
-refresh subsystem rebuilds, object catalog start/stop, or tests for cluster
-add/remove behavior.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
@@ -35,7 +28,7 @@ changed path crosses that boundary.
   `cluster_runtime_kubeconfig_discovery.go`, `cluster_runtime_auth.go`,
   `workspace_auth.go`, `workspace_cluster_clients.go`,
   `workspace_kubeconfigs.go`, `workspace_state.go`, `backend/internal/authstate`.
-- Refresh lifecycle: `backend/refresh_setup.go`, `refresh_update.go`,
+- Refresh lifecycle: `backend/refresh_setup.go`, `refresh_connect.go`,
   `refresh_subsystems.go`, `refresh_recovery.go`, `refresh_object_catalog.go`.
 - Frontend: `frontend/src/core/cluster-workspace`,
   `frontend/src/modules/kubernetes/config`, `frontend/src/modules/cluster`,

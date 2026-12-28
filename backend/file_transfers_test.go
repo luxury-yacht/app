@@ -1739,9 +1739,8 @@ func TestUploadStreamsTheLocalFileIntoTheContainer(t *testing.T) {
 	}
 }
 
-// The listing the user agreed on can be out of date or cut short, so the
-// backend asks the container itself before it writes anything, and answers
-// with every name that is there.
+// A file that appears after the check was not agreed to, so tar's keep-existing
+// mode must leave it alone and fail the copy.
 func TestUploadKeepsAnUnapprovedFileCreatedAfterItsCheck(t *testing.T) {
 	help, err := exec.Command("tar", "--help").CombinedOutput()
 	if err != nil || !hasUploadProtection("tar", containerCommandResult{stdout: string(help)}, nil) {
@@ -1807,6 +1806,9 @@ func TestUploadWithUnverifiedOverwriteProtectionWaitsForApproval(t *testing.T) {
 	}
 }
 
+// The listing the user agreed on can be out of date or cut short, so the
+// backend asks the container itself before it writes anything, and answers
+// with every name that is there.
 func TestUploadDoesNotStartWhileAnExistingNameIsNotAgreed(t *testing.T) {
 	received := make(chan []byte, 1)
 	fixture := newFileTransferFixture(t, uploadContainer(received, "/etc/checkout/b.yaml", "/etc/checkout/c.yaml"))

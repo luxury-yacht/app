@@ -49,8 +49,8 @@ const VALID_TRANSITIONS: Record<ColumnWidthPhase, ColumnWidthPhase[]> = {
 };
 
 // Orchestrates all column-width concerns for GridTable: starting widths, auto
-// measurement, manual resize tracking, reconciling to container space, and
-// notifying persistence/controlled consumers.
+// measurement, manual resize tracking, and notifying persistence/controlled
+// consumers.
 interface ColumnWidthsOptions<T> {
   columns: GridColumnDefinition<T>[];
   renderedColumns: GridColumnDefinition<T>[];
@@ -159,10 +159,10 @@ const buildUncontrolledWidthState = <T>(
 };
 
 // Main hook that keeps GridTable column widths in sync with user actions, data changes,
-// and layout constraints. In plain terms, it:
+// and column limits. In plain terms, it:
 // - picks starting widths (controlled state, column defaults, shared fallback)
 // - lets auto-width columns grow/shrink when their visible text changes
-// - leaves manually resized columns alone while fitting the rest to the container
+// - leaves manually resized columns alone, and never stretches columns to the container
 // - listens to external width updates and notifies persistence/parents when widths change
 export function useGridTableColumnWidths<T>(
   options: ColumnWidthsOptions<T>

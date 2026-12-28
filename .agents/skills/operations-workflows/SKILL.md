@@ -5,13 +5,8 @@ description: Work on logs, shell exec, debug containers, container file copy, po
 
 # Operations Workflows
 
-Use this when touching logs, shell exec, debug containers, file copy, port-forward, node
-drain/maintenance, session lifecycle, operation cancellation, permission-gated
-actions, or related tests. The linked docs own the contracts: read only those
-the change selects, and follow their links when the changed path crosses that
-boundary.
-
-## Task routes
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
@@ -51,8 +46,8 @@ boundary.
 
 ## Focused checks
 
-Workflow UI state resets on cluster, namespace, or object change; tests cover
-lifecycle, permission-denied, and cleanup behavior.
+Workflow UI state never carries over to a different cluster, namespace, or object.
+Tests cover lifecycle, permission-denied, and cleanup behavior.
 
 ```sh
 mise exec -- go test ./backend ./backend/internal/filetransfer ./backend/resources/pods ./backend/resources/nodes ./backend/nodemaintenance

@@ -22,7 +22,10 @@ export interface FileCopyTarget {
   kind: string;
   namespace: string;
   name: string;
-  /** The container to open on; the Pod's first container when absent. */
+  /**
+   * The container to open on. When absent, a Pod's only container opens by
+   * itself, and a Pod with several waits for the user to pick one.
+   */
   container?: string;
 }
 

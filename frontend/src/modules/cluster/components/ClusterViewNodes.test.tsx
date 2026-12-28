@@ -24,7 +24,11 @@ import {
   makePodSnapshotEntry,
   makePodSnapshotPayload,
 } from '@/core/refresh/refreshContractTestBuilders';
-import { buildClusterRefreshScope, parseRefreshScope } from '@/core/refresh/scopeSelector';
+import {
+  buildClusterRefreshScope,
+  buildRefreshScope,
+  parseRefreshScope,
+} from '@/core/refresh/scopeSelector';
 import type { ClusterNodeSnapshotEntry, NodeMaintenanceDrainJob } from '@/core/refresh/types';
 import {
   installAppStateHarness,
@@ -498,6 +502,52 @@ describe('ClusterViewNodes', () => {
     ).toContain('Drain 1 of 2');
   });
 
+  // The dialog can start another drain once the one the icon showed has ended.
+  it('drains only the node its row showed from the drain icon', async () => {
+    startCluster(() => [
+      {
+        clusterId: dev.clusterId,
+        id: 'job-1',
+        nodeName: 'node-1',
+        status: 'running',
+        startedAt: 100,
+        options: {
+          ignoreDaemonSets: true,
+          deleteEmptyDirData: true,
+          force: false,
+          disableEviction: false,
+          skipWaitForPodsToTerminate: false,
+        },
+      },
+    ]);
+    app.serveTable(dev, 'nodes', { rows: [node('node-1')] });
+    serveNodePods();
+    const ended = buildRefreshScope('object-maintenance', {
+      clusterId: dev.clusterId,
+      selector: { kind: 'node', node: 'node-1' },
+    });
+    app.snapshots.serve('object-maintenance', ended, { ...clusterFields(), drains: [] });
+    app.backend.answer('RunObjectAction', () => ({}));
+    await openView();
+
+    await click(
+      requireValue(
+        rowOf('node-1').querySelector<HTMLElement>('[aria-label="Open drain status"]'),
+        'expected the drain icon'
+      )
+    );
+    await click(
+      requireValue(
+        document.querySelector<HTMLButtonElement>('[data-test="drain-modal-start"]'),
+        'expected the drain dialog'
+      )
+    );
+
+    expect(app.backend.calls('RunObjectAction').map(([request]) => request.target)).toEqual([
+      { clusterId: dev.clusterId, ...nodeIdentity('node-1'), uid: 'uid-node-1' },
+    ]);
+  });
+
   it('offers cordon, uncordon, drain and delete in batch-select mode', async () => {
     await start(() => [node('node-1'), node('node-2', { unschedulable: true })]);
 
@@ -552,8 +602,7 @@ describe('ClusterViewNodes', () => {
     return document.body.querySelector('.confirmation-modal-warning');
   };
 
-  /** The Delete warning when the action comes from the node's row menu. */
-  const rowMenuDeleteWarning = async () => {
+  const chooseFromRowMenu = async (label: string) => {
     await act(async () => {
       requireValue(
         rowOf('node-1').querySelector<HTMLElement>('[data-column="status"]'),
@@ -567,15 +616,50 @@ describe('ClusterViewNodes', () => {
       requireValue(
         Array.from(
           document.body.querySelectorAll<HTMLElement>('[role="menu"] .context-menu-item')
-        ).find(
-          (item) => item.querySelector('.context-menu-label')?.textContent?.trim() === 'Delete'
-        ),
-        'expected the Delete item'
+        ).find((item) => item.querySelector('.context-menu-label')?.textContent?.trim() === label),
+        `expected the ${label} item`
       )
     );
     await app.settle();
+  };
+
+  /** The Delete warning when the action comes from the node's row menu. */
+  const rowMenuDeleteWarning = async () => {
+    await chooseFromRowMenu('Delete');
     return document.body.querySelector('.confirmation-modal-warning');
   };
+
+  // A node can be replaced under its name while its dialog is open.
+  it('cordons and drains only the node its row showed', async () => {
+    await start();
+    app.backend.answer('RunObjectAction', () => ({}));
+    const nodeMaintenance = buildRefreshScope('object-maintenance', {
+      clusterId: dev.clusterId,
+      selector: { kind: 'node', node: 'node-1' },
+    });
+    app.snapshots.serve('object-maintenance', nodeMaintenance, { ...clusterFields(), drains: [] });
+
+    await chooseFromRowMenu('Cordon');
+    await click(
+      requireValue(
+        document.querySelector<HTMLButtonElement>('.confirmation-modal-footer button:last-child'),
+        'expected the cordon confirmation'
+      )
+    );
+    await chooseFromRowMenu('Drain');
+    await click(
+      requireValue(
+        document.querySelector<HTMLButtonElement>('[data-test="drain-modal-start"]'),
+        'expected the drain dialog'
+      )
+    );
+
+    const target = { clusterId: dev.clusterId, ...nodeIdentity('node-1'), uid: 'uid-node-1' };
+    expect(app.backend.calls('RunObjectAction').map(([request]) => request)).toEqual([
+      { action: 'cordon', target },
+      { action: 'startDrain', target, drainOptions: expect.anything() },
+    ]);
+  });
 
   // A cordon or an earlier drain cannot prove a node is empty, so nothing clears it.
   describe.each([

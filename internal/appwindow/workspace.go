@@ -104,6 +104,9 @@ func (r *Registry) withdrawQueuedWorkspaceEvent(windowName, name string) {
 	})
 }
 
+// appWindowForCluster picks the app window that takes a panel window's group or
+// command: one that shows the cluster, or a new one. A panel window has no parent
+// window, because its cluster owns it, so source only says who asked.
 func (r *Registry) appWindowForCluster(clusterID, source string) (string, error) {
 	mostRecent := r.lifecycle.MostRecent()
 	if r.windowHasCluster(mostRecent, clusterID) {

@@ -268,9 +268,9 @@ export interface GridTableProps<T> {
   getRowStyle?: (item: T, index: number) => React.CSSProperties | undefined;
   onRowClick?: (item: T) => void;
   /**
-   * Called for pointer row activation after interactive descendants are
-   * excluded. The click comes along so a view that selects several rows can
-   * read its modifier keys.
+   * Called for pointer row activation. Controls inside the row are excluded
+   * unless they allow the row click (`allowRowClick`). The click comes along so
+   * a view that selects several rows can read its modifier keys.
    */
   onRowPointerClick?: (item: T, event: React.MouseEvent) => void;
   /**
@@ -278,7 +278,10 @@ export interface GridTableProps<T> {
    * runs it for the focused row; in a table without it, Space does nothing.
    */
   onRowExpandToggle?: (item: T) => void;
-  /** Called when unused space in the scrollable table body is clicked. */
+  /**
+   * Clears the view's row selection: on a click in unused body space, when the
+   * keyboard moves between rows, and when focus enters a nested table's rows.
+   */
   onRowSelectionClear?: () => void;
   onSort?: (key: string, targetDirection?: 'asc' | 'desc' | null) => void;
   sortConfig?: { key: string; direction: 'asc' | 'desc' | null };

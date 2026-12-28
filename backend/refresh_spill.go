@@ -20,8 +20,9 @@ import (
 // reclaimed (spillClusterStores, from teardownClusterSubsystem), and a re-warm re-paints
 // the freshly-built stores from disk before the reflectors feed (restoreClusterSpill, from
 // buildRefreshSubsystemForSelection), then reconciles them once the subsystem syncs. The spill is
-// transient cache (re-warm speed only, never user data) and session-scoped — resetSpillRoot
-// clears it at startup so a re-warm only restores what THIS session wrote.
+// transient cache (re-warm speed only, never user data). It is kept across restarts while
+// its format matches this build (resetSpillRootForFormat), so a changed projection must
+// bump spillProjectionSchema.
 
 // spillRootDir is the directory under which each cluster's spill files live. It sits under
 // the user cache dir (transient data). Tests override the coordinator spillRoot.

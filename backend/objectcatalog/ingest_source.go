@@ -119,8 +119,8 @@ func requestedNamespaceSet(desc Descriptor, namespaces []string) map[string]stru
 }
 
 // applyIngestCatalogSummary applies one incremental Catalog-half update from the
-// ingest sink to the published catalog indexes before broadcasting. It serializes
-// against full syncs the same way watchNotifier.flush does.
+// ingest sink to the published catalog indexes before broadcasting. It never waits for
+// a full sync, because the caller can hold its store's lock: it queues a reread instead.
 func (s *Service) applyIngestCatalogSummary(gvr schema.GroupVersionResource, summary Summary, deleted bool) {
 	if !s.syncMu.TryLock() {
 		s.queueIngestReconciliation(gvr)

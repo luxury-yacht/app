@@ -251,7 +251,7 @@ func (s *NodeCostService) openClusterPricing(ctx context.Context, report *Cluste
 const priceListWait = 10 * time.Second
 
 // loadPriceList reads a whole price list before the report lists pods, so a
-// list still loading or refused costs no Kubernetes reads. A list still
+// list still loading or refused costs no pod reads. A list still
 // loading when the wait ends makes the report pending. Lookups that price each
 // VM on its own have nothing to load.
 func loadPriceList(ctx context.Context, rates computeRates) error {

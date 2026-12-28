@@ -90,8 +90,8 @@ type Service struct {
 	ingestPending   map[schema.GroupVersionResource]struct{}
 	ingestDrainDone chan struct{}
 	ingestStopped   bool
-	syncMu          sync.Mutex  // serializes full syncs from the run loop and watch recovery path
-	syncInProgress  atomic.Bool // true while sync() is running; prevents watch flush races
+	syncMu          sync.Mutex  // serializes full syncs, incremental ingest changes, and queued rereads
+	syncInProgress  atomic.Bool // true while sync() is running, which also holds syncMu
 	catalogRetry    chan struct{}
 
 	startOnce sync.Once

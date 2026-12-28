@@ -73,6 +73,8 @@ export function useQueryStreamSignal(
   enabled = true
 ): string {
   const identity = liveDomainVersion(domain, state);
+  // null means nothing observed yet. An empty identity is a real value, so the first
+  // ring after it still counts as a change.
   const observedRef = useRef<string | null>(null);
   const hasSignal =
     readDoorbellSignal(domain, state).present ||

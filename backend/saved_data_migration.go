@@ -64,7 +64,9 @@ func (m *savedDataMigration) run() {
 
 // convertFoundClusters converts the settings of clusters whose kubeconfig came back
 // since the launch, because a click can open them now. The windows have read the
-// favorites and workspaces already, so those wait for the next launch.
+// favorites and workspaces already, so those wait for the next launch. An older ID
+// holds only a file name and context, so the settings go to the first kubeconfig found
+// with both, and one found later gets none.
 func (m *savedDataMigration) convertFoundClusters() {
 	version, err := m.savedVersion()
 	if err != nil || version != unfinishedConversionVersion {

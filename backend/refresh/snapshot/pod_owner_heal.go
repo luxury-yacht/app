@@ -2,10 +2,10 @@
  * backend/refresh/snapshot/pod_owner_heal.go
  *
  * Heals a projected pod bundle whose ReplicaSet->Deployment owner could not be
- * resolved at projection time. The pod projector resolves the owner through the
- * shared factory's ReplicaSet lister (pod_ingest_projector.go), but the pod
- * reflector starts before the factory (ingest_hub.go), so pods projected during
- * the connect window can land with OwnerKind=ReplicaSet. Owned reflectors never
+ * resolved at projection time. The pod projector resolves the owner through an
+ * index fed by the ReplicaSet reflector (pod_ingest_projector.go), but the two
+ * reflectors start together, so pods projected before their ReplicaSet arrives
+ * can land with OwnerKind=ReplicaSet. Owned reflectors never
  * resync, so without this heal those rows would keep the unresolved owner until
  * the pod's next watch event — leaving the Deployment's workload-scoped pods
  * query empty and its doorbell silent. The resource-stream manager applies the
@@ -13,7 +13,7 @@
  * ProjectingStore.RewriteBundlesByIndex.
  *
  * The rewrite mirrors, field for field, what a fresh projection with a synced
- * lister produces: the Table half's owner triple (resolvePodOwner) and the
+ * index produces: the Table half's owner triple (resolvePodOwner) and the
  * Aggregate half's WorkloadKind (workloadKindForPod). It also sets the Aggregate
  * half's OwnerKey to the Deployment's key; the store derives the owner-key index
  * from it (PodOwnerKeyIndexValues), so the healed pod moves in that index.
@@ -50,7 +50,7 @@ func PodOwnerHealIndexValues(namespace, rsName, deploymentName string) []string 
 
 // HealPodBundleReplicaSetOwner rewrites a stored pod bundle whose owner is the
 // still-unresolved ReplicaSet namespace/rsName, collapsing it to deploymentName
-// exactly as projection with a synced lister would: the Table half's owner
+// exactly as projection with a synced index would: the Table half's owner
 // triple becomes Deployment/deploymentName/apps-v1 (resolvePodOwner) and the
 // Aggregate half's WorkloadKind becomes Deployment (workloadKindForPod). It
 // declines (returns the bundle unchanged, false) when the bundle is not a pod

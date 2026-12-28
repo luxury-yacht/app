@@ -32,8 +32,8 @@ export const RESOURCE_STREAM_DOMAINS = Object.keys(
 
 const resourceStreamDomainSet = new Set<RefreshDomain>(RESOURCE_STREAM_DOMAINS);
 
-// Resource tables: the stream domains whose rows the stream itself keeps
-// current, as opposed to signal-only doorbells.
+// Resource tables, as opposed to the other doorbell domains. The stream only signals
+// that their rows changed; it carries no rows.
 export const isResourceStreamDomain = (domain: RefreshDomain): domain is ResourceDomain =>
   resourceStreamDomainSet.has(domain);
 

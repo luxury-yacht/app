@@ -349,10 +349,9 @@ func (idx *objectMapIndex) collectTypedCollector(src objectMapTypedSource, colle
 }
 
 // collectIngestNodes adds an object-map record per projected node for an
-// ingest-owned kind, read from the ingest source. The projected node already carries the identity, status, action facts,
-// owners, labels, and pre-resolved edges the object-map needs — all computed from
-// the source object's own fields at intake — so the record is byte-equivalent to
-// the lister path's record except that obj is nil (the source object was dropped).
+// ingest-owned kind, read from the ingest source. The projected node carries the
+// identity, status, action facts, owners, labels, and resolved edges the object
+// map needs, all computed at intake; the source object is not kept.
 func (idx *objectMapIndex) collectIngestNodes(identity resourcekind.Identity, source objectMapRowsProvider) {
 	if source == nil {
 		return
@@ -376,8 +375,7 @@ func (idx *objectMapIndex) collectIngestNodes(identity resourcekind.Identity, so
 }
 
 // objectMapRefFromIngestNode builds the graph reference for an ingest-projected
-// node, mirroring refFromObject but reading the identity from the node fields the
-// projection captured (no source object is retained).
+// node from the identity fields the projection captured.
 func objectMapRefFromIngestNode(identity resourcekind.Identity, node objectmapnode.Node) ObjectMapReference {
 	ref := ObjectMapReference{
 		Group:     identity.Group,
@@ -925,9 +923,8 @@ func objectMapTraversalNeighbor(edge ObjectMapEdge, reverse bool) string {
 	return edge.Target
 }
 
-// isNamespaceMapSupportedRecord reports whether a record is a node the object map
-// presents. A collector-added record carries its source object; an ingest-owned
-// record carries no object but is flagged presented. Either signal qualifies it.
+// isNamespaceMapSupportedRecord reports whether the map collected this record,
+// rather than the catalog supplying it on demand.
 func isNamespaceMapSupportedRecord(record *objectMapRecord) bool {
 	return record != nil && record.presented
 }
@@ -986,8 +983,8 @@ func (idx *objectMapIndex) addObjectMapOwnerEdges(edges objectMapEdgeSet, record
 }
 
 func (idx *objectMapIndex) addObjectMapRelationshipEdges(edges objectMapEdgeSet, record *objectMapRecord) {
-	// Every kind declares its relationship edges in its own package; ingest-owned
-	// records read their pre-resolved edges while retained objects derive them here.
+	// Every kind declares its relationship edges in its own package; they are
+	// resolved at intake.
 	for _, edge := range idx.recordEdges(record) {
 		label, tracedBy := objectMapEdgePresentation(edge)
 		for _, target := range idx.resolveEdgeTargets(record, edge) {

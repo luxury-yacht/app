@@ -53,6 +53,7 @@ type ec2ErrorReply struct {
 // availability zone, which AWS sets per zone. The EC2 request is signed here
 // rather than through the EC2 SDK module, which would add 27 MB to the app
 // for this one call.
+// It does not retry: the next report or estimate read asks again.
 func (lookup *AWSPriceLookup) spotPrice(ctx context.Context, vm VM) (float64, error) {
 	if vm.Zone == "" {
 		return 0, fmt.Errorf("%w: a Spot price needs the node's availability zone", ErrRateMissing)

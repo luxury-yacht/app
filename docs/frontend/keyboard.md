@@ -1,202 +1,130 @@
 # Keyboard Contract
 
-Active surfaces and registered shortcuts own keyboard behavior. Do not add
-global document/window listeners for ordinary app behavior.
+Active surfaces and registered shortcuts own keyboard behavior. Never add global document
+or window listeners for ordinary app behavior.
 
 ## Ownership Model
 
-- Global commands register through the shortcut system, surface ownership
-  through the surface APIs; local `onKeyDown` is only for field/editor-local
-  behavior.
-- Surface kinds: `modal`, `palette`, `menu`, `dropdown`, `panel`, `region`,
-  `editor`. Register one whenever a component needs key ownership.
-- Except for region commands, the active surface handles a key first, then
-  registered global shortcuts, else native behavior. Blocking surfaces
-  (modals, command palette) own keys before the rest of the app.
+- Global commands register through the shortcut system, and key ownership through the
+  surface APIs (`modal`, `palette`, `menu`, `dropdown`, `panel`, `region`, `editor`).
+  Local `onKeyDown` is only for field and editor behavior.
+- The active surface gets a key first, then global shortcuts, then native behavior. Region
+  commands are the exception. Modals and the palette own keys before the rest of the app.
 - Preserve native text editing in inputs and editors.
-- `Tab` is local navigation inside the active surface; cross-surface movement
-  uses app-level shortcuts.
+- `Tab` moves inside the active surface. App-level shortcuts move between surfaces.
 
-Owners: `frontend/src/ui/shortcuts/{context.tsx,surfaces.ts,hooks.ts}`
-(provider/dispatch, surfaces, hooks); modal focus trap in
-`frontend/src/shared/components/modals` ([modals.md](modals.md)); editors in
-[yaml-editor.md](yaml-editor.md).
+Owners: `frontend/src/ui/shortcuts/{context.tsx,surfaces.ts,hooks.ts}`; the focus trap in
+`shared/components/modals` ([modals.md](modals.md)); editors in
+[yaml-editor.md](yaml-editor.md); regions in
+`ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx}`.
 
 ## Region Navigation
 
-- `Tab`/`Shift+Tab` explicitly focus the next/previous control in the current
-  app region and wrap, so order holds where native webview preferences would
-  skip buttons. Sidebar entries stay an arrow-navigated group; Tab leaves it
-  for the sidebar's other controls, whose Enter/Space run their own action.
-  List keys apply only while focus is in the list.
-- `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle header (with cluster tabs), visible sidebar
-  (with resize handle), main content, visible dockable panels, then visible
-  error notifications. Control is literal on macOS (no Command substitution);
-  Alt/Command+Tab are unclaimed.
-- Re-entering a region restores its last available control, discarding hidden,
-  disabled, inert, and disconnected targets. An empty content region can take
-  focus itself. Focusing a panel raises it without selecting another tab.
-  Sidebar entry restores a list item or the active item, never the collapse
-  button or another utility.
-- KeyboardProvider normalizes clicked button/tab focus before activation so
-  WebKit pointer behavior cannot leave the next key in the old region. Its
-  shared focus observer runs before local capture handlers and clears keyboard
-  indication on pointer use and provider cleanup.
-- The focus highlight follows keyboard navigation only. Tab, Shift+Tab, or
-  Control+Tab starts it; so does an arrow, Home, End, PageUp, or PageDown key
-  without Command/Control/Alt outside a typing field (`isInputElement`), but
-  only when focus moves before the next task (list owners move it from their
-  key handlers). Pointer use ends it. While it lasts, the shared observer marks
-  each focused control `keyboard-programmatic-focus`, including focus returned
-  by closing a modal or the palette. Shortcuts, opening or closing the palette
-  or a modal, keys typed in fields, and navigation keys that only scroll never
+- `Tab` and `Shift+Tab` set focus explicitly in the current region and wrap, because native
+  webview preferences can skip buttons. The sidebar list is one stop that arrows move in.
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` cycle the header, sidebar, main content, dockable panels,
+  and error notifications. Control is literal on macOS.
+- Re-entering a region restores its last available control. The sidebar restores a list
+  item, never the collapse button. Focusing a panel raises it without changing its tab.
+- Region navigation never changes the selected cluster, object, or view. In a tab strip,
+  arrows move and Enter selects.
+- `data-tab-native="true"` surfaces (shell terminals) keep Tab, and Control+Tab leaves
+  them. Dialogs and the palette keep region commands inside themselves.
+- App and panel windows both mount `AppRegionNavigation`, so these region commands work in
+  each. Shortcut help and the other `GlobalShortcuts` exist only in app windows.
+
+### Focus highlight
+
+- It follows keyboard navigation only: Tab, Control+Tab, or an arrow, Home, End, or Page
+  key without Command, Control, or Alt, outside a typing field, that moves focus. Pointer
+  use ends it. Shortcuts, typing, and opening or closing a dialog or the palette never
   start it.
-- `frontend/styles/utilities/focus.css` owns the keyboard background highlight
-  and keys it, and any component focus visuals, on that marker. Never style
-  focus cues with `:focus-visible`: WebKit matches it after shortcuts and
-  programmatic focus moves (such as closing the palette after a click), so it
-  highlights controls the user never navigated to. The shared rule only clears
-  `:focus-visible` outlines. Text-field focus styling may stay on `:focus` or
-  `:focus-visible`. Typing clears the marker until the next keyboard focus
-  move. Dropdown/context-menu backgrounds and option colors, YAML editors, log
-  output, and region roots (main content and panel groups) are excluded.
-  Forced-color mode keeps a system outline on the marker.
-- The first Tab after pointer use and each region change briefly outline the
-  destination region; arrow-key navigation never does.
-  `ui/shortcuts/regionFocusIndicator.ts` waits for the final focus target,
-  accounts for app zoom, and cleans up frames and overlays. Never change region
-  layout or overflow to show the cue.
-- `data-tab-native="true"` surfaces (shell terminals) keep ordinary Tab;
-  Control+Tab leaves them. Blocking dialogs and the palette keep region
-  commands inside themselves.
-- A focused tab strip moves its cursor with Left/Right and selects with Enter.
-  Region navigation never changes cluster, object, or view selection.
-- Workspace and native panel windows mount the same registrations, listed in
-  shortcut help.
+- The shared observer marks the focused control `keyboard-programmatic-focus`, and
+  `frontend/styles/utilities/focus.css` styles that marker.
+- **Never style focus with `:focus-visible`.** WebKit matches it after shortcuts and
+  programmatic moves, so it highlights controls the user never navigated to. Text fields
+  may use it.
+- Menu options, YAML editors, log output, and region roots are excluded. Forced-color mode
+  keeps a system outline.
+- The first Tab after pointer use, and each region change, briefly outline the region.
+  Never change region layout or overflow to show it.
+- Clicked buttons and tabs are focused explicitly before they act, because WebKit does not,
+  and the next key would land in the old region.
 
-Implementation: `ui/layout/{appFocusRegions.ts,AppRegionNavigation.tsx,AppLayout.tsx}`,
-`PanelWindowApp.tsx`, `ui/shortcuts/context.tsx`. Regression tests:
-`appFocusRegions`, `DockablePanel`, `GridTable.keyboard`,
-`CommandPalette.keyboard`, `useModalFocusTrap` (`*.test.tsx`).
+## Rules by Surface
 
-## Rules By Surface
+### Dialogs, menus, and dropdowns
 
-- Modals trap focus and own `Escape` unless explicitly delegated; the palette
-  owns its navigation while open. An inline editor inside a modal registers as an
-  `editor` surface while it is open, so Escape cancels the edit and only the next
-  one closes the modal. In Settings, `useRowEditor` does this for every row
-  editor: Escape works wherever focus is in the Settings content, and closing an
-  editor returns focus to the button that opened it.
-- Dropdowns, menus, table rows, and tab strips own list keys while the
-  list/combobox has focus; child action buttons keep their Enter/Space.
-- Searchable dropdowns give search, Select all, Select none, and the list
-  separate Tab stops. The list uses roving focus; row actions are Tab-reachable.
-  Tab/Shift+Tab wraps in the open popup; Escape closes it and restores the
-  trigger. Closing or disabling a focused action first restores a usable
-  target. Control+Tab finds the originating region via shared portal ownership.
-- Dropdown arrows move the highlight from search, the active list control, or
-  its Only button (Only keeps its Enter/Space). Listboxes expose virtual focus
-  via `aria-activedescendant`; popups with row action buttons use dialog
-  semantics. Focus recovery stays in shared `Dropdown`.
-- A `ContextMenu` takes focus and names its opener with `setFocusPortalOwner`, so
-  a dialog's focus trap leaves focus in a menu opened from that dialog, and
-  Control+Tab starts from the opener's region. Close-on-outside-press handlers
-  check `isOwnedFocusPortalTarget`, so a press on that menu is not outside.
-- The right-click text menu acts on the focused field, so it passes `keepFocus`:
-  a field that saves on blur would otherwise settle its value before Cut or Paste
-  runs. It gets keys ahead of that field (`ownsAllKeys`) and stops those it has no
-  use for; Command/Control combinations, application-menu shortcuts, and
-  Control+Tab keep their usual owners. It closes when anything else takes focus.
-  Use it for no other menu: screen readers follow the highlighted item through
-  focus.
-- Context-menu Tab/Shift+Tab and Escape return focus to the invoker. Favorites
-  reveals row actions on focus-within and returns to its trigger on Escape.
-- Menus become visible before taking focus. Restore the invoker before running
-  an action so a new dialog inherits focus and intentional focus changes
-  survive dismissal; capture the invoker before menu focus and keep it across
-  StrictMode effect replay. Long context menus scroll within the zoom-adjusted
-  viewport, keeping the highlight visible.
-- Status popovers register trigger and portal as surfaces: Enter/Space opens
-  details, Tab/Shift+Tab visits actions, Escape restores the trigger, modified
-  Tab stays with region navigation.
-- Pointer focus in a hover popover never pins it open; keyboard entry does.
-  Pointer dismissal restores the trigger before removing a focused action.
-- DockablePanel owns local Tab order (including App Logs, Diagnostics, and the
-  focused tab's action buttons); consumers keep one roving tab stop and no
-  competing walkers. From a pointer-focused read-only body, resume at the
-  nearest preceding/following control in DOM order.
-- GridTable's own focus moves pass `{ preventScroll: true }`, and it reveals
-  only the highlighted row with `revealVertically` (nearest edge, scrollTop
-  only), never `scrollIntoView`. Under app zoom, bounding rects are zoomed
-  while scroll sizes are not, so it divides rect values by
-  `getAppZoomFactor()`. WebKit reveals a focused table's whole box, including
-  rows clipped by its own scroller, so entering an expanded table jumps the
-  parent vertically; and its `scrollIntoView` lines up a row wider than an
-  ancestor scroller with that ancestor's left edge, so a nested row shifts the
-  parent sideways on every key press. Chromium does neither, so Chromium-only
-  checks miss both.
-- Virtualized tables keep DOM focus on the native table element while shared
-  state marks the active row, so recycling never unmounts focus. Tab enters
-  only the current keyed row's links/buttons; Escape, or the focused control
-  disappearing or becoming unavailable, restores the table; embedded controls
-  keep Enter/Space independent of row activation. With row details, one row
-  highlight moves in screen order through the parent's rows and the expanded
-  tables' rows; Tab, Shift+Tab, and Cmd/Ctrl+F follow the table holding it
-  ([row detail](gridtable-interaction.md#row-detail)).
-- Panels and table regions own focused keys without blocking the whole app.
-- Manually added namespace removal shows on row focus; removal restores the
-  stable namespace selector; the inline Add editor restores its button on
-  commit or cancel.
-- Shortcut help derives categories, rows, and labels from registrations via
-  `ui/shortcuts/shortcutHelp.ts`; same-description registrations in a category
-  share one row. `?` and `/` close help except in its filter field (they type);
-  Escape always closes.
-- Adjustable separators handle the relevant arrows and Home/End and publish
-  current/min/max values.
-- Editors may own editor keys; app-level `Escape` wins unless the editor has a
-  documented transient UI reason. An unsaved YAML draft or in-flight mutation
-  may reject a tab/group/window close, focusing the first deterministic blocker.
+- Modals trap focus and own `Escape` unless they delegate it. An inline editor inside one
+  registers as an `editor` surface, so Escape cancels the edit first (`useRowEditor` in
+  Settings).
+- Lists own arrow keys while they have focus. Child buttons keep their Enter and Space.
+- In a searchable dropdown, search, Select all, Select none, and the list are separate Tab
+  stops. Popups with row buttons use dialog semantics; plain listboxes expose
+  `aria-activedescendant`. Focus recovery stays in the shared `Dropdown`.
+- A `ContextMenu` names its opener with `setFocusPortalOwner`, so a dialog's trap leaves it
+  alone and Control+Tab starts from the opener's region. Handlers that close on an outside
+  press check `isOwnedFocusPortalTarget`.
+- Restore the invoker before running a menu action, so a new dialog inherits a usable one
+  and an action that moves focus keeps it.
+- The right-click text menu passes `keepFocus`, because a field that saves on blur would
+  settle before Cut or Paste runs. Use that for no other menu: screen readers follow the
+  highlighted item through focus.
+- Escape, or a focused action that closes or is disabled, returns focus to the trigger or a
+  usable control. Do that before removing the focused element.
+- A hover popover stays open only when entered by keyboard, never by pointer focus.
+
+### Panels and tables
+
+- DockablePanel owns its Tab order. Consumers keep one roving tab stop and add no walkers.
+- **GridTable's focus moves must pass `{ preventScroll: true }`** and reveal the row with
+  `revealVertically`, never `scrollIntoView`. WebKit reveals a focused table's whole box,
+  which jumps the parent vertically, and lines up a wide row with its scroller's left edge,
+  which shifts the parent sideways on every key. Chromium does neither, so a Chromium-only
+  check misses both. Rects are zoomed and scroll sizes are not, so divide by
+  `getAppZoomFactor()`. Known gap: a row click, closing a row menu, and returning from a
+  row's control still focus the table without it. The effect in WebKit is untested.
+- Virtualized tables keep DOM focus on the native table, so recycling a row never drops it.
+  Tab enters only the current row's controls, and Escape returns to the table. Nested
+  tables: [row detail](gridtable-interaction.md#row-detail).
+- Panels and tables own focused keys without blocking the rest of the app.
+- Adjustable separators handle arrows, Home, and End, and publish their values.
+
+### Editors and help
+
+- App-level `Escape` wins over an editor unless the editor has a documented transient
+  reason. An unsaved YAML draft or a running write may refuse a close, and focuses the
+  first thing that blocks it.
+- Shortcut help comes from the registrations (`shortcutHelp.ts`). `?` and `/` close it,
+  except in its filter field.
+- Use `NumberInput` for whole numbers, never `type="number"`. A native number input hides
+  its selection, so the app's Cut and Paste cannot edit it.
 
 ## Application Menu and Windows
 
-- Native macOS and app-rendered Windows/Linux menus label `Cmd/Ctrl+W`
-  `Close`; the focused window role decides what closes. Workspace: the active
-  cluster tab via `KubeconfigContext`, or the workspace without tabs. Panel
-  window: guards then closes the active object tab; the last tab closes the
-  window. The panel titlebar closes the whole group through the same guards.
-- The app-rendered workspace menu is a `menu` surface owning arrows, Enter,
-  Space, and Escape while open; it restores prior content focus before a
-  command and shares the renderer command owner with its accelerators. Only
-  process-wide and native-window work crosses to the backend.
-- `ApplicationMenuShortcuts` is the single Windows/Linux accelerator owner for
-  workspace and panel windows. On macOS its registrations appear in help but
-  are dispatch-disabled (the native menu owns them). A menu entry's
-  `backupAccelerators` (the command palette's Cmd/Ctrl+Shift+P behind its
-  Cmd/Ctrl+K) are not shown in menus and have no native item, so this owner
-  dispatches them on every platform with the same menu-shortcut routing; help
-  lists them after the menu key. A panel keeps dispatch disabled until the
-  native panel acknowledges readiness.
-- Menu accelerators get the active surface's first chance, then may cross
-  `suppressShortcuts`. They never implicitly dismiss a modal, dropdown, or
-  context menu; a reacting surface receives the typed command identity. The
-  command palette is the exception: a menu command that opens a dialog closes
-  it first, because the palette never shares the screen with a dialog. The app-rendered menu closes itself before its own accelerator
-  runs. Ordinary shortcuts stay suppressed; cut/copy/paste/select-all stay
-  native editing.
-- Cut, Copy, and Paste reach a focused field as events and edit its selected
-  text. Use `NumberInput` for a whole number, never `type="number"`: a native
-  number input hides its selection, so those events could not edit it.
-- Panel windows mount `PanelWindowShortcuts`, not `GlobalShortcuts`. Close,
-  zoom, inspector, and window commands run in the child renderer; workspace
-  commands (Settings, About, Open Cluster, sidebar, diagnostics, object diff,
-  Application Logs) focus the immutable owner and route through the backend's
-  authenticated native-window descriptor.
+- `Cmd/Ctrl+W` is Close. An app window closes its active cluster tab, or itself without
+  tabs. A panel window runs its guards and closes the active object tab; the last tab
+  closes the window. The panel title bar closes the whole group through the same guards.
+- The app-rendered menu on Windows and Linux is a `menu` surface. It restores the earlier
+  focus before it runs a command. Only process-wide and native-window work goes to the
+  backend.
+- `ApplicationMenuShortcuts` is the only accelerator owner on Windows and Linux. On macOS
+  the native menu dispatches, and these registrations appear only in help. The exception
+  is `backupAccelerators` (the palette's Cmd/Ctrl+Shift+P): they have no menu item, so this
+  owner dispatches them everywhere.
+- Accelerators offer the active surface the key first, then may cross `suppressShortcuts`.
+  They never close a dialog, dropdown, or context menu. The palette is the exception: a
+  menu command that opens a dialog closes it first, because they never share the screen.
+  The app-rendered menu also closes itself before its own accelerator runs. Ordinary
+  shortcuts stay suppressed.
+- Panel windows mount `PanelWindowShortcuts`, not `GlobalShortcuts`, and run no menu
+  command until the native panel is ready. Close, zoom, inspector, and window commands run
+  there. Workspace commands go to an app window that shows the cluster, or a new one when
+  none does (`appWindowForCluster`), authorized by the caller's native window.
 
 ## Validation Gaps
 
-For a key change, test ownership, fallback, cleanup, native editing, and
-modal/palette/menu layering wherever the key can fire; verify focus changes
-manually. Recorded checks cover macOS native and
-accessibility-tree behavior only; Windows/Linux Control+Tab delivery and
-spoken VoiceOver/NVDA output are unverified, and accessibility-tree exposure or
-automated key dispatch does not prove them.
+Test ownership, fallback, cleanup, native editing, and modal, palette, and menu layering
+wherever a changed key can fire, and check focus by hand. Recorded checks cover macOS only.
+Windows and Linux Control+Tab delivery and spoken VoiceOver or NVDA output are unverified,
+and accessibility trees or automated keys do not prove them.

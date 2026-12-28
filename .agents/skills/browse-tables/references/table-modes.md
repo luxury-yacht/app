@@ -1,53 +1,42 @@
 # Broad Table Change Inventory
 
-Use for tier 3 table work: global sort/filter/pagination, export, select-all,
-caps, or metric-backed semantics. Mode definitions live in
+For tier 3 work: global sort, filter, or pagination, export, select-all, caps, or
+metric-backed behavior. Mode definitions live in
 [large data](../../../../docs/architecture/large-data.md#table-modes).
 
-## Production inventory
+## Inventory every production table
 
-Inventory `ResourceInventoryTable` render sites and their sources;
-`boundedRowsSource` and `backendQuerySource` callers; query-backed and local
-resource-grid hooks; object-panel resource tables; direct `GridTable` sites,
-which must be classified non-resource exceptions; and direct table-sort hook
-consumers.
+Cover `ResourceInventoryTable` render sites and their sources, `boundedRowsSource` and
+`backendQuerySource` callers, query-backed and local grid hooks, object-panel tables, direct
+table-sort hook consumers, and direct `GridTable` sites, which must be classified
+non-resource exceptions.
 
-For every production usage, record owner/view, row type and producer, cluster or
-namespace scope, completeness/cap/stream/query behavior, sortable fields,
-filter/search sources, worst-case cardinality, table mode, and
-export/selection/action semantics. Treat Browse/catalog, typed namespace and
-cluster tables, all-namespaces views, metric-bearing Pods/Workloads/Nodes,
-recent Events, custom resources, object-panel related objects, parsed logs, and
-diagnostics as separate data-shape problems.
+For each, record its owner, row type and producer, scope, completeness and caps, stream or
+query behavior, sort, filter, and search sources, worst-case row count, table mode, and what
+export, selection, and actions cover. Browse, typed tables, all-namespaces views, metric
+tables, Events, custom resources, related objects, parsed logs, and diagnostics are separate
+problems.
 
-## Producer trace
+## Trace the producer
 
-Before changing ownership, caps, query semantics, or dynamic ordering, identify
-the domain and scope shape, snapshot payload and row projection, resource-stream
-parity, cache/index/query owner, truncation source and exposed totals/warnings,
-permission/degraded behavior, object and dynamic-state revisions, and every
-consumer assuming row shape or completeness. Per-family facts are in
-[producers](../../../../docs/architecture/large-data-producers.md); keyset
-ordering and the serve-time metric join are in the
+Before changing ownership, caps, query semantics, or dynamic ordering, identify the scope
+shape, row projection, stream parity, index or query owner, where rows are truncated and how
+that is shown, permission and degraded behavior, revisions, and every consumer that assumes a
+row shape or completeness. See
+[producers](../../../../docs/architecture/large-data-producers.md) and the
 [typed query contract](../../../../docs/architecture/large-data-query.md#typed-resource-query-contract).
 
-## Export, selection, and actions
+## Specify
 
-For row-set, filter, search, sort, or pagination changes, specify: current
-page/window versus all matching rows; exact versus approximate totals and
-supported navigation; visible concrete selection versus query-wide descriptors;
-visible select-all versus all matching rows; window export versus backend
-export-all; and concrete full refs for context menus, navigation, and mutations.
+- whether paging, totals, selection, select-all, and export cover the current page or every
+  matching row, and whether totals are exact;
+- that context menus, navigation, and changes use concrete full references.
 
-## Completion checklist
+## Done when
 
-- Refresh registration, generated payload, diagnostics, manual refresh, and
-  stream descriptor stay synchronized; snapshot and stream rows keep parity.
-- The mode matches counts, facets, sorting, paging, export, selection, and
-  actions: `Local Complete` has a proven bound, `Local Partial` is visibly
-  limited, and query modes keep global semantics in the backend.
-- Shared GridTable, controller, columns, live-age, and metrics contracts are
-  reused.
-- Tests cover the changed producer, table mode, permissions, and large-data
-  boundary; broad changes keep the `gridTableViewRegistry` classification test
-  current.
+- The mode matches counts, facets, sorting, paging, export, selection, and actions. `Local
+  Complete` has a proven bound, `Local Partial` is visibly limited, and query modes keep
+  global behavior in the backend.
+- Registration, generated payload, diagnostics, manual refresh, and the stream descriptor
+  agree, and snapshot and stream rows match.
+- Tests cover the producer, table mode, permissions, and the large-data boundary.

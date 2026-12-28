@@ -5,7 +5,7 @@ import (
 	"sort"
 )
 
-// PanelTransfer marks a panel whose whole group is moving to another renderer.
+// PanelTransfer marks a panel that is moving to another renderer, alone or in a group.
 // Only the directory commits or cancels it. Renderers project it from reads: the
 // source keeps rendering the panel and the target mounts a provisional copy.
 type PanelTransfer struct {

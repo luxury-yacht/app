@@ -5,14 +5,8 @@ description: Work on Luxury Yacht RBAC permission checks, capability descriptors
 
 # Permissions And Capabilities
 
-Use this when touching backend RBAC checks, capability services, permission
-diagnostics, frontend capability hooks, object action availability, YAML/edit
-gating, delete/scale/restart/trigger/suspend actions, or restricted-RBAC tests.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
@@ -49,8 +43,8 @@ changed path crosses that boundary.
   failure behavior.
 - For multi-resource domains, decide all-or-nothing versus partial data
   explicitly.
-- Restricted-RBAC behavior degrades visibly, never silently hiding domains or
-  actions; a restricted kind cluster is in
+- A denied domain stays visible and never reads as an empty success. Denied actions are left
+  out of menus and tabs. A restricted kind cluster is in
   [kind-clusters](../../../docs/workflows/kind-clusters.md#restricted-access).
 
 ## Validation

@@ -22,8 +22,9 @@ type ProbeOptions struct {
 }
 
 // CollectInstallationProbe gathers the filesystem evidence consumed by
-// ResolveInstallation. Missing or invalid marker files are represented as
-// absent evidence so they resolve to a typed notification-only state.
+// ResolveInstallation. A missing or non-regular marker file is absent evidence.
+// A marker with invalid content is kept, so it blocks the fallback to a Windows
+// registration without a marker.
 func CollectInstallationProbe(options ProbeOptions) (InstallationProbe, error) {
 	probe, err := collectBaseProbe(options)
 	if err != nil {
@@ -168,6 +169,9 @@ func readMarkerCandidate(path string) (*MarkerCandidate, error) {
 	return &MarkerCandidate{Path: path, Data: data}, nil
 }
 
+// probeWritableParent probes the directory, not the executable: Linux refuses to
+// open a running binary for writing, but Wails replaces it by rename after the
+// app exits.
 func probeWritableParent(parent string) bool {
 	probe, err := os.CreateTemp(parent, ".luxury-yacht-update-probe-")
 	if err != nil {

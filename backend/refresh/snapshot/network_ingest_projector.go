@@ -67,7 +67,7 @@ type networkProjectionError string
 func (e networkProjectionError) Error() string { return string(e) }
 
 // NewServiceIngestProjector returns the ProjectFunc that projects a reflector-decoded
-// Service into the three-half Bundle every Service consumer reads. The Table half is the
+// Service into the Bundle every Service consumer reads. The Table half is the
 // OWN-fields NetworkSummary (service.BuildStreamSummary with nil slices); the serve path
 // re-joins the endpoint count from the EndpointSlice store.
 func NewServiceIngestProjector(meta ClusterMeta) ingest.ProjectFunc {

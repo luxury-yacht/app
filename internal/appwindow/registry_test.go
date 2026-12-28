@@ -112,7 +112,7 @@ func TestOptionsPreserveTheSharedPeerContract(t *testing.T) {
 		},
 		{
 			goos:               "linux",
-			wantBackgroundType: application.BackgroundTypeTransparent,
+			wantBackgroundType: application.BackgroundTypeSolid,
 			wantFrameless:      true,
 		},
 	} {

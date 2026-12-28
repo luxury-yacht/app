@@ -63,7 +63,8 @@ type Bundle struct {
 	Aggregate interface{}
 	// Practices is an optional fifth half: the object's best-practice check
 	// results, computed from its pod spec at intake for the kinds the Best
-	// Practices view checks (pods and pod-template workloads). Like the other
+	// Practices view checks (pods and pod-template workloads). Services and
+	// PodDisruptionBudgets carry their pod selector here instead. Like the other
 	// non-Table halves it is retained in the stored bundle and spilled.
 	Practices interface{}
 }
@@ -664,8 +665,8 @@ func (s *ProjectingStore) ObjectMapRows() []interface{} {
 }
 
 // AggregateRows returns a snapshot slice of the Aggregate half of every stored
-// projection (a kind's bespoke aggregation row — the pod kind's PodAggregate). Rows
-// whose Aggregate half is nil — every kind but pods — are omitted.
+// projection (a kind's bespoke aggregation row, such as the pod kind's PodAggregate).
+// Rows of a kind that sets no Aggregate half are omitted.
 func (s *ProjectingStore) AggregateRows() []interface{} {
 	return s.projectedRows(aggregateHalf)
 }

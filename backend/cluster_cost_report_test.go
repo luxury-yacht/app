@@ -267,7 +267,7 @@ func (list wholePriceList) LoadPrices(ctx context.Context) error {
 
 // A cloud whose whole price list must load first answers before the report
 // lists the cluster's pods: a list still loading or refused for the key costs
-// no Kubernetes reads, so each pending retry stays cheap.
+// no pod reads, so each pending retry stays cheap.
 func TestClusterCostReportReadsAWholePriceListBeforeListingPods(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

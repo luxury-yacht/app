@@ -364,7 +364,7 @@ func (m *IngestManager) installReflector(e *entry, gvr schema.GroupVersionResour
 // RegisterReflector builds a reflector + projecting store for a kind that is NOT a
 // directly-streamed descriptor (it has no streamspec.Descriptor in the registry), so
 // NewIngestManager's StreamDescriptors loop never adds it. The pod kind uses this: its
-// row projection needs a ReplicaSet lister and produces a four-half Bundle (PodSummary
+// row projection needs the ReplicaSet and Job owner indexes and produces a four-half Bundle (PodSummary
 // Table + PodAggregate + catalog Summary + object-map node) the generic StreamRow
 // projection cannot express. project is the kind's full bundle projector. retainTable keeps
 // the Bundle's Table half in the STORED row (pods read the stored Table half for standalone
