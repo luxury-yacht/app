@@ -25,6 +25,7 @@
 - Tables stay up to date, sort correctly, and remember your layout.
   - Gateway API and custom resources no longer go missing while they're being installed or upgraded.
   - Objects from the old server no longer stay in the tables after you point a kubeconfig at a new one.
+  - Pressing Enter on a link in a table opens only that link, not its row as well.
   - The Kinds filter lists every kind in the table, and RBAC objects whose names differ only by case are listed separately.
 - Some numbers and statuses will look different, because they're now correct.
   - CPU and memory totals count sidecars and leave out finished pods. Node pod counts leave out finished pods too.
@@ -45,6 +46,7 @@
   - "Trigger now" works for CronJobs with long names, and more than once in the same second.
   - Confirmation dialogs show when an action is running, can't be confirmed twice, and always use the cluster's name.
   - Cordoning one node no longer closes another node's dialog.
+  - If a Kubernetes object is replaced by a new one with the same name while its dialog is open, deleting, restarting, scaling, suspending, cordoning or draining it leaves the new one alone.
   - A running drain can always be cancelled, even while its cluster is reconnecting.
 - Windows, tabs, and workspaces
   - Docked panels come back after a window reloads, and keep their size.

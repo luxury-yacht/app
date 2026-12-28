@@ -395,7 +395,12 @@ describe('ClusterViewCustom', () => {
     await app.settle();
 
     expect(app.backend.calls('RunObjectAction')).toEqual([
-      [{ action: 'delete', target: { ...dbCluster, clusterId: dev.clusterId } }],
+      [
+        {
+          action: 'delete',
+          target: { ...dbCluster, clusterId: dev.clusterId, uid: 'shared-pg-uid' },
+        },
+      ],
     ]);
   });
 

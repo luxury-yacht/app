@@ -9,7 +9,7 @@ import { resolveBuiltinGroupVersion } from '@shared/constants/builtinGroupVersio
 import { RunObjectAction } from '@/core/backend-api';
 import { runUserAction } from '@/core/telemetry/sentry';
 import type { ObjectActionName } from './objectActionContract';
-import { OBJECT_ACTIONS } from './objectActionContract';
+import { OBJECT_ACTIONS, UID_BOUND_OBJECT_ACTIONS } from './objectActionContract';
 
 export type { ObjectActionName } from './objectActionContract';
 
@@ -23,6 +23,8 @@ export interface ObjectActionIdentitySource {
   kind?: string | null;
   namespace?: string | null;
   name?: string | null;
+  /** The object the user acts on, so a replacement under its name is left alone. */
+  uid?: string | null;
 }
 
 export interface ObjectActionRequest {
@@ -157,6 +159,7 @@ export const buildObjectActionTarget = (
   const clusterId = normalizeRequired(source.clusterId, 'clusterId', action);
   const name = normalizeRequired(source.name, 'name', action);
   const { group, version, kind } = resolveActionGVK(source, action);
+  const uid = source.uid?.trim();
   return {
     clusterId,
     group,
@@ -164,13 +167,26 @@ export const buildObjectActionTarget = (
     kind,
     namespace: source.namespace?.trim() ?? '',
     name,
+    ...(uid ? { uid } : {}),
   };
 };
 
+const UID_BOUND_ACTIONS: ReadonlySet<ObjectActionName> = new Set(UID_BOUND_OBJECT_ACTIONS);
+
+// The backend refuses a UID for an action it cannot hold to one object, so those go by name.
+const enforceableTarget = ({ action, target }: ObjectActionRequest): ObjectActionTargetRef => {
+  if (UID_BOUND_ACTIONS.has(action)) {
+    return target;
+  }
+  const { uid: _uid, ...byName } = target;
+  return byName;
+};
+
 const runObjectAction = async (request: ObjectActionRequest): Promise<ObjectActionResponse> => {
+  const enforceable = { ...request, target: enforceableTarget(request) };
   return runUserAction(
     request.action,
-    async () => (await RunObjectAction(request as never)) as ObjectActionResponse
+    async () => (await RunObjectAction(enforceable as never)) as ObjectActionResponse
   );
 };
 

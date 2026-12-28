@@ -23,6 +23,9 @@ export const OBJECT_ACTIONS = catalog.actions;
 export type ObjectActionName = (typeof OBJECT_ACTIONS)[keyof typeof OBJECT_ACTIONS];
 export const MUTATING_OBJECT_ACTION_IDS = catalog.mutatingIds;
 export type MutatingObjectActionId = (typeof MUTATING_OBJECT_ACTION_IDS)[number];
+// The actions the backend can hold to the object a target's UID names. It
+// refuses a UID for any other.
+export const UID_BOUND_OBJECT_ACTIONS = catalog.uidBoundActions;
 export type ObjectActionPayloadField = 'replicas' | 'suspend' | 'drainOptions' | 'portForward' | 'debugContainer' | 'revision' | 'finalizer' | 'finalizerPath' | 'familyActionId';
 export type ObjectActionPermissionSlot = 'restart' | 'rollback' | 'scale' | 'trigger' | 'suspend' | 'delete' | 'portForward' | 'copyFiles' | 'editYaml' | 'viewLogs' | 'cordon' | 'drain' | 'removeFinalizer' | 'removeNamespaceFinalizer' | 'familyAction';
 
@@ -94,6 +97,7 @@ type generatedCatalog struct {
 	IDs                map[string]string                `json:"ids"`
 	Actions            map[string]string                `json:"actions"`
 	MutatingIDs        []string                         `json:"mutatingIds"`
+	UIDBoundActions    []string                         `json:"uidBoundActions"`
 	Definitions        map[string]generatedDefinition   `json:"definitions"`
 	NodePermissions    []map[string]generatedPermission `json:"nodePermissions"`
 	PodExecPermissions []map[string]generatedPermission `json:"podExecPermissions"`
@@ -146,6 +150,9 @@ func Render() ([]byte, error) {
 	}
 	for _, definition := range objectaction.FrontendBackendActions {
 		catalog.Actions[definition.Key] = definition.Action
+		if definition.BindsUID {
+			catalog.UIDBoundActions = append(catalog.UIDBoundActions, definition.Action)
+		}
 	}
 	catalog.NodePermissions = permissionEntries(objectaction.NodePermissions)
 	catalog.PodExecPermissions = permissionEntries(objectaction.PodExecPermissions)

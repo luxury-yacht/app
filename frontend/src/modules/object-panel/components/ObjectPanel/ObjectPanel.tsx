@@ -151,6 +151,7 @@ function ObjectPanel({
   // Only poll when this tab is active in its group (Step 8: active-tab-only polling).
   const {
     detail,
+    detailUid,
     creationTimestamp,
     lastModified,
     deletion,
@@ -214,8 +215,8 @@ function ObjectPanel({
   // Keep DetailsTab props derived from this memoized model, not from the
   // enclosing props object; ObjectPanelContent depends on that stability.
   const detailModel = useMemo(
-    () => buildObjectDetailModel(objectData, detail),
-    [detail, objectData]
+    () => buildObjectDetailModel(objectData, detail, detailUid),
+    [detail, detailUid, objectData]
   );
 
   // The shared object action controller (in ActionsMenu) executes every action

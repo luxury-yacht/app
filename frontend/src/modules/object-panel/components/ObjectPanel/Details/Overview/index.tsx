@@ -30,6 +30,8 @@ interface GenericOverviewProps {
   kind: string;
   name: string;
   namespace?: string;
+  /** The object the actions are held to. */
+  uid?: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
   /** Called after a successful delete so the panel can close. */
@@ -147,6 +149,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
             clusterId,
             clusterName,
             name: props.name,
+            uid: props.uid,
             unschedulable: Boolean(props.unschedulable),
           })
       : undefined;
@@ -194,6 +197,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
           clusterId,
           clusterName,
           name: props.name,
+          uid: props.uid,
           unschedulable: Boolean(props.unschedulable),
         })
     : undefined;
@@ -222,6 +226,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
       clusterName: objectData.clusterName,
       group: objectData.group,
       version: objectData.version,
+      uid: props.uid,
       status,
       ready: props.ready !== undefined && props.ready !== null ? String(props.ready) : undefined,
       desiredReplicas: currentScaleReplicas,
@@ -237,6 +242,7 @@ const Overview: React.FC<OverviewProps> = (props) => {
     props.ready,
     props.suspend,
     props.status,
+    props.uid,
     props.unschedulable,
     objectData,
     currentScaleReplicas,

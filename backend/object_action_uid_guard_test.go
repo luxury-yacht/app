@@ -1,8 +1,8 @@
 /*
  * backend/object_action_uid_guard_test.go
  *
- * An object can be deleted and recreated under its name while a batch dialog is
- * open. A write carrying the UID the user selected must only ever change that
+ * An object can be deleted and recreated under its name while its action's dialog
+ * is open. A write carrying the UID the user selected must only ever change that
  * object. The fake clients do not evaluate these guards, so the tests assert what
  * is sent to the API server, which is what enforces them.
  */
@@ -11,6 +11,7 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -22,7 +23,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	cgofake "k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -132,6 +137,60 @@ func TestRunObjectActionWritesOnlyTheObjectTheUserSelected(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Empty(t, tc.sentUID(t, client.Actions()))
+		})
+	}
+}
+
+// The API server refuses a write to a replaced object in its own terms: a
+// precondition mismatch for a delete, an immutable metadata.uid for a patch. The
+// user is told the object was replaced, but only once a read shows that it was.
+func TestRunObjectActionSaysWhenTheObjectWasReplaced(t *testing.T) {
+	deployments := appsv1.Resource("deployments")
+	refusedDelete := apierrors.NewConflict(deployments, "demo", errors.New("Precondition failed: UID in precondition: uid-the-user-saw, UID in object meta: uid-now"))
+	refusedPatch := apierrors.NewInvalid(schema.GroupKind{Group: "apps", Kind: "Deployment"}, "demo", field.ErrorList{
+		field.Invalid(field.NewPath("metadata", "uid"), "uid-the-user-saw", "field is immutable"),
+	})
+	const replaced = "Deployment demo was replaced since it was selected"
+	const unreadable = "unreadable"
+
+	cases := []struct {
+		name    string
+		action  string
+		verb    string
+		answer  error
+		liveUID string
+		message string
+		reason  errorstatus.Reason
+	}{
+		{"a delete of a replaced object", ObjectActionDelete, "delete", refusedDelete, "uid-now", replaced, errorstatus.ReasonConflict},
+		{"a restart of a replaced object", ObjectActionRestart, "patch", refusedPatch, "uid-now", replaced, errorstatus.ReasonInvalid},
+		{"a refusal of the object itself", ObjectActionRestart, "patch", refusedPatch, "uid-the-user-saw", "field is immutable", errorstatus.ReasonInvalid},
+		{"a refusal when the object cannot be read", ObjectActionRestart, "patch", refusedPatch, unreadable, "field is immutable", errorstatus.ReasonInvalid},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			live := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "apps/v1", "kind": "Deployment",
+				"metadata": map[string]any{"name": "demo", "namespace": "default", "uid": tc.liveUID},
+			}}
+			app, client := uidGuardFixture(t, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"}})
+			dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), live)
+			app.clusters[uidGuardCluster].dynamicClient = dynamicClient
+			refuse := func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.answer }
+			client.PrependReactor(tc.verb, "deployments", refuse)
+			dynamicClient.PrependReactor(tc.verb, "deployments", refuse)
+			if tc.liveUID == unreadable {
+				dynamicClient.PrependReactor("get", "deployments", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(deployments, "demo", errors.New("no get"))
+				})
+			}
+			target := objectActionTarget(uidGuardCluster, "apps", "v1", "Deployment", "default", "demo")
+			target.UID = "uid-the-user-saw"
+
+			_, err := app.gateway.RunObjectAction(ObjectActionRequest{Action: tc.action, Target: target})
+
+			require.ErrorContains(t, err, tc.message)
+			require.Equal(t, tc.reason, errorstatus.Classify(err).Reason, "got %v", err)
 		})
 	}
 }

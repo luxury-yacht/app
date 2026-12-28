@@ -379,7 +379,11 @@ describe('ClusterViewNamespaces', () => {
       [
         {
           action: 'delete',
-          target: { clusterId: dev.clusterId, ...namespaceIdentity('payments') },
+          target: {
+            clusterId: dev.clusterId,
+            ...namespaceIdentity('payments'),
+            uid: 'payments-uid',
+          },
         },
       ],
     ]);

@@ -27,6 +27,7 @@ export {
   FAMILY_WEB_LINK_DEFINITIONS,
   MUTATING_OBJECT_ACTION_IDS,
   OBJECT_ACTIONS,
+  UID_BOUND_OBJECT_ACTIONS,
 } from './objectActions.generated';
 export type {
   MutatingObjectActionId,

@@ -431,7 +431,7 @@ describe('GridTable pointer interaction', () => {
     expect(focusedRows()).toEqual([]);
   });
 
-  it('runs a cell link’s action and focuses its row', async () => {
+  it('runs a clicked cell link’s action and focuses its row', async () => {
     const onRowClick = vi.fn();
     const cellClick = vi.fn();
     await renderGridTable({
@@ -442,7 +442,12 @@ describe('GridTable pointer interaction', () => {
       onRowClick,
     });
 
-    await click(requireValue(container.querySelector('.gridtable-link'), 'cell link'));
+    // detail 1: a mouse click. A click without a pointer is the keyboard's.
+    await act(async () => {
+      requireValue(container.querySelector('.gridtable-link'), 'cell link').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, detail: 1 })
+      );
+    });
 
     expect(cellClick).toHaveBeenCalledTimes(1);
     expect(onRowClick).not.toHaveBeenCalled();

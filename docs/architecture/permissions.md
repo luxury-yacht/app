@@ -113,9 +113,11 @@ handling of a denial:
   built is left out, not disabled.
 - **UID binding:** a target with a `uid` is held to that object, by the API server where
   it can. Any action that cannot enforce it, and every Helm release action, refuses the
-  UID instead of acting on whatever now holds the name. Batch select always sends one,
-  and family actions send the UID their details or row describe. Every other
-  single-object action, drains included, sends none and goes by name. Drains: [target binding](../workflows/operation-lifecycle.md#drain-target-binding).
+  UID instead of acting on whatever now holds the name. `BindsUID` in the action catalog
+  says which can. Rows send their own UID, and a panel sends the UID its details
+  describe, because it stays open by name while its object is replaced. The frontend
+  leaves the UID out of the other actions, which go by name. Drains:
+  [target binding](../workflows/operation-lifecycle.md#drain-target-binding).
 - A delete removes what the object owns, as `kubectl delete` does.
 - A delete's own 404 proves nothing. "Already gone" needs `NotFound` with a `ref`, set
   only after a read of that exact object also finds nothing.

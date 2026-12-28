@@ -364,6 +364,7 @@ func TestObjectDetailProviderFetchObjectHeaderMetadata(t *testing.T) {
 	deletionTime := metav1.NewTime(time.Date(2026, 8, 9, 12, 34, 56, 0, time.UTC))
 	object.SetDeletionTimestamp(&deletionTime)
 	object.SetFinalizers([]string{"rds.services.k8s.aws/finalizer"})
+	object.SetUID("uid-my-db")
 	if _, err := resource.Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatalf("update test object: %v", err)
 	}
@@ -380,6 +381,9 @@ func TestObjectDetailProviderFetchObjectHeaderMetadata(t *testing.T) {
 	meta, err := provider.FetchObjectHeaderMetadata(ctx, ackDBInstanceGVK, "default", "my-db")
 	if err != nil {
 		t.Fatalf("FetchObjectHeaderMetadata returned error: %v", err)
+	}
+	if meta.UID != "uid-my-db" {
+		t.Fatalf("expected the live object's UID, got %q", meta.UID)
 	}
 	if meta.CreationTimestamp != "2023-01-02T03:04:05Z" {
 		t.Fatalf("expected RFC3339 creation timestamp, got %q", meta.CreationTimestamp)

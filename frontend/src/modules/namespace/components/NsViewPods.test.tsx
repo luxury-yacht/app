@@ -356,6 +356,23 @@ describe('NsViewPods', () => {
     ]);
   });
 
+  // A StatefulSet gives a replaced pod its old name, so the name alone could delete the new one.
+  it('deletes only the pod its row showed, even if the name is reused meanwhile', async () => {
+    app.backend.answer('RunObjectAction', () => ({}) as never);
+    await start([pod({ ref: { name: 'web-0', uid: 'uid-before' } })]);
+
+    await deletePod('web-0');
+
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        {
+          action: 'delete',
+          target: { clusterId: dev.clusterId, ...podIdentity('web-0'), uid: 'uid-before' },
+        },
+      ],
+    ]);
+  });
+
   it('offers no Delete where the user may not delete pods', async () => {
     app.denyPermissions([{ verb: 'delete', resourceKind: 'Pod', namespace: 'team-a' }]);
     await start([pod()]);

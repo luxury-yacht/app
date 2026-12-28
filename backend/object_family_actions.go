@@ -10,6 +10,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
@@ -100,7 +101,7 @@ func attemptFamilyAction(ctx context.Context, deps common.Dependencies, client d
 // and an action the live object no longer offers or cannot take now.
 func requireFamilyActionAvailable(target ObjectActionTargetRef, live *unstructured.Unstructured, definition objectaction.FamilyActionDefinition) error {
 	if target.UID != "" && string(live.GetUID()) != target.UID {
-		return errorstatus.Conflict(fmt.Errorf("%s %s was replaced since it was selected", target.Kind, target.Name))
+		return errorstatus.Conflict(errors.New(replacedTargetMessage(target)))
 	}
 	if !customresource.FamilyActionOffered(definition, live) {
 		return errorstatus.Conflict(fmt.Errorf("%s no longer applies to %s %s", definition.Label, target.Kind, target.Name))

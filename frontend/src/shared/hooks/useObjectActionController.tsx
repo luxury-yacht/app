@@ -305,11 +305,8 @@ export const actionTargetFor = (object: ObjectActionData, action: string) => {
 };
 
 // A family action is held to the object its offering details describe.
-const familyActionTargetFor = (object: ObjectActionData) => {
-  const target = actionTargetFor(object, 'familyAction');
-  const uid = object.familyActions?.uid;
-  return uid ? { ...target, uid } : target;
-};
+const familyActionTargetFor = (object: ObjectActionData) =>
+  actionTargetFor({ ...object, uid: object.familyActions?.uid ?? object.uid }, 'familyAction');
 
 const resolveNodePermissions = (
   permissionMap: PermissionMap,

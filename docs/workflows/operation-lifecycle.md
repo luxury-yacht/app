@@ -83,8 +83,8 @@ app shell.
 
 A drain is many writes, so it has no single request to tie to a UID.
 
-- When the target carries the node's UID (batch select always sends it), the
-  cordon patch carries it and it is read again after the pods are listed. The
+- When the target carries the node's UID, as every drain started in the app does
+  once the node has loaded, the cordon patch carries it and it is read again after the pods are listed. The
   same UID at both points means the selected node held the name while the pods
   were listed. A node replaced under the same name fails the drain before any
   pod is removed, and the job does not report it as left cordoned.

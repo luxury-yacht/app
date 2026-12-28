@@ -205,7 +205,7 @@ export interface CreateTextColumnOptions<T> extends GridColumnAlignmentOptions, 
   getClassName?: (item: T) => string | undefined;
   isInteractive?: (item: T) => boolean;
   disableShortcuts?: boolean | ((item: T) => boolean);
-  /** Whether activating the interactive cell may also activate its row. Defaults to true. */
+  /** Whether a pointer click on the interactive cell also reaches its row. Defaults to true. */
   allowRowClick?: boolean;
 }
 
@@ -439,7 +439,7 @@ export interface CreateKindColumnOptions<T> extends GridColumnAlignmentOptions {
   sortValue?: (item: T) => string | number;
   className?: string;
   disableShortcuts?: boolean | ((item: T) => boolean);
-  /** Whether activating the Kind badge may also activate its row. Defaults to true. */
+  /** Whether a pointer click on the Kind badge also reaches its row. Defaults to true. */
   allowRowClick?: boolean;
 }
 

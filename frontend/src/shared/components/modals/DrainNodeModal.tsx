@@ -40,6 +40,8 @@ interface DrainNodeModalProps {
   clusterId: string;
   clusterName?: string;
   nodeName: string;
+  /** The node the user chose; a drain is refused if another now has its name. */
+  nodeUid?: string;
   permissions?: NodeDrainOperationPermissions;
   onClose: () => void;
   onMutationChange?: (inFlight: boolean) => void;
@@ -61,6 +63,7 @@ const DrainNodeModal = ({
   clusterId,
   clusterName,
   nodeName,
+  nodeUid,
   permissions,
   onClose,
   onMutationChange,
@@ -203,7 +206,7 @@ const DrainNodeModal = ({
     onMutationChange?.(true);
     try {
       await runStartDrain(
-        buildObjectActionTarget({ clusterId, kind: 'Node', name: nodeName }, 'drain'),
+        buildObjectActionTarget({ clusterId, kind: 'Node', name: nodeName, uid: nodeUid }, 'drain'),
         buildDrainOptionsPayload(drainOptions)
       );
       await Promise.all([refreshNodeDrains(), refreshMaintenance()]);
@@ -223,6 +226,7 @@ const DrainNodeModal = ({
     clusterId,
     drainOptions,
     nodeName,
+    nodeUid,
     onMutationChange,
     refreshMaintenance,
     refreshNodeDrains,

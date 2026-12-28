@@ -1856,6 +1856,7 @@ export interface ObjectDeletionMetadata {
 export type ObjectDetailsSnapshotPayload = {
   clusterId: string;
   clusterName: string;
+  uid?: string;
   creationTimestamp?: string;
   lastModified?: string;
   deletion?: ObjectDeletionMetadata;

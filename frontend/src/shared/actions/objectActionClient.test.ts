@@ -25,6 +25,7 @@ import {
   runNodeCordon,
   runNodeUncordon,
   runObjectDelete,
+  runObjectFamilyAction,
   runObjectFinalizerRemoval,
   runObjectRestart,
   runObjectRollback,
@@ -162,6 +163,55 @@ describe('buildObjectActionTarget', () => {
     [{ clusterId: 'cluster-a', kind: 'Pod' }, 'name is missing'],
   ])('rejects missing required target identity %#', (identity, message) => {
     expect(() => buildObjectActionTarget(identity, 'delete')).toThrow(message);
+  });
+
+  // An object can be replaced under its name while its dialog is open. The backend holds
+  // these actions to the UID the user saw, and refuses a UID for every other action.
+  it('sends the UID with exactly the actions the backend can hold to one object', async () => {
+    const target = buildObjectActionTarget(
+      {
+        clusterId: 'cluster-a',
+        kind: 'Deployment',
+        namespace: 'team-a',
+        name: 'api',
+        uid: 'uid-1',
+      },
+      'delete'
+    );
+    await runObjectDelete(target);
+    await runObjectRestart(target);
+    await runObjectScale(target, 3);
+    await runCronJobSuspend(target, true);
+    await runNodeCordon(target);
+    await runNodeUncordon(target);
+    await runStartDrain(target, {});
+    await runObjectFamilyAction(target, 'flux-suspend');
+    await runCronJobTrigger(target);
+    await runObjectRollback(target, 4);
+    await runObjectFinalizerRemoval(target, 'example.com/hold', 'metadata.finalizers');
+    await runStartPortForward(target, { containerPort: 80, localPort: 8080 });
+    await runCreateDebugContainer(target, { image: 'busybox' });
+
+    const sent = runObjectActionMock.mock.calls.map(([request]) => request);
+    const actionsWhere = (hasUID: boolean) =>
+      sent.filter((request) => 'uid' in request.target === hasUID).map(({ action }) => action);
+    expect(actionsWhere(true)).toEqual([
+      'delete',
+      'restart',
+      'scale',
+      'suspend',
+      'cordon',
+      'uncordon',
+      'startDrain',
+      'familyAction',
+    ]);
+    expect(actionsWhere(false)).toEqual([
+      'trigger',
+      'rollback',
+      'removeFinalizer',
+      'startPortForward',
+      'createDebugContainer',
+    ]);
   });
 
   it('gives every object mutation an exact user-action instance', async () => {

@@ -6,8 +6,9 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
 
 ## Interaction boundaries
 
-- `allowRowClick` defaults to `true` in the shared column factories. Set it to `false` on
-  any cell that opens something other than its row does.
+- `allowRowClick` says whether a pointer click on a cell's control also reaches the row. It
+  defaults to `true` in the shared column factories. Set it to `false` where that must not
+  happen. `Enter` on a control runs only that control, whatever `allowRowClick` says.
 - In the main content area, every GridTable region (filters, header, body, footer) takes
   the right-dock offset, so nothing stays under a right-docked panel.
 - **Focus and selection are separate.**

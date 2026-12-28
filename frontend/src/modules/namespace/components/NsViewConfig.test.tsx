@@ -252,7 +252,7 @@ describe('NsViewConfig', () => {
     await confirmDelete();
 
     expect(app.backend.calls('RunObjectAction')).toEqual([
-      [{ action: 'delete', target: deleteTarget('app-config') }],
+      [{ action: 'delete', target: { ...deleteTarget('app-config'), uid: 'app-config-uid' } }],
     ]);
   });
 

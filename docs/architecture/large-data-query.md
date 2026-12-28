@@ -99,7 +99,7 @@ A request addresses its page exactly one way (validated server-side):
   (engine keys are adapter-owned and name-shaped, not UIDs). Typed tables map
   `(kind, namespace, name)` through the adapter's `AnchorKey`, built from the
   same helpers as its row `Key`; a typed kind without `AnchorKey` cannot be
-  anchor-jumped to. Typed rows carry no UID. The catalog looks up the `Summary`
+  anchor-jumped to, and a typed jump does not check the UID. The catalog looks up the `Summary`
   by `(gvr, namespace, name)` and cross-checks `anchor.uid`; a mismatch (a
   recreated object) is `not-found`.
 - Anchor intent is navigation state, never persisted table state, so favorites
