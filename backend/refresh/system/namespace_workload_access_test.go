@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
+	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
 
@@ -189,19 +190,24 @@ func TestConfiguredNamespacesSettleWhenTheirFirstListIsEmpty(t *testing.T) {
 
 			close(release)
 
-			// Read only after a ring, as the frontend does.
-			deadline := time.After(5 * time.Second)
-			for {
-				select {
-				case <-sub.Updates:
-					if tc.settled(onlyNamespaceRow(t, h)) {
-						return
-					}
-				case <-deadline:
-					t.Fatalf("no ring was followed by a read that knows the namespace has no %s", tc.held)
-				}
-			}
+			awaitNamespaceRow(t, h, sub, tc.settled)
 		})
+	}
+}
+
+// awaitNamespaceRow reads the row only after a ring, as the frontend does.
+func awaitNamespaceRow(t *testing.T, h *reflectorHarness, sub *resourcestream.Subscription, settled func(snapshot.NamespaceSummary) bool) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case <-sub.Updates:
+			if settled(onlyNamespaceRow(t, h)) {
+				return
+			}
+		case <-deadline:
+			t.Fatal("no ring was followed by a read that knows the namespace is empty")
+		}
 	}
 }
 
