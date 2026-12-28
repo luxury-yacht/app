@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +42,8 @@ type sessionSetup struct {
 	prepare func(*fake.Clientset)
 	// tune adjusts the streamer's timings.
 	tune func(*Streamer)
+	// limit is the most containers the tab may read; the default without one.
+	limit ScopeLimit
 }
 
 func startLogSession(t *testing.T, setup sessionSetup) *logSession {
@@ -53,7 +57,7 @@ func startLogSession(t *testing.T, setup sessionSetup) *logSession {
 	client := &stubClient{Clientset: baseClient, core: &logCore{
 		CoreV1Interface: baseClient.CoreV1(), overrides: map[string]*logPods{"default": logs},
 	}}
-	handler, err := NewHandler(client, testLogTargets, applog.Noop, telemetry.NewRecorder())
+	handler, err := NewHandlerWithLimits(client, testLogTargets, applog.Noop, telemetry.NewRecorder(), setup.limit)
 	require.NoError(t, err)
 	if setup.tune != nil {
 		setup.tune(handler.streamer)
@@ -433,4 +437,117 @@ func TestDeploymentStreamReportsTheTargetLimitAsATypedWarning(t *testing.T) {
 		Kind: containerlogs.WarningTargetLimit, Scope: containerlogs.LimitPerTab,
 		Hidden: 2, Limit: containerlogs.DefaultPerScopeTargetLimit,
 	}}, *frames[0].Warnings)
+}
+
+// userScopeLimit is a per-tab limit that the user changes while a tab is open.
+type userScopeLimit struct {
+	mu      sync.Mutex
+	limit   int
+	changed chan struct{}
+	// afterRead runs once a tab has read the limit.
+	afterRead func(reads int)
+	reads     int
+}
+
+func newUserScopeLimit(limit int) *userScopeLimit {
+	return &userScopeLimit{limit: limit, changed: make(chan struct{})}
+}
+
+func (l *userScopeLimit) set(limit int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.limit = limit
+	close(l.changed)
+	l.changed = make(chan struct{})
+}
+
+func (l *userScopeLimit) Limit() int {
+	l.mu.Lock()
+	limit := l.limit
+	l.reads++
+	reads, afterRead := l.reads, l.afterRead
+	l.mu.Unlock()
+	if afterRead != nil {
+		afterRead(reads)
+	}
+	return limit
+}
+
+func (l *userScopeLimit) Changed() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.changed
+}
+
+func twoContainerSession(t *testing.T, limit ScopeLimit, sidecarClosed func()) *logSession {
+	t.Helper()
+	pod := runningPod("web-0", "app", "sidecar")
+	// Real pods have a version. Without one the informer's first list looks like a change,
+	// which makes the tab choose its containers again whatever the limit does.
+	pod.ResourceVersion = "1"
+	return startLogSession(t, sessionSetup{
+		request: Request{Scope: "cluster-a|default:/v1:Pod:web-0"}, objects: []runtime.Object{pod}, limit: limit,
+		respond: func(opts *corev1.PodLogOptions) logResponse {
+			response := openWith(opts.Container + " line")
+			if opts.Container == "sidecar" {
+				response.onClose = sidecarClosed
+			}
+			return response
+		},
+	})
+}
+
+// latestWarnings returns the notice the tab shows now.
+func (s *logSession) latestWarnings() []containerlogs.Warning {
+	s.conn.mu.Lock()
+	defer s.conn.mu.Unlock()
+	var latest []containerlogs.Warning
+	for _, payload := range s.conn.payloads {
+		if payload.Warnings != nil {
+			latest = *payload.Warnings
+		}
+	}
+	return latest
+}
+
+func (s *logSession) shows(line string) bool {
+	s.conn.mu.Lock()
+	defer s.conn.mu.Unlock()
+	return slices.Contains(entryLines(s.conn.payloads), line)
+}
+
+// The notice about hidden containers sends the user to this setting, so an open tab has
+// to show them as soon as it is raised.
+func TestPerTabLimitChangeReachesAnOpenTab(t *testing.T) {
+	limit := newUserScopeLimit(1)
+	sidecarClosed := make(chan struct{}, 8)
+	session := twoContainerSession(t, limit, func() { sidecarClosed <- struct{}{} })
+	hidden := []containerlogs.Warning{{Kind: containerlogs.WarningTargetLimit, Scope: containerlogs.LimitPerTab, Hidden: 1, Limit: 1}}
+	require.Equal(t, []string{"app line"}, entryLines(session.snapshot(t)))
+	require.Equal(t, hidden, session.latestWarnings())
+
+	limit.set(2)
+	require.Eventually(t, func() bool { return session.shows("sidecar line") && len(session.latestWarnings()) == 0 },
+		4*time.Second, 5*time.Millisecond, "the hidden container must show without reopening the tab")
+
+	limit.set(1)
+	select {
+	case <-sidecarClosed:
+	case <-time.After(4 * time.Second):
+		t.Fatal("a container over the lowered limit is still being read")
+	}
+	require.Eventually(t, func() bool { return slices.Equal(hidden, session.latestWarnings()) }, 4*time.Second, 5*time.Millisecond)
+	require.Equal(t, 1, session.logs.requestCount("app"), "the container that stays must not be read again")
+}
+
+// The limit can change just as a tab is choosing its containers.
+func TestPerTabLimitChangeDuringSelectionIsNotMissed(t *testing.T) {
+	limit := newUserScopeLimit(1)
+	limit.afterRead = func(reads int) {
+		if reads == 2 { // The tab reads it once to resolve and once to start its containers.
+			limit.set(2)
+		}
+	}
+	session := twoContainerSession(t, limit, nil)
+	require.Eventually(t, func() bool { return session.shows("sidecar line") }, 4*time.Second, 5*time.Millisecond)
 }

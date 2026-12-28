@@ -29,10 +29,10 @@ import (
 type Streamer struct {
 	client kubernetes.Interface
 	// targets are the kind registry's container-log targets.
-	targets       logspec.Targets
-	logger        Logger
-	telemetry     *telemetry.Recorder
-	perScopeLimit int
+	targets    logspec.Targets
+	logger     Logger
+	telemetry  *telemetry.Recorder
+	scopeLimit ScopeLimit
 	// The timings are fields so tests can shorten them.
 	responseTimeout time.Duration
 	caughtUpIdle    time.Duration
@@ -42,16 +42,16 @@ type Streamer struct {
 }
 
 // NewStreamer constructs a Streamer.
-func NewStreamer(client kubernetes.Interface, targets logspec.Targets, logger Logger, recorder *telemetry.Recorder, limits ...int) *Streamer {
+func NewStreamer(client kubernetes.Interface, targets logspec.Targets, logger Logger, recorder *telemetry.Recorder, limits ...ScopeLimit) *Streamer {
 	if logger == nil {
 		logger = applog.Noop
 	}
-	limit := containerlogs.DefaultPerScopeTargetLimit
-	if len(limits) > 0 {
-		limit = containerlogs.ClampPerScopeTargetLimit(limits[0])
+	limit := ScopeLimit(defaultScopeLimit{})
+	if len(limits) > 0 && limits[0] != nil {
+		limit = limits[0]
 	}
 	return &Streamer{
-		client: client, targets: targets, logger: logger, telemetry: recorder, perScopeLimit: limit,
+		client: client, targets: targets, logger: logger, telemetry: recorder, scopeLimit: limit,
 		responseTimeout: config.ContainerLogsStreamResponseTimeout,
 		caughtUpIdle:    config.ContainerLogsStreamCaughtUpIdle,
 		historyGather:   config.ContainerLogsStreamHistoryGather,
@@ -101,7 +101,7 @@ func (s *Streamer) prepare(ctx context.Context, opts Options, limiterSession *Ta
 	if err != nil {
 		return containerLogsInitial{}, fmt.Errorf("containerlogsstream: resolve %s/%s: %w", opts.Namespace, opts.Name, err)
 	}
-	selection := selectLogTargets(resolution.Pods, opts, limiterSession, s.perScopeLimit)
+	selection := selectLogTargets(resolution.Pods, opts, limiterSession, s.scopeLimit.Limit())
 	return containerLogsInitial{
 		pods: resolution.Pods, watch: resolution.Watch,
 		warnings: selection.warnings, skippedTargets: selection.skipped, skipReason: selection.skipReason,
@@ -194,7 +194,7 @@ func (s *Streamer) resolve(ctx context.Context, opts Options) (containerlogs.Res
 }
 
 // containerLogRun owns one session's pod inventory and container followers.
-// Pod events, limiter changes and follower exits are all applied on the run
+// Pod events, limit changes and follower exits are all applied on the run
 // loop, so target reconciliation never runs concurrently.
 type containerLogRun struct {
 	streamer       *Streamer
@@ -202,8 +202,11 @@ type containerLogRun struct {
 	podWatch       *containerlogs.PodWatch
 	limiterSession *TargetSession
 	limiterNotify  <-chan struct{}
-	sink           entryAdder
-	snapshot       *snapshotWait
+	// scopeLimitChanged is closed once the last selection used an old per-tab limit. It
+	// belongs to the run loop.
+	scopeLimitChanged <-chan struct{}
+	sink              entryAdder
+	snapshot          *snapshotWait
 	// history plans targets' history reads; nil without a client snapshot.
 	history  *historyRounds
 	warnings *warningUpdates
@@ -286,6 +289,8 @@ func (r *containerLogRun) serve(ctx context.Context, events <-chan podEvent) {
 		case event := <-events:
 			r.applyPodEvent(ctx, event)
 		case <-r.limiterNotify:
+			r.reconcileTargets(ctx)
+		case <-r.scopeLimitChanged:
 			r.reconcileTargets(ctx)
 		case <-r.followerExited:
 			r.reconcileTargets(ctx)
@@ -469,7 +474,8 @@ func (r *containerLogRun) stopTarget(key string) {
 
 func (r *containerLogRun) reconcileTargets(ctx context.Context) {
 	pods, followingKeys := r.snapshotInventory()
-	selection := selectLogTargets(pods, r.opts, r.limiterSession, r.streamer.perScopeLimit)
+	r.scopeLimitChanged = r.streamer.scopeLimit.Changed()
+	selection := selectLogTargets(pods, r.opts, r.limiterSession, r.streamer.scopeLimit.Limit())
 	desiredTargets := indexLogTargets(selection.targets)
 	emitWarningsIfChanged(r.warnings, &r.currentWarnings, selection.warnings)
 	r.issues.retain(func(key string) bool {

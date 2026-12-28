@@ -144,7 +144,7 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 		ObjectDetailsProvider:      a.resources.objectDetailProvider(),
 		Logger:                     a.logger,
 		ContainerLogsTargetLimiter: a.sharedContainerLogsTargetLimiter(),
-		ContainerLogsPerScopeLimit: a.containerLogsPolicy.Limit(),
+		ContainerLogsPerScopeLimit: a.containerLogsPolicy,
 		NodeMaintenanceStore:       a.nodeMaintenanceStore,
 		ClusterID:                  clusterMeta.ID,
 		ClusterName:                clusterMeta.Name,

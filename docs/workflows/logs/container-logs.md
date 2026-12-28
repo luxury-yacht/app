@@ -103,9 +103,8 @@ Target limits start at backend defaults and are pushed from settings
 - Global: one process-wide limiter owned by `backend.RefreshCoordinator`. Its mutex is a
   leaf: code under it never reads preferences or takes a refresh or subsystem lock.
 
-Known gap: a live stream uses the per-scope limit that was set when its cluster's refresh
-subsystem was built (`refresh_setup.go`), so a changed setting reaches live logs only after a
-rebuild. Previous logs and the global limit follow a change at once.
+Open streams follow a change of either limit at once. A stream keeps a reference to its
+limit, never a copied number: the services of an open cluster outlive the change.
 
 ## Validation
 

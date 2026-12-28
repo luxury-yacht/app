@@ -60,4 +60,5 @@
   - Resizing, tooltips, and text selection work at every zoom level.
   - The shell fits its panel as soon as it opens, and shows non-English characters correctly.
   - Log colors reset correctly, and spaces before or after the filter text are ignored.
+  - Changing "Max containers per tab" in Settings now applies to live logs right away, including in tabs that are already open.
 - Linux packages include AppStream metadata, so software centers that support it, such as GNOME Software and KDE Discover, can show the app's icon and screenshots.

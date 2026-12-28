@@ -52,13 +52,13 @@ type JSONSender interface {
 
 // NewHandler constructs a container logs stream handler.
 func NewHandler(client kubernetes.Interface, targets logspec.Targets, logger Logger, recorder *telemetry.Recorder, limiters ...*GlobalTargetLimiter) (*Handler, error) {
-	return NewHandlerWithLimits(client, targets, logger, recorder, containerlogs.DefaultPerScopeTargetLimit, limiters...)
+	return NewHandlerWithLimits(client, targets, logger, recorder, defaultScopeLimit{}, limiters...)
 }
 
 // NewHandlerWithLimits builds the container-log stream handler. targets are the
 // kind registry's container-log targets (kindregistry.MustLogTargets), the same
 // table the fetch path reads through.
-func NewHandlerWithLimits(client kubernetes.Interface, targets logspec.Targets, logger Logger, recorder *telemetry.Recorder, perScopeLimit int, limiters ...*GlobalTargetLimiter) (*Handler, error) {
+func NewHandlerWithLimits(client kubernetes.Interface, targets logspec.Targets, logger Logger, recorder *telemetry.Recorder, scopeLimit ScopeLimit, limiters ...*GlobalTargetLimiter) (*Handler, error) {
 	if client == nil {
 		return nil, errors.New("containerlogsstream: kubernetes client is required")
 	}
@@ -67,7 +67,7 @@ func NewHandlerWithLimits(client kubernetes.Interface, targets logspec.Targets, 
 		limiter = limiters[0]
 	}
 	return &Handler{
-		streamer: NewStreamer(client, targets, logger, recorder, perScopeLimit), targets: targets,
+		streamer: NewStreamer(client, targets, logger, recorder, scopeLimit), targets: targets,
 		telemetry: recorder, limiter: limiter,
 		sessions: make(map[uint64]context.CancelFunc),
 	}, nil

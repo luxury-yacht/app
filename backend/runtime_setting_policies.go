@@ -1,13 +1,17 @@
 package backend
 
 import (
+	"sync"
 	"sync/atomic"
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 )
 
+// ContainerLogsSelectionPolicy holds the most containers that one Logs tab reads.
 type ContainerLogsSelectionPolicy struct {
-	limit atomic.Int64
+	mu      sync.Mutex
+	limit   int
+	changed chan struct{}
 }
 
 func NewContainerLogsSelectionPolicy(limit int) *ContainerLogsSelectionPolicy {
@@ -20,14 +24,42 @@ func (p *ContainerLogsSelectionPolicy) SetContainerLogsPerScopeLimit(limit int) 
 	if p == nil {
 		return
 	}
-	p.limit.Store(int64(repairIntPreference(preferenceschema.KeyObjPanelLogsTargetPerScopeLimit, limit)))
+	limit = repairIntPreference(preferenceschema.KeyObjPanelLogsTargetPerScopeLimit, limit)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limit == limit {
+		return
+	}
+	p.limit = limit
+	if p.changed != nil {
+		close(p.changed)
+		p.changed = nil
+	}
 }
 
 func (p *ContainerLogsSelectionPolicy) Limit() int {
-	if p == nil || p.limit.Load() <= 0 {
+	if p == nil {
 		return preferenceschema.DefaultObjPanelLogsTargetPerScopeLimit
 	}
-	return int(p.limit.Load())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limit <= 0 {
+		return preferenceschema.DefaultObjPanelLogsTargetPerScopeLimit
+	}
+	return p.limit
+}
+
+// Changed is closed when the limit next changes, which tells the open Logs tabs.
+func (p *ContainerLogsSelectionPolicy) Changed() <-chan struct{} {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.changed == nil {
+		p.changed = make(chan struct{})
+	}
+	return p.changed
 }
 
 type PermissionFetchPolicy struct {
