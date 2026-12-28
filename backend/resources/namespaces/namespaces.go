@@ -103,8 +103,15 @@ func (s *Service) hasWorkloads(ctx context.Context, namespace string) (bool, boo
 
 	opts := metav1.ListOptions{Limit: 1}
 	probes := namespaceWorkloadProbes(client, ctx, namespace, opts)
+	denied := false
 	for _, probe := range probes {
 		hasAny, err := probe.hasAny()
+		if apierrors.IsForbidden(err) {
+			// A later kind may still be visible. Any other failure ends the
+			// check, so an unreachable cluster is asked once, not six times.
+			denied = true
+			continue
+		}
 		if err != nil {
 			s.logWorkloadProbeError(probe.group, probe.version, probe.resource, namespace, err)
 			return false, true
@@ -114,7 +121,7 @@ func (s *Service) hasWorkloads(ctx context.Context, namespace string) (bool, boo
 		}
 	}
 
-	return false, false
+	return false, denied
 }
 
 type namespaceWorkloadProbe struct {
@@ -154,16 +161,14 @@ func namespaceWorkloadProbes(client kubernetes.Interface, ctx context.Context, n
 }
 
 func (s *Service) logWorkloadProbeError(group, version, resource, namespace string, err error) {
-	if !apierrors.IsForbidden(err) {
-		_ = s.deps.LogDynamicResourceRequestFailure(
-			err,
-			fmt.Sprintf("Failed to list %s in namespace %s", resource, namespace),
-			common.DynamicResourceRequestSpec{
-				Action: "list", Group: group, Version: version, Resource: resource, Namespaced: true,
-			},
-			logsources.ResourceLoader,
-		)
-	}
+	_ = s.deps.LogDynamicResourceRequestFailure(
+		err,
+		fmt.Sprintf("Failed to list %s in namespace %s", resource, namespace),
+		common.DynamicResourceRequestSpec{
+			Action: "list", Group: group, Version: version, Resource: resource, Namespaced: true,
+		},
+		logsources.ResourceLoader,
+	)
 }
 
 func (s *Service) collectQuotasAndLimits(ctx context.Context, namespace string) (quotas, limits []string) {

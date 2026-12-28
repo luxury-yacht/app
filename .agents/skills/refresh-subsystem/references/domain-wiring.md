@@ -1,8 +1,8 @@
 # Refresh Domain Wiring
 
-Read when adding or changing a refresh domain, scope, generated payload,
-permission gate, or streamed table registration. Contract rules live in
-`docs/architecture/refresh-system.md`; this file lists the wiring steps.
+The wiring steps for a refresh domain, scope, generated payload, permission gate, or
+streamed table. Rules live in `docs/architecture/refresh-system.md` and, for signals,
+`docs/architecture/data-freshness.md`.
 
 ## Backend
 
@@ -26,35 +26,32 @@ permission gate, or streamed table registration. Contract rules live in
    Producers build its scopes with the scope codec, never by hand.
 2. Register backend-owned DTOs/enums in
    `backend/internal/genrefreshcontracts/registry.go`, run
-   `mise exec -- go generate ./backend`, and never Biome-format
-   `types.generated.ts`. Keep only frontend-owned reducer state in
+   `mise exec -- go generate ./backend`. Keep only frontend-owned reducer state in
    `frontend/src/core/refresh/types.ts`.
-3. Pick a registration style and declare permissions on its config:
-   `direct` (no gate); `list` (list permission or skip); `listWatch` (list plus
-   watch, optional list-only fallback, explicit permission-denied domain when
-   denied). Preflight runs before the runtime `permissionGate`.
-4. Align the gate with `backend/refresh/system/permission_gate.go`; denied
-   domains use `RegisterPermissionDeniedDomain` and surface `PermissionIssue`.
+3. Declare the domain's resources in `backend/refresh/domainpermissions/spec.go`, which the
+   runtime policy, registration, and streams share. A kind added to an existing table goes
+   there too. Then pick a registration style: `direct` (runtime policy only), `list` (takes
+   its checks from that spec), or `listWatch` (declares its own list and watch checks, with an
+   optional list-only fallback).
+4. A denied domain registers through `RegisterPermissionDeniedDomain`, and one whose check the
+   cluster did not answer through `RegisterUnansweredDomain`. Neither is skipped
+   (`backend/refresh/system/permission_gate.go`).
 5. Change frontend mappings, manual refresh behavior, diagnostics, and stream
    descriptors in the same change; the shared contract and parity tests keep
    them synchronized.
 
 ## Streamed tables
 
-- Registry-driven kinds declare a `Stream` descriptor in their per-kind
-  descriptor. The domain's maintained store publishes its own changes: give
-  the store a publication (`backend/refresh/snapshot/store_doorbell.go`) with
-  its row scopes and any derived domains whose serve-time join reads it. Never
-  register a separate informer handler or ingest sink that rings; it can ring
-  before the store holds the change.
-- Projection descriptors (`backend/refresh/resourcestream/projection_descriptors.go`)
-  define row projection, source clocks, and permissions; never assign ad-hoc
-  rows inside stream handlers.
+- A kind declares `Stream` in its descriptor. Give the domain's maintained store a
+  publication (`backend/refresh/snapshot/store_doorbell.go`) with its row scopes and any
+  derived domain whose serve-time join reads it. Never register a separate handler or
+  sink that rings; it can ring before the store holds the change.
+- Projection descriptors (`backend/refresh/resourcestream/projection_descriptors.go`) are
+  metadata that contract tests check. Update them with the contract.
 - Add snapshot/stream parity (`backend/refresh/snapshot/parity_test.go`) for
   each domain or an explicit justified exclusion; every new summary field
   needs a population assertion.
-- Typed table payloads embed the normalized query envelope; consumer tables
-  use one controller/source contract with complete object identity.
+- Typed table payloads embed the normalized query envelope.
 
 ## Frontend
 
@@ -67,9 +64,7 @@ permission gate, or streamed table registration. Contract rules live in
 | Diagnostics config | `components/diagnostics/diagnosticsPanelConfig.ts` |
 
 - Snapshot leases refetch on their doorbell in the orchestrator; consumers add
-  no signal hook. Query-backed consumers pass `useQueryStreamSignal` as their
-  `liveDataVersion`. Contexts do not copy domain rows; query-backed tables own
+  no signal hook. Query-backed consumers, Browse included, reread their page on
+  `useQueryStreamSignal`. Contexts do not copy domain rows; query-backed tables own
   their data and base-scope lease.
-- Browse keeps its catalog snapshot/manual-refresh flow; do not add
-  stream-driven renders for Browse.
 - Validate the changed domain's state in the Diagnostics panel.

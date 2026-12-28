@@ -46,10 +46,9 @@ export interface TabDescriptor {
   ariaControls?: string;
   ariaLabel?: string;
   /**
-   * Freeform pass-through props merged onto the tab's root element. The
-   * root is a `<div role="tab">`, so this accepts any HTMLElement
-   * attribute. Used primarily by drag sources (draggable, onDragStart,
-   * onDragEnd).
+   * Freeform pass-through props merged onto the `role="tab"` element, not
+   * the shell around it, so they do not cover the Close button. Used
+   * primarily by drag sources (draggable, onDragStart, onDragEnd).
    */
   extraProps?:
     | HTMLAttributes<HTMLElement>

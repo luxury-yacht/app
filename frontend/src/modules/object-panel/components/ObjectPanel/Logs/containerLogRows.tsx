@@ -3,7 +3,7 @@
  *
  * Container Logs raw-view rows, built from the entries: each entry's first row
  * carries its timestamp, pod and container, and the copy text reads the same.
- * A row may show a level marker (warning or error) at its left edge.
+ * A row may show a level marker (debug, warning, or error) at its left edge.
  */
 
 import type React from 'react';

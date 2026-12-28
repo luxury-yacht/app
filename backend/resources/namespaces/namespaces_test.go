@@ -242,6 +242,24 @@ func TestServiceNamespaceMarksWorkloadsUnknownOnForbidden(t *testing.T) {
 	require.False(t, detail.HasWorkloads)
 }
 
+// A kind the identity may list settles the answer even when an earlier one is
+// denied, so the details agree with the namespace list.
+func TestServiceNamespaceSeesWorkloadsPastADeniedKind(t *testing.T) {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
+	client := fake.NewClientset(ns, pod)
+	client.PrependReactor("list", "deployments", func(cgotesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "", nil)
+	})
+	service := newNamespaceService(t, client)
+
+	detail, err := service.Namespace(context.Background(), "default")
+
+	require.NoError(t, err)
+	require.True(t, detail.HasWorkloads)
+	require.False(t, detail.WorkloadsUnknown)
+}
+
 func TestHasWorkloadsReportsEachProbeWithItsActualAPIIdentity(t *testing.T) {
 	tests := []struct {
 		group    string

@@ -22,23 +22,11 @@ data-access/action boundaries.
   and must stay sparse. Always-on decoration of a common condition was
   rejected (see [YAML editing](../architecture/yaml-editing.md#rejected-approaches)).
   Render non-text rows as widgets so copy and search still see only the YAML.
-- Search runs from the editor header's own controls; CodeMirror's search panel
-  stays closed. Match highlighting, the `current/total` count, and stepping
-  between matches come from `core/codemirror/search.ts`
-  (`createSearchExtensions`, `findNextMatch`, `findPreviousMatch`):
-  CodeMirror's own highlighter draws only while its panel is open, and its
-  find commands open that panel for an invalid regular expression. The
-  current match (count and solid fill) is the one last stepped to or
-  selected, held in editor state rather than read from the selection: a
-  click elsewhere keeps it, the next step goes on from it, edits move it, and
-  a new query starts over. The search also stays when the caller replaces the
-  text (a refresh, another view, Cancel or Save): the count is taken on the
-  new text and no match is current until the next step. Only a new editor
-  starts with an empty search. Keys in
-  the find field (Enter, Shift+Enter, arrows) step without focusing the
-  editor, so the next key steps again. The field and count share a `<label>`
-  so a click on the count focuses the field; the input's `aria-label` keeps
-  the count out of its accessible name.
+- Search runs from the editor header's own controls through `core/codemirror/search.ts`.
+  Never open CodeMirror's search panel or use its match highlighter, which draws only while
+  that panel is open. Keys in the find field step without focusing the editor, so the next
+  key steps again. The search stays when the caller replaces the text (a refresh, Cancel, or
+  Save); only a new editor starts with an empty one.
 - Register as an `editor` keyboard surface when the editor needs key ownership.
 - Read-only editors stay focusable (content carries a tabindex): clipboard and
   select-all shortcuts route to the surface containing focus, so an
@@ -47,20 +35,13 @@ data-access/action boundaries.
   `frontend/src/ui/shortcuts/utils.ts`), so single-key app shortcuts still work
   in focused read-only editors.
 - A read-only editor sets CodeMirror's `readOnly` as well as `editable`:
-  `editable` only stops typing, while editing keys (Backspace, Enter, Tab,
-  undo) and drop check `readOnly`, so a focused editor would otherwise change.
-  It also carries the `cm-read-only` class, whose theme rule hides the caret
-  CodeMirror draws in any focused editor.
+  `editable` only stops typing, while editing keys and drop check `readOnly`.
 - Clipboard semantics come from the Wails Edit menu (`menu:cut/copy/paste/
   selectAll` events), not browser defaults. Clipboard reads go through the
   Go-side `ClipboardGetText`; `navigator.clipboard.readText` is
   permission-gated in the WebView and fails silently.
 - Select All sets the selection on editor state, not a DOM range: CodeMirror
   virtualizes long documents, so DOM ranges cover only the rendered viewport.
-- Selection styling must match CodeMirror's focused-selection specificity
-  (`&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground`
-  in `core/codemirror/theme.ts`), or focused editors silently fall back to
-  CodeMirror's hardcoded colors.
 
 ## Validation
 

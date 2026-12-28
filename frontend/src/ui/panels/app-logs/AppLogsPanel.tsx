@@ -1,5 +1,5 @@
 /**
- * frontend/src/components/content/AppLogsPanel/AppLogsPanel.tsx
+ * frontend/src/ui/panels/app-logs/AppLogsPanel.tsx
  *
  * UI component for AppLogsPanel.
  * Handles rendering and interactions for the shared components.

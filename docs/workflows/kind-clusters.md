@@ -14,25 +14,17 @@ mise exec -- ./test/kind/clusters.sh stop
 ```
 
 - `workloads.sh` takes `dev`, `stg`, `prod`, or `all`.
-- `--best-practices` installs sample workloads in `best-practices` and
-  `best-practices-privileged`. The script labels those namespaces
-  `luxury-yacht.io/fixture=best-practices` when it creates them. It refuses
-  to install into either name without that label, and `uninstall` leaves
-  unlabelled namespaces intact, including samples from earlier versions.
+- `--best-practices` installs samples in `best-practices` and
+  `best-practices-privileged`: one object per finding, and in the second a privileged
+  DaemonSet that must show no Security finding.
 - `--service-account-permissions` installs the service account
-  `sa-permissions/permissions-demo` for its Permissions section. It is bound
-  directly, from `sa-permissions-other`, through the group
-  `system:serviceaccounts:sa-permissions`, and to a Role that does not exist.
-  The namespaces follow the same ownership rule with the label
-  `luxury-yacht.io/fixture=sa-permissions`. The installer checks ownership of
-  ClusterRole `ly-sa-permissions-node-reader` and ClusterRoleBinding
-  `ly-sa-permissions-node-readers` before installing the sample. It reuses
-  owned objects and creates missing ones. Uninstall requires both the sample
-  name and ownership label for each object.
-- Stress-ng is opt-in: append `--stress-ng` to `install`. Its CPU stressor uses
-  one worker at 50% load; its memory stressor uses 1 GiB. Installing without
-  the flag leaves existing stress workloads alone; `uninstall` always removes
-  the stress deployment and namespace, including earlier runs' workloads.
+  `sa-permissions/permissions-demo`, bound directly, from another namespace, through a
+  group, and to a Role that does not exist.
+- The namespaces and cluster RBAC of those two samples are labelled
+  (`luxury-yacht.io/fixture`). Install refuses an unlabelled one, and `uninstall` leaves it
+  alone. `uninstall` deletes every other sample namespace by name, whoever created it.
+- `--stress-ng` is opt-in: two pods, each at 50% of one CPU and 1 GiB of memory. `uninstall`
+  always removes it.
 - Controller flags add controllers alongside the environment's sample
   workloads. They combine with each other and `--stress-ng`, in any order after
   the environment argument:
@@ -48,29 +40,19 @@ mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-op
 | `--cert-manager` | `jetstack/cert-manager` | `cert-manager` |
 | `--flux` | none: Flux's release `install.yaml` | `flux-system` |
 
-- Charts use Helm's latest stable version and default values.
-  [Argo CD](https://github.com/argoproj/argo-helm/tree/main/charts/argo-cd) and
-  [External Secrets](https://external-secrets.io/latest/introduction/getting-started/)
-  include CRDs by default; for
-  [cert-manager](https://cert-manager.io/docs/installation/helm/) the script
-  sets `crds.enabled=true` as its installation instructions require. Configure
+- Charts use Helm's latest stable version and default values, with CRDs. Configure
   Git repositories, SecretStores, and Issuers separately after installation.
 - `--flux` applies the latest Flux release's `install.yaml` with kubectl
   ([Flux's dev install](https://fluxcd.io/flux/installation/#dev-install); no
-  `flux` CLI needed), waits for its CRDs and controllers, then adds samples in
-  `flux-system` deploying podinfo into `flux-demo`: Git, OCI and Helm sources, a
-  working Kustomization and HelmRelease, a Kustomization whose path does not
-  exist (never ready), and a suspended Kustomization.
+  `flux` CLI needed), then adds samples in `flux-system` that deploy podinfo into
+  `flux-demo`, including one that never becomes ready and one that is suspended.
 - Repeated installs upgrade the selected releases; installing without a
   controller's flag leaves its existing release alone.
-- `uninstall` removes all three optional releases before deleting their
-  namespaces; a release-removal error aborts cleanup. When Flux's CRDs exist, it
-  first deletes every Kustomization and HelmRelease, then every Flux source,
-  while Flux's controllers still clear their finalizers, then Flux itself and
-  `flux-demo`. Remove other Flux objects (alerts, image automation) first. Helm's default CRD
-  retention applies, so some CRDs can remain. Remove user-created controller
-  resources before uninstalling controllers; use `clusters.sh stop` to discard
-  the entire test cluster.
+- `uninstall` removes the controllers' releases before their namespaces, and aborts if a
+  release cannot be removed. Flux's deployers and sources go first, while its controllers
+  can still clear their finalizers. Remove controller resources you created yourself (Flux
+  alerts, image automation, Argo CD applications) before uninstalling, or use
+  `clusters.sh stop` to discard the whole cluster. Some CRDs can remain.
 
 ## Kubeconfig ownership and recovery
 
@@ -106,19 +88,11 @@ credentials are rewritten; discovery errors must not report successful setup.
 
 ## Validation
 
-The entry scripts source `test/kind/common.sh` for dependency checks, scoped
-kubectl calls, namespace creation, and Kind create/export/delete. Cluster
-discovery stays in each entry script as a checked step before the shared
-lifecycle helpers; context naming and kubeconfig cleanup stay local.
-
 ```sh
 GOCACHE=/tmp/luxury-yacht-go-build mise exec -- go test ./test/kind -count=1
 mise exec -- shellcheck -x -P test/kind test/kind/*.sh
 ```
 
-The regression suite (part of the repository's Go test and race suites) runs
-script copies with home-directory paths redirected into temporary fixtures and
-Kind/kubectl/Helm replaced by subprocess fixtures. It checks shell control
-flow, filesystem ownership, and command/manifest contracts; it does not prove
-live cluster readiness or image availability, and Go coverage does not measure
-shell statements.
+The suite is part of the repository's Go tests. It replaces Kind, kubectl, and Helm with
+fixtures, so it proves the scripts' control flow, file ownership, and manifests, not that a
+live cluster becomes ready.

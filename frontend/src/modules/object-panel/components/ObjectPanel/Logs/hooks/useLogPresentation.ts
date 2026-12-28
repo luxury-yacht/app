@@ -385,8 +385,8 @@ export function useLogPresentation<T>(source: LogPresentationSource<T>): LogPres
 }
 
 /**
- * Switches the JSON views back to raw once lines are shown and none of them is
- * JSON. An empty log (reconnecting, switching to previous logs) keeps the view.
+ * Switches Pretty and Table back to raw once lines are shown and none of them is
+ * structured. An empty log (reconnecting, switching to previous logs) keeps the view.
  */
 export function useRawViewFallback({
   displayMode,

@@ -6,33 +6,39 @@ user-invocable: false
 
 # Refresh Subsystem
 
-Choose the changed contract first; do not load every refresh document or
-reference for a narrow task.
-
-## Task routes
+Choose the changed contract first; do not load every refresh document for a narrow
+task.
 
 | Change | Read |
 | --- | --- |
 | Domain, scope, payload, registration, generated types | [domain wiring](references/domain-wiring.md), `docs/architecture/refresh-system.md` |
-| Transport, construction, runtime state, readiness, caches, diagnostics | `docs/architecture/refresh-system.md` |
+| Transport, construction, teardown, runtime state, readiness, caches, stream health, diagnostics | `docs/architecture/refresh-system.md` |
 | Signals, doorbells, polling fallback, retention, leases, request intents | `docs/architecture/data-freshness.md` |
 | Store, ingest, governor, Cold/retained serving | `docs/architecture/data-layer.md` |
 | Metrics joins, staleness, metric clock | `docs/architecture/resource-metrics.md` |
 | Frontend read brokers and correlation | `docs/architecture/data-access.md` |
 | Cross-cluster scope or selection | `docs/architecture/multi-cluster.md` |
-| A named failure-prone path or a debugging session | matching section of [fragility](references/fragility.md) |
 
 ## Workflow
 
 1. Identify the domain, scope, producer, signal source, cache owner, and every
    frontend consumer. Treat snapshot cache keys, invalidation, source clocks,
    signal clocks, and query revisions as one ordering contract.
-2. Change backend and frontend mappings together when the shared contract
-   moves.
-3. Exercise restricted RBAC and multiple connected clusters when affected;
-   check diagnostics, teardown, and fallback behavior.
-4. Verify payload-shape and cache claims against the real snapshot endpoint
-   when the local app is reachable.
+2. Change backend and frontend mappings together when the shared contract moves.
+3. Exercise restricted RBAC and multiple connected clusters when affected; check
+   diagnostics, teardown, and fallback behavior.
+4. Verify payload and cache claims against the real snapshot response in the running
+   app, not only in tests.
+
+## Debugging
+
+- For `namespaces`, pair the backend's doorbell log with the frontend's receipt log. When both
+  appear but the UI does not move, check cache invalidation ordering first. No other domain
+  logs its doorbells.
+- Metric chain: collection observer → broadcast → contract source clock → frontend signal
+  version → refetch. Staleness is a separate client timer.
+- For a wedge, capture a goroutine dump before changing synchronization
+  (`docs/workflows/goroutine-dump.md`).
 
 ## Focused checks
 
@@ -44,6 +50,3 @@ mise exec -- go test ./backend/refresh/resourcestream/...
 mise exec -- npm run test --prefix frontend -- refresh streaming
 mise exec -- npm run typecheck --prefix frontend
 ```
-
-For runtime wedges, capture a goroutine dump before modifying synchronization;
-see `docs/workflows/goroutine-dump.md`.

@@ -6,6 +6,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
@@ -147,6 +148,18 @@ func (s fakePodAggregateSource) RawHasSyncedFor(gvr schema.GroupVersionResource)
 func (s fakePodAggregateSource) withPodSynced(synced bool) fakePodAggregateSource {
 	s.podSynced = &synced
 	return s
+}
+
+// PartitionReadinessFor reports an unscoped store's one cluster-wide partition, as the
+// ingest manager does: Unavailable when permission-skipped, Ready once synced.
+func (s fakePodAggregateSource) PartitionReadinessFor(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
+	state := refresh.ResourceReadinessPending
+	if s.PermissionSkippedFor(gvr) {
+		state = refresh.ResourceReadinessUnavailable
+	} else if s.RawHasSyncedFor(gvr) {
+		state = refresh.ResourceReadinessReady
+	}
+	return []ingest.PartitionReadiness{{State: state}}
 }
 
 // PermissionSkippedFor mirrors the ingest manager's permission-skip visibility (default

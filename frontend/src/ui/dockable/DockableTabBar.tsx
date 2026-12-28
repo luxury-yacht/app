@@ -5,11 +5,11 @@
  * position (tab group). This is a thin wrapper over the shared `<Tabs>`
  * component from `@shared/components/tabs`. It adds:
  *
- *  • a per-tab drag source via `useTabDragSourceFactory`, emitting
- *    `{ kind: 'dockable-tab', panelId, sourceGroupId }` payloads;
+ *  • a per-tab drag source via `useTabDragSourceFactory`, emitting the
+ *    payload from the provider's `createDockableTabDragPayload`;
  *  • a bar-level drop target via `useTabDropTarget` that forwards to the
- *    provider's `movePanel` adapter (same-group reorders AND cross-group
- *    moves use a single call);
+ *    provider's `dropDockableTab` (same-group reorders, cross-group moves,
+ *    and drops from another window use a single call);
  *  • a `getDragImage` callback that writes the dragged tab's label and
  *    kind class into the provider-owned `.dockable-tab-drag-preview`
  *    element immediately before `setDragImage` takes a snapshot.

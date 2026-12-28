@@ -9,8 +9,8 @@ import (
 )
 
 // handleClusterAuthStateChange handles auth state changes for a specific cluster.
-// Unlike the global handleAuthStateChange, this only affects the specific cluster
-// that experienced the auth failure, allowing other clusters to continue operating.
+// It only affects the cluster that experienced the auth failure, allowing other
+// clusters to continue operating.
 //
 // NOTE: This is called from the auth manager with the mutex held, so heavy
 // operations must be run asynchronously to avoid blocking other auth operations.

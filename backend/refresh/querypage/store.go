@@ -88,8 +88,8 @@ type Page[R any] struct {
 	// PageStartRank is the 0-based rank of the served page's first row among the
 	// query's matching rows — exact position honesty for the footer. Counted
 	// serves (QueryAround/QueryAt) fill it; the cursor-based Query path returns
-	// -1 (not computed — the O(rank) walk it would cost is gated behind the P9
-	// benchmark). The wire layer maps ≥0 to a pointer so rank 0 survives
+	// -1 (not computed: the O(rank) walk was measured and rejected, see
+	// docs/architecture/large-data-query.md). The wire layer maps ≥0 to a pointer so rank 0 survives
 	// omitempty.
 	PageStartRank int
 

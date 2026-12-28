@@ -27,8 +27,8 @@
  *   2. Read the payload kind from the provider's `currentDrag` state, or
  *      from the source's kind-specific MIME marker when the source is in
  *      another native webview and therefore has a different provider. An
- *      external source must also match the destination's owner/cluster MIME
- *      marker; targets without a scope accept local drags only.
+ *      external source must also match a scoped target's cluster MIME
+ *      marker; a target without a scope accepts one only with `allowExternal`.
  *
  * At drop time we still read the full payload from `getData()` — that
  * path works in read-only mode and preserves the contract that the

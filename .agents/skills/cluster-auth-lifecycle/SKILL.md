@@ -5,15 +5,8 @@ description: Work on Luxury Yacht kubeconfig selection, multi-cluster client lif
 
 # Cluster Auth Lifecycle
 
-Use this when touching kubeconfig selection, cluster client setup, auth failure
-overlays, retry/recovery, selected/background cluster state, cluster tabs,
-refresh subsystem rebuilds, object catalog start/stop, or tests for cluster
-add/remove behavior.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |

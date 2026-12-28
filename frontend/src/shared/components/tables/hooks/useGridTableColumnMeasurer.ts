@@ -12,6 +12,7 @@ import {
 import { getAppZoomFactor } from '@shared/utils/appZoom';
 import React, { type ReactNode, useCallback } from 'react';
 
+// One extra CSS pixel, so subpixel rounding cannot clip the content edge.
 const AUTO_WIDTH_PAINT_GUTTER_PX = 1;
 
 const detachNode = (node: HTMLElement): void => {

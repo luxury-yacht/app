@@ -32,6 +32,8 @@
   - Pod, Job, and CronJob statuses match what's happening. READY counts sidecars, and OOMKilled shows as an error.
   - Each container in a pod shows its own state and restart count.
   - "Next Scheduled" uses UTC when a CronJob sets no time zone.
+  - A namespace that looks empty shows "Unknown" for workloads, and is no longer dimmed, when you don't have permission to see everything that could be running in it.
+  - If you've limited a cluster to certain namespaces, empty ones no longer stay on "Unknown" or "Loading".
   - Best Practices checks sidecars, so you may see new findings.
 - The YAML editor is safer and faster.
   - Unsaved edits are kept when you switch clusters or a refresh fails.

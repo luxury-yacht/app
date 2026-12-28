@@ -244,10 +244,9 @@ export function useLogKeyboardShortcuts({
     return logsContentRef.current;
   }, [isParsedView, logsContentRef]);
 
-  // Scroll to top with Home key. Tail-following is derived from scroll
-  // position (see LogViewer's smart-scroll effect), so jumping to the
-  // top naturally disables it until the user scrolls back to the
-  // bottom. Priority 500 to override GridTable's Home/End at 400,
+  // Scroll to top with Home key. useLogScrollRestoration owns tail-following:
+  // it treats the key as a user scroll when focus is inside the log, and stops
+  // following until the user scrolls back to the bottom. Priority 500 to override GridTable's Home/End at 400,
   // which would otherwise intercept these keys when the parsed view
   // table has focus.
   useShortcut({
@@ -270,8 +269,7 @@ export function useLogKeyboardShortcuts({
     priority: 500,
   });
 
-  // Scroll to bottom with End key. Landing at the bottom re-engages
-  // tail-following automatically via the smart-scroll effect.
+  // Scroll to bottom with End key, which follows the tail again the same way.
   useShortcut({
     key: 'End',
     handler: useCallback(() => {

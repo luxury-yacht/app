@@ -41,10 +41,7 @@
   gap: var(--spacing-sm);
 }
 
-/* "42 of 100" counter rendered immediately after the IconBar in the
-   controls row. Uses tabular-nums so the value doesn't jitter as
-   entries stream in, and the secondary text color so it reads as
-   metadata rather than a primary control. */
+/* The buffer-full warning beside the line count. */
 .logs-viewer-buffer-full {
   display: inline-flex;
   align-items: center;

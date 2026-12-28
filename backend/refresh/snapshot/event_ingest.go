@@ -296,3 +296,5 @@ var _ ingest.BundleReplacer = namespaceEventSink{}
 func (s namespaceEventSink) UpsertBundle(ingest.Bundle)     { s.notifier.EventChanged() }
 func (s namespaceEventSink) DeleteBundle(ingest.Bundle)     { s.notifier.EventChanged() }
 func (s namespaceEventSink) ReplaceBundles([]ingest.Bundle) { s.notifier.EventChanged() }
+func (s namespaceEventSink) BeginRelist(string)             {}
+func (s namespaceEventSink) EndRelist(string)               { s.notifier.EventChanged() }

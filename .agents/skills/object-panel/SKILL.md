@@ -5,14 +5,8 @@ description: Work on Luxury Yacht object-panel details, YAML, actions, logs, she
 
 # Object Panel
 
-Use this when touching object detail panels, overview/detail tabs, YAML
-read/apply/edit flows, related objects, logs, shell/debug tabs, Helm content,
-object actions, panel docking, or object-panel tests.
-
-## Task routes
-
-Read only the contracts selected by the change. Follow further links when the
-changed path crosses that boundary.
+Read only the contracts the change selects; follow further links when the changed
+path crosses that boundary.
 
 | Change | Read |
 | --- | --- |
@@ -37,43 +31,20 @@ changed path crosses that boundary.
   `Logs` and `NodeLogs`, and `hooks`), `frontend/src/shared/components/yaml`,
   `frontend/src/core/resource-metrics`, `frontend/src/ui/dockable`,
   `frontend/src/shared/components/modals`, and
-  `frontend/bindings/github.com/luxury-yacht/app/backend/models.ts` when Go DTOs
-  change.
+  the `models.ts` files under `frontend/bindings/github.com/luxury-yacht/app/backend`
+  when Go DTOs change.
 
 ## Panel contracts
 
-- Past `useObjectPanel.openWithObject`, panel-internal types (`openPanels`,
-  `CurrentObjectPanelContext`, detail/utilization props) carry the
-  cluster-complete `ObjectPanelRef` (`objectPanelRef.ts`); never re-widen them
-  to the nullable shape.
-- Object actions (delete, restart, scale, rollback, trigger, suspend,
-  port-forward) run through the shared `useObjectActionController`
-  (`frontend/src/shared/hooks`) rendered by `ActionsMenu`, the same controller
-  the cluster/namespace tables and object map use. It owns execution,
-  permission gating, and every action modal (confirm, scale, scale-to-zero,
-  rollback, port-forward). The panel wrapper supplies only lifecycle callbacks
-  (`onAfterDelete` closes the panel, `onAfterAction` refetches) plus the Node
-  cordon/drain openers. Rejected: a panel-local action reducer, per-action prop
-  drilling through `DetailsTab`, or bespoke action modals — they duplicate the
-  shared controller.
-- Single-document YAML viewing/editing uses
-  `frontend/src/shared/components/yaml/YamlEditor`; never add another
-  CodeMirror/search/context-menu stack inside a tab. Workflow state (refresh,
-  object identity, permissions, save/cancel, reload/merge, drift, managedFields
-  policy, post-save notices) stays in the object-panel wrapper.
-- Container and node log viewers keep transport-specific wiring in their own
-  shell and share everything else through the
-  [shared viewer shell](../../../docs/workflows/logs/overview.md#shared-viewer-shell).
-- Resource Utilization leases the base domain per
-  [resource-metrics](../../../docs/architecture/resource-metrics.md);
-  object-detail DTO values are fallback only while that domain loads, is
-  unavailable, or is permission denied. Which kinds have panel metrics is the
-  kind's `Metrics` facet; ReplicaSets have none because `namespace-workloads`
-  has no ReplicaSet rows. Embedded Pods tables
-  use the same single base-domain query as main Pods tables (usage joined at
-  serve; freshness from the query payload's `metrics`).
-- Actions and tabs respect permissions/capabilities and surface denial reasons
-  where applicable.
+- Object actions run through the shared `useObjectActionController`
+  (`frontend/src/shared/hooks`), rendered by `ActionsMenu`, as tables and the object map do.
+  It owns execution, permission gating, and every action modal. The panel supplies only
+  lifecycle callbacks and the Node cordon and drain openers. Rejected: a panel-local action
+  reducer, per-action props through `DetailsTab`, and bespoke action modals, which duplicate
+  the controller.
+- YAML viewing and editing uses `frontend/src/shared/components/yaml/YamlEditor`. Never add
+  another CodeMirror stack to a tab.
+- Actions and tabs respect capabilities and show why they are denied.
 
 ## Validation
 

@@ -30,7 +30,7 @@ func (r NamespaceWorkloadReadiness) String() string {
 
 // NamespaceWorkloadTracker is the namespace domain's sync-readiness gate over the cut workload
 // and pod ingest stores. Workload presence itself is read authoritatively from those stores on
-// every build (NamespaceBuilder.namespacesWithWorkloads) — the same projected rows Browse
+// every build (namespaceWorkloadRollupsFromIngest) — the same projected rows Browse
 // reads — so there is no incremental presence map to drift. This gate reports (non-blocking)
 // whether those stores have synced; until they have, a namespace's absence of workloads is
 // reported as not-yet-known rather than as a definitive "no workloads", so the build never has

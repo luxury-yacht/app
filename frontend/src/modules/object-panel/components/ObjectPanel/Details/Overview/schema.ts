@@ -2,8 +2,8 @@
  * frontend/src/modules/object-panel/components/ObjectPanel/Details/Overview/schema.ts
  *
  * Types for the descriptor-driven Overview rendering (X1, Architecture A) plus the coverage helper
- * that backs the runtime drift-check. Presentation lives in the view layer; the Wails-generated
- * per-kind DTO classes stay the data contract.
+ * that backs the drift test. Presentation lives in the view layer; the generated per-kind DTO
+ * interfaces stay the data contract.
  *
  * A schema is an ORDERED list of items so a kind can place its status block, conditional rows, and
  * custom widgets exactly where they belong. The renderer adds only the fixed frame: ResourceHeader

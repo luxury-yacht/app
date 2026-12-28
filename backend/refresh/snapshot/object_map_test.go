@@ -1444,6 +1444,9 @@ func objectMapGatewayAPIFixtureObjects() []runtime.Object {
 	}
 }
 
+// newObjectMapGatewayClient answers each list from its own reactor. The fake's
+// tracker guesses "gatewaies" as the plural of Gateway, so a Gateway handed to
+// NewClientset lists as empty, with no error.
 func newObjectMapGatewayClient(t *testing.T) *gatewayfake.Clientset {
 	t.Helper()
 	client := gatewayfake.NewClientset()

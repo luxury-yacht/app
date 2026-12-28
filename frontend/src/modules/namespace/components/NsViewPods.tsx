@@ -84,7 +84,7 @@ const podMetricsState = (info: PodMetricsInfo | null | undefined) => ({
 });
 
 /**
- * GridTable of pods, used by the Pods view and as a split's lower pane.
+ * GridTable of pods, used by the Pods view and under an open Workloads or Nodes row.
  */
 export const PodsTable: React.FC<PodsTableProps> = React.memo(
   ({

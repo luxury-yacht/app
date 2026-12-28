@@ -47,11 +47,9 @@ resolved placement with a deferred module.
 ## Shared Transient Popups
 
 - Shared dropdown menus render in a body-level portal so table, split-pane,
-  modal, and docked-panel overflow cannot clip them or affect layout. The
-  shared dropdown owns viewport placement, available-height constraints,
-  scroll/resize repositioning, outside-click containment, and popup keyboard
-  registration. Style a portaled menu through `dropdownClassName`, never a
-  trigger ancestor.
+  modal, and docked-panel overflow cannot clip them or affect layout. The shared dropdown
+  owns their placement, outside clicks, and keyboard surface. Style a portaled menu through
+  `dropdownClassName`, never a trigger ancestor.
 - Every selectable dropdown uses the shared `Dropdown`, not a native
   `<select>`, styled only by `styles/components/dropdowns.css`. Consumers may
   size the trigger for their slot but never restyle trigger, menu, options, or
@@ -64,83 +62,52 @@ resolved placement with a deferred module.
 
 ## Multi-select Dropdown Options
 
-- Every multi-select `Dropdown` renders option content through
-  `shared/components/dropdowns/Dropdown/DropdownFilterOption.tsx`: selection is
-  a real checkbox decided in one place. `Dropdown` adds `dropdown-filter-menu`
-  whenever `multiple` is set; consumers never pass it.
-- Never hand-roll `.dropdown-filter-option` / `.dropdown-filter-box` markup
-  (it was once duplicated seven times and drifted). A custom `renderOption`
-  delegates to `DropdownFilterOption` with a rich `label` node.
-- States: `on`, `off`, `required` (on and unchangeable; never explained with an
-  extra word in the row). `plain` drops the control for action rows such as
-  `Select all`. `dimWhenOff` is only for menus where "off" means absent from a
-  view (the GridTable Columns menu); filter menus never set it, since most of
-  their options are off by default.
-- Trigger text comes from `multiSelectFilterTriggerLabel`
-  (`shared/components/dropdowns/multiSelectFilterSelection.ts`): the bare label
-  when everything is selected, else `Label (N)` including `Label (0)`, so an
-  empty selection never looks unfiltered. Column-visibility menus are named
-  `Columns` instead; the GridTable one opens from an icon toolbar button
-  (`iconTrigger`) rather than the value field.
-- Each multi-select row has an `only` shortcut (`enableOnlyAction`, default on)
-  that collapses the selection to that option, revealed on hover or keyboard
-  highlight and reachable via `Alt+Enter`. It is a click region inside the
-  option button, not a nested `<button>`, which would be an invalid
-  `role="listbox"` child and force every menu to `role="dialog"`. It never
-  renders on disabled options or group headers, and is disabled (not hidden)
-  when the option is already the sole selection so rows keep their shape. In
-  the Columns menu it sits left of the anchored drag grip; never swap the grip
-  out for it (that hides the drag affordance exactly while the pointer is on
-  the row). Values that cannot be deselected (required columns) remain.
-- Row-level behavior (drag-to-reorder, per-row affordances) uses `Dropdown`'s
-  `getOptionRowProps`; `renderOptionActions` owns only the trailing slot.
+- Every multi-select `Dropdown` renders option content through `DropdownFilterOption`, which
+  owns the checkbox and its states. A custom `renderOption` delegates to it with a rich
+  `label` node; never hand-roll its markup.
+- A required option is on and cannot be changed. It is never explained with an extra word
+  in the row.
+- `dimWhenOff` is only for menus where "off" means absent from a view (the GridTable
+  Columns menu). Filter menus never set it, since most of their options are off by default.
+- Filter trigger text comes from `multiSelectFilterTriggerLabel`, so an empty selection
+  never looks unfiltered. Columns menus name the hidden count instead.
+- Each row's `only` shortcut (`enableOnlyAction`, default on) collapses the selection to
+  that option; `Alt+Enter` does the same. It is disabled, not hidden, when the option is
+  already the sole selection, so rows keep their shape. In the Columns menu it sits beside
+  the drag grip and never replaces it.
+- Row-level behavior such as drag-to-reorder uses `getOptionRowProps`;
+  `renderOptionActions` owns only the trailing slot.
 
 ## Object-panel Overview rendering (descriptor-driven)
 
 Details → Overview renders from per-kind descriptors; edit a kind's descriptor
-instead of writing a component. Wails-generated `*Details` DTO classes are the
-data contract; descriptors are frontend view-layer code guarded by a runtime
-drift check. Rejected: pushing Overview vocabulary into Go or codegenning
+instead of writing a component. The generated `*Details` DTO interfaces are the
+data contract; descriptors are frontend view-layer code guarded by a drift
+test. Rejected: pushing Overview vocabulary into Go or codegenning
 descriptors from the backend registry — the generated DTO boundary already
 closes the backend↔frontend loop.
 
-Files under `modules/object-panel/components/ObjectPanel/Details/`:
+Everything is under `modules/object-panel/components/ObjectPanel/Details/`:
 
-- `Overview/schema.ts` — `OverviewDescriptor` (ordered `items`:
-  `field | status | widget`, dynamic `label`/`fullWidth`, `mono`,
-  `showSelector`, `OverviewContext`) and `coverageKeys`.
-- `Overview/OverviewRenderer.tsx` — generic renderer owning the frame
-  (`ResourceHeader` top, `ResourceMetadata` bottom); no per-kind logic.
-- `Overview/descriptors/<area>.tsx` — one descriptor per kind, reading the raw
-  DTO by key (`field: keyof DTO`); render fns for complex values,
-  `{kind:'widget'}` for irreducible UI. Panel-only values (hpaManaged, drain,
-  cluster identity) come from the `OverviewContext` argument, not hooks. Use a
-  field's `hidden(dto)` predicate to hide empty rows without layout jitter.
-- `Overview/descriptorRegistry.ts` — maps each payload `detailType` to its
-  descriptor for dispatch and the drift check. Every built-in detail type needs
-  an entry typed against its own DTO (a missing or mistyped descriptor fails
-  typecheck); custom resources resolve by their family facts.
-- `Overview/driftCheck.test.ts` — every field of `new DtoClass({})` must be
-  covered (schema field, `derivedFrom`, status item, widget `consumes`, or
-  `coveredElsewhere`); a new DTO field fails by name until placed.
-- `Overview/GenericOverview.tsx` — fallback for custom/unregistered resources.
-- `objectDetailModel.ts` — builds `activeDetail` (the tagged `ObjectDetail`)
-  plus the sibling sections the panel composes. Each reads one detail type's
-  DTO, never inferred from field presence, because names are overloaded
-  (`rules` on Ingress/Webhook vs RBAC, `containers` on Job, `desiredReplicas`
-  on HPA, `pods` on Node); `objectDetailModel.test.ts` locks those exclusions.
-  - Presentation sections (Containers, container names, ConfigMap/Secret data,
-    RBAC rules, Namespace finalization) are declared per detail type in
-    `DETAIL_DERIVATIONS`.
-  - Sections a kind has because of a kind facet (active pods, scale replicas,
-    port-forward availability, suspend state, owned Jobs) are mapped types over
-    `DetailTypesWhere<…>` from `shared/kinds/kindFacets`, so they must cover
-    exactly the detail types whose kind has the facet. Change the facet in the
-    kind's backend descriptor, then add or remove the accessor TypeScript asks
-    for.
-- The object-details payload is `{…} & ObjectDetail`: `detailType` selects the
-  generated `ObjectDetailTypes` DTO of `details`. Consumers narrow on
-  `detailType` or index a tag-keyed table; they never cast `details`.
+- `Overview/OverviewRenderer.tsx` owns the frame and holds no per-kind logic. A descriptor
+  (`Overview/descriptors/<area>.tsx`) lists a kind's rows, reads the raw DTO by key, and
+  takes values that are not on the DTO from its `OverviewContext` argument, because it is
+  not a component. A widget it renders may use hooks. Hide an empty row with the field's
+  `hidden(dto)`, which avoids layout jitter.
+- `Overview/descriptorRegistry.ts` maps each payload `detailType` to its descriptor. A
+  missing or mistyped one fails typecheck. Custom resources resolve by their family facts,
+  then fall back to `GenericOverview.tsx`.
+- `Overview/driftCheck.test.ts` fails by name for a DTO field no descriptor accounts for.
+  List a field shown elsewhere, or deliberately not shown, in `coveredElsewhere`.
+- `objectDetailModel.ts` builds the sibling sections. A section is declared per detail type,
+  never inferred from field presence, because names are overloaded across kinds (`rules` on
+  Ingress and on Role, `pods` on Node).
+  - Presentation sections are declared in `DETAIL_DERIVATIONS`.
+  - A section a kind has because of a kind facet must cover exactly the detail types with
+    that facet. Change the facet in the kind's backend descriptor, then add or remove the
+    accessor TypeScript asks for.
+- Consumers narrow the payload on `detailType` or index a tag-keyed table; they never cast
+  `details`.
 
 Per-kind parity lives in each `*Overview.test.tsx`, which renders
 `OverviewRenderer(descriptor, dto)` directly.

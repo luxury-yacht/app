@@ -14,18 +14,12 @@ live in [large data](../architecture/large-data.md#table-modes).
   one page with no other page omits it too; the continue token, not the count,
   proves another page.
 - Complete or explicitly partial local row sets may use `localPagination` for
-  presentation paging, never combined with external `paginationControls`.
-  `GridTable` applies it after local filter and sort, shows an exact filtered
-  range and total, and keeps Download scoped to every locally matching row. It
-  does not change the table mode. The page index is transient: it resets when
-  filter, sort, scope, or page size changes (committing page one, so returning
-  to an earlier filter or sort cannot restore its old page) and clamps when the
-  filtered result shrinks.
-- A view's own footer facts (the Cost views' totals) go in `renderFooterSummary`,
-  which sits on the left of the footer so pagination keeps the right. GridTable
-  builds it from every row the filters keep, across all pages, so totals follow
-  the filters. A summary shows the footer even when there is nothing to page,
-  at the footer's usual height.
+  presentation paging, never combined with external `paginationControls`. It does not change
+  the table mode, and Download still covers every locally matching row. The page index is
+  transient: it resets when filter, sort, scope, or page size changes.
+- A view's own footer facts (the Cost views' totals) go in `renderFooterSummary`, built from
+  every row the filters keep, across all pages. A summary shows the footer even when there
+  is nothing to page.
 - Rows-per-page is persisted table state under the same cluster/view/namespace
   key as sort, filters, widths, and visibility, validated against the table's
   supported page-size options.
@@ -39,17 +33,11 @@ object-panel related lists) renders through one controller:
   (`frontend/src/modules/resource-grid/ResourceInventoryTable.tsx`) takes a
   normalized `source` plus `gridTableProps` and owns the loading boundary,
   refresh overlay, settled-empty state, and partial banner. It is the only
-  sanctioned direct `GridTable` consumer for resource data. While rendering live
-  source rows it passes the binding-owned row order to `GridTable` so local
-  sorting survives; cached replay rows substituted during a transient empty
-  refresh take precedence because the live binding has no rows to order.
-- `useResourceInventoryTable` / `deriveResourceInventoryRenderState`
-  (`useResourceInventoryTable.ts`) projects source lifecycle into a display
-  status (`initializing`, `loading`, `refreshing`, `ready`, `degraded`,
-  `empty`, `blocked`, `error`). Empty comes from lifecycle, never
-  `rows.length`: a refresh transiently reporting zero rows is `loading`, and a
-  settled zero-row partial envelope is `degraded` with its partial reason, not
-  the view's "No X found" copy. Do not reintroduce these checks in a view.
+  sanctioned direct `GridTable` consumer for resource data.
+- `useResourceInventoryTable` turns the source's lifecycle into what the table shows. Empty
+  comes from lifecycle, never `rows.length`: a refresh that briefly reports zero rows is
+  `loading`, and a settled zero-row partial result is `degraded` with its reason, not the
+  view's "No X found" copy. Do not reintroduce these checks in a view.
 
 ### Source adapters
 
@@ -62,7 +50,7 @@ adapters; there is no third shape:
   `partialLabel`; a producer-reported truncation surfaces as `Local Partial`.
 - `backendQuerySource`: catalog/backend query results (Browse, Custom). The
   typed wrappers (`useQueryBackedClusterResourceGridTable` /
-  `useQueryBackedNamespaceResourceGridTable`) build the same shape inline and
+  `useQueryBackedNamespaceResourceGridTable`) call it and
   return `{ source, gridTableProps, favModal }`; read rows, loading, and error
   from `source`.
 
@@ -97,8 +85,6 @@ boundary, unmounting the filter input and stealing focus mid-typing.
 ### Enforcement
 
 `shared/components/tables/persistence/gridTableViewRegistry.contract.test.ts`
-rejects any un-allowlisted direct `<GridTable>`, any resource-grid call missing
-a table mode, any `source` built outside the sanctioned adapters, and stale
-allowlist entries. The only classified non-resource exceptions are
-object-scoped events (`EventsTab`, still controller-driven through
-`boundedRowsSource`) and parsed logs (`ParsedLogTable`).
+rejects a resource-grid call without a table mode, a direct `<GridTable>` or a `source`
+built outside the adapters that is not on its allowlist, and stale allowlist entries.
+`DIRECT_GRIDTABLE_USAGE_EXCEPTIONS` there lists each non-resource exception with its reason.

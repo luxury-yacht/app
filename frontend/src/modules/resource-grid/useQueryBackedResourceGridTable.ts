@@ -500,8 +500,7 @@ function useRequiredAnchorLifetime(
 }
 
 // Builds the shared result for both scopes: the pagination footer (query scope
-// only) plus the normalized controller source (typed query source when enabled,
-// bounded local source otherwise).
+// only) plus the normalized controller source.
 function useQueryBackedGridResult<
   TPayload extends TypedQueryPayload,
   TRow extends ResourceGridTableRow,

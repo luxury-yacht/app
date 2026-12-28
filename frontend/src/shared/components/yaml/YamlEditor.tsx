@@ -91,7 +91,7 @@ const DEFAULT_SEARCH_STATE: YamlSearchState = {
 };
 
 // Reads "current/total", like the object map's search count; an en dash takes
-// the current match's place while the selection is on no match.
+// the current match's place until there is one.
 const searchCountLabel = (summary: SearchMatchSummary | null): string | null => {
   if (!summary) {
     return null;

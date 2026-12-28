@@ -26,7 +26,7 @@ interface MetricsTabProps {
   objectData: ObjectPanelRef | null;
   /** The panel's object details: utilization values until live metrics arrive. */
   detail: ObjectDetail | null | undefined;
-  /** The panel is visible (any of its tabs); the tab reads and leases only while it is. */
+  /** The panel is visible (any of its tabs); the tab reads samples only while it is. */
   isPanelOpen: boolean;
   /** Whose collected samples to chart (the backend panel metrics buffer). */
   panelId: string;
@@ -133,8 +133,7 @@ function MetricsContent({
   const autoRefresh = usePreference('autoRefreshEnabled');
   const utilization = useUtilizationData({ objectData, detail });
   const series = usePanelMetricSeries(objectData.clusterId, panelId, isPanelOpen);
-  // The panel's collector (ObjectPanel) holds the metrics lease and refetches on signals; the tab
-  // only reads, so a doorbell is not fetched once per reader.
+  // The panel's collector (ObjectPanel) holds the metrics lease; the tab only reads the store.
   const live = useResourceMetrics(objectData, false);
   const error =
     (live.status === 'error' ? live.error : null) ?? live.metrics?.freshness?.lastError ?? null;

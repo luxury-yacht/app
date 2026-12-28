@@ -19,11 +19,13 @@ type partitionReadinessReporter interface {
 // a deadline-degraded store settled without data, and a baseline restored from
 // spill reports Unavailable once the permission filter skips its source.
 func ingestRowsComplete(source partitionReadinessReporter, gvr schema.GroupVersionResource, namespace string) bool {
-	if source == nil {
-		return false
-	}
+	return source != nil && partitionsComplete(source.PartitionReadinessFor(gvr), namespace)
+}
+
+// partitionsComplete is ingestRowsComplete over partitions already read.
+func partitionsComplete(partitions []ingest.PartitionReadiness, namespace string) bool {
 	covered := false
-	for _, part := range source.PartitionReadinessFor(gvr) {
+	for _, part := range partitions {
 		if namespace != "" && part.Namespace != "" && part.Namespace != namespace {
 			continue
 		}

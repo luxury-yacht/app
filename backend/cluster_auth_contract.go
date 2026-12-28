@@ -1,5 +1,5 @@
 /*
- * backend/cluster_auth.go
+ * backend/cluster_auth_contract.go
  *
  * Per-cluster authentication state management.
  * Handles auth failures and recovery independently for each cluster,

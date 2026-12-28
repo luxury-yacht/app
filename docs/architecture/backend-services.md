@@ -12,19 +12,15 @@ ordering in [application-lifecycle.md](application-lifecycle.md).
   and registers only that service.
 - `ApplicationRuntime` is a reference-only result: owner pointers for bootstrap
   wiring, no behavior or mutable state; no owner may retain it.
-- `NewApplicationRuntime` creates each stateful owner once through a dependency
-  constructor: never an empty owner filled afterward or a post-construction
-  `Configure`/`Bind`. `RefreshCoordinator` and `WorkspaceCoordinator` reject
-  incomplete dependency graphs rather than build substitutes; tests use the
-  shared owner fixtures instead of weakening constructors. Update configuration
-  and the peer-window creation callback are construction inputs, never set
-  afterward.
+- `NewApplicationRuntime` creates each stateful owner once, complete: never an empty
+  owner filled afterward, or a later `Configure`/`Bind`. `RefreshCoordinator` and
+  `WorkspaceCoordinator` reject an incomplete dependency graph rather than build
+  substitutes. Tests use the shared owner fixtures
+  instead of weakening constructors.
 - `DesktopService` owns Wails command names, generated-binding reachability, the
-  `/api/v2` entry point, and lifecycle delegation, but no behavior. Each of its
-  command interfaces maps to one owner (`DesktopShell` serves both
-  desktop-shell and panel-window commands); HTTP and lifecycle are separate
-  collaborators. Owners are not Wails-bound and need no `//wails:ignore`.
-  Command-to-owner table: [data-access.md](data-access.md#wails-command-boundary).
+  `/api/v2` entry point, and lifecycle delegation, but no behavior. Owners are not
+  Wails-bound, so they need no `//wails:ignore`. Transport rules:
+  [data-access.md](data-access.md#wails-command-boundary).
 
 Five bind-once ports resolve construction-order edges:
 
@@ -42,29 +38,32 @@ not general back-pointers or a license for later rewiring.
 
 ## Owner map
 
-Includes internal-only owners that hold state or cross-owner sequencing.
+`internal/bootstrap/composition.go` wires the owners that serve commands into
+`DesktopService`; the others are internal.
 
 | Owner | Responsibility |
 | --- | --- |
 | `ApplicationLifecycle` | Service startup/shutdown, runtime readiness, process context, ordered owner lifecycle |
-| `DesktopShell` | Concrete Wails application/window/menu/dialog/clipboard/event/screen access; unpersisted process-wide sidebar, diagnostics-panel, and Application Logs visibility for macOS menu projection |
+| `DesktopShell` | Concrete Wails application/window/menu/dialog/clipboard/event/screen access, local folder listing, CSV and log saves, native panel windows; unpersisted process-wide panel visibility for the macOS menu |
 | `DesktopService` | Wails transport signatures and delegation only |
 | `FavoritesService` | Favorites persistence and ordering |
-| `UIStateStore` | Persisted grid and cluster-tab UI documents only; never live visibility flags |
-| `PreferencesService` | `settings.json`, themes, zoom, search paths, coalesced lazy loading |
+| `NamedWorkspaceService` | Named workspaces: save, open, list, rename, and delete; stored by `UIStateStore` |
+| `UIStateStore` | Persisted grid, cluster-tab, and named-workspace documents; never live visibility flags |
+| `PreferencesService` | `settings.json`, themes, zoom, stored search paths, cost providers, coalesced lazy loading |
 | `SettingsEffectDispatcher` | Stateless post-commit routing to write-only runtime sinks ([effects](app-preferences.md#loading-and-runtime-effects)) |
 | `ErrorReportingService` | Reporter configuration and installation registration |
 | `AppLogService` | Process log buffer and log commands |
 | `UpdateCoordinator` | Update checks, download, staging, reconciliation, skip state, restart |
-| `ClusterAttentionService` | Attention rules, persistence transactions, live targets, its lock |
+| `ClusterAttentionService` | Attention and Best Practices ignore rules, persistence transactions, live targets, its lock |
 | `ClusterWorkspaceProjection` | Replayable health, namespace-scope revisions, aggregate workspace revision |
 | `ClusterRuntimeManager` | Kubeconfig discovery, clients, auth/recovery, transport health, API metrics, client rate limits |
 | `RefreshCoordinator` | Per-cluster refresh/catalog lifecycles, HTTP/streams, publication, governor/spill state, global log limiter |
-| `WorkspaceCoordinator` | Peer selections, serialized selection mutations, namespace-scope rebuilds, foreground demand, workspace assembly |
+| `WorkspaceCoordinator` | Peer selections, serialized selection mutations, search-path changes, namespace-scope rebuilds, foreground demand, workspace assembly |
 | `ResourceGateway` | Request-shaped resource reads/actions, permission and response caches, YAML, details, logs |
+| `NodeCostService` | Public AWS, Azure, and GCP compute estimates for a node or a cluster-wide report |
 | `PanelMetricsService` | Open object panels' in-memory metric samples, dropped when the panel directory reports the panel closed |
 | `nodemaintenance.Store` | Cluster-keyed node-drain jobs, cancellation handles, bounded history, its lock |
-| `OperationsCoordinator` | Shell, port-forward, drain-operation registration, active-operation registry, cleanup |
+| `OperationsCoordinator` | Shell, port-forward, container file copy, drain-operation registration, active-operation registry, cleanup |
 | `DataManagementCoordinator` | Import/export and owner-directed live Factory Reset ([sequence](application-lifecycle.md#factory-reset)) |
 | `ContainerLogsSelectionPolicy` | Shared per-scope container-log selection limit |
 | `PermissionFetchPolicy` | Shared SSRR fetch-concurrency limit |
@@ -73,11 +72,8 @@ Includes internal-only owners that hold state or cross-owner sequencing.
 
 Dependencies point toward capabilities, never back to the composition root:
 
-- `DesktopService` delegates to its command owners, `ApplicationLifecycle`,
-  and the refresh HTTP handler; no owner calls back into it (outputs such as
-  events, DTOs, HTTP, and streams cross the transport without such a call).
-- `ApplicationLifecycle` orders owners at startup and shutdown without absorbing
-  their state.
+- No owner calls back into `DesktopService`. `ApplicationLifecycle` orders owners at
+  startup and shutdown without absorbing their state.
 - `WorkspaceCoordinator` sequences `ClusterRuntimeManager` and
   `RefreshCoordinator`. Cluster Runtime publishes typed intents to an
   owner-local queue whose single consumer is Workspace; it never calls
@@ -103,13 +99,10 @@ Dependencies point toward capabilities, never back to the composition root:
 
 ## Source placement
 
-- Production files are named for their owner or a dependency contract and hold
-  one state owner's methods; cross-owner workflows belong to the sequencing
-  coordinator.
-- `application_runtime_contract_test.go` enforces owner-oriented filenames,
-  single-owner files, no owner embedding, interface-only cross-owner fields,
-  composition-only `app.go`, and no post-construction configuration. Do not
-  swap these guards for exact method or field counts.
+Production files are named for their owner and hold one state owner's methods;
+cross-owner workflows belong to the sequencing coordinator.
+`application_runtime_contract_test.go` enforces this and the composition rules above. Do
+not swap its guards for exact method or field counts.
 
 ## Placing new behavior
 
@@ -123,12 +116,3 @@ Dependencies point toward capabilities, never back to the composition root:
    would create a cycle.
 5. Route runtime preference changes through a write-only settings-effect sink
    ([app-preferences](app-preferences.md#loading-and-runtime-effects)).
-
-## Detailed contracts
-
-- Commands, resources, bindings, settings: [data-access.md](data-access.md)
-- Cluster/workspace direction: [multi-cluster.md](multi-cluster.md)
-- Refresh ownership and projections: [refresh-system.md](refresh-system.md)
-- Namespace-scope sequencing: [namespace-scope.md](namespace-scope.md)
-- Operations and cleanup: [operation-lifecycle.md](../workflows/operation-lifecycle.md)
-- Permissions and caches: [permissions.md](permissions.md)

@@ -171,7 +171,7 @@ type LogLevelDropdownProps = {
   dispatch: React.Dispatch<LogViewerAction>;
 };
 
-// Turns the level markers on warning and error lines on or off; it sits with the
+// Turns the level markers on debug, warning, and error lines on or off; it sits with the
 // menu's All and None actions and keeps the menu open.
 const LevelMarkersToggle = ({
   showLevelMarkers,

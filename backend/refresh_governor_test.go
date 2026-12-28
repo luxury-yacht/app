@@ -15,6 +15,7 @@ import (
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
@@ -76,6 +77,10 @@ func (s *coldPreparationNamespaceSource) RawHasSyncedFor(gvr schema.GroupVersion
 
 func (s *coldPreparationNamespaceSource) PermissionSkippedFor(schema.GroupVersionResource) bool {
 	return false
+}
+
+func (s *coldPreparationNamespaceSource) PartitionReadinessFor(schema.GroupVersionResource) []ingest.PartitionReadiness {
+	return nil
 }
 
 func (s *coldPreparationNamespaceSource) CatalogRows(schema.GroupVersionResource) []interface{} {
