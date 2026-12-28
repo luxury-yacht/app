@@ -373,8 +373,10 @@ type namespaceQuotaNotifierSink struct {
 func (s namespaceQuotaNotifierSink) UpsertBundle(ingest.Bundle)     { s.notifier.QuotaChanged() }
 func (s namespaceQuotaNotifierSink) DeleteBundle(ingest.Bundle)     { s.notifier.QuotaChanged() }
 func (s namespaceQuotaNotifierSink) ReplaceBundles([]ingest.Bundle) { s.notifier.QuotaChanged() }
-func (s namespaceQuotaNotifierSink) BeginRelist(string)             {}
-func (s namespaceQuotaNotifierSink) EndRelist(string)               { s.notifier.QuotaChanged() }
+func (s namespaceQuotaNotifierSink) BeginRelist(string) {
+	// Row changes arrive one by one and are debounced; only EndRelist adds one.
+}
+func (s namespaceQuotaNotifierSink) EndRelist(string) { s.notifier.QuotaChanged() }
 
 type namespaceBuildInputs struct {
 	meta              ClusterMeta
