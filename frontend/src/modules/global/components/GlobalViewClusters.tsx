@@ -84,12 +84,12 @@ const GlobalClusterOverviewOwner: React.FC<GlobalClusterOverviewOwnerProps> = ({
   return null;
 };
 
-/** What a cluster that fails its health checks shows instead of its last state. */
-const FAILED_HEALTH_CONNECTION: Partial<Record<ClusterLifecycleState, string>> = {
-  ready: 'Connection degraded',
-  degraded: 'Connection degraded',
-  loading_slow: 'Reconnecting',
-};
+/** The states a failed health check outranks: the cluster shows as reconnecting instead. */
+const FAILED_HEALTH_OUTRANKS: ReadonlySet<ClusterLifecycleState | undefined> = new Set([
+  'ready',
+  'degraded',
+  'loading_slow',
+]);
 
 const connectionFor = (
   lifecycle: ClusterLifecycleState | undefined,
@@ -103,9 +103,8 @@ const connectionFor = (
   if (recovering || lifecycle === 'reconnecting') {
     return 'Reconnecting';
   }
-  const failedHealth = health === 'degraded' && lifecycle && FAILED_HEALTH_CONNECTION[lifecycle];
-  if (failedHealth) {
-    return failedHealth;
+  if (health === 'degraded' && FAILED_HEALTH_OUTRANKS.has(lifecycle)) {
+    return 'Reconnecting';
   }
   switch (lifecycle) {
     case 'ready':

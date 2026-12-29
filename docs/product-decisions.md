@@ -28,9 +28,9 @@ Do not propose these again unless the reason changes.
 
 | Idea | Why not |
 | --- | --- |
-| Scanner for deprecated or removed APIs (November 2026) | Live objects do not say which API version applied them. Helm-only coverage was too narrow, and full coverage meant changing the intake of every kind for a few upcoming removals. |
+| Scanner for deprecated or removed APIs (November 2026) | Helm-only coverage was too narrow. Live objects record the version in `managedFields` and the last-applied annotation, but intake drops both, so full coverage meant changing the intake of every kind for a few upcoming removals. |
 | Choosing a namespace in the header or as a sidebar scope instead of the namespace tree, or adding a filter and pins to the tree (September 2026) | All three were prototyped; none was an improvement. |
-| Stale-data banners, tab badges, or dimmed tables when a cluster is unreachable (June 2026) | Inside a cluster's own views the header indicator is the only signal, and tables keep their last data. An authentication failure is different and has its own overlay. |
+| Stale-data banners, tab badges, or dimmed tables when a cluster is unreachable (June 2026); a word, chip, or different shape in the header (December 2026) | Inside a cluster's own views the header indicator is the only signal, and tables keep their last data. Its color shows that there is a problem, and hovering explains it. An authentication failure is different and has its own overlay. |
 | Always-visible checkboxes, or batch actions in the toolbar (November 2026) | Batch work is rare, so at rest it gets one toolbar button. |
 | A Verbs column in API Resources, or a summary of kinds in Browse (November 2026) | Browse lists objects, not descriptions of kinds. API Resources describes kinds, in one table without verbs. |
 | A notice on every table that names the namespaces it could not read (December 2026) | Ordinary tables report whole kinds only. Best Practices names namespaces because its findings depend on them. |

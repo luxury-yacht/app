@@ -55,7 +55,7 @@ Rules:
   `invalid`, or a probe rejected by the cluster), with one message and a
   next-recheck countdown. Connectivity recovery shows as "Reconnecting" in the
   connectivity indicator, as does a cluster whose data services cannot start, or
-  whose data is overdue while its health checks fail.
+  whose health checks fail, unless its data is still loading on time.
 - Recovery probes always build a fresh client from kubeconfig, never through the
   cluster's wrapped transport, which blocks requests while auth is not valid.
 - Expected auth and connectivity outcomes stay in the local log and lifecycle

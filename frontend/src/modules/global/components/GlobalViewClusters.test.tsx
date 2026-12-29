@@ -153,7 +153,7 @@ describe('GlobalViewClusters', () => {
       health,
       lifecycle: backend.ClusterLifecycleState.ClusterStateLoading,
     });
-    expect(cellText('alpha', 'connection')).toBe('Connection degraded');
+    expect(cellText('alpha', 'connection')).toBe('Reconnecting');
     expect(cellText('beta', 'connection')).toBe('Loading');
     await app.setClusterState(beta, {
       health,

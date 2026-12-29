@@ -34,6 +34,9 @@ are in [product decisions](product-decisions.md).
   panel ([dockable-panels](frontend/dockable-panels.md); #401).
 - **App preferences:** one typed store (#400), with keys, defaults, and bounds generated from
   Go ([app-preferences](architecture/app-preferences.md); #405).
+- **Theme editing in Settings:** edits show over the saved theme until their saves finish or
+  fail. Then the saved theme shows again, with any change from another window
+  ([app-preferences](architecture/app-preferences.md#saved-themes-and-window-colors); #435).
 - **Frontend tests:** app state owners run for real through `installAppStateHarness()`, and a
   Biome plugin rejects mocking one ([harness](frontend/test-harness.md); #403).
 
@@ -46,8 +49,9 @@ are in [product decisions](product-decisions.md).
   reintroduce a composition-root lock.
 - **Cluster lifecycle state machine:** already central in `cluster_lifecycle.go`. What is
   left is a few inline `authManager.IsValid()` checks that could read that state.
-- **One context or cancellation hub:** the separate hierarchies are intentional. What is left
-  is cancelling in-flight recovery and catalog callbacks during shutdown.
+- **One context or cancellation hub:** the separate hierarchies are intentional. Shutdown
+  already cancels authentication recovery and the object catalogs. It leaves a running login
+  check behind on purpose, because a login helper cannot be interrupted.
 - **Permission cache unification:** SSAR booleans, SSRR rules, and transient GET deduplication
   serve different consumers. Only their background-refresh boilerplate could be shared.
 - **Table configuration schema:** `useGridTablePersistence`, `useGridTableBinding`, and
@@ -69,8 +73,6 @@ are in [product decisions](product-decisions.md).
   tests already enforce ownership, and the generated Wails binding anchor must stay there.
 - **Memory tiering (governor, spill, Cold mmap serving; 2026-10-19):** complex but
   deliberate; no evidence of a cost was found.
-- **Appearance live preview:** palette, accent, and link controls keep their drafts, so a
-  failed save or another window's change shows only after a light/dark switch. Declined.
 
 ## Trigger-gated
 
