@@ -37,8 +37,9 @@ scoped `AGENTS.md`. Also look for:
 - a refresh domain whose metadata, timing, registration, diagnostics, and tests disagree;
 - rows, totals, or page metadata carried on a resource stream, which may only signal a change;
 - links or navigation rebuilt from a kind and name instead of `ResourceLink.ref`;
-- a denied domain that disappears or reads as an empty success. Menus and tabs leave denied
-  actions out on purpose ([permissions](../../../docs/architecture/permissions.md));
+- a denied domain that disappears or reads as an empty success. What is left out on purpose and
+  what stays visible with a reason is in
+  [permissions](../../../docs/architecture/permissions.md#object-actions);
 - YAML read, save, or merge that loses the cluster or GVK identity.
 
 ## Stateful and concurrent changes
@@ -66,10 +67,13 @@ tests plus the affected frontend lifecycle tests. Broad frontend changes also ne
 `mise exec -- wails3 task qc:knip`.
 
 A "ready" verdict requires the root final gate plus `git diff --check` and
-`git status --short`. Documentation and comment-only branches may skip `qc:prerelease`, not
-the other two, and run `mise exec -- wails3 task qc:docs` when Markdown changed. If the gate
-fails or cannot run, report the exact command and first concrete failure, and do not call the
-branch ready.
+`git status --short`. In a read-only review, run the tasks `qc:prerelease` lists in
+`Taskfile.yml` one by one without `qc:lint-fix`, which rewrites frontend files. `qc:lint` runs
+the same checks without writing, and its failures are findings.
+
+Documentation and comment-only branches may skip `qc:prerelease`, not the other two, and run
+`mise exec -- wails3 task qc:docs` when Markdown changed. If the gate fails or cannot run, report
+the exact command and first concrete failure, and do not call the branch ready.
 
 ## Output
 

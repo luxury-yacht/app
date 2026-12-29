@@ -1,11 +1,11 @@
 ---
 name: draft-release-notes
-description: Generate release notes from git log since last tag, following [Keep a Changelog](https://keepachangelog.com) and project conventions
+description: Generate release notes from the pull requests and changes since the last tag, following [Keep a Changelog](https://keepachangelog.com) and project conventions
 ---
 
 # Release Notes
 
-Draft the unreleased notes in [pending.md](../../../docs/release/pending.md) from commits since
+Draft the unreleased notes in [pending.md](../../../docs/release/pending.md) from what changed since
 the last tag. The release inserts that file verbatim below its own heading and version lines, so
 it holds only category sections and bullets: no version, date, or release heading.
 
@@ -18,8 +18,12 @@ it holds only category sections and bullets: no version, date, or release headin
    `git show <from-tag>:docs/release/pending.md`. If they are identical, they belong to the
    tagged release: start a fresh file. Otherwise the entries are unreleased: keep their
    wording and merge into them.
-2. **Read commits** with `git log <range> --oneline`. When a message is unclear, read the
-   change to find its user-visible effect.
+2. **Find what changed.** Commit titles only locate it: many say "wip" or "Bug fixes".
+   - `git log <range> --oneline` gives the merged PR numbers. Read each with
+     `gh pr view <number> --json title,body`, and the open PR of an unmerged branch too.
+   - For commits without a PR, and when `gh` cannot reach GitHub, read the diff.
+   - Check each user-visible claim against the diff, and look there for changes no description
+     mentions. A description can be older than the final code.
 3. **Sort** into `### Added`, `### Changed`, `### Deprecated`, `### Removed`, `### Fixed`, and
    `### Security`, in that order and only when a section has entries. Never leave out a
    deprecation, removal, or breaking change.

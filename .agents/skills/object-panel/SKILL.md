@@ -43,9 +43,10 @@ path crosses that boundary.
   the controller.
 - YAML viewing and editing uses `frontend/src/shared/components/yaml/YamlEditor.tsx`. Never add
   another CodeMirror stack to a tab.
-- Menu items, and the Shell and container Logs tabs, are left out when denied
-  ([permissions](../../../docs/architecture/permissions.md)). A control inside a tab stays
-  visible and says why it is unavailable: Edit YAML, Remove finalizer, and debug containers.
+- Menu items, and the Shell and container Logs tabs, are left out when denied. A control inside
+  a tab stays visible and says why it is unavailable: Edit YAML, Remove finalizer, and debug
+  containers. Give it fallback text; the reason can be empty
+  ([permissions](../../../docs/architecture/permissions.md#object-actions), with a known gap).
 
 ## Validation
 

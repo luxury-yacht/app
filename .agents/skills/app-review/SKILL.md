@@ -39,7 +39,8 @@ preference, or a speculative rewrite.
 Each finding gives the current structure with file references, its breadth as counts or an
 inventory, the concrete failure or recurring cost, what the change removes or centralizes,
 and the tests, docs, and skills it affects. Rank by user-facing safety, breadth, change
-frequency, and what it unlocks. When the user asks for three areas, return exactly three.
+frequency, and what it unlocks. When the user asks for a number of areas, treat it as a
+maximum: if fewer hold up, return those and say so.
 
 A requested plan is one temporary `docs/plans/<topic>.md` per independent area, with target
 model, non-goals, inventory, phased checklist, open questions, and validation. Once

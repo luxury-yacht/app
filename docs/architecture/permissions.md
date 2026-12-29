@@ -100,6 +100,14 @@ handling of a denial:
   | Open Logs | get on Pod `log`; none for a node |
   | Open Events | none |
 
+  The panel's Shell and container Logs tabs are left out too. Inside an open tab a denied
+  control stays visible and says why: the YAML tab's Edit button, Remove finalizer, and
+  starting a debug container. Kubernetes sends no reason with a plain denial, so such a
+  control needs its own fallback text, as Remove finalizer has. **Known gap:** without a
+  reason the Edit button disappears and starting a debug container stays enabled. That
+  happens when a SelfSubjectAccessReview answers: always for cluster-scoped objects, and for
+  namespaced ones when the rules review fails or is incomplete.
+
   Exec and log checks are namespace-level, so a role granting them only through
   `resourceNames` shows the tab but not the menu item. Open Shell never starts a
   session. The panel's own Actions menu has none of the four that open a tab.

@@ -7,12 +7,11 @@ description: Scan the Go backend or the React/TypeScript frontend for security, 
 
 Scan one layer, present up to 5 concrete findings ranked security >
 stability > performance > simplicity, wait for the user to pick one (or ask for
-a rescan of another area), then fix only that one. Never pad the list: when fewer
+a rescan of another area), then fix only what they pick. Never pad the list: when fewer
 hold up, say how many files you scanned and present those.
 
 When the user asks to simplify code instead of looking for problems, skip the scan and
-follow [simplification](references/simplification.md). It covers the code they name, or
-the recently modified code when they name none.
+follow [simplification](references/simplification.md).
 
 `/improve <backend|frontend> [area]` takes an optional focus area; without one,
 scan the layer broadly. If the request does not make the layer clear, ask.
@@ -27,6 +26,17 @@ bugs) or high line counts.
 
 For each finding, note its effects on the other layer.
 
+## Check each candidate
+
+A checklist match is a candidate, not a finding. Before presenting it:
+
+- Trace it in the code to what triggers it: the input, state, or event, and the path from there
+  to the failure. For performance, show that the path runs often or on large data. For
+  simplicity, show what the code costs a reader or the next change.
+- Look for what already prevents it: a caller's guard, a type, a test, or a comment or doc that
+  makes it deliberate.
+- Drop it when you cannot find a trigger. When one part stays unchecked, say which.
+
 ## Present
 
 List findings in priority order, then by impact within a tier:
@@ -34,7 +44,8 @@ List findings in priority order, then by impact within a tier:
 ```
 N. **[SECURITY|STABILITY|PERFORMANCE|SIMPLICITY] Category — file:line**
    One-line description of the issue.
-   Impact: What could go wrong / what improves.
+   Trigger: What makes it happen, or for simplicity what it costs.
+   Impact: What goes wrong then / what improves.
    [Cross-boundary: effect on the other layer, if any]
 ```
 

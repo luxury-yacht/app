@@ -4,8 +4,12 @@ Adapted from the
 [Claude Code Simplifier plugin](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md).
 
 Reduce complexity without changing behavior. The goal is faster comprehension, not fewer
-lines. Default to recently modified code. For a repository-wide effort, use the
-[app-review skill](../../app-review/SKILL.md) to choose the areas first.
+lines. For a repository-wide effort, use the [app-review skill](../../app-review/SKILL.md) to
+choose the areas first.
+
+Cover the code the user names. When they name none, cover only what you changed in this
+session, and if that is nothing, ask. Other recent edits, uncommitted ones above all, may be
+someone's unfinished work.
 
 Leave alone code that is already clear, code you do not yet understand, a hot path where the
 simpler form is measurably slower, and a module about to be rewritten.

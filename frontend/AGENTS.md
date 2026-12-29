@@ -50,7 +50,7 @@ Read the matching route only when that contract changes:
 | YAML editor mechanics | [YAML editor](../docs/frontend/yaml-editor.md) |
 | Log viewers | [logs router](../docs/workflows/logs/overview.md) |
 | Object map | [object map](../docs/workflows/object-map.md) |
-| Storybook stories | [new-story skill](../.agents/skills/new-story/SKILL.md) |
+| Storybook stories, or design options to pick from | [new-story skill](../.agents/skills/new-story/SKILL.md) |
 
 ## CSS
 
