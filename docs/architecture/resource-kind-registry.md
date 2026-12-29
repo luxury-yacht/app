@@ -10,8 +10,10 @@ no subsystem spells out kind names for dispatch.
   `resourcekind.Identity`) and `resources/<kind>/descriptor.go` (its
   `kindspec.Descriptor`: identity plus every typed facet), registered as one
   entry in `kindregistry.All`.
-- Adding or changing a kind edits only `resources/<kind>/` and that entry. If a
-  dispatch path forces you to name a kind elsewhere, fix the generic mechanism.
+- Dispatch comes only from that entry. If a dispatch path forces you to name a kind
+  elsewhere, fix the generic mechanism. A new kind also needs a row in each data table
+  below that applies to it; the
+  [add-resource skill](../../.agents/skills/add-resource/SKILL.md) has the steps.
 - Registry-driven surfaces: object catalog (ingest collection and sinks),
   resource-stream, snapshot stream-summary, object-map (collectors + edges), App
   bindings + generated detail dispatch, response-cache invalidation, container-log
@@ -68,9 +70,25 @@ links) is a separate concern: [shared-resource-model.md](shared-resource-model.m
 
 A subsystem may name a kind only when the kind name *is* the data, not a
 dispatch shortcut: cross-kind relationships (e.g. a workload→ConfigMap edge),
-per-kind operations (scale/rollback/port-forward), the documented bespoke
-streaming paths (workload metrics, HPA), Go type switches over shared leaf
-types, and tests. Any other new occurrence violates this contract.
+the kinds that stream through their own paths instead of a stream descriptor
+(listed at `TestStreamDescriptorKindsDoNotDrift`), Go type switches over shared
+leaf types, tests, and data tables such as these:
+
+- `BuiltinResources` and `builtin-resource-identities.json`, which a test keeps equal;
+- `refresh-domain-contract.json` and the domain that serves the kind's table;
+- the permission lists in `refresh/domainpermissions/spec.go`, `permissionSpecs.ts`, and
+  `objectaction/catalog.go`;
+- the kinds a Best Practices check (`bestpractices/checks.go`) or an Attention rule
+  (`refresh/snapshot/cluster_attention_policy.go`) applies to;
+- `streamingResourcePriority` in `objectcatalog/service.go`.
+
+Dispatch by kind name anywhere else violates this contract. Scale,
+restart, rollback, and port-forward are descriptor facets, so they never name a
+kind; only a Helm release's rollback has its own branch.
+
+`resourcemodel`'s RBAC and Gateway helpers name kinds on purpose. Every kind
+package imports `resourcemodel`, so it cannot import theirs, and passing in each
+related kind's `Identity` makes `role` and `rolebinding` import each other.
 
 ## Starting Points and Proof
 
@@ -82,5 +100,3 @@ types, and tests. Any other new occurrence violates this contract.
 - The registry, identity-sourcing, drift, and facet-agreement tests keep each dispatch
   surface registry-driven. `backend/internal/genkindfacets/render_test.go` pins every facet
   for every kind.
-- Done-test: a grep for any kind name hits only its own package, its
-  `kindregistry.All` entry, and the sanctioned exceptions.

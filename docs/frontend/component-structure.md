@@ -17,13 +17,28 @@ features to reusable building blocks.
   `var(--name)` without a fallback must name a property something defines; an
   undefined one silently drops the declaration. `cssCascadeContracts.test.ts`
   enforces this.
-- `shared/` never depends on a feature module and holds rendering primitives
-  only when they are independent of module state. Feature-local `hooks/`,
+- Name a background `X-bg` and the text that goes on it `X-text`, and use the two together.
+  Older exceptions: `--color-accent-bg`, `--color-error-bg`, and the other
+  `--color-<state>-bg` are pale tints, never the solid color, and `--color-error-text`,
+  `--color-success-text`, and `--color-modified-text` are colored text for ordinary
+  backgrounds and those tints.
+- The accent can be any color, so text or icons on it never have a fixed color. Use
+  `--color-accent-solid-bg` with `--color-accent-solid-text`, or a shade such as
+  `--color-accent-dark-500` with its `-text`. `accentColor.ts` picks white or near-black for
+  each. The same test enforces this where one rule sets both the fill and the color, and that
+  no warning color follows the accent.
+- Never add an import of a feature module to `shared/`, which holds rendering primitives
+  only when they are independent of module state. Known gap: ten files there already
+  import `@modules`, most for `useObjectPanel`, among them the object links and the
+  shared action controller. Feature-local `hooks/`,
   `utils/`, and `types/` stay local; promote only when the dependency direction
   stays clean, and move cross-feature behavior down only once two real
   consumers need it.
 - Feature code never bypasses the documented data-access, permission, refresh,
   keyboard, modal, table, tab, or YAML editor infrastructure.
+- A dialog or tab for one object never carries its state over to a different cluster,
+  namespace, or object. Key a dialog by its target's full identity, as `FileCopyModal` and
+  `PortForwardModal` do.
 - Cross-cluster comparison workflows live in `modules/global`. They may read
   multiple cluster-keyed states, but every refresh read and object/navigation
   reference keeps its originating `clusterId`. Cluster-only resource views stay
@@ -108,6 +123,9 @@ Everything is under `modules/object-panel/components/ObjectPanel/Details/`:
     accessor TypeScript asks for.
 - Consumers narrow the payload on `detailType` or index a tag-keyed table; they never cast
   `details`.
+- A kind's own details reach the panel only inside that tagged payload. Never add a prop for
+  one kind's fields to `ObjectPanel` or `DetailsTabProps`. The sections the backend sends
+  beside the details (`managedBy`, `bestPractices`, `permissions`) have their own props.
 
-Per-kind parity lives in each `*Overview.test.tsx`, which renders
-`OverviewRenderer(descriptor, dto)` directly.
+Per-kind parity lives in the `*Overview.test.tsx` files. All but the Helm and generic ones
+render `OverviewRenderer(descriptor, dto)` directly.

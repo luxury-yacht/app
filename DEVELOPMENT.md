@@ -42,7 +42,13 @@ This will print a list of dependencies for Wails. You must install at least the 
 
 Wails v3 owns the complete project task graph, including development, builds,
 packaging, quality checks, tests, cleanup, Storybook, and release publication.
-Run `wails3 task -list` to inspect the command surface.
+Run `wails3 task -list` to inspect the command surface. `wails3 task --status`
+does not check a task as Task's flag does: it runs it. `--dry` prints the commands
+without running them, but skips the `generates` check, so neither shows whether a task
+is up to date.
+
+The Go code embeds `frontend/dist`, so a checkout that has never built the frontend
+fails `go vet` and the prerelease checks. Run `npm run build --prefix frontend` first.
 
 ## Development Mode
 

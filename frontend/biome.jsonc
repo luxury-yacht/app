@@ -261,7 +261,7 @@
     },
     {
       // Tests mount real state owners through test-utils/appState instead of stubbing them
-      // (docs/workflows/testing.md). Never add an exemption.
+      // (docs/frontend/test-harness.md). Never add an exemption.
       "path": "./biome-plugins/no-owned-state-mocks.grit",
       "includes": [
         "**/src/**/*.test.{ts,tsx}",

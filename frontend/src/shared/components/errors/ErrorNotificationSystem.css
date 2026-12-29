@@ -337,8 +337,8 @@
 
 .error-notification-retry {
   padding: 8px 16px;
-  background: var(--color-accent);
-  color: var(--color-text-inverse);
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
   border: none;
   border-radius: 6px;
   cursor: pointer;

@@ -298,7 +298,7 @@ describe('typedResourceQueryScope', () => {
           bulkActions: false,
         },
       ],
-      partialDataLabel: expect.stringContaining('approximate'),
+      partialData: { summary: expect.stringContaining('Filter options') },
     });
   });
 
@@ -325,7 +325,9 @@ describe('typedResourceQueryScope', () => {
         },
       ],
       facetsExact: false,
-      issues: [{ kind: 'Deployment', message: 'list permission denied' }],
+      issues: [
+        { kind: 'Deployment', summary: 'Deployments not shown', message: 'list permission denied' },
+      ],
       capabilities: {
         queryFacets: [
           {
@@ -364,7 +366,10 @@ describe('typedResourceQueryScope', () => {
         ],
       }),
     ]);
-    expect(options.partialDataLabel).toContain('Deployment: list permission denied');
-    expect(options.partialDataLabel).toContain('approximate');
+    // The missing Deployments explain the approximate facets, so only they are reported.
+    expect(options.partialData).toEqual({
+      summary: 'Deployments not shown',
+      reasons: ['list permission denied'],
+    });
   });
 });

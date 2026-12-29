@@ -17,7 +17,6 @@ const colorVars = [
   '--color-text',
   '--color-text-secondary',
   '--color-text-tertiary',
-  '--color-text-inverse',
   '--status-healthy',
   '--status-refreshing',
   '--status-degraded',

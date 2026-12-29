@@ -12,13 +12,17 @@ import LoadingSpinner from '@shared/components/LoadingSpinner';
 import type React from 'react';
 import { memo } from 'react';
 import '@styles/components/gridtables.css';
-import type { GridTableProps } from '@shared/components/tables/GridTable.types';
+import type {
+  GridTablePartialData,
+  GridTableProps,
+} from '@shared/components/tables/GridTable.types';
 import GridTableBody from '@shared/components/tables/GridTableBody';
 import GridTableHeader from '@shared/components/tables/GridTableHeader';
 import GridTableInitialLoading from '@shared/components/tables/GridTableInitialLoading';
 import GridTableLayout from '@shared/components/tables/GridTableLayout';
 import { GridTableBatchContext } from '@shared/components/tables/hooks/useGridTableBatchSelection';
 import { useGridTableController } from '@shared/components/tables/hooks/useGridTableController';
+import PartialDataNote from '@shared/components/tables/PartialDataNote';
 
 export type {
   ColumnWidthInput,
@@ -35,6 +39,29 @@ export type {
   GridTableVirtualizationOptions,
 } from '@shared/components/tables/GridTable.types';
 export { GRIDTABLE_VIRTUALIZATION_DEFAULT } from '@shared/components/tables/GridTable.types';
+
+/** The note about missing data, the view's own summary, and the page controls, if any. */
+function renderFooter(
+  partialData: GridTablePartialData | undefined,
+  viewSummary: React.ReactNode,
+  paginationControls: React.ReactNode
+): React.ReactNode {
+  const hasSummary = Boolean(partialData || viewSummary);
+  if (!hasSummary && !paginationControls) {
+    return null;
+  }
+  return (
+    <div className="gridtable-pagination">
+      {hasSummary && (
+        <div className="gridtable-footer-summary">
+          {partialData ? <PartialDataNote {...partialData} /> : null}
+          {viewSummary}
+        </div>
+      )}
+      {paginationControls}
+    </div>
+  );
+}
 
 const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) {
   const {
@@ -141,16 +168,11 @@ const GridTable = memo(function GridTableComponent<T>(props: GridTableProps<T>) 
     />
   );
 
-  const footerSummaryNode = renderFooterSummary?.(filteredData);
-  const footerNode =
-    paginationControls || footerSummaryNode ? (
-      <div className="gridtable-pagination">
-        {footerSummaryNode ? (
-          <div className="gridtable-footer-summary">{footerSummaryNode}</div>
-        ) : null}
-        {paginationControls}
-      </div>
-    ) : null;
+  const footerNode = renderFooter(
+    props.filters?.options?.partialData,
+    renderFooterSummary?.(filteredData),
+    paginationControls
+  );
 
   const loadingOverlayNode = showLoadingOverlay ? (
     <div className="gridtable-loading-overlay" role="status" aria-live="polite">

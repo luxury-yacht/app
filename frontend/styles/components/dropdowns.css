@@ -330,8 +330,9 @@
 }
 
 .dropdown-filter-box--on {
-  background-color: var(--color-accent);
+  background-color: var(--color-accent-solid-bg);
   border-color: var(--color-accent);
+  color: var(--color-accent-solid-text);
 }
 
 /* On, and not the user's to change. A state of the control, never extra words. */

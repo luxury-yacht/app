@@ -5,6 +5,7 @@ import type {
   GridTableFilterOptions,
   GridTableFilterState,
 } from '@shared/components/tables/GridTable';
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import { appendAnchorParams } from '@/core/refresh/resourceQueryAnchor';
 import { buildRefreshScope, type ScopeSelector } from '@/core/refresh/scopeSelector';
 import type {
@@ -17,6 +18,14 @@ import type {
   ResourceQueryFacetValues,
   ResourceQueryIssue,
 } from '@/core/refresh/types';
+import { partialDataFromIssues } from './partialData';
+
+const INCOMPLETE_FACETS: GridTablePartialData = {
+  summary: 'Filter options incomplete',
+  reasons: [
+    'Filter options are approximate because one or more backend data sources were unavailable.',
+  ],
+};
 
 export const RESOURCE_STATUS_QUERY_FACET_KEYS = ['statuses'] as const;
 
@@ -241,13 +250,8 @@ export const selectPayloadRows = <TRow>(payload: { rows?: TRow[] | null }): TRow
 export function filterOptionsFromTypedPayload(
   payload: TypedQueryPayload
 ): Partial<GridTableFilterOptions> {
-  const issueLabel = payload.issues?.length
-    ? payload.issues.map((issue) => `${issue.kind}: ${issue.message}`).join('\n')
-    : undefined;
-  const facetsLabel =
-    payload.facetsExact === false || payload.facetValues?.some((facet) => !facet.exact)
-      ? 'Facet options are approximate because one or more backend data sources were unavailable.'
-      : undefined;
+  const facetsIncomplete =
+    payload.facetsExact === false || payload.facetValues?.some((facet) => !facet.exact);
   const valuesByKey = new Map((payload.facetValues ?? []).map((facet) => [facet.key, facet]));
   const queryFacets: NonNullable<GridTableFilterOptions['queryFacets']> = (
     payload.capabilities?.queryFacets ?? []
@@ -266,6 +270,9 @@ export function filterOptionsFromTypedPayload(
     unfilteredTotal: payload.unfilteredTotal,
     totalIsExact: payload.totalIsExact,
     queryFacets: queryFacets.length > 0 ? queryFacets : undefined,
-    partialDataLabel: [issueLabel, facetsLabel].filter(Boolean).join('\n') || undefined,
+    // Missing rows always leave the filter options incomplete too, so that is
+    // only worth saying when nothing else is wrong.
+    partialData:
+      partialDataFromIssues(payload.issues) ?? (facetsIncomplete ? INCOMPLETE_FACETS : undefined),
   };
 }

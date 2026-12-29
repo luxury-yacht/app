@@ -60,6 +60,11 @@ const createCapabilityState = (override?: Partial<CapabilityState>): CapabilityS
   ...override,
 });
 
+// Kubernetes gives no reason with a plain denial, and the controls these gate stay visible and
+// say why they are unavailable.
+const EDIT_YAML_DENIED = 'You do not have permission to edit this object.';
+const DEBUG_DENIED = 'You do not have permission to add debug containers to this pod.';
+
 type CapabilityIdMap = ReturnType<typeof createEmptyCapabilityIdMap>;
 // Slots that hold one capability id; the shell requirement lists hold several.
 type CapabilityIdSlot = Exclude<keyof CapabilityIdMap, 'shellAllOf' | 'shellAnyOf'>;
@@ -406,15 +411,16 @@ export const useObjectPanelCapabilities = ({
   );
 
   const getCapabilityState = useCallback(
-    (id?: string): CapabilityState => {
+    (id?: string, deniedReason?: string): CapabilityState => {
       if (!id || !capabilitiesEnabled) {
         return createCapabilityState();
       }
-      const state = getCapabilityStateEntry(id);
+      const { allowed, pending, reason } = getCapabilityStateEntry(id);
+      const denied = !allowed && !pending;
       return createCapabilityState({
-        allowed: Boolean(state.allowed),
-        pending: Boolean(state.pending),
-        reason: state.reason,
+        allowed,
+        pending,
+        reason: reason ?? (denied ? deniedReason : undefined),
       });
     },
     [capabilitiesEnabled, getCapabilityStateEntry]
@@ -424,12 +430,12 @@ export const useObjectPanelCapabilities = ({
     const { shellAllOf, shellAnyOf } = capabilityDescriptorInfo.idMap;
     return {
       viewYaml: getCapabilityState(capabilityDescriptorInfo.idMap.viewYaml),
-      editYaml: getCapabilityState(capabilityDescriptorInfo.idMap.editYaml),
+      editYaml: getCapabilityState(capabilityDescriptorInfo.idMap.editYaml, EDIT_YAML_DENIED),
       shell: combineShellCapabilityStates(
         shellAllOf.map((id) => getCapabilityState(id)),
         shellAnyOf.map((id) => getCapabilityState(id))
       ),
-      debug: getCapabilityState(capabilityDescriptorInfo.idMap.debug),
+      debug: getCapabilityState(capabilityDescriptorInfo.idMap.debug, DEBUG_DENIED),
       removeFinalizer: getCapabilityState(capabilityDescriptorInfo.idMap.removeFinalizer),
       removeNamespaceFinalizer: getCapabilityState(
         capabilityDescriptorInfo.idMap.removeNamespaceFinalizer

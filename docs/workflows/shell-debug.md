@@ -14,8 +14,9 @@ runtime operations ([operation-lifecycle.md](operation-lifecycle.md)).
 - Capability gating distinguishes regular exec, debug container creation,
   attach, and unsupported Kubernetes API behavior
   ([permissions.md](../architecture/permissions.md)).
-- Terminal streams must not leak after tab close, panel close, cluster removal, or app
-  shutdown.
+- Closing the tab or panel must remove its listeners. The terminal stream itself must end
+  with the session: when the shell exits or its stream fails, on End Session or Stop, at the
+  idle and maximum-duration limits, and on cluster removal and app shutdown.
 - Closing the Shell tab or panel detaches without ending the session. Users end it with End
   Session or the Sessions list's Stop. The backend reports either as `ended`, so a Shell
   tab in any window treats it as a normal close, never a failed connection.
@@ -31,7 +32,8 @@ runtime operations ([operation-lifecycle.md](operation-lifecycle.md)).
 - It is `kubectl debug node/<name> --profile=sysadmin -it`: the app creates kubectl's node
   debug pod in `default`, waits for it, and attaches. It uses the user's own credentials,
   so RBAC and admission decide it as they would for kubectl. `nodes.NewDebugPod` is pinned
-  to one kubectl version's spec, plus a `managed-by` label.
+  to one kubectl version's spec, plus a `managed-by` label. Importing kubectl's own debug
+  package was rejected: it adds modules and hides the privileged spec from review.
 - The backend checks every permission it needs before it creates anything, including the
   delete that cleans up. The Node panel's Shell tab must gate on the same set
   (`NODE_SHELL_PERMISSIONS`).

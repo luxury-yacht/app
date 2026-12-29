@@ -82,7 +82,10 @@ const BatchHeaderCheckbox: React.FC = () => {
   );
 };
 
-/** Floats over the bottom of the table while the selected rows have an action. */
+/**
+ * Floats over the bottom of the table while the selected rows have an action. It holds
+ * only the actions, on one line: each one states its count, so no total and no Clear.
+ */
 const GridTableBatchBar: React.FC<{ actions: GridTableBatchAction[]; pending: boolean }> = ({
   actions,
   pending,

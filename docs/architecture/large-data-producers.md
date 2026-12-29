@@ -56,10 +56,9 @@ own query-backed table with its own filter, sort, cursor, page size, and diagnos
   (status, readiness, conditions, labels, annotations). CSV export hydrates all
   matching rows through the same live API path; catalog membership is not a rich
   detail payload.
-- `cluster-custom` and `namespace-custom` are no longer refresh domains. They remain
-  table-persistence and navigation IDs so saved settings survive.
-- CRD changes trigger the shared full resync; partial recollection is not
-  justified yet ([measurement](large-data-measurements.md#catalog-full-resync)).
+- `cluster-custom` and `namespace-custom` are
+  [not refresh domains](refresh-system.md#custom-resource-delivery).
+- What a CRD change recollects: [catalog](catalog.md#watch-to-query-ordering).
 
 ## Events
 

@@ -204,8 +204,14 @@ type ResourceQueryRow struct {
 	Memory string `json:"memory,omitempty"`
 }
 
+// ResourceQueryIssue says why a table is missing data or may be out of date.
 type ResourceQueryIssue struct {
-	Kind    string `json:"kind"`
+	// Kind identifies the source the issue is about.
+	Kind string `json:"kind"`
+	// Summary is the few words the table's footer shows. Issues with the same
+	// summary are shown once.
+	Summary string `json:"summary"`
+	// Message is the full explanation, readable without Kind or Summary.
 	Message string `json:"message"`
 }
 

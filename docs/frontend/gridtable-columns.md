@@ -24,6 +24,10 @@ columns. Apply the [shared GridTable contract](gridtable.md).
 - `createResourceNameColumn` owns Kubernetes resource identity: always visible,
   still movable and resizable. `createKindColumn` adds the Kind badge; a plain
   column keyed `kind` or `type` stays plain.
+- Data cells never wrap: they stay on one line and end in an ellipsis. The exceptions are badge
+  columns (`gridtable-badge-column`) and values the user must choose between, which show in full.
+- A cell that opens an object uses the Name column's classes, `gridtable-cell-button
+  gridtable-link object-panel-link`, so every such link looks the same.
 - Header and data alignment are independent: `alignHeader` / `alignData` take
   `left` (default), `center`, or `right`; use `className` only for styling
   outside alignment.
@@ -94,8 +98,8 @@ columns. Apply the [shared GridTable contract](gridtable.md).
   recompute in both directions; a wider prior page never becomes the minimum.
   This pass reads the data page directly after render, not a visible-cell
   signature, because virtualization or loading can leave no rendered cells.
-- `getBoundingClientRect()` returns visual pixels; convert to unzoomed CSS
-  pixels before storing a width.
+- Convert a measured rect for
+  [app zoom](gridtable-interaction.md#interaction-boundaries) before storing a width.
 - Header measurement reproduces the header cell inside a `gridtable-header` row,
   because header styles such as the uppercase transform live on the row.
 - Measurement never mounts cell components or runs their effects. Plain

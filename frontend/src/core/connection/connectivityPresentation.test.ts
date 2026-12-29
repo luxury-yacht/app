@@ -108,7 +108,7 @@ describe('buildConnectivityPresentation', () => {
       name: 'degraded background health',
       overrides: { health: 'degraded' as const },
       status: 'degraded',
-      summary: 'Connection degraded',
+      summary: 'Reconnecting',
     },
     {
       name: 'settled healthy connection',
@@ -130,8 +130,8 @@ describe('buildConnectivityPresentation', () => {
     { lifecycleState: 'connected' as const, summary: 'Starting data services' },
     { lifecycleState: 'loading' as const, summary: 'Starting data services' },
     { lifecycleState: 'loading_slow' as const, summary: 'Reconnecting' },
-    { lifecycleState: 'degraded' as const, summary: 'Connection degraded' },
-    { namespacesPermissionDenied: true, namespaceReady: false, summary: 'Connection degraded' },
+    { lifecycleState: 'degraded' as const, summary: 'Reconnecting' },
+    { namespacesPermissionDenied: true, namespaceReady: false, summary: 'Reconnecting' },
   ])(
     'describes a cluster that fails its health checks: $summary (%j)',
     ({ summary, ...overrides }) => {

@@ -63,7 +63,7 @@ function emptyMessageFor<T>(
     return emptyMessage;
   }
   if (render.isPartial && render.rows.length === 0) {
-    return render.partialLabel ?? 'Data is temporarily unavailable';
+    return render.partialData?.reasons.join(' ') ?? 'Data is temporarily unavailable';
   }
   return render.error ? resolveEmptyStateMessage(render.error, 'Unable to load data') : undefined;
 }
@@ -98,12 +98,12 @@ export default function ResourceInventoryTable<T>({
   // The partial/degraded note rides on the filter options GridTable already
   // reads; only merge it when the source carries filters to merge into.
   const filters =
-    render.partialLabel && gridTableProps.filters
+    render.partialData && gridTableProps.filters
       ? {
           ...gridTableProps.filters,
           options: {
             ...gridTableProps.filters.options,
-            partialDataLabel: render.partialLabel,
+            partialData: render.partialData,
           },
         }
       : gridTableProps.filters;

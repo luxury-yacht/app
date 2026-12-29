@@ -1,14 +1,12 @@
 package querypage
 
-// trigram.go ports the validated TrigramIndex prototype from
-// backend/refresh/storebench/trigram.go into the querypage package so the Store's
-// search path can narrow which rows get the strings.Contains verify.
+// trigram.go lets the Store's search path narrow which rows get the strings.Contains
+// verify.
 //
-// Differences from the prototype: it carries NO internal mutex, because every access
-// happens under the owning Store.mu (Upsert/Delete hold the write lock, Query holds the
-// read lock); and searchSet returns the FULL candidate set (no limit) because the Store's
-// sort-index walk must be able to reach any matching row in cursor order, not just the
-// first k. The postings are map-of-sets (a real engine would use roaring bitmaps); this
+// It carries NO internal mutex, because every access happens under the owning Store.mu
+// (Upsert/Delete hold the write lock, Query holds the read lock). searchSet returns the
+// FULL candidate set (no limit) because the Store's sort-index walk must be able to reach
+// any matching row in cursor order, not just the first k. The postings are map-of-sets (a real engine would use roaring bitmaps); this
 // is faithful for the substring-narrowing the Store needs.
 
 // trigramIndex is a trigram inverted index (trigram -> set of rowIDs) over rows'

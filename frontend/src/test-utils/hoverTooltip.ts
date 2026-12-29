@@ -5,9 +5,7 @@ const TOOLTIP_DELAY_MS = 250;
 
 /**
  * Sends the mouse event and waits out the tooltip's delay on whichever timers the
- * test already uses. It must not switch to fake ones itself: jsdom runs animation
- * frames on setTimeout, and a frame caught on a fake timer stops frames for the
- * rest of the test file.
+ * test already uses.
  */
 const moveMouse = async (element: Element, type: 'mouseover' | 'mouseout') => {
   await act(async () => {

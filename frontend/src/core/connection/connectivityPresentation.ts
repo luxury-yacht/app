@@ -119,8 +119,8 @@ const buildFailedHealthPresentation: ConnectivityPresentationStage = (
   if (lifecycleState === 'ready' || lifecycleState === 'degraded') {
     return {
       status: 'degraded',
-      summary: 'Connection degraded',
-      detail: `${clusterLabel} is usable, but background health checks are reconnecting.`,
+      summary: 'Reconnecting',
+      detail: `${clusterLabel} is failing its health checks. Tables may be out of date until it recovers.`,
       actionLabel: 'Refresh Now',
     };
   }

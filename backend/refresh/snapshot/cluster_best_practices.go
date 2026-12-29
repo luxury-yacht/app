@@ -595,21 +595,18 @@ func (b *ClusterBestPracticesBuilder) objectIssues(ctx context.Context, query ty
 	for _, source := range bestPracticeObjectSources() {
 		byKind[source.kind] = source.gvr
 	}
-	var unscoped []typedTableResourceSource
-	var issues []ResourceQueryIssue
-	for _, source := range b.sources {
+	var gaps []sourceGap
+	for _, source := range withTypedTableResourceReadiness(ctx, ClusterBestPracticesDomainName, b.sources) {
 		if !typedTableQueryNeedsSource(query, source) {
 			continue
 		}
 		coverage := b.index.sourceCoverage(byKind[source.Kind], access)
 		if coverage.byNamespace == nil || !source.State.servesRows() {
-			unscoped = append(unscoped, source)
-			continue
+			coverage = source.State.coverage()
 		}
-		coverage = coverage.forNamespaces(query.Request.Namespaces)
-		issues = append(issues, coverage.objectIssues(source.Kind)...)
+		gaps = append(gaps, sourceGap{source: source, coverage: coverage.forNamespaces(query.Request.Namespaces)})
 	}
-	return append(issues, typedTableQueryResourceIssues(ctx, ClusterBestPracticesDomainName, query, unscoped)...)
+	return sourceGapIssues(gaps, nameNamespaces)
 }
 
 // bestPracticeReadable combines the cluster-wide Namespace decision with
@@ -663,17 +660,16 @@ func (i *clusterBestPracticesIndex) namespaceLevels(readable storeState, synced 
 	return readable
 }
 
-// bestPracticeNamespaceIssues says, in the table's partial-data notice, when
-// Security findings are not matched to each namespace's own level. The notice
-// prefixes each message with its kind ("Namespace: ...").
+// bestPracticeNamespaceIssues says, in the table's missing-data note, when
+// Security findings are not matched to each namespace's own level.
 func bestPracticeNamespaceIssues(levels storeState) []ResourceQueryIssue {
 	switch levels {
 	case storePending:
-		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind,
-			Message: "still syncing; Security findings appear once namespace security levels load"}}
+		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind, Summary: "Security findings still loading",
+			Message: "Namespaces are still loading. Security findings appear once their security levels load."}}
 	case storeUnreadable:
-		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind,
-			Message: "can't be listed, so security levels are unknown; every namespace is held to Baseline"}}
+		return []ResourceQueryIssue{{Kind: NamespaceGVK.Kind, Summary: "Security levels unknown",
+			Message: "Namespaces can't be listed, so their security levels are unknown. Every namespace is held to Baseline."}}
 	default:
 		return nil
 	}

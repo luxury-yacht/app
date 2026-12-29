@@ -10,6 +10,8 @@ operations, permissions, and object actions for one cluster never affect another
   is an error, never a fallback to the current cluster.
 - Inactive tabs are retained workspaces, not disposed views, and create no
   producer demand ([data freshness](data-freshness.md)).
+- A surface shows only the active cluster's values, or names the cluster beside each
+  value. It never mixes clusters without saying so.
 - Refresh domains are single-cluster. Views across clusters fan out over
   per-cluster state and never use an aggregate scope.
 - Every add, close, replace, or clear goes through `KubeconfigContext`. UI never
@@ -43,17 +45,13 @@ operations, permissions, and object actions for one cluster never affect another
 
 ## Ownership
 
-Owner map: [backend-services](backend-services.md). Beyond it:
+Owners and which may call which: [backend-services](backend-services.md#owner-map).
+Beyond it:
 
-- `ClusterRuntimeManager` owns clients, watcher retargeting, lifecycle state, and
-  heartbeats. `WorkspaceCoordinator` owns selection and its queue.
-  `RefreshCoordinator` owns routing. Neither Cluster Runtime nor Refresh calls
-  back into Workspace.
 - Watcher, auth, and transport producers publish `ClusterRuntimeIntent` values
-  without blocking. Workspace is the only consumer and drops stale generations.
-- `ClusterWorkspaceProjection` is a leaf that owners write to. It holds only
-  replayable health and revisions, never clients, selections, or refresh.
-- `ClusterAttentionService` owns Attention, Ignore, and Restore.
+  without blocking. Workspace drops those of a stale generation.
+- `ClusterWorkspaceProjection` holds only replayable health and revisions, never
+  clients, selections, or refresh.
 
 ## Cluster Workspace State Plane
 
@@ -68,8 +66,9 @@ Owner map: [backend-services](backend-services.md). Beyond it:
   view of a cluster shown elsewhere releases only that view.
 - The React-free `clusterWorkspaceStore` subscribes to events before it hydrates.
   Contexts and hooks are selectors over it. The `no-direct-cluster-workspace`
-  Biome plugin keeps the raw events in `core/cluster-workspace`. Known gap: it does
-  not catch a direct `GetClusterWorkspaceStateForWindow` call.
+  Biome plugin keeps the raw events in `core/cluster-workspace`. Known gaps: it does
+  not catch a direct `GetClusterWorkspaceStateForWindow` call, or a subscription to
+  `cluster:permissions:changed`.
 
 ### Open And Selection Ordering
 
@@ -122,7 +121,8 @@ Owner map: [backend-services](backend-services.md). Beyond it:
   `openIDLogins` separates them, and clients with the same login share it because
   an issuer can accept a refresh token only once.
 - A tab whose clients could not be built stays open as `disconnected`. Refreshing
-  cannot rebuild them; saving the kubeconfig again or reopening the tab retries.
+  cannot rebuild them. Saving the kubeconfig again or reopening the tab retries, and so
+  does any change to the open clusters, which connects every one without clients.
 
 ### Startup And Search Paths
 
@@ -135,7 +135,7 @@ Owner map: [backend-services](backend-services.md). Beyond it:
   shell sets, or fall back to `http://localhost:8080`. A context must have a name.
 - Kubeconfig parse errors can repeat secrets. `loadKubeconfigFile` strips them, so
   load every kubeconfig through it.
-- A folder scan skips hidden files and copies such as `config.old`, and judges every
+- A folder scan skips hidden files, except `.kubeconfig`, and copies such as `config.old`, and judges every
   other file by content. The watcher rescans on every accepted change; do not filter
   by the paths kubeconfigs name, which can be links.
 - Search-path changes are saved first, then retarget the watcher before reading,

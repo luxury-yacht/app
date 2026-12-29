@@ -6,37 +6,34 @@
  * wire uses '' for "no previous state"), and unknown values are dropped with a
  * once-per-value warning.
  */
+import { backend } from '@core/backend-api/models';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  CLUSTER_LIFECYCLE_STATES,
-  type ClusterLifecycleState,
-  isClusterOperationalState,
-  parseClusterLifecycleState,
-} from './clusterLifecycleState';
+import { isClusterOperationalState, parseClusterLifecycleState } from './clusterLifecycleState';
 
 describe('parseClusterLifecycleState', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.doUnmock('@core/backend-api/models');
   });
 
-  it('passes every known state through unchanged', () => {
-    const known: ClusterLifecycleState[] = [
-      'connecting',
-      'auth_failed',
-      'connected',
-      'loading',
-      'loading_slow',
-      'degraded',
-      'ready',
-      'disconnected',
-      'reconnecting',
-    ];
-    for (const state of known) {
+  it('passes every backend state through unchanged', () => {
+    const { $zero, ...states } = backend.ClusterLifecycleState;
+    for (const state of Object.values(states)) {
       expect(parseClusterLifecycleState(state)).toBe(state);
     }
-    // The runtime set and the union must not drift.
-    expect([...CLUSTER_LIFECYCLE_STATES].sort()).toEqual([...known].sort());
+  });
+
+  // Dropping a state the backend added would leave the cluster showing its last one.
+  it('accepts a state added in Go without a change here', async () => {
+    vi.resetModules();
+    vi.doMock('@core/backend-api/models', () => ({
+      backend: { ClusterLifecycleState: { $zero: '', ClusterStateDraining: 'draining' } },
+    }));
+    const { parseClusterLifecycleState: parse } = await import('./clusterLifecycleState');
+
+    expect(parse('draining')).toBe('draining');
+    expect(parse('')).toBeUndefined();
   });
 
   it('treats degraded and ready clusters as operational without conflating them', () => {

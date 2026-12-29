@@ -1350,8 +1350,8 @@ const resyncDisabled = time.Duration(0)
 // InitialSyncDurations reports, per tracked GVR, how long the kind's initial relist
 // took from Start to the store's first sync. Kinds that have not synced (skipped,
 // degraded, still listing) are absent. It exists to answer, from a live run, WHICH
-// kinds dominate the cold-start window — the per-kind relist telemetry the startup
-// perf work needs before any transport-level parallelization is attempted.
+// kinds dominate the cold-start window. Read "Deliberately not built" in
+// docs/architecture/data-layer.md before trying to parallelize the relists.
 func (m *IngestManager) InitialSyncDurations() map[schema.GroupVersionResource]time.Duration {
 	m.startedAtMu.Lock()
 	startedAt := m.startedAt

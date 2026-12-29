@@ -225,7 +225,7 @@ jobs:
         run: |
           # Fail on any failing command, not just the last one the runner checks.
           $PSNativeCommandUseErrorActionPreference = $true
-          go test ./internal/updatetemp ./internal/updateidentity ./internal/windowsinstall ./backend -run Windows -count=1
+          wails3 task test:windows
           wails3 task windows:build ARCH=${{ matrix.arch }}
 
       - name: Package installers and updater

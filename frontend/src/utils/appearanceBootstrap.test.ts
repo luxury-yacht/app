@@ -36,6 +36,15 @@ describe('appearanceBootstrap', () => {
     expect(variables['--color-accent-dark-500']).toBeUndefined();
   });
 
+  it('gives the first paint readable text on the accent', () => {
+    const variables = buildAppearanceBootstrapVariables(
+      'light',
+      colors(0, 0, 0, false, '#facc15', '')
+    );
+
+    expect(variables['--color-accent-light-600-text']).toBe('#1a1a1a');
+  });
+
   // The first paint must match the live page, which keeps --color-bg's step
   // (light: --color-base-50, dark: --color-base-900) untinted when preserved.
   it.each([

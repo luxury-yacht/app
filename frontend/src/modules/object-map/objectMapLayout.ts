@@ -825,7 +825,9 @@ const unlinkedBlockOrigin = (
 
 // Pass 6: objects with no link to another object on the map form their own
 // block of kind-ordered lanes, beside or below the linked layout, sized so the
-// whole map fits a fit-view-shaped box at the largest zoom.
+// whole map fits a fit-view-shaped box at the largest zoom. Packing each linked group
+// separately gains little: pods link to nodes and service accounts, so most namespaces
+// are one group.
 const placeUnlinkedBlock = (
   unlinked: ObjectMapNode[],
   linkedPlacements: PositionedNode[],

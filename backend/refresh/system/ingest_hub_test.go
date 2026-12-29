@@ -88,6 +88,30 @@ func TestIngestHubRoutesSettlementAndReadinessByResourceIdentity(t *testing.T) {
 	}, hub.ResourceReadiness([]string{"core/configmaps", "apps/deployments"}))
 }
 
+// A namespace the identity cannot read stays visible beside the resource's own
+// readiness, which is ready once every other namespace has synced.
+func TestIngestHubReportsTheReadinessOfEachNamespace(t *testing.T) {
+	pods := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	nodes := schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+	hub := newIngestHub(&recordingHubManager{
+		readiness: refresh.ResourceReadinessReady,
+		partitions: map[schema.GroupVersionResource][]ingest.PartitionReadiness{
+			pods: {
+				{Namespace: "team-a", State: refresh.ResourceReadinessReady},
+				{Namespace: "team-c", State: refresh.ResourceReadinessUnavailable},
+			},
+			nodes: {{State: refresh.ResourceReadinessReady}},
+		},
+	})
+
+	require.Equal(t, map[string]refresh.ResourceReadiness{
+		"core/pods":        refresh.ResourceReadinessReady,
+		"core/pods@team-a": refresh.ResourceReadinessReady,
+		"core/pods@team-c": refresh.ResourceReadinessUnavailable,
+		"core/nodes":       refresh.ResourceReadinessReady,
+	}, hub.ResourceReadiness([]string{"core/pods", "core/nodes"}))
+}
+
 type recordingHubManager struct {
 	started        chan struct{}
 	hasSynced      bool
@@ -95,6 +119,7 @@ type recordingHubManager struct {
 	stores         map[schema.GroupVersionResource]*ingest.ProjectingStore
 	synced         map[schema.GroupVersionResource]bool
 	readinessByGVR map[schema.GroupVersionResource]refresh.ResourceReadiness
+	partitions     map[schema.GroupVersionResource][]ingest.PartitionReadiness
 }
 
 func (m *recordingHubManager) Start(context.Context) { close(m.started) }
@@ -116,4 +141,8 @@ func (m *recordingHubManager) ResourceReadinessFor(gvr schema.GroupVersionResour
 		return readiness
 	}
 	return m.readiness
+}
+
+func (m *recordingHubManager) PartitionReadinessFor(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
+	return m.partitions[gvr]
 }

@@ -45,7 +45,7 @@ diagnostics, and tests.
   call gateway invalidators; neither calls back
   ([backend-services.md](backend-services.md)).
 - `backend/refresh/system` registers domains and gates. `backend/refresh/snapshot`
-  builds the list and table payloads; never build them in `backend/resources`.
+  builds the list and table payloads.
   `backend/refresh/resourcestream` is the doorbell hub.
 - In the frontend, `orchestrator.ts` owns leases, polls, stream starts, and fetches,
   and `refreshRuntime.ts` holds per-cluster state. Request policy lives in
@@ -100,9 +100,10 @@ state.
 ## Behavior classes
 
 - Snapshot domains replace one payload. Table domains refetch pages on a signal.
-  Log, detail, graph, Helm, and YAML domains keep their own reducers.
-- Snapshot and stream rows share their projection
-  (`backend/refresh/snapshot/parity_test.go`).
+  Only container logs keep their own reducer.
+- A served row matches its kind's `Build*Summary` projection.
+  `backend/refresh/snapshot/parity_test.go` checks this, and lists the domains it leaves
+  out with the reason. Streams only signal; they carry no rows.
 - A new list domain needs a declared push source, or a stated reason to only poll.
 
 ## Permission and readiness

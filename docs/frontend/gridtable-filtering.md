@@ -18,7 +18,8 @@ zoom follow [interaction boundaries](gridtable-interaction.md#interaction-bounda
 - Download copies or saves every matching row when the view supplies `fetchAllRows`,
   otherwise the local filtered rows. It must say "visible rows" instead of "all matching
   rows" for a backend page without `fetchAllRows` or a partial window.
-- A table with partial data (`partialDataLabel`) shows a `Partial` chip, filtered or not.
+- A table with partial data (`partialData`) says what is missing in its footer, filtered or
+  not. See [resource tables](gridtable-resource-tables.md).
 - GridTable owns the Kinds dropdown's search and bulk choices; a view only decides whether
   it shows.
 - Filter multiselects have three explicit states: `all` (unrestricted, includes

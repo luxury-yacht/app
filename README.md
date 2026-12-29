@@ -22,9 +22,9 @@ Luxury Yacht has all the standard features of a Kubernetes management app. If yo
 
 Here are some of the features of Luxury Yacht that you might not find in other apps.
 
-- **Maybe the best log viewer you've ever used.** Highlight search text. Invert your search to only show lines without the text. Use regular expressions. Show system timestamps for logs without their own timestamps, or logs that have indecipherable formats like unix epoch time. Customize the timestamp format. Show times in UTC or your local time zone. Toggle support for ASCII color codes. Make JSON, logfmt, and klog formats more readable by displaying them in tabular or pretty-print format.
+- **Maybe the best log viewer you've ever used.** Highlight search text. Invert your search to only show lines without the text. Use regular expressions. Show system timestamps for logs without their own timestamps, or logs that have indecipherable formats like unix epoch time. Customize the timestamp format. Show times in UTC or your local time zone. Toggle support for ANSI color codes. Make JSON, logfmt, and klog formats more readable by displaying them in tabular or pretty-print format.
 
-- **Object Maps.** Visualize the relationships between objects in your clusters. View a node-level map, an namespace-level map, or drill down to specific objects.
+- **Object Maps.** Visualize the relationships between objects in your clusters. View a node-level map, a namespace-level map, or drill down to specific objects.
 
 - **Informative Cluster Overview.** See your cluster's overall utilization and latest warning events at a glance.
 
@@ -66,6 +66,7 @@ Here are some of the features of Luxury Yacht that you might not find in other a
   - Argo CD
   - Cert Manager
   - External Secrets Operator
+  - Flux
   - Karpenter
   - Prometheus Operator
 
@@ -76,6 +77,8 @@ Here are some of the features of Luxury Yacht that you might not find in other a
 ### Direct Downloads
 
 Visit [Downloads](https://luxury-yacht.app/#downloads) on the web site, or go to the [Releases](https://github.com/luxury-yacht/app/releases) page if you know exactly what you need.
+
+The Windows builds are not code-signed, so Windows may say that it "protected your PC" when you run one. Choose **More info**, then **Run anyway**.
 
 ### Package Managers
 
@@ -97,7 +100,7 @@ sudo zypper install luxury-yacht
 
 ### Building from Source
 
-If you prefer to build the app from source, see the Development section.
+If you prefer to build the app from source, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ### Troubleshooting
 

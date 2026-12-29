@@ -6,6 +6,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { sentryVitePlugin } from '@sentry/vite-plugin';
 import react from '@vitejs/plugin-react';
@@ -133,8 +134,8 @@ export function createViteConfig(
       // The jsdom suite is memory-heavy; unconstrained CPU-count parallelism
       // can starve fork startup and cascade into unrelated test timeouts.
       // Eight workers ran about a quarter faster than four on a 12-core
-      // machine without timeouts; more added little.
-      maxWorkers: 8,
+      // machine without timeouts; more added little. CI runners have four cores.
+      maxWorkers: Math.min(8, availableParallelism()),
       coverage: {
         provider: 'v8',
         reporter: ['text', 'html', 'json-summary'],

@@ -273,7 +273,6 @@ func TestNamespaceConfigBuilderQueryReportsPartialAllowedResources(t *testing.T)
 	require.False(t, payload.FacetsExact)
 	require.Len(t, payload.Issues, 1)
 	require.Equal(t, "ConfigMap", payload.Issues[0].Kind)
-	require.Contains(t, payload.Issues[0].Message, "partial")
 
 	secretOnly, err := builder.Build(ctx, "cluster-a|namespace:default?limit=10&kinds=Secret")
 	require.NoError(t, err)
@@ -2049,7 +2048,6 @@ func TestNamespaceWorkloadsQueryMarksDeniedKindsPartial(t *testing.T) {
 	require.False(t, payload.FacetsExact)
 	require.Len(t, payload.Issues, 1)
 	require.Equal(t, "Job", payload.Issues[0].Kind)
-	require.Contains(t, payload.Issues[0].Message, "partial")
 	require.Len(t, payload.Rows, 1)
 	require.Equal(t, "Deployment", payload.Rows[0].Ref.Kind)
 }

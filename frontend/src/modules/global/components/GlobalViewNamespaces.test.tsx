@@ -289,11 +289,11 @@ describe('GlobalViewNamespaces', () => {
   it('says it shows only some clusters’ namespaces while one cluster’s list is missing', async () => {
     await openGlobalNamespaces();
 
-    const filterArea = requireValue(
-      view.container.querySelector<HTMLElement>('.gridtable-filter-container'),
-      'expected the table filter bar'
+    const footer = requireValue(
+      view.container.querySelector<HTMLElement>('.gridtable-pagination'),
+      'expected the table footer'
     );
-    expect(filterArea.textContent).toContain('Showing namespace data from 2 of 3 clusters');
+    expect(footer.textContent).toContain('1 of 3 clusters not shown');
   });
 
   it('keeps namespace metrics live only while the view is shown', async () => {

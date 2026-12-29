@@ -6,7 +6,8 @@ or window listeners for ordinary app behavior.
 ## Ownership Model
 
 - Global commands register through the shortcut system, and key ownership through the
-  surface APIs (`modal`, `palette`, `menu`, `dropdown`, `panel`, `region`, `editor`).
+  surface APIs (`modal`, `menu`, `dropdown`, `panel`, `region`, `editor`). The command
+  palette is a `modal` surface.
   Local `onKeyDown` is only for field and editor behavior.
 - The active surface gets a key first, then global shortcuts, then native behavior. Region
   commands are the exception. Modals and the palette own keys before the rest of the app.
@@ -81,8 +82,8 @@ Owners: `frontend/src/ui/shortcuts/{context.tsx,surfaces.ts,hooks.ts}`; the focu
   `revealVertically`, never `scrollIntoView`. WebKit reveals a focused table's whole box,
   which jumps the parent vertically, and lines up a wide row with its scroller's left edge,
   which shifts the parent sideways on every key. Chromium does neither, so a Chromium-only
-  check misses both. Rects are zoomed and scroll sizes are not, so divide by
-  `getAppZoomFactor()`. Known gap: a row click, closing a row menu, and returning from a
+  check misses both. Convert rects for
+  [app zoom](gridtable-interaction.md#interaction-boundaries). Known gap: a row click, closing a row menu, and returning from a
   row's control still focus the table without it. The effect in WebKit is untested.
 - Virtualized tables keep DOM focus on the native table, so recycling a row never drops it.
   Tab enters only the current row's controls, and Escape returns to the table. Nested
@@ -103,7 +104,7 @@ Owners: `frontend/src/ui/shortcuts/{context.tsx,surfaces.ts,hooks.ts}`; the focu
 ## Application Menu and Windows
 
 - `Cmd/Ctrl+W` is Close. An app window closes its active cluster tab, or itself without
-  tabs. A panel window runs its guards and closes the active object tab; the last tab
+  tabs, and does nothing on Global. A panel window runs its guards and closes the active object tab; the last tab
   closes the window. The panel title bar closes the whole group through the same guards.
 - The app-rendered menu on Windows and Linux is a `menu` surface. It restores the earlier
   focus before it runs a command. Only process-wide and native-window work goes to the
@@ -113,8 +114,8 @@ Owners: `frontend/src/ui/shortcuts/{context.tsx,surfaces.ts,hooks.ts}`; the focu
   is `backupAccelerators` (the palette's Cmd/Ctrl+Shift+P): they have no menu item, so this
   owner dispatches them everywhere.
 - Accelerators offer the active surface the key first, then may cross `suppressShortcuts`.
-  They never close a dialog, dropdown, or context menu. The palette is the exception: a
-  menu command that opens a dialog closes it first, because they never share the screen.
+  They never close a dialog, dropdown, or context menu. One that opens a dialog closes the
+  command palette first ([modals](modals.md)).
   The app-rendered menu also closes itself before its own accelerator runs. Ordinary
   shortcuts stay suppressed.
 - Panel windows mount `PanelWindowShortcuts`, not `GlobalShortcuts`, and run no menu

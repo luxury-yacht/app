@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -240,34 +241,39 @@ func (s bestPracticeJoinSet) selects(namespace string, matches func(labels.Selec
 	return slices.ContainsFunc(s.byNamespace[namespace], matches)
 }
 
-// joinNotes word the notice for a join store that is not known everywhere:
-// where (" in a, b"), the check, and " there" when only some namespaces.
+// joinNotes word the note for a join store that is not known everywhere: the
+// kind, where (" in a, b"), the check, and " there" when only some namespaces.
 var joinNotes = []struct {
-	state  storeState
-	format string
+	state   storeState
+	summary string
+	format  string
 }{
-	{storeUnreadable, "can't be listed%s, so the %s check is skipped%s"},
-	{storePending, "still syncing%s; the %s check runs%s once they load"},
+	{storeUnreadable, "Some checks skipped", "%s can't be listed%s, so the %s check is skipped%s."},
+	{storePending, "Some checks still loading", "%s are still loading%s. The %s check runs%s once they load."},
 }
 
-// issue says, in the table's notice, why the join check is missing and, when
-// only some namespaces are affected, which. The notice prefixes the kind
-// ("Service: ..."), and Details key notices by kind, so it is one issue.
+// issue says, in the table's missing-data note, why the join check is missing
+// and, when only some namespaces are affected, which. Details key notes by
+// kind, so it is one issue.
 func (s bestPracticeJoinSet) issue() []ResourceQueryIssue {
+	var summary string
 	var notes []string
 	for _, note := range joinNotes {
 		names, every := s.coverage.namespacesIn(note.state)
-		switch {
-		case every:
-			notes = append(notes, fmt.Sprintf(note.format, "", s.check, ""))
-		case len(names) > 0:
-			notes = append(notes, fmt.Sprintf(note.format, " in "+strings.Join(names, ", "), s.check, " there"))
+		if !every && len(names) == 0 {
+			continue
 		}
+		where, there := "", ""
+		if !every {
+			where, there = " in "+strings.Join(names, ", "), " there"
+		}
+		summary = cmp.Or(summary, note.summary)
+		notes = append(notes, fmt.Sprintf(note.format, pluralKind(s.kind), where, s.check, there))
 	}
 	if len(notes) == 0 {
 		return nil
 	}
-	return []ResourceQueryIssue{{Kind: s.kind, Message: strings.Join(notes, "; ")}}
+	return []ResourceQueryIssue{{Kind: s.kind, Summary: summary, Message: strings.Join(notes, " ")}}
 }
 
 // bestPracticeJoin is the Services and budgets one read joins objects with.

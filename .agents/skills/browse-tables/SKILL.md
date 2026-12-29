@@ -13,10 +13,10 @@ Classify the task first:
 2. **Shared table behavior** (GridTable, resource-table controller, adapters,
    persistence, shared filtering/sorting/pagination, identity, or columns):
    inventory affected usages and follow the task routes in
-   `docs/frontend/gridtable.md`, reading only the matching sections.
+   [gridtable](../../../docs/frontend/gridtable.md), reading only the matching sections.
 3. **Architecture or large-data behavior** (query ownership, global semantics,
    pagination/windowing, caps, dynamic metrics, export, or select-all): read
-   `docs/architecture/large-data.md` and its selected references, then run the
+   [large-data](../../../docs/architecture/large-data.md) and its selected references, then run the
    [broad-change inventory](references/table-modes.md), recording it in
    `docs/plans/<topic>.md`.
 
@@ -26,9 +26,10 @@ counts, facets, sorting, export, selection, and actions consistent with its
 actual completeness.
 
 Related contracts, read only when selected by the change:
-`docs/architecture/catalog.md` (discovery/Browse),
-`docs/architecture/refresh-system.md` (snapshot/stream contracts),
-`docs/frontend/live-age.md` (age), and `docs/architecture/resource-metrics.md`
+[catalog](../../../docs/architecture/catalog.md) (discovery/Browse),
+[refresh-system](../../../docs/architecture/refresh-system.md) (snapshot/stream contracts),
+[live-age](../../../docs/frontend/live-age.md) (age), and
+[resource-metrics](../../../docs/architecture/resource-metrics.md)
 (CPU/memory/utilization).
 
 ## Focused checks

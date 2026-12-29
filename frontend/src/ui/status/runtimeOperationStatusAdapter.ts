@@ -4,24 +4,19 @@
  * Reducer and selectors for shared runtime-operation status rows.
  */
 
+import { type BackendEnumValue, backendEnumGuard } from '@core/backend-api/enumValues';
+import { backend } from '@core/backend-api/models';
 import type { ResourceRef } from '@core/refresh/types';
 import { assertNever } from '@shared/utils/assertNever';
 
 /**
- * The closed set of port-forward statuses the backend can emit (mirrors the Go
- * `PortForwardStatus`). Typing the field as this union makes an invalid status
+ * The closed set of port-forward statuses the backend can emit. Typing the field as this union makes an invalid status
  * unrepresentable downstream; raw Wails payloads are coerced into it at the
  * ingestion boundary via {@link parsePortForwardStatus}.
  */
-export type PortForwardStatus = 'connecting' | 'active' | 'reconnecting' | 'error' | 'stopped';
+export type PortForwardStatus = BackendEnumValue<backend.PortForwardStatus>;
 
-const PORT_FORWARD_STATUSES: ReadonlySet<string> = new Set<PortForwardStatus>([
-  'connecting',
-  'active',
-  'reconnecting',
-  'error',
-  'stopped',
-]);
+const isPortForwardStatus = backendEnumGuard(backend.PortForwardStatus);
 
 // Unrecognized status falls back to the most benign transient state, which
 // renders as the neutral icon and sorts last — identical to how an unknown
@@ -37,8 +32,8 @@ const warnedUnknownStatuses = new Set<string>();
  * {@link PortForwardStatus} union, warning once on anything unexpected.
  */
 export function parsePortForwardStatus(raw: string): PortForwardStatus {
-  if (PORT_FORWARD_STATUSES.has(raw)) {
-    return raw as PortForwardStatus;
+  if (isPortForwardStatus(raw)) {
+    return raw;
   }
   if (!warnedUnknownStatuses.has(raw)) {
     warnedUnknownStatuses.add(raw);

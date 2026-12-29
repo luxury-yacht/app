@@ -7,10 +7,14 @@
  * app-state harness's settle() drains, so under load a table could hydrate,
  * and read, after the test had already asserted. A different digest would
  * change every persisted table's storage key.
+ *
+ * It also keeps animation frames running after a test that used fake timers.
+ * jsdom runs every frame on one timer; left on a clock that is gone, it stops
+ * frames for the rest of the file, and the next test to wait for one hangs.
  */
 
 import { computeClusterHash } from '@shared/components/tables/persistence/gridTablePersistence';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const drainMicrotasks = async () => {
   for (let turn = 0; turn < 10; turn++) {
@@ -45,4 +49,33 @@ describe('WebCrypto digests in tests', () => {
 
     expect(hex(digest)).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
+});
+
+describe('animation frames after a test that used fake timers', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.replaceChildren();
+  });
+
+  const nextFrame = () => new Promise((resolve) => window.requestAnimationFrame(resolve));
+
+  it('still run when the focused element was removed on the fake clock', async () => {
+    vi.useFakeTimers();
+    const button = document.createElement('button');
+    document.body.append(button);
+    button.focus();
+    button.remove();
+    vi.useRealTimers();
+
+    await expect(nextFrame()).resolves.toEqual(expect.any(Number));
+  }, 1_000);
+
+  it('still run when a frame was requested while only setTimeout was fake', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const requested = nextFrame();
+    vi.useRealTimers();
+
+    await expect(requested).resolves.toEqual(expect.any(Number));
+    await expect(nextFrame()).resolves.toEqual(expect.any(Number));
+  }, 1_000);
 });

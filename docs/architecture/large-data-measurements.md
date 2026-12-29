@@ -19,8 +19,7 @@ Three 100k clusters: 80.19 MB aggregate index residency.
   O(rank + limit) walk per user-initiated jump. 100k: 3.24 ms at rank N/2,
   6.92 ms at N-1; 250k: 14.35 ms / 33.16 ms. The deep worst case exceeds the
   page-serve budget (b-tree iteration costs more per entry than the flat scan);
-  accepted for a one-shot jump. Order-statistics indexes stay unbuilt until a
-  measured UX regression.
+  accepted for a one-shot jump.
 - Per-Build page turn (`BenchmarkPerBuildPageTurn`, 100k, 2026-07-06): uncached
   618.9 ms; single-slot store cache hit 0.024 ms; churn (version bump per
   request) 627.6 ms. The cache helps quiet domains only, by design; its key is
@@ -54,10 +53,6 @@ JSON array:
   zero ref changes across two applies (7.47 / 5.28 ms average render);
   metric-bearing Nodes (19 rows) recorded 16 ref changes across 18 applies
   (23.84 ms). This is why dynamic families use ref-only sharing.
-- Native macOS WebKit loopback: WebKit sends `Accept-Encoding: gzip, deflate`
-  and the server returns no `Content-Encoding`; a ~100 KB 250-item Browse page
-  fetches and parses in 8.2 ms p50 (JSON parse 0.2 ms); a stable Config `304`
-  takes 1.2 ms p50.
 - Custom metadata (2026-08-25): one small label adds ~45 B per metadata-bearing
   row, ~11.25 KB per 250-row page. A small-value fixture, not a maximum.
 - Rejected: best-speed gzip, response compression middleware, and page

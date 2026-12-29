@@ -582,7 +582,7 @@ function useQueryBackedGridResult<
       loaded,
       error,
       completeness: query.payload?.completeness === 'partial' ? 'partial' : 'complete',
-      partialLabel: query.filterOptions.partialDataLabel,
+      partialData: query.filterOptions.partialData,
       cacheKey,
       pageStale: query.pageStale,
     }),

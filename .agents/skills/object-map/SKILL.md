@@ -45,14 +45,14 @@ For missing kinds or links:
    (`go generate ./backend`, which sets `objectMap`), payload types,
    model/filter/collapse, visible state and layout, renderer and apply-queue
    equality, legend/palette/status styling, and targeted Vitest coverage.
-4. Update `docs/workflows/object-map.md` when supported kinds, edge semantics,
+4. Update [object-map](../../../docs/workflows/object-map.md) when supported kinds, edge semantics,
    or user-facing behavior change.
 
 For visual-only renderer work, confirm the data/model is already correct,
 change only renderer/layout/styles, and validate in Storybook
-(`ObjectMap.stories.tsx` fixtures) or the native app. A browser on the
-`wails3 dev` URL shows no backend data; see
-[browser automation](../../setup/browser-automation.md).
+(`ObjectMap.stories.tsx` fixtures, [how to look](../new-story/SKILL.md#looking-at-stories))
+or the [native app](../native-check/SKILL.md). A browser on the `wails3 dev` URL shows no
+backend data.
 
 ## Validation
 

@@ -10,10 +10,10 @@ crosses into a frontend consumer.
   - Tokens, secrets, or kubeconfig credentials that are logged, returned in errors, or stored
     in plain text outside their intended place.
   - Kubernetes writes or operations that skip permission checks.
-  - Shared maps or structs used by several goroutines without synchronization.
-  - Swallowed errors.
   - `go.mod` versions with known CVEs.
 - **Stability**
+  - Shared maps or structs used by several goroutines without synchronization.
+  - Swallowed errors.
   - Unclosed response bodies, and watches or goroutines that outlive cancellation or app
     shutdown.
   - Optional Kubernetes pointer fields used without a nil check.

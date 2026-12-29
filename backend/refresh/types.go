@@ -95,8 +95,17 @@ func (state ResourceReadiness) String() string {
 // FeedHub. The base lifecycle interface remains small for retained/Cold and
 // test hubs; live hubs implement this reporter so snapshot builds can remain
 // honest after a liveness deadline degrades an unsynced source.
+//
+// A resource fed one namespace at a time also reports each namespace, under
+// NamespaceReadinessKey, because it is ready as a whole while a namespace the
+// identity cannot read is skipped.
 type ResourceReadinessReporter interface {
 	ResourceReadiness(keys []string) map[string]ResourceReadiness
+}
+
+// NamespaceReadinessKey is the readiness key of one namespace of a resource.
+func NamespaceReadinessKey(resourceKey, namespace string) string {
+	return resourceKey + "@" + namespace
 }
 
 // SnapshotBuilder builds and caches snapshots per domain.

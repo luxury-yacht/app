@@ -1,12 +1,16 @@
 # Settled Structural Findings
 
-Re-propose an item only with current repository evidence that overturns its verdict.
+Structural changes that were already made, turned down, or left until a named trigger.
+Re-propose one only with current repository evidence that overturns its verdict or meets its
+trigger. Decisions about what the app does
+are in [product decisions](product-decisions.md).
 
 ## Consolidated
 
 - **Object-panel Overview:** one per-kind descriptor registry, a generic renderer, and a
-  drift check (`docs/frontend/component-structure.md`).
-- **Object-panel actions:** the shared `useObjectActionController`; no panel-local reducer.
+  drift check ([component-structure](frontend/component-structure.md)).
+- **Object-panel actions:** the shared `useObjectActionController`; no panel-local reducer
+  ([permissions](architecture/permissions.md#object-actions)).
 - **Object details:** a tagged `ObjectDetail` union narrowed on `detailType`; consumers never
   cast `details` (#397).
 - **Cluster tables:** query-backed tables own their base-scope leases; contexts hold no
@@ -16,21 +20,25 @@ Re-propose an item only with current repository evidence that overturns its verd
   writer of `container-logs` state.
 - **Resource kinds:** the registry drives the catalog, table rows, detail dispatch, object
   map, and stream summaries, and generates the frontend kind facets (#404). Remaining
-  exceptions are intentional (`docs/architecture/resource-kind-registry.md`).
+  exceptions are intentional
+  ([resource-kind-registry](architecture/resource-kind-registry.md)).
 - **Refresh scopes:** each domain authors its `scopeContract`, and one codec per layer builds
-  and decodes every scope (`docs/architecture/refresh-system.md`; #397).
+  and decodes every scope ([refresh-system](architecture/refresh-system.md); #397).
 - **Refresh demand:** leases are the only demand signal, and the orchestrator owns them
-  (`docs/architecture/refresh-system.md`; #398).
+  ([refresh-system](architecture/refresh-system.md); #398).
 - **Change signals:** maintained stores ring only after applying a change, through one
-  pipeline (`docs/architecture/data-freshness.md`; #399).
+  pipeline ([data-freshness](architecture/data-freshness.md); #399).
 - **Feeds:** every built-in kind, Events included, comes from an owned reflector; the shared
-  informer factory is gone (`docs/architecture/data-layer.md`; #402).
+  informer factory is gone ([data-layer](architecture/data-layer.md); #402).
 - **Panel placement:** the directory is the only writer of which renderer and group hold a
-  panel (`docs/frontend/dockable-panels.md`; #401).
+  panel ([dockable-panels](frontend/dockable-panels.md); #401).
 - **App preferences:** one typed store (#400), with keys, defaults, and bounds generated from
-  Go (`docs/architecture/app-preferences.md`; #405).
+  Go ([app-preferences](architecture/app-preferences.md); #405).
+- **Theme editing in Settings:** edits show over the saved theme until their saves finish or
+  fail. Then the saved theme shows again, with any change from another window
+  ([app-preferences](architecture/app-preferences.md#saved-themes-and-window-colors); #435).
 - **Frontend tests:** app state owners run for real through `installAppStateHarness()`, and a
-  Biome plugin rejects mocking one (`docs/workflows/testing.md`; #403).
+  Biome plugin rejects mocking one ([harness](frontend/test-harness.md); #403).
 
 ## Investigated and dismissed
 
@@ -41,8 +49,9 @@ Re-propose an item only with current repository evidence that overturns its verd
   reintroduce a composition-root lock.
 - **Cluster lifecycle state machine:** already central in `cluster_lifecycle.go`. What is
   left is a few inline `authManager.IsValid()` checks that could read that state.
-- **One context or cancellation hub:** the separate hierarchies are intentional. What is left
-  is cancelling in-flight recovery and catalog callbacks during shutdown.
+- **One context or cancellation hub:** the separate hierarchies are intentional. Shutdown
+  already cancels authentication recovery and the object catalogs. It leaves a running login
+  check behind on purpose, because a login helper cannot be interrupted.
 - **Permission cache unification:** SSAR booleans, SSRR rules, and transient GET deduplication
   serve different consumers. Only their background-refresh boilerplate could be shared.
 - **Table configuration schema:** `useGridTablePersistence`, `useGridTableBinding`, and
@@ -51,7 +60,8 @@ Re-propose an item only with current repository evidence that overturns its verd
   mirror refresh internals by hand, but no drift was found. Revisit only with a concrete
   mismatch.
 - **Replacing `KubeconfigContext`'s selection and visibility queues:** deliberate, because
-  commands carry no sequence number (`docs/architecture/multi-cluster.md`). Revisit only if
+  commands carry no sequence number
+  ([multi-cluster](architecture/multi-cluster.md)). Revisit only if
   tab-switch races recur; it needs per-window command sequencing.
 - **Wails boundary facade (2026-10-20):** disciplined; one frontend file bypasses
   `@core/backend-api`.
@@ -63,16 +73,14 @@ Re-propose an item only with current repository evidence that overturns its verd
   tests already enforce ownership, and the generated Wails binding anchor must stay there.
 - **Memory tiering (governor, spill, Cold mmap serving; 2026-10-19):** complex but
   deliberate; no evidence of a cost was found.
-- **Appearance live preview:** palette, accent, and link controls keep their drafts, so a
-  failed save or another window's change shows only after a light/dark switch. Declined.
 
 ## Trigger-gated
 
 - **View-owned live-window fetch:** re-inventory current namespace and cluster data paths
   before reviving it.
 - **Persistent on-disk catalog store** (pure Go, never SQLite;
-  `docs/architecture/data-layer.md`): only after a cluster with 100k or more objects shows
-  Browse or custom resources slowing down.
+  [data-layer](architecture/data-layer.md)): only after a cluster with
+  100k or more objects shows Browse or custom resources slowing down.
 - **Object-map build reuse** (resolving edges only for reached objects, or one index per
   cluster): only if `BenchmarkObjectMapBuild` exceeds 100 ms at 10k Pods. It measured about
   57 ms on 2026-10-16.

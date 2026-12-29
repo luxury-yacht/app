@@ -154,8 +154,16 @@ export interface GridTableFilterOptions {
   unfilteredTotal?: number;
   /** Indicates whether totalCount is exact; false renders an approximate count. */
   totalIsExact?: boolean;
-  /** Marks local rows as a bounded/recent/capped window rather than a global dataset. */
-  partialDataLabel?: string;
+  /** Set when rows are missing or may be out of date; the footer says so. */
+  partialData?: GridTablePartialData;
+}
+
+/** What a table is missing. */
+export interface GridTablePartialData {
+  /** The few words shown in the footer. */
+  summary: string;
+  /** Full explanations, one sentence or more each, shown on hover. */
+  reasons: string[];
 }
 
 export interface GridTableFilterConfig<T> {
@@ -354,5 +362,4 @@ export interface InternalFilterOptions {
   preActions?: IconBarItem[];
   trailingActions?: IconBarItem[];
   totalIsExact?: boolean;
-  partialDataLabel?: string;
 }

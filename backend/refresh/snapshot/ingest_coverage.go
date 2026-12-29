@@ -3,7 +3,6 @@ package snapshot
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -98,20 +97,6 @@ func (c storeCoverage) namespacesIn(state storeState) (names []string, every boo
 	}
 	sort.Strings(names)
 	return names, len(names) == len(c.byNamespace)
-}
-
-func (c storeCoverage) objectIssues(kind string) []ResourceQueryIssue {
-	var notes []string
-	if denied, _ := c.namespacesIn(storeUnreadable); len(denied) > 0 {
-		notes = append(notes, "unavailable in "+strings.Join(denied, ", "))
-	}
-	if pending, _ := c.namespacesIn(storePending); len(pending) > 0 {
-		notes = append(notes, "still syncing in "+strings.Join(pending, ", "))
-	}
-	if len(notes) == 0 {
-		return nil
-	}
-	return []ResourceQueryIssue{{Kind: kind, Message: strings.Join(notes, "; ")}}
 }
 
 type storeAccess func(schema.GroupVersionResource, string) storeState

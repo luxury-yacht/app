@@ -8,6 +8,7 @@ import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import { TABLE_PAGE_SIZE_OPTIONS } from '@shared/components/tables/pageSizeOptions';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
 import { useObjectActionController } from '@shared/hooks/useObjectActionController';
@@ -41,7 +42,7 @@ interface NamespaceSummaryTableProps {
   error?: RefreshFailure | null;
   blocked?: boolean;
   tableMode: BoundedRowsMode;
-  partialLabel?: string | null;
+  partialData?: GridTablePartialData | null;
   cacheKey?: ResourceInventoryCacheKey;
   emptyMessage: string;
 }
@@ -142,7 +143,7 @@ const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
   error = null,
   blocked = false,
   tableMode,
-  partialLabel = null,
+  partialData = null,
   cacheKey,
   emptyMessage,
 }) => {
@@ -338,7 +339,7 @@ const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
     error,
     blocked,
     mode: tableMode,
-    partialLabel,
+    partialData,
     cacheKey,
   });
 

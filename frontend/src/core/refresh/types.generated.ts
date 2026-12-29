@@ -2308,6 +2308,7 @@ export interface ResourceQueryFacetValues {
 
 export interface ResourceQueryIssue {
   kind: string;
+  summary: string;
   message: string;
 }
 

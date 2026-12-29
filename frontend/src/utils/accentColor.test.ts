@@ -166,6 +166,42 @@ describe('applyAccentColor', () => {
   });
 });
 
+describe('text on the accent', () => {
+  const textOn = (shade: string) =>
+    document.documentElement.style.getPropertyValue(`--color-accent-${shade}-text`);
+
+  afterEach(clearAccentColor);
+
+  it.each([
+    ['yellow', '#facc15', '#1a1a1a'],
+    ['pink', '#f472b6', '#1a1a1a'],
+    ['navy', '#1e3a8a', '#ffffff'],
+  ])('is readable on %s in both modes', (_name, accent, text) => {
+    applyAccentColor(accent, accent);
+
+    expect(textOn('light-600')).toBe(text);
+    expect(textOn('dark-500')).toBe(text);
+  });
+
+  // The dark mode toggle fills with a darker shade than the other controls. On this olive
+  // the two need opposite text colors: near-black on the toggle has a contrast of 2.5.
+  it('is chosen for the shade it sits on', () => {
+    applyAccentColor('', '#718500');
+
+    expect(textOn('dark-500')).toBe('#1a1a1a');
+    expect(textOn('dark-600')).toBe('#ffffff');
+  });
+
+  it('goes back to the default when the accent is reset', () => {
+    applyAccentColor('#facc15', '#1e3a8a');
+    applyAccentColor('', '');
+
+    expect(textOn('light-600')).toBe('');
+    expect(textOn('dark-500')).toBe('');
+    expect(textOn('dark-600')).toBe('');
+  });
+});
+
 describe('applyAccentBg', () => {
   afterEach(() => {
     document.documentElement.style.removeProperty('--color-accent-bg');

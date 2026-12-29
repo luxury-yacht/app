@@ -795,8 +795,8 @@ func (idx *objectMapIndex) buildNamespaceGraph(namespace string, maxNodes int) o
 }
 
 // capObjectMapCandidates keeps at most maxNodes candidates. Objects with a
-// relationship to another candidate rank before isolated ones, so a cap keeps
-// workload chains instead of an alphabetical prefix of kinds.
+// relationship to another candidate rank before isolated ones. Within each group
+// the order is by kind, so a cap below the number of linked objects splits chains.
 func capObjectMapCandidates(
 	candidates map[string]ObjectMapNode,
 	candidateEdges map[string]ObjectMapEdge,

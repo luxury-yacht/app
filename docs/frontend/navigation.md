@@ -44,13 +44,7 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
 
 ## Sidebar Organization
 
-| Scope | Direct links (in order) | Groups |
-| --- | --- | --- |
-| Cluster: Insights | Overview, Attention, Best Practices, API Resources, Identities | Cost |
-| Cluster: Cluster | Browse, Events, Config, Namespaces, Nodes, RBAC, Storage | Extensions |
-| Namespace | Browse, Events, Map, Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Extensions |
-
-- `viewRegistry.ts` owns the ordered descriptors. The sidebar, command palette, and
+- `viewRegistry.ts` owns the sections, groups, and order. The sidebar, command palette, and
   favorites all read them. A grouped view may use a short `sidebarLabel`; elsewhere its
   full `label` keeps names unique.
 - Filter resource families by discovery before grouping. Map shows only for individual
@@ -71,6 +65,15 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
 - Alt-click opens the view that lists the object, by API group, kind, and scope: its
   family's view, then the view of its kind's list domain, then Browse
   (`kindViewMap.ts`).
+
+## Command Palette Search
+
+- Commands and objects follow one rule: every word must match, in any order. The catalog
+  query, the client's scoring, and the commands must stay on it.
+- Only a whole kind name, plural, short name, or alias becomes a kind filter. Rejected:
+  filtering on the start of a kind name, because `sta` then hid an object named `staging`.
+- Objects stay in one group after the commands, so late results never move the selection.
+- A cluster that is a favorite shows under both Favorite Clusters and Clusters.
 
 ## Cluster Attention
 

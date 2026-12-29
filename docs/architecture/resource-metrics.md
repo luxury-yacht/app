@@ -78,6 +78,8 @@ The Details tab has no utilization section and holds no metrics lease.
 - **Reading:** through `dataAccess` (`readPanelMetricSeries`). The first read when a panel is
   shown is `foreground`, so retained samples show while auto-refresh is paused; later
   reads are `stream-signal`.
+- A bar means live use. Never draw a fixed amount, such as a node's reservation (capacity less
+  allocatable), as one.
 - A missing sample is a gap in the chart, never zero. Workload values sum pods that have
   not finished.
 - Charts use Recharts, which requires `react-is` to match the installed React version.

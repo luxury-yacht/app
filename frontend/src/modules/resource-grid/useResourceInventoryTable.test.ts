@@ -97,13 +97,13 @@ describe('deriveResourceInventoryRenderState', () => {
         rows: [],
         loaded: true,
         completeness: 'partial',
-        partialLabel: 'Pod data is still syncing',
+        partialData: { summary: 'Pod data is still syncing', reasons: [] },
       })
     );
     expect(render.status).toBe('degraded');
     expect(render.isEmpty).toBe(false);
     expect(render.isPartial).toBe(true);
-    expect(render.partialLabel).toBe('Pod data is still syncing');
+    expect(render.partialData?.summary).toBe('Pod data is still syncing');
   });
 
   it('blocked is neither loading nor empty', () => {
@@ -154,19 +154,24 @@ describe('deriveResourceInventoryRenderState', () => {
         rows: [row('a')],
         loaded: true,
         completeness: 'partial',
-        partialLabel: 'Showing most recent 500 of 9000',
+        partialData: { summary: 'Showing most recent 500 of 9000', reasons: [] },
       })
     );
     expect(render.isPartial).toBe(true);
-    expect(render.partialLabel).toBe('Showing most recent 500 of 9000');
+    expect(render.partialData?.summary).toBe('Showing most recent 500 of 9000');
     expect(render.status).toBe('ready');
   });
 
   it('complete results never carry a partial label even if one is passed', () => {
     const render = deriveResourceInventoryRenderState(
-      source({ rows: [row('a')], loaded: true, completeness: 'complete', partialLabel: 'ignored' })
+      source({
+        rows: [row('a')],
+        loaded: true,
+        completeness: 'complete',
+        partialData: { summary: 'ignored', reasons: [] },
+      })
     );
     expect(render.isPartial).toBe(false);
-    expect(render.partialLabel).toBeNull();
+    expect(render.partialData).toBeNull();
   });
 });

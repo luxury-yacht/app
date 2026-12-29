@@ -30,4 +30,11 @@
   --color-accent-light-500: #618dea;
   --color-accent-light-400: #8eadf0;
   --color-accent-light-300: #c4d4f7;
+
+  /* === Text on an accent shade ===
+     For the default accents above. A custom accent overrides these with white or near-black,
+     whichever is easier to read (accentColor.ts). */
+  --color-accent-dark-600-text: var(--color-base-900);
+  --color-accent-dark-500-text: var(--color-base-900);
+  --color-accent-light-600-text: #ffffff;
 }

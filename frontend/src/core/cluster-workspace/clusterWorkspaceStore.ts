@@ -1,4 +1,6 @@
 import { GetClusterWorkspaceStateForWindow } from '@/core/backend-api';
+import { type BackendEnumValue, backendEnumGuard } from '@/core/backend-api/enumValues';
+import { backend } from '@/core/backend-api/models';
 import type { ClusterLifecycleState } from '@/core/contexts/clusterLifecycleState';
 import { parseClusterLifecycleState } from '@/core/contexts/clusterLifecycleState';
 import {
@@ -11,7 +13,10 @@ import { logAppLogsInfo } from '@/core/logging/appLogsClient';
 import { getWindowIdentity } from '@/core/window-identity';
 import { reportOperationalError } from '@/utils/errorHandler';
 
-export type ClusterHealthStatus = 'healthy' | 'degraded' | 'unknown';
+export type ClusterHealthStatus = BackendEnumValue<backend.ClusterHealthState>;
+
+const isClusterHealthStatus = backendEnumGuard(backend.ClusterHealthState);
+
 export type AuthErrorClass = 'auth' | 'connectivity' | '';
 
 export interface ClusterAuthState {
@@ -210,7 +215,7 @@ const resolveWireHealth = (
   if (live) {
     return previous?.health ?? 'unknown';
   }
-  return rawHealth === 'healthy' || rawHealth === 'degraded' ? rawHealth : 'unknown';
+  return isClusterHealthStatus(rawHealth) ? rawHealth : 'unknown';
 };
 
 interface MergedWireCluster {

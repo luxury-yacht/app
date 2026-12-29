@@ -1,6 +1,6 @@
 # Privacy policy
 
-Last updated: 2026-10-13
+Last updated: 2026-12-29
 
 Luxury Yacht is a desktop app. It has no accounts, and your settings and
 cluster data stay on your computer. This policy describes every case in which
@@ -19,6 +19,22 @@ At startup and every six hours, the app checks GitHub for the latest Luxury
 Yacht release. These requests don't include your installation ID or anything
 about your clusters. Updates are downloaded and installed only when you choose
 to.
+
+## Cloud prices
+
+If you add a cost provider in Settings, the app asks that cloud for the list
+prices of your nodes when it shows cost data. It asks only a cloud you have
+added.
+
+- **AWS:** the region, instance type, and, for Spot nodes, the availability
+  zone. Requests are signed with the AWS profile or access key you choose. If
+  the profile uses AWS SSO or a role, the app first asks AWS for temporary
+  credentials.
+- **Azure:** the region and VM size. No credentials are sent.
+- **Google Cloud:** your API key. The app downloads the whole Compute Engine
+  price list, so the request doesn't say which machines you use.
+
+These requests don't include the names of your clusters, nodes, or pods.
 
 ## Error reporting
 
@@ -54,8 +70,10 @@ generates a new one afterward.
 ## Data stored on your computer
 
 Settings, favorites, saved view state, and update status are stored in your
-user configuration and cache directories. **Settings → Advanced → Factory
-Reset** deletes them.
+user configuration and cache directories. Access keys and API keys you enter
+for cloud prices are stored in your operating system's credential store.
+**Settings → Advanced → Factory Reset** deletes all of them, except that keys
+can remain in the credential store if the settings file is damaged.
 
 ## Windows installer
 

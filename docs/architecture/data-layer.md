@@ -21,7 +21,8 @@ overview, logs, metrics, and permissions are deliberately separate paths
    are the same `querypage` call. Do not add a second query engine or cursor codec.
 2. **The webview never holds, sorts, or filters N.** Ordering, filtering, facets,
    and totals are backend-owned. Narrowing the already loaded window with the
-   identical predicate during a refetch is allowed.
+   identical predicate during a refetch is allowed. Download is the exception: it walks
+   the pages and collects every row ([large data](large-data.md#contract)).
 3. **No cgo, no embedded SQL engine.** Any on-disk fallback stays pure Go
    (`bbolt`/Badger), never SQLite.
 4. **Object state and metrics are separate sources joined by UID.** Metrics are
@@ -38,19 +39,20 @@ overview, logs, metrics, and permissions are deliberately separate paths
   filtered totals are O(N) column scans: 4–18 ms at 100k–250k rows
   ([budget](large-data-measurements.md#current-browse-budget)).
 - Typed domains query their maintained store in place (`resolveMaintainedDirect`).
-  Domains that join kinds, and Pods, Events, and Helm, build a store per request
+  Domains that join kinds or derive their rows build a store per request
   (`resolveTypedSnapshotPageViaStore`).
 
 ## Ingestion
 
-Every built-in kind has an owned reflector; `backend/feed_contract_test.go` keeps
-informers out. The store keeps only the projection, not the object (Namespace is the
+Every built-in kind has an owned reflector; `backend/feed_contract_test.go` keeps the
+shared informer factory out. The container logs' own Pod informer, one per session, is not
+a feed. The store keeps only the projection, not the object (Namespace is the
 exception: its row is joined at serve), and `managedFields` is dropped first, which is
 the main memory saving.
 
 - **Locks:** `IngestManager.mu` is a leaf lock, never held across a store call.
-  Sinks run under their store's write lock, so a sink never reads its own store,
-  and work on another store goes through `ingest.AsyncBundleSink`.
+  Sinks run under their store's write lock, so a sink never calls back into its
+  own store, and work on another store goes through `ingest.AsyncBundleSink`.
 - **Bundle sinks see only the new bundle.** One that compares old and new keeps its own
   last-seen state; a Catalog sink implements `UpsertChanger` instead. On an
   unpartitioned relist a `BundleReplacer` gets the full set and no deletes, so one
@@ -95,8 +97,8 @@ the main memory saving.
 - **Before Cold:** the live generation must have built ready `namespaces` and
   `cluster-overview` snapshots, and every Pod and workload source must have really
   synced or been skipped for permission. Other overview sources need only be settled.
-  Under sustained memory pressure only, a cluster that cannot get there
-  is torn down fully instead. Never serve an unsettled store as a Cold baseline.
+  A cluster is torn down fully instead only when it cannot get there under sustained
+  memory pressure, or when cooling fails. Never serve an unsettled store as a Cold baseline.
 - **Spill:** bump `spillProjectionSchema` whenever a retained projection changes,
   even if older files still decode. Saved data belongs to one API server
   (`apiServerIdentity`), because a context can be pointed at another one.
@@ -135,19 +137,17 @@ have side effects also deletes an object during the watch gap. Revoked namespace
 
 - Rejected: a positional window-delta protocol and live row merging into client
   collections. Refetch-on-signal is simpler and pages are small.
-- Rejected: h2c. Browser `fetch` cannot do HTTP/2 cleartext.
 - Rejected: MessagePack or Web Worker decoding. Pages are small.
-- Rejected: gorilla→coder/websocket. gorilla is maintained again.
 - Rejected: one per-cluster LSN clock. Per-payload source clocks remain.
 - Rejected: SSAR→SSRR for the remaining callers. SSRR cannot express them.
 - Rejected: a `metricsRevision` index. It would only serve the unbuilt delta layer
   or profiled metric-sorted views.
 - Rejected: an adapter that presents the ingest contract over informers. It adds a
   third feed shape without partitions, spill, or resume.
+- Rejected: projecting a relist in parallel outside the store lock. It did not shorten
+  startup, and the pod store of a large cluster then never finished its first sync (June
+  2026), so it was reverted.
+- Rejected: spreading reflectors over more connections. Forcing HTTP/1.1 gave one small
+  gain, then a run past the sync deadline.
 - Parked: an order-statistics index. Anchor jumps and numbered pages use a counted
   walk within the page budget; revisit only on a measured regression.
-
-## Provenance
-
-`backend/refresh/storebench/` holds the throwaway prototypes behind the columnar
-engine (Prototype #1) and the WatchList fallback (Prototype #3).

@@ -26,6 +26,7 @@ type ingestHubManager interface {
 	StoreFor(schema.GroupVersionResource) *ingest.ProjectingStore
 	HasSyncedFor(schema.GroupVersionResource) bool
 	ResourceReadinessFor(schema.GroupVersionResource) refresh.ResourceReadiness
+	PartitionReadinessFor(schema.GroupVersionResource) []ingest.PartitionReadiness
 }
 
 // ingestHub adapts the ingest manager to refresh.FeedHub.
@@ -97,6 +98,11 @@ func (h *ingestHub) ResourceReadiness(keys []string) map[string]refresh.Resource
 			result[key] = refresh.ResourceReadinessUnavailable
 		default:
 			result[key] = h.ingest.ResourceReadinessFor(gvr)
+			for _, part := range h.ingest.PartitionReadinessFor(gvr) {
+				if part.Namespace != "" {
+					result[refresh.NamespaceReadinessKey(key, part.Namespace)] = part.State
+				}
+			}
 		}
 	}
 	return result

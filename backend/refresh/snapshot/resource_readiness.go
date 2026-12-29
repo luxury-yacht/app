@@ -32,6 +32,20 @@ func resourceReadinessFor(ctx context.Context, group, resource string) refresh.R
 	return resourceReadinessFromContext(ctx, permissions.ResourceKey(group, resource))
 }
 
+// namespaceReadinessFor returns the readiness of each namespace of a resource
+// fed one namespace at a time. It is empty for one fed cluster-wide.
+func namespaceReadinessFor(ctx context.Context, group, resource string) map[string]refresh.ResourceReadiness {
+	states, _ := ctx.Value(resourceReadinessContextKey{}).(map[string]refresh.ResourceReadiness)
+	prefix := refresh.NamespaceReadinessKey(permissions.ResourceKey(group, resource), "")
+	byNamespace := make(map[string]refresh.ResourceReadiness)
+	for key, state := range states {
+		if namespace, ok := strings.CutPrefix(key, prefix); ok {
+			byNamespace[namespace] = state
+		}
+	}
+	return byNamespace
+}
+
 // resourceReadinessFingerprint keeps readiness changes outside stale cache and
 // singleflight identities. Sorting makes the result independent of map order.
 func resourceReadinessFingerprint(states map[string]refresh.ResourceReadiness) string {

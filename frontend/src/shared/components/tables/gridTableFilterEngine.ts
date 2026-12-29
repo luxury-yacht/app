@@ -130,7 +130,6 @@ const buildBaseFilterOptions = (options: GridTableFilterOptions | undefined) => 
   preActions: options?.preActions,
   trailingActions: options?.trailingActions,
   totalIsExact: options?.totalIsExact ?? true,
-  partialDataLabel: options?.partialDataLabel,
 });
 
 export function buildGridTableFilterOptions<T>({

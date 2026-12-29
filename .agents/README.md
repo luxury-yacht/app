@@ -9,22 +9,25 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 
 ## Route by task
 
-| Task | Skill or contract | Primary code |
+| Task | Skill | Primary code |
 | --- | --- | --- |
-| Structural audit | `.agents/skills/app-review/SKILL.md` | Inventory affected systems before choosing paths |
-| Branch readiness or PR summary | `.agents/skills/branch-review/SKILL.md` | Read-only git diff plus changed contract paths |
-| Add a Kubernetes kind | `.agents/skills/add-resource/SKILL.md` | `backend/kind`, `backend/resources`, required consumers |
-| Refresh, snapshot, stream, diagnostics | `.agents/skills/refresh-subsystem/SKILL.md` | `backend/refresh`, `frontend/src/core/refresh` |
-| Cluster/auth/kubeconfig lifecycle | `.agents/skills/cluster-auth-lifecycle/SKILL.md` | backend client/auth setup, frontend cluster state |
-| Catalog, Browse, views, tables | `.agents/skills/browse-tables/SKILL.md` | `backend/objectcatalog`, snapshot builders, browse/cluster/namespace modules |
-| Shared identity, status, facts, links | `.agents/skills/shared-resource-model/SKILL.md` | `backend/resourcemodel`, per-kind models, frontend render utilities |
-| Permissions, RBAC, action availability | `.agents/skills/permissions-capabilities/SKILL.md` | capability/permission services and action consumers |
-| Object details, YAML, actions, panels | `.agents/skills/object-panel/SKILL.md` | object-panel modules, YAML/action/detail backends |
-| Logs, shell, debug, port-forward, drain | `.agents/skills/operations-workflows/SKILL.md` | operation/session backends and workflow UI |
-| Object graph/map | `.agents/skills/object-map/SKILL.md` | object-map snapshot, model, renderer, panel support |
-| Settings, navigation, shortcuts, modals | `.agents/skills/app-shell/SKILL.md` | settings backend, app-state access, `frontend/src/ui` |
-| New Storybook story | `.agents/skills/new-story/SKILL.md` | component and its real providers/hooks |
-| Release notes | `.agents/skills/draft-release-notes/SKILL.md` | git log and `docs/release/pending.md` |
+| Structural audit | [app-review](skills/app-review/SKILL.md) | Inventory affected systems before choosing paths |
+| Scan one layer for problems, or simplify code | [improve](skills/improve/SKILL.md) | `backend` or `frontend/src` |
+| Types that allow invalid states | [make-impossible-states-impossible](skills/make-impossible-states-impossible/SKILL.md) | One module, package, or type at a time |
+| Branch readiness or PR summary | [branch-review](skills/branch-review/SKILL.md) | Read-only git diff plus changed contract paths |
+| Add a Kubernetes kind | [add-resource](skills/add-resource/SKILL.md) | `backend/kind`, `backend/resources`, required consumers |
+| Refresh, snapshot, stream, diagnostics | [refresh-subsystem](skills/refresh-subsystem/SKILL.md) | `backend/refresh`, `frontend/src/core/refresh` |
+| Cluster/auth/kubeconfig lifecycle | [cluster-auth-lifecycle](skills/cluster-auth-lifecycle/SKILL.md) | backend client/auth setup, frontend cluster state |
+| Catalog, Browse, views, tables | [browse-tables](skills/browse-tables/SKILL.md) | `backend/objectcatalog`, snapshot builders, browse/cluster/namespace modules |
+| Shared identity, status, facts, links | [shared-resource-model](skills/shared-resource-model/SKILL.md) | `backend/resourcemodel`, per-kind models, frontend render utilities |
+| Permissions, RBAC, action availability | [permissions-capabilities](skills/permissions-capabilities/SKILL.md) | capability/permission services and action consumers |
+| Object details, YAML, actions, panels | [object-panel](skills/object-panel/SKILL.md) | object-panel modules, YAML/action/detail backends |
+| Logs, shell, debug, file copy, port-forward, drain | [operations-workflows](skills/operations-workflows/SKILL.md) | operation/session backends and workflow UI |
+| Object graph/map | [object-map](skills/object-map/SKILL.md) | object-map snapshot, model, renderer, panel support |
+| Settings, navigation, shortcuts, modals | [app-shell](skills/app-shell/SKILL.md) | settings backend, app-state access, `frontend/src/ui` |
+| Check a change in the running app | [native-check](skills/native-check/SKILL.md) | scratch build, temporary Kind cluster, Wails MCP server |
+| Write or look at a Storybook story, or show design options | [new-story](skills/new-story/SKILL.md) | component and its real providers/hooks |
+| Release notes | [draft-release-notes](skills/draft-release-notes/SKILL.md) | pull requests, the diff, and [pending.md](../docs/release/pending.md) |
 
 ## Find an owning doc
 

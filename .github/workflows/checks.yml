@@ -1,0 +1,97 @@
+# Runs the prerelease checks on every pull request and every push to main, so a
+# change that would stop a release fails before its tag exists.
+#
+# A test in cmd/project requires every check in qc:prerelease to run here.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run in progress. Runs on main finish.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install-linux-deps: "true"
+
+      - name: Check file names
+        run: wails3 task qc:file-names
+
+      - name: Check docs
+        run: wails3 task qc:docs
+
+      - name: Check Go formatting
+        run: wails3 task qc:fmt
+
+      # The build regenerates the bindings, so check the committed ones first.
+      - name: Check bindings
+        run: wails3 task qc:bindings
+
+      # The Go checks below need frontend/dist, which the app embeds.
+      - name: Build
+        run: wails3 build
+
+      - name: Vet
+        run: wails3 task qc:vet
+
+      # Wails' Linux single-instance check requires a session bus.
+      - name: Test with the race detector
+        run: dbus-run-session -- wails3 task test:race
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          install-linux-deps: "true"
+
+      # No package needs its install script here, so none may run.
+      - name: Install dependencies
+        run: npm --prefix frontend ci --ignore-scripts
+
+      - name: Lint
+        run: wails3 task qc:lint
+
+      - name: Typecheck
+        run: wails3 task qc:typecheck
+
+      - name: Test
+        run: wails3 task test:frontend
+
+      - name: Find unused code
+        run: wails3 task qc:knip
+
+      - name: Scan dependencies
+        run: wails3 task qc:trivy
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: ./.github/actions/setup-toolchain
+
+      - name: Test
+        run: wails3 task test:windows

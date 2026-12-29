@@ -72,8 +72,8 @@
   top: -1.5rem;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: var(--color-accent);
-  color: #fff;
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
   padding: 0.25rem 0.5rem;
   border-radius: var(--border-radius-sm);
   font-size: var(--font-size-sm);

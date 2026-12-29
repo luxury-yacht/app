@@ -43,8 +43,11 @@ path crosses that boundary.
   failure behavior.
 - For multi-resource domains, decide all-or-nothing versus partial data
   explicitly.
-- A denied domain stays visible and never reads as an empty success. Denied actions are left
-  out of menus and tabs. A restricted kind cluster is in
+- A denied domain stays visible and never reads as an empty success. Denied menu items
+  and the Shell and container Logs tabs are left out, but a control inside a tab stays visible
+  with a reason
+  ([permissions](../../../docs/architecture/permissions.md#object-actions)).
+- A restricted kind cluster is in
   [kind-clusters](../../../docs/workflows/kind-clusters.md#restricted-access).
 
 ## Validation

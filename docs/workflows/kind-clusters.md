@@ -67,10 +67,6 @@ mise exec -- ./test/kind/workloads.sh install dev --argocd --external-secrets-op
   failed cluster listing must abort before cleanup or creation.
 - Shutdown removes only the named test kubeconfigs, after cluster deletion
   succeeds; repeating it is supported.
-- Older script versions moved personal kubeconfigs to
-  `~/.kube.luxury-yacht-test`; the scripts now leave that backup untouched and
-  never merge or discard it. If it exists, inspect and restore needed files
-  manually, preserving any newer files in `~/.kube`.
 
 ## Restricted access
 

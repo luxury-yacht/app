@@ -19,8 +19,9 @@ may open: [catalog](../architecture/catalog.md#discovered-resource-families).
   and nested text included.
 - Conditions and taints use the Node panel's `StatusChip`.
 - Actions and links to an operator's web UI are declared by the backend
-  ([object actions](../architecture/permissions.md#object-actions)). An Overview
-  renders none itself.
+  ([object actions](../architecture/permissions.md#object-actions)). An Overview's own
+  fields render none. A family's Details sections may repeat the backend's web links, as
+  Argo CD's do.
 - Check long values, sparse objects, and narrow panels. Try selection, copy, and
   tooltip keys by hand: screenshots do not prove them.
 

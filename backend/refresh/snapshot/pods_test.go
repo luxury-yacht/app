@@ -40,8 +40,7 @@ func TestPodBuilderDoesNotPublishAnUnsyncedStoreAsAuthoritativelyEmpty(t *testin
 	require.Empty(t, payload.Rows)
 	require.Equal(t, ResourceQueryPartial, payload.Completeness)
 	require.False(t, payload.TotalIsExact)
-	require.NotEmpty(t, payload.Issues)
-	require.Contains(t, payload.Issues[0].Message, "still syncing")
+	require.Equal(t, []string{"Pod"}, issueKinds(payload.Issues))
 }
 
 // A pod can change while a page is being built. The rows read before the change

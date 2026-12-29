@@ -2,8 +2,9 @@ import { boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useObjectPanelResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
 import { ErrorSurface } from '@shared/components/errors/ErrorSurface';
-import { StatusChip } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
+import PartialDataNote from '@shared/components/tables/PartialDataNote';
 import { useObjectLink } from '@shared/hooks/useObjectLink';
 import {
   buildRequiredCanonicalObjectRowKey,
@@ -20,8 +21,10 @@ import './IdentityDetails.css';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 
 const noBindings: ClusterIdentityBinding[] = [];
-const partialFallbackLabel =
-  'Some binding sources are unavailable. Only visible bindings are shown.';
+const SOME_BINDINGS_MISSING: GridTablePartialData = {
+  summary: 'Some bindings not shown',
+  reasons: ['Some binding sources are unavailable. Only visible bindings are shown.'],
+};
 
 // Size columns to their content, like the other object-panel tables, so long
 // binding kinds do not push the Role column out of a docked panel.
@@ -34,20 +37,15 @@ const columnSizing: cf.ColumnSizingMap = {
 
 function BindingCount({
   count,
-  partialLabel,
-}: Readonly<{ count: number | string; partialLabel: string | null }>) {
-  if (partialLabel === null) {
+  partialData,
+}: Readonly<{ count: number | string; partialData: GridTablePartialData | null }>) {
+  if (partialData === null) {
     return <>{count}</>;
   }
   return (
     <span className="overview-condition-list">
       {count}
-      <output>
-        <StatusChip variant="warning" tooltip={partialLabel}>
-          Partial
-        </StatusChip>
-        <span className="sr-only">{partialLabel}</span>
-      </output>
+      <PartialDataNote {...partialData} />
     </span>
   );
 }
@@ -60,9 +58,7 @@ export function IdentityDetails({
   const subject = query.rows[0];
   const bindings = subject?.bindings ?? noBindings;
   const partial = query.payload?.completeness === 'partial';
-  const partialLabel = partial
-    ? query.filterOptions.partialDataLabel || partialFallbackLabel
-    : null;
+  const partialData = partial ? (query.filterOptions.partialData ?? SOME_BINDINGS_MISSING) : null;
   const objectLink = useObjectLink();
   const resolveClusterName = useClusterNameResolver();
   const columns = useMemo(
@@ -131,7 +127,7 @@ export function IdentityDetails({
             value={
               <BindingCount
                 count={query.loaded && !query.error ? bindings.length : '—'}
-                partialLabel={partialLabel}
+                partialData={partialData}
               />
             }
           />
@@ -152,7 +148,7 @@ export function IdentityDetails({
             loaded: query.loaded,
             error: query.error,
             mode: partial ? 'Local Partial' : 'Local Complete',
-            partialLabel: query.filterOptions.partialDataLabel,
+            partialData,
             cacheKey: {
               view: JSON.stringify(['identity', identity.kind, identity.name]),
               clusterIds: [identity.clusterId],

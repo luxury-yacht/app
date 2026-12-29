@@ -53,6 +53,11 @@ Shared rules and table modes live in [large data](large-data.md).
   source and its readiness/permission/source clocks.
 - Single-namespace tables are query-backed too (`baseScope =
   namespace:<name>`), so paging semantics match every scope.
+- Every issue has a `summary` (the few words the table's footer shows, and the same for issues
+  that are one gap to the reader) and a `message` that stands on its own.
+- With a namespace scope, a source is checked in each namespace the query covers
+  (`typedTableQueryResourceIssues`), because it is ready as a whole while a namespace the
+  identity cannot read is skipped. Ordinary tables count those namespaces and never name them.
 - Both paths surface degraded and unavailable-source reasons. A window missing a
   permission-blocked source is inexact and issue-bearing. When an ingest sync
   deadline releases the liveness gate before the initial list succeeds, the
@@ -121,11 +126,10 @@ displayed rows in place.
 
 - Typed queries refetch when a declared `signalVersions` source clock or stream
   acknowledgement identity changes, never on payload applies or refresh timestamps, so
-  responses cannot echo into queries. Query demand subscribes before its initial read, and
-  the acknowledgement triggers one more read. Older in-flight responses are rejected.
-- For a query-only lease, the fallback poll makes the consumer reissue its current cursor
-  page instead of fetching the base snapshot, which keeps the position and the one-page
-  retention bound. A healthy stream suppresses it.
+  responses cannot echo into queries. Older in-flight responses are rejected.
+- When a query lease reads, and what a fallback poll does, is in
+  [data freshness](data-freshness.md#retention-and-leases). A fallback reread asks for the
+  current cursor page, which keeps the position and the one-page retention bound.
 - Update latency is one stream coalescing window (`UPDATE_COALESCE_MS`) plus one query
   round-trip (tens of milliseconds at 100k rows), or the poll cadence plus the
   round-trip for poll-backed domains.

@@ -27,8 +27,9 @@ When a loaded report is reused or read again is in
   provider (the cluster's explicit one, or the cloud's first) prices it; a
   provider for another cloud leaves the cluster unconfigured.
 - **Read order:** namespace scope, then nodes, then the provider's price lookup, then
-  pods. Unsupported, unconfigured, and credential-failure reports therefore never list
-  pods. A cluster with a namespace scope is never read cluster-wide, and the scope is
+  pods. Unsupported and unconfigured reports, and credentials that fail before the first
+  price request, therefore never list pods. GCP's price list also loads before pods; AWS
+  and Azure prices are read after them. A cluster with a namespace scope is never read cluster-wide, and the scope is
   checked again just before pods are listed.
 - A report needs cluster-wide `list` on nodes and pods. `list` on ReplicaSets and Jobs is
   used only when allowed, to attribute pods to Deployments and CronJobs.
@@ -49,6 +50,10 @@ When a loaded report is reused or read again is in
 - Credentials never appear in a URL, error, or log. Paged lookups follow page
   links only on their own endpoint, and the GCP lookup refuses redirects
   because Go forwards its key header to another host.
+- Rejected: depending on Kubecost or OpenCost, a price feed run by this project, and
+  gcloud credentials for GCP, which uses an API key only.
+- Wording stays currency-neutral in labels, identifiers, docs, and release notes: say "two
+  decimal places", never the name of a coin. No icon uses a currency sign.
 
 ## Allocation
 

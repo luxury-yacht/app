@@ -445,7 +445,7 @@ describe('strict CSS cascade contracts', () => {
 
     expect(menuBar).toContain('z-index: var(--z-index-app-menu)');
     expect(tokenValue('z-index-panel')).toBeLessThan(tokenValue('z-index-app-menu'));
-    expect(tokenValue('z-index-app-menu')).toBeLessThan(tokenValue('z-index-modal-backdrop'));
+    expect(tokenValue('z-index-app-menu')).toBeLessThan(tokenValue('z-index-modal'));
   });
 
   describe('modal closing lifecycle', () => {
@@ -509,6 +509,68 @@ describe('CSS custom property references', () => {
     );
 
     expect(undefinedReads).toEqual([]);
+  });
+});
+
+const readModeVariables = (mode: string) =>
+  new Map(
+    Array.from(
+      readProjectFile(`styles/appearance-modes/${mode}.css`).matchAll(/(--[\w-]+):\s*([^;]+);/g),
+      (match) => [String(match[1]), String(match[2])] as const
+    )
+  );
+
+// The user picks the accent. A warning drawn in a green accent reads as healthy.
+describe('warning colors', () => {
+  it.each(['light', 'dark'])('never follow the accent in %s mode', (mode) => {
+    const modeVariables = readModeVariables(mode);
+    const usesAccent = (value: string): boolean =>
+      Array.from(value.matchAll(/var\((--[\w-]+)/g), (match) => String(match[1])).some(
+        (name) => name.startsWith('--color-accent') || usesAccent(modeVariables.get(name) ?? '')
+      );
+    const warnings = [...modeVariables].filter(([name]) =>
+      /warning|degraded|overcommit|stale|metrics-banner/.test(name)
+    );
+
+    expect(warnings).not.toEqual([]);
+    expect(warnings.filter(([, value]) => usesAccent(value)).map(([name]) => name)).toEqual([]);
+  });
+});
+
+// The accent can be any color, so text of a fixed color is unreadable on some of them (white
+// on yellow has a contrast of 1.5). accentColor.ts picks the text for each shade.
+describe('text on the accent', () => {
+  it.each(['light', 'dark'])('uses the text color of the shade it sits on in %s mode', (mode) => {
+    const modeVariables = readModeVariables(mode);
+    const resolveValue = (value: string): string => {
+      const name = /^var\((--[\w-]+)/.exec(value)?.[1];
+      const next = name && modeVariables.get(name);
+      return next ? resolveValue(next) : value;
+    };
+    const declared = (body: string, property: string) =>
+      resolveValue(new RegExp(`(?<![-\\w])${property}:\\s*([^;]+);`).exec(body)?.[1] ?? '');
+
+    const checked: string[] = [];
+    const mismatched = productionSources()
+      .filter(({ path }) => path.endsWith('.css') && !path.includes('appearance-modes'))
+      .flatMap(({ path, text }) =>
+        Array.from(text.matchAll(/([^{}]+)\{([^{}]*)\}/g), (rule) => ({
+          at: `${path}: ${String(rule[1]).trim().split('\n').pop()}`,
+          shade: /^var\(--color-accent-((?:light|dark)-\d+)\)$/.exec(
+            declared(String(rule[2]), 'background(?:-color)?')
+          )?.[1],
+          color: declared(String(rule[2]), 'color'),
+        }))
+      )
+      .filter(({ shade, color }) => shade && color)
+      .filter(({ at, shade, color }) => {
+        checked.push(at);
+        return color !== `var(--color-accent-${shade}-text)`;
+      })
+      .map(({ at, shade, color }) => `${at} draws ${color} on ${shade}`);
+
+    expect(checked).not.toEqual([]);
+    expect(mismatched).toEqual([]);
   });
 });
 

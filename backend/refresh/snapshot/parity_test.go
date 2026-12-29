@@ -53,22 +53,20 @@ import (
 	"github.com/luxury-yacht/app/backend/testsupport"
 )
 
-// TestSnapshotStreamRowParity is the keystone parity harness for the
-// snapshot/stream row contract in docs/architecture/refresh-system.md. For
-// every row-projecting domain in the shared refresh-domain contract it:
+// TestSnapshotStreamRowParity holds served rows to their kind's projection
+// (docs/architecture/refresh-system.md, "Behavior classes"). For every
+// row-projecting domain in the shared refresh-domain contract it:
 //
 //  1. Builds a snapshot through the canonical Builder for that domain
 //     (the same code that produces the initial snapshot the frontend
 //     renders on first load).
-//  2. Recomputes each row by calling the per-row Build*Summary projector
-//     that the resource-stream handlers call on every event.
+//  2. Recomputes each row with the kind's Build*Summary projector.
 //  3. JSON-marshals both, sorts, and asserts byte-equality.
 //
 // If a field is added to a *Summary struct but not populated by
 // Build*Summary, this test fails. If a snapshot builder enriches a row
-// post-construction in a way the streamed row would not receive, this
-// test fails. That makes the parity contract self-enforcing as the
-// codebase evolves.
+// after the projector built it, this test fails. That makes the parity
+// contract self-enforcing as the codebase evolves.
 //
 // Domains the harness intentionally does not cover with this pattern
 // are listed in TestSnapshotStreamRowParityCoversAllSupportedDomains

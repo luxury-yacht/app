@@ -2,6 +2,7 @@
 
 The shared YAML editor (`frontend/src/shared/components/yaml`) serves object
 YAML, Helm manifests, Helm values, and future YAML create/edit flows.
+`YamlEditor.tsx` is the only component that mounts CodeMirror; never add another.
 Kubernetes policy and identity live outside it. Read, diff, apply, merge, and
 live-object refresh belong to the workflow layer
 ([YAML editing](../architecture/yaml-editing.md); object-panel workflows in
@@ -37,9 +38,8 @@ data-access/action boundaries.
 - A read-only editor sets CodeMirror's `readOnly` as well as `editable`:
   `editable` only stops typing, while editing keys and drop check `readOnly`.
 - Clipboard semantics come from the Wails Edit menu (`menu:cut/copy/paste/
-  selectAll` events), not browser defaults. Clipboard reads go through the
-  Go-side `ClipboardGetText`; `navigator.clipboard.readText` is
-  permission-gated in the WebView and fails silently.
+  selectAll` events), not browser defaults. Read and write the clipboard only
+  through the [native adapter](../architecture/application-lifecycle.md#frontend-runtime-boundary).
 - Select All sets the selection on editor state, not a DOM range: CodeMirror
   virtualizes long documents, so DOM ranges cover only the rendered viewport.
 

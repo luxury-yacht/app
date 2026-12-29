@@ -118,6 +118,7 @@ const PodPeer: React.FC<{ peer: NetworkPolicyPeer; policyNamespace: string }> = 
 );
 
 // Except ranges are carved out of the allowed range, so they render as red exclusion chips.
+// Allowed values get no chip: a chip on every one hid the exceptions.
 const IPBlockPeer: React.FC<{ ipBlock: networkpolicy.IPBlock }> = ({ ipBlock }) => (
   <>
     <FlowSubject>IP addresses</FlowSubject>

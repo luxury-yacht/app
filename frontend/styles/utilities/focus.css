@@ -137,8 +137,8 @@ a.keyboard-programmatic-focus:focus {
   top: -100%;
   left: 0;
   padding: 0.5rem 1rem;
-  background: var(--color-accent);
-  color: var(--color-text-inverse, #fff);
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
   font-weight: 600;
   z-index: var(--z-index-topmost);
   transition: top 0.2s ease;

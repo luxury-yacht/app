@@ -762,6 +762,43 @@ func TestDarwinGoChecksUseProductionDeploymentTarget(t *testing.T) {
 	})
 }
 
+// A check that runs only locally or on a tag push lets a broken change merge and
+// stop the release after its tag exists.
+func TestPullRequestsRunEveryPrereleaseCheck(t *testing.T) {
+	workflow := readWorkflow(t, "checks.yml")
+	require.Contains(t, workflow.On.Events, "pull_request")
+	require.Contains(t, workflow.On.Events, "push")
+
+	var runs strings.Builder
+	for _, job := range workflow.Jobs {
+		require.Empty(t, job.If)
+		for _, step := range job.Steps {
+			runs.WriteString(step.Run + "\n")
+		}
+	}
+	for _, command := range taskCommands(t, repositoryPath("Taskfile.yml"), "qc:prerelease") {
+		check := strings.TrimPrefix(command, "task: ")
+		if check == "qc:lint-fix" {
+			continue // It rewrites files before qc:lint, which reports what it would change.
+		}
+		require.Regexp(t, `(?m)wails3 task `+regexp.QuoteMeta(check)+`$`, runs.String())
+	}
+
+	// Windows code compiles elsewhere but only runs on Windows.
+	windows := workflow.Jobs["windows"]
+	require.Contains(t, windows.RunsOn, "windows")
+	require.Equal(t, "wails3 task test:windows", windows.step("Test").Run)
+
+	// A build regenerates the bindings, so checking them afterwards always passes.
+	steps := workflow.Jobs["backend"].Steps
+	runsTask := func(command string) int {
+		return slices.IndexFunc(steps, func(step releaseWorkflowStep) bool { return step.Run == command })
+	}
+	bindings := runsTask("wails3 task qc:bindings")
+	require.GreaterOrEqual(t, bindings, 0)
+	require.Less(t, bindings, runsTask("wails3 build"))
+}
+
 func TestReleaseWorkflowUsesConfiguredVVersionTags(t *testing.T) {
 	workflow := readTestFile(t, repositoryPath(".github", "workflows", "release.yml"))
 	require.Contains(t, workflow, `- "v[1-9]*"`)
@@ -915,7 +952,7 @@ func TestWindowsReleasePublishesAndDrillsBothInstallerScopes(t *testing.T) {
 	drill := readTestFile(t, repositoryPath("build", "windows", "package-drill.ps1"))
 
 	require.Contains(t, workflow, "build/windows/package-drill.ps1")
-	require.Contains(t, workflow, "go test ./internal/updatetemp ./internal/updateidentity ./internal/windowsinstall ./backend -run Windows -count=1")
+	require.Contains(t, workflow, "wails3 task test:windows")
 	require.Contains(t, workflow, "*-windows-${{ matrix.arch }}-user-installer.exe")
 	require.Contains(t, workflow, "*-windows-${{ matrix.arch }}-system-installer.exe")
 	require.Contains(t, workflow, "-UserInstaller $userInstaller.FullName -SystemInstaller $systemInstaller.FullName")
@@ -1007,6 +1044,7 @@ var releaseBuildJobs = []struct{ job, goos, input string }{
 
 type releaseWorkflowDefinition struct {
 	On struct {
+		Events           map[string]any `yaml:",inline"`
 		WorkflowDispatch struct {
 			Inputs map[string]struct {
 				Type    string `yaml:"type"`
@@ -1051,8 +1089,13 @@ func (job releaseWorkflowJob) step(name string) releaseWorkflowStep {
 
 func readReleaseWorkflow(t *testing.T) releaseWorkflowDefinition {
 	t.Helper()
+	return readWorkflow(t, "release.yml")
+}
+
+func readWorkflow(t *testing.T, name string) releaseWorkflowDefinition {
+	t.Helper()
 	var workflow releaseWorkflowDefinition
-	require.NoError(t, yaml.Unmarshal([]byte(readTestFile(t, repositoryPath(".github", "workflows", "release.yml"))), &workflow))
+	require.NoError(t, yaml.Unmarshal([]byte(readTestFile(t, repositoryPath(".github", "workflows", name))), &workflow))
 	return workflow
 }
 

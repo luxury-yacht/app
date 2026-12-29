@@ -128,3 +128,30 @@ func TestJobDetailsSayWhetherItsPodsCouldBeListed(t *testing.T) {
 		require.Contains(t, string(raw), `"pods":null`)
 	})
 }
+
+// A Job deleted and created again under the same name can briefly list the old
+// Job's pods. They belong to the old Job, whose UID they carry.
+func TestJobDetailsLeaveOutPodsOfAnEarlierJobWithTheSameName(t *testing.T) {
+	current := testsupport.JobFixture("default", "report")
+	current.UID = types.UID("job-current")
+	ownedBy := func(name string, uid types.UID) *corev1.Pod {
+		pod := testsupport.PodFixture(
+			"default",
+			name,
+			testsupport.PodWithOwner("Job", current.Name, true),
+			testsupport.PodWithLabels(current.Spec.Selector.MatchLabels),
+		)
+		pod.OwnerReferences[0].UID = uid
+		return pod
+	}
+	client := cgofake.NewClientset(
+		current.DeepCopy(),
+		ownedBy("report-current", current.UID),
+		ownedBy("report-earlier", types.UID("job-earlier")),
+	)
+
+	detail, err := job.NewService(newDeps(t, client)).Job(context.Background(), "default", "report")
+	require.NoError(t, err)
+	require.Len(t, detail.Pods, 1)
+	require.Equal(t, "report-current", detail.Pods[0].Name)
+}

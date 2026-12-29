@@ -1,20 +1,18 @@
----
-name: code-simplification
-description: Simplifies code for clarity. Use when refactoring code for clarity without changing behavior. Use when code works but is harder to read, maintain, or extend than it should be. Use when reviewing code that has accumulated unnecessary complexity.
----
-
-# Code Simplification
+# Simplifying Code
 
 Adapted from the
 [Claude Code Simplifier plugin](https://github.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier.md).
 
 Reduce complexity without changing behavior. The goal is faster comprehension, not fewer
-lines.
+lines. For a repository-wide effort, use the [app-review skill](../../app-review/SKILL.md) to
+choose the areas first.
 
-Default to recently modified code. For a repository-wide effort, use the
-[app-review skill](../app-review/SKILL.md) to choose the areas first. Leave alone code that is
-already clear, code you do not yet understand, a hot path where the simpler form is
-measurably slower, and a module about to be rewritten.
+Cover the code the user names. When they name none, cover only what you changed in this
+session, and if that is nothing, ask. Other recent edits, uncommitted ones above all, may be
+someone's unfinished work.
+
+Leave alone code that is already clear, code you do not yet understand, a hot path where the
+simpler form is measurably slower, and a module about to be rewritten.
 
 ## Rules
 
@@ -31,13 +29,17 @@ measurably slower, and a module about to be rewritten.
 
 ## Signals
 
+These add to the Simplicity tier of the [backend](backend.md) and [frontend](frontend.md)
+checklists.
+
 - Three or more levels of nesting, nested ternaries, or a function with several
   responsibilities.
 - Boolean flag parameters, or the same condition or block repeated in several places.
-- Names that are generic, abbreviated, or wrong about what the code does.
+- Names that are generic, abbreviated, or wrong about what the code does. In a scan, report
+  only the wrong ones.
 - Comments that restate the code. Keep the ones that explain why.
-- Dead branches, unused code, redundant type assertions, and wrappers that add nothing.
+- Redundant type assertions.
 - Prop drilling is a judgment call: flag it, do not refactor it.
 
-Check cognitive complexity as `docs/frontend/sonar.md` describes, and leave no dead code
-behind.
+Check cognitive complexity as [sonar](../../../../docs/frontend/sonar.md) describes, and leave no
+dead code behind.

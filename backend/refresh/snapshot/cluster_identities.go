@@ -125,19 +125,20 @@ func (b *ClusterIdentitiesBuilder) sources(ctx context.Context, query typedTable
 
 	access := currentStoreAccess(ctx, ClusterIdentitiesDomainName, nil)
 	sources := make([]identitySource, len(resources))
-	var unscoped []typedTableResourceSource
-	var issues []ResourceQueryIssue
+	var gaps []sourceGap
 	for i, source := range withTypedTableResourceReadiness(ctx, ClusterIdentitiesDomainName, tables) {
 		gvr := schema.GroupVersionResource{Group: source.Group, Version: resources[i].Version, Resource: source.Resource}
 		coverage := coverageOf(b.partitions(gvr)).restrict(gvr, access)
 		sources[i] = identitySource{typedTableResourceSource: source, GVR: gvr, Namespaces: coverage.byNamespace}
-		if coverage.byNamespace == nil || !source.State.servesRows() {
-			unscoped = append(unscoped, source)
-		} else if typedTableQueryNeedsSource(query, source) {
-			issues = append(issues, coverage.objectIssues(source.Kind)...)
+		if !typedTableQueryNeedsSource(query, source) {
+			continue
 		}
+		if coverage.byNamespace == nil || !source.State.servesRows() {
+			coverage = source.State.coverage()
+		}
+		gaps = append(gaps, sourceGap{source: source, coverage: coverage})
 	}
-	return sources, append(issues, typedTableQueryResourceIssues(ctx, ClusterIdentitiesDomainName, query, unscoped)...)
+	return sources, sourceGapIssues(gaps, nameNamespaces)
 }
 
 type identityProjection struct {

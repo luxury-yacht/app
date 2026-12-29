@@ -12,7 +12,7 @@ changed path crosses that boundary.
 | --- | --- |
 | Settings schema, preferences, persistence, rollback, runtime effects | [app-preferences](../../../docs/architecture/app-preferences.md) |
 | Command palette, shortcuts, focus | [keyboard](../../../docs/frontend/keyboard.md) |
-| Sidebar or global/per-cluster navigation | [navigation](../../../docs/frontend/navigation.md) |
+| Sidebar, global/per-cluster navigation, or palette search rules | [navigation](../../../docs/frontend/navigation.md) |
 | Blocking modals | [modals](../../../docs/frontend/modals.md) |
 | Tabs or tab dragging | [tabs](../../../docs/frontend/tabs.md) |
 | Docked/floating panels or handoffs | [dockable-panels](../../../docs/frontend/dockable-panels.md) |
@@ -37,8 +37,9 @@ changed path crosses that boundary.
   selection, close, drag/drop, and identity contracts.
 - Reuse shared CSS/tokens.
 
-Focused checks while iterating; use Storybook or the native app for visual
-behavior (see [browser automation](../../setup/browser-automation.md)):
+Focused checks while iterating; for visual behavior use
+[Storybook](../new-story/SKILL.md#looking-at-stories) or the
+[native app](../native-check/SKILL.md):
 
 ```sh
 mise exec -- npm run typecheck --prefix frontend

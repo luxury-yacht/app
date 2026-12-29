@@ -14,6 +14,7 @@ import {
   type GridTableFilterConfig,
   type GridTableFilterState,
 } from '@shared/components/tables/GridTable';
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import { useKindFilterOptions } from '@shared/components/tables/hooks/useKindFilterOptions';
 import { useMetadataSearch } from '@shared/components/tables/hooks/useMetadataSearch';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
@@ -41,10 +42,15 @@ import type {
 import { isQueryBackedResourceGridTableMode } from './resourceGridTableTypes';
 import { useGridTableBinding } from './useGridTableBinding';
 
-const resourceGridPartialDataLabel = (tableMode: ResourceGridTableMode) =>
-  tableMode === 'Local Partial'
-    ? 'This table is showing a bounded or recent local window. Search, filters, sort, export, and selection apply only to the visible dataset.'
-    : undefined;
+const LOCAL_WINDOW: GridTablePartialData = {
+  summary: 'Not all items shown',
+  reasons: [
+    'This table is showing a bounded or recent local window. Search, filters, sort, export, and selection apply only to the visible dataset.',
+  ],
+};
+
+const localWindowPartialData = (tableMode: ResourceGridTableMode) =>
+  tableMode === 'Local Partial' ? LOCAL_WINDOW : undefined;
 
 const buildFavoriteColumns = <T,>(
   columns: GridColumnDefinition<T>[],
@@ -221,7 +227,7 @@ export function useObjectPanelResourceGridTable<T extends ResourceGridTableRow>(
       onChange: persistence.setFilters,
       onReset: persistence.resetState,
       options: {
-        partialDataLabel: resourceGridPartialDataLabel(tableMode),
+        partialData: localWindowPartialData(tableMode),
       },
     }),
     [
@@ -308,7 +314,7 @@ export function useQueryResourceGridTable<T extends ResourceGridTableRow>({
         searchBehavior: isQueryBackedResourceGridTableMode(tableMode)
           ? 'query'
           : (filterOptions.searchBehavior ?? 'local'),
-        partialDataLabel: filterOptions.partialDataLabel ?? resourceGridPartialDataLabel(tableMode),
+        partialData: filterOptions.partialData ?? localWindowPartialData(tableMode),
         preActions: withFavorite(filterOptions.preActions ?? [], favToggle),
       },
     }),
@@ -503,8 +509,7 @@ function useResourceGridTableCommon<T extends ResourceGridTableRow>({
       options: {
         ...favoriteFilterOptions,
         searchBehavior: isQueryBackedResourceGridTableMode(tableMode) ? 'query' : 'local',
-        partialDataLabel:
-          favoriteFilterOptions.partialDataLabel ?? resourceGridPartialDataLabel(tableMode),
+        partialData: favoriteFilterOptions.partialData ?? localWindowPartialData(tableMode),
         preActions: filterPreActions,
       },
     }),

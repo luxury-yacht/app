@@ -24,7 +24,7 @@ describe('boundedRowsSource', () => {
   it('treats Local Complete as the complete matching set', () => {
     const source = boundedRowsSource({ rows, mode: 'Local Complete' });
     expect(source.completeness).toBe('complete');
-    expect(source.partialLabel).toBeNull();
+    expect(source.partialData).toBeNull();
     expect(source.loaded).toBe(true);
     expect(source.loading).toBe(false);
 
@@ -41,14 +41,14 @@ describe('boundedRowsSource', () => {
     const source = boundedRowsSource({
       rows,
       mode: 'Local Partial',
-      partialLabel: 'Bounded local snapshot (most recent 200)',
+      partialData: { summary: 'Bounded local snapshot (most recent 200)', reasons: [] },
     });
     expect(source.completeness).toBe('partial');
-    expect(source.partialLabel).toBe('Bounded local snapshot (most recent 200)');
+    expect(source.partialData?.summary).toBe('Bounded local snapshot (most recent 200)');
 
     const render = deriveResourceInventoryRenderState(source);
     expect(render.isPartial).toBe(true);
-    expect(render.partialLabel).toBe('Bounded local snapshot (most recent 200)');
+    expect(render.partialData?.summary).toBe('Bounded local snapshot (most recent 200)');
   });
 
   it('renders an empty bounded array as settled empty, not loading', () => {
@@ -86,11 +86,11 @@ describe('boundedRowsSource bound-proof', () => {
         rows,
         loaded: true,
         mode: 'Local Partial',
-        partialLabel: 'Showing 500 of 9000',
+        partialData: { summary: 'Showing 500 of 9000', reasons: [] },
       })
     );
     expect(render.isPartial).toBe(true);
-    expect(render.partialLabel).toBe('Showing 500 of 9000');
+    expect(render.partialData?.summary).toBe('Showing 500 of 9000');
     expect(render.status).toBe('ready');
   });
 
@@ -100,6 +100,6 @@ describe('boundedRowsSource bound-proof', () => {
     // gridTableViewRegistry contract enforces that stats-backed views do so).
     const render = deriveResourceInventoryRenderState(boundedRowsSource({ rows, loaded: true }));
     expect(render.isPartial).toBe(false);
-    expect(render.partialLabel).toBeNull();
+    expect(render.partialData).toBeNull();
   });
 });

@@ -3,10 +3,11 @@
 /*
  * backend/application_lifecycle_diagnostic_dump.go
  *
- * On-demand goroutine dump for diagnosing wedged states: `pkill -USR1 luxury-yacht`
- * writes every goroutine's stack to a file without stopping the app. Exists because
- * the app logger is an in-memory ring (not stderr) and a wails-dev child's stderr is
- * not reliably capturable, so SIGQUIT dumps are effectively lost.
+ * On-demand goroutine dump for diagnosing wedged states: `kill -USR1 <pid>`, with the
+ * pid from the arming log line, writes every goroutine's stack to a file without
+ * stopping the app. Never signal by name. Exists because the app logger is an
+ * in-memory ring (not stderr) and a wails-dev child's stderr is not reliably
+ * capturable, so SIGQUIT dumps are effectively lost.
  */
 
 package backend

@@ -19,7 +19,8 @@ diagnostics. Never use one in place of another.
 - A check the cluster did not answer is not a denial. Two exceptions: an `Optional`
   resource then counts as missing, and a cluster that rejects the review itself has
   answered. Known gap: refresh and UI checks ignore a review's `evaluationError`, so a
-  "no" that carries one is recorded as a denial. Only mutation checks treat it as failed.
+  "no" that carries one is recorded as a denial. Only mutation checks and the object
+  catalog's list checks treat it as failed.
 - Changes to descriptor catalogs, action matrices, or backend checks need parity tests
   for allowed, denied, and failed checks.
 
@@ -73,7 +74,8 @@ handling of a denial:
 - `useCapabilities` queries only descriptors with a `name`. Any other needs its check in
   a static spec list **and** a consumer that queries that namespace with the list
   (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
-  hidden. The object panel queries only its object's namespace.
+  hidden. The object panel queries its object's namespace. A node's panel also queries the
+  debug-pod namespace, and the Pods tab queries each visible pod's.
 - Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
   permission can serve several features, so one feature's query must not hide a shared
   grant from another.
@@ -87,6 +89,13 @@ handling of a denial:
   Never add a frontend action matrix.
 - `resolveObjectActionPolicy` projects them for menus and leaves out what is denied or
   unanswered. The object panel gates finalizer removal and debug containers itself.
+- **One controller runs an object's menu actions:** `useObjectActionController`, for tables,
+  the object map, and the object panel. It owns execution, permission gating, and the
+  dialogs. `useNodeMaintenanceActions` adds cordon and drain, `useBatchObjectActions` runs a
+  selection, and the Shell tab starts its own debug container and opens Copy Files itself.
+  The panel supplies only lifecycle callbacks and the Node cordon and drain openers. Rejected
+  for its menu: a panel-local action reducer, a prop per action through `DetailsTab`, and
+  copies of the controller's dialogs.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none
   of its checks. An action that succeeds but leaves work undone says so in `warning`.
 - **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell
@@ -99,6 +108,14 @@ handling of a denial:
   | Edit YAML | patch on the object, the check its save makes |
   | Open Logs | get on Pod `log`; none for a node |
   | Open Events | none |
+
+  The panel's Shell tab is left out too. Its container Logs tab is left out only once
+  denied, and shows while the check is unanswered. Inside an open tab a denied
+  control stays visible and says why: the YAML tab's Edit button, Remove finalizer, and
+  starting a debug container. A plain denial comes with no reason from Kubernetes, so each
+  such control has its own message, and shows the cluster's reason instead when there is one.
+  The backend's "no matching rule" is a note for diagnostics, never shown on a control
+  (`capabilityState.ts`).
 
   Exec and log checks are namespace-level, so a role granting them only through
   `resourceNames` shows the tab but not the menu item. Open Shell never starts a

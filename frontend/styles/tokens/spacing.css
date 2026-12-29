@@ -2,8 +2,6 @@
   /* Layout heights */
   --app-header-height: 30px;
   --cluster-tabs-height: 0px;
-  --app-content-top: calc(var(--app-header-height) + var(--cluster-tabs-height));
-  --gridtable-filter-bar-height: 40px;
   --tab-height: 32px;
 
   /* Spacing scale */
@@ -15,7 +13,6 @@
   --spacing-xxl: 2rem;
 
   /* Component-specific spacing */
-  --dockable-panel-floating-resize-zone: 8px;
   /* Page-size dropdowns (pagination footers and Settings ▸ Display ▸ Tables)
      share this width so the same option list renders the same everywhere. */
   --page-size-dropdown-width: 4.75rem;

@@ -26,6 +26,17 @@ export const DARK_OFFSETS: Record<string, number> = {
   '--color-accent-dark-200': 27,
 };
 
+// The shades that controls draw text or icons on. Each has its own text color, `<shade>-text`,
+// because two shades of one accent can need opposite colors.
+const TEXT_SHADES = new Set([
+  '--color-accent-light-600',
+  '--color-accent-dark-600',
+  '--color-accent-dark-500',
+]);
+
+const LIGHT_TEXT = '#ffffff';
+const DARK_TEXT = '#1a1a1a';
+
 /**
  * Parse a #rrggbb hex string to HSL values.
  * Returns { h: 0-360, s: 0-100, l: 0-100 }.
@@ -115,8 +126,29 @@ export function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+/** WCAG relative luminance of a #rrggbb color: 0 for black, 1 for white. */
+function relativeLuminance(hex: string): number {
+  const { r, g, b } = hexToRgb(hex);
+  const linear = (channel: number) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrastRatio(first: string, second: string): number {
+  const a = relativeLuminance(first) + 0.05;
+  const b = relativeLuminance(second) + 0.05;
+  return Math.max(a, b) / Math.min(a, b);
+}
+
+/** White or near-black, whichever is easier to read on `fill`. */
+const readableTextOn = (fill: string): string =>
+  contrastRatio(LIGHT_TEXT, fill) >= contrastRatio(DARK_TEXT, fill) ? LIGHT_TEXT : DARK_TEXT;
+
 /**
- * Generate accent shade scale from a base hex color for a given mode.
+ * Generate accent shade scale from a base hex color for a given mode, and the text color
+ * of each shade that carries text.
  * Each shade applies a lightness offset to the base HSL, clamped to 5%-95%.
  */
 export function generateAccentShades(
@@ -126,9 +158,15 @@ export function generateAccentShades(
   const { h, s, l } = hexToHsl(hex);
   const offsets = mode === 'light' ? LIGHT_OFFSETS : DARK_OFFSETS;
 
-  return Object.entries(offsets).map(([token, offset]) => {
+  return Object.entries(offsets).flatMap(([token, offset]) => {
     const adjusted = Math.min(95, Math.max(5, l + offset));
-    return { token, value: hslToHex(h, s, adjusted) };
+    const value = hslToHex(h, s, adjusted);
+    return TEXT_SHADES.has(token)
+      ? [
+          { token, value },
+          { token: `${token}-text`, value: readableTextOn(value) },
+        ]
+      : [{ token, value }];
   });
 }
 
@@ -166,6 +204,7 @@ function applyAccentPalette(hex: string, mode: 'light' | 'dark'): void {
   const offsets = mode === 'light' ? LIGHT_OFFSETS : DARK_OFFSETS;
   for (const token of Object.keys(offsets)) {
     style.removeProperty(token);
+    style.removeProperty(`${token}-text`);
   }
 }
 

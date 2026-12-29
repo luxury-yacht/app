@@ -40,11 +40,8 @@
 :root {
   /* Colors */
   --grid-bg-primary: var(--color-bg);
-  --grid-bg-secondary: var(--color-bg-secondary);
-  --grid-bg-tertiary: var(--color-bg-tertiary);
   --grid-bg-header: var(--color-bg-secondary);
   --grid-bg-hover: var(--color-bg-tertiary);
-  --grid-text-primary: var(--color-text);
   --grid-text-secondary: var(--color-text-secondary);
   --grid-border-color: var(--color-table-border);
 
@@ -54,7 +51,6 @@
 
   /* Spacing */
   --grid-spacing-xs: var(--spacing-xs);
-  --grid-spacing-sm: var(--spacing-sm);
   --grid-spacing-md: var(--spacing-md);
   --grid-spacing-cell-x: 1rem;
   --grid-spacing-cell-y: 0.3rem;
@@ -872,6 +868,20 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   min-width: min-content;
   min-height: calc(1.5rem + 2px);
   white-space: nowrap;
+}
+
+/* What a table is missing, in its footer or beside a count. */
+.partial-data-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.partial-data-note-label svg {
+  flex: 0 0 auto;
+  color: var(--color-warning);
 }
 
 /* Beside a summary, pagination keeps its own width instead of spilling over

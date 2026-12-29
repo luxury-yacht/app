@@ -25,6 +25,7 @@ rejects the value, then delete the runtime check that used to catch it.
 | `{ error?; data? }` with exactly one set | A union with one shape per status |
 | Nullable identity | Narrow once to `ResolvedObjectReference` or `ClusterObjectReference`; downstream code takes that type |
 | `status: string`, `phase: string` | A literal union, with an exhaustive `switch` ending in `assertNever` |
+| A hand-written copy of a Go string type | The enum Wails generates for it in `frontend/bindings`, with its `$zero` value handled (`costDisplay.ts`). To check a raw string against it, `backendEnumGuard` |
 | `[key: string]: unknown` | Only at the external boundary; convert it immediately |
 | Go: a string state | A defined type, with transitions guarded in one method (`clusterLifecycle.SetState`) |
 | Go: a struct with invalid field combinations | Unexported fields and a constructor that rejects them; the zero value is valid or cannot be built |
@@ -35,9 +36,11 @@ rejects the value, then delete the runtime check that used to catch it.
 1. Scope one frontend module, backend package, or type at a time.
 2. List candidates with the greps below, and trace the contract before editing any type that
    crosses a boundary. Names are not contracts.
-3. Present a ranked list like the [improve skill](../improve/SKILL.md), each with the invalid
-   value it allows today and the proposed representation. Let the user pick one.
-4. Test first: pin that invalid construction is rejected, or that consumers handle each
+3. A grep match is a candidate. For each, find where the value is built and say whether any code
+   can produce the invalid one today or only the type allows it. Drop a match the domain allows.
+4. Present a ranked list like the [improve skill](../improve/SKILL.md), those that can happen
+   today first, each with the invalid value and the proposed representation. Let the user pick.
+5. Test first: pin that invalid construction is rejected, or that consumers handle each
    variant. Change the type, let the compiler list the consumers, then delete the guards and
    branches it made unreachable.
 
