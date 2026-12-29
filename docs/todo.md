@@ -15,6 +15,10 @@
         - Move `k8s.io/apiextensions-apiserver/pkg/...` imports to `k8s.io/apiextensions-api`.
 - **Changes view, designed and not built.** One view per namespace of what changed there, as swimlanes: a lane per object on a time axis, with markers for changes, rollouts, errors, and event series. Selecting a time window lists its changes. It reads only what Kubernetes keeps (Events, revisions, managedFields times, last container states, condition times, Helm history), because the app stores no history. A table and a feed were turned down. It needs a backend aggregation domain and an approved plan first.
 - **Node shell namespace.** Debug pods always go in `default`. A per-cluster namespace in Settings is wanted, and Settings has no per-cluster section yet. The backend's `nodes.DebugPodNamespace` and the frontend's `NODE_SHELL_POD_NAMESPACE` must change together.
+- **Object maps over the limit can break chains.** A namespace map keeps at most 1,000 objects and a Helm release map 250. Linked objects are kept first, but when they alone pass the limit they are cut in kind order (`capObjectMapCandidates` in `backend/refresh/snapshot/object_map.go`). A Deployment and its Pods can then stay while the ReplicaSet between them is dropped, and the banner does not say so.
+    - Found by reading the code on 2026-12-29, not reproduced. Start with a failing test that has more linked objects than the limit.
+    - Likely fix: fill the map by following links outward from each workload, as single-object maps do. Keeping whole linked groups would not help much, because shared nodes and service accounts join most of a namespace into one group.
+    - Until then, a workload's own map keeps its nearest objects.
 - Argo CD Refresh, Hard Refresh, and Open in Argo CD had not been tried against a running Argo CD as of 2026-12-11.
 - A per-pod breakdown in the Node and workload Metrics charts was scoped and postponed in October 2026.
 - Ideas postponed in December 2026, each needing its own decision:

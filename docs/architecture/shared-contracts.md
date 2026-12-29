@@ -36,5 +36,7 @@ docs only name the rule and where to start.
   `frontend/src/shared/kinds/kindFacets.generated.ts`, from the kind registry
   ([resource-kind-registry.md](resource-kind-registry.md))
 - Wails DTOs: `frontend/bindings`
+- Go string types the frontend checks at a boundary, such as cluster lifecycle:
+  `backendEnumGuard` in `frontend/src/core/backend-api/enumValues.ts`
 - Reader wrappers: `frontend/src/core/data-access/readers.ts`,
   `frontend/src/core/app-state-access/readers.ts`

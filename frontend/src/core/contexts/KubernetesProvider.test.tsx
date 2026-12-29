@@ -31,11 +31,6 @@ vi.mock('@core/backend-api', () => ({
   GetCatalogDiagnostics: (...args: unknown[]) => wailsMocks.GetCatalogDiagnostics(...args),
 }));
 
-vi.mock('@core/backend-api/models', () => ({
-  types: {},
-  backend: {},
-}));
-
 const mockMatchMedia = () => ({
   matches: false,
   media: '',

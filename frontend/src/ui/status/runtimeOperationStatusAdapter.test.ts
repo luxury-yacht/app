@@ -1,9 +1,9 @@
+import { backend } from '@core/backend-api/models';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   normalizePortForwardSession,
   normalizePortForwardStatusEvent,
-  type PortForwardStatus,
   parsePortForwardStatus,
 } from './runtimeOperationStatusAdapter';
 
@@ -12,12 +12,24 @@ afterEach(() => {
 });
 
 describe('parsePortForwardStatus', () => {
-  const known: PortForwardStatus[] = ['connecting', 'active', 'reconnecting', 'error', 'stopped'];
-
-  it('passes every known backend status through unchanged', () => {
-    for (const status of known) {
+  it('passes every backend status through unchanged', () => {
+    const { $zero, ...statuses } = backend.PortForwardStatus;
+    for (const status of Object.values(statuses)) {
       expect(parsePortForwardStatus(status)).toBe(status);
     }
+  });
+
+  // Falling back for a status the backend added would show a wrong one.
+  it('accepts a status added in Go without a change here', async () => {
+    vi.resetModules();
+    vi.doMock('@core/backend-api/models', () => ({
+      backend: { PortForwardStatus: { $zero: '', PortForwardStatusPaused: 'paused' } },
+    }));
+    const { parsePortForwardStatus: parse } = await import('./runtimeOperationStatusAdapter');
+    vi.doUnmock('@core/backend-api/models');
+
+    expect(parse('paused')).toBe('paused');
+    expect(parse('')).toBe('connecting');
   });
 
   it('falls back to "connecting" for an unrecognized status', () => {

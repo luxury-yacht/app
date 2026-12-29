@@ -5,7 +5,8 @@
  * Defines shared state and accessors for the kubernetes feature.
  */
 
-import type { types } from '@core/backend-api/models';
+import { type BackendEnumValue, backendEnumGuard } from '@core/backend-api/enumValues';
+import { backend, type types } from '@core/backend-api/models';
 import { onEvent } from '@core/desktop-runtime';
 import {
   computeClusterHashes,
@@ -46,7 +47,9 @@ import {
   selectedClusterIdsFor,
 } from './kubeconfigSelection';
 
-export type KubeconfigDiscoveryState = 'available' | 'search_paths_missing' | 'no_kubeconfigs';
+export type KubeconfigDiscoveryState = BackendEnumValue<backend.KubeconfigDiscoveryState>;
+
+const isKubeconfigDiscoveryState = backendEnumGuard(backend.KubeconfigDiscoveryState);
 
 export interface ClusterClosePreparation {
   /** The cluster committed by native close, or null for a guard-only participant. */
@@ -91,7 +94,7 @@ const resolveKubeconfigDiscoveryState = (
   state: string,
   kubeconfigs: types.KubeconfigInfo[]
 ): KubeconfigDiscoveryState => {
-  if (state === 'search_paths_missing' || state === 'no_kubeconfigs' || state === 'available') {
+  if (isKubeconfigDiscoveryState(state)) {
     return state;
   }
   return kubeconfigs.length > 0 ? 'available' : 'no_kubeconfigs';
