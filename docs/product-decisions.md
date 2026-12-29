@@ -39,9 +39,9 @@ Do not propose these again unless the reason changes.
 | Pricing GKE Autopilot (December 2026) | It bills by pod request from a separate price catalog. Not worth building yet. |
 | A second pane under Workloads and Nodes, a Pods dock tab, or favorites that save several panes (October 2026) | The split pane was built and removed. A row opens its Pods in place, and a favorite saves one view. |
 | Restyling the Pods under a row: tiles, status dots or bars on the row, a peek card, an inset card, or drilling in with a breadcrumb (October 2026) | Mocked up; none was better than the nested table. |
-| Adding single kubeconfig files in Settings (December 2026) | Settings lists folders only. |
+| Adding single kubeconfig files in Settings (December 2026) | Zero-touch setup means reading whole folders, so new kubeconfigs appear without anyone adding them. |
 | Exporting installation metrics, or a registry of installs (October 2026) | Counts inside Sentry's 30 days are enough. |
-| Code signing for Windows through SignPath (November 2026) | The certificate never arrived, and its setup was removed. Windows builds ship unsigned. Another provider is a new decision. |
+| Code signing for Windows (December 2026) | Windows builds ship unsigned. SignPath's free certificate never arrived (November 2026), and a paid one, from about $10 a month, is not worth it for the share of downloads that are for Windows, about 11%. |
 | Chevrons or counts on sidebar section headings (December 2026) | Current headings kept. Ideas for organizing the app should regroup its data, not restyle the sidebar. |
 
 **Appearance and theming review (October 2026).** These were looked at and accepted as they

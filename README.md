@@ -78,6 +78,8 @@ Here are some of the features of Luxury Yacht that you might not find in other a
 
 Visit [Downloads](https://luxury-yacht.app/#downloads) on the web site, or go to the [Releases](https://github.com/luxury-yacht/app/releases) page if you know exactly what you need.
 
+The Windows builds are not code-signed, so Windows may say that it "protected your PC" when you run one. Choose **More info**, then **Run anyway**.
+
 ### Package Managers
 
 Package manager support is currently limited, but more will be added.
