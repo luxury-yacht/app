@@ -18,7 +18,6 @@ import {
 import IconBar, { type IconBarItem } from '@shared/components/IconBar/IconBar';
 import { ColumnsIcon, PlusIcon, ResetFiltersIcon } from '@shared/components/icons/SharedIcons';
 import SearchInput from '@shared/components/inputs/SearchInput';
-import { StatusChip } from '@shared/components/StatusChip';
 import Tooltip from '@shared/components/Tooltip';
 import type {
   GridTableFilterState,
@@ -81,7 +80,8 @@ interface GridTableFiltersBarProps {
     /** M — items in scope before the active filters. */
     unfiltered: number;
     totalIsExact?: boolean;
-    partialDataLabel?: string;
+    /** Rows are missing, and the table's footer says which. */
+    partial?: boolean;
     capped?: boolean;
   };
 }
@@ -201,8 +201,9 @@ function renderResultCountChip(
             <>
               {resultCount.totalIsExact === false && (
                 <p className="gridtable-filter-result-tooltip-paragraph">
-                  The total count is approximate because the backend stopped counting after the
-                  configured exact-count budget.
+                  {resultCount.partial
+                    ? 'The total count is approximate. The note below the table says why.'
+                    : 'The total count is approximate because the backend stopped counting after the configured exact-count budget.'}
                 </p>
               )}
               <p className="gridtable-filter-result-tooltip-paragraph">
@@ -224,24 +225,6 @@ function renderResultCountChip(
         formatResultCountLabel(resultCount)
       )}
     </span>
-  );
-}
-
-// Partial data is marked whether or not a filter is active; the chip explains it.
-function renderPartialDataChip(label: string | undefined): React.ReactNode {
-  if (!label) {
-    return undefined;
-  }
-  return (
-    <output className="active-filter-chips__summary" data-gridtable-filter-role="partial-data">
-      <StatusChip
-        variant="warning"
-        tooltip={<p className="gridtable-filter-result-tooltip-paragraph">{label}</p>}
-      >
-        Partial
-      </StatusChip>
-      <span className="sr-only">{label}</span>
-    </output>
   );
 }
 
@@ -569,19 +552,11 @@ const GridTableFiltersBar: React.FC<GridTableFiltersBarProps> = ({
     return items;
   }, [preActions, postActions]);
 
-  const resultCountChip = renderResultCountChip(
+  const summary = renderResultCountChip(
     resultCount,
     hasNarrowingFilters,
     resolvedFilterOptions.searchBehavior
   );
-  const partialDataChip = renderPartialDataChip(resultCount?.partialDataLabel);
-  const summary =
-    resultCountChip || partialDataChip ? (
-      <>
-        {resultCountChip}
-        {partialDataChip}
-      </>
-    ) : undefined;
 
   return (
     <div className="gridtable-filter-container">

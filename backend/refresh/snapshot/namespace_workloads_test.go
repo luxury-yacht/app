@@ -40,8 +40,7 @@ func TestNamespaceWorkloadsBuilderDoesNotPublishUnsyncedPodsAsAuthoritativelyEmp
 	require.Empty(t, payload.Rows)
 	require.Equal(t, ResourceQueryPartial, payload.Completeness)
 	require.False(t, payload.TotalIsExact)
-	require.NotEmpty(t, payload.Issues)
-	require.Contains(t, payload.Issues[0].Message, "still syncing")
+	require.Contains(t, issueKinds(payload.Issues), "Pod")
 }
 
 // A page is cached until its rows change, but losing access to a kind, or to the

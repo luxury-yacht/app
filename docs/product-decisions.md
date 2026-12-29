@@ -33,7 +33,8 @@ Do not propose these again unless the reason changes.
 | Stale-data banners, tab badges, or dimmed tables when a cluster is unreachable (June 2026); a word, chip, or different shape in the header (December 2026) | Inside a cluster's own views the header indicator is the only signal, and tables keep their last data. Its color shows that there is a problem, and hovering explains it. An authentication failure is different and has its own overlay. |
 | Always-visible checkboxes, or batch actions in the toolbar (November 2026) | Batch work is rare, so at rest it gets one toolbar button. |
 | A Verbs column in API Resources, or a summary of kinds in Browse (November 2026) | Browse lists objects, not descriptions of kinds. API Resources describes kinds, in one table without verbs. |
-| A notice on every table that names the namespaces it could not read (December 2026) | Ordinary tables report whole kinds only. Best Practices names namespaces because its findings depend on them. |
+| Naming the namespaces a table could not read (December 2026) | An ordinary table says in its footer how many namespaces or which kinds are missing, and never which namespaces. Best Practices and Identities name them because their findings depend on them. |
+| A `Partial` chip, a toolbar icon, or a marked total for missing data (December 2026) | The chip felt out of place, and none of the three says what is missing without hovering. The note in the table's footer does. |
 | One flat Cost table with a summary strip (December 2026) | It did not look like the rest of the app. Cost is a sidebar group whose totals sit in each table's footer. |
 | Pricing GKE Autopilot (December 2026) | It bills by pod request from a separate price catalog. Not worth building yet. |
 | A second pane under Workloads and Nodes, a Pods dock tab, or favorites that save several panes (October 2026) | The split pane was built and removed. A row opens its Pods in place, and a favorite saves one view. |

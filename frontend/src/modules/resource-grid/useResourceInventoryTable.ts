@@ -17,6 +17,7 @@
  * `deriveResourceInventoryRenderState` is a pure function so the full lifecycle
  * matrix is unit-testable without React.
  */
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import * as React from 'react';
 
 import { eventBus } from '@/core/events';
@@ -110,8 +111,8 @@ export interface ResourceInventorySourceState<T> {
   /** The source cannot run yet (disabled, no scope/cluster). Not an error. */
   blocked?: boolean;
   completeness: ResourceInventoryCompleteness;
-  /** Human copy describing why the rows are partial (truncation/window note). */
-  partialLabel?: string | null;
+  /** What the rows are missing, and why. */
+  partialData?: GridTablePartialData | null;
   /**
    * Stable per-view identity (view + cluster + namespace). When set, the
    * controller caches this view's last non-empty rows and replays them on the
@@ -136,7 +137,7 @@ export interface ResourceInventoryRenderState<T> {
   isEmpty: boolean;
   /** Whether the visible rows are a partial/degraded view. */
   isPartial: boolean;
-  partialLabel: string | null;
+  partialData: GridTablePartialData | null;
   error: RefreshFailure | null;
   blocked: boolean;
 }
@@ -189,7 +190,7 @@ export function deriveResourceInventoryRenderState<T>(
     showRefreshOverlay: status === 'refreshing',
     isEmpty: status === 'empty',
     isPartial,
-    partialLabel: isPartial ? (source.partialLabel ?? null) : null,
+    partialData: isPartial ? (source.partialData ?? null) : null,
     error: source.error,
     blocked: status === 'blocked',
   };
@@ -202,7 +203,7 @@ export function deriveResourceInventoryRenderState<T>(
 export function useResourceInventoryTable<T>(
   source: ResourceInventorySourceState<T>
 ): ResourceInventoryRenderState<T> {
-  const { rows, loading, loaded, error, blocked, completeness, partialLabel, cacheKey } = source;
+  const { rows, loading, loaded, error, blocked, completeness, partialData, cacheKey } = source;
 
   // A table keeps its last rows only while the source is in a TRANSIENT empty —
   // a refetch in flight (loading) or a transient error ("returned no data") on a
@@ -253,7 +254,7 @@ export function useResourceInventoryTable<T>(
               error: null,
               blocked: false,
               completeness,
-              partialLabel,
+              partialData,
             }
           : {
               rows: denied ? [] : rows,
@@ -262,9 +263,9 @@ export function useResourceInventoryTable<T>(
               error,
               blocked,
               completeness,
-              partialLabel,
+              partialData,
             }
       ),
-    [replayRows, denied, rows, loading, loaded, error, blocked, completeness, partialLabel]
+    [replayRows, denied, rows, loading, loaded, error, blocked, completeness, partialData]
   );
 }

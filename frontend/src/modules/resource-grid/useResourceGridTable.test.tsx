@@ -252,6 +252,6 @@ describe('useNamespaceResourceGridTable', () => {
 
     const options = current().gridTableProps.filters?.options;
     expect(options?.searchBehavior).toBe('local');
-    expect(options?.partialDataLabel).toBeTruthy();
+    expect(options?.partialData).toBeTruthy();
   });
 });

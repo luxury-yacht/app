@@ -874,6 +874,20 @@ body.gridtable-disable-hover .gridtable-hover-overlay {
   white-space: nowrap;
 }
 
+/* What a table is missing, in its footer or beside a count. */
+.partial-data-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.partial-data-note-label svg {
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
 /* Beside a summary, pagination keeps its own width instead of spilling over
    the summary. */
 .gridtable-footer-summary + .table-pagination-controls {

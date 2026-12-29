@@ -14,6 +14,7 @@ import {
   useNamespaceStatesByScope,
 } from '@modules/namespace/contexts/NamespaceContext';
 import { joinNamespaceMetrics } from '@modules/namespace/contexts/namespaceMetrics';
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@shared/components/tables/gridTableFilterState';
 import { requestGridTableFilters } from '@shared/components/tables/hooks/gridTableFilterRequest';
 import type { ClusterObjectReference } from '@shared/utils/objectIdentity';
@@ -37,6 +38,14 @@ interface GlobalNamespaceTarget {
   clusterName: string;
   selection: string;
 }
+
+const missingClusters = (missing: number, total: number): GridTablePartialData | null =>
+  missing > 0
+    ? {
+        summary: `${missing} of ${total} clusters not shown`,
+        reasons: [`Showing namespace data from ${total - missing} of ${total} clusters.`],
+      }
+    : null;
 
 const attentionKindsBySignal = {
   unhealthy: ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'],
@@ -246,6 +255,10 @@ const GlobalViewNamespaces: React.FC = () => {
   }
   const isComplete = resolvedCount === targets.length;
   const tableMode = isComplete ? 'Local Complete' : 'Local Partial';
+  const partialData = useMemo(
+    () => missingClusters(targets.length - resolvedCount, targets.length),
+    [resolvedCount, targets.length]
+  );
   const tableOwner = GLOBAL_TABLE_OWNERS.namespaces;
 
   return (
@@ -270,11 +283,7 @@ const GlobalViewNamespaces: React.FC = () => {
         error={error}
         blocked={targets.length === 0}
         tableMode={tableMode}
-        partialLabel={
-          isComplete
-            ? null
-            : `Showing namespace data from ${resolvedCount} of ${targets.length} clusters`
-        }
+        partialData={partialData}
         cacheKey={
           withholdPage
             ? undefined

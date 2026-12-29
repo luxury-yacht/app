@@ -310,7 +310,9 @@ describe('useQueryBackedResourceGridTable', () => {
     answerPods = () =>
       podsPage([], {
         completeness: 'partial',
-        issues: [{ kind: 'Pod', message: 'Pod data is still syncing' }],
+        issues: [
+          { kind: 'Pod', summary: 'Pods still loading', message: 'Pods are still loading.' },
+        ],
         totalIsExact: false,
       });
     await start();
@@ -318,7 +320,7 @@ describe('useQueryBackedResourceGridTable', () => {
     await view.show(<NamespaceTable />);
 
     expect(current().source.completeness).toBe('partial');
-    expect(current().source.partialLabel).toContain('Pod data is still syncing');
+    expect(current().source.partialData?.reasons).toEqual(['Pods are still loading.']);
   });
 
   it('sorts by usage in its one page query (usage is joined at serve)', async () => {

@@ -6,7 +6,8 @@
  * kind filters, and pagination narrow the rows and their counts; the empty,
  * filtered-empty, loading, and busy states; header sorting, reordering, and
  * semantics; custom metadata columns; column resizing and width reset; row
- * menus; and the Download button's clipboard contents. Keyboard navigation is
+ * menus; the footer's note about missing data; and the Download button's
+ * clipboard contents. Keyboard navigation is
  * in GridTable.keyboard.test.tsx and GridTable.rowDetail.test.tsx, header menus
  * in hooks/useGridTableHeaderContextMenu.test.tsx. Runs the real GridTable
  * inside the production shell (keyboard and zoom owners) with only the backend
@@ -764,6 +765,42 @@ describe('GridTable Download', () => {
     ).toEqual(['Copy to Clipboard', 'Save to File']);
   });
 
+  // Rows that are missing look the same as rows that do not exist, so the footer
+  // says so even when the table has no page controls to put there.
+  it('says in its footer what data is missing and explains it on hover', async () => {
+    vi.useFakeTimers();
+    const footer = () => container.querySelector('.gridtable-pagination');
+    const missing = {
+      summary: '1 of 3 namespaces not shown',
+      reasons: ['First why', 'Second why'],
+    };
+    await renderGridTable({
+      data: createRows(3),
+      filters: { enabled: true, options: { partialData: missing } },
+    });
+
+    const trigger = requireValue(
+      footer()?.querySelector<HTMLElement>('.tooltip-trigger'),
+      'expected the missing-data note'
+    );
+    expect(trigger.textContent).toBe(missing.summary);
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    const tooltip = document.body.querySelector('.tooltip--portal');
+    expect(tooltip?.textContent).toContain('First why');
+    expect(tooltip?.textContent).toContain('Second why');
+
+    // A view's own totals keep their place beside it.
+    await rerender({ renderFooterSummary: () => <span>Total $12</span> });
+    expect(footer()?.textContent).toContain(missing.summary);
+    expect(footer()?.textContent).toContain('Total $12');
+
+    await rerender({ filters: { enabled: true } });
+    expect(footer()).toBeNull();
+  });
+
   // The Download button names its scope: a complete local table holds every matching
   // row even without paging, while a partial window holds only what it shows.
   it('names the Download scope from whether the table holds every matching row', async () => {
@@ -780,7 +817,7 @@ describe('GridTable Download', () => {
     await rerender({
       filters: {
         enabled: true,
-        options: { partialDataLabel: 'This table is showing a bounded or recent local window.' },
+        options: { partialData: { summary: 'Not all items shown', reasons: ['Local window'] } },
       },
     });
     expect(downloadLabel()).toBe('Download visible rows');

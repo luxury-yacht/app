@@ -157,7 +157,9 @@ describe('the Best Practices section', () => {
         issues: [
           {
             kind: 'PodDisruptionBudget',
-            message: "can't be listed, so the disruption budget check is skipped",
+            summary: 'Some checks skipped',
+            message:
+              "PodDisruptionBudgets can't be listed, so the disruption budget check is skipped.",
           },
         ],
       },

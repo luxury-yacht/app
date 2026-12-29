@@ -158,7 +158,7 @@ const CustomViewGrid: React.FC<CustomViewProps> = React.memo(
         totalCount,
         unfilteredTotal,
         totalIsExact,
-        partialDataLabel: catalogFilterOptions.partialDataLabel,
+        partialData: catalogFilterOptions.partialData,
       },
     });
 

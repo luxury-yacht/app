@@ -20,6 +20,10 @@ live in [large data](../architecture/large-data.md#table-modes).
 - A view's own footer facts (the Cost views' totals) go in `renderFooterSummary`, built from
   every row the filters keep, across all pages. A summary shows the footer even when there
   is nothing to page.
+- A table that is missing data, or whose data may be out of date, says what in a few words at
+  the start of its footer and explains it on hover (`partialData`, drawn by `PartialDataNote`).
+  Query-backed tables build it from the backend's issues with `partialDataFromIssues`; never
+  write a second marker in a view.
 - Rows-per-page is persisted table state under the same cluster/view/namespace
   key as sort, filters, widths, and visibility, validated against the table's
   supported page-size options.
@@ -32,7 +36,7 @@ object-panel related lists) renders through one controller:
 - `ResourceInventoryTable`
   (`frontend/src/modules/resource-grid/ResourceInventoryTable.tsx`) takes a
   normalized `source` plus `gridTableProps` and owns the loading boundary,
-  refresh overlay, settled-empty state, and partial banner. It is the only
+  refresh overlay, settled-empty state, and missing-data note. It is the only
   sanctioned direct `GridTable` consumer for resource data, apart from the object
   panel's `EventsTab.tsx`.
 - `useResourceInventoryTable` turns the source's lifecycle into what the table shows. Empty
@@ -48,7 +52,7 @@ adapters; there is no third shape:
 - `boundedRowsSource`: bounded local data (`Local Complete`, or an explicitly
   `Local Partial` window). It never fetches pages, so a bounded table cannot
   silently fan out to query scale. It carries `completeness` and an optional
-  `partialLabel`; a producer-reported truncation surfaces as `Local Partial`.
+  `partialData`; a producer-reported truncation surfaces as `Local Partial`.
 - `backendQuerySource`: catalog/backend query results (Browse, Custom). The
   typed wrappers (`useQueryBackedClusterResourceGridTable` /
   `useQueryBackedNamespaceResourceGridTable`) call it and

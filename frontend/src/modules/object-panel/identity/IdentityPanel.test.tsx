@@ -278,7 +278,8 @@ describe('IdentityPanel', () => {
       issues: [
         {
           kind: 'RoleBinding',
-          message: 'RoleBinding resources are unavailable; table data is partial',
+          summary: 'RoleBindings not shown',
+          message: "RoleBindings can't be read, so this table is incomplete.",
         },
       ],
     });

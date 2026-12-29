@@ -188,25 +188,29 @@ func clusterAPIResourceIssues(inventory objectcatalog.APIResourceInventory) []Re
 	case inventory.CustomListDenied:
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    apiextensions.Identity.Kind,
-			Message: "CustomResourceDefinitions cannot be listed, so custom kinds cannot be told apart from built-in kinds",
+			Summary: "Type column unavailable",
+			Message: "You don't have permission to list CustomResourceDefinitions, so the Type column can't show which kinds are built in and which are custom.",
 		})
 	case !inventory.CustomKnown:
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    apiextensions.Identity.Kind,
-			Message: "CustomResourceDefinitions are still being listed; custom and built-in kinds are told apart once that finishes",
+			Summary: "Type column still loading",
+			Message: "CustomResourceDefinitions are still loading. The Type column fills in when that finishes.",
 		})
 	}
 	switch {
 	case inventory.DiscoveryFailure != nil:
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "API discovery",
-			Message: fmt.Sprintf("API discovery failed (%s). Kinds are shown as last discovered and may be missing or out of date",
+			Kind:    "API discovery",
+			Summary: "Some API groups may be out of date",
+			Message: fmt.Sprintf("API discovery failed (%s). Kinds are shown as last discovered and may be missing or out of date.",
 				inventory.DiscoveryFailure),
 		})
 	case len(inventory.FailedGroupVersions) > 0:
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "API discovery",
-			Message: fmt.Sprintf("These API groups could not be read: %s. Their kinds are shown as last discovered and may be missing or out of date",
+			Kind:    "API discovery",
+			Summary: "Some API groups may be out of date",
+			Message: fmt.Sprintf("These API groups could not be read: %s. Their kinds are shown as last discovered and may be missing or out of date.",
 				strings.Join(inventory.FailedGroupVersions, ", ")),
 		})
 	}

@@ -3,9 +3,13 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 )
 
 type typedTableResourceSource struct {
@@ -64,31 +68,172 @@ func withTypedTableResourceReadiness(ctx context.Context, domainName string, sou
 	return result
 }
 
-// typedTableQueryResourceIssues reports the sources that are unavailable or
-// permission-blocked for the current query. It is computed for both the
-// backend-query path and the local-window path: a blocked source silently
-// reduces the rows in either mode, so both must surface it rather than present a
-// partial table as complete.
+// typedTableQueryResourceIssues reports the sources the current query needs
+// that can't be read, or have not loaded, in any namespace it covers. It is
+// computed for both the backend-query path and the local-window path: a blocked
+// source silently reduces the rows in either mode, so both must surface it
+// rather than present a partial table as complete.
 func typedTableQueryResourceIssues(ctx context.Context, domainName string, query typedTableQuery, sources []typedTableResourceSource) []ResourceQueryIssue {
-	sources = withTypedTableResourceReadiness(ctx, domainName, sources)
-	issues := make([]ResourceQueryIssue, 0)
-	for _, source := range sources {
-		if !typedTableQueryNeedsSource(query, source) {
+	namespaces := typedTableQueryNamespaces(domainName, query)
+	var gaps []sourceGap
+	for _, source := range withTypedTableResourceReadiness(ctx, domainName, sources) {
+		if source.State == typedTableResourceNotServed || !typedTableQueryNeedsSource(query, source) {
 			continue
 		}
-		if source.State == typedTableResourceAvailable || source.State == typedTableResourceNotServed {
-			continue
+		coverage := typedTableSourceCoverage(ctx, domainName, source)
+		gaps = append(gaps, sourceGap{source: source, coverage: coverage.forNamespaces(namespaces)})
+	}
+	return sourceGapIssues(gaps, countNamespaces)
+}
+
+// typedTableQueryNamespaces lists the namespaces the query covers, or none when
+// it covers them all.
+func typedTableQueryNamespaces(domainName string, query typedTableQuery) []string {
+	// The builder has already rejected a malformed scope.
+	selector, _ := domain.ParseDomainSelector(domainName, query.BaseScope)
+	for _, namespace := range []string{selector.Namespace, selector.Object.Namespace} {
+		if namespace != "" {
+			return []string{namespace}
 		}
-		message := fmt.Sprintf("%s resources are unavailable; table data is partial", source.Kind)
-		if source.State == typedTableResourceSyncing || source.State == typedTableResourceDegraded {
-			message = fmt.Sprintf("%s data is still syncing; table data is partial while the initial list retries", source.Kind)
-		}
-		issues = append(issues, ResourceQueryIssue{
-			Kind:    source.Kind,
-			Message: message,
-		})
+	}
+	return query.Request.Namespaces
+}
+
+func (state typedTableResourceState) coverage() storeCoverage {
+	switch state {
+	case typedTableResourceUnavailable:
+		return storeCoverage{all: storeUnreadable}
+	case typedTableResourceSyncing, typedTableResourceDegraded:
+		return storeCoverage{all: storePending}
+	default:
+		return storeCoverage{all: storeKnown}
+	}
+}
+
+// typedTableSourceCoverage is the source's state in each namespace. A source
+// serves rows while some namespaces can't be read, so its own state hides them.
+func typedTableSourceCoverage(ctx context.Context, domainName string, source typedTableResourceSource) storeCoverage {
+	readiness := namespaceReadinessFor(ctx, source.Group, source.Resource)
+	if !source.State.servesRows() || len(readiness) == 0 {
+		return source.State.coverage()
+	}
+	coverage := storeCoverage{byNamespace: make(map[string]storeState, len(readiness))}
+	for namespace, state := range readiness {
+		coverage.byNamespace[namespace] = storeStateOf(state)
+	}
+	gvr := schema.GroupVersionResource{Group: source.Group, Resource: source.Resource}
+	return coverage.restrict(gvr, currentStoreAccess(ctx, domainName, nil))
+}
+
+// sourceGap is what a table lacks from one source it needs.
+type sourceGap struct {
+	source   typedTableResourceSource
+	coverage storeCoverage
+}
+
+// describeNamespaces words the affected namespaces in a message, out of total.
+type describeNamespaces func(names []string, total int) string
+
+// countNamespaces is for ordinary tables, which say how many namespaces are
+// affected and never which.
+func countNamespaces(names []string, total int) string {
+	return fmt.Sprintf("%d of %d namespaces", len(names), total)
+}
+
+// nameNamespaces is for views whose findings depend on which they are.
+func nameNamespaces(names []string, _ int) string {
+	return strings.Join(names, ", ")
+}
+
+func sourceGapIssues(gaps []sourceGap, describe describeNamespaces) []ResourceQueryIssue {
+	wholeNamespaces := missWholeNamespaces(gaps)
+	var issues []ResourceQueryIssue
+	for _, gap := range gaps {
+		issues = append(issues, gap.issue(wholeNamespaces, describe)...)
 	}
 	return issues
+}
+
+// missWholeNamespaces reports whether every source is unreadable in the same
+// namespaces, so the table lists nothing from them. Otherwise the table has
+// some of each namespace, and only a kind can be called missing.
+func missWholeNamespaces(gaps []sourceGap) bool {
+	var missing []string
+	for index, gap := range gaps {
+		names, every := gap.coverage.namespacesIn(storeUnreadable)
+		if index == 0 {
+			missing = names
+		}
+		if every || len(names) == 0 || !slices.Equal(names, missing) || !gap.source.listsItsKind() {
+			return false
+		}
+	}
+	return len(gaps) > 0
+}
+
+// issue is the source's one issue, or none when nothing is missing.
+func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []ResourceQueryIssue {
+	kinds, total := pluralKind(g.source.Kind), len(g.coverage.byNamespace)
+	denied, allDenied := g.coverage.namespacesIn(storeUnreadable)
+	pending, allPending := g.coverage.namespacesIn(storePending)
+
+	var messages []string
+	switch {
+	case allDenied:
+		messages = append(messages, kinds+" can't be read, so this table is incomplete.")
+	case len(denied) > 0:
+		messages = append(messages, fmt.Sprintf("You don't have permission to read %s in %s.", kinds, describe(denied, total)))
+	}
+	switch {
+	case allPending:
+		messages = append(messages, kinds+" are still loading. This table is incomplete until that finishes.")
+	case len(pending) > 0:
+		messages = append(messages, fmt.Sprintf("%s are still loading in %s.", kinds, describe(pending, total)))
+	}
+	if len(messages) == 0 {
+		return nil
+	}
+
+	summary := kinds + " still loading"
+	if allDenied || len(denied) > 0 {
+		summary = g.deniedSummary(kinds, wholeNamespaces, denied, total)
+	}
+	return []ResourceQueryIssue{{Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " ")}}
+}
+
+func (g sourceGap) deniedSummary(kinds string, wholeNamespaces bool, denied []string, total int) string {
+	if wholeNamespaces {
+		return countNamespaces(denied, total) + " not shown"
+	}
+	summary := kinds + " not shown"
+	if !g.source.listsItsKind() {
+		// The rows are another kind and only lack what this one adds to them.
+		summary = kinds + " can't be read"
+	}
+	if len(denied) > 0 && len(denied) < total {
+		summary += " in " + countNamespaces(denied, total)
+	}
+	return summary
+}
+
+// listsItsKind reports whether the table has rows of the source's own kind,
+// rather than only using it to fill in rows of another.
+func (source typedTableResourceSource) listsItsKind() bool {
+	return len(source.QueryKinds) == 0 || slices.Contains(source.QueryKinds, source.Kind)
+}
+
+// pluralKind is the plural of a kind in a sentence.
+func pluralKind(kind string) string {
+	lower := strings.ToLower(kind)
+	if stem, ok := strings.CutSuffix(kind, "y"); ok && !strings.HasSuffix(lower, "ay") && !strings.HasSuffix(lower, "ey") {
+		return stem + "ies"
+	}
+	for _, suffix := range []string{"s", "x", "ch", "sh"} {
+		if strings.HasSuffix(lower, suffix) {
+			return kind + "es"
+		}
+	}
+	return kind + "s"
 }
 
 func typedTableQueryNeedsSource(query typedTableQuery, source typedTableResourceSource) bool {

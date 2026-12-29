@@ -1223,7 +1223,7 @@ func TestBestPracticesPartialReviewFailureWithholdsOnlyUnconfirmedPartitions(t *
 	require.NotNil(t, bestPracticeRow(pending, "Deployment", "public"))
 	require.ElementsMatch(t, []string{"Deployment", "Service"}, bestPracticeIssueKinds(pending))
 	for _, issue := range pending.Issues {
-		require.Contains(t, issue.Message, "still syncing")
+		require.Contains(t, issue.Message, "still loading")
 		require.Contains(t, issue.Message, "dev")
 		require.NotContains(t, issue.Message, "prod")
 	}
@@ -1231,7 +1231,7 @@ func TestBestPracticesPartialReviewFailureWithholdsOnlyUnconfirmedPartitions(t *
 	details := f.details(t, dev, DeploymentGVK)
 	require.NotContains(t, bestPracticeDetailTypes(details.Findings), string(bestpractices.CheckNoReadinessProbe))
 	require.Len(t, details.Issues, 1)
-	require.Contains(t, details.Issues[0].Message, "still syncing")
+	require.Contains(t, details.Issues[0].Message, "still loading")
 	denied, deniedKey := read(false, nil)
 	require.NotEqual(t, pendingKey, deniedKey)
 	require.Nil(t, bestPracticeRow(denied, "Deployment", "private"))

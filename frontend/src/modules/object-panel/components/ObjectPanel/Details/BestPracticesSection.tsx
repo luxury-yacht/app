@@ -53,7 +53,7 @@ const BestPracticesSection = ({ bestPractices }: Readonly<SectionProps>) => (
   <FamilyDetailsSection title="Best Practices">
     {(bestPractices.issues ?? []).map((issue) => (
       <p key={issue.kind} className="operator-message operator-secondary">
-        {`${issue.kind}: ${issue.message}`}
+        {issue.message}
       </p>
     ))}
     <SectionBody bestPractices={bestPractices} />

@@ -138,7 +138,7 @@ const ClusterViewCustom: React.FC<ClusterCustomViewProps> = React.memo(
         totalCount,
         unfilteredTotal,
         totalIsExact,
-        partialDataLabel: catalogFilterOptions.partialDataLabel,
+        partialData: catalogFilterOptions.partialData,
       },
     });
 

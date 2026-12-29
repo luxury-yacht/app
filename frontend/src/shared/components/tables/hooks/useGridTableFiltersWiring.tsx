@@ -205,7 +205,7 @@ export function useGridTableFiltersPresentation<T>({
     fetchAllRows,
     allMatchingRows:
       Boolean(fetchAllRows) ||
-      (filters?.options?.searchBehavior !== 'query' && !filters?.options?.partialDataLabel),
+      (filters?.options?.searchBehavior !== 'query' && !filters?.options?.partialData),
     defaultFilename: exportFilename ?? 'export',
   });
 
@@ -234,9 +234,8 @@ export function useGridTableFiltersPresentation<T>({
       filtered,
       unfiltered,
       totalIsExact: filters?.options?.totalIsExact ?? true,
-      partialDataLabel: filters?.options?.partialDataLabel,
-      capped:
-        Boolean(filters?.options?.partialDataLabel) || filters?.options?.totalIsExact === false,
+      partial: Boolean(filters?.options?.partialData),
+      capped: Boolean(filters?.options?.partialData) || filters?.options?.totalIsExact === false,
     };
   }, [
     filteringEnabled,
@@ -244,7 +243,7 @@ export function useGridTableFiltersPresentation<T>({
     filters?.options?.totalCount,
     filters?.options?.unfilteredTotal,
     filters?.options?.totalIsExact,
-    filters?.options?.partialDataLabel,
+    filters?.options?.partialData,
     totalDataCount,
     data.length,
     tableData.length,

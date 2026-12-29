@@ -194,6 +194,7 @@ func unsupportedSortFieldIssues(sortField string, capabilities ResourceQueryCapa
 	}
 	return []ResourceQueryIssue{{
 		Kind:    "Sort",
+		Summary: "Sorted by name",
 		Message: fmt.Sprintf("%q is not a sortable field for this table; rows are ordered by name.", field),
 	}}
 }

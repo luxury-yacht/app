@@ -14,6 +14,7 @@
  * `retainLocalRowsForEmptyQuery` or any per-view fallback to hide empty rows.
  */
 
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import type {
   ResourceInventoryCacheKey,
@@ -39,7 +40,7 @@ export interface BackendQuerySourceInput<T> {
    * footer on `gridTableProps`.
    */
   completeness?: ResourceInventoryCompleteness;
-  partialLabel?: string | null;
+  partialData?: GridTablePartialData | null;
   /** Per-view identity for the controller's revisit replay cache. */
   cacheKey?: ResourceInventoryCacheKey;
   /** The rows are retained from an earlier query while the current one is unanswered. */
@@ -64,7 +65,7 @@ export function backendQuerySource<T>(
       error: input.error,
       blocked: true,
       completeness,
-      partialLabel: null,
+      partialData: null,
       cacheKey: input.cacheKey,
     };
   }
@@ -76,7 +77,7 @@ export function backendQuerySource<T>(
     error: input.error,
     blocked: false,
     completeness,
-    partialLabel: completeness === 'partial' ? (input.partialLabel ?? null) : null,
+    partialData: completeness === 'partial' ? (input.partialData ?? null) : null,
     cacheKey: input.cacheKey,
     pageStale: input.pageStale,
   };

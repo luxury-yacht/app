@@ -43,7 +43,7 @@ describe('backendQuerySource', () => {
       input({ rows: [{ clusterId: 'c', name: 'a' }], loaded: true })
     );
     expect(source.completeness).toBe('complete');
-    expect(source.partialLabel).toBeNull();
+    expect(source.partialData).toBeNull();
     expect(deriveResourceInventoryRenderState(source).isPartial).toBe(false);
   });
 
@@ -53,13 +53,13 @@ describe('backendQuerySource', () => {
         rows: [{ clusterId: 'c', name: 'a' }],
         loaded: true,
         completeness: 'partial',
-        partialLabel: 'Catalog degraded; pagination disabled',
+        partialData: { summary: 'Catalog degraded; pagination disabled', reasons: [] },
       })
     );
     expect(source.completeness).toBe('partial');
     const render = deriveResourceInventoryRenderState(source);
     expect(render.isPartial).toBe(true);
-    expect(render.partialLabel).toBe('Catalog degraded; pagination disabled');
+    expect(render.partialData?.summary).toBe('Catalog degraded; pagination disabled');
   });
 
   it('a warm reload that momentarily returns nothing renders as loading, not empty', () => {

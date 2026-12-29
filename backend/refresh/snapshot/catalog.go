@@ -234,28 +234,33 @@ func catalogSnapshotIssues(result objectcatalog.QueryResult, health objectcatalo
 	switch result.CustomDefinitions {
 	case objectcatalog.CustomDefinitionsPending:
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "CustomResourceDefinition", Message: "The catalog is waiting for the cluster's custom resource definitions.",
+			Kind: "CustomResourceDefinition", Summary: "Custom resources still loading",
+			Message: "The catalog is waiting for the cluster's custom resource definitions.",
 		})
 	case objectcatalog.CustomDefinitionsDenied:
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "CustomResourceDefinition", Message: "Your role cannot list custom resource definitions. Browse still shows objects from permitted scopes.",
+			Kind: "CustomResourceDefinition", Summary: "Some custom resources not shown",
+			Message: "Your role cannot list custom resource definitions. Browse still shows objects from permitted scopes.",
 		})
 	}
 	if result.CursorInvalid {
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    "Catalog cursor",
+			Summary: "Page was reset",
 			Message: "The previous page cursor expired or no longer matches this query; the table reset to a valid page.",
 		})
 	}
 	if !result.TotalIsExact {
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    "Catalog totals",
+			Summary: "Total is approximate",
 			Message: "The total result count is approximate because the match set exceeded the catalog metadata budget.",
 		})
 	}
 	if !result.FacetsExact {
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    "Catalog facets",
+			Summary: "Filter options incomplete",
 			Message: "Catalog filter options are approximate because the catalog metadata is incomplete.",
 		})
 	}
@@ -277,19 +282,22 @@ func catalogHealthIssues(health objectcatalog.HealthStatus) []ResourceQueryIssue
 		}
 		issues = append(issues, ResourceQueryIssue{
 			Kind:    "Catalog health",
+			Summary: "Data may be out of date",
 			Message: message,
 		})
 	}
 	if len(health.DeniedResources) > 0 {
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "Catalog permissions",
+			Kind:    "Catalog permissions",
+			Summary: "Some resources not shown",
 			Message: "Your role cannot list every requested scope for " + limitedCatalogResourceNames(health.DeniedResources) +
 				". Browse shows objects from permitted scopes.",
 		})
 	}
 	if len(health.WatchUnavailable) > 0 {
 		issues = append(issues, ResourceQueryIssue{
-			Kind: "Catalog watches",
+			Kind:    "Catalog watches",
+			Summary: "Some live updates unavailable",
 			Message: "Live updates are unavailable for " + limitedCatalogResourceNames(health.WatchUnavailable) +
 				"; rows use periodic refresh where LIST is allowed.",
 		})

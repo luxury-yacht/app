@@ -15,6 +15,7 @@
  *   complete as the window. Completeness is `partial` and a label explains it.
  */
 
+import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import type {
   ResourceInventoryCacheKey,
@@ -34,8 +35,8 @@ export interface BoundedRowsSourceInput<T> {
   /** The source cannot run yet (no cluster/owner identity). Not an error. */
   blocked?: boolean;
   mode?: BoundedRowsMode;
-  /** Copy describing the cap/window; only used in `Local Partial`. */
-  partialLabel?: string | null;
+  /** What the cap or window leaves out; only used in `Local Partial`. */
+  partialData?: GridTablePartialData | null;
   /** Per-view identity for the controller's revisit replay cache. */
   cacheKey?: ResourceInventoryCacheKey;
 }
@@ -59,7 +60,7 @@ export function boundedRowsSource<T>(
     error: input.error ?? null,
     blocked: input.blocked ?? false,
     completeness,
-    partialLabel: completeness === 'partial' ? (input.partialLabel ?? null) : null,
+    partialData: completeness === 'partial' ? (input.partialData ?? null) : null,
     cacheKey: input.cacheKey,
   };
 }

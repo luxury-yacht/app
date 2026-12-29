@@ -202,7 +202,7 @@ describe('browseCatalogData', () => {
         { value: 'apps', label: 'apps' },
       ],
       isNamespaceScoped: false,
-      partialDataLabel: undefined,
+      partialData: undefined,
     });
 
     expect(
@@ -221,6 +221,7 @@ describe('browseCatalogData', () => {
       issues: [
         {
           kind: 'Catalog health',
+          summary: 'Data may be out of date',
           message: 'Catalog data may be stale because one resource sync failed.',
         },
       ],
@@ -232,8 +233,9 @@ describe('browseCatalogData', () => {
       isNamespaceScoped: false,
     });
 
-    expect(options.partialDataLabel).toContain('Catalog health');
-    expect(options.partialDataLabel).toContain('Facet options are approximate');
-    expect(options.partialDataLabel).toContain('total result count is approximate');
+    expect(options.partialData).toEqual({
+      summary: 'Data may be out of date',
+      reasons: ['Catalog data may be stale because one resource sync failed.'],
+    });
   });
 });

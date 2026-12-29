@@ -53,6 +53,11 @@ Shared rules and table modes live in [large data](large-data.md).
   source and its readiness/permission/source clocks.
 - Single-namespace tables are query-backed too (`baseScope =
   namespace:<name>`), so paging semantics match every scope.
+- Every issue has a `summary` (the few words the table's footer shows, and the same for issues
+  that are one gap to the reader) and a `message` that stands on its own.
+- With a namespace scope, a source is checked in each namespace the query covers
+  (`typedTableQueryResourceIssues`), because it is ready as a whole while a namespace the
+  identity cannot read is skipped. Ordinary tables count those namespaces and never name them.
 - Both paths surface degraded and unavailable-source reasons. A window missing a
   permission-blocked source is inexact and issue-bearing. When an ingest sync
   deadline releases the liveness gate before the initial list succeeds, the
