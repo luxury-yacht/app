@@ -19,6 +19,10 @@
     - Found by reading the code on 2026-12-29, not reproduced. Start with a failing test that has more linked objects than the limit.
     - Likely fix: fill the map by following links outward from each workload, as single-object maps do. Keeping whole linked groups would not help much, because shared nodes and service accounts join most of a namespace into one group.
     - Until then, a workload's own map keeps its nearest objects.
+- **Recent Events rows open on a single click: decide whether they should.** Each row on the cluster Overview is a button that opens its object (`RecentEventRow` in `ClusterOverviewView.tsx`). The [table rule](frontend/gridtable-interaction.md) says a pointer click on a row never opens an object, but this list is not a GridTable and no doc says whether the rule covers it. Either change the rows or record the exception.
+- **Keyboard focus can be lost after a batch action.** A closing modal returns focus to the control that opened it, and does nothing when that control is gone (`useModalFocusTrap.ts`). Focus then falls to the page body, against the focus rule in [keyboard.md](frontend/keyboard.md).
+    - Seen in earlier work after a batch that finished without errors, and when another modal covered a running batch. Not reproduced since; the code was read again on 2026-12-29. Start with a failing test.
+    - Likely fix: return focus to the table.
 - Argo CD Refresh, Hard Refresh, and Open in Argo CD had not been tried against a running Argo CD as of 2026-12-11.
 - A per-pod breakdown in the Node and workload Metrics charts was scoped and postponed in October 2026.
 - Ideas postponed in December 2026, each needing its own decision:
