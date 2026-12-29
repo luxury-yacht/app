@@ -16,7 +16,7 @@ one-package scan. Do not delegate unless the user asks for parallel agents.
 2. Name the review domains before judging candidates. Open the owning docs only for the
    domains you choose.
 3. Inventory each domain across producers, consumers, tests, docs, and runtime paths.
-4. Read the [settled findings](references/settled-findings.md) and drop any candidate already
+4. Read the [settled findings](../../../docs/settled-findings.md) and drop any candidate already
    consolidated, dismissed, or trigger-gated, unless current evidence overturns that verdict.
 
 ## Review questions

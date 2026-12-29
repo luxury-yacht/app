@@ -2,6 +2,7 @@
 
 The shared YAML editor (`frontend/src/shared/components/yaml`) serves object
 YAML, Helm manifests, Helm values, and future YAML create/edit flows.
+`YamlEditor.tsx` is the only component that mounts CodeMirror; never add another.
 Kubernetes policy and identity live outside it. Read, diff, apply, merge, and
 live-object refresh belong to the workflow layer
 ([YAML editing](../architecture/yaml-editing.md); object-panel workflows in

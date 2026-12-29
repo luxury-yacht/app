@@ -93,10 +93,13 @@ If the release includes backend changes, run the benchmarks and compare the resu
 wails3 task qc:benchmark
 ```
 
-1. Update `info.version` in [build/config.yml](build/config.yml). Build tasks
+1. Update [docs/release/pending.md](docs/release/pending.md). It becomes the release's
+   notes as written, and nothing clears or checks it, so an old file publishes the last
+   release's notes again. The `draft-release-notes` agent skill can draft it.
+2. Update `info.version` in [build/config.yml](build/config.yml). Build tasks
    render the platform manifests from it, so no other file needs to change.
-2. Commit and push the version change.
-3. Create and push the matching tag. The `release` workflow builds and
+3. Commit and push both changes.
+4. Create and push the matching tag. The `release` workflow builds and
    publishes the release:
 
 ```bash

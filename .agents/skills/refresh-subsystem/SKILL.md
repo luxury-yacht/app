@@ -37,8 +37,8 @@ task.
   logs its doorbells.
 - Metric chain: collection observer → broadcast → contract source clock → frontend signal
   version → refetch. Staleness is a separate client timer.
-- For a wedge, capture a goroutine dump before changing synchronization
-  ([goroutine-dump](../../../docs/workflows/goroutine-dump.md)).
+- For a freeze, capture a goroutine dump before changing synchronization
+  ([goroutine-dump](../native-check/references/goroutine-dump.md)).
 
 ## Focused checks
 

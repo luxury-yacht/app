@@ -46,8 +46,9 @@ path crosses that boundary.
 
 ## Focused checks
 
-Workflow UI state never carries over to a different cluster, namespace, or object.
-Tests cover lifecycle, permission-denied, and cleanup behavior.
+Tests cover lifecycle, permission-denied, and cleanup behavior, and that no dialog or tab
+[carries state over](../../../docs/frontend/component-structure.md#directory-roles) to another
+object.
 
 ```sh
 mise exec -- go test ./backend ./backend/internal/filetransfer ./backend/resources/pods ./backend/resources/nodes ./backend/nodemaintenance

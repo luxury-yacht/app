@@ -67,6 +67,6 @@ different area)"**
 - Propose comments, documentation, JSDoc, or type annotations as an improvement.
 - Flag intentional patterns documented in AGENTS.md or owning docs, or
   consolidations recorded in the
-  [settled findings](../app-review/references/settled-findings.md).
+  [settled findings](../../../docs/settled-findings.md).
 - Present a large-scale refactor as one finding; break it down.
 - Change dependencies without strong justification (CVE, bug).

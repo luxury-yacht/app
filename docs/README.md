@@ -27,6 +27,7 @@ be read in full.
 | Question | Start here |
 | --- | --- |
 | What is the app for, and which ideas were already turned down? | [product-decisions.md](product-decisions.md) |
+| Which structural changes are already settled? | [settled-findings.md](settled-findings.md) |
 | Which gaps and postponed work are already known? | [todo.md](todo.md) |
 
 ## Architecture Contracts
@@ -90,7 +91,7 @@ be read in full.
 | How are files copied to and from containers? | [workflows/file-copy.md](workflows/file-copy.md) |
 | How are application updates discovered, authenticated, published, applied, and recovered? | [workflows/application-updates.md](workflows/application-updates.md) |
 | Which logs doc applies? | [workflows/logs/overview.md](workflows/logs/overview.md) |
-| How do I diagnose a wedged backend (views stuck loading, suspected deadlock)? | [workflows/goroutine-dump.md](workflows/goroutine-dump.md) |
+| How do I diagnose a frozen backend (views stuck loading, suspected deadlock)? | [goroutine-dump](../.agents/skills/native-check/references/goroutine-dump.md), in the native-check skill |
 
 ## Maintenance Policy
 
@@ -99,10 +100,14 @@ be read in full.
   to reach it. State each rule once, in its owning doc, and link to it
   elsewhere. Never restate root `AGENTS.md` (always loaded) or the scoped
   `backend/AGENTS.md` / `frontend/AGENTS.md`.
+- **Docs or skills:** rules, decisions, known gaps, and commands people run belong in
+  docs. A skill holds the steps an agent follows for one kind of task, and links to those
+  docs. Never leave a rule about the app or its code only in a skill: an agent that does
+  not open it never sees it. Rules for the skill's own steps stay with them.
 - Keep entry rules and skill bodies focused on shared invariants and task
-  routing. Put substantial conditional procedures in the owning doc/reference;
-  add a route block when it selects a meaningful subset or redirects to another
-  file, not merely to repeat the document's headings.
+  routing. Put substantial conditional steps in the skill's references. Add a route
+  block when it selects a meaningful subset or redirects to another file, not merely to
+  repeat the document's headings.
 - Run `mise exec -- wails3 task qc:docs` after changing Markdown links or
   headings. It checks local link targets and heading anchors in versioned and
   untracked, non-ignored Markdown; external URLs, code-span paths, and dynamic

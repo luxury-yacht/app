@@ -2,7 +2,7 @@
 
 What Luxury Yacht is for, and ideas that were considered and turned down. Decisions about one
 subsystem live in its owning doc. Settled structural questions are in
-[settled findings](../.agents/skills/app-review/references/settled-findings.md).
+[settled findings](settled-findings.md).
 
 ## Principles
 

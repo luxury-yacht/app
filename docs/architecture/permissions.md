@@ -89,6 +89,13 @@ handling of a denial:
   Never add a frontend action matrix.
 - `resolveObjectActionPolicy` projects them for menus and leaves out what is denied or
   unanswered. The object panel gates finalizer removal and debug containers itself.
+- **One controller runs an object's menu actions:** `useObjectActionController`, for tables,
+  the object map, and the object panel. It owns execution, permission gating, and the
+  dialogs. `useNodeMaintenanceActions` adds cordon and drain, `useBatchObjectActions` runs a
+  selection, and the Shell tab starts its own debug container and opens Copy Files itself.
+  The panel supplies only lifecycle callbacks and the Node cordon and drain openers. Rejected
+  for its menu: a panel-local action reducer, a prop per action through `DetailsTab`, and
+  copies of the controller's dialogs.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none
   of its checks. An action that succeeds but leaves work undone says so in `warning`.
 - **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell

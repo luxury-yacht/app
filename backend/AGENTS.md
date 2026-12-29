@@ -49,7 +49,7 @@ Read the matching route only when that contract changes:
 | Logs, shell/debug, port-forward, drain or operation cleanup | [operations skill](../.agents/skills/operations-workflows/SKILL.md) |
 | Object-map graph data | [object map](../docs/workflows/object-map.md) |
 | Startup, native windows or shutdown | [application lifecycle](../docs/architecture/application-lifecycle.md) |
-| Views wedged loading or suspected deadlock | [goroutine dump](../docs/workflows/goroutine-dump.md); capture before hypothesizing |
+| Views wedged loading or suspected deadlock | [goroutine dump](../.agents/skills/native-check/references/goroutine-dump.md); capture before hypothesizing |
 
 Refresh transport uses Wails' same-origin `/api/v2` route and named JSON streams.
 Do not introduce a loopback listener or alternative transport. For handler,

@@ -10,8 +10,6 @@ owns how descriptors and detail sections work.
   `descriptorRegistry.ts`. Use a widget only for UI that rows cannot express.
 - Declare every DTO key the descriptor reads (`derivedFrom`, a widget's `consumes`), and
   list the rest in `coveredElsewhere`.
-- Never add per-kind slots to `ObjectPanel.tsx` or `DetailsTabProps`, or pass per-kind
-  fields through `DetailsTab.tsx`. The panel carries one tagged `ObjectDetail`.
 - Add a focused render test.
 
 ## Built-in GVK, capabilities, and YAML

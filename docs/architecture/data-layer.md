@@ -51,8 +51,8 @@ exception: its row is joined at serve), and `managedFields` is dropped first, wh
 the main memory saving.
 
 - **Locks:** `IngestManager.mu` is a leaf lock, never held across a store call.
-  Sinks run under their store's write lock, so a sink never reads its own store,
-  and work on another store goes through `ingest.AsyncBundleSink`.
+  Sinks run under their store's write lock, so a sink never calls back into its
+  own store, and work on another store goes through `ingest.AsyncBundleSink`.
 - **Bundle sinks see only the new bundle.** One that compares old and new keeps its own
   last-seen state; a Catalog sink implements `UpsertChanger` instead. On an
   unpartitioned relist a `BundleReplacer` gets the full set and no deletes, so one

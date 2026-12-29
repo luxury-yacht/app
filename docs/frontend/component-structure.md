@@ -26,6 +26,9 @@ features to reusable building blocks.
   consumers need it.
 - Feature code never bypasses the documented data-access, permission, refresh,
   keyboard, modal, table, tab, or YAML editor infrastructure.
+- A dialog or tab for one object never carries its state over to a different cluster,
+  namespace, or object. Key a dialog by its target's full identity, as `FileCopyModal` and
+  `PortForwardModal` do.
 - Cross-cluster comparison workflows live in `modules/global`. They may read
   multiple cluster-keyed states, but every refresh read and object/navigation
   reference keeps its originating `clusterId`. Cluster-only resource views stay
@@ -110,6 +113,9 @@ Everything is under `modules/object-panel/components/ObjectPanel/Details/`:
     accessor TypeScript asks for.
 - Consumers narrow the payload on `detailType` or index a tag-keyed table; they never cast
   `details`.
+- A kind's own details reach the panel only inside that tagged payload. Never add a prop for
+  one kind's fields to `ObjectPanel` or `DetailsTabProps`. The sections the backend sends
+  beside the details (`managedBy`, `bestPractices`, `permissions`) have their own props.
 
 Per-kind parity lives in the `*Overview.test.tsx` files. All but the Helm and generic ones
 render `OverviewRenderer(descriptor, dto)` directly.

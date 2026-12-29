@@ -1,6 +1,6 @@
 ---
 name: native-check
-description: Check a Luxury Yacht change in the real running app on a temporary Kind cluster, driven through the Wails MCP server; also covers proving pixels, WebKit-only behavior, Linux runs, and in-app update tests
+description: Check a Luxury Yacht change in the real running app on a temporary Kind cluster, driven through the Wails MCP server; also covers proving pixels, WebKit-only behavior, Linux runs, in-app update tests, and diagnosing a frozen or deadlocked app
 ---
 
 # Native Check
@@ -31,6 +31,7 @@ with the `mcp` tag instead, which adds a server that drives the real window.
 | Pixels, focus, scrolling, or CSS moves | [rendering](references/rendering.md) |
 | The app on Linux | [linux](references/linux.md) |
 | A real in-app update on macOS | [macos-update](references/macos-update.md) |
+| Views stuck loading, or a suspected deadlock | [goroutine-dump](references/goroutine-dump.md) |
 
 ## Steps
 
