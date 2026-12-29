@@ -23,6 +23,19 @@
 - **Keyboard focus can be lost after a batch action.** A closing modal returns focus to the control that opened it, and does nothing when that control is gone (`useModalFocusTrap.ts`). Focus then falls to the page body, against the focus rule in [keyboard.md](frontend/keyboard.md).
     - Seen in earlier work after a batch that finished without errors, and when another modal covered a running batch. Not reproduced since; the code was read again on 2026-12-29. Start with a failing test.
     - Likely fix: return focus to the table.
+- **Memory tiering: measure it, then rework how open clusters are paused.** The governor keeps the visible clusters and the two most recent others live, and pauses the rest (Cold, [data-layer.md](architecture/data-layer.md#lifecycle--governor)). It does least for large clusters. Do this on its own branch, and measure before changing code.
+    - Found by reading the code on 2026-12-29, not measured:
+        - The limit counts clusters and ignores their size. The 1 GiB heap budget ignores how much memory the computer has.
+        - Pausing moves the tables to disk, but nothing was found that drops the ingest stores, the main copy of the data. `BenchmarkPodIngestStoreRetainedHeap` puts the Pod one at about 3.5 KB per Pod.
+        - An ordinary pause does not save the ingest stores or their resource versions, so coming back lists everything again. Only `teardownSubsystems` saves them.
+        - Under memory pressure it could loop: pausing frees memory, the next sample lets two clusters resume, and that can pass the budget again. Nothing delays a resume, and no test covers it.
+        - The all-clusters Clusters and Namespaces views show a paused cluster's last data without saying that it stopped updating.
+    - Measure with several large clusters open (about 10,000 Pods each): the memory a paused cluster frees, the CPU and network cost of keeping it live, the time to come back, and whether the loop happens.
+    - Proposed, not decided:
+        - Pause by measured memory instead of count, largest and least recently used first, and resume only well below the limit. No setting.
+        - Show how old a paused cluster's data is.
+        - Save the resource versions on every pause, so that a cluster can catch up instead of reloading. The API server usually keeps only about five minutes of changes, so paused clusters would take turns catching up.
+    - Update the memory tiering entry in [settled-findings.md](settled-findings.md) with the result. It says no evidence of a cost was found, but #409 later fixed a CPU spike caused by paused clusters.
 - Argo CD Refresh, Hard Refresh, and Open in Argo CD had not been tried against a running Argo CD as of 2026-12-11.
 - A per-pod breakdown in the Node and workload Metrics charts was scoped and postponed in October 2026.
 - Ideas postponed in December 2026, each needing its own decision:
