@@ -51,9 +51,14 @@ tools, and which clusters the app may reach. This skill adds the order of work a
 ```sh
 export LY_CHECK_DIR=<dir>
 python3 -B .agents/skills/native-check/scripts/mcp.py          # list the tools
-echo 'await go("Nodes"); return rows()' |
-  python3 -B .agents/skills/native-check/scripts/ui.py workspace-1
+python3 -B .agents/skills/native-check/scripts/ui.py workspace-1 <<'EOF'
+await go("Nodes");
+return rows();
+EOF
 ```
+
+Use a quoted heredoc. zsh's `echo` turns `\n` into a line break, and a script that does not
+parse never answers: the call times out as if the window had hung.
 
 [ui.py](scripts/ui.py) runs JavaScript from stdin in one window, after
 [helpers.js](scripts/helpers.js): `views`, `go`, `rows`, `rowOf`, `openRow`, `panelTab`,

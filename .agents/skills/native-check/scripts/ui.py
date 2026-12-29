@@ -1,6 +1,8 @@
 """Run JavaScript from stdin in an app window, with the helpers in helpers.js.
 
-  echo 'return views()' | LY_CHECK_DIR=<dir> python3 ui.py workspace-1
+  LY_CHECK_DIR=<dir> python3 ui.py workspace-1 <<'EOF'
+  return views()
+  EOF
 
 The first argument is the window name. Without it the call goes to whichever
 window has focus, which can be a panel window. The script's return value is
