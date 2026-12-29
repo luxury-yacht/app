@@ -5,16 +5,16 @@ description: Generate release notes from git log since last tag, following [Keep
 
 # Release Notes
 
-Draft the unreleased notes in `docs/release/pending.md` from commits since the last tag. The
-release inserts that file verbatim below its own heading and version lines, so it holds only
-category sections and bullets: no version, date, or release heading.
+Draft the unreleased notes in [pending.md](../../../docs/release/pending.md) from commits since
+the last tag. The release inserts that file verbatim below its own heading and version lines, so
+it holds only category sections and bullets: no version, date, or release heading.
 
 `/draft-release-notes [<from-tag> [<to-ref>]]` defaults to the latest tag
 (`git tag --sort=-v:refname | head -1`) through `HEAD`.
 
 ## Steps
 
-1. **Read the current notes.** Compare `docs/release/pending.md` with
+1. **Read the current notes.** Compare `pending.md` with
    `git show <from-tag>:docs/release/pending.md`. If they are identical, they belong to the
    tagged release: start a fresh file. Otherwise the entries are unreleased: keep their
    wording and merge into them.

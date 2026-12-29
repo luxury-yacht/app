@@ -58,4 +58,6 @@ export const Default: Story = {
 
 ## Verification
 
-Run `mise exec -- npm run typecheck --prefix frontend`.
+1. Run `mise exec -- npm run typecheck --prefix frontend`.
+2. Open the story in [Storybook](../../setup/browser-automation.md) and look at every state. A
+   story that typechecks can still crash on a missing provider or render nothing.

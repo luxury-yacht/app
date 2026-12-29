@@ -1,8 +1,9 @@
 # Refresh Domain Wiring
 
 The wiring steps for a refresh domain, scope, generated payload, permission gate, or
-streamed table. Rules live in `docs/architecture/refresh-system.md` and, for signals,
-`docs/architecture/data-freshness.md`.
+streamed table. Rules live in [refresh-system](../../../../docs/architecture/refresh-system.md)
+and, for signals,
+[data-freshness](../../../../docs/architecture/data-freshness.md).
 
 ## Backend
 

@@ -5,7 +5,7 @@ Re-propose an item only with current repository evidence that overturns its verd
 ## Consolidated
 
 - **Object-panel Overview:** one per-kind descriptor registry, a generic renderer, and a
-  drift check (`docs/frontend/component-structure.md`).
+  drift check ([component-structure](../../../../docs/frontend/component-structure.md)).
 - **Object-panel actions:** the shared `useObjectActionController`; no panel-local reducer.
 - **Object details:** a tagged `ObjectDetail` union narrowed on `detailType`; consumers never
   cast `details` (#397).
@@ -16,21 +16,22 @@ Re-propose an item only with current repository evidence that overturns its verd
   writer of `container-logs` state.
 - **Resource kinds:** the registry drives the catalog, table rows, detail dispatch, object
   map, and stream summaries, and generates the frontend kind facets (#404). Remaining
-  exceptions are intentional (`docs/architecture/resource-kind-registry.md`).
+  exceptions are intentional
+  ([resource-kind-registry](../../../../docs/architecture/resource-kind-registry.md)).
 - **Refresh scopes:** each domain authors its `scopeContract`, and one codec per layer builds
-  and decodes every scope (`docs/architecture/refresh-system.md`; #397).
+  and decodes every scope ([refresh-system](../../../../docs/architecture/refresh-system.md); #397).
 - **Refresh demand:** leases are the only demand signal, and the orchestrator owns them
-  (`docs/architecture/refresh-system.md`; #398).
+  ([refresh-system](../../../../docs/architecture/refresh-system.md); #398).
 - **Change signals:** maintained stores ring only after applying a change, through one
-  pipeline (`docs/architecture/data-freshness.md`; #399).
+  pipeline ([data-freshness](../../../../docs/architecture/data-freshness.md); #399).
 - **Feeds:** every built-in kind, Events included, comes from an owned reflector; the shared
-  informer factory is gone (`docs/architecture/data-layer.md`; #402).
+  informer factory is gone ([data-layer](../../../../docs/architecture/data-layer.md); #402).
 - **Panel placement:** the directory is the only writer of which renderer and group hold a
-  panel (`docs/frontend/dockable-panels.md`; #401).
+  panel ([dockable-panels](../../../../docs/frontend/dockable-panels.md); #401).
 - **App preferences:** one typed store (#400), with keys, defaults, and bounds generated from
-  Go (`docs/architecture/app-preferences.md`; #405).
+  Go ([app-preferences](../../../../docs/architecture/app-preferences.md); #405).
 - **Frontend tests:** app state owners run for real through `installAppStateHarness()`, and a
-  Biome plugin rejects mocking one (`docs/workflows/testing.md`; #403).
+  Biome plugin rejects mocking one ([testing](../../../../docs/workflows/testing.md); #403).
 
 ## Investigated and dismissed
 
@@ -51,7 +52,8 @@ Re-propose an item only with current repository evidence that overturns its verd
   mirror refresh internals by hand, but no drift was found. Revisit only with a concrete
   mismatch.
 - **Replacing `KubeconfigContext`'s selection and visibility queues:** deliberate, because
-  commands carry no sequence number (`docs/architecture/multi-cluster.md`). Revisit only if
+  commands carry no sequence number
+  ([multi-cluster](../../../../docs/architecture/multi-cluster.md)). Revisit only if
   tab-switch races recur; it needs per-window command sequencing.
 - **Wails boundary facade (2026-10-20):** disciplined; one frontend file bypasses
   `@core/backend-api`.
@@ -71,8 +73,8 @@ Re-propose an item only with current repository evidence that overturns its verd
 - **View-owned live-window fetch:** re-inventory current namespace and cluster data paths
   before reviving it.
 - **Persistent on-disk catalog store** (pure Go, never SQLite;
-  `docs/architecture/data-layer.md`): only after a cluster with 100k or more objects shows
-  Browse or custom resources slowing down.
+  [data-layer](../../../../docs/architecture/data-layer.md)): only after a cluster with
+  100k or more objects shows Browse or custom resources slowing down.
 - **Object-map build reuse** (resolving edges only for reached objects, or one index per
   cluster): only if `BenchmarkObjectMapBuild` exceeds 100 ms at 10k Pods. It measured about
   57 ms on 2026-10-16.

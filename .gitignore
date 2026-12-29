@@ -44,6 +44,8 @@ frontend/coverage/
 *.js.map
 *.css.map
 package.json.md5
+# Storybook writes this on its first run. It only helps `storybook upgrade`, which we don't use.
+frontend/.storybook/storybook.lock
 
 # Wails specific
 *.wails

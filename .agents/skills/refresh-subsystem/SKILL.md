@@ -11,13 +11,13 @@ task.
 
 | Change | Read |
 | --- | --- |
-| Domain, scope, payload, registration, generated types | [domain wiring](references/domain-wiring.md), `docs/architecture/refresh-system.md` |
-| Transport, construction, teardown, runtime state, readiness, caches, stream health, diagnostics | `docs/architecture/refresh-system.md` |
-| Signals, doorbells, polling fallback, retention, leases, request intents | `docs/architecture/data-freshness.md` |
-| Store, ingest, governor, Cold/retained serving | `docs/architecture/data-layer.md` |
-| Metrics joins, staleness, metric clock | `docs/architecture/resource-metrics.md` |
-| Frontend read brokers and correlation | `docs/architecture/data-access.md` |
-| Cross-cluster scope or selection | `docs/architecture/multi-cluster.md` |
+| Domain, scope, payload, registration, generated types | [domain wiring](references/domain-wiring.md), [refresh-system](../../../docs/architecture/refresh-system.md) |
+| Transport, construction, teardown, runtime state, readiness, caches, stream health, diagnostics | [refresh-system](../../../docs/architecture/refresh-system.md) |
+| Signals, doorbells, polling fallback, retention, leases, request intents | [data-freshness](../../../docs/architecture/data-freshness.md) |
+| Store, ingest, governor, Cold/retained serving | [data-layer](../../../docs/architecture/data-layer.md) |
+| Metrics joins, staleness, metric clock | [resource-metrics](../../../docs/architecture/resource-metrics.md) |
+| Frontend read brokers and correlation | [data-access](../../../docs/architecture/data-access.md) |
+| Cross-cluster scope or selection | [multi-cluster](../../../docs/architecture/multi-cluster.md) |
 
 ## Workflow
 
@@ -38,7 +38,7 @@ task.
 - Metric chain: collection observer → broadcast → contract source clock → frontend signal
   version → refetch. Staleness is a separate client timer.
 - For a wedge, capture a goroutine dump before changing synchronization
-  (`docs/workflows/goroutine-dump.md`).
+  ([goroutine-dump](../../../docs/workflows/goroutine-dump.md)).
 
 ## Focused checks
 

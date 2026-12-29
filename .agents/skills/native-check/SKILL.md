@@ -9,16 +9,24 @@ Run after any fix or feature that changes behavior, unless it is very minor or t
 not to. A temporary Kind cluster and an isolated copy of the app need no approval, so do the
 check as part of the task instead of offering it.
 
-[Browser automation](../../setup/browser-automation.md) owns the launch steps, the MCP
-tools, and which clusters the app may reach. This skill adds the order of work and the traps.
+The app's data, bindings, and streams exist only inside its native window. A browser on the URL
+`wails3 dev` prints gets none of them ([browser automation](../../setup/browser-automation.md)).
+So build the app with the `mcp` tag, which adds a server that drives the real window.
 
-- Drive the app only through the MCP server, never through screen control, not even for the
-  native menu. Report native-only behavior as not checked, or ask the user to try that step.
+- **Ask before the app may reach any cluster you did not create.** Started with the user's
+  `HOME`, it reconnects the clusters saved as selected and stays connected while you work.
+- **Object actions and bound-method calls are cluster writes:** delete, scale, restart, drain,
+  edit, shell. Outside a temporary Kind cluster you created, get the user's approval first.
+- **Drive the app only through its MCP server,** never through screen control. The server cannot
+  exercise native menus, native drag, window placement, or OS focus. Ask the user to try that
+  step, or record it as blocked under the
+  [completion evidence gate](../../../docs/workflows/completion.md).
 - Before proposing a manual step to anyone, trace it in the UI code: the control exists, it
   can be reached, and the state it needs can occur. A connecting cluster has no rows to open.
 
 | Need | Read |
 | --- | --- |
+| The server's tools, bound methods, or `wails3 dev` | [mcp-server](references/mcp-server.md) |
 | Pixels, focus, scrolling, or CSS moves | [rendering](references/rendering.md) |
 | The app on Linux | [linux](references/linux.md) |
 | A real in-app update on macOS | [macos-update](references/macos-update.md) |
@@ -30,17 +38,23 @@ tools, and which clusters the app may reach. This skill adds the order of work a
    the single-instance lock, raises its window, and exits 0. Ask the user to quit theirs.
 2. **Record what must not change:** names in `~/.kube`, the app's settings folder,
    `docker images -a`, and `~/Library/{WebKit,Caches}`.
-3. **Set up** a scratch folder with `token` and `home/`, then create the cluster and build in
-   parallel:
+3. **Set up** a scratch folder with `home/` and a fresh random `token`. Without a token any local
+   process can call the server, `js_eval` included. Then create the cluster, which gives the app
+   the only kubeconfig it can find, and build in parallel. A check that needs no cluster can
+   skip `kind create`:
 
    ```sh
+   openssl rand -hex 24 > <dir>/token
    kind create cluster --name <name> --kubeconfig <dir>/home/.kube/config
    mise exec -- wails3 task darwin:build DEV=true EXTRA_TAGS=mcp OUTPUT=<dir>/bin/ly-native-check
    ```
 
+   Without `OUTPUT` the build replaces the app in `bin/` with one that has the server in it.
+
 4. **Launch the binary as its own background task** with `HOME=<dir>/home`, `KUBECONFIG`
-   unset, `WAILS_MCP_TOKEN`, `WAILS_MCP_HIDE_CURSOR=1`, and the argument
-   `-NSAppSleepDisabled YES`. A process started from a subshell dies with it.
+   unset, `WAILS_MCP_TOKEN`, `WAILS_MCP_HIDE_CURSOR=1` (the server's cursor is drawn in the
+   page and shows in screenshots), and the argument `-NSAppSleepDisabled YES`. A process
+   started from a subshell dies with it.
 5. **Drive it** with the scripts below: Open Cluster, then Enter on the context.
 6. **Clean up:** quit with `window_control` `close`, run `kind delete cluster --name <name>
    --kubeconfig <file>`, and remove the scratch folder and the WebKit cache the scratch app
@@ -92,7 +106,7 @@ helper there when the UI changes. Never store a token or kubeconfig beside them.
   and a second SIGTERM is ignored: cancel the edit first.
 - Type in a shell with a `paste` event on the terminal's textarea. Before scrolling a log,
   dispatch a `wheel` event, or follow mode jumps back to the end.
-- `emit_event` runs menu commands: `open-settings`, `open-workspace`, `menu:copy`, `zoom-in`.
+- Run menu commands with [`emit_event`](references/mcp-server.md#tools).
 
 ## Cluster traps
 

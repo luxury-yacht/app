@@ -1,6 +1,6 @@
 ---
 name: object-panel
-description: Work on Luxury Yacht object-panel details, YAML, actions, logs, shell/debug tabs, docked panels, related objects, and tests
+description: Work on Luxury Yacht object-panel details, YAML, actions, tab availability, docked panels, related objects, and tests; not for what the Logs and Shell tabs do (operations-workflows)
 ---
 
 # Object Panel
@@ -19,16 +19,15 @@ path crosses that boundary.
 | Frontend data reads | [data-access](../../../docs/architecture/data-access.md) |
 | Resource Utilization | [resource-metrics](../../../docs/architecture/resource-metrics.md) |
 | Object/header/table age display | [live-age](../../../docs/frontend/live-age.md) |
-| Logs, shell/debug or map tab behavior | [logs overview](../../../docs/workflows/logs/overview.md) (shared viewer shell), [shell-debug](../../../docs/workflows/shell-debug.md), or [object-map](../../../docs/workflows/object-map.md) |
+| Logs, shell or debug tab behavior | [operations-workflows skill](../operations-workflows/SKILL.md) |
+| Map tab behavior | [object-map skill](../object-map/SKILL.md) |
 
 ## Entry Points
 
 - Backend: `backend/object_detail_provider.go`, `backend/resources`,
-  `backend/resources/types`, `backend/object_yaml*.go`,
-  `backend/resources/pods/{logs,debug}.go`, `backend/resources/nodes/logs.go`,
-  `backend/shell_sessions.go`.
-- Frontend: `frontend/src/modules/object-panel` (`components/ObjectPanel`, its
-  `Logs` and `NodeLogs`, and `hooks`), `frontend/src/shared/components/yaml`,
+  `backend/resources/types`, `backend/object_yaml*.go`.
+- Frontend: `frontend/src/modules/object-panel` (`components/ObjectPanel` and its
+  `hooks`), `frontend/src/shared/components/yaml`,
   `frontend/src/core/resource-metrics`, `frontend/src/ui/dockable`,
   `frontend/src/shared/components/modals`, and
   the `models.ts` files under `frontend/bindings/github.com/luxury-yacht/app/backend`
@@ -42,9 +41,11 @@ path crosses that boundary.
   lifecycle callbacks and the Node cordon and drain openers. Rejected: a panel-local action
   reducer, per-action props through `DetailsTab`, and bespoke action modals, which duplicate
   the controller.
-- YAML viewing and editing uses `frontend/src/shared/components/yaml/YamlEditor`. Never add
+- YAML viewing and editing uses `frontend/src/shared/components/yaml/YamlEditor.tsx`. Never add
   another CodeMirror stack to a tab.
-- Actions and tabs respect capabilities and show why they are denied.
+- Menu items, and the Shell and container Logs tabs, are left out when denied
+  ([permissions](../../../docs/architecture/permissions.md)). A control inside a tab stays
+  visible and says why it is unavailable: Edit YAML, Remove finalizer, and debug containers.
 
 ## Validation
 

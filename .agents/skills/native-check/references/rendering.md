@@ -11,6 +11,11 @@ after an interaction all pass in that case.
 - The app renders in WebKit on macOS. A pass in Chromium or jsdom does not prove focus or
   scrolling there.
 
+## A Screenshot Of The Window
+
+`screencapture -x -o -l <CGWindowID>` captures one window. Get the ID from
+`CGWindowListCopyWindowInfo` (owner `Luxury Yacht`).
+
 ## WebKit Probe
 
 For focus, blur, and scroll bugs, reproduce in real WebKit before changing code:
@@ -34,8 +39,8 @@ For focus, blur, and scroll bugs, reproduce in real WebKit before changing code:
 `qlmanage -t -s 1200 -o <dir> page.html` renders a page through WebKit without a browser. Link
 the app's real CSS by absolute path and copy the component's emitted markup. Light is the
 `:root` default, so leave `<html>` bare and wrap only the dark part in
-`[data-appearance-mode="dark"]`. It proves painting, not wiring. Scale with `transform: scale()`, because `zoom` changes what a container
-query measures.
+`[data-appearance-mode="dark"]`. It proves painting, not wiring. Scale with
+`transform: scale()`, because `zoom` changes what a container query measures.
 
 ## Moving CSS
 

@@ -67,15 +67,20 @@ tests plus the affected frontend lifecycle tests. Broad frontend changes also ne
 
 A "ready" verdict requires the root final gate plus `git diff --check` and
 `git status --short`. Documentation and comment-only branches may skip `qc:prerelease`, not
-the other two, and run `mise exec -- wails3 task qc:docs` when Markdown changed. If the gate fails or cannot run, report the exact command and first concrete
-failure, and do not call the branch ready.
+the other two, and run `mise exec -- wails3 task qc:docs` when Markdown changed. If the gate
+fails or cannot run, report the exact command and first concrete failure, and do not call the
+branch ready.
 
 ## Output
 
 - Findings first, by severity: file and line, problem, impact, and fix direction. Then open
   questions, validation state, and a short verdict.
 - No findings: say so, with exactly what was validated and what remains untested.
-- PR summaries describe user-visible behavior and operational impact from the real diff, in
-  about 10-15 lines anyone can read: one sentence, 3-6 plain bullets, limitations, and one line
-  on testing. Omit file inventories, internals, commit hashes, and unverified claims.
+- PR summaries describe user-visible behavior and operational impact from the real diff of the
+  whole branch, other people's commits included, in words anyone can read. Start with one or two
+  sentences. A small change needs only those and a few bullets. A larger one groups its bullets
+  under `### Added`, `### Changed`, `### Fixed`, and `### Docs and agent instructions`, leaving
+  out the empty ones, and leads each bullet with its area in bold. Name any limitation a user
+  will meet. Keep it to about 20 lines. Omit file inventories, internals, commit hashes, and
+  unverified claims. Put testing and what is still unchecked in your reply, not in the summary.
 - When a plan has phases, say which are done, partial, or not started.
