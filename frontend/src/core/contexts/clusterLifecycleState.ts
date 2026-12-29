@@ -2,9 +2,9 @@
  * frontend/src/core/contexts/clusterLifecycleState.ts
  *
  * The closed set of cluster lifecycle states the backend can emit (mirrors the
- * Go `ClusterLifecycleState` constants in backend/cluster_lifecycle.go). Wails
- * flattens the Go defined type to `string`, so the frontend owns this union and
- * coerces raw payloads through {@link parseClusterLifecycleState} at the
+ * Go `ClusterLifecycleState` constants in backend/cluster_lifecycle.go, which
+ * Wails also generates as an enum). No test compares the two yet, so add a new
+ * state to both. The frontend coerces raw payloads through {@link parseClusterLifecycleState} at the
  * ingestion boundary (ClusterLifecycleContext); everything downstream of that
  * boundary sees only these values. "Untracked" is represented as absence
  * (undefined), never as a member of the union.

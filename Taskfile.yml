@@ -89,6 +89,11 @@ tasks:
     cmds:
       - go test ./cmd/project -run '^(TestRepositoryMarkdownLinks|TestMarkdownLinks.*)$' -count=1
 
+  qc:file-names:
+    desc: Checks that no two names in a folder differ only by case
+    cmds:
+      - go run ./cmd/project file-names
+
   qc:fmt:
     desc: Checks that all Go files are gofmt-formatted
     cmds:
@@ -170,6 +175,7 @@ tasks:
     desc: Runs all checks that can cause a release to fail
     cmds:
       - task: qc:docs
+      - task: qc:file-names
       - task: qc:fmt
       - task: qc:bindings
       - task: qc:vet
@@ -201,6 +207,12 @@ tasks:
     desc: Runs Go tests with the race detector
     cmds:
       - "{{.DARWIN_CGO_ENV}}go test ./... -race"
+
+  test:windows:
+    desc: Runs the Go tests that cover Windows behavior, on Windows
+    cmds:
+      - go test ./backend/internal/filetransfer -count=1
+      - go test ./internal/updatetemp ./internal/updateidentity ./internal/windowsinstall ./backend -run Windows -count=1
 
   test:frontend:
     desc: Runs frontend tests

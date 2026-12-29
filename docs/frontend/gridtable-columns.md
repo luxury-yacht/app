@@ -24,6 +24,10 @@ columns. Apply the [shared GridTable contract](gridtable.md).
 - `createResourceNameColumn` owns Kubernetes resource identity: always visible,
   still movable and resizable. `createKindColumn` adds the Kind badge; a plain
   column keyed `kind` or `type` stays plain.
+- Data cells never wrap: they stay on one line and end in an ellipsis. The exceptions are badge
+  columns (`gridtable-badge-column`) and values the user must choose between, which show in full.
+- A cell that opens an object uses the Name column's classes, `gridtable-cell-button
+  gridtable-link object-panel-link`, so every such link looks the same.
 - Header and data alignment are independent: `alignHeader` / `alignData` take
   `left` (default), `center`, or `right`; use `className` only for styling
   outside alignment.

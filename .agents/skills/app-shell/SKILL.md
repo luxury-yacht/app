@@ -12,7 +12,7 @@ changed path crosses that boundary.
 | --- | --- |
 | Settings schema, preferences, persistence, rollback, runtime effects | [app-preferences](../../../docs/architecture/app-preferences.md) |
 | Command palette, shortcuts, focus | [keyboard](../../../docs/frontend/keyboard.md) |
-| Sidebar or global/per-cluster navigation | [navigation](../../../docs/frontend/navigation.md) |
+| Sidebar, global/per-cluster navigation, or palette search rules | [navigation](../../../docs/frontend/navigation.md) |
 | Blocking modals | [modals](../../../docs/frontend/modals.md) |
 | Tabs or tab dragging | [tabs](../../../docs/frontend/tabs.md) |
 | Docked/floating panels or handoffs | [dockable-panels](../../../docs/frontend/dockable-panels.md) |

@@ -72,6 +72,15 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
   family's view, then the view of its kind's list domain, then Browse
   (`kindViewMap.ts`).
 
+## Command Palette Search
+
+- Commands and objects follow one rule: every word must match, in any order. The catalog
+  query, the client's scoring, and the commands must stay on it.
+- Only a whole kind name, plural, short name, or alias becomes a kind filter. Rejected:
+  filtering on the start of a kind name, because `sta` then hid an object named `staging`.
+- Objects stay in one group after the commands, so late results never move the selection.
+- A cluster that is a favorite shows under both Favorite Clusters and Clusters.
+
 ## Cluster Attention
 
 Overview is the capacity landing page. Attention lists the objects that need action.

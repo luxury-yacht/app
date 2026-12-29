@@ -99,6 +99,39 @@ Object.defineProperty(globalThis.crypto.subtle, 'digest', {
     Promise.resolve().then(() => nodeDigest(algorithm, data)),
 });
 
+// jsdom runs every animation frame on one setTimeout and starts no other while it
+// waits for that one. A frame scheduled on a fake clock never comes once the test
+// restores the real one, so no later test in the file gets a frame. Keep that
+// timer on the real clock; vi.useFakeTimers() still fakes the tests' own frames.
+interface FrameScheduler {
+  requestFrame: (document: unknown) => void;
+  requestStyleUpdate: () => void;
+  cancelFrame: (document: unknown) => void;
+}
+
+const frameScheduler = (
+  globalThis as typeof globalThis & {
+    jsdom: { window: { _renderingScheduler: FrameScheduler } };
+  }
+).jsdom.window._renderingScheduler;
+const realTimers = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+
+const onRealClock =
+  <Args extends unknown[]>(schedule: (...args: Args) => void) =>
+  (...args: Args): void => {
+    const { setTimeout, clearTimeout } = globalThis;
+    Object.assign(globalThis, realTimers);
+    try {
+      schedule.apply(frameScheduler, args);
+    } finally {
+      Object.assign(globalThis, { setTimeout, clearTimeout });
+    }
+  };
+
+frameScheduler.requestFrame = onRealClock(frameScheduler.requestFrame);
+frameScheduler.requestStyleUpdate = onRealClock(frameScheduler.requestStyleUpdate);
+frameScheduler.cancelFrame = onRealClock(frameScheduler.cancelFrame);
+
 vi.mock('@wailsio/runtime', () => {
   const identity = (value: unknown) => value;
   const create = {

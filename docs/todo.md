@@ -5,6 +5,18 @@
     - Mocks named like components (`IsWindows` in `wailsDragRuntime.test.helpers.ts`, the constructors in `ShellTab.test.tsx`) pass the rule as `vi.fn(() => …)` or an anonymous `function`.
     - `--only` runs the rule even where the config turns it off. To count the remaining errors, temporarily remove the override and run `biome lint --reporter=summary .` from `frontend/`.
 - Best Practices, Flux and service account Permissions shipped in v2.15.0 without a check in the running app on a kind cluster. `test/kind/workloads.sh install dev --best-practices --flux --service-account-permissions` installs samples for all three. The number of Best Practices findings in `kube-system` was never measured either.
+- **Held upgrade: Kubernetes 0.38.** `k8s.io/*` stays on 0.37.4 until Helm and Gateway API release versions that support 0.38. Upstream code is never patched to get there.
+    - Last checked 2026-12-27. Helm needs client-go's new `DeleteWithResult` (helm/helm#33108, open). Gateway API's generated apply code still uses structured-merge-diff v6, and 0.38 uses v7.
+    - Until then also hold `sigs.k8s.io/kustomize/{api,kyaml}` at 0.21.2, because 0.21.3 pulls in a newer kube-openapi. `go get -u` and `qc:go-mod-update` would move the held modules, so name modules one by one.
+    - What the app needs once they do:
+        - client-go 0.38 locks WatchList on. Pass a type that answers "unsupported" to `cache.ToListWatcherWithWatchListSemantics` for both kinds of reflector in `backend/refresh/ingest/manager.go`: `installReflector`, and `dynamicListWatch`, whose bare `ListWatch` would otherwise count as supporting it. Then delete the global gate override (`watchlist_config.go`).
+        - `metav1.FieldsV1` loses its exported field, so gob cannot store namespaces in the disk cache. Give them their own encoding and raise the spill schema version. The `fieldsv1byte` build tag selects the old form.
+        - Best Practices needs pod-security-admission's new restricted `cgroupOptions` check.
+        - Move `k8s.io/apiextensions-apiserver/pkg/...` imports to `k8s.io/apiextensions-api`.
+- **Changes view, designed and not built.** One view per namespace of what changed there, as swimlanes: a lane per object on a time axis, with markers for changes, rollouts, errors, and event series. Selecting a time window lists its changes. It reads only what Kubernetes keeps (Events, revisions, managedFields times, last container states, condition times, Helm history), because the app stores no history. A table and a feed were turned down. It needs a backend aggregation domain and an approved plan first.
+- **Node shell namespace.** Debug pods always go in `default`. A per-cluster namespace in Settings is wanted, and Settings has no per-cluster section yet. The backend's `nodes.DebugPodNamespace` and the frontend's `NODE_SHELL_POD_NAMESPACE` must change together.
+- Argo CD Refresh, Hard Refresh, and Open in Argo CD had not been tried against a running Argo CD as of 2026-12-11.
+- A per-pod breakdown in the Node and workload Metrics charts was scoped and postponed in October 2026.
 - Ideas postponed in December 2026, each needing its own decision:
     - RBAC risk checks in Best Practices: accounts bound to `cluster-admin`, wildcard rules, cluster-wide Secret reads, `escalate`/`bind`/`impersonate` and `pods/exec`. They can reuse `backend/rbacaccess`.
     - Namespace checks in Best Practices, such as no NetworkPolicy.

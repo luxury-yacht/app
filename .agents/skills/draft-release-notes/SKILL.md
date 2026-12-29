@@ -26,7 +26,8 @@ category sections and bullets: no version, date, or release heading.
 4. **Merge** each item into an existing area bullet, as a sub-bullet or tighter wording,
    before adding a new one.
 5. **Write** the file and show the diff. If the update rewrites or removes existing
-   unreleased entries, show the proposed file and wait for approval first.
+   unreleased entries, show the proposed file and wait for approval first, unless the
+   maintainer asked for exactly that, such as "clean it up".
 
 ## Style
 
@@ -36,6 +37,11 @@ category sections and bullets: no version, date, or release heading.
   StatefulSets".
 - **Group by area.** A plain lead bullet, not bold, names it, and two-space-indented sub-bullets give
   specifics, one short sentence each. Group related fixes under one bullet.
+- **At most about four sub-bullets per area,** naming what a user can now do. A small feature is
+  one line. In a bug-fix release keep every fix users can see, as a short sub-bullet under its
+  area, and say in your reply what you left out.
+- **One change, one entry.** Check that nothing is under both Changed and Fixed. Say when a
+  number on screen will look different after the update.
 - **Leave out** PR numbers, commit hashes, version bumps, internal changes with no
   user-visible effect, cosmetic details, and fixes to features that are new in the same
   unreleased notes.

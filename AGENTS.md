@@ -63,11 +63,16 @@ source contract is unclear.
   in its owning doc and keep regression scenarios in tests. Add a checklist item
   only for a broadly recurring failure pattern; remove duplicated or superseded
   guidance instead of appending fix histories.
-- Preserve unrelated worktree changes and existing project patterns.
+- Preserve unrelated worktree changes and existing project patterns. Never undo or
+  reword an edit the maintainer made by hand, even when a review or a diff against
+  `main` flags it; ask first.
 - Do not change behavior, appearance, dependencies, or unrelated files unless
   required for the requested contract.
 - Check upstream release and migration notes before adding a dependency; use a
-  stable version compatible with `mise.toml`.
+  stable version compatible with `mise.toml`. Choosing a new dependency is the
+  maintainer's decision: bring the comparison, not the choice.
+- Never patch, fork, or vendor-edit an upstream dependency. When an upgrade breaks
+  one, hold the upgrade, use a version that supports it, or change our own code.
 - Reuse existing selectors, helpers, hooks, services, classes, and boundaries.
 - Add plain-language comments only where logic is not self-evident.
 - The object catalog owns object existence, discovery, GVK/GVR identity,
@@ -115,9 +120,9 @@ source contract is unclear.
   prints serves frontend assets only, so a browser or Playwright on that URL
   gets no backend data, bindings, or streams and is not app evidence. Drive
   the native window through the Wails MCP server (`EXTRA_TAGS=mcp`), and use
-  Storybook for component visuals. Use a temporary Kind cluster and an isolated
-  `HOME` without asking; ask before the app may reach any other cluster. Follow
-  `.agents/setup/browser-automation.md`.
+  Storybook for component visuals. Check every behavior change that is not very
+  minor on a temporary Kind cluster with an isolated `HOME`, without asking; ask
+  before the app may reach any other cluster. Follow the `native-check` skill.
 
 ## Routing and documentation
 
@@ -126,6 +131,7 @@ source contract is unclear.
   assume every agent runtime injects it or reread instructions already loaded.
 - Use `.agents/README.md` only for broad, ambiguous, or cross-layer routing;
   narrow tasks should open the matching skill or owning doc directly.
+- Read `docs/product-decisions.md` before suggesting a feature or a redesign.
 - Use `docs/README.md` when ownership is unclear. Freshness work starts with
   `docs/architecture/data-freshness.md`.
 - Durable contracts live in `docs/architecture`, frontend infrastructure in

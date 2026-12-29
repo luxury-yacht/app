@@ -143,6 +143,8 @@ release builds never do. Check workspace, transferred, and panel windows nativel
 
 ## Converting Saved Data
 
+- Prefer a fix that needs no conversion. Before writing one, check that a released
+  version really saved the old form.
 - Convert files once, at startup (`backend/saved_data_migration.go`). In-memory
   conversion on each read could never be deleted. Only settings also convert later,
   when a missing kubeconfig returns.

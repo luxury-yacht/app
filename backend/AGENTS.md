@@ -31,6 +31,7 @@ Applies to Go code under `backend/`.
     are generated from each kind's `appbinding.Spec`; run
     `mise exec -- go generate ./backend` after adding or changing a kind, and never hand-edit
     `resource_details_generated.go` / `object_detail_fetchers_generated.go`.
+- Log a repeated, unchanged condition once per session. Only a changed message logs again; add no periodic reminders.
 - Manual refreshes and streaming domains belong to the backend refresh registry + ManualQueue; avoid bespoke refresh/streaming code.
 
 ## Task routes

@@ -25,9 +25,10 @@ Luxury Yacht UI.
   pass fixture data instead of backend responses. A story is a browser
   preview, not native-app evidence.
 - Backend-backed views: the native app window, driven through the Wails MCP
-  server below.
+  server below. The [native-check skill](../skills/native-check/SKILL.md) has the
+  order of work, helper scripts, and known traps.
 - Native OS behavior (window placement, native drag, native menus, OS focus):
-  the MCP server cannot exercise it. Ask the user to run the check, or record
+  the MCP server cannot exercise it. Do not use screen control for it. Ask the user to run the check, or record
   it as blocked under the
   [completion evidence gate](../../docs/workflows/completion.md).
 

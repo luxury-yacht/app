@@ -22,6 +22,12 @@ that section, including its subsections. Read shared invariants when first
 entering the subsystem; expand only for affected contracts. Small documents can
 be read in full.
 
+## Product
+
+| Question | Start here |
+| --- | --- |
+| What is the app for, and which ideas were already turned down? | [product-decisions.md](product-decisions.md) |
+
 ## Architecture Contracts
 
 | Question | Start here |
@@ -86,7 +92,8 @@ be read in full.
 ## Maintenance Policy
 
 - Keep each durable doc under roughly 150 lines unless the extra detail prevents
-  repeated mistakes. State each rule once, in its owning doc, and link to it
+  repeated mistakes. That is a guide: no check enforces it, and no real rule is cut
+  to reach it. State each rule once, in its owning doc, and link to it
   elsewhere. Never restate root `AGENTS.md` (always loaded) or the scoped
   `backend/AGENTS.md` / `frontend/AGENTS.md`.
 - Keep entry rules and skill bodies focused on shared invariants and task
@@ -100,4 +107,8 @@ be read in full.
   path and heading text (`git grep -n 'docs/.*\.md' -- ':!*.md'`); keep those
   targets or update the comments.
 - Prefer links to owning code over copied implementation detail.
+- When condensing docs, pick them by padding, not length, and check the sentences
+  you keep against the code too. Before deleting a fact because another doc has it,
+  open that doc. Afterwards, have a reviewer who did not do the cutting compare old
+  and new, once every edit is finished.
 - Do not index plans here; `docs/plans/` holds only active plans.

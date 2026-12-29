@@ -23,6 +23,7 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 | Logs, shell, debug, port-forward, drain | `.agents/skills/operations-workflows/SKILL.md` | operation/session backends and workflow UI |
 | Object graph/map | `.agents/skills/object-map/SKILL.md` | object-map snapshot, model, renderer, panel support |
 | Settings, navigation, shortcuts, modals | `.agents/skills/app-shell/SKILL.md` | settings backend, app-state access, `frontend/src/ui` |
+| Check a change in the running app | `.agents/skills/native-check/SKILL.md` | scratch build, temporary Kind cluster, Wails MCP server |
 | New Storybook story | `.agents/skills/new-story/SKILL.md` | component and its real providers/hooks |
 | Release notes | `.agents/skills/draft-release-notes/SKILL.md` | git log and `docs/release/pending.md` |
 

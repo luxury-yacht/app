@@ -17,6 +17,8 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
     the table claims it so the page does not scroll. A focused control keeps its own Space.
   - A pointer click runs `onRowPointerClick`. Controls inside the row are excluded unless
     they allow the row click.
+  - **A pointer click on a row never opens an object.** Only a link in the row, its menu's
+    Open, or `Enter` does. A mocked table that calls `onRowClick` on any click cannot show the difference.
   - A right-click that opens a menu marks its row as a click does. One that opens no menu
     changes nothing.
   - A view with selection supplies `isRowSelected` and `onRowSelectionClear`. The shared

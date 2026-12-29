@@ -73,7 +73,10 @@ edge cases.
 
 - Copies write straight into the destination, like `kubectl cp`, with no
   staging folder and no rollback. A failed or cancelled copy leaves what it
-  wrote. The dialog says so and lists the destination again.
+  wrote. The dialog says so and lists the destination again. Staging, atomic
+  moves, and rollback were built and removed: they grew with every review and
+  still did not cover every case.
+- Rejected: a form with typed paths. People need to see the files on both sides.
 - A selected link is copied as what it points to. Links inside a copied folder
   are not followed: `tar -h` follows every link it meets, a link cycle crashes
   GNU tar, and one broken link fails the whole archive.
@@ -123,11 +126,9 @@ edge cases.
   GNU and BusyBox `tar` both fail when they get no input.
 - In a container without `stat`, a folder check that is cut off lists the
   folders as files (`markContainerFolders`).
-- CI does not run the `backend/internal/filetransfer` tests on Windows, so its
-  Windows-only code is compile-checked only: the Hidden attribute
-  (`hidden_windows.go`), the refusal of names Windows would read as another
-  path (`archive_windows_test.go`), and the check that two names are the same
-  entry (`destination_windows.go`).
+- No test covers the Windows Hidden attribute (`hidden_windows.go`). The rest of
+  the Windows-only code runs in the Checks workflow through
+  `wails3 task test:windows`.
 
 ## Ownership
 

@@ -75,7 +75,8 @@ For an object's map, one rule decides what it contains, and nothing else changes
 - **Namespace map:** every object in the namespace of a kind the map collects (no custom
   resources, ResourceQuotas, LimitRanges, or Events), plus the collected cluster-scoped
   objects the rule reaches from them through cluster-scoped objects. Over the cap, objects
-  with a link rank first.
+  with a link rank first. Known gap: they are then kept in kind order, so when the linked
+  objects alone pass the cap, chains can lose members.
 - **Helm release map:** exactly the objects its rendered manifest names, and their links.
   What controllers create from them stays off, and there is no release card.
   - Objects match by group, kind, namespace, and name, so a chart that names an older

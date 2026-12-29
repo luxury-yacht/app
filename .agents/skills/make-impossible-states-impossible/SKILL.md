@@ -25,6 +25,7 @@ rejects the value, then delete the runtime check that used to catch it.
 | `{ error?; data? }` with exactly one set | A union with one shape per status |
 | Nullable identity | Narrow once to `ResolvedObjectReference` or `ClusterObjectReference`; downstream code takes that type |
 | `status: string`, `phase: string` | A literal union, with an exhaustive `switch` ending in `assertNever` |
+| A hand-written copy of a Go string type | The enum Wails generates for it in `frontend/bindings`, with its `$zero` value handled (`costDisplay.ts`) |
 | `[key: string]: unknown` | Only at the external boundary; convert it immediately |
 | Go: a string state | A defined type, with transitions guarded in one method (`clusterLifecycle.SetState`) |
 | Go: a struct with invalid field combinations | Unexported fields and a constructor that rejects them; the zero value is valid or cannot be built |

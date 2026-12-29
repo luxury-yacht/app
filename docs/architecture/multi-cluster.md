@@ -10,6 +10,8 @@ operations, permissions, and object actions for one cluster never affect another
   is an error, never a fallback to the current cluster.
 - Inactive tabs are retained workspaces, not disposed views, and create no
   producer demand ([data freshness](data-freshness.md)).
+- A surface shows only the active cluster's values, or names the cluster beside each
+  value. It never mixes clusters without saying so.
 - Refresh domains are single-cluster. Views across clusters fan out over
   per-cluster state and never use an aggregate scope.
 - Every add, close, replace, or clear goes through `KubeconfigContext`. UI never

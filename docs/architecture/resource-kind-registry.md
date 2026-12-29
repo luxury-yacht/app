@@ -68,9 +68,15 @@ links) is a separate concern: [shared-resource-model.md](shared-resource-model.m
 
 A subsystem may name a kind only when the kind name *is* the data, not a
 dispatch shortcut: cross-kind relationships (e.g. a workload→ConfigMap edge),
-per-kind operations (scale/rollback/port-forward), the documented bespoke
-streaming paths (workload metrics, HPA), Go type switches over shared leaf
-types, and tests. Any other new occurrence violates this contract.
+the kinds that stream through their own paths instead of a stream descriptor
+(listed at `TestStreamDescriptorKindsDoNotDrift`), Go type switches over shared
+leaf types, and tests. Any other new occurrence violates this contract. Scale,
+restart, rollback, and port-forward are descriptor facets, so they never name a
+kind; only a Helm release's rollback has its own branch.
+
+`resourcemodel`'s RBAC and Gateway helpers name kinds on purpose. Every kind
+package imports `resourcemodel`, so it cannot import theirs, and passing in each
+related kind's `Identity` makes `role` and `rolebinding` import each other.
 
 ## Starting Points and Proof
 

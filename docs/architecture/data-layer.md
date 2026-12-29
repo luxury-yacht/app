@@ -144,6 +144,11 @@ have side effects also deletes an object during the watch gap. Revoked namespace
   or profiled metric-sorted views.
 - Rejected: an adapter that presents the ingest contract over informers. It adds a
   third feed shape without partitions, spill, or resume.
+- Rejected: projecting a relist in parallel outside the store lock. It did not shorten
+  startup, and the pod store of a large cluster then never finished its first sync (June
+  2026), so it was reverted.
+- Rejected: spreading reflectors over more connections. Forcing HTTP/1.1 gave one small
+  gain, then a run past the sync deadline.
 - Parked: an order-statistics index. Anchor jumps and numbered pages use a counted
   walk within the page budget; revisit only on a measured regression.
 

@@ -84,6 +84,9 @@ Run the prerelease checks. This surfaces problems that could cause the release w
 wails3 task qc:prerelease
 ```
 
+The **Checks** workflow runs the same checks on Linux, and the Windows tests on
+Windows, for every pull request and every push to `main`.
+
 If the release includes backend changes, run the benchmarks and compare the results with the baseline from before the change:
 
 ```bash

@@ -1044,6 +1044,9 @@ const markScrollbarActive = (element: Element): void => {
   scheduleScrollbarInactive(element);
 };
 
+// Scrollbars show nothing at rest. They appear while an area scrolls or the pointer is
+// on the bar itself, never when an area opens or the pointer crosses it. To make them
+// easier to see, change their size or contrast, not when they appear.
 export const initializeScrollbarActivityTracking = (): void => {
   if (initialized || typeof document === 'undefined') {
     return;

@@ -35,6 +35,25 @@ exports, type-only imports, trivial getters, or a fixture created inside the tes
 For lookup tables, test representative entries and each fallback or alias path. Copy the
 whole table only when exact membership is the contract, such as an API allowlist.
 
+To show that a new test fails without the fix, put the bug back by hand: copy the fixed file to
+a scratch folder, edit it, run the test, and copy it back (or use `go test -overlay`). Never use
+`git stash` or `git checkout` for this.
+
+Traps that make a test pass or fail for the wrong reason:
+
+- **client-go's fake clientset never sets `metadata.resourceVersion`.** The app treats an
+  unchanged version as a repeat (`ResourceVersionUnchanged`) and an empty one as a change, so a
+  test of repeats must set a version on each object, and change it on each update. A handler's
+  resync is never shorter than 1 s, so use at least that and about 2.5 s of quiet. The fake does
+  replay changes made between list and watch, so a lost one never explains a flake.
+- **`vi.resetModules()` keeps mocked modules.** A factory that throws for one test needs
+  `vi.doMock` in that test, with the normal one registered again in `beforeEach`.
+- **A mocked capability store hides a control that never appears.** Prove a gate with the real
+  one and fake only its query, as in
+  [nodeShellCapability.test.tsx](../../frontend/src/modules/object-panel/components/ObjectPanel/hooks/nodeShellCapability.test.tsx).
+- **A test that fails only under load is often a race in the app.** Reproduce it with the CPU
+  busy and many shuffled runs before changing the harness.
+
 ## What to leave to review
 
 Do not create tests solely to freeze wording, date decoration, CSS class names, theme
@@ -124,6 +143,10 @@ The composition decides the mode, never speed.
 - State the app hydrates once at startup, such as saved table state or
   favorites, comes from its RPC answer before the mount.
 - Use fake timers for debounces and stream teardown (500 ms).
+- Mount the shell before a surface that takes a refresh lease. A lease taken in the first commit
+  is wiped when the shell prunes clusters that are not connected yet.
+- Streams acknowledge by themselves. Use `streams: 'manual'` only to test stream health: a scope
+  that is never acknowledged falls back to polling.
 
 **Driving and asserting.**
 
@@ -180,6 +203,9 @@ which Node runs on its threadpool, within microtasks and with the same bytes.
 Shim any new boundary that settles outside those queues the same way; tests
 that depend on it otherwise fail only under load.
 
+It also keeps jsdom's animation-frame timer on the real clock, so a test that uses
+fake timers cannot stop frames for the tests after it.
+
 Isolate the backend test process's config and cache directories before fixtures
 run, as in [TestMain](../../backend/main_test.go). Per-test overrides must restore
 to those disposable roots so late background work cannot write real app settings.
@@ -188,6 +214,12 @@ build cache, `GOPATH`, and `GOENV` to their real locations first, because Go
 derives them from `HOME` and a `go` subprocess would otherwise rebuild from an
 empty cache. Resolve them without running `go`, which writes telemetry under the
 inherited `HOME`.
+
+Run `vitest` itself only from `frontend/`; path aliases resolve through its Vite config. For a
+scratch test outside the repository, give its folder a `package.json` with `"type": "module"`, a
+`node_modules` link to `frontend/node_modules`, and a config that merges `createViteConfig` with
+`root` set to `frontend/`, `test.dir` and `cacheDir` in the scratch folder, and `server.fs.allow`.
+The setup mutes `console.log`, so write results to a file.
 
 Finish binding generation before source-inventory tests enumerate frontend files;
 generation can create and remove temporary trees. If generated coverage HTML enters

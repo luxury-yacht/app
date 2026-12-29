@@ -9,6 +9,17 @@ use [the docs index](../README.md) to find a subsystem's owning contract.
 - **Find the shared owner and its consumers.** Reuse existing components and
   state owners. Check every affected consumer, including portals and native
   windows; moving files or changing one wrapper does not establish the contract.
+  Before adding a shared helper, search the whole repository for the concept: a
+  helper only one subsystem can reach is in the wrong place.
+- **Fix one resource's failure where all resources pass.** Do not spread
+  kind-specific checks through shared code.
+- **Read a mechanism before planning to reuse it.** The file that holds it proves
+  it exists, not that it fits: check its signature, registration, and side effects.
+- **Remove what the change makes unused** in the same change: arguments, props,
+  branches, and the wiring that fed them.
+- **Count the work done per update.** For anything fed by a stream or poll, list
+  what runs on each batch. Work that grows with the whole buffer is a defect, even
+  when it was there before.
 - **Preserve identity and lifetime.** Distinguish renderer placement from
   runtime ownership, and keep React state updaters free of shared-store side
   effects. See [multi-cluster](../architecture/multi-cluster.md) and
