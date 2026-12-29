@@ -38,7 +38,7 @@ changed path crosses that boundary.
 - Reuse shared CSS/tokens.
 
 Focused checks while iterating; for visual behavior use
-[Storybook](../../setup/browser-automation.md) or the
+[Storybook](../new-story/SKILL.md#looking-at-stories) or the
 [native app](../native-check/SKILL.md):
 
 ```sh

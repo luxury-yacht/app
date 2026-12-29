@@ -44,3 +44,13 @@ EXTRA_TAGS=mcp WAILS_MCP_TOKEN=$(cat <dir>/token) mise exec -- wails3 dev
 - When done, confirm that `wails3 dev` and Vite have exited.
 - `bin/luxury-yacht` and `bin/Luxury Yacht.dev.app` keep the `mcp` tag until the next build, so
   do not launch them directly.
+
+## The URL `wails3 dev` prints
+
+It is the Vite server (`http://127.0.0.1:9245` unless `WAILS_VITE_PORT` is set), which serves
+frontend assets only and proxies nothing back. In a browser there, `GET /api/v2/...` and stream
+polls return Vite's `index.html`, and binding calls return `404`.
+
+The app itself loads through Wails' in-process `wails://` scheme. The backend's `/api/v2`
+routes, binding calls, and named streams are served inside the app process, and the app opens
+no TCP listener for them.

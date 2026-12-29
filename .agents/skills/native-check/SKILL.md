@@ -10,8 +10,9 @@ not to. A temporary Kind cluster and an isolated copy of the app need no approva
 check as part of the task instead of offering it.
 
 The app's data, bindings, and streams exist only inside its native window. A browser on the URL
-`wails3 dev` prints gets none of them ([browser automation](../../setup/browser-automation.md)).
-So build the app with the `mcp` tag, which adds a server that drives the real window.
+`wails3 dev` prints gets [none of them](references/mcp-server.md#the-url-wails3-dev-prints), so
+never use one as evidence for an app view or report it as a rendered app check. Build the app
+with the `mcp` tag instead, which adds a server that drives the real window.
 
 - **Ask before the app may reach any cluster you did not create.** Started with the user's
   `HOME`, it reconnects the clusters saved as selected and stays connected while you work.

@@ -26,7 +26,7 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 | Object graph/map | [object-map](skills/object-map/SKILL.md) | object-map snapshot, model, renderer, panel support |
 | Settings, navigation, shortcuts, modals | [app-shell](skills/app-shell/SKILL.md) | settings backend, app-state access, `frontend/src/ui` |
 | Check a change in the running app | [native-check](skills/native-check/SKILL.md) | scratch build, temporary Kind cluster, Wails MCP server |
-| New Storybook story | [new-story](skills/new-story/SKILL.md) | component and its real providers/hooks |
+| Write or look at a Storybook story | [new-story](skills/new-story/SKILL.md) | component and its real providers/hooks |
 | Release notes | [draft-release-notes](skills/draft-release-notes/SKILL.md) | git log and [pending.md](../docs/release/pending.md) |
 
 ## Find an owning doc
