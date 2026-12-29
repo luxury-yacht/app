@@ -65,8 +65,9 @@ jobs:
         with:
           install-linux-deps: "true"
 
+      # No package needs its install script here, so none may run.
       - name: Install dependencies
-        run: npm --prefix frontend ci
+        run: npm --prefix frontend ci --ignore-scripts
 
       - name: Lint
         run: wails3 task qc:lint
