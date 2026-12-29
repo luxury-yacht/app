@@ -1,4 +1,4 @@
-// Helpers that ui.py puts in front of every script it runs in the app window.
+// Helpers that ui.mjs puts in front of every script it runs in the app window.
 // They act on what the user can see, and throw when a target is missing so a
 // wrong selector never reads as a pass.
 

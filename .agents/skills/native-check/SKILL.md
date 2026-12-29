@@ -50,17 +50,18 @@ tools, and which clusters the app may reach. This skill adds the order of work a
 
 ```sh
 export LY_CHECK_DIR=<dir>
-python3 -B .agents/skills/native-check/scripts/mcp.py          # list the tools
-python3 -B .agents/skills/native-check/scripts/ui.py workspace-1 <<'EOF'
+scripts=.agents/skills/native-check/scripts
+mise exec -- node $scripts/mcp.mjs                  # list the tools
+mise exec -- node $scripts/mcp.mjs window_control '{"action":"close","window":"workspace-1"}'
+mise exec -- node $scripts/ui.mjs workspace-1 <<'EOF'
 await go("Nodes");
 return rows();
 EOF
 ```
 
-Use a quoted heredoc. zsh's `echo` turns `\n` into a line break, and a script that does not
-parse never answers: the call times out as if the window had hung.
+Pass scripts in a quoted heredoc: zsh's `echo` turns `\n` into a line break.
 
-[ui.py](scripts/ui.py) runs JavaScript from stdin in one window, after
+[ui.mjs](scripts/ui.mjs) runs JavaScript from stdin in one window, after
 [helpers.js](scripts/helpers.js): `views`, `go`, `rows`, `rowOf`, `openRow`, `panelTab`,
 `panelText`, `button`, `press`, `key`, `type`, `until`, `editor`, `replaceInEditor`. Fix a
 helper there when the UI changes. Never store a token or kubeconfig beside them.
