@@ -40,11 +40,8 @@
 :root {
   /* Colors */
   --grid-bg-primary: var(--color-bg);
-  --grid-bg-secondary: var(--color-bg-secondary);
-  --grid-bg-tertiary: var(--color-bg-tertiary);
   --grid-bg-header: var(--color-bg-secondary);
   --grid-bg-hover: var(--color-bg-tertiary);
-  --grid-text-primary: var(--color-text);
   --grid-text-secondary: var(--color-text-secondary);
   --grid-border-color: var(--color-table-border);
 
@@ -54,7 +51,6 @@
 
   /* Spacing */
   --grid-spacing-xs: var(--spacing-xs);
-  --grid-spacing-sm: var(--spacing-sm);
   --grid-spacing-md: var(--spacing-md);
   --grid-spacing-cell-x: 1rem;
   --grid-spacing-cell-y: 0.3rem;

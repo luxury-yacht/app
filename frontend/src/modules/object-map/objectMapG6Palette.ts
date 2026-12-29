@@ -46,7 +46,6 @@ export const readObjectMapG6Palette = (element: HTMLElement): ObjectMapG6Palette
     text: objectMapCssColorVar(element, styles, '--color-text'),
     textSecondary: objectMapCssColorVar(element, styles, '--color-text-secondary'),
     textTertiary: objectMapCssColorVar(element, styles, '--color-text-tertiary'),
-    textInverse: objectMapCssColorVar(element, styles, '--color-text-inverse'),
     statusHealthy: objectMapCssColorVar(element, styles, '--status-healthy'),
     statusRefreshing: objectMapCssColorVar(element, styles, '--status-refreshing'),
     statusDegraded: objectMapCssColorVar(element, styles, '--status-degraded'),

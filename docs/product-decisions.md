@@ -42,6 +42,7 @@ Do not propose these again unless the reason changes.
 | Adding single kubeconfig files in Settings (December 2026) | Zero-touch setup means reading whole folders, so new kubeconfigs appear without anyone adding them. |
 | Exporting installation metrics, or a registry of installs (October 2026) | Counts inside Sentry's 30 days are enough. |
 | Code signing for Windows (December 2026) | Windows builds ship unsigned. SignPath's free certificate never arrived (November 2026), and a paid one, from about $10 a month, is not worth it for the share of downloads that are for Windows, about 11%. |
+| Darkening, lightening, or tinting a custom accent so that text on it is readable (December 2026) | The accent stays the color the user picked. Only the text on it changes, to white or near-black. |
 | Chevrons or counts on sidebar section headings (December 2026) | Current headings kept. Ideas for organizing the app should regroup its data, not restyle the sidebar. |
 
 **Appearance and theming review (October 2026).** These were looked at and accepted as they
@@ -49,5 +50,4 @@ are:
 
 - colliding kind-badge colors, uppercase status chips, unlabelled header status dots, and small
   spacing drift;
-- the toolbars and column widths of nested Pods tables;
-- no contrast check for text on a custom accent.
+- the toolbars and column widths of nested Pods tables.

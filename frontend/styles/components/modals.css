@@ -236,12 +236,12 @@
 
 .modal-sidebar-item--active,
 .modal-sidebar-item--active:hover {
-  background: var(--color-accent);
-  color: var(--color-text-inverse);
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
 }
 
 .modal-sidebar-item--active svg {
-  color: var(--color-text-inverse);
+  color: var(--color-accent-solid-text);
 }
 
 /* Optional item count, pushed to the trailing edge. */

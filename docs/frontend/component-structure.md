@@ -17,6 +17,16 @@ features to reusable building blocks.
   `var(--name)` without a fallback must name a property something defines; an
   undefined one silently drops the declaration. `cssCascadeContracts.test.ts`
   enforces this.
+- Name a background `X-bg` and the text that goes on it `X-text`, and use the two together.
+  Older exceptions: `--color-accent-bg`, `--color-error-bg`, and the other
+  `--color-<state>-bg` are pale tints, never the solid color, and `--color-error-text`,
+  `--color-success-text`, and `--color-modified-text` are colored text for ordinary
+  backgrounds and those tints.
+- The accent can be any color, so text or icons on it never have a fixed color. Use
+  `--color-accent-solid-bg` with `--color-accent-solid-text`, or a shade such as
+  `--color-accent-dark-500` with its `-text`. `accentColor.ts` picks white or near-black for
+  each. The same test enforces this where one rule sets both the fill and the color, and that
+  no warning color follows the accent.
 - Never add an import of a feature module to `shared/`, which holds rendering primitives
   only when they are independent of module state. Known gap: ten files there already
   import `@modules`, most for `useObjectPanel`, among them the object links and the

@@ -15,17 +15,13 @@
 
   /* Motion */
   --transition-fast: 0.2s ease;
-  --transition-normal: 0.3s ease;
 
   /* Z-index scale */
-  --z-index-base: 10;
   --z-index-panel: 500;
   --z-index-app-menu: 1000;
   --z-index-scrollbar-overlay: calc(var(--z-index-panel) - 1);
-  --z-index-modal-backdrop: 1500;
   --z-index-modal: 3000;
   --z-index-tooltip: 3200;
-  --z-index-grid-row: 10;
   --z-index-grid-header: 20;
   --z-index-grid-resize-handle: 40;
   --z-index-grid-batch-bar: 50;

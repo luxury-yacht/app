@@ -14,16 +14,17 @@
   --color-text-tertiary: var(--color-base-500);
   --color-border: var(--color-base-600);
   --color-accent: var(--color-accent-dark-500);
+  --color-accent-solid-bg: var(--color-accent);
+  --color-accent-solid-text: var(--color-accent-dark-500-text);
   --color-accent-hover: var(--color-accent-dark-400);
   --color-accent-bg: rgba(245, 158, 11, 0.3);
   --color-primary: var(--color-base-200);
-  --color-primary-hover: var(--color-base-100);
 
   /* Semantic colors */
   --color-success: #4ade80;
   --color-success-text: #4ade80;
   --color-modified-text: #e879f9;
-  --color-warning: var(--color-accent-dark-400);
+  --color-warning: #fbbf24;
   --color-error: #f87171;
   --color-error-bg: rgba(239, 68, 68, 0.15);
   --color-error-border: rgba(239, 68, 68, 0.3);
@@ -31,14 +32,11 @@
 
   /* UI element colors */
   --color-resize-handle: var(--color-accent-dark-600);
-  --color-table-header-bg: var(--color-base-800);
   --color-table-border: var(--color-base-700);
   --color-sidebar-active: var(--color-base-700);
-  --color-sidebar-active-end: var(--color-base-800);
   --color-sidebar-active-text: #fff;
   --color-object-panel-link: #aaaaaa;
   --color-object-panel-link-hover: var(--color-base-100);
-  --color-text-inverse: var(--color-base-900);
   --color-success-bg: rgba(34, 197, 94, 0.15);
   --color-warning-bg: rgba(245, 158, 11, 0.18);
   --color-warning-border: rgba(245, 158, 11, 0.4);
@@ -68,7 +66,7 @@
   --button-danger-text: #ffffff;
   --button-action-bg: var(--color-accent-dark-500);
   --button-action-hover: var(--color-accent-dark-400);
-  --button-action-text: var(--color-base-900);
+  --button-action-text: var(--color-accent-dark-500-text);
   --button-warning-bg: #f97316;
   --button-warning-hover: #fb923c;
   --button-warning-text: #ffffff;
@@ -80,23 +78,10 @@
   --badge-blue-bg: rgba(59, 130, 246, 0.25);
   --badge-blue-border: rgba(59, 130, 246, 0.25);
   --badge-blue-text: #93c5fd;
-  --badge-green-bg: rgba(34, 197, 94, 0.25);
-  --badge-green-text: #86efac;
   --badge-grey-bg: rgba(100, 116, 139, 0.25);
   --badge-grey-text: var(--color-base-200);
   --badge-grey-border: rgba(100, 116, 139, 0.25);
-  --badge-lime-bg: rgba(132, 204, 22, 0.25);
-  --badge-lime-text: #d9f99d;
-  --badge-orange-bg: rgba(249, 115, 22, 0.25);
-  --badge-orange-text: #fdba74;
-  --badge-pink-bg: rgba(236, 72, 153, 0.25);
-  --badge-pink-text: #f9a8d4;
-  --badge-purple-bg: rgba(168, 85, 247, 0.25);
   --badge-purple-text: #d8b4fe;
-  --badge-teal-bg: rgba(20, 184, 166, 0.25);
-  --badge-teal-text: #5eead4;
-  --badge-green-soft-bg: rgba(34, 197, 94, 0.25);
-  --badge-green-soft-text: #86efac;
   --badge-hover-overlay: rgb(255 255 255 / 10%);
 
   /* Status colors */
@@ -106,8 +91,6 @@
   --status-failed-bg: rgba(239, 68, 68, 0.2);
   --status-failed-border: rgba(239, 68, 68, 0.25);
   --status-failed-text: var(--color-error-text);
-  --status-released-bg: rgba(249, 115, 22, 0.25);
-  --status-released-text: var(--badge-orange-text);
   --status-warning-bg: rgba(245, 158, 11, 0.25);
   --status-warning-border: rgba(249, 115, 22, 0.25);
   --status-text-ready: var(--color-text);
@@ -173,9 +156,6 @@
   --scrollbar-track-bg: #ffffff;
   --scrollbar-corner-bg: transparent;
 
-  /* Shadows - deeper for dark mode */
-  --shadow-interactive-soft: 0 2px 8px rgba(0, 0, 0, 0.4);
-
   /* Toast/notification surface. The accent-derived tokens (header/dismiss/
      count/progress) inherit the `var(--toast-accent)` indirection from :root;
      here we override only the dark palette values and the non-accent surface
@@ -229,21 +209,11 @@
 
   /* Log viewer */
   --log-surface-bg: var(--color-base-900);
-  --log-surface-maximized-bg: var(--color-base-950);
   --log-text-primary: var(--color-base-200);
   --log-metadata-text: var(--color-base-500);
   --log-controls-bg: var(--color-bg-secondary);
   --log-controls-border: var(--color-base-700);
   --log-controls-shadow: none;
-  --log-controls-maximized-bg: var(--color-base-800);
-  --log-controls-maximized-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --log-placeholder-bg: var(--color-base-800);
-  --log-placeholder-border: var(--color-base-700);
-  --log-placeholder-text: var(--color-base-400);
-  --log-maximize-hover-bg: rgba(255, 255, 255, 0.08);
-  --log-scroll-track: rgba(0, 0, 0, 0.1);
-  --log-scroll-thumb: rgba(255, 255, 255, 0.15);
-  --log-scroll-thumb-hover: rgba(255, 255, 255, 0.25);
   --log-table-header-bg: rgba(255, 255, 255, 0.04);
   --log-table-header-border: rgba(255, 255, 255, 0.08);
   --log-table-row-border: rgba(255, 255, 255, 0.04);
@@ -251,12 +221,6 @@
   --log-table-cell-text: var(--color-base-200);
   --log-cell-hover-bg: rgba(255, 255, 255, 0.03);
   --log-cell-active-bg: rgba(255, 255, 255, 0.06);
-  --log-cell-copied-bg: rgba(34, 197, 94, 0.2);
-  --log-tooltip-bg: var(--tooltip-bg);
-  --log-tooltip-text: var(--tooltip-text);
-  --log-tooltip-border: var(--tooltip-border);
-  --log-tooltip-shadow: var(--tooltip-shadow);
-  --log-fallback-retry-hover-bg: rgba(245, 158, 11, 0.2);
   --log-level-debug: #a34dff;
   --log-level-info: var(--color-text-secondary);
   --log-level-warn: #ffb84d;
@@ -313,11 +277,6 @@
   --actions-menu-button-text: var(--color-base-400);
   --actions-menu-button-hover-bg: var(--color-base-700);
   --actions-menu-button-hover-border: var(--color-base-600);
-  --actions-menu-dropdown-bg: var(--color-base-800);
-  --actions-menu-dropdown-border: var(--color-base-700);
-  --actions-menu-dropdown-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-  --actions-menu-item-hover-bg: var(--color-base-700);
-  --actions-menu-item-danger-hover-bg: rgba(239, 68, 68, 0.15);
 
   /* Context menu */
   --context-menu-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
@@ -330,27 +289,18 @@
   --segmented-option-hover: var(--color-base-600);
   --segmented-option-active-bg: var(--color-accent-dark-600);
   --segmented-option-active-hover: var(--color-accent-dark-500);
-  --segmented-option-active-text: var(--color-base-900);
+  --segmented-option-active-text: var(--color-accent-dark-600-text);
 
   /* Shortcut help modal */
-  --shortcut-item-bg: rgba(255, 255, 255, 0.02);
   --shortcut-item-border: rgba(255, 255, 255, 0.06);
-  --shortcut-key-bg: var(--color-base-700);
-  --shortcut-key-border: var(--color-base-600);
-  --shortcut-key-shadow: 0 2px 0 0 rgba(0, 0, 0, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.05);
-  --shortcut-key-text: var(--color-base-200);
 
   /* Status indicator states */
   --status-healthy: #4ade80;
-  --status-healthy-shadow: rgba(74, 222, 128, 0.5);
   --status-refreshing: #4ade80;
   --status-refreshing-shadow: rgba(74, 222, 128, 0.7);
-  --status-degraded: var(--color-accent-dark-400);
-  --status-degraded-shadow: rgba(251, 191, 36, 0.7);
+  --status-degraded: var(--color-warning);
   --status-unhealthy: #f87171;
-  --status-unhealthy-shadow: rgba(248, 113, 113, 0.8);
   --status-inactive: var(--color-base-500);
-  --status-inactive-shadow: none;
 
   /* Modal overlays */
   --modal-overlay-bg: rgba(0, 0, 0, 0.4);
@@ -360,8 +310,6 @@
     0 0 80px -20px rgba(245, 158, 11, 0.15);
   --modal-content-bg: var(--color-base-900);
   --modal-footer-bg: var(--color-base-800);
-  --modal-scroll-thumb: var(--color-base-600);
-  --modal-scroll-thumb-hover: var(--color-base-500);
 
   /* Tooltips */
   --tooltip-bg: var(--color-bg-tertiary);
@@ -373,58 +321,15 @@
   --status-action-text: #93c5fd;
   --status-action-text-hover: #bfdbfe;
 
-  /* Editor content shared tokens */
-  --editor-scroll-track: rgba(0, 0, 0, 0.1);
-  --editor-scroll-thumb: rgba(255, 255, 255, 0.15);
-  --editor-scroll-thumb-hover: rgba(255, 255, 255, 0.25);
-
-  /* Helm values tab */
-  --helm-values-override-bg: rgba(245, 158, 11, 0.2);
-
   /* YAML tab */
   --yaml-validation-bg: rgba(239, 68, 68, 0.15);
-  --yaml-validation-border: rgba(239, 68, 68, 0.35);
   --yaml-notice-bg: var(--color-bg);
   --yaml-notice-border: var(--color-bg);
   --yaml-notice-text: var(--color-text-secondary);
   --yaml-drift-bg: rgba(0, 0, 0, 0.25);
 
   /* Utilization indicators */
-  --utilization-indicator-usage-normal: var(--resourcebar-usage-normal);
-  --utilization-indicator-usage-warning: var(--resourcebar-usage-warning);
-  --utilization-indicator-usage-critical: var(--resourcebar-usage-critical);
-  --utilization-indicator-allocatable: linear-gradient(
-    90deg,
-    rgba(255, 255, 255, 0.12) 0%,
-    rgba(255, 255, 255, 0.06) 100%
-  );
-  --utilization-indicator-allocatable-overcommit: repeating-linear-gradient(
-    45deg,
-    rgba(251, 191, 36, 0.6),
-    rgba(251, 191, 36, 0.6) 4px,
-    rgba(245, 158, 11, 0.4) 4px,
-    rgba(245, 158, 11, 0.4) 8px
-  );
-  --utilization-indicator-request: linear-gradient(
-    90deg,
-    var(--color-base-400) 0%,
-    var(--color-base-500) 100%
-  );
-  --utilization-indicator-limit: repeating-linear-gradient(
-    45deg,
-    var(--color-accent-dark-400),
-    var(--color-accent-dark-400) 4px,
-    var(--color-accent-dark-500) 4px,
-    var(--color-accent-dark-500) 8px
-  );
-  --utilization-indicator-limit-overcommit: repeating-linear-gradient(
-    45deg,
-    #ef4444,
-    #ef4444 4px,
-    #dc2626 4px,
-    #dc2626 8px
-  );
-  --utilization-overcommitted-text: var(--color-accent-dark-400);
+  --utilization-overcommitted-text: var(--color-warning);
 
   /* Metrics charts (object panel Metrics tab) */
   --chart-usage-color: #60a5fa;
@@ -433,14 +338,8 @@
   --chart-allocatable-color: #34d399;
   --chart-usage-fill: rgba(96, 165, 250, 0.15);
 
-  /* Events tab */
-  --events-scroll-track: var(--editor-scroll-track);
-  --events-scroll-thumb: var(--editor-scroll-thumb);
-  --events-scroll-thumb-hover: var(--editor-scroll-thumb-hover);
-
   /* Resource bar */
   --resourcebar-track-bg: rgba(255, 255, 255, 0.06);
-  --resourcebar-overcommit-track-bg: rgba(255, 255, 255, 0.06);
   --resourcebar-overcommit-fill: linear-gradient(90deg, #8b5cf6 0%, #7c3aed 100%);
   --resourcebar-overcommit-shadow: 0 0 4px rgba(139, 92, 246, 0.3);
   --resourcebar-reserved-fill: repeating-linear-gradient(
@@ -464,17 +363,8 @@
     rgba(0, 0, 0, 0) 8px
   );
   --resourcebar-empty-bg: rgba(255, 255, 255, 0.04);
-  --resourcebar-status-stale: var(--color-accent-dark-400);
-  --resourcebar-status-error: #f87171;
-  --resourcebar-status-shadow: 0 0 4px rgba(251, 191, 36, 0.5);
-  --resourcebar-status-stale-shadow: 0 0 4px rgba(251, 191, 36, 0.5);
-  --resourcebar-status-error-shadow: 0 0 4px rgba(248, 113, 113, 0.5);
   --resourcebar-usage-normal: linear-gradient(90deg, #22c55e 0%, #16a34a 100%);
-  --resourcebar-usage-warning: linear-gradient(
-    90deg,
-    var(--color-accent-dark-500) 0%,
-    var(--color-accent-dark-600) 100%
-  );
+  --resourcebar-usage-warning: linear-gradient(90deg, #f59e0b 0%, #d97706 100%);
   --resourcebar-usage-critical: linear-gradient(90deg, #ef4444 0%, #dc2626 100%);
   --resourcebar-usage-unbounded: linear-gradient(
     90deg,
@@ -485,10 +375,7 @@
   --resourcebar-usage-shadow-warning: 0 0 8px rgba(245, 158, 11, 0.3);
   --resourcebar-usage-shadow-critical: 0 0 8px rgba(239, 68, 68, 0.3);
   --resourcebar-usage-shadow-unbounded: 0 0 8px rgba(100, 116, 139, 0.3);
-  --resourcebar-tooltip-bg: var(--tooltip-bg);
-  --resourcebar-tooltip-border: var(--tooltip-border);
-  --resourcebar-tooltip-shadow: var(--tooltip-shadow);
-  --resourcebar-warning-text: var(--color-accent-dark-400);
+  --resourcebar-warning-text: var(--color-warning);
 
   /* Pod phase colors (Cluster Overview Pod Status bar) */
   --pod-phase-healthy: #22c55e;
@@ -506,7 +393,7 @@
   /* Metrics availability banner */
   --metrics-banner-bg: rgba(245, 158, 11, 0.12);
   --metrics-banner-border: rgba(245, 158, 11, 0.35);
-  --metrics-banner-text: var(--color-accent-dark-400);
-  --metrics-banner-dot: var(--color-accent-dark-400);
+  --metrics-banner-text: var(--color-warning);
+  --metrics-banner-dot: var(--color-warning);
   --metrics-banner-dot-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
 }

@@ -255,8 +255,8 @@
 .settings-choice-button--active,
 .settings-choice-button--active:hover {
   border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-text-inverse);
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
 }
 
 /* A disabled group (the tint Strength presets while untinted) dims and ignores hover. */
@@ -744,8 +744,8 @@
 /* The edited row's pencil, pressed like an active choice button. */
 .settings-list-action--active,
 .settings-list-action--active:hover:not(:disabled) {
-  color: var(--color-text-inverse);
-  background: var(--color-accent);
+  color: var(--color-accent-solid-text);
+  background: var(--color-accent-solid-bg);
 }
 
 .settings-list-action--delete:hover {

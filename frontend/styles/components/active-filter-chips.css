@@ -49,7 +49,8 @@
 }
 
 .active-filter-chip--clear-all:hover {
-  background: var(--color-accent);
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
 }
 
 .active-filter-chips__summary {
@@ -84,6 +85,6 @@
 }
 
 .active-filter-chip__remove:hover {
-  background-color: var(--color-accent);
-  color: var(--color-text);
+  background-color: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
 }

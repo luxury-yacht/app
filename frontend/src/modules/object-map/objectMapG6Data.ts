@@ -35,7 +35,6 @@ export interface ObjectMapG6Palette {
   text: string;
   textSecondary: string;
   textTertiary: string;
-  textInverse: string;
   statusHealthy: string;
   statusRefreshing: string;
   statusDegraded: string;

@@ -93,7 +93,6 @@ const palette: ObjectMapG6Palette = {
   text: '#0f172a',
   textSecondary: '#64748b',
   textTertiary: '#9ca3af',
-  textInverse: '#ffffff',
   statusHealthy: '#22c55e',
   statusRefreshing: '#16a34a',
   statusDegraded: '#f59e0b',

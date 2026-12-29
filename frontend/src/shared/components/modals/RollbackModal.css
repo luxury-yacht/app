@@ -53,8 +53,8 @@
 
 .rollback-role--target {
   border: 1px solid var(--color-accent);
-  background: var(--color-accent);
-  color: #fff;
+  background: var(--color-accent-solid-bg);
+  color: var(--color-accent-solid-text);
 }
 
 /* Matches the picker's height so the two sides' lines stay level. */

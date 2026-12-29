@@ -69,7 +69,6 @@ const palette: ObjectMapG6Palette = {
   statusRefreshing: '#1677ff',
   statusUnhealthy: '#ff4d4f',
   text: '#111',
-  textInverse: '#fff',
   textSecondary: '#555',
   textTertiary: '#777',
   tooltipArrowHeight: 6,
