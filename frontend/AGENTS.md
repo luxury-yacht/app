@@ -7,21 +7,21 @@ Applies to React/TypeScript code under `frontend/`.
 - Favor reusing existing components over creating new components.
 - Render table data with `GridTable` and shared column factories; no ad-hoc tables.
   - Column factories live in `frontend/src/shared/components/tables/columnFactories.tsx`.
-- Render Kubernetes age with the live-age contract in
-  `docs/frontend/live-age.md`; do not refetch data only to advance relative age
+- Render Kubernetes age with the
+  [live-age contract](../docs/frontend/live-age.md); do not refetch data only to advance relative age
   text.
 - Resource utilization reads and adapters belong to
   `frontend/src/core/resource-metrics`; follow
-  `docs/architecture/resource-metrics.md` before adding metric consumers.
+  [resource metrics](../docs/architecture/resource-metrics.md) before adding metric consumers.
 - Wire namespace/cluster data through the refresh orchestrator + diagnostics
   flow (`frontend/src/core/refresh`); no ad-hoc polling loops. For timing or
-  visibility changes, follow `docs/architecture/data-freshness.md`; for refresh
+  visibility changes, follow [data freshness](../docs/architecture/data-freshness.md); for refresh
   mechanics, use the refresh skill's task routes below.
 - Treat backend `statusPresentation` and `ResourceLink.ref` as authoritative.
   Before adding frontend status styling, relationship navigation, or object
-  identity helpers, follow `docs/architecture/shared-resource-model.md`.
+  identity helpers, follow the [shared resource model](../docs/architecture/shared-resource-model.md).
 - For frontend file placement and shared UI infrastructure, follow
-  `docs/frontend/component-structure.md`.
+  [component structure](../docs/frontend/component-structure.md).
 
 ## Data Boundaries
 
@@ -54,7 +54,9 @@ Read the matching route only when that contract changes:
 
 ## CSS
 
-- Never use inline CSS; keep CSS in files.
+- Keep CSS in files. Use an inline style only for a value computed while the app runs, such
+  as a measured position or size. The app crash screen (`AppErrorBoundary.tsx`) is the one
+  exception; other fixed inline styles are leftovers, not a pattern to copy.
 - All form labels for inputs must have the exact same spacing unless told otherwise.
 - Favor reusing shared styles in `frontend/styles` (the `@styles` alias); otherwise keep CSS close to the source (for example `ContextMenu.tsx` → `ContextMenu.css`).
 - Orange and amber mean a warning, so never use them for other emphasis. In Light mode `--color-accent` and `--badge-teal-text` are both shades of the accent, so neither sets something apart from the other.
@@ -78,17 +80,7 @@ Read the matching route only when that contract changes:
 ## Testing Guidelines
 
 - Apply the [testing standard](../docs/workflows/testing.md) before adding a spec.
-  Test actions and their results, state transitions, data selection, permissions,
-  navigation, persistence, cleanup, and keyboard/accessibility contracts.
-- Do not add tests solely for headings, help text, tooltip sentences, punctuation,
-  capitalization, decorative classes, icon dimensions, or static render smoke
-  checks. Copy and cosmetic styling changes normally need review, not new tests.
-- Use text to find a control or identify fixture data when that supports a
-  behavior assertion. Prefer typed state, enabled/disabled controls, callback
-  payloads, and resulting UI state over matching an entire message. Keep exact
-  strings when they are data or protocol contracts, such as exports and URLs.
-- Never stub the app's state owners; run them with the real-state harness
-  (`installAppStateHarness()`). The
-  [testing standard](../docs/workflows/testing.md#frontend-state-the-real-state-harness)
-  covers its boundary, mount modes, seeding, and isolation rules.
+  Copy and cosmetic styling changes normally need review, not new tests.
+- Never stub the app's state owners; run them with the
+  [real-state harness](../docs/frontend/test-harness.md) (`installAppStateHarness()`).
 - Frontend specs mirror their features (for example `DiagnosticsPanel.test.tsx`) and run with Vitest; append `--watch` for interactive loops.

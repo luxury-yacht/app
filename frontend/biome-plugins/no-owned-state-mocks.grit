@@ -6,7 +6,7 @@ language js(typescript, jsx)
 // stubs; a stub hides the wiring it replaces. Only the external boundary
 // (@wailsio/runtime, @core/backend-api, @core/desktop-runtime, the refresh HTTP
 // client) may be mocked. The pattern below is the owner list: state owners and the
-// thin clients that read through them (docs/workflows/testing.md). Relative
+// thin clients that read through them (docs/frontend/test-harness.md). Relative
 // specifiers match by a distinctive file name; generic names (./index, ../store)
 // are not covered.
 or {

@@ -27,6 +27,7 @@ be read in full.
 | Question | Start here |
 | --- | --- |
 | What is the app for, and which ideas were already turned down? | [product-decisions.md](product-decisions.md) |
+| Which gaps and postponed work are already known? | [todo.md](todo.md) |
 
 ## Architecture Contracts
 
@@ -71,6 +72,7 @@ be read in full.
 | How do shared tabs and tab dragging work? | [frontend/tabs.md](frontend/tabs.md) |
 | How do docked/floating object panels work? | [frontend/dockable-panels.md](frontend/dockable-panels.md) |
 | How should shared YAML editors work? | [frontend/yaml-editor.md](frontend/yaml-editor.md) |
+| How do frontend tests run the app's real state? | [frontend/test-harness.md](frontend/test-harness.md) |
 | How are Biome rules and exceptions governed? | [frontend/biome.md](frontend/biome.md) |
 | How are Sonar findings remediated without regression? | [frontend/sonar.md](frontend/sonar.md) |
 
@@ -80,6 +82,7 @@ be read in full.
 | --- | --- |
 | Which recurring implementation mistakes must agents prevent? | [workflows/common-mistakes.md](workflows/common-mistakes.md) |
 | Which tests are worth adding or retaining? | [workflows/testing.md](workflows/testing.md) |
+| What evidence does finished work need? | [workflows/completion.md](workflows/completion.md) |
 | How do local Kind clusters, restricted credentials, and optional stress workloads work? | [workflows/kind-clusters.md](workflows/kind-clusters.md) |
 | How does the object map work? | [workflows/object-map.md](workflows/object-map.md) |
 | How are live operations tracked and cleaned up? | [workflows/operation-lifecycle.md](workflows/operation-lifecycle.md) |
@@ -106,7 +109,8 @@ be read in full.
   release-template destinations are excluded. Code comments also cite docs by
   path and heading text (`git grep -n 'docs/.*\.md' -- ':!*.md'`); keep those
   targets or update the comments.
-- Prefer links to owning code over copied implementation detail.
+- Prefer links to owning code over copied implementation detail. When a test or shared
+  contract comes to enforce something, leave only the rule.
 - When condensing docs, pick them by padding, not length, and check the sentences
   you keep against the code too. Before deleting a fact because another doc has it,
   open that doc. Afterwards, have a reviewer who did not do the cutting compare old

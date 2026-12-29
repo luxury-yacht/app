@@ -407,10 +407,9 @@ type memMeta struct {
 	ClusterName string
 }
 
-// TestColumnarMemoryFootprint mirrors storebench/memory_test.go: it logs the
-// resident bytes/row of the columnar store versus a map[string]R baseline at 100k
-// rows for a realistic row shape, asserting only a loose ceiling. It is a
-// measurement, not a correctness gate.
+// TestColumnarMemoryFootprint logs the resident bytes/row of the columnar store versus a
+// map[string]R baseline at 100k rows for a realistic row shape, asserting only a loose
+// ceiling. It is a measurement, not a correctness gate.
 //
 // Fairness: each store generates its OWN fresh row strings INSIDE the measured
 // build, so each pays for exactly the string backing it retains. A map retains every

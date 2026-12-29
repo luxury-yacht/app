@@ -37,9 +37,8 @@ data-access/action boundaries.
 - A read-only editor sets CodeMirror's `readOnly` as well as `editable`:
   `editable` only stops typing, while editing keys and drop check `readOnly`.
 - Clipboard semantics come from the Wails Edit menu (`menu:cut/copy/paste/
-  selectAll` events), not browser defaults. Clipboard reads go through the
-  Go-side `ClipboardGetText`; `navigator.clipboard.readText` is
-  permission-gated in the WebView and fails silently.
+  selectAll` events), not browser defaults. Read and write the clipboard only
+  through the [native adapter](../architecture/application-lifecycle.md#frontend-runtime-boundary).
 - Select All sets the selection on editor state, not a DOM range: CodeMirror
   virtualizes long documents, so DOM ranges cover only the rendered viewport.
 

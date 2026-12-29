@@ -37,7 +37,8 @@ Pricing: [cost-data.md](cost-data.md).
   `settings.json`. An edit that keeps the method and types no key keeps the stored one.
   Changing the method, deleting the provider, or resetting settings deletes it.
 - Factory Reset removes the keys, then the settings file. If either step fails it puts
-  the keys back, so settings never name a deleted key.
+  the keys back, so settings never name a deleted key. Known gap: an unreadable settings
+  file names no providers, so a reset then leaves their keys in the credential store.
 - Import keeps the local providers and their assignments.
 - Any provider change broadcasts `settings:cost-providers-changed`, and every window
   reloads every cluster's cost data, because any cluster's provider may have changed.

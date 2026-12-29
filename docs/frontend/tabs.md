@@ -53,7 +53,7 @@ consumer wrapper, not `Tabs`.
   cluster, in any window; cross-cluster drops are rejected. Moves keep panel identity, group
   membership, active tab, and object identity. Cross-window drops use the
   [acknowledged transfer](dockable-panels.md#acknowledged-handoffs), which also
-  owns dock edge targets and drag-out tear-off (deferred on Linux).
+  owns dock edge targets and drag-out tear-off.
 - **Cluster tabs** reorder locally and move between windows. A tear-off passes its
   screen-space drop point through the native request; its presence, not its value,
   distinguishes a drag at `(0, 0)` from a menu action. Dragged windows open unmaximized near
@@ -83,10 +83,9 @@ Moves (drag or menu) share one lifecycle:
   panels. An existing destination tab is reused and keeps its navigation;
   incoming docked panels append. Floating panel windows keep position and
   cluster identity.
-- The source stays until the destination publishes and acknowledges exact
-  reconstruction and the backend commits; the runtime retains both views until
-  then, so moving never disconnects the cluster. Failure or cancellation keeps
-  the source.
+- The source view stays until the
+  [handoff commits](dockable-panels.md#acknowledged-handoffs). The runtime retains both
+  views until then, so moving never disconnects the cluster.
 - A cluster's last tab can move to an existing or new app window; the source
   window then closes only if its authoritative cluster tab set is empty. Release
   the transfer lock before native closure because close hooks can run

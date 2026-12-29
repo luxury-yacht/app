@@ -23,7 +23,8 @@ are cleaned up when their cluster goes away.
 - The runtime registry alone decides whether an operation is active. Workflow stores add
   row details but cannot create an operation or resurrect one the registry removed.
 - Every live workflow registers one entry with its cleanup callback. Cleanup is
-  idempotent. Repeating a user stop or cancel changes nothing but returns an error.
+  idempotent. Stopping a shell or port forward that is gone, or cancelling a drain that has
+  ended, returns an error. Cancelling a file copy never does.
 - `StopCluster(clusterId)` advances that cluster's operation epoch, removes its entries, and
   only then runs their callbacks. A shell start, port-forward activation, or drain
   registration from an older epoch is rejected.
@@ -38,8 +39,8 @@ are cleaned up when their cluster goes away.
 ## Status And Drain UI
 
 - The Sessions status lists shell sessions and port forwards only. A running drain shows
-  only in the drain dialog, and closing its cluster cancels it without a warning. A file copy shows its progress in the Copy Files
-  dialog that started it, and closing that dialog cancels it.
+  only in the drain dialog, and closing its cluster cancels it without a warning. A file
+  copy shows only in [its own dialog](file-copy.md#requests-and-lifecycle).
 - The drain dialog keeps showing the running or most recent attempt. A cluster that is
   reconnecting serves no new `object-maintenance` snapshot, so the dialog also reads the
   store directly (`useNodeDrains`) and shows whichever has the higher version. Starting a

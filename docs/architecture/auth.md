@@ -59,17 +59,14 @@ Rules:
 - Recovery probes always build a fresh client from kubeconfig, never through the
   cluster's wrapped transport, which blocks requests while auth is not valid.
 - Expected auth and connectivity outcomes stay in the local log and lifecycle
-  UI, not Sentry. Suppression uses only positively recognized conditions;
-  unrelated errors and client-side `context.DeadlineExceeded` stay reportable
-  even though a deadline is a connectivity verdict for recovery. The time limit on
-  starting one cluster's data services is recognized: it means that the cluster
-  did not answer in time.
+  UI, not Sentry ([which ones](error-reporting.md#cancellation-and-expected-outcomes)). A
+  client-side deadline counts as connectivity for recovery but is still reported.
 
 ### Startup and credential-helper diagnostics
 
-- Auth and namespace callbacks queue at both the workspace and per-cluster
-  operation boundaries and never cancel the client construction that produced
-  them.
+- Auth and namespace callbacks wait only for their cluster's work slot, never in the
+  selection queue ([multi-cluster](multi-cluster.md#open-and-selection-ordering)), and
+  never cancel the client construction that produced them.
 - client-go drops a credential helper's stderr. The app's exec wrapper forwards it and
   hands back only a recognized diagnostic kind, never provider output or credentials,
   through a private per-cluster file. The file's identity stays the same for the process,

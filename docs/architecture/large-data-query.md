@@ -121,11 +121,10 @@ displayed rows in place.
 
 - Typed queries refetch when a declared `signalVersions` source clock or stream
   acknowledgement identity changes, never on payload applies or refresh timestamps, so
-  responses cannot echo into queries. Query demand subscribes before its initial read, and
-  the acknowledgement triggers one more read. Older in-flight responses are rejected.
-- For a query-only lease, the fallback poll makes the consumer reissue its current cursor
-  page instead of fetching the base snapshot, which keeps the position and the one-page
-  retention bound. A healthy stream suppresses it.
+  responses cannot echo into queries. Older in-flight responses are rejected.
+- When a query lease reads, and what a fallback poll does, is in
+  [data freshness](data-freshness.md#retention-and-leases). A fallback reread asks for the
+  current cursor page, which keeps the position and the one-page retention bound.
 - Update latency is one stream coalescing window (`UPDATE_COALESCE_MS`) plus one query
   round-trip (tens of milliseconds at 100k rows), or the poll cadence plus the
   round-trip for poll-backed domains.

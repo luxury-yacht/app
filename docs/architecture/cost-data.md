@@ -27,8 +27,9 @@ When a loaded report is reused or read again is in
   provider (the cluster's explicit one, or the cloud's first) prices it; a
   provider for another cloud leaves the cluster unconfigured.
 - **Read order:** namespace scope, then nodes, then the provider's price lookup, then
-  pods. Unsupported, unconfigured, and credential-failure reports therefore never list
-  pods. A cluster with a namespace scope is never read cluster-wide, and the scope is
+  pods. Unsupported and unconfigured reports, and credentials that fail before the first
+  price request, therefore never list pods. GCP's price list also loads before pods; AWS
+  and Azure prices are read after them. A cluster with a namespace scope is never read cluster-wide, and the scope is
   checked again just before pods are listed.
 - A report needs cluster-wide `list` on nodes and pods. `list` on ReplicaSets and Jobs is
   used only when allowed, to attribute pods to Deployments and CronJobs.

@@ -98,8 +98,8 @@ columns. Apply the [shared GridTable contract](gridtable.md).
   recompute in both directions; a wider prior page never becomes the minimum.
   This pass reads the data page directly after render, not a visible-cell
   signature, because virtualization or loading can leave no rendered cells.
-- `getBoundingClientRect()` returns visual pixels; convert to unzoomed CSS
-  pixels before storing a width.
+- Convert a measured rect for
+  [app zoom](gridtable-interaction.md#interaction-boundaries) before storing a width.
 - Header measurement reproduces the header cell inside a `gridtable-header` row,
   because header styles such as the uppercase transform live on the row.
 - Measurement never mounts cell components or runs their effects. Plain

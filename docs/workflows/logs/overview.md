@@ -72,8 +72,6 @@ up: GridTable then measures every row again from a timer, outside the batch time
   filtering to zero rows, wrap changes, and tail-following. Include padding in height
   assertions, and begin StrictMode tests before viewport sizing can hide a lost
   notification.
-- Known gap: the update-depth crash
-  ([LUXURY-YACHT-FRONTEND-2Q](https://luxury-yacht.sentry.io/issues/7722326368/))
-  is fixed, but 1,000 long lines in a 200×600px viewport took about 1.6 s to
-  settle after the fix, and the original Deployment's native retry is
-  unverified. Crash prevention does not resolve that layout cost.
+- Known gap: 1,000 long lines in a 200×600px viewport took about 1.6 s to settle
+  (September 2026). The update-depth crash first seen with such lines is fixed, but the
+  fix was never tried in the app on the Deployment that hit it.

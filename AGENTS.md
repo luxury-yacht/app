@@ -58,7 +58,7 @@ source contract is unclear.
 
 ## Working rules
 
-- Read the short `docs/workflows/common-mistakes.md` checklist before editing;
+- Read the short [common mistakes](docs/workflows/common-mistakes.md) checklist before editing;
   follow linked guidance only for the affected work. Improve existing guidance
   in its owning doc and keep regression scenarios in tests. Add a checklist item
   only for a broadly recurring failure pattern; remove duplicated or superseded
@@ -102,7 +102,7 @@ source contract is unclear.
   reason to add low-value tests. For test pruning, report the coverage impact;
   do not recreate deleted presentation tests to recover the percentage.
 - Check cognitive complexity in every changed production function and new
-  helper before the final gate. Follow `docs/frontend/sonar.md` for the Go and
+  helper before the final gate. Follow the [Sonar guide](docs/frontend/sonar.md) for the Go and
   TypeScript checks; target a local score of 12 or lower. Preserve lifecycle and
   ordering contracts when extracting responsibilities. Do not suppress findings
   or raise thresholds. A prerelease pass is not evidence of Sonar closure;
@@ -129,14 +129,14 @@ source contract is unclear.
 - Apply root and scoped `AGENTS.md` guidance already in context. Before working
   in a scope whose instructions are missing, read its `AGENTS.md` once; do not
   assume every agent runtime injects it or reread instructions already loaded.
-- Use `.agents/README.md` only for broad, ambiguous, or cross-layer routing;
+- Use the [skill index](.agents/README.md) only for broad, ambiguous, or cross-layer routing;
   narrow tasks should open the matching skill or owning doc directly.
-- Read `docs/product-decisions.md` before suggesting a feature or a redesign.
-- Use `docs/README.md` when ownership is unclear. Freshness work starts with
-  `docs/architecture/data-freshness.md`.
+- Read the [product decisions](docs/product-decisions.md) before suggesting a feature or a redesign.
+- Use the [docs index](docs/README.md) when ownership is unclear. Freshness work starts with
+  [data freshness](docs/architecture/data-freshness.md).
 - Durable contracts live in `docs/architecture`, frontend infrastructure in
   `docs/frontend`, workflows in `docs/workflows`, temporary phased plans in
-  `docs/plans`, and release fragments in `docs/release/pending.md`.
+  `docs/plans`, and release fragments in [pending.md](docs/release/pending.md).
 - Change a doc when a rule, an owner, a deliberate decision, or a known gap
   changes. Everything else a change teaches, such as an edge case or how the
   code works, goes in a code comment or a test.

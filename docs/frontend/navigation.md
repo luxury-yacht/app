@@ -44,13 +44,7 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
 
 ## Sidebar Organization
 
-| Scope | Direct links (in order) | Groups |
-| --- | --- | --- |
-| Cluster: Insights | Overview, Attention, Best Practices, API Resources, Identities | Cost |
-| Cluster: Cluster | Browse, Events, Config, Namespaces, Nodes, RBAC, Storage | Extensions |
-| Namespace | Browse, Events, Map, Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage | Extensions |
-
-- `viewRegistry.ts` owns the ordered descriptors. The sidebar, command palette, and
+- `viewRegistry.ts` owns the sections, groups, and order. The sidebar, command palette, and
   favorites all read them. A grouped view may use a short `sidebarLabel`; elsewhere its
   full `label` keeps names unique.
 - Filter resource families by discovery before grouping. Map shows only for individual

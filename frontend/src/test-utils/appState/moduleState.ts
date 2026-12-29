@@ -4,7 +4,7 @@
  * Module state survives from test to test inside one Vitest file. This ledger
  * resets every owner a harness mount can reach that keeps state keyed by
  * cluster, object, transfer, or window identity, through the owner's public API
- * or its existing test hook (docs/workflows/testing.md). Left alone on purpose:
+ * or its existing test hook (docs/frontend/test-harness.md). Left alone on purpose:
  * immutable tables, subscriber registries cleared on unmount, and warn-once
  * log sets. Known gap: the refresh orchestrator's error-notification dedupe
  * (refreshErrorNotifier.ts) survives, so a test that asserts a report uses a

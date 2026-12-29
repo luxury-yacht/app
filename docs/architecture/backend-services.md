@@ -56,7 +56,7 @@ not general back-pointers or a license for later rewiring.
 | `UpdateCoordinator` | Update checks, download, staging, reconciliation, skip state, restart |
 | `ClusterAttentionService` | Attention and Best Practices ignore rules, persistence transactions, live targets, its lock |
 | `ClusterWorkspaceProjection` | Replayable health, namespace-scope revisions, aggregate workspace revision |
-| `ClusterRuntimeManager` | Kubeconfig discovery, clients, auth/recovery, transport health, API metrics, client rate limits |
+| `ClusterRuntimeManager` | Kubeconfig discovery and watching, clients, lifecycle state, heartbeats, auth/recovery, transport health, API metrics, client rate limits |
 | `RefreshCoordinator` | Per-cluster refresh/catalog lifecycles, HTTP/streams, publication, governor/spill state, global log limiter |
 | `WorkspaceCoordinator` | Peer selections, serialized selection mutations, search-path changes, namespace-scope rebuilds, foreground demand, workspace assembly |
 | `ResourceGateway` | Request-shaped resource reads/actions, permission and response caches, YAML, details, logs |
@@ -76,8 +76,8 @@ Dependencies point toward capabilities, never back to the composition root:
   startup and shutdown without absorbing their state.
 - `WorkspaceCoordinator` sequences `ClusterRuntimeManager` and
   `RefreshCoordinator`. Cluster Runtime publishes typed intents to an
-  owner-local queue whose single consumer is Workspace; it never calls
-  Workspace.
+  owner-local queue whose single consumer is Workspace. Neither it nor Refresh
+  calls Workspace.
 - `RefreshCoordinator` reads Cluster Runtime, registers Attention targets, and
   owns the response-cache eviction handlers, which invoke `ResourceGateway`
   cache invalidators and then ring the `object-details` doorbell. Resource
@@ -94,14 +94,17 @@ Dependencies point toward capabilities, never back to the composition root:
   Workspace/Refresh functions; it never owns the state it resets.
 - `DesktopShell` keeps the concrete Wails application. Never add a generic
   desktop adapter or move native state into `UIStateStore`.
-- Cross-owner callbacks are narrow and one-directional. A leaf projection has
-  one writer, any number of readers, and never calls them.
+- Cross-owner callbacks are narrow and one-directional. A leaf projection never calls
+  its writers or readers, and each value in it has one writing owner. In
+  `ClusterWorkspaceProjection`, every owner of shown state also bumps the revision, and
+  Workspace removes a closed cluster's values.
 
 ## Source placement
 
-Production files are named for their owner and hold one state owner's methods;
-cross-owner workflows belong to the sequencing coordinator.
-`application_runtime_contract_test.go` enforces this and the composition rules above. Do
+A production file holds one state owner's methods and is named for what it does, never
+`app_*` (`AppLogService` excepted). Cross-owner workflows belong to the sequencing
+coordinator. `application_runtime_contract_test.go` enforces this, for the owners it lists,
+and the composition rules above. Add a new state owner to all three of its owner lists. Do
 not swap its guards for exact method or field counts.
 
 ## Placing new behavior

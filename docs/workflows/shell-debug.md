@@ -14,8 +14,9 @@ runtime operations ([operation-lifecycle.md](operation-lifecycle.md)).
 - Capability gating distinguishes regular exec, debug container creation,
   attach, and unsupported Kubernetes API behavior
   ([permissions.md](../architecture/permissions.md)).
-- Terminal streams must not leak after tab close, panel close, cluster removal, or app
-  shutdown.
+- Closing the tab or panel must remove its listeners. The terminal stream itself must end
+  with the session: when the shell exits or its stream fails, on End Session or Stop, at the
+  idle and maximum-duration limits, and on cluster removal and app shutdown.
 - Closing the Shell tab or panel detaches without ending the session. Users end it with End
   Session or the Sessions list's Stop. The backend reports either as `ended`, so a Shell
   tab in any window treats it as a normal close, never a failed connection.

@@ -31,7 +31,7 @@ Re-propose an item only with current repository evidence that overturns its verd
 - **App preferences:** one typed store (#400), with keys, defaults, and bounds generated from
   Go ([app-preferences](../../../../docs/architecture/app-preferences.md); #405).
 - **Frontend tests:** app state owners run for real through `installAppStateHarness()`, and a
-  Biome plugin rejects mocking one ([testing](../../../../docs/workflows/testing.md); #403).
+  Biome plugin rejects mocking one ([harness](../../../../docs/frontend/test-harness.md); #403).
 
 ## Investigated and dismissed
 

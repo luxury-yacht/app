@@ -35,7 +35,7 @@ Once the issue is opened, the maintainers will test and try to reproduce the iss
 Before submitting a feature request:
 
 - Make sure that you are using the latest version.
-- Search the existing [issues](https://github.com/luxury-yacht/app/issues) to see if the feaure has already been requested.
+- Search the existing [issues](https://github.com/luxury-yacht/app/issues) to see if the feature has already been requested.
 - Think about whether your idea fits with the scope and goals of this project.
 
 If you'd still like to submit a request, open a [feature request](https://github.com/luxury-yacht/app/issues/new?template=feature.yml) and follow the instructions in the template.
@@ -44,6 +44,6 @@ You'll need to make a case to the project's maintainers that your feature reques
 
 - Use a **clear, descriptive title** for the issue.
 - Provide a **description of the suggested enhancement** with as much detail as necessary to explain it clearly.
-- If necessary, **Describe the current behavior** and **explain what you would like to see instead** and why.
+- If necessary, **describe the current behavior** and **explain what you would like to see instead** and why.
 - You may want to **include screenshots or screen recordings** to help clarify or demonstrate the request.
 - **Explain why this request would be useful** to other users of the app.

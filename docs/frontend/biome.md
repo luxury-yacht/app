@@ -106,7 +106,7 @@ changes.
   off only in `src/core/telemetry/sentry.ts`, the Sentry boundary. Remove these when Biome
   can express an allowed entry point.
 - **Temporary:** `correctness.noComponentHookFactories` is off for tests, because probes are
-  still defined inside test bodies. Remove it when the cleanup in `docs/todo.md` lands.
+  still defined inside test bodies. Remove it when the cleanup in the [to-do list](../todo.md) lands.
 - `--only` runs a rule even where an override turns it off. Check an override with a plain
   `biome lint`.
 

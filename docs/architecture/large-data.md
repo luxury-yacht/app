@@ -66,7 +66,7 @@ Every resource-grid table declares a required `tableMode`
   selection, select-all, and destructive actions are window-scoped and never
   imply global results.
 - **`Query Backed Static`**: the backend owns global search, filters, sort,
-  counts, facets, pagination, export-all, and non-mutating query-wide selection
+  counts, facets, pagination, and non-mutating query-wide selection
   over stable projected fields. Shared table logic never narrows or resorts the
   page locally. Browse is the reference implementation.
 - **`Query Backed Dynamic`**: as Static, with volatile projected fields such as

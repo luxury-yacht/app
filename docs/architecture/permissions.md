@@ -19,7 +19,8 @@ diagnostics. Never use one in place of another.
 - A check the cluster did not answer is not a denial. Two exceptions: an `Optional`
   resource then counts as missing, and a cluster that rejects the review itself has
   answered. Known gap: refresh and UI checks ignore a review's `evaluationError`, so a
-  "no" that carries one is recorded as a denial. Only mutation checks treat it as failed.
+  "no" that carries one is recorded as a denial. Only mutation checks and the object
+  catalog's list checks treat it as failed.
 - Changes to descriptor catalogs, action matrices, or backend checks need parity tests
   for allowed, denied, and failed checks.
 
@@ -73,7 +74,8 @@ handling of a denial:
 - `useCapabilities` queries only descriptors with a `name`. Any other needs its check in
   a static spec list **and** a consumer that queries that namespace with the list
   (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
-  hidden. The object panel queries only its object's namespace.
+  hidden. The object panel queries its object's namespace. A node's panel also queries the
+  debug-pod namespace, and the Pods tab queries each visible pod's.
 - Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
   permission can serve several features, so one feature's query must not hide a shared
   grant from another.
@@ -100,7 +102,8 @@ handling of a denial:
   | Open Logs | get on Pod `log`; none for a node |
   | Open Events | none |
 
-  The panel's Shell and container Logs tabs are left out too. Inside an open tab a denied
+  The panel's Shell tab is left out too. Its container Logs tab is left out only once
+  denied, and shows while the check is unanswered. Inside an open tab a denied
   control stays visible and says why: the YAML tab's Edit button, Remove finalizer, and
   starting a debug container. A plain denial comes with no reason from Kubernetes, so each
   such control has its own message, and shows the cluster's reason instead when there is one.

@@ -17,8 +17,8 @@ Kubernetes API work. Mechanics and transport:
    because its tab is open.
 4. **Push represents change.** A healthy stream rings only when a declared source
    changes. The snapshot or query path owns the rows.
-5. **Polling is recovery.** Every leased scope polls, and skips the read while its
-   stream is healthy. `cluster-overview` and `object-details` always read, because
+5. **Polling is recovery.** Every leased scope polls, except container logs, which have no
+   snapshot, and skips the read while its stream is healthy. `cluster-overview` and `object-details` always read, because
    their producers can stay silent (`pollingContinuesWhileStreaming`). Polls stop
    while auto-refresh is off or the window is hidden.
 6. **Manual means the user asked.** Only buttons and commands use manual jobs, show
@@ -35,7 +35,8 @@ Kubernetes API work. Mechanics and transport:
 | `user` | Explicit user action | Yes |
 
 - Foreground is not manual. Activation reads come from the lease, never from
-  navigation.
+  navigation. `NamespaceContext` is the exception: every open cluster keeps its
+  `namespaces` lease, so a cluster switch asks for the foreground read itself.
 - A doorbell refetch must use `stream-signal`. The gate that skips reads while the
   stream is healthy silently swallows a `background` one.
 - `refreshCluster` reads one cluster's leased scopes and accepts only `user`.

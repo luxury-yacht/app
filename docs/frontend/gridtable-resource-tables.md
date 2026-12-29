@@ -33,7 +33,8 @@ object-panel related lists) renders through one controller:
   (`frontend/src/modules/resource-grid/ResourceInventoryTable.tsx`) takes a
   normalized `source` plus `gridTableProps` and owns the loading boundary,
   refresh overlay, settled-empty state, and partial banner. It is the only
-  sanctioned direct `GridTable` consumer for resource data.
+  sanctioned direct `GridTable` consumer for resource data, apart from the object
+  panel's `EventsTab.tsx`.
 - `useResourceInventoryTable` turns the source's lifecycle into what the table shows. Empty
   comes from lifecycle, never `rows.length`: a refresh that briefly reports zero rows is
   `loading`, and a settled zero-row partial result is `degraded` with its reason, not the
@@ -87,4 +88,4 @@ boundary, unmounting the filter input and stealing focus mid-typing.
 `shared/components/tables/persistence/gridTableViewRegistry.contract.test.ts`
 rejects a resource-grid call without a table mode, a direct `<GridTable>` or a `source`
 built outside the adapters that is not on its allowlist, and stale allowlist entries.
-`DIRECT_GRIDTABLE_USAGE_EXCEPTIONS` there lists each non-resource exception with its reason.
+`DIRECT_GRIDTABLE_USAGE_EXCEPTIONS` there lists each exception with its reason.

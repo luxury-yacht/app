@@ -145,6 +145,5 @@ Run the backend tests for `backend/internal/filetransfer` and the
 `file_transfers` cases in `backend`, and the `file-copy` and Shell frontend
 tests. They use a scripted container, so also run a changed container command in
 a GNU image and a BusyBox image: their `find`, `ls`, `stat` and `tar` differ.
-The `find`, `stat -L`, `ls -d` and `tar` commands were checked that way in
-`debian:stable-slim` and `busybox:stable`. Only the GNU tools have been exercised through the app, so
-try both kinds of image on a cluster before a release that changes copying.
+Only the GNU tools have been exercised through the app, so try both kinds of image on a
+cluster before a release that changes copying.

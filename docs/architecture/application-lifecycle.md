@@ -77,8 +77,10 @@ plugins enforce both.
 - A move is recorded as pending in the directory and commits only after the
   destination acknowledges that it rebuilt the panel. Until then nothing else
   can change it, and any other end cancels it.
-- Owners of panel-lifetime state register a removal handler. Moving or retaining
-  a panel is not a removal.
+- The directory has one removal handler, for panel-lifetime state, and
+  `PanelMetricsService` holds it. Setting it again replaces that one
+  (`SetPanelRemovalHandler`), so a second owner must first make it a list. Moving or
+  retaining a panel is not a removal.
 - A cluster stays selected and connected while any app view or panel references
   it. A panel window shows only its own cluster.
 - Lock order: never enter the selection queue holding the shared workspace
@@ -146,8 +148,8 @@ release builds never do. Check workspace, transferred, and panel windows nativel
 - Prefer a fix that needs no conversion. Before writing one, check that a released
   version really saved the old form.
 - Convert files once, at startup (`backend/saved_data_migration.go`). In-memory
-  conversion on each read could never be deleted. Only settings also convert later,
-  when a missing kubeconfig returns.
+  conversion on each read could never be deleted. Two also convert later: settings when a
+  missing kubeconfig returns, and favorites when an older version's export is imported.
 - Converting twice must change nothing: an unfinished conversion runs again on
   the next launch, as does one after an older version saved.
 - Never match a cluster by its older ID alone when the saved data also names its

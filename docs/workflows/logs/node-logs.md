@@ -20,8 +20,7 @@ panel. They are snapshot/fetch based, not container log streaming.
   406 to a request that accepts neither.
 - Search, display, toolbar, keyboard shortcuts, and copy come from the
   [shared viewer shell](overview.md#shared-viewer-shell); source selection and
-  transport stay node-specific. Node Logs has no timestamp or previous-log
-  shortcuts.
+  transport stay node-specific.
 - Loading, error, and empty states look and sit as in Container Logs: in the
   log region below the toolbar, whose source picker must stay usable when a
   source cannot be read.

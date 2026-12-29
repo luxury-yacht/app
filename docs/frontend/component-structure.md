@@ -17,8 +17,10 @@ features to reusable building blocks.
   `var(--name)` without a fallback must name a property something defines; an
   undefined one silently drops the declaration. `cssCascadeContracts.test.ts`
   enforces this.
-- `shared/` never depends on a feature module and holds rendering primitives
-  only when they are independent of module state. Feature-local `hooks/`,
+- Never add an import of a feature module to `shared/`, which holds rendering primitives
+  only when they are independent of module state. Known gap: ten files there already
+  import `@modules`, most for `useObjectPanel`, among them the object links and the
+  shared action controller. Feature-local `hooks/`,
   `utils/`, and `types/` stay local; promote only when the dependency direction
   stays clean, and move cross-feature behavior down only once two real
   consumers need it.
@@ -109,5 +111,5 @@ Everything is under `modules/object-panel/components/ObjectPanel/Details/`:
 - Consumers narrow the payload on `detailType` or index a tag-keyed table; they never cast
   `details`.
 
-Per-kind parity lives in each `*Overview.test.tsx`, which renders
-`OverviewRenderer(descriptor, dto)` directly.
+Per-kind parity lives in the `*Overview.test.tsx` files. All but the Helm and generic ones
+render `OverviewRenderer(descriptor, dto)` directly.

@@ -45,7 +45,8 @@ and object panel. Editor mechanics: [YAML editor](../frontend/yaml-editor.md).
 
 ## Reading and comparing YAML
 
-- Object YAML goes through `kubernetesYaml.ts`, never the `yaml` package directly. It
+- Parse and print object YAML only through `kubernetesYaml.ts`; use the `yaml` package
+  directly only for its node types and helpers. `kubernetesYaml.ts`
   reads text as the API server does (YAML 1.1), and prints strings so the server reads
   them back unchanged.
 - Whole numbers stay exact on both sides: BigInt in the frontend, which `JSON.stringify`
