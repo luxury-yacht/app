@@ -207,8 +207,9 @@ describe('useCapabilities with kind-level capabilities', () => {
       allowed: false,
       pending: false,
       status: 'ready',
-      reason: 'no matching rule',
     });
+    // The backend's note on how it decided is for diagnostics, not for a control to show.
+    expect(capabilities().getState('delete-pod').reason).toBeUndefined();
     expect(capabilities().loading).toBe(false);
     expect(capabilities().ready).toBe(true);
   });

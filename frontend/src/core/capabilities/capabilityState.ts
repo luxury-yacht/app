@@ -8,6 +8,16 @@ import {
 } from './transientPermissionErrors';
 import type { CapabilityState } from './types';
 
+/**
+ * The cluster's own reason, for a control to show. A "denied" answer has none: its text is the
+ * backend's note that no rule matched, which only diagnostics show.
+ */
+const clusterReason = ({
+  source,
+  reason,
+}: Pick<QueryResponseResult | PermissionStatus, 'source' | 'reason'>): string | undefined =>
+  source === 'denied' ? undefined : reason || undefined;
+
 export const capabilityStateFromResult = (result: QueryResponseResult): CapabilityState => {
   if (isTransientPermissionResultError(result)) {
     return {
@@ -29,7 +39,7 @@ export const capabilityStateFromResult = (result: QueryResponseResult): Capabili
     allowed: result.allowed,
     pending: false,
     status: 'ready',
-    reason: result.reason || undefined,
+    reason: clusterReason(result),
   };
 };
 
@@ -59,6 +69,6 @@ export const capabilityStateFromPermission = (
     allowed: permission.allowed,
     pending: false,
     status: 'ready',
-    reason: permission.reason ?? undefined,
+    reason: clusterReason(permission),
   };
 };

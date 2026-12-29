@@ -102,11 +102,10 @@ handling of a denial:
 
   The panel's Shell and container Logs tabs are left out too. Inside an open tab a denied
   control stays visible and says why: the YAML tab's Edit button, Remove finalizer, and
-  starting a debug container. Kubernetes sends no reason with a plain denial, so such a
-  control needs its own fallback text, as Remove finalizer has. **Known gap:** without a
-  reason the Edit button disappears and starting a debug container stays enabled. That
-  happens when a SelfSubjectAccessReview answers: always for cluster-scoped objects, and for
-  namespaced ones when the rules review fails or is incomplete.
+  starting a debug container. A plain denial comes with no reason from Kubernetes, so each
+  such control has its own message, and shows the cluster's reason instead when there is one.
+  The backend's "no matching rule" is a note for diagnostics, never shown on a control
+  (`capabilityState.ts`).
 
   Exec and log checks are namespace-level, so a role granting them only through
   `resourceNames` shows the tab but not the menu item. Open Shell never starts a

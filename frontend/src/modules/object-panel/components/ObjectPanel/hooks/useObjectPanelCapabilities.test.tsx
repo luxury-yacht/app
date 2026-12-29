@@ -255,6 +255,69 @@ describe('useObjectPanelCapabilities', () => {
     expect(capabilities().capabilityReasons.debug).toBe('Forbidden: pods/ephemeralcontainers');
   });
 
+  // Kubernetes gives no reason with a plain denial. Without one the YAML tab drops its Edit
+  // button and the Shell tab offers a debug container the cluster will refuse.
+  it.each([
+    {
+      control: 'editYaml',
+      verb: 'patch',
+      identity: { group: '', version: 'v1', kind: 'Node', namespace: '', name: 'worker-1' },
+      features: { ...noFeatures, edit: true },
+    },
+    {
+      control: 'debug',
+      verb: 'update',
+      identity: pod('demo'),
+      features: { ...podFeatures, debug: true },
+    },
+  ] as const)(
+    'explains a $control denial the cluster gave no reason for, once it has answered',
+    async ({ control, verb, identity, features }) => {
+      app.permissions((query) => (query.verb === verb ? { reason: '' } : true));
+      await start();
+      const release = app.backend.hold('QueryPermissions');
+
+      await showPanel(identity, features);
+
+      expect(capabilities().capabilityStates[control].pending).toBe(true);
+      expect(capabilities().capabilityReasons[control]).toBeUndefined();
+
+      release();
+      await app.settle();
+
+      expect(capabilities().capabilityStates[control]).toMatchObject({
+        allowed: false,
+        pending: false,
+      });
+      expect(capabilities().capabilityReasons[control]).toBeTruthy();
+    }
+  );
+
+  // Rules that list everything the user may do answer with the backend's own technical note.
+  it('explains a denial alike whether or not the cluster could list every permission', async () => {
+    app.permissions((query) => {
+      if (query.verb !== 'patch' && query.subresource !== 'ephemeralcontainers') {
+        return true;
+      }
+      return query.name === 'reviewed' ? { reason: '' } : false;
+    });
+    await start();
+    const features = { ...podFeatures, debug: true };
+
+    await showPanel(pod('reviewed'), features);
+    const reviewed = capabilities();
+    await showPanel(pod('listed'), features);
+    const listed = capabilities();
+
+    expect(listed.capabilityStates.editYaml.allowed).toBe(false);
+    expect(listed.capabilityStates.debug.allowed).toBe(false);
+    expect(listed.capabilityReasons).toEqual(reviewed.capabilityReasons);
+    // The finalizer control has its own message for a denial without a reason.
+    expect(listed.capabilityStates.removeFinalizer).toEqual(
+      reviewed.capabilityStates.removeFinalizer
+    );
+  });
+
   it('allows debug without a disabled reason when the review allows it with a reason', async () => {
     app.permissions((query) =>
       query.subresource === 'ephemeralcontainers'
