@@ -8,9 +8,8 @@
 Luxury Yacht is a cross-platform GUI desktop app for managing Kubernetes clusters and resources.
 
 ![Screen shot of Luxury Yacht](https://luxury-yacht.app/images/screenshots/object-panel-right-dark.png)
-**New to Luxury Yacht?** Check out the [Features](https://luxury-yacht.app/features) page!
 
-**Luxury Yacht is open source and free for personal and commercial use.** No fees, no subscriptions.
+Luxury Yacht is open source and free for personal and commercial use.
 
 ## Why Luxury Yacht?
 
@@ -72,13 +71,19 @@ Here are some of the features of Luxury Yacht that you might not find in other a
 
 - **Consistent features and UX across platforms.** Thanks to the Wails framework, Luxury Yacht looks and works the same, whether you run on macOS, Linux, or Windows.
 
+### AI Warning
+
+I, an actual human being, wrote this README, but most of the app code and docs are written by AI. I supervise it closely, and review carefully to make sure it doesn't do very stupid things. I have many tests, linters, and code quality gates in place in an attempt to ensure some level of not-slop.
+
+My guess is, the only difference between Luxury Yacht and just about every other app being developed these days is that I'm at least being honest with you about AI use. But, if you are bothered by AI-generated code, then maybe Luxury Yacht is not for you.
+
 ## Installation
 
 ### Direct Downloads
 
 Visit [Downloads](https://luxury-yacht.app/#downloads) on the web site, or go to the [Releases](https://github.com/luxury-yacht/app/releases) page if you know exactly what you need.
 
-The Windows builds are not code-signed, so Windows may say that it "protected your PC" when you run one. Choose **More info**, then **Run anyway**.
+The Windows builds are not code-signed because Microsoft makes it so difficult and expensive to do this, so Windows may say that it "protected your PC" when you try to run it. Choose **More info**, then **Run anyway**.
 
 ### Package Managers
 
