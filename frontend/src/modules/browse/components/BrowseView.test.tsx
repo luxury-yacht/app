@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import type { CatalogItem, CatalogSnapshotPayload } from '@/core/refresh/types';
+import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import { requestGridTableFilters } from '@/shared/components/tables/hooks/gridTableFilterRequest';
 import { buildGridTableFocusRequest } from '@/shared/components/tables/hooks/gridTableFocusRequest';
@@ -170,7 +171,7 @@ const catalogPage = (
 };
 
 /** Answers every Browse catalog query in dev; the start screen serves its own read. */
-const serveCatalog = (items: CatalogItem[], extra: Partial<CatalogSnapshotPayload> = {}) => {
+const serveCatalog = (items: CatalogItem[], extra: Partial<CatalogSnapshotPayload> = {}) =>
   app.snapshots.answer(({ domain, scope }) =>
     domain === 'catalog' &&
     scope.startsWith(`${dev.clusterId}|`) &&
@@ -178,7 +179,6 @@ const serveCatalog = (items: CatalogItem[], extra: Partial<CatalogSnapshotPayloa
       ? catalogPage(items, scope, extra)
       : undefined
   );
-};
 
 /** The Browse page queries (not the facet reads), as their query strings. */
 const pageQueries = () =>
@@ -536,6 +536,39 @@ describe('BrowseView', () => {
     }
   );
 
+  // A cluster that comes back lists only some of its kinds at first.
+  it('keeps the saved Kinds while the catalog is still loading', async () => {
+    await persistTables({
+      'all-namespaces-browse': {
+        filters: {
+          ...DEFAULT_GRID_TABLE_FILTER_STATE,
+          kinds: { mode: 'some', values: ['Deployment'] },
+          queryFacets: { apiGroups: { mode: 'some', values: ['apps'] } },
+        },
+      },
+    });
+    const inApps = (kind: string, name: string) =>
+      catalogItem({ kind, name, namespace: 'team-a', group: 'apps' });
+    const finishLoading = serveCatalog([inApps('StatefulSet', 'db')], {
+      loading: true,
+      isFinal: false,
+    });
+    view = await app.mountApp();
+    vi.useFakeTimers();
+    await view.goTo({ namespace: 'namespace:all', view: 'browse' });
+    expect(rowNames()).toEqual([]);
+
+    finishLoading();
+    serveCatalog([inApps('StatefulSet', 'db'), inApps('Deployment', 'web')]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+
+    expect(rowNames()).toEqual(['web']);
+    expect(pageQueries().map((query) => query.get('kind'))).not.toContain(null);
+  });
+
   // API Resources lists the kinds CustomResourceDefinitions define. A
   // definition whose kind the cluster does not serve (it never became
   // Established) has no row there, but the definition still exists and Browse
@@ -688,6 +721,21 @@ describe('BrowseView', () => {
       await clickLabelled('Previous page');
       expect(lastPageQuery().get('continue')).toBe('0');
       expect(rowNames()).not.toContain('widgets.example.com');
+    });
+
+    it('waits for a catalog that is still loading before it says the definition is missing', async () => {
+      const finishLoading = serveCatalog([node()], { loading: true, isFinal: false });
+      await showInList('widgets.example.com', 'unlisted');
+      expect(view.owners().viewState?.activeClusterTab).toBe('browse');
+
+      finishLoading();
+      serveCatalog([node(), definition('widgets.example.com')]);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, QUERY_WARMUP_RETRY_MS));
+      });
+      await app.settle();
+
+      expect(rowOf('widgets.example.com').getAttribute('data-row-focused')).toBe('true');
     });
 
     // A definition that is gone must not be answered with a different

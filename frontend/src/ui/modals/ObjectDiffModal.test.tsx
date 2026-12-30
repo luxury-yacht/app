@@ -87,6 +87,8 @@ interface ClusterCatalog {
   searchOnly: CatalogItem[];
 }
 let catalogs: Map<string, ClusterCatalog>;
+/** Clusters whose catalog has not read everything yet. */
+const loading = new Set<string>();
 
 const answerCatalog = () =>
   app.snapshots.answer(({ domain, scope }) => {
@@ -121,6 +123,7 @@ const answerCatalog = () =>
       items,
       total: items.length,
       unfilteredTotal: items.length,
+      loading: loading.has(clusterId),
     });
   });
 
@@ -149,6 +152,7 @@ beforeEach(async () => {
     ],
     [stg.clusterId, { listed: [deployment(stg, 'gamma')], searchOnly: [] }],
   ]);
+  loading.clear();
   answerCatalog();
   for (const name of ['alpha', 'beta', 'delta']) {
     serveYaml(dev, deploymentIdentity(name), manifest(name));
@@ -485,6 +489,55 @@ describe('ObjectDiffModal', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     await app.settle();
     expect(chosen('Right object')).toContain('alpha');
+  });
+
+  // A cluster that comes back answers with none, then some, of its objects.
+  it('fills its lists once the chosen cluster’s catalog has loaded', async () => {
+    serveYaml(stg, deploymentIdentity('gamma'), manifest('gamma'));
+    loading.add(stg.clusterId);
+    const listed = requireValue(catalogs.get(stg.clusterId), 'expected the stg catalog');
+    catalogs.set(stg.clusterId, { listed: [], searchOnly: [] });
+    await openDiff();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    await choose('Right cluster', stg.clusterName);
+    expect(control('Right namespace').closest('.loading')).not.toBeNull();
+
+    catalogs.set(stg.clusterId, listed);
+    loading.clear();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    await app.settle();
+    await choose('Right namespace', 'apps');
+    await choose('Right kind', 'Deployment');
+    await choose('Right object', 'gamma');
+
+    const settled = app.snapshots.reads('catalog-diff').length;
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(app.snapshots.reads('catalog-diff')).toHaveLength(settled);
+  });
+
+  // Another window may still have the cluster, so choosing it here would bring it back.
+  it('forgets a chosen cluster once its tab closes', async () => {
+    await openDiff();
+    await chooseDeployment('Left', dev, 'alpha');
+    await choose('Right cluster', stg.clusterName);
+    await press('Escape');
+    await app.settle();
+
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })
+      );
+    });
+    await app.settle();
+    expect(view.owners().kubeconfig.managedClusterIds).toEqual([stg.clusterId]);
+
+    await openDiff();
+    expect(app.backend.calls('ApplyClusterWorkspace').pop()?.[0].comparedClusterIds).toEqual([
+      stg.clusterId,
+    ]);
+    expect(hasObject('Left')).toBe(false);
+    expect(chosen('Left namespace')).not.toContain('apps');
+    expect(chosen('Right cluster')).toContain(stg.clusterName);
   });
 
   it.each([

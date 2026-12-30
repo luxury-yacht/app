@@ -6,7 +6,16 @@
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import './ObjectDiffModal.css';
 import { useRefreshScopedDomain } from '@core/refresh';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
@@ -40,10 +49,11 @@ import ModalSurface from '@shared/components/modals/ModalSurface';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
 import { useModalPresence } from '@shared/components/modals/useModalPresence';
 import { kindDisplayName, kindNameDisplay } from '@shared/kinds/kindDisplay';
-import { errorHandler } from '@utils/errorHandler';
+import { errorHandler, reportOperationalError } from '@utils/errorHandler';
 import {
   readCatalogObjectMatchForRef,
   requestData,
+  requestRefreshDomain,
   useScopedRefreshDomainLifecycle,
 } from '@/core/data-access';
 import { failureMessage, type RefreshFailure } from '@/core/refresh/refreshFailure';
@@ -342,8 +352,13 @@ const getObjectOptions = (enabled: boolean, items: CatalogItem[]) =>
 
 interface CatalogStageState {
   status: DomainStatus;
+  data: CatalogSnapshotPayload | null;
   error?: RefreshFailure | null;
 }
+
+const isStageLoading = (enabled: boolean, state: CatalogStageState) =>
+  enabled &&
+  (isSnapshotLoading(state.status) || (state.status !== 'error' && state.data?.loading === true));
 
 const buildCatalogSideStatus = (
   baseEnabled: boolean,
@@ -353,9 +368,9 @@ const buildCatalogSideStatus = (
   namespaceState: CatalogStageState,
   objectState: CatalogStageState
 ) => ({
-  namespaceLoading: baseEnabled && isSnapshotLoading(baseState.status),
-  kindLoading: namespaceEnabled && isSnapshotLoading(namespaceState.status),
-  objectLoading: objectEnabled && isSnapshotLoading(objectState.status),
+  namespaceLoading: isStageLoading(baseEnabled, baseState),
+  kindLoading: isStageLoading(namespaceEnabled, namespaceState),
+  objectLoading: isStageLoading(objectEnabled, objectState),
   namespaceError: failureMessage(baseState.error),
   kindError: failureMessage(namespaceState.error),
   objectError: failureMessage(objectState.error),
@@ -496,6 +511,21 @@ const useCatalogDiffSnapshot = (
     enabled: Boolean(scope && enabled),
     fetchOnEnable: 'user',
   });
+
+  // While a cluster comes back, its catalog answers with only part of what it has.
+  const { data } = state;
+  const partial = state.status === 'ready' && data?.loading === true ? data : null;
+  useEffect(() => {
+    if (!scope || !partial) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      requestRefreshDomain({ domain: 'catalog-diff', scope, reason: 'user' }).catch((error) =>
+        reportOperationalError(error, { source: 'ObjectDiffModal', action: 'readCatalog', scope })
+      );
+    }, CATALOG_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [partial, scope]);
 
   return { scope, state };
 };
@@ -1285,6 +1315,20 @@ const ObjectDiffModal: React.FC<ObjectDiffModalProps> = ({
     setObjectSearch: setRightObjectSearch,
     setSelectedObject: setRightSelectedObject,
   });
+
+  // Another window may still have the cluster, so keeping it chosen here would bring it back.
+  const forgetClosedClusters = useEffectEvent(() => {
+    const isClosed = (clusterId: string) =>
+      clusterId !== '' && !clusterOptions.some((option) => option.value === clusterId);
+    if (isClosed(leftClusterId)) {
+      leftSelectionHandlers.onClusterChange('');
+    }
+    if (isClosed(rightClusterId)) {
+      rightSelectionHandlers.onClusterChange('');
+    }
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a tab opens or closes
+  useEffect(() => forgetClosedClusters(), [clusterOptions]);
 
   const handleLeftMatch = async () => {
     if (!leftSelection || !leftClusterId || !rightClusterId) {

@@ -38,6 +38,12 @@ refresh rows are enrichments, not competing identity systems.
   first LIST on large clusters and can bring back rows deleted before the sync.
 - A resync keeps the published rows, counts, and facets until the replacement is
   ready, then publishes before it signals.
+- Until the first full read is published, every answer carries `loading`: its rows,
+  counts, and facets may be empty or partial. Readers show what came and ask again on a
+  timer, because no signal arrives while auto-refresh is off. They never treat a missing
+  object, kind, or namespace in it as gone. `isFinal` only says there is no next page.
+- An object is missing only when `Service.LookupObject` says `Absent` or the cluster does
+  not serve its kind. A kind that could not be listed is an error, never "not found".
 - Rows, counts, facets, UIDs, and finalizer findings change together under one
   publication, and a query holds the read lock across all of them.
 - Ingest callbacks can run with their source store locked. They never wait for the

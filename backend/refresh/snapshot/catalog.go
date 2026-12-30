@@ -76,6 +76,9 @@ type CatalogSnapshot struct {
 	TotalBatches        int   `json:"totalBatches"`
 	IsFinal             bool  `json:"isFinal"`
 	FirstBatchLatencyMs int64 `json:"firstBatchLatencyMs,omitempty"`
+	// Loading is true until the catalog has read the whole cluster once. Until then the
+	// rows and every facet may be only part of what the cluster has, so read again.
+	Loading bool `json:"loading,omitempty"`
 }
 
 // CatalogNamespaceGroup captures per-cluster namespace lists and selection.

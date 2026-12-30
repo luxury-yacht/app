@@ -10,6 +10,7 @@ import (
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -30,8 +31,8 @@ func (g *ResourceGateway) GetCatalogDiagnostics() (*CatalogDiagnostics, error) {
 	return diag, nil
 }
 
-// FindCatalogObjectMatch resolves a single catalog object in the requested
-// cluster by canonical identity.
+// FindCatalogObjectMatch finds an object in the requested cluster, under whichever version its
+// catalog lists the kind. It returns nil only when the cluster has no such object.
 func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRef) (*objectcatalog.Summary, error) {
 	if g == nil {
 		return nil, fmt.Errorf("resource gateway is not initialised")
@@ -55,15 +56,49 @@ func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRe
 		return nil, g.catalogNotReady("unavailable", target.ClusterID)
 	}
 
-	match, ok := svc.FindExactMatch(target.Namespace, target.Group, target.Version, target.Kind, target.Name)
-	if !ok && !svc.CachesReady() {
+	// Asked before the lookup, because the catalog may finish loading in between.
+	loaded := svc.CachesReady()
+	lookup := svc.LookupObject(target.Namespace, target.Group, target.Kind, target.Name)
+	switch {
+	case lookup.Found:
+		return &lookup.Summary, nil
+	case lookup.Absent:
+		return nil, nil
+	case lookup.Denied != "":
+		return nil, catalogListDenied(target, lookup.Denied)
+	case !loaded:
 		return nil, g.catalogNotReady("still loading", target.ClusterID)
 	}
-	if !ok {
-		return nil, nil
-	}
+	return nil, g.catalogKindUnread(svc, target)
+}
 
-	return &match, nil
+// catalogListDenied reports a denial that no view shows, since the user asked for this lookup.
+func catalogListDenied(target resourcemodel.ResourceRef, resource string) error {
+	name, _, _ := strings.Cut(resource, ".")
+	return errorstatus.UserAction(
+		errorstatus.ObjectRef{
+			ClusterID: target.ClusterID, Group: target.Group, Version: target.Version,
+			Kind: target.Kind, Namespace: target.Namespace, Name: target.Name,
+		},
+		errorstatus.Denied(nil, errorstatus.Details{Group: target.Group, Resource: name},
+			fmt.Errorf("permission denied for list %s", resource)),
+	)
+}
+
+// catalogKindUnread says why a loaded catalog cannot tell whether an object exists. It is nil
+// for a kind the cluster does not serve, because the cluster then has no such object.
+func (g *ResourceGateway) catalogKindUnread(svc *objectcatalog.Service, target resourcemodel.ResourceRef) error {
+	_, served, err := svc.ResolveResourceForGVK(g.CtxOrBackground(), schema.GroupVersionKind{
+		Group: target.Group, Version: target.Version, Kind: target.Kind,
+	})
+	if err == nil && !served {
+		return nil
+	}
+	name := cmp.Or(g.clusterNameForID(target.ClusterID), target.ClusterID)
+	if err != nil {
+		return fmt.Errorf("could not look up %s in cluster %q: %w", target.Kind, name, err)
+	}
+	return errorstatus.ClusterOutcome(fmt.Errorf("could not list %s in cluster %q", target.Kind, name))
 }
 
 // catalogNotReady says that a lookup could not answer yet, which is not a miss.

@@ -16,7 +16,11 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
-import type { CanonicalRowTestOverrides, CatalogItem } from '@/core/refresh/types';
+import type {
+  CanonicalRowTestOverrides,
+  CatalogItem,
+  CatalogSnapshotPayload,
+} from '@/core/refresh/types';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -724,6 +728,51 @@ describe('CommandPalette catalog search', () => {
     paused = false;
     await search('metrics');
     expect(claimsNoMatch()).toBe(true);
+  });
+
+  // A cluster that comes back answers "not ready", then with part of its objects.
+  it('searches again on its own until the cluster’s catalog has loaded', async () => {
+    let answer: () => Response | Partial<CatalogSnapshotPayload> = () =>
+      statusResponse(makeErrorStatus('ClusterNotReady', 'object catalog service unavailable'));
+    app.snapshots.respond(({ domain, scope }) => {
+      if (domain !== 'catalog' || !isPaletteSearch(dev, scope)) {
+        return undefined;
+      }
+      const next = answer();
+      return next instanceof Response
+        ? next
+        : snapshotResponse({
+            domain,
+            scope,
+            version: 1,
+            payload: { ...catalogPayload(dev, []), ...next },
+          });
+    });
+    await showPalette([]);
+    await openFromViewMenu();
+    vi.useFakeTimers();
+    const searchAgain = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      await app.settle();
+    };
+    await type('metrics');
+    await finishSearchDebounce();
+    await app.settle();
+    expect(claimsNoMatch()).toBe(false);
+
+    answer = () => ({ loading: true, isFinal: false });
+    await searchAgain();
+    expect(claimsNoMatch()).toBe(false);
+
+    answer = () => ({ items: [catalogPod(dev, 'team-a', 'metrics')], total: 1 });
+    await searchAgain();
+    expect(optionLabels()).toEqual([expect.stringContaining('metrics')]);
+
+    const settled = app.snapshots.reads('catalog').length;
+    await searchAgain();
+    expect(app.snapshots.reads('catalog')).toHaveLength(settled);
   });
 });
 

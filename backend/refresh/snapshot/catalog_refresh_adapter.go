@@ -15,6 +15,7 @@ func (b *catalogBuilder) buildSnapshot(
 ) *refresh.Snapshot {
 	cachesReady := service.CachesReady()
 	payload, truncated := b.buildPayload(service, meta, opts, cachesReady)
+	payload.Loading = !cachesReady
 	if cachesReady && payload.Total > 0 {
 		// Streaming caches are warm, but snapshot callers still page through
 		// explicitly limited scopes. Preserve the continue token and batch shape

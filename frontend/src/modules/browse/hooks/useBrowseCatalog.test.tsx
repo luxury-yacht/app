@@ -464,7 +464,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
     expect(catalogNow().loading).toBe(false);
 
     // A catalog still rebuilding is not an authoritative empty result.
-    catalog.override = () => ({ items: [], total: 0, isFinal: false });
+    catalog.override = () => ({ items: [], total: 0, isFinal: false, loading: true });
     await releaseHeld();
     expect(names()).toEqual(['pod-a']);
 
@@ -475,7 +475,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
   });
 
   it('keeps Cluster Browse loading while the catalog is still building', async () => {
-    catalog.override = () => ({ items: [], total: 826, isFinal: false });
+    catalog.override = () => ({ items: [], total: 826, isFinal: false, loading: true });
 
     await show({ pinnedNamespaces: [], clusterScopedOnly: true });
 
@@ -484,21 +484,42 @@ describe('useBrowseCatalog loading and scope switches', () => {
     expect(catalogNow().loading).toBe(true);
   });
 
-  it('reads again on its own when its first read found the catalog still building', async () => {
-    vi.useFakeTimers();
-    catalog.items = [item('pod-a')];
-    catalog.override = () => ({ items: [], total: 0, isFinal: false });
-    await show();
-    expect(names()).toEqual([]);
+  it.each([
+    { label: 'nothing yet', first: [] },
+    { label: 'only some objects', first: ['pod-a'] },
+  ])(
+    'reads again on its own when its first read found the catalog still loading, with $label',
+    async ({ first }) => {
+      vi.useFakeTimers();
+      const items = first.map((name) => item(name));
+      catalog.override = () => ({
+        items,
+        total: items.length,
+        kinds: [],
+        isFinal: false,
+        loading: true,
+      });
+      await show();
+      expect(names()).toEqual(first);
+      expect(catalogNow().filterOptionsResolved).toBe(false);
 
-    // No doorbell says that the catalog is done: none arrive while auto-refresh is off.
-    catalog.override = null;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
-    });
-    await app.settle();
-    expect(names()).toEqual(['pod-a']);
-  });
+      // No doorbell says that the catalog is done: none arrive while auto-refresh is off.
+      catalog.items = [item('pod-a'), item('pod-b')];
+      catalog.override = null;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+      });
+      await app.settle();
+      expect(names()).toEqual(['pod-a', 'pod-b']);
+      expect(catalogNow().filterOptionsResolved).toBe(true);
+
+      const settled = reads().length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3 * QUERY_WARMUP_RETRY_MS);
+      });
+      expect(reads()).toHaveLength(settled);
+    }
+  );
 
   it.each([
     {

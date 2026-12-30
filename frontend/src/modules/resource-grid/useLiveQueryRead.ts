@@ -75,6 +75,8 @@ interface LiveQueryReadOptions<K extends RefreshDomain> {
    * read), 'startup' for passive reads that pause with auto-refresh.
    */
   reason?: DataRequestReason;
+  /** Whether an answer holds only part of the result, so it must be read again. */
+  isPartial?: (payload: DomainPayloadMap[K]) => boolean;
 }
 
 export interface LiveQueryRead<P> {
@@ -86,9 +88,9 @@ export interface LiveQueryRead<P> {
 
 /**
  * A query's reads. Its first read is 'reading' until a result or failure
- * lands; 'warmup' when it came back empty, which the next signal reads again,
- * as does a timed retry while the cluster is not serviceable yet (a paused read
- * waits for the signal that resuming brings).
+ * lands; 'warmup' when it came back empty or partial, which the next signal
+ * reads again, as does a timed retry while the cluster is not serviceable yet (a
+ * paused read waits for the signal that resuming brings).
  */
 export type QueryReadPhase = 'reading' | 'warmup' | 'landed';
 
@@ -135,6 +137,7 @@ export function useLiveQueryRead<K extends RefreshDomain>({
   liveDataVersion,
   label,
   reason = 'user',
+  isPartial,
 }: LiveQueryReadOptions<K>): LiveQueryRead<DomainPayloadMap[K]> {
   const state = useRefreshScopedDomain(domain, scope);
   // A read the refresh layer could not settle into the scope's state.
@@ -166,9 +169,9 @@ export function useLiveQueryRead<K extends RefreshDomain>({
           isCurrent,
           onResult: (result) => {
             setThrown(null);
-            const landed =
-              result.status === 'executed' &&
-              Boolean(result.data?.data || failureOfState(result.data));
+            const answer = result.status === 'executed' ? result.data : undefined;
+            const payload = answer?.data as DomainPayloadMap[K] | null | undefined;
+            const landed = Boolean(failureOfState(answer) || (payload && !isPartial?.(payload)));
             if (landed) {
               reads.phase = 'landed';
             } else {
@@ -189,7 +192,7 @@ export function useLiveQueryRead<K extends RefreshDomain>({
         }
       );
     },
-    [domain, label, reason]
+    [domain, isPartial, label, reason]
   );
 
   useEffect(() => {
