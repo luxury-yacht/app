@@ -301,21 +301,22 @@ func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
 			f.pointAt("paused", server.Server)
 			f.allowPausing()
 			f.gateDataServices().setFailure("background", failure)
-			f.keepLive(2)
 			require.Nil(t, f.open("visible", "background", "paused"))
 			f.requireServed("paused")
 			f.settle()
 			t.Cleanup(f.clients("paused").authManager.Shutdown)
-			require.Equal(t, failure == nil, f.Refresh.clusterIsLive(clusterIDOf(f.tab("background"))))
 			for _, name := range []string{"paused", "background", "visible"} {
 				f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
 			}
-			live := func() bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab("paused"))) }
-			require.Eventually(t, func() bool { return !live() }, 5*time.Second, time.Millisecond)
+			live := func(name string) bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab(name))) }
+			require.Equal(t, failure == nil, live("background"))
+			// A lower limit while the clusters open could pause any of them.
+			f.keepLive(2)
+			require.Eventually(t, func() bool { return !live("paused") }, 5*time.Second, time.Millisecond)
 			f.settle()
 
 			require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
-			require.Eventually(t, live, 5*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return live("paused") }, 5*time.Second, time.Millisecond)
 		})
 	}
 }
@@ -406,7 +407,6 @@ func TestWindowsLearnWhenAClusterIsPausedAndLiveAgain(t *testing.T) {
 	server.answers.Store(true)
 	f.pointAt("background", server.Server)
 	f.allowPausing()
-	f.keepLive(0)
 	var mu sync.Mutex
 	var reported []int64
 	background := clusterIDOf(f.tab("background"))
@@ -429,12 +429,14 @@ func TestWindowsLearnWhenAClusterIsPausedAndLiveAgain(t *testing.T) {
 	}
 	pausedAt := func() int64 { return f.Workspace.GetClusterWorkspaceState().Clusters[background].PausedAt }
 
-	f.Refresh.SetWindowVisibleCluster("app-a", background)
 	require.Nil(t, f.open("visible", "background"))
 	f.requireServed("visible")
 	f.requireServed("background")
 	f.settle()
 	t.Cleanup(f.clients("background").authManager.Shutdown)
+	// Opening shows no cluster yet, so a lower limit before this could pause both.
+	f.Refresh.SetWindowVisibleCluster("app-a", background)
+	f.keepLive(0)
 	require.Zero(t, pausedAt())
 	require.Empty(t, reports())
 
