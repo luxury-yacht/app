@@ -705,6 +705,22 @@ export const setPermissionSSRRFetchConcurrency = (limit: number): void => {
   );
 };
 
+export const setBackgroundClusterLimit = (limit: number): void => {
+  const normalized = repairPreferenceValue('backgroundClusterLimit', limit);
+  commitPreferenceMutation(
+    'Failed to persist background cluster limit:',
+    singlePreferenceMutation('backgroundClusterLimit', normalized)
+  );
+};
+
+export const setBackgroundClusterMemoryPercent = (percent: number): void => {
+  const normalized = repairPreferenceValue('backgroundClusterMemoryPercent', percent);
+  commitPreferenceMutation(
+    'Failed to persist background cluster memory threshold:',
+    singlePreferenceMutation('backgroundClusterMemoryPercent', normalized)
+  );
+};
+
 export const setObjPanelLogsApiTimestampFormat = (format: string): void => {
   const validationError = getObjPanelLogsApiTimestampFormatValidationError(format);
   if (validationError) {

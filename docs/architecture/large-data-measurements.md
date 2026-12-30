@@ -88,7 +88,57 @@ one core. "Before" reread a kind whenever one of its changes met a busy catalog;
 | 1 in view | 1 | 174-188% | 151-165% |
 | 1 in view | 5 | 189-198% | 213-223% |
 
-The cluster in view does not improve, because a second cost takes over: every catalog
-query decodes all published rows (26,372 here), 57% of the CPU samples after the change.
-From the code, the query is the sidebar's one-row check for available views, which
-repeats on each catalog signal. Remote clusters were not measured.
+The cluster in view did not improve, because every catalog query also decoded all
+published rows (26,372 here), and the open view repeats its queries on each catalog
+signal. Queries now decode only their page. Same setup, one cluster in view, two runs
+each, both versions queueing changes:
+
+| View | Restarts/s | Decodes every row | Decodes its page |
+| --- | ---: | ---: | ---: |
+| Overview | 1 | 126-205% | 34% |
+| Overview | 5 | 195-196% | 61% |
+| Browse, one namespace | 1 | 303-314% | 61-63% |
+| Browse, one namespace | 5 | 291-295% | 110-112% |
+
+What remains in Browse is mostly counting: totals and menus still check every row's
+filter values, 53% of the CPU samples at 5 restarts/s. Remote clusters were not measured.
+
+## Memory of open clusters
+
+Local Kind, 2026-12-29: production macOS build, one cluster with 10,229 Pods opened through
+several contexts, default limits unless noted. One run each. A cluster with 1,049 Pods held
+about 55 MiB.
+
+| | Pause as shipped | Full teardown for every pause |
+| --- | ---: | ---: |
+| Live heap: one live cluster | 351 MiB | 351 MiB |
+| Added by each paused cluster | about 200 MiB | about 0 |
+| Rows in Browse after opening a paused cluster | 1.5 s | 1.1 s |
+| Read from the cluster on return | about 140 MiB | 0.15 MiB |
+
+The teardown column is a scratch build. In it, the all-clusters views lost paused clusters
+after a window reload, and a view not opened before stayed on "Loading" while the cluster was
+unreachable.
+
+Time from switching to a cluster until an object created just before the switch appeared:
+
+| | Stayed live | Was paused |
+| --- | ---: | ---: |
+| 10,229 Pods | about 0.1 s | 1.3-2.0 s |
+| 1,049 Pods | under 0.1 s | 1.1-1.6 s |
+| 10,229 Pods, 150 ms added to each request | about 0.1 s | 3.3-3.9 s |
+| 1,049 Pods, 150 ms added to each request | not measured | 2.6-3.6 s |
+
+Background clusters under the default settings (2 clusters, 25% of memory), with a pretend
+memory size. "In use" is the Go heap after a collection, about 1.3-1.5 times the live data:
+
+| Computer | Open | Background clusters | In use |
+| --- | --- | --- | ---: |
+| 4 GB | 3 with 10,229 Pods | both paused, one at a time | 1,089 MiB |
+| 8 GB | 3 with 10,229 Pods | both live | 1,404 MiB |
+| 16 GB | 3 with 22,429 Pods | both live | 2,726 MiB |
+| 16 GB, 12% | 3 with 22,429 Pods | both paused, one at a time | 2,301 MiB |
+
+Before this rule, two clusters with 10,229 Pods passed a fixed 1 GiB budget, and the
+background one paused and reloaded every 20 s. Larger clusters, remote clusters, Windows, and
+Linux were not measured.

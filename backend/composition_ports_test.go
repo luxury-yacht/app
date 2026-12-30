@@ -36,8 +36,14 @@ func (s *compositionRateLimitSink) SetKubernetesClientRateLimits(qps, burst int)
 }
 
 type compositionRefreshSettingSink struct {
-	globalLimit int
-	metricsMs   int
+	globalLimit   int
+	metricsMs     int
+	keepLive      int
+	memoryPercent int
+}
+
+func (s *compositionRefreshSettingSink) SetBackgroundClusterLimits(keepLive, memoryPercent int) {
+	s.keepLive, s.memoryPercent = keepLive, memoryPercent
 }
 
 func (s *compositionRefreshSettingSink) SetContainerLogsGlobalLimit(limit int) {
@@ -87,12 +93,15 @@ func TestSettingsBridgesRetainEarlyValuesAndRejectDuplicateBinding(t *testing.T)
 	require.Equal(t, 250, rateTarget.burst)
 	require.Panics(t, func() { rateLimits.bind(rateTarget) })
 
-	refresh := newRefreshSettingBridge(10, 1_000)
+	refresh := newRefreshSettingBridge(10, 1_000, 2, 25)
 	refresh.SetContainerLogsGlobalLimit(20)
 	refresh.SetMetricsRefreshInterval(2_000)
+	refresh.SetBackgroundClusterLimits(0, 40)
 	refreshTarget := &compositionRefreshSettingSink{}
 	refresh.bind(refreshTarget)
 	require.Equal(t, 20, refreshTarget.globalLimit)
 	require.Equal(t, 2_000, refreshTarget.metricsMs)
+	require.Equal(t, 0, refreshTarget.keepLive)
+	require.Equal(t, 40, refreshTarget.memoryPercent)
 	require.Panics(t, func() { refresh.bind(refreshTarget) })
 }

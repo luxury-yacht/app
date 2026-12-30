@@ -227,14 +227,17 @@ const (
 // cannot be cooled under memory pressure is torn down.
 const (
 	// GovernorKeepWarm is the default number of non-visible clusters kept warm
-	// (Background) when not under memory pressure. Beyond it, clusters go Cold.
+	// (Background). Beyond it, clusters go Cold.
 	GovernorKeepWarm = 2
 
-	// GovernorHeapBudgetBytes is the default HeapInuse budget. When the process
-	// exceeds it, the warm set collapses to 0 so non-visible clusters are cooled
-	// to reclaim heap. A value of 0 disables pressure-driven demotion. The governor
+	// GovernorMemoryPercent is the default share of the computer's memory that HeapInuse
+	// may reach before non-visible clusters are cooled, one at a time. The governor
 	// compares sampled HeapInuse; it deliberately does not use GOMEMLIMIT.
-	GovernorHeapBudgetBytes = 1 << 30 // 1 GiB
+	GovernorMemoryPercent = 25
+
+	// GovernorFallbackSystemMemoryBytes stands in when the computer's memory cannot be
+	// read. It is small, so that the limit still protects a small computer.
+	GovernorFallbackSystemMemoryBytes = 4 << 30
 
 	// GovernorPressureInterval is how often the governor samples heap usage to
 	// update its memory-pressure signal.

@@ -2,7 +2,7 @@
  * frontend/src/ui/settings/sections/AdvancedSection.test.tsx
  *
  * The Advanced settings: every input is named; the auto-refresh and
- * per-namespace-view switches and the Kubernetes API limits save through the
+ * per-namespace-view switches and the numeric limits save through the
  * preference owner (a limit on blur or Enter, bounded by its metadata); Reset
  * Views clears the saved table layouts after confirmation; Factory Reset clears
  * the backend's state, the saved layouts, browser storage, and the theme
@@ -128,13 +128,16 @@ describe('AdvancedSection', () => {
   });
 
   it.each(['blur', 'Enter'])(
-    'saves edited Kubernetes API limits on %s, bounded by their limits',
+    'saves edited limits on %s, bounded by their limits',
     async (commit) => {
       const edits = [
         { label: 'Client QPS', typed: '321', value: 321 },
         // Above the preference's maximum (appPreferences.ts KUBERNETES_CLIENT_BURST_MAX).
         { label: 'Client burst allowance', typed: '20000', value: 10000 },
         { label: 'SSRR concurrency', typed: '12', value: 12 },
+        // Zero is a choice here: it pauses every cluster that is not in view.
+        { label: 'Clusters to keep live', typed: '0', value: 0 },
+        { label: 'Memory threshold', typed: '90', value: 75 },
       ];
 
       for (const { label, typed } of edits) {
@@ -159,6 +162,8 @@ describe('AdvancedSection', () => {
         { key: 'kubernetesClientQPS', value: 321 },
         { key: 'kubernetesClientBurst', value: 10000 },
         { key: 'permissionSSRRFetchConcurrency', value: 12 },
+        { key: 'backgroundClusterLimit', value: 0 },
+        { key: 'backgroundClusterMemoryPercent', value: 75 },
       ]);
       expect(edits.map(({ label }) => inputNamed(label).value)).toEqual(
         edits.map(({ value }) => String(value))

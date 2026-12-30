@@ -211,7 +211,7 @@ tasks:
   test:windows:
     desc: Runs the Go tests that cover Windows behavior, on Windows
     cmds:
-      - go test ./backend/internal/filetransfer -count=1
+      - go test ./backend/internal/filetransfer ./backend/internal/systemmemory -count=1
       - go test ./internal/updatetemp ./internal/updateidentity ./internal/windowsinstall ./backend -run Windows -count=1
 
   test:frontend:

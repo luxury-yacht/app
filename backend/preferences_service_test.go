@@ -37,11 +37,18 @@ type recordingRefreshSettingsSink struct {
 	mu           sync.Mutex
 	globalLimits []int
 	metrics      []int
+	background   [][2]int
 }
 
 func (s *recordingRefreshSettingsSink) SetContainerLogsGlobalLimit(value int) {
 	s.mu.Lock()
 	s.globalLimits = append(s.globalLimits, value)
+	s.mu.Unlock()
+}
+
+func (s *recordingRefreshSettingsSink) SetBackgroundClusterLimits(keepLive, memoryPercent int) {
+	s.mu.Lock()
+	s.background = append(s.background, [2]int{keepLive, memoryPercent})
 	s.mu.Unlock()
 }
 
@@ -112,6 +119,7 @@ func TestEnsureLoadedCoalescesConcurrentStartupFallbackAndPublishesAfterDefaultP
 	require.Equal(t, []int{defaults.ObjPanelLogsTargetGlobalLimit}, refresh.globalLimits)
 	require.Equal(t, [][2]int{{defaults.KubernetesClientQPS, defaults.KubernetesClientBurst}}, cluster.values)
 	require.Equal(t, []int{defaults.MetricsRefreshIntervalMs}, refresh.metrics)
+	require.Equal(t, [][2]int{{defaults.BackgroundClusterLimit, defaults.BackgroundClusterMemoryPercent}}, refresh.background)
 }
 
 func TestEnsureLoadedFailureInstallsNothingAndCanRetry(t *testing.T) {

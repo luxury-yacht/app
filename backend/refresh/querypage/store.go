@@ -776,6 +776,14 @@ func (s *Store[R]) facetsAndTotal(q Query, matches queryMatcher) (map[string]map
 	return s.facetCounts(), total
 }
 
+// FacetCounts returns every facet's value counts over the whole store, copied from
+// the maintained counters, so it scans no rows.
+func (s *Store[R]) FacetCounts() map[string]map[string]int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.facetCounts()
+}
+
 // facetCounts copies the unfiltered facet counters. Callers must hold s.mu.
 func (s *Store[R]) facetCounts() map[string]map[string]int {
 	facets := make(map[string]map[string]int, len(s.facets))

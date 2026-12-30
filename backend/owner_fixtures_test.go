@@ -58,7 +58,10 @@ func newClusterRuntimeTestFixture(t testing.TB, reporters ...sentryreporting.Rep
 	containerLogsPolicy := NewContainerLogsSelectionPolicy(preferenceschema.DefaultObjPanelLogsTargetPerScopeLimit)
 	permissionPolicy := NewPermissionFetchPolicy(preferenceschema.DefaultPermissionSSRRFetchConcurrency)
 	rateLimits := newClusterRateLimitBridge(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	refreshSettings := newRefreshSettingBridge(preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs)
+	refreshSettings := newRefreshSettingBridge(
+		preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs,
+		preferenceschema.DefaultBackgroundClusterLimit, preferenceschema.DefaultBackgroundClusterMemoryPercent,
+	)
 	installationTelemetry := &installationTelemetryPort{}
 	errorReporting := NewErrorReportingService(
 		firstReporter(reporters), base.signals.CtxOrBackground, base.AppLogs.Logger(), Version, installationTelemetry,

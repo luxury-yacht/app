@@ -71,8 +71,13 @@ are in [product decisions](product-decisions.md).
   health.
 - **Splitting the root `backend` package (2026-10-19):** the warm test rebuild took 4.7 s, AST
   tests already enforce ownership, and the generated Wails binding anchor must stay there.
-- **Memory tiering (governor, spill, Cold mmap serving; 2026-10-19):** complex but
-  deliberate; no evidence of a cost was found.
+- **Memory tiering (governor, spill, Cold mmap serving):** measured on 2026-12-29
+  ([numbers](architecture/large-data-measurements.md#memory-of-open-clusters)). Both limits
+  are user settings. 25% of the computer's memory is a judgment, not a measured optimum.
+  Pausing every background cluster was turned down: a switch then waits 1-4 s for current
+  data. Pausing by full teardown frees nearly all of a cluster's memory, but it is a much
+  larger change and loses rows while a cluster is unreachable. Known gaps: Global → Clusters
+  calls a paused cluster Ready, and a cluster can be paused while its panel window is open.
 
 ## Trigger-gated
 

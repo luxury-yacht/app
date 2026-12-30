@@ -122,6 +122,7 @@ Pricing: [cost-data.md](cost-data.md).
 | Per-scope container-log target limit | `ContainerLogsSelectionPolicy` |
 | Global container-log target limit | `RefreshCoordinator` |
 | Metrics refresh interval | `RefreshCoordinator` |
+| Background clusters to keep live, memory threshold | `RefreshCoordinator` |
 
 ## Sidebar expansion
 

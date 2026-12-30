@@ -65,8 +65,8 @@ func TestCatalogFacetPathsPreserveTheirNamespaceUniverses(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			maintained, maintainedNS := catalogEngineFacets(rows, tc.opts, tc.cachedKinds, tc.cachedNamespaces, tc.exact)
-			snapshot, snapshotNS := catalogEngineSnapshotFacets(rows, tc.opts, tc.exact)
+			maintained, maintainedNS := catalogEngineFacets(catalogQueryStoreFromRows(rows), tc.opts, tc.cachedKinds, tc.cachedNamespaces, tc.exact)
+			snapshot, snapshotNS := catalogEngineSnapshotFacets(catalogQueryStoreFromRows(rows), tc.opts, tc.exact)
 			if !reflect.DeepEqual(maintained, tc.wantMaintained) || !reflect.DeepEqual(maintainedNS, tc.wantMaintainedNS) {
 				t.Fatalf("maintained facets = %v / %v, want %v / %v", maintained, maintainedNS, tc.wantMaintained, tc.wantMaintainedNS)
 			}
@@ -84,8 +84,8 @@ func TestKindFacetListsAKindAtEachScopeItExists(t *testing.T) {
 	clusterWide := Summary{Ref: resourcemodel.ResourceRef{ClusterID: "c1", Group: "b.example.com", Version: "v1", Kind: "Policy", Resource: "policies", Name: "two"}, Scope: ScopeCluster}
 	want := []KindInfo{{Kind: "Policy"}, {Kind: "Policy", Namespaced: true}}
 	for _, rows := range [][]Summary{{namespaced, clusterWide}, {clusterWide, namespaced}} {
-		maintained, _ := catalogEngineFacets(rows, QueryOptions{Groups: []string{"a.example.com", "b.example.com"}}, nil, nil, true)
-		snapshot, _ := catalogEngineSnapshotFacets(rows, QueryOptions{}, true)
+		maintained, _ := catalogEngineFacets(catalogQueryStoreFromRows(rows), QueryOptions{Groups: []string{"a.example.com", "b.example.com"}}, nil, nil, true)
+		snapshot, _ := catalogEngineSnapshotFacets(catalogQueryStoreFromRows(rows), QueryOptions{}, true)
 		if !reflect.DeepEqual(maintained, want) || !reflect.DeepEqual(snapshot, want) {
 			t.Fatalf("facets = %v / %v, want %v", maintained, snapshot, want)
 		}
@@ -121,7 +121,8 @@ func facetFixture(t *testing.T, objects int) (*Service, []Summary) {
 		{"Widget", "example.com", "v1", "widgets", ScopeNamespace},
 		{"Policy", "a.example.com", "v1", "policies", ScopeNamespace},
 		{"Policy", "b.example.com", "v1", "policies", ScopeCluster},
-		{"Application", "argoproj.io", "v1alpha1", "applications", ScopeNamespace},
+		{"Certificate", "cert-manager.io", "v1", "certificates", ScopeNamespace},
+		{"ClusterIssuer", "cert-manager.io", "v1", "clusterissuers", ScopeCluster},
 	}
 	namespaces := []string{"default", "kube-system", "team-alpha"}
 	rows := make([]Summary, 0, objects)
@@ -148,14 +149,14 @@ func facetFixture(t *testing.T, objects int) (*Service, []Summary) {
 // The filter menus list exactly the kinds and namespaces that a walk over every
 // object finds, for each combination of view and filter.
 func TestQueryFacetsMatchEveryObject(t *testing.T) {
-	svc, rows := facetFixture(t, 84)
+	svc, rows := facetFixture(t, 80)
 	customResources, _ := svc.apiResources.customQueryResources()
 	views := []QueryOptions{
 		{},
 		{Scope: ScopeNamespace, ScopeNamespaces: []string{"default"}},
 		{CustomOnly: true},
 		{CustomOnly: true, Scope: ScopeNamespace, ScopeNamespaces: []string{"team-alpha"}},
-		{ResourceFamily: resourcekind.ArgoCDFamily},
+		{ResourceFamily: resourcekind.CertManagerFamily},
 	}
 	for _, view := range views {
 		for _, namespaces := range [][]string{nil, {"default"}, {"cluster"}, {"cluster", "kube-system"}} {
@@ -205,16 +206,16 @@ func walkedFacets(rows []Summary, opts QueryOptions) ([]KindInfo, []string) {
 // The open view repeats its query on every catalog change, so a query must not
 // unpack objects outside its page: at 26,000 objects that kept more than one CPU
 // core busy.
-func TestQueryCostDoesNotGrowWithTheCatalog(t *testing.T) {
-	small, _ := facetFixture(t, 84)
-	large, _ := facetFixture(t, 2100)
+func TestQueriesUnpackOnlyTheirPage(t *testing.T) {
+	small, _ := facetFixture(t, 80)
+	large, _ := facetFixture(t, 2000)
 	for name, opts := range map[string]QueryOptions{
 		"available views": {},
 		"one namespace":   {Namespaces: []string{"default"}, ScopeNamespaces: []string{"default"}},
 		"kind filter":     {Kinds: []string{"Pod"}},
 		"group and scope": {Groups: []string{"apps"}, ResourceScopes: []Scope{ScopeNamespace}},
 		"custom objects":  {CustomOnly: true},
-		"resource family": {ResourceFamily: resourcekind.ArgoCDFamily},
+		"resource family": {ResourceFamily: resourcekind.CertManagerFamily},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts.Limit = 1

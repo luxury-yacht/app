@@ -412,6 +412,116 @@
       "repaired": 256
     },
     {
+      "key": "backgroundClusterLimit",
+      "input": null,
+      "repaired": 2
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": 0,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": -1,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": "x",
+      "repaired": 2
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": 0.5,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": 0.9,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": -0.5,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": -10.7,
+      "repaired": 0
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": 100,
+      "repaired": 100
+    },
+    {
+      "key": "backgroundClusterLimit",
+      "input": 101,
+      "repaired": 100
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": null,
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 0,
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": -1,
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": "x",
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 9,
+      "repaired": 10
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 10,
+      "repaired": 10
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 10.5,
+      "repaired": 10
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 0.9,
+      "repaired": 10
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": -0.5,
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": -10.7,
+      "repaired": 25
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 75,
+      "repaired": 75
+    },
+    {
+      "key": "backgroundClusterMemoryPercent",
+      "input": 76,
+      "repaired": 75
+    },
+    {
       "key": "objPanelLogsBufferMaxSize",
       "input": null,
       "repaired": 5000

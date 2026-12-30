@@ -19,7 +19,6 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
-	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	"github.com/stretchr/testify/assert"
@@ -271,15 +270,8 @@ func TestEditedClusterWhoseTabClosedIsNotKept(t *testing.T) {
 func TestEditedBackgroundClusterLeavesMemoryAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newKubeconfigRecoveryFixture(t, "visible", "background")
-		build := newRefreshSubsystemWithServices
-		newRefreshSubsystemWithServices = func(ctx context.Context, cfg system.Config) (*system.Subsystem, error) {
-			subsystem, err := build(ctx, cfg)
-			subsystem.Registry = domain.New()
-			return subsystem, err
-		}
-		t.Cleanup(func() { newRefreshSubsystemWithServices = build })
-		f.Refresh.spillRoot = t.TempDir()
-		f.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 0}
+		f.allowPausing()
+		f.keepLive(0)
 		id := clusterIDOf(f.tab("background"))
 		require.Nil(t, f.open("visible", "background"))
 		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab("visible")))
@@ -292,6 +284,29 @@ func TestEditedBackgroundClusterLeavesMemoryAgain(t *testing.T) {
 		require.Eventually(t, func() bool { return f.clients("background") != before }, time.Minute, time.Second)
 		require.Eventually(t, cooled, time.Minute, time.Second)
 	})
+}
+
+// Closing a tab makes room for another cluster, even if the tab was not in view.
+func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "visible", "background", "paused")
+	server := newAnsweringServer(t, http.StatusServiceUnavailable)
+	server.answers.Store(true)
+	f.pointAt("paused", server.Server)
+	f.allowPausing()
+	f.keepLive(1)
+	require.Nil(t, f.open("visible", "background", "paused"))
+	f.requireServed("paused")
+	f.settle()
+	t.Cleanup(f.clients("paused").authManager.Shutdown)
+	for _, name := range []string{"paused", "background", "visible"} {
+		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
+	}
+	live := func() bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab("paused"))) }
+	require.Eventually(t, func() bool { return !live() }, 5*time.Second, time.Millisecond)
+	f.settle()
+
+	require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
+	require.Eventually(t, live, 5*time.Second, time.Millisecond)
 }
 
 // rebuildWork is work that can be the first to read a changed kubeconfig.

@@ -50,6 +50,9 @@ refresh rows are enrichments, not competing identity systems.
 - Rejected: rereading a kind when one of its changes meets a busy catalog. The reread
   keeps the catalog busy, so the next change queues another.
   [Measured](large-data-measurements.md#catalog-changes-under-load).
+- A query decodes only the rows of its page, because the open view repeats its queries
+  on every signal. Read filter values and menus from the store's facet counts. Only a
+  jump to one object, sent once per jump, may read every row.
 
 ## Watch-To-Query Ordering
 

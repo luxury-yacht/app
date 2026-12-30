@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
+	"github.com/luxury-yacht/app/backend/internal/systemmemory"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
@@ -1359,7 +1360,46 @@ func TestSettingsEffectDispatcherRetimesEveryConnectedCluster(t *testing.T) {
 	require.Equal(t, want, second.recordedIntervals())
 }
 
-func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
+// Keeping zero background clusters live is a choice, so a settings.json that does not
+// have the setting must not read as zero.
+func TestBackgroundClusterSettingsFromFile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		preferences        string
+		keepLive, memoryPc float64
+	}{
+		"older file":            {`{}`, 2, 25},
+		"memory only":           {`{"backgroundClusters":{"memoryPercent":40}}`, 2, 40},
+		"zero clusters":         {`{"backgroundClusters":{"keepLive":0}}`, 0, 25},
+		"below what can be":     {`{"backgroundClusters":{"keepLive":-3,"memoryPercent":1}}`, 0, 10},
+		"more than what can be": {`{"backgroundClusters":{"keepLive":5000,"memoryPercent":100}}`, 100, 75},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setTestConfigEnv(t)
+			app := newSettingsEffectsTestFixture(t)
+			configPath, err := app.Preferences.getSettingsFilePath()
+			require.NoError(t, err)
+			writeTestFileWithParents(t, configPath, []byte(`{"schemaVersion":1,"preferences":`+tc.preferences+`}`), 0o644)
+
+			served := func() map[string]any {
+				app.Preferences.appSettings = nil
+				settings, err := app.Preferences.GetAppSettings()
+				require.NoError(t, err)
+				data, err := json.Marshal(settings)
+				require.NoError(t, err)
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal(data, &fields))
+				return map[string]any{"count": fields["backgroundClusterLimit"], "percent": fields["backgroundClusterMemoryPercent"]}
+			}
+			want := map[string]any{"count": tc.keepLive, "percent": tc.memoryPc}
+			require.Equal(t, want, served())
+
+			require.NoError(t, updatePreference(app.Preferences, "useShortResourceNames", true))
+			require.Equal(t, want, served(), "saving another setting must keep both")
+		})
+	}
+}
+
+func TestSettingsEffectDispatcherAppliesEveryRoute(t *testing.T) {
 	setTestConfigEnv(t)
 	reporter := &recordingErrorReporter{}
 	app := newSettingsEffectsTestFixture(t)
@@ -1396,6 +1436,8 @@ func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
 	settings.ObjPanelLogsTargetPerScopeLimit = 77
 	settings.ObjPanelLogsTargetGlobalLimit = 2
 	settings.MetricsRefreshIntervalMs = 6789
+	settings.BackgroundClusterLimit = 7
+	settings.BackgroundClusterMemoryPercent = 40
 	app.Preferences.effects.Dispatch(settings, settingsSideEffects{
 		errorReporting:             true,
 		kubernetesClientRateLimits: true,
@@ -1403,6 +1445,7 @@ func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
 		containerLogsPerScopeLimit: true,
 		containerLogsGlobalLimit:   true,
 		metricsInterval:            true,
+		backgroundClusterLimits:    true,
 	})
 
 	reporter.mu.Lock()
@@ -1414,6 +1457,10 @@ func TestSettingsEffectDispatcherAppliesAllSixRoutes(t *testing.T) {
 	require.Equal(t, 17, app.PermissionFetchPolicy.Concurrency())
 	require.Equal(t, 77, app.ContainerLogsPolicy.Limit())
 	require.Equal(t, []time.Duration{6789 * time.Millisecond}, metricsPoller.recordedIntervals())
+	memory, err := systemmemory.Total()
+	require.NoError(t, err)
+	require.Equal(t, 7, app.Refresh.governorPolicy.KeepWarm)
+	require.Equal(t, memory/100*40, app.Refresh.governorBudget)
 
 	require.NotNil(t, app.Refresh.containerLogsTargetLimiter)
 	session := app.Refresh.containerLogsTargetLimiter.StartSession("cluster-a", "scope-a")

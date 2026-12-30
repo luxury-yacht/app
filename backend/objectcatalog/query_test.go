@@ -112,7 +112,7 @@ func TestCatalogEngineFacetsApplyDependentFiltersToMaintainedRows(t *testing.T) 
 		{Ref: resourcemodel.ResourceRef{Group: "apps", Kind: "Node"}, Scope: ScopeCluster},
 	}
 
-	kinds, namespaces := catalogEngineFacets(rows, QueryOptions{
+	kinds, namespaces := catalogEngineFacets(catalogQueryStoreFromRows(rows), QueryOptions{
 		Namespaces: []string{"default"}, Groups: []string{"apps"}, ResourceScopes: []Scope{ScopeNamespace},
 	}, nil, nil, true)
 	if !reflect.DeepEqual(kinds, []KindInfo{{Kind: "Deployment", Namespaced: true}}) {

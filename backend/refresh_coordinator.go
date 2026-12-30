@@ -114,8 +114,14 @@ type RefreshCoordinator struct {
 	governorPressure    bool
 	governorHeapInuse   uint64
 	governorBudget      uint64
-	governorNow         func() time.Time
-	spillRoot           string
+	// governorPausedForMemory holds the clusters paused to free memory
+	// (releasePausedForMemoryLocked).
+	governorPausedForMemory map[string]bool
+	// governorRecheck makes the memory loop assign the tiers again, so that saving a
+	// setting or closing a tab does not wait for clusters to pause.
+	governorRecheck chan struct{}
+	governorNow     func() time.Time
+	spillRoot       string
 	// spillMu keeps a factory reset apart from the saving of table data, and
 	// spillEpoch counts the resets.
 	spillMu     sync.RWMutex
@@ -158,6 +164,7 @@ func newRefreshCoordinator(dependencies RefreshCoordinatorDependencies) *Refresh
 	requireRefreshCoordinatorDependencies(dependencies)
 	coordinator := &RefreshCoordinator{
 		reconnectNow:              make(chan struct{}, 1),
+		governorRecheck:           make(chan struct{}, 1),
 		clusterRuntime:            dependencies.ClusterRuntime,
 		clusterWorkspace:          dependencies.ClusterWorkspace,
 		attention:                 dependencies.Attention,

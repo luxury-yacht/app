@@ -43,6 +43,8 @@ export interface AppPreferences {
   kubernetesClientQPS: number;
   kubernetesClientBurst: number;
   permissionSSRRFetchConcurrency: number;
+  backgroundClusterLimit: number;
+  backgroundClusterMemoryPercent: number;
   objPanelLogsBufferMaxSize: number;
   objPanelLogsApiTimestampFormat: string;
   objPanelLogsApiTimestampUseLocalTimeZone: boolean;
@@ -76,6 +78,8 @@ export const APP_PREFERENCE_KEYS = [
   "kubernetesClientQPS",
   "kubernetesClientBurst",
   "permissionSSRRFetchConcurrency",
+  "backgroundClusterLimit",
+  "backgroundClusterMemoryPercent",
   "objPanelLogsBufferMaxSize",
   "objPanelLogsApiTimestampFormat",
   "objPanelLogsApiTimestampUseLocalTimeZone",
@@ -106,6 +110,8 @@ export const APP_PREFERENCE_SPECS = {
   kubernetesClientQPS: {"key":"kubernetesClientQPS","type":"integer","defaultValue":200,"min":1,"max":5000,"nonPositive":"default"},
   kubernetesClientBurst: {"key":"kubernetesClientBurst","type":"integer","defaultValue":500,"min":1,"max":10000,"nonPositive":"default"},
   permissionSSRRFetchConcurrency: {"key":"permissionSSRRFetchConcurrency","type":"integer","defaultValue":32,"min":1,"max":256,"nonPositive":"default"},
+  backgroundClusterLimit: {"key":"backgroundClusterLimit","type":"integer","defaultValue":2,"min":0,"max":100,"nonPositive":"clamp"},
+  backgroundClusterMemoryPercent: {"key":"backgroundClusterMemoryPercent","type":"integer","defaultValue":25,"min":10,"max":75,"nonPositive":"default"},
   objPanelLogsBufferMaxSize: {"key":"objPanelLogsBufferMaxSize","type":"integer","defaultValue":5000,"min":100,"max":10000,"nonPositive":"default"},
   objPanelLogsApiTimestampFormat: {"key":"objPanelLogsApiTimestampFormat","type":"string","defaultValue":"YYYY-MM-DDTHH:mm:ss.SSS[Z]","validation":"dayjs-format"},
   objPanelLogsApiTimestampUseLocalTimeZone: {"key":"objPanelLogsApiTimestampUseLocalTimeZone","type":"boolean","defaultValue":false},

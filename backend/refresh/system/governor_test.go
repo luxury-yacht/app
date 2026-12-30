@@ -7,12 +7,12 @@ import (
 
 func TestGovernorPolicyAssign(t *testing.T) {
 	cases := []struct {
-		name          string
-		keepWarm      int
-		mru           []string
-		visible       map[string]bool
-		underPressure bool
-		want          map[string]ResourceTier
+		name            string
+		keepWarm        int
+		mru             []string
+		visible         map[string]bool
+		pausedForMemory map[string]bool
+		want            map[string]ResourceTier
 	}{
 		{
 			name: "single visible cluster is foreground",
@@ -30,9 +30,9 @@ func TestGovernorPolicyAssign(t *testing.T) {
 			want: map[string]ResourceTier{"b": TierBackground, "a": TierForeground, "c": TierCold},
 		},
 		{
-			name: "memory pressure collapses warm to zero (only visible stays warm)",
-			mru:  []string{"a", "b", "c"}, visible: map[string]bool{"a": true}, keepWarm: 5, underPressure: true,
-			want: map[string]ResourceTier{"a": TierForeground, "b": TierCold, "c": TierCold},
+			name: "a cluster paused for memory keeps its place, so no older one takes it",
+			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true}, keepWarm: 2, pausedForMemory: map[string]bool{"c": true},
+			want: map[string]ResourceTier{"a": TierForeground, "b": TierBackground, "c": TierCold, "d": TierCold},
 		},
 		{
 			name: "keepWarm zero demotes every non-visible cluster",
@@ -52,9 +52,9 @@ func TestGovernorPolicyAssign(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := GovernorPolicy{KeepWarm: c.keepWarm}.Assign(c.mru, c.visible, c.underPressure)
+			got := GovernorPolicy{KeepWarm: c.keepWarm}.Assign(c.mru, c.visible, c.pausedForMemory)
 			if !reflect.DeepEqual(got, c.want) {
-				t.Fatalf("Assign(%v, %v, pressure=%v) =\n  %v\nwant\n  %v", c.mru, c.visible, c.underPressure, got, c.want)
+				t.Fatalf("Assign(%v, %v, paused=%v) =\n  %v\nwant\n  %v", c.mru, c.visible, c.pausedForMemory, got, c.want)
 			}
 		})
 	}
