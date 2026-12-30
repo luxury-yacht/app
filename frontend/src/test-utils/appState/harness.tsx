@@ -117,6 +117,8 @@ export interface ClusterFixture {
   auth?: Partial<WorkspaceClusterState['auth']>;
   /** The cluster's health the backend reports (default: healthy). */
   health?: backend.ClusterHealthState;
+  /** When the cluster was paused, in Unix milliseconds (default 0: it is live). */
+  pausedAt?: number;
   /** Whether the workspace has this cluster open at startup (default true). */
   open?: boolean;
 }
@@ -133,6 +135,8 @@ export interface ClusterStateChange {
   health?:
     | backend.ClusterHealthState.ClusterHealthHealthy
     | backend.ClusterHealthState.ClusterHealthDegraded;
+  /** 0 when a paused cluster is live again. */
+  pausedAt?: number;
 }
 
 /** A refresh lease a test holds the way a mounted view does. */
@@ -375,7 +379,8 @@ const workspaceClusterState = (
   cluster: TestCluster,
   lifecycle: backend.ClusterLifecycleState,
   auth: Partial<WorkspaceClusterState['auth']> = {},
-  health = backend.ClusterHealthState.ClusterHealthHealthy
+  health = backend.ClusterHealthState.ClusterHealthHealthy,
+  pausedAt = 0
 ): WorkspaceClusterState => ({
   clusterId: cluster.clusterId,
   clusterName: cluster.clusterName,
@@ -384,6 +389,7 @@ const workspaceClusterState = (
   auth: { ...NO_AUTH, ...auth },
   health,
   scopeRevision: 1,
+  pausedAt,
 });
 
 // backend/cluster_auth_contract.go newClusterAuthStateCommand.
@@ -429,6 +435,11 @@ const applyClusterChange = (
   if (change.health) {
     events.push([`cluster:health:${change.health}`, identity]);
     next = { ...next, health: change.health };
+  }
+  if (change.pausedAt !== undefined) {
+    const { pausedAt } = change;
+    events.push(['cluster:pause:changed', { clusterId: state.clusterId, pausedAt }]);
+    next = { ...next, pausedAt };
   }
   return { next, events };
 };
@@ -1303,7 +1314,7 @@ export const installAppStateHarness = (
     },
     windowName,
     focusedWindows: () => current().transport.focusedWindows(),
-    cluster({ name, context, lifecycle, auth, health, open = true }) {
+    cluster({ name, context, lifecycle, auth, health, pausedAt, open = true }) {
       const active = current();
       const info: KubeconfigInfo = {
         name,
@@ -1328,7 +1339,8 @@ export const installAppStateHarness = (
             cluster,
             lifecycle ?? backend.ClusterLifecycleState.ClusterStateReady,
             auth,
-            health
+            health,
+            pausedAt
           )
         );
         active.workspace.visibleClusterId ||= cluster.clusterId;

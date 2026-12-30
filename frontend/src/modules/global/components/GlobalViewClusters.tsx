@@ -1,4 +1,7 @@
-import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
+import {
+  useClusterNameResolver,
+  useClusterWorkspaceSnapshot,
+} from '@core/cluster-workspace/useClusterWorkspace';
 import { isConfirmedAuthFailure, useAuthError } from '@core/contexts/AuthErrorContext';
 import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import type { ClusterLifecycleState } from '@core/contexts/clusterLifecycleState';
@@ -16,6 +19,8 @@ import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { buildClusterScopedKey } from '@shared/components/tables/GridTable.utils';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
+import { TABLE_NO_VALUE_TEXT } from '@shared/components/tables/tableNoValue';
+import { useAgeClock } from '@shared/hooks/useAgeClock';
 import React, { useCallback, useMemo } from 'react';
 import { useRefreshScopedDomainStates } from '@/core/refresh';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -25,6 +30,7 @@ import type {
   ClusterOverviewSnapshotPayload,
 } from '@/core/refresh/types';
 import { type ClusterHealthStatus, useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
+import { formatAgeAgo } from '@/utils/ageFormatter';
 import { errorHandler } from '@/utils/errorHandler';
 import { GLOBAL_TABLE_OWNERS } from '../globalTableOwner';
 import './GlobalViewClusters.css';
@@ -36,6 +42,7 @@ interface GlobalClusterRow {
   name: string;
   selection: string;
   connection: string;
+  pausedAt: number;
   clusterType: string;
   clusterVersion: string;
   readyNodes: number | null;
@@ -91,11 +98,19 @@ const FAILED_HEALTH_OUTRANKS: ReadonlySet<ClusterLifecycleState | undefined> = n
   'loading_slow',
 ]);
 
+/** The states that being paused outranks: a paused cluster does not go on loading. */
+const PAUSE_OUTRANKS: ReadonlySet<ClusterLifecycleState | undefined> = new Set([
+  'ready',
+  'loading',
+  'loading_slow',
+]);
+
 const connectionFor = (
   lifecycle: ClusterLifecycleState | undefined,
   confirmedAuthFailure: boolean,
   recovering: boolean,
-  health: ClusterHealthStatus
+  health: ClusterHealthStatus,
+  paused: boolean
 ): string => {
   if (confirmedAuthFailure) {
     return 'Authentication required';
@@ -105,6 +120,9 @@ const connectionFor = (
   }
   if (health === 'degraded' && FAILED_HEALTH_OUTRANKS.has(lifecycle)) {
     return 'Reconnecting';
+  }
+  if (paused && PAUSE_OUTRANKS.has(lifecycle)) {
+    return 'Paused';
   }
   switch (lifecycle) {
     case 'ready':
@@ -124,6 +142,39 @@ const connectionFor = (
       return 'Disconnected';
     default:
       return 'Unknown';
+  }
+};
+
+/** The states in which a cluster that is not paused keeps its row current. */
+const UPDATING_CONNECTIONS: ReadonlySet<string> = new Set(['Ready', 'Data incomplete']);
+
+const updatedText = ({ pausedAt, connection }: GlobalClusterRow): string => {
+  if (pausedAt) {
+    return formatAgeAgo(pausedAt);
+  }
+  return UPDATING_CONNECTIONS.has(connection) ? 'Live' : TABLE_NO_VALUE_TEXT;
+};
+
+const PausedAge: React.FC<{ pausedAt: number }> = ({ pausedAt }) => (
+  <>{formatAgeAgo(pausedAt, useAgeClock(pausedAt))}</>
+);
+
+/** Orders live rows first, then paused ones by age, then those with nothing to show. */
+const updatedSortValue = ({ pausedAt, connection }: GlobalClusterRow): number => {
+  if (pausedAt) {
+    return -pausedAt;
+  }
+  return UPDATING_CONNECTIONS.has(connection) ? -Number.MAX_SAFE_INTEGER : 0;
+};
+
+const statusPresentation = (connection: string): string => {
+  switch (connection) {
+    case 'Ready':
+      return 'ready';
+    case 'Paused':
+      return 'paused';
+    default:
+      return 'warning';
   }
 };
 
@@ -191,6 +242,7 @@ const GlobalViewClusters: React.FC = () => {
   const { selectedKubeconfigs, kubeconfigsLoading, getClusterMeta, setActiveKubeconfig } =
     useKubeconfig();
   const resolveClusterName = useClusterNameResolver();
+  const { clusters } = useClusterWorkspaceSnapshot();
   const { getClusterState } = useClusterLifecycle();
   const { getClusterAuthState } = useAuthError();
   const { getClusterHealth } = useClusterHealthListener();
@@ -208,11 +260,13 @@ const GlobalViewClusters: React.FC = () => {
         const clusterName = resolveClusterName(meta.id) ?? meta.id;
         const lifecycle = getClusterState(meta.id);
         const auth = getClusterAuthState(meta.id);
+        const pausedAt = clusters.get(meta.id)?.pausedAt ?? 0;
         const connection = connectionFor(
           lifecycle,
           isConfirmedAuthFailure(auth),
           auth.hasError && auth.isRecovering,
-          getClusterHealth(meta.id)
+          getClusterHealth(meta.id),
+          pausedAt !== 0
         );
         const scope = buildClusterRefreshScope('cluster-overview', meta.id);
         const snapshot = overviewStates[scope]?.data as ClusterOverviewSnapshotPayload | null;
@@ -226,6 +280,7 @@ const GlobalViewClusters: React.FC = () => {
             name: clusterName,
             selection,
             connection,
+            pausedAt,
             ...overviewCells(overview),
             metrics: metricsLabel(metrics),
             overview,
@@ -234,6 +289,7 @@ const GlobalViewClusters: React.FC = () => {
         ];
       }),
     [
+      clusters,
       getClusterAuthState,
       getClusterHealth,
       getClusterMeta,
@@ -285,11 +341,31 @@ const GlobalViewClusters: React.FC = () => {
         onClick: (row) => navigateToOverview(row),
         getClassName: () => 'object-panel-link',
       }),
-      // Connection state has no backend presentation: any state but Ready needs attention.
+      // Connection state has no backend presentation: any state but Ready and Paused,
+      // which is deliberate, needs attention.
       cf.createStatusChipColumn<GlobalClusterRow>('connection', 'Status', (row) => ({
         value: row.connection,
-        presentation: row.connection === 'Ready' ? 'ready' : 'warning',
+        presentation: statusPresentation(row.connection),
+        tooltip:
+          row.connection === 'Paused'
+            ? 'This row shows what the cluster had when it was paused. Open the cluster to update it.'
+            : undefined,
       })),
+      {
+        key: 'updated',
+        header: 'Updated',
+        sortable: true,
+        sortValue: updatedSortValue,
+        measurementText: (row) => updatedText(row),
+        render: (row) =>
+          row.pausedAt ? (
+            <span data-gridtable-export-text={updatedText(row)}>
+              <PausedAge pausedAt={row.pausedAt} />
+            </span>
+          ) : (
+            updatedText(row)
+          ),
+      },
       cf.createTextColumn('metrics', 'Metrics', (row) => row.metrics),
       cf.createTextColumn('clusterType', 'Type', (row) => row.clusterType),
       cf.createTextColumn('clusterVersion', 'Version', (row) => row.clusterVersion),
@@ -345,6 +421,7 @@ const GlobalViewClusters: React.FC = () => {
     return cf.withColumnSizing(result, {
       name: { autoWidth: true },
       connection: { autoWidth: true },
+      updated: { autoWidth: true },
       clusterType: { autoWidth: true },
       clusterVersion: { autoWidth: true },
       nodes: { autoWidth: true },

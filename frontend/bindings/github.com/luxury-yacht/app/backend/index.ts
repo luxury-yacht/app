@@ -36,6 +36,7 @@ export type {
     ClusterFindingIgnores,
     ClusterHealthEvent,
     ClusterLifecycleEvent,
+    ClusterPauseChangedEvent,
     ClusterPermissionsChangedEvent,
     ClusterScopeChangedEvent,
     ClusterWorkspaceAuthState,

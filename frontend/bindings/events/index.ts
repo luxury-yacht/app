@@ -84,6 +84,11 @@ export const ClusterHealthHealthy = "cluster:health:healthy";
 export const ClusterLifecycle = "cluster:lifecycle";
 
 /**
+ * Name of the custom event "cluster:pause:changed".
+ */
+export const ClusterPauseChanged = "cluster:pause:changed";
+
+/**
  * Name of the custom event "cluster:permissions:changed".
  */
 export const ClusterPermissionsChanged = "cluster:permissions:changed";

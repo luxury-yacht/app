@@ -76,8 +76,8 @@ are in [product decisions](product-decisions.md).
   are user settings. 25% of the computer's memory is a judgment, not a measured optimum.
   Pausing every background cluster was turned down: a switch then waits 1-4 s for current
   data. Pausing by full teardown frees nearly all of a cluster's memory, but it is a much
-  larger change and loses rows while a cluster is unreachable. Known gaps: Global → Clusters
-  calls a paused cluster Ready, and a cluster can be paused while its panel window is open.
+  larger change and loses rows while a cluster is unreachable. Known gap: Global →
+  Namespaces does not say which rows belong to a paused cluster.
 
 ## Trigger-gated
 

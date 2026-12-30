@@ -29,6 +29,9 @@ type ClusterWorkspaceClusterState struct {
 	Auth          ClusterWorkspaceAuthState `json:"auth"`
 	Health        ClusterHealthState        `json:"health"`
 	ScopeRevision uint64                    `json:"scopeRevision"`
+	// PausedAt is when the cluster's data stopped updating because it is paused, in Unix
+	// milliseconds. It is 0 while the cluster is live.
+	PausedAt int64 `json:"pausedAt"`
 }
 
 type ClusterWorkspaceState struct {
@@ -84,6 +87,14 @@ func mergeClusterScopeRevisions(clusters map[string]ClusterWorkspaceClusterState
 	for clusterID, revision := range revisions {
 		cluster := clusterWorkspaceStateWithDefaults(clusterID, clusters[clusterID])
 		cluster.ScopeRevision = revision
+		clusters[clusterID] = cluster
+	}
+}
+
+func mergeClusterPauses(clusters map[string]ClusterWorkspaceClusterState, pausedAt map[string]int64) {
+	for clusterID, since := range pausedAt {
+		cluster := clusterWorkspaceStateWithDefaults(clusterID, clusters[clusterID])
+		cluster.PausedAt = since
 		clusters[clusterID] = cluster
 	}
 }

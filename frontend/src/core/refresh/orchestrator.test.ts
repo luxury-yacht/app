@@ -205,6 +205,7 @@ describe('cluster readiness', () => {
                   auth: { state: 'valid' },
                   health: 'healthy',
                   scopeRevision: 0,
+                  pausedAt: 0,
                 },
               },
             },

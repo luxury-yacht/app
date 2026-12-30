@@ -60,6 +60,9 @@ func TestClusterWorkspaceSnapshotSourcesAdvanceRevision(t *testing.T) {
 		app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
 	})
 	assertAdvance(func() {
+		app.ClusterWorkspace.setClusterPausedAt("cluster-a", 1)
+	})
+	assertAdvance(func() {
 		lifecycle := newClusterLifecycle(nil)
 		lifecycle.setSnapshotChangeObserver(app.ClusterWorkspace.markClusterWorkspaceChanged)
 		lifecycle.SetState("cluster-a", ClusterStateReady)
@@ -470,6 +473,7 @@ func TestClearKubeconfigSelectionRemovesClusterWorkspaceState(t *testing.T) {
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-a", ClusterStateReady)
 	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthDegraded)
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
+	app.ClusterWorkspace.setClusterPausedAt("cluster-a", 1)
 	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}}
 
 	require.NoError(t, app.Workspace.clearKubeconfigSelection(true))
@@ -483,6 +487,7 @@ func TestClearKubeconfigSelectionRemovesClusterWorkspaceState(t *testing.T) {
 	readded := app.Workspace.GetClusterWorkspaceState().Clusters["cluster-a"]
 	require.Equal(t, ClusterHealthUnknown, readded.Health)
 	require.Zero(t, readded.ScopeRevision)
+	require.Zero(t, readded.PausedAt)
 }
 
 func TestApplySelectionPruneRemovesClusterWorkspaceState(t *testing.T) {

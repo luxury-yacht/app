@@ -127,6 +127,8 @@ export interface ClusterWorkspaceClusterState {
   auth: ClusterAuthState;
   health: ClusterHealthStatus;
   scopeRevision: number;
+  /** When the cluster's data stopped updating because it is paused, in Unix ms; 0 while live. */
+  pausedAt: number;
 }
 
 export interface ClusterWorkspaceSnapshot {
@@ -143,6 +145,7 @@ type ClusterWorkspaceEventName =
   | 'cluster:auth:progress'
   | 'cluster:health:healthy'
   | 'cluster:health:degraded'
+  | 'cluster:pause:changed'
   | 'cluster:scope:changed'
   | 'cluster:permissions:changed';
 
@@ -182,7 +185,7 @@ const authStateFromWire = (
   };
 };
 
-type LiveWorkspaceField = 'lifecycle' | 'auth' | 'health' | 'scope';
+type LiveWorkspaceField = 'lifecycle' | 'auth' | 'health' | 'scope' | 'pause';
 type LiveWorkspaceFields = ReadonlyMap<string, ReadonlySet<LiveWorkspaceField>>;
 const serviceableStates = new Set<ClusterLifecycleState>([
   'loading',
@@ -218,6 +221,12 @@ const resolveWireHealth = (
   return isClusterHealthStatus(rawHealth) ? rawHealth : 'unknown';
 };
 
+const resolveWireNumber = (
+  wire: number | undefined,
+  previous: number | undefined,
+  live = false
+): number => (live ? previous : wire) ?? 0;
+
 interface MergedWireCluster {
   state: ClusterWorkspaceClusterState;
   parsedLifecycle?: ClusterLifecycleState;
@@ -243,9 +252,12 @@ const mergeWireCluster = (
         ? (previous?.auth ?? DEFAULT_CLUSTER_AUTH_STATE)
         : authStateFromWire(raw.auth ?? { state: 'unknown' }, clusterName),
       health: resolveWireHealth(raw.health, previous, liveFields?.has('health') ?? false),
-      scopeRevision: liveFields?.has('scope')
-        ? (previous?.scopeRevision ?? 0)
-        : (raw.scopeRevision ?? 0),
+      scopeRevision: resolveWireNumber(
+        raw.scopeRevision,
+        previous?.scopeRevision,
+        liveFields?.has('scope')
+      ),
+      pausedAt: resolveWireNumber(raw.pausedAt, previous?.pausedAt, liveFields?.has('pause')),
     },
     parsedLifecycle,
     lifecycleIsLive,
@@ -443,6 +455,7 @@ export class ClusterWorkspaceStore {
     on('cluster:auth:progress', (payload) => this.handleAuthProgress(payload));
     on('cluster:health:healthy', (payload) => this.handleHealth(payload, 'healthy'));
     on('cluster:health:degraded', (payload) => this.handleHealth(payload, 'degraded'));
+    on('cluster:pause:changed', (payload) => this.handlePauseChanged(payload));
     on('cluster:permissions:changed', (payload) => {
       if (payload.clusterId?.trim()) {
         eventBus.emit('cluster:permissions-changed', { clusterId: payload.clusterId });
@@ -493,6 +506,7 @@ export class ClusterWorkspaceStore {
         auth: DEFAULT_CLUSTER_AUTH_STATE,
         health: 'unknown',
         scopeRevision: 0,
+        pausedAt: 0,
       } satisfies ClusterWorkspaceClusterState);
     const next = update(current);
     if (next === current) {
@@ -588,6 +602,15 @@ export class ClusterWorkspaceStore {
     }
     this.updateCluster(payload.clusterId, 'health', (current) =>
       current.health === health ? current : { ...current, health }
+    );
+  }
+
+  private handlePauseChanged({
+    clusterId,
+    pausedAt,
+  }: DesktopEventPayload<'cluster:pause:changed'>): void {
+    this.updateCluster(clusterId, 'pause', (current) =>
+      current.pausedAt === pausedAt ? current : { ...current, pausedAt }
     );
   }
 

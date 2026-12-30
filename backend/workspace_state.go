@@ -65,9 +65,10 @@ func (a *WorkspaceCoordinator) buildClusterWorkspaceState(windowID string) Clust
 	state.VisibleClusterID = a.refresh.visibleClusterForWindow(windowID)
 
 	mergeClusterLifecycleStates(state.Clusters, a.clusterRuntime.clusterLifecycleStates())
-	health, revisions := a.clusterWorkspace.clusterWorkspaceRuntimeState()
+	health, revisions, pausedAt := a.clusterWorkspace.clusterWorkspaceRuntimeState()
 	mergeClusterHealthStates(state.Clusters, health)
 	mergeClusterScopeRevisions(state.Clusters, revisions)
+	mergeClusterPauses(state.Clusters, pausedAt)
 	a.describeClusters(state)
 	return state
 }

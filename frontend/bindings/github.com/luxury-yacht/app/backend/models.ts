@@ -373,6 +373,14 @@ export enum ClusterLifecycleState {
     ClusterStateReconnecting = "reconnecting",
 };
 
+/**
+ * ClusterPauseChangedEvent carries the new ClusterWorkspaceClusterState.PausedAt.
+ */
+export interface ClusterPauseChangedEvent {
+    "clusterId": string;
+    "pausedAt": number;
+}
+
 export interface ClusterPermissionsChangedEvent {
     "clusterId": string;
 }
@@ -404,6 +412,12 @@ export interface ClusterWorkspaceClusterState {
     "auth": ClusterWorkspaceAuthState;
     "health": ClusterHealthState;
     "scopeRevision": number;
+
+    /**
+     * PausedAt is when the cluster's data stopped updating because it is paused, in Unix
+     * milliseconds. It is 0 while the cluster is live.
+     */
+    "pausedAt": number;
 }
 
 export interface ClusterWorkspaceCommand {

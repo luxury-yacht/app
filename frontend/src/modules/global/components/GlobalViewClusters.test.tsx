@@ -167,6 +167,51 @@ describe('GlobalViewClusters', () => {
     expect(cellText('alpha', 'connection')).toBe('Ready');
   });
 
+  // A paused cluster keeps the counts it last read, so its row says how old they are.
+  it('shows a paused cluster as paused, with the age of its data', async () => {
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const state = (name: string) => [cellText(name, 'connection'), cellText(name, 'updated')];
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+    // Nothing updates the row of a cluster that has not loaded or rejected its login.
+    expect(state('beta')).toEqual(['Loading', '-']);
+    expect(state('gamma')).toEqual(['Authentication required', '-']);
+
+    const pausedAt = Date.now() - 12 * 60_000;
+    await app.setClusterState(alpha, { pausedAt });
+    await app.setClusterState(beta, { pausedAt });
+    expect(state('alpha')).toEqual(['Paused', '12m ago']);
+    expect(cellText('alpha', 'pods')).toBe('25 / 30');
+    // It was paused before it had loaded, so it is not loading anymore.
+    expect(state('beta')).toEqual(['Paused', '12m ago']);
+
+    await app.setClusterState(alpha, {
+      health: backend.ClusterHealthState.ClusterHealthDegraded,
+    });
+    expect(state('alpha')).toEqual(['Reconnecting', '12m ago']);
+
+    await app.setClusterState(alpha, {
+      health: backend.ClusterHealthState.ClusterHealthHealthy,
+      pausedAt: 0,
+    });
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+  });
+
+  it('knows which clusters were paused before the window opened', async () => {
+    const delta = app.cluster({
+      name: 'delta',
+      context: 'delta',
+      pausedAt: Date.now() - 3 * 60 * 60_000,
+    });
+    app.namespaces(delta, ['default']);
+    serveOverview(delta);
+    view = await app.mountApp();
+    await openGlobalClusters();
+
+    expect(cellText('delta', 'connection')).toBe('Paused');
+    expect(cellText('delta', 'updated')).toBe('3h ago');
+  });
+
   it('tells apart two clusters that share a name', async () => {
     const work = app.cluster({ name: 'work', context: 'alpha' });
     app.namespaces(work, ['default']);

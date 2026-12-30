@@ -318,13 +318,14 @@ export function createTextColumn<T>(
 
 /**
  * Creates a status column that shows a row's status as a chip colored by the
- * backend's presentation token. A row without a status shows the empty
- * placeholder rather than a chip claiming a state it does not have.
+ * backend's presentation token, explained on hover where the row has a tooltip.
+ * A row without a status shows the empty placeholder rather than a chip claiming
+ * a state it does not have.
  */
 export const createStatusChipColumn = <T,>(
   key: string,
   header: string,
-  getStatus: (item: T) => { value?: string; presentation?: string | null },
+  getStatus: (item: T) => { value?: string; presentation?: string | null; tooltip?: string },
   options?: { sortable?: boolean }
 ): GridColumnDefinition<T> => ({
   key,
@@ -339,11 +340,15 @@ export const createStatusChipColumn = <T,>(
       : { tagName: 'span', textContent: TABLE_NO_VALUE_TEXT };
   },
   render: (item) => {
-    const { value, presentation } = getStatus(item);
+    const { value, presentation, tooltip } = getStatus(item);
     if (!value) {
       return TABLE_NO_VALUE_TEXT;
     }
-    return <StatusChip variant={backendStatusChipVariant(presentation)}>{value}</StatusChip>;
+    return (
+      <StatusChip variant={backendStatusChipVariant(presentation)} tooltip={tooltip}>
+        {value}
+      </StatusChip>
+    );
   },
 });
 

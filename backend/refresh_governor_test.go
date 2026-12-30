@@ -966,6 +966,8 @@ func TestSustainedMemoryPressureForcesFullTeardownAfterColdPreparationGrace(t *t
 	require.Nil(t, app.Refresh.getRefreshSubsystem(clusterID),
 		"an unchanged pressure signal must re-drive and eventually force full teardown")
 	require.Nil(t, app.Refresh.objectCatalogServiceForCluster(clusterID))
+	require.Equal(t, now.UnixMilli(), app.Workspace.GetClusterWorkspaceState().Clusters[clusterID].PausedAt,
+		"windows keep the data they have, so they must learn how old it is")
 
 	spillDir, err := app.Refresh.clusterSpillDir(clusterID, "")
 	require.NoError(t, err)

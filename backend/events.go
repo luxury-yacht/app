@@ -15,6 +15,7 @@ const (
 	clusterHealthDegradedEventName      = "cluster:health:degraded"
 	clusterHealthHealthyEventName       = "cluster:health:healthy"
 	clusterLifecycleEventName           = "cluster:lifecycle"
+	clusterPauseChangedEventName        = "cluster:pause:changed"
 	clusterPermissionsChangedEventName  = "cluster:permissions:changed"
 	clusterScopeChangedEventName        = "cluster:scope:changed"
 	kubeconfigAvailableChangedEventName = "kubeconfig:available-changed"
@@ -65,6 +66,12 @@ type ClusterLifecycleEvent struct {
 	PreviousState string                `json:"previousState"`
 }
 
+// ClusterPauseChangedEvent carries the new ClusterWorkspaceClusterState.PausedAt.
+type ClusterPauseChangedEvent struct {
+	ClusterID string `json:"clusterId"`
+	PausedAt  int64  `json:"pausedAt"`
+}
+
 type ClusterPermissionsChangedEvent struct {
 	ClusterID string `json:"clusterId"`
 }
@@ -83,6 +90,7 @@ func init() {
 	application.RegisterEvent[ClusterHealthEvent](clusterHealthDegradedEventName)
 	application.RegisterEvent[ClusterHealthEvent](clusterHealthHealthyEventName)
 	application.RegisterEvent[ClusterLifecycleEvent](clusterLifecycleEventName)
+	application.RegisterEvent[ClusterPauseChangedEvent](clusterPauseChangedEventName)
 	application.RegisterEvent[ClusterPermissionsChangedEvent](clusterPermissionsChangedEventName)
 	application.RegisterEvent[ClusterScopeChangedEvent](clusterScopeChangedEventName)
 	application.RegisterEvent[application.Void](kubeconfigAvailableChangedEventName)

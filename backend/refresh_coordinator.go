@@ -42,6 +42,7 @@ type refreshClusterRuntime interface {
 type refreshClusterWorkspace interface {
 	markClusterWorkspaceChanged()
 	setClusterHealth(string, ClusterHealthState)
+	setClusterPausedAt(string, int64) bool
 }
 
 type refreshAttention interface {

@@ -146,6 +146,9 @@ Beyond it:
 - Global views read each open cluster's own scope with its own lease, so a change
   to one never restarts another. Rows keep their `clusterId`, and a denied or
   failed cluster stays visible in its row or marks the table partial.
+- **Global → Clusters** shows a paused cluster as Paused, with the age of its data under
+  Updated. A login or connection problem outranks Paused, and the age stays. Updated says
+  Live only while the cluster is connected and loaded.
 - In **Global → Clusters** only the Cluster link navigates. Every Global link
   prepares the destination before activating its kubeconfig
   ([navigation](../frontend/navigation.md)).

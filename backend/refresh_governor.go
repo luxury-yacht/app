@@ -177,9 +177,9 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string)
 	a.clusterRuntime.replayClusterLifecycle(clusterID)
 }
 
-// releaseWorkspaceWindowForeground removes a closed peer window's foreground
-// demand. Cluster-tab ownership is released by ReleaseWorkspaceWindow at the
-// serialized selection boundary.
+// releaseWorkspaceWindowForeground removes a closed window's foreground demand.
+// Cluster-tab ownership is released by ReleaseWorkspaceWindow at the serialized
+// selection boundary. The close does not wait for the cluster to pause.
 func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	windowID = strings.TrimSpace(windowID)
 	if a == nil || windowID == "" {
@@ -194,7 +194,7 @@ func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	}
 	a.governorMu.Unlock()
 	if existed {
-		a.reconcileGovernor()
+		a.reconcileGovernorSoon()
 	}
 }
 
@@ -441,6 +441,7 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 			// preparation is canceled, and every available store is spilled before
 			// heap is reclaimed. The catalog stops with the live producers.
 			a.teardownSubsystem(clusterID, subsystem)
+			a.reportPaused(clusterID)
 			runtime.GC()
 			debug.FreeOSMemory()
 			return true
@@ -448,8 +449,27 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 		return false
 	}
 	a.coolClusterToMmapServing(clusterID, subsystem)
-	subsystem = a.getRefreshSubsystem(clusterID)
-	return subsystem == nil || subsystem.Cooled.Load()
+	a.reportPaused(clusterID)
+	return !a.clusterIsLive(clusterID)
+}
+
+// reportPaused tells the windows that a cluster's data no longer updates. One that has
+// closed or loaded again meanwhile is not paused.
+func (a *RefreshCoordinator) reportPaused(clusterID string) {
+	now := a.governorTime().UnixMilli()
+	a.refreshTopologyMu.Lock()
+	defer a.refreshTopologyMu.Unlock()
+	if a.clusterRuntime.clusterClientsForID(clusterID) != nil && !a.clusterIsLive(clusterID) {
+		a.reportPausedAtLocked(clusterID, now)
+	}
+}
+
+// reportPausedAtLocked runs under refreshTopologyMu, which the caller holds, so that the
+// windows hear of a pause and a return in the order in which they happened.
+func (a *RefreshCoordinator) reportPausedAtLocked(clusterID string, pausedAt int64) {
+	if a.clusterWorkspace.setClusterPausedAt(clusterID, pausedAt) && a.emitEventFn != nil {
+		a.emitEventFn(clusterPauseChangedEventName, ClusterPauseChangedEvent{ClusterID: clusterID, PausedAt: pausedAt})
+	}
 }
 
 const (

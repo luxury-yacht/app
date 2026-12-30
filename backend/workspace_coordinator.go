@@ -51,7 +51,7 @@ type workspaceClusterRuntime interface {
 }
 
 type workspaceClusterProjection interface {
-	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64)
+	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64, map[string]int64)
 	incrementClusterScopeRevision(string)
 	markClusterWorkspaceChanged()
 	removeClusterWorkspaceRuntimeState(string)
