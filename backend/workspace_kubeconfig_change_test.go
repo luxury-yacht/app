@@ -287,27 +287,37 @@ func TestEditedBackgroundClusterLeavesMemoryAgain(t *testing.T) {
 	})
 }
 
-// Closing a tab makes room for another cluster, even if the tab was not in view.
+// Closing a tab makes room for another cluster, even if the tab was not in view or its
+// cluster never loaded.
 func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
-	f := newKubeconfigRecoveryFixture(t, "visible", "background", "paused")
-	server := newAnsweringServer(t, http.StatusServiceUnavailable)
-	server.answers.Store(true)
-	f.pointAt("paused", server.Server)
-	f.allowPausing()
-	f.keepLive(2)
-	require.Nil(t, f.open("visible", "background", "paused"))
-	f.requireServed("paused")
-	f.settle()
-	t.Cleanup(f.clients("paused").authManager.Shutdown)
-	for _, name := range []string{"paused", "background", "visible"} {
-		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
-	}
-	live := func() bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab("paused"))) }
-	require.Eventually(t, func() bool { return !live() }, 5*time.Second, time.Millisecond)
-	f.settle()
+	for name, failure := range map[string]error{
+		"live":         nil,
+		"reconnecting": errorstatus.ClusterNotReady(errors.New("the cluster does not answer")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKubeconfigRecoveryFixture(t, "visible", "background", "paused")
+			server := newAnsweringServer(t, http.StatusServiceUnavailable)
+			server.answers.Store(true)
+			f.pointAt("paused", server.Server)
+			f.allowPausing()
+			f.gateDataServices().setFailure("background", failure)
+			f.keepLive(2)
+			require.Nil(t, f.open("visible", "background", "paused"))
+			f.requireServed("paused")
+			f.settle()
+			t.Cleanup(f.clients("paused").authManager.Shutdown)
+			require.Equal(t, failure == nil, f.Refresh.clusterIsLive(clusterIDOf(f.tab("background"))))
+			for _, name := range []string{"paused", "background", "visible"} {
+				f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
+			}
+			live := func() bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab("paused"))) }
+			require.Eventually(t, func() bool { return !live() }, 5*time.Second, time.Millisecond)
+			f.settle()
 
-	require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
-	require.Eventually(t, live, 5*time.Second, time.Millisecond)
+			require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
+			require.Eventually(t, live, 5*time.Second, time.Millisecond)
+		})
+	}
 }
 
 // A panel window shows its cluster whatever tab is in view. A docked panel shows only

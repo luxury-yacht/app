@@ -19,6 +19,7 @@ import { failureMessage } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CatalogSnapshotPayload, ErrorStatus } from '@/core/refresh/types';
 import { backendQuerySource } from '@/modules/resource-grid/backendQuerySource';
+import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
 import { useResourceInventoryTable } from '@/modules/resource-grid/useResourceInventoryTable';
 import {
   installAppStateHarness,
@@ -481,6 +482,22 @@ describe('useBrowseCatalog loading and scope switches', () => {
     expect(names()).toEqual([]);
     expect(catalogNow().hasLoadedOnce).toBe(false);
     expect(catalogNow().loading).toBe(true);
+  });
+
+  it('reads again on its own when its first read found the catalog still building', async () => {
+    vi.useFakeTimers();
+    catalog.items = [item('pod-a')];
+    catalog.override = () => ({ items: [], total: 0, isFinal: false });
+    await show();
+    expect(names()).toEqual([]);
+
+    // No doorbell says that the catalog is done: none arrive while auto-refresh is off.
+    catalog.override = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+    expect(names()).toEqual(['pod-a']);
   });
 
   it.each([

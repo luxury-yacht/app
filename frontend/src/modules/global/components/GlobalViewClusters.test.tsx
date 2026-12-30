@@ -20,6 +20,7 @@ import {
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -93,6 +94,16 @@ const openGlobalClusters = async () => {
   );
   await click(globalTab);
   await view.goTo({ globalView: 'fleet' });
+};
+
+/** The backend announces that alpha's overview changed. */
+const changeOverview = async (version: string) => {
+  await act(async () => {
+    app.streams.ring('cluster-overview', overviewScope(alpha), 'metric', version);
+    // Signals apply after the stream's coalescing window (resourceStreamManager.ts).
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  await app.settle();
 };
 
 beforeEach(() => {
@@ -219,6 +230,36 @@ describe('GlobalViewClusters', () => {
 
     await setAutoRefresh(true);
     expect(updated()).toEqual(['Live', '3h ago']);
+  });
+
+  it('does not call a row live while its overview cannot be read', async () => {
+    vi.useFakeTimers();
+    const denied = app.cluster({ name: 'denied', context: 'denied' });
+    app.namespaces(denied, ['default']);
+    app.snapshots.fail(
+      'cluster-overview',
+      overviewScope(denied),
+      makeErrorStatus('Forbidden', 'overview is forbidden')
+    );
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const state = (name: string) => [cellText(name, 'connection'), cellText(name, 'updated')];
+    expect(state('denied')).toEqual(['Ready', '-']);
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+
+    app.snapshots.fail(
+      'cluster-overview',
+      overviewScope(alpha),
+      makeErrorStatus('InternalError', 'overview is broken')
+    );
+    await changeOverview('v2');
+    expect(cellText('alpha', 'pods')).toBe('25 / 30');
+    expect(state('alpha')).toEqual(['Ready', '-']);
+
+    serveOverview(alpha);
+    await changeOverview('v3');
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+    app.errors.take((record) => String(record.error).includes('overview is'));
   });
 
   it('knows which clusters were paused before the window opened', async () => {

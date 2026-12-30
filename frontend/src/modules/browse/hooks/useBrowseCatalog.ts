@@ -562,9 +562,8 @@ export function useBrowseCatalog({
           setQueryError(outcome.failure);
           return 'landed';
         case 'warmup':
-          return 'warmup';
         case 'rebuilding':
-          return 'landed';
+          return 'warmup';
         case 'cursor-invalid':
           itemsRef.current = [];
           setItems([]);
@@ -588,8 +587,9 @@ export function useBrowseCatalog({
     [applyPage, resetPage]
   );
 
-  // A first page that came back empty (the cluster is not serviceable yet, or
-  // reads are paused) is read again by the next signal or after a pause.
+  // A first page that came back empty (the cluster is not serviceable yet, its
+  // catalog is still building, or reads are paused) is read again by the next
+  // signal or after a pause. No signals arrive while auto-refresh is off.
   const warmUp = useCallback(() => {
     if (queryPhaseRef.current === 'landed') {
       return;

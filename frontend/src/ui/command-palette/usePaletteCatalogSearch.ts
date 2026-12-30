@@ -3,6 +3,7 @@ import { fetchSnapshot } from '@/core/refresh/client';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CatalogSnapshotPayload } from '@/core/refresh/types';
 import { reportOperationalError } from '@/utils/errorHandler';
+import { errorStatusOf } from '@/utils/errorStatus';
 
 const CATALOG_RESULT_LIMIT = 20;
 export type CatalogStats = { total: number; truncated: boolean } | null;
@@ -17,9 +18,23 @@ interface SearchResult {
   items: CatalogItem[];
   stats: CatalogStats;
   loading: boolean;
+  /** Why the objects were not searched. Without it, no items means no match. */
+  unsearched: string | null;
 }
-const EMPTY: SearchResult = { items: [], stats: null, loading: false };
+const EMPTY: SearchResult = { items: [], stats: null, loading: false, unsearched: null };
 const PENDING: SearchResult = { ...EMPTY, loading: true };
+
+/** Says why a search did not run, and reports it unless the cluster is only not ready. */
+const reasonNotSearched = (error: unknown): string => {
+  // A paused cluster has no catalog, which is not a failure.
+  if (errorStatusOf(error)?.reason === 'ClusterNotReady') {
+    return 'Objects were not searched because the cluster is paused or still loading.';
+  }
+  if (!(error instanceof Error && error.name === 'AbortError')) {
+    reportOperationalError(error, { source: 'CommandPalette', action: 'searchCatalog' });
+  }
+  return 'Objects could not be searched.';
+};
 
 export function usePaletteCatalogSearch({ enabled, clusterId, query, tokens }: SearchOptions) {
   const request = useMemo(() => {
@@ -80,6 +95,7 @@ export function usePaletteCatalogSearch({ enabled, clusterId, query, tokens }: S
                 ? { total: payload.total, truncated: payload.total > items.length }
                 : null,
               loading: false,
+              unsearched: null,
             },
           });
         })
@@ -87,10 +103,7 @@ export function usePaletteCatalogSearch({ enabled, clusterId, query, tokens }: S
           if (controller.signal.aborted) {
             return;
           }
-          if (error?.name !== 'AbortError') {
-            reportOperationalError(error, { source: 'CommandPalette', action: 'searchCatalog' });
-          }
-          setSettled({ request, result: EMPTY });
+          setSettled({ request, result: { ...EMPTY, unsearched: reasonNotSearched(error) } });
         });
     }, 200);
     return () => {

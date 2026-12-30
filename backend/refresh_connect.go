@@ -91,10 +91,9 @@ func (a *RefreshCoordinator) retireClustersExcept(keep map[string]struct{}) (sto
 			a.stopObjectCatalogEntry(catalogs[clusterID])
 			a.stopRefreshGeneration(clusterID, subsystem)
 		}
-		if len(subsystems) > 0 {
-			// A closed cluster makes room for one that is paused.
-			a.reconcileGovernorSoon()
-		}
+		// A closed cluster makes room for one that is paused, also if it never had data
+		// services to stop.
+		a.reconcileGovernorSoon()
 	}
 }
 

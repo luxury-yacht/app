@@ -270,7 +270,8 @@ const GlobalViewClusters: React.FC = () => {
           pausedAt !== 0
         );
         const scope = buildClusterRefreshScope('cluster-overview', meta.id);
-        const snapshot = overviewStates[scope]?.data as ClusterOverviewSnapshotPayload | null;
+        const overviewState = overviewStates[scope];
+        const snapshot = overviewState?.data as ClusterOverviewSnapshotPayload | null;
         const overview: ClusterOverviewPayload | undefined = snapshot?.overview;
         const metrics: ClusterOverviewMetrics | undefined = snapshot?.metrics;
         return [
@@ -282,7 +283,12 @@ const GlobalViewClusters: React.FC = () => {
             selection,
             connection,
             pausedAt,
-            live: autoRefresh && pausedAt === 0 && UPDATING_CONNECTIONS.has(connection),
+            live:
+              autoRefresh &&
+              pausedAt === 0 &&
+              UPDATING_CONNECTIONS.has(connection) &&
+              overview !== undefined &&
+              !overviewState?.error,
             ...overviewCells(overview),
             metrics: metricsLabel(metrics),
             overview,

@@ -148,6 +148,8 @@ const groups = () =>
     legend.textContent?.trim()
   );
 
+const claimsNoMatch = () => document.querySelector('.command-palette-empty') !== null;
+
 // A command runs once the palette has closed.
 const runPendingCommand = () =>
   act(async () => {
@@ -690,6 +692,38 @@ describe('CommandPalette catalog search', () => {
     ]);
     expect(document.querySelector('.command-palette-loading')).toBeNull();
     expect(options()).toEqual([]);
+    expect(claimsNoMatch()).toBe(false);
+  });
+
+  it('claims no match only when it searched the cluster, which it cannot while it is paused', async () => {
+    let paused = true;
+    app.snapshots.respond(({ domain, scope }) =>
+      domain === 'catalog' && isPaletteSearch(dev, scope) && paused
+        ? statusResponse(makeErrorStatus('ClusterNotReady', 'object catalog service unavailable'))
+        : undefined
+    );
+    app.snapshots.answer(({ domain, scope }) =>
+      domain === 'catalog' && isPaletteSearch(dev, scope) ? catalogPayload(dev, []) : undefined
+    );
+    await showPalette([command('settings', 'Settings', 'Application')]);
+    await openFromViewMenu();
+    vi.useFakeTimers();
+    const search = async (text: string) => {
+      await type(text);
+      await finishSearchDebounce();
+      await app.settle();
+    };
+
+    await search('metrics');
+    expect(claimsNoMatch()).toBe(false);
+    expect(groups()).toEqual(['Catalog Results']);
+    // A command that matches must not hide that the objects were left out.
+    await search('settings');
+    expect(groups()).toEqual(['Application', 'Catalog Results']);
+
+    paused = false;
+    await search('metrics');
+    expect(claimsNoMatch()).toBe(true);
   });
 });
 
