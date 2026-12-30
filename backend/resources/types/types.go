@@ -53,7 +53,7 @@ type AppSettings struct {
 	KubernetesClientQPS                      int      `json:"kubernetesClientQPS"`                      // Per-cluster Kubernetes REST client QPS
 	KubernetesClientBurst                    int      `json:"kubernetesClientBurst"`                    // Per-cluster Kubernetes REST client burst allowance
 	PermissionSSRRFetchConcurrency           int      `json:"permissionSSRRFetchConcurrency"`           // Concurrent namespace SelfSubjectRulesReview fetches
-	BackgroundClusterLimit                   int      `json:"backgroundClusterLimit"`                   // Background clusters kept live; 0 pauses every cluster not in view
+	LiveClusterLimit                         int      `json:"liveClusterLimit"`                         // Clusters kept live, those in view included; 0 keeps only those in view
 	BackgroundClusterMemoryPercent           int      `json:"backgroundClusterMemoryPercent"`           // Share of the computer's memory before background clusters are paused
 	ObjPanelLogsBufferMaxSize                int      `json:"objPanelLogsBufferMaxSize"`                // Max container log entries kept in memory per Object Panel Logs Tab
 	ObjPanelLogsTargetPerScopeLimit          int      `json:"objPanelLogsTargetPerScopeLimit"`          // Max pod/container Object Panel Logs Tab targets per Logs tab

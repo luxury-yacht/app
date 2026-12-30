@@ -108,6 +108,9 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 				app.ClusterRuntime.installClusterClient(context.Background(), clusterClientCreateTask{selection: selection, meta: meta}, &clusterClients{
 					meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context, client: client, restConfig: cfg,
 				})
+				// A real connection records this with its clients; without it the reconnect loop
+				// takes the cluster for one that has to be loaded again.
+				app.ClusterRuntime.setClusterLifecycleState(meta.ID, ClusterStateConnected)
 				opened := w.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "app-a", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: selected})
 				require.Empty(t, opened.Error)
 				select {

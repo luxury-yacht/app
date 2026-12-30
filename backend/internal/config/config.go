@@ -222,13 +222,13 @@ const (
 )
 
 // Resource governor settings. The governor bounds RAM when many clusters are
-// open by keeping only the visible cluster plus a small warm set running fully.
+// open by keeping only the clusters in view and the last few viewed running fully.
 // The rest are cooled: their producers stop and frozen stores keep serving. One that
 // cannot be cooled under memory pressure is torn down.
 const (
-	// GovernorKeepWarm is the default number of non-visible clusters kept warm
-	// (Background). Beyond it, clusters go Cold.
-	GovernorKeepWarm = 2
+	// GovernorKeepLive is the default number of clusters that stay live, those in view
+	// included. Beyond it, clusters that are not in view go Cold.
+	GovernorKeepLive = 3
 
 	// GovernorMemoryPercent is the default share of the computer's memory that HeapInuse
 	// may reach before non-visible clusters are cooled, one at a time. The governor

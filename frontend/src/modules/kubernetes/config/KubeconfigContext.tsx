@@ -120,6 +120,8 @@ interface KubeconfigContextType {
   openKubeconfig: (selection: string) => Promise<void>;
   closeKubeconfig: (selectionOrClusterId: string) => Promise<void>;
   setActiveKubeconfig: (config: string) => void;
+  /** The active cluster is not in view while the window shows Global. */
+  setShowingGlobal: (showing: boolean) => void;
   getClusterMeta: (config: string) => { id: string; name: string };
   loadKubeconfigs: (refreshWorkspace?: boolean) => Promise<void>;
   registerClusterClosePreflight: (preflight: ClusterClosePreflight) => () => void;
@@ -182,6 +184,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
       openKubeconfig: () => Promise.resolve(),
       closeKubeconfig: () => Promise.resolve(),
       setActiveKubeconfig: () => undefined,
+      setShowingGlobal: () => undefined,
       getClusterMeta: () => ({ id: clusterId, name: clusterName }),
       loadKubeconfigs: () => Promise.resolve(),
       registerClusterClosePreflight: () => () => undefined,
@@ -229,6 +232,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const selectionQueueRef = useRef<Promise<void> | null>(null);
   const visibilityQueueRef = useRef<Promise<void> | null>(null);
   const latestVisibilityRequestIdRef = useRef(0);
+  const showingGlobalRef = useRef(false);
   const clusterClosePreflightsRef = useRef(new Set<ClusterClosePreflight>());
   const closingClustersRef = useRef(new Map<string, Promise<void>>());
   const closingSelectionsRef = useRef(new Set<string>());
@@ -298,6 +302,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     refreshOrchestrator.setConnectedClusters(committedSelectedClusterIds);
   }, [committedSelectedClusterIds]);
 
+  // Every command names the cluster in view, or none while the window shows Global.
+  const clusterInView = useCallback(
+    (clusterId: string) => (showingGlobalRef.current ? '' : clusterId),
+    []
+  );
+
   const activateVisibleCluster = useCallback((clusterId: string, reportFailure = false) => {
     const requestId = ++latestVisibilityRequestIdRef.current;
     const selectionRequestId = latestSelectionRequestIdRef.current;
@@ -347,6 +357,34 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     visibilityQueueRef.current = pending;
   }, []);
 
+  /** Reports the active cluster unless the backend already has it, as `reported`, in view. */
+  const reportClusterInView = useCallback(
+    (activeSelection: string, reported: string) => {
+      const inView = clusterInView(
+        resolveClusterMeta(activeSelection, knownKubeconfigsRef.current).id
+      );
+      if (visibilityQueueRef.current || inView !== reported) {
+        activateVisibleCluster(inView);
+      }
+    },
+    [activateVisibleCluster, clusterInView]
+  );
+
+  const setShowingGlobal = useCallback(
+    (showing: boolean) => {
+      if (showing === showingGlobalRef.current) {
+        return;
+      }
+      showingGlobalRef.current = showing;
+      // A tab that is still opening is reported when that change ends.
+      const active = selectedKubeconfigRef.current;
+      if (!active || committedSelectionsRef.current.includes(active)) {
+        reportClusterInView(active, clusterWorkspaceStore.getSnapshot().visibleClusterId);
+      }
+    },
+    [reportClusterInView]
+  );
+
   const applyVisibleSelection = useCallback((selections: string[], activeSelection: string) => {
     selectedKubeconfigsRef.current = selections;
     selectedKubeconfigRef.current = activeSelection;
@@ -369,10 +407,10 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       setSelectedKubeconfigState(config);
       if (!config || committedSelectionsRef.current.includes(config)) {
         committedActiveRef.current = config;
-        activateVisibleCluster(resolveClusterMeta(config, knownKubeconfigsRef.current).id);
+        reportClusterInView(config, clusterWorkspaceStore.getSnapshot().visibleClusterId);
       }
     },
-    [activateVisibleCluster]
+    [reportClusterInView]
   );
 
   const hydrateSelection = useCallback(
@@ -383,10 +421,10 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       applyCommittedSelection(normalized, active);
       const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
       if (meta.id) {
-        activateVisibleCluster(meta.id, true);
+        activateVisibleCluster(clusterInView(meta.id), true);
       }
     },
-    [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection]
+    [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection, clusterInView]
   );
 
   const loadKubeconfigs = useCallback(
@@ -470,15 +508,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       }
       selectionPendingRef.current = false;
       applyCommittedSelection(confirmedSelections, confirmedActive);
-      const confirmedMeta = resolveClusterMeta(confirmedActive, knownKubeconfigsRef.current);
-      if (visibilityQueueRef.current || confirmedMeta.id !== visibleClusterId) {
-        activateVisibleCluster(confirmedMeta.id);
-      }
+      reportClusterInView(confirmedActive, visibleClusterId);
       if (plan.shouldEmitChanged) {
         eventBus.emit('kubeconfig:changed', '');
       }
     },
-    [activateVisibleCluster, applyCommittedSelection, applyVisibleSelection, visibleSelectionsFor]
+    [applyCommittedSelection, applyVisibleSelection, reportClusterInView, visibleSelectionsFor]
   );
 
   const rollbackSelectionTransition = useCallback(() => {
@@ -496,7 +531,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     );
     applyCommittedSelection(rollbackSelections, rollbackActive);
     applyVisibleSelection(rollbackSelections, rollbackActive);
-  }, [applyCommittedSelection, applyVisibleSelection, visibleSelectionsFor]);
+    reportClusterInView(rollbackActive, clusterWorkspaceStore.getSnapshot().visibleClusterId);
+  }, [applyCommittedSelection, applyVisibleSelection, reportClusterInView, visibleSelectionsFor]);
 
   const applySelectionTransition = useCallback(
     async ({
@@ -526,7 +562,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
                 windowId: getWindowIdentity(),
                 selectedKubeconfigs: plan.normalizedSelections,
                 updateSelectedKubeconfigs: true,
-                visibleClusterId: plan.nextClusterId,
+                visibleClusterId: clusterInView(plan.nextClusterId),
               }),
             () => requestId === latestSelectionRequestIdRef.current
           );
@@ -570,7 +606,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         throw error;
       }
     },
-    [beginSelectionTransition, completeSelectionTransition, rollbackSelectionTransition]
+    [
+      beginSelectionTransition,
+      clusterInView,
+      completeSelectionTransition,
+      rollbackSelectionTransition,
+    ]
   );
 
   const setSelectedKubeconfigs = useCallback(
@@ -827,6 +868,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       openKubeconfig,
       closeKubeconfig,
       setActiveKubeconfig,
+      setShowingGlobal,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,
@@ -848,6 +890,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       openKubeconfig,
       closeKubeconfig,
       setActiveKubeconfig,
+      setShowingGlobal,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,

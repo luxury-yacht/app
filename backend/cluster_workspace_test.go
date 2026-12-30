@@ -463,7 +463,7 @@ func TestClosingAWindowsLastTabClearsItsForegroundDemand(t *testing.T) {
 	require.Empty(t, result.Error)
 	require.Empty(t, result.State.VisibleClusterID)
 	app.Refresh.governorMu.Lock()
-	require.NotContains(t, app.Refresh.governorWindows, "workspace-1")
+	require.Empty(t, app.Refresh.visibleClustersLocked())
 	app.Refresh.governorMu.Unlock()
 }
 

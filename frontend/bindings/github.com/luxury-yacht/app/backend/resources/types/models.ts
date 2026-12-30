@@ -92,9 +92,9 @@ export interface AppSettings {
     "permissionSSRRFetchConcurrency": number;
 
     /**
-     * Background clusters kept live; 0 pauses every cluster not in view
+     * Clusters kept live, those in view included; 0 keeps only those in view
      */
-    "backgroundClusterLimit": number;
+    "liveClusterLimit": number;
 
     /**
      * Share of the computer's memory before background clusters are paused

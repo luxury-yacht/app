@@ -228,7 +228,7 @@ func (d *SettingsEffectDispatcher) dispatchMetricsInterval(settings *AppSettings
 
 func (d *SettingsEffectDispatcher) dispatchBackgroundClusterLimits(settings *AppSettings, effects settingsSideEffects) {
 	if effects.backgroundClusterLimits && d.refresh != nil {
-		d.refresh.SetBackgroundClusterLimits(settings.BackgroundClusterLimit, settings.BackgroundClusterMemoryPercent)
+		d.refresh.SetBackgroundClusterLimits(settings.LiveClusterLimit, settings.BackgroundClusterMemoryPercent)
 	}
 }
 

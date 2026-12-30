@@ -48,6 +48,7 @@ const id = (name: Name) => clusters[name].clusterId;
 const sels = (...names: Name[]) => names.map(sel);
 
 type Owner = ReturnType<MountedApp['owners']>['kubeconfig'];
+type ViewState = ReturnType<MountedApp['owners']>['viewState'];
 const kube = (): Owner => view.owners().kubeconfig;
 
 /**
@@ -290,6 +291,100 @@ describe('switching tabs', () => {
     expect(kube().selectedClusterIds).toEqual([id('alpha'), id('beta')]);
     await finish(begin((owner) => owner.closeKubeconfig(sel('beta'))));
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha'));
+  });
+});
+
+// A window on Global shows no cluster, so the backend may pause the one it left.
+describe('showing Global', () => {
+  const navigate = async (action: (state: NonNullable<ViewState>) => void) => {
+    act(() => action(requireValue(view.owners().viewState, 'view state')));
+    await app.settle();
+  };
+  const goToGlobal = () => navigate((state) => state.navigateToGlobal());
+  /** What the backend was told is in view since `before` commands. */
+  const reportedSince = (before: number) =>
+    workspaceCommands()
+      .slice(before)
+      .map((command) => command.visibleClusterId);
+
+  it('has no cluster in view on Global, and the same one again on return', async () => {
+    await start(['alpha', 'beta']);
+    let before = workspaceCommands().length;
+    await goToGlobal();
+    expect(reportedSince(before)).toEqual(['']);
+    expect(kube().selectedKubeconfig).toBe(sel('alpha'));
+
+    before = workspaceCommands().length;
+    const show = app.backend.hold('ApplyClusterWorkspace');
+    await navigate((state) => state.activateClusterWorkspace());
+    expect(clusterReadiness.isServiceable(id('alpha'))).toBe(false);
+    await release(show);
+    expect(reportedSince(before)).toEqual([id('alpha')]);
+    expect(clusterReadiness.isServiceable(id('alpha'))).toBe(true);
+  });
+
+  it('puts only the chosen cluster in view when another one is chosen', async () => {
+    await start(['alpha', 'beta']);
+    await goToGlobal();
+    const before = workspaceCommands().length;
+
+    await navigate((state) => {
+      state.activateClusterWorkspace();
+      kube().setActiveKubeconfig(sel('beta'));
+    });
+
+    expect(reportedSince(before)).toEqual([id('beta')]);
+  });
+
+  it('keeps clusters out of view while tabs open and close behind it', async () => {
+    await start(['alpha', 'beta']);
+    await goToGlobal();
+
+    await finish(begin((owner) => owner.openKubeconfig(sel('gamma'))));
+    expect((await backendWorkspace()).visibleClusterId).toBe('');
+    await finish(begin((owner) => owner.closeKubeconfig(sel('gamma'))));
+    expect((await backendWorkspace()).visibleClusterId).toBe('');
+
+    // One tab is too few for Global, so the window shows that cluster.
+    await finish(begin((owner) => owner.closeKubeconfig(sel('alpha'))));
+    expect((await backendWorkspace()).visibleClusterId).toBe(id('beta'));
+  });
+
+  const openGammaFromGlobal = () =>
+    begin((owner) => {
+      view.owners().viewState?.activateClusterWorkspace();
+      return owner.openKubeconfig(sel('gamma'));
+    });
+
+  it('shows a cluster that is opened from Global', async () => {
+    await start(['alpha', 'beta']);
+    await goToGlobal();
+
+    await finish(openGammaFromGlobal());
+
+    expect((await backendWorkspace()).visibleClusterId).toBe(id('gamma'));
+  });
+
+  it('puts the previous cluster back in view when an open from Global is refused', async () => {
+    await start(['alpha', 'beta']);
+    await goToGlobal();
+    let state = await backendWorkspace();
+    const error = makeErrorStatus('BadRequest', 'refused') as unknown as NonNullable<
+      BackendResult<'ApplyClusterWorkspace'>['error']
+    >;
+    app.backend.answer('ApplyClusterWorkspace', (command) => {
+      if (command.updateSelectedKubeconfigs) {
+        return { state, error };
+      }
+      state = { ...state, visibleClusterId: command.visibleClusterId };
+      return { state };
+    });
+
+    await finish(openGammaFromGlobal());
+
+    app.errors.take((record) => record.context?.context === 'openKubeconfig');
+    expect(kube().selectedKubeconfig).toBe(sel('alpha'));
+    expect(state.visibleClusterId).toBe(id('alpha'));
   });
 });
 

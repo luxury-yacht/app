@@ -18,11 +18,11 @@ import {
   type GridTablePersistenceMode,
   hydrateAppPreferences,
   setAutoRefreshEnabled,
-  setBackgroundClusterLimit,
   setBackgroundClusterMemoryPercent,
   setGridTablePersistenceMode,
   setKubernetesClientBurst,
   setKubernetesClientQPS,
+  setLiveClusterLimit,
   setPermissionSSRRFetchConcurrency,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
@@ -30,15 +30,15 @@ import { PreferenceNumberRow, type PreferenceNumberSetting, SettingRow } from '.
 
 const BACKGROUND_CLUSTER_SETTINGS: PreferenceNumberSetting[] = [
   {
-    title: 'Clusters to keep live',
-    help: "How many clusters keep updating while you aren't viewing them. The others are paused until you open them. Set to 0 to pause every cluster you aren't viewing.",
-    prefKey: 'backgroundClusterLimit',
-    persist: setBackgroundClusterLimit,
+    title: 'Number of live clusters',
+    help: 'How many clusters stay live, across all windows. Clusters shown in a window count first and are never paused. The others are paused until you open them.',
+    prefKey: 'liveClusterLimit',
+    persist: setLiveClusterLimit,
     step: 1,
     unit: 'clusters',
   },
   {
-    title: 'Memory threshold',
+    title: 'Live cluster memory threshold',
     help: "When cluster data uses more than this share of your computer's memory, background clusters are paused one at a time, starting with the one you viewed longest ago.",
     prefKey: 'backgroundClusterMemoryPercent',
     persist: setBackgroundClusterMemoryPercent,

@@ -207,10 +207,10 @@ type settingsKubernetesAPI struct {
 	PermissionSSRRFetchConcurrency int `json:"permissionSSRRFetchConcurrency"`
 }
 
-// settingsBackgroundClusters captures how much clusters that are not in view may use.
-// KeepLive is a pointer because zero is a choice and absent means the default.
+// settingsBackgroundClusters captures when clusters that are not in view are paused.
+// TotalLive is a pointer because zero is a choice and absent means the default.
 type settingsBackgroundClusters struct {
-	KeepLive      *int `json:"keepLive,omitempty"`
+	TotalLive     *int `json:"totalLive,omitempty"`
 	MemoryPercent int  `json:"memoryPercent"`
 }
 
@@ -301,7 +301,7 @@ func completePreferences(preferences *settingsPreferences) {
 	fillNil(&preferences.Refresh, defaults.Refresh)
 	fillNil(&preferences.KubernetesAPI, defaults.KubernetesAPI)
 	fillNil(&preferences.BackgroundClusters, defaults.BackgroundClusters)
-	fillNil(&preferences.BackgroundClusters.KeepLive, defaults.BackgroundClusters.KeepLive)
+	fillNil(&preferences.BackgroundClusters.TotalLive, defaults.BackgroundClusters.TotalLive)
 	fillNil(&preferences.ObjPanelLogs, defaults.ObjPanelLogs)
 	fillEmpty(&preferences.AppearanceMode, defaults.AppearanceMode)
 	fillEmpty(&preferences.GridTablePersistenceMode, defaults.GridTablePersistenceMode)
@@ -344,7 +344,7 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.KubernetesClientQPS = preferences.KubernetesAPI.ClientQPS
 	settings.KubernetesClientBurst = preferences.KubernetesAPI.ClientBurst
 	settings.PermissionSSRRFetchConcurrency = preferences.KubernetesAPI.PermissionSSRRFetchConcurrency
-	settings.BackgroundClusterLimit = *preferences.BackgroundClusters.KeepLive
+	settings.LiveClusterLimit = *preferences.BackgroundClusters.TotalLive
 	settings.BackgroundClusterMemoryPercent = preferences.BackgroundClusters.MemoryPercent
 	settings.ObjPanelLogsBufferMaxSize = preferences.ObjPanelLogs.BufferMaxSize
 	settings.ObjPanelLogsTargetPerScopeLimit = preferences.ObjPanelLogs.TargetPerScopeLimit
@@ -381,9 +381,9 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 		ClientBurst:                    settings.KubernetesClientBurst,
 		PermissionSSRRFetchConcurrency: settings.PermissionSSRRFetchConcurrency,
 	}
-	keepLive := settings.BackgroundClusterLimit
+	totalLive := settings.LiveClusterLimit
 	preferences.BackgroundClusters = &settingsBackgroundClusters{
-		KeepLive:      &keepLive,
+		TotalLive:     &totalLive,
 		MemoryPercent: settings.BackgroundClusterMemoryPercent,
 	}
 	preferences.ObjPanelLogs = &settingsObjPanelLogs{

@@ -8,7 +8,7 @@ import (
 func TestGovernorPolicyAssign(t *testing.T) {
 	cases := []struct {
 		name            string
-		keepWarm        int
+		keepLive        int
 		mru             []string
 		visible         map[string]bool
 		pausedForMemory map[string]bool
@@ -16,43 +16,48 @@ func TestGovernorPolicyAssign(t *testing.T) {
 	}{
 		{
 			name: "single visible cluster is foreground",
-			mru:  []string{"a"}, visible: map[string]bool{"a": true}, keepWarm: 2,
+			mru:  []string{"a"}, visible: map[string]bool{"a": true}, keepLive: 3,
 			want: map[string]ResourceTier{"a": TierForeground},
 		},
 		{
-			name: "warm budget keeps the next N background, rest cold",
-			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true}, keepWarm: 2,
+			name: "the count includes the cluster in view, rest cold",
+			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true}, keepLive: 3,
 			want: map[string]ResourceTier{"a": TierForeground, "b": TierBackground, "c": TierBackground, "d": TierCold},
 		},
 		{
-			name: "visible anywhere in MRU is still foreground; warm counts non-visible",
-			mru:  []string{"b", "a", "c"}, visible: map[string]bool{"a": true}, keepWarm: 1,
+			name: "a cluster in view takes its place wherever it is in the order",
+			mru:  []string{"b", "a", "c"}, visible: map[string]bool{"a": true}, keepLive: 2,
 			want: map[string]ResourceTier{"b": TierBackground, "a": TierForeground, "c": TierCold},
 		},
 		{
+			name: "a second window takes a place, it does not add one",
+			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true, "b": true}, keepLive: 3,
+			want: map[string]ResourceTier{"a": TierForeground, "b": TierForeground, "c": TierBackground, "d": TierCold},
+		},
+		{
+			name: "clusters in view stay live beyond the count",
+			mru:  []string{"a", "b", "c"}, visible: map[string]bool{"a": true, "c": true}, keepLive: 1,
+			want: map[string]ResourceTier{"a": TierForeground, "b": TierCold, "c": TierForeground},
+		},
+		{
+			name: "with none in view, as on Global, the latest ones fill the count",
+			mru:  []string{"a", "b", "c", "d"}, visible: nil, keepLive: 3,
+			want: map[string]ResourceTier{"a": TierBackground, "b": TierBackground, "c": TierBackground, "d": TierCold},
+		},
+		{
 			name: "a cluster paused for memory keeps its place, so no older one takes it",
-			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true}, keepWarm: 2, pausedForMemory: map[string]bool{"c": true},
+			mru:  []string{"a", "b", "c", "d"}, visible: map[string]bool{"a": true}, keepLive: 3, pausedForMemory: map[string]bool{"c": true},
 			want: map[string]ResourceTier{"a": TierForeground, "b": TierBackground, "c": TierCold, "d": TierCold},
 		},
 		{
-			name: "keepWarm zero demotes every non-visible cluster",
-			mru:  []string{"a", "b", "c"}, visible: map[string]bool{"a": true}, keepWarm: 0,
+			name: "zero leaves only the clusters in view",
+			mru:  []string{"a", "b", "c"}, visible: map[string]bool{"a": true}, keepLive: 0,
 			want: map[string]ResourceTier{"a": TierForeground, "b": TierCold, "c": TierCold},
-		},
-		{
-			name: "no visible cluster (e.g. app blurred): all subject to the warm budget",
-			mru:  []string{"a", "b", "c"}, visible: nil, keepWarm: 1,
-			want: map[string]ResourceTier{"a": TierBackground, "b": TierCold, "c": TierCold},
-		},
-		{
-			name: "every cluster visible in a peer window remains foreground",
-			mru:  []string{"a", "b", "c"}, visible: map[string]bool{"a": true, "c": true}, keepWarm: 0,
-			want: map[string]ResourceTier{"a": TierForeground, "b": TierCold, "c": TierForeground},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := GovernorPolicy{KeepWarm: c.keepWarm}.Assign(c.mru, c.visible, c.pausedForMemory)
+			got := GovernorPolicy{KeepLive: c.keepLive}.Assign(c.mru, c.visible, c.pausedForMemory)
 			if !reflect.DeepEqual(got, c.want) {
 				t.Fatalf("Assign(%v, %v, paused=%v) =\n  %v\nwant\n  %v", c.mru, c.visible, c.pausedForMemory, got, c.want)
 			}

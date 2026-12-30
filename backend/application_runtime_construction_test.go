@@ -56,7 +56,7 @@ func TestOwnerConstructorsRejectIncompleteDependencyGraphs(t *testing.T) {
 			NodeMaintenanceStore: fixture.NodeMaintenanceStore,
 			SettingsBridge: newRefreshSettingBridge(
 				preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs,
-				preferenceschema.DefaultBackgroundClusterLimit, preferenceschema.DefaultBackgroundClusterMemoryPercent,
+				preferenceschema.DefaultLiveClusterLimit, preferenceschema.DefaultBackgroundClusterMemoryPercent,
 			),
 		}
 	}

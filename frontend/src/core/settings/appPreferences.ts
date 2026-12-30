@@ -705,11 +705,11 @@ export const setPermissionSSRRFetchConcurrency = (limit: number): void => {
   );
 };
 
-export const setBackgroundClusterLimit = (limit: number): void => {
-  const normalized = repairPreferenceValue('backgroundClusterLimit', limit);
+export const setLiveClusterLimit = (limit: number): void => {
+  const normalized = repairPreferenceValue('liveClusterLimit', limit);
   commitPreferenceMutation(
-    'Failed to persist background cluster limit:',
-    singlePreferenceMutation('backgroundClusterLimit', normalized)
+    'Failed to persist live cluster limit:',
+    singlePreferenceMutation('liveClusterLimit', normalized)
   );
 };
 

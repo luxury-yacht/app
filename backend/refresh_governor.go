@@ -141,7 +141,8 @@ func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 }
 
 // SetWindowVisibleCluster records one peer window's foreground demand. Multiple
-// windows may therefore keep different clusters in the Foreground tier.
+// windows may therefore keep different clusters in the Foreground tier. A window that
+// shows no cluster, such as one on Global, reports an empty ID.
 func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string) {
 	windowID = strings.TrimSpace(windowID)
 	clusterID = strings.TrimSpace(clusterID)
@@ -150,31 +151,33 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string)
 	}
 	a.governorMu.Lock()
 	a.ensureGovernorStateLocked()
-	if clusterID == "" {
-		_, existed := a.governorWindows[windowID]
-		if existed {
-			delete(a.governorWindows, windowID)
-			a.clusterWorkspace.markClusterWorkspaceChanged()
-		}
-		a.governorMu.Unlock()
-		if existed {
-			a.reconcileGovernor()
-		}
-		return
-	}
-	if len(a.governorWindows) == 0 && a.governorVisible != "" {
-		a.governorVisible = ""
-		a.clusterWorkspace.markClusterWorkspaceChanged()
-	}
-	if a.governorWindows[windowID] != clusterID {
+	// The default stands in only until a window reports.
+	a.setGovernorVisibleLocked("")
+	if previous, reported := a.governorWindows[windowID]; !reported || previous != clusterID {
+		a.leaveWindowClusterLocked(windowID)
 		a.governorWindows[windowID] = clusterID
 		a.clusterWorkspace.markClusterWorkspaceChanged()
 	}
-	a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	if clusterID != "" {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	}
 	a.governorMu.Unlock()
 
 	a.reconcileGovernor()
-	a.clusterRuntime.replayClusterLifecycle(clusterID)
+	if clusterID != "" {
+		a.clusterRuntime.replayClusterLifecycle(clusterID)
+	}
+}
+
+// leaveWindowClusterLocked ends a window's foreground demand. The window showed its
+// cluster until now, however long ago it switched to it, so the cluster was viewed last.
+// The caller holds governorMu.
+func (a *RefreshCoordinator) leaveWindowClusterLocked(windowID string) {
+	if clusterID := a.governorWindows[windowID]; clusterID != "" {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+		a.clusterWorkspace.markClusterWorkspaceChanged()
+	}
+	delete(a.governorWindows, windowID)
 }
 
 // releaseWorkspaceWindowForeground removes a closed window's foreground demand.
@@ -187,15 +190,9 @@ func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	}
 	a.governorMu.Lock()
 	a.ensureGovernorStateLocked()
-	_, existed := a.governorWindows[windowID]
-	if existed {
-		delete(a.governorWindows, windowID)
-		a.clusterWorkspace.markClusterWorkspaceChanged()
-	}
+	a.leaveWindowClusterLocked(windowID)
 	a.governorMu.Unlock()
-	if existed {
-		a.reconcileGovernorSoon()
-	}
+	a.reconcileGovernorSoon()
 }
 
 func (a *RefreshCoordinator) visibleClustersLocked() map[string]bool {

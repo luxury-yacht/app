@@ -294,7 +294,7 @@ func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
 	server.answers.Store(true)
 	f.pointAt("paused", server.Server)
 	f.allowPausing()
-	f.keepLive(1)
+	f.keepLive(2)
 	require.Nil(t, f.open("visible", "background", "paused"))
 	f.requireServed("paused")
 	f.settle()
@@ -339,6 +339,53 @@ func TestClusterStaysLiveWhileItsPanelWindowIsOpen(t *testing.T) {
 	f.Workspace.ReleaseWorkspaceWindow("panel-1")
 	require.NoError(t, f.Workspace.ReleasePanelCluster("panel-1"))
 	require.Eventually(t, paused(windowed), 5*time.Second, time.Millisecond)
+}
+
+// The cluster a closing window showed was viewed last, but it closes with its tab. It must
+// not take the place of a cluster that another window keeps.
+func TestClosingAWindowPausesNoClusterForOneThatCloses(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "visible", "background", "closing")
+	f.allowPausing()
+	f.keepLive(3)
+	require.Nil(t, f.open("visible", "background"))
+	require.Nil(t, f.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "app-b", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{f.tab("closing")},
+		VisibleClusterID: clusterIDOf(f.tab("closing")),
+	}).Error)
+	for _, name := range []string{"visible", "background", "closing"} {
+		f.requireServed(name)
+	}
+	for _, name := range []string{"background", "visible"} {
+		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
+	}
+	f.settle()
+	pausing := func() bool {
+		f.Refresh.governorMu.Lock()
+		defer f.Refresh.governorMu.Unlock()
+		return f.Refresh.governorPlanned[clusterIDOf(f.tab("background"))] == system.TierCold
+	}
+	require.False(t, pausing())
+
+	// The tabs of the closed window wait behind other work.
+	busy, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = f.Workspace.runOrderedSelectionMutation("other-work", func(*selectionMutation) error {
+			close(busy)
+			<-release
+			return nil
+		})
+	}()
+	<-busy
+	go func() {
+		defer close(closed)
+		f.Workspace.ReleaseWorkspaceWindow("app-b")
+	}()
+	require.Eventually(t, func() bool { return f.Refresh.visibleClusterForWindow("app-b") == "" }, 2*time.Second, time.Millisecond)
+	require.Never(t, pausing, 100*time.Millisecond, time.Millisecond)
+	close(release)
+	<-closed
+	require.Eventually(t, func() bool { return f.clients("closing") == nil }, 2*time.Second, time.Millisecond)
+	require.Never(t, pausing, 100*time.Millisecond, time.Millisecond)
 }
 
 // Windows show when a paused cluster's data stopped updating, whether they learn it from

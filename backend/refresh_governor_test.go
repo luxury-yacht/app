@@ -199,11 +199,11 @@ func (r *recordingGovernorExecutor) teardown(clusterID string) bool {
 
 // governorTestApp returns an app whose open-cluster set is exactly the supplied
 // live cluster runtimes, with the governor initialised and a known visible cluster.
-func governorTestApp(t *testing.T, selections []kubeconfigSelection, keepWarm int) (*workspaceCoordinatorTestFixture, []string) {
+func governorTestApp(t *testing.T, selections []kubeconfigSelection, keepLive int) (*workspaceCoordinatorTestFixture, []string) {
 	t.Helper()
 	app := newWorkspaceCoordinatorTestFixture(t)
 	app.Refresh.initGovernor()
-	app.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: keepWarm}
+	app.Refresh.governorPolicy = system.GovernorPolicy{KeepLive: keepLive}
 
 	// Register discovery metadata first so clusterMetaForSelection derives the same
 	// stable IDs as the runtime entries consumed by RefreshCoordinator.
@@ -237,7 +237,7 @@ func TestReconcileGovernorColdStartTiers(t *testing.T) {
 		{Path: "/p/b", Context: "b"},
 		{Path: "/p/c", Context: "c"},
 	}
-	app, ids := governorTestApp(t, selections, 1) // keepWarm=1
+	app, ids := governorTestApp(t, selections, 2)
 	a, b, c := ids[0], ids[1], ids[2]
 
 	// Visible = a, MRU = [a,b,c]. Nothing applied yet (cold start).
@@ -553,7 +553,7 @@ func TestReconcileGovernorIdempotentNoOp(t *testing.T) {
 		{Path: "/p/a", Context: "a"},
 		{Path: "/p/b", Context: "b"},
 	}
-	app, ids := governorTestApp(t, selections, 1)
+	app, ids := governorTestApp(t, selections, 2)
 	a, b := ids[0], ids[1]
 
 	app.Refresh.governorVisible = a
@@ -623,7 +623,7 @@ func TestReconcileGovernorPromotionKeepsBothWarmClustersRunning(t *testing.T) {
 		{Path: "/p/a", Context: "a"},
 		{Path: "/p/b", Context: "b"},
 	}
-	app, ids := governorTestApp(t, selections, 1)
+	app, ids := governorTestApp(t, selections, 2)
 	a, b := ids[0], ids[1]
 
 	// Switch visible from a to b. b was Background, a was Foreground.
@@ -640,7 +640,7 @@ func TestReconcileGovernorPromotionKeepsBothWarmClustersRunning(t *testing.T) {
 	// Promotion/demotion changes tiers without tying metrics demand to visibility.
 	require.True(t, exec.ensured[b], "new visible cluster stays running")
 	require.True(t, exec.ensured[a], "old visible cluster stays warm")
-	require.Empty(t, exec.tornDown, "keepWarm=1 keeps both warm")
+	require.Empty(t, exec.tornDown, "both fit the count")
 }
 
 func TestGovernorTierTransitionDoesNotOverrideLeaseDrivenMetricsDemand(t *testing.T) {
@@ -768,11 +768,11 @@ func TestMemoryThresholdPausesOnlyTheClustersViewedLongestAgo(t *testing.T) {
 		mib      []uint64
 		live     []int
 	}{
-		"everything fits":                         {3, []uint64{300, 300, 300, 50}, []int{0, 1, 2, 3}},
-		"one too many":                            {3, []uint64{300, 300, 300, 300}, []int{0, 1, 2}},
-		"two too many":                            {4, []uint64{300, 300, 300, 300, 300}, []int{0, 1, 2}},
-		"the cluster in view is never paused":     {2, []uint64{1500, 300, 300}, []int{0}},
-		"one past the count does not take a slot": {2, []uint64{400, 400, 400, 100}, []int{0, 1}},
+		"everything fits":                         {4, []uint64{300, 300, 300, 50}, []int{0, 1, 2, 3}},
+		"one too many":                            {4, []uint64{300, 300, 300, 300}, []int{0, 1, 2}},
+		"two too many":                            {5, []uint64{300, 300, 300, 300, 300}, []int{0, 1, 2}},
+		"the cluster in view is never paused":     {3, []uint64{1500, 300, 300}, []int{0}},
+		"one past the count does not take a slot": {3, []uint64{400, 400, 400, 100}, []int{0, 1}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newMemoryThresholdFixture(t, tc.keepLive, tc.mib...)
@@ -783,7 +783,7 @@ func TestMemoryThresholdPausesOnlyTheClustersViewedLongestAgo(t *testing.T) {
 }
 
 func TestClusterPausedForMemoryReturnsWhenOpened(t *testing.T) {
-	f := newMemoryThresholdFixture(t, 2, 400, 400, 400)
+	f := newMemoryThresholdFixture(t, 3, 400, 400, 400)
 	f.settle()
 	require.Equal(t, []int{0, 1}, f.live())
 
@@ -794,7 +794,7 @@ func TestClusterPausedForMemoryReturnsWhenOpened(t *testing.T) {
 }
 
 func TestClusterPausedForMemoryReturnsWhenAnotherCloses(t *testing.T) {
-	f := newMemoryThresholdFixture(t, 2, 400, 400, 400)
+	f := newMemoryThresholdFixture(t, 3, 400, 400, 400)
 	f.settle()
 
 	f.close(1)
@@ -812,7 +812,7 @@ func TestChangedBackgroundClusterSettingsApplyWhileRunning(t *testing.T) {
 		return AppPreferenceChange{Key: preferenceschema.KeyBackgroundClusterMemoryPercent, Value: value}
 	}
 	count := func(value int) AppPreferenceChange {
-		return AppPreferenceChange{Key: preferenceschema.KeyBackgroundClusterLimit, Value: value}
+		return AppPreferenceChange{Key: preferenceschema.KeyLiveClusterLimit, Value: value}
 	}
 	for name, tc := range map[string]struct {
 		change AppPreferenceChange
@@ -821,12 +821,12 @@ func TestChangedBackgroundClusterSettingsApplyWhileRunning(t *testing.T) {
 		"a higher threshold fits another":   {percent(75), []int{0, 1}},
 		"the same threshold":                {percent(25), []int{0}},
 		"another setting":                   {AppPreferenceChange{Key: preferenceschema.KeyDefaultTablePageSize, Value: 100}, []int{0}},
-		"a higher count, but still no room": {count(3), []int{0}},
+		"a higher count, but still no room": {count(4), []int{0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setTestConfigEnv(t)
-			f := newMemoryThresholdFixture(t, 2, third, third, third)
-			require.NoError(t, updatePreferences(f.Preferences, count(2), percent(25)))
+			f := newMemoryThresholdFixture(t, 3, third, third, third)
+			require.NoError(t, updatePreferences(f.Preferences, count(3), percent(25)))
 			f.applyChangedLimits()
 			f.settle()
 			require.Equal(t, []int{0}, f.live())
@@ -841,8 +841,8 @@ func TestChangedBackgroundClusterSettingsApplyWhileRunning(t *testing.T) {
 
 func TestLoweringTheCountPausesClustersThatNoLongerFit(t *testing.T) {
 	setTestConfigEnv(t)
-	f := newMemoryThresholdFixture(t, 3, 100, 100, 100, 100)
-	require.NoError(t, updatePreferences(f.Preferences, AppPreferenceChange{Key: preferenceschema.KeyBackgroundClusterLimit, Value: 0}))
+	f := newMemoryThresholdFixture(t, 4, 100, 100, 100, 100)
+	require.NoError(t, updatePreferences(f.Preferences, AppPreferenceChange{Key: preferenceschema.KeyLiveClusterLimit, Value: 0}))
 	require.Equal(t, []int{0, 1, 2, 3}, f.live(), "saving must not wait for clusters to pause")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -860,7 +860,7 @@ func TestLoweringTheCountPausesClustersThatNoLongerFit(t *testing.T) {
 // A cluster is still loading when it is chosen, so it frees nothing yet. Pausing the
 // next one instead would pause clusters that fit.
 func TestMemoryThresholdWaitsForTheClusterItIsPausing(t *testing.T) {
-	f := newMemoryThresholdFixture(t, 2, 400, 400, 400)
+	f := newMemoryThresholdFixture(t, 3, 400, 400, 400)
 	loading := f.startLoading(f.ids[2])
 
 	f.settle()
@@ -886,7 +886,7 @@ func TestGarbageDoesNotPauseClustersThatFit(t *testing.T) {
 		"over, but nothing can be paused": {600, []uint64{1500}, []int{0}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newMemoryThresholdFixture(t, 2, tc.mib...)
+			f := newMemoryThresholdFixture(t, 3, tc.mib...)
 			garbage, collected := tc.garbageMiB<<20, false
 			f.Refresh.sampleGovernorMemory(
 				func() uint64 { return f.inUse() + garbage },
@@ -1059,7 +1059,7 @@ func TestSeedAfterWindowReportLeavesForegroundToTheWindow(t *testing.T) {
 		{Path: "/p/c", Context: "c"},
 		{Path: "/p/d", Context: "d"},
 	}
-	app, ids := governorTestApp(t, selections, 2)
+	app, ids := governorTestApp(t, selections, 3)
 	a, b, c, d := ids[0], ids[1], ids[2], ids[3]
 
 	app.Refresh.SetWindowVisibleCluster("workspace-1", a)
@@ -1068,15 +1068,12 @@ func TestSeedAfterWindowReportLeavesForegroundToTheWindow(t *testing.T) {
 		app.Refresh.SetWindowVisibleCluster("workspace-1", id)
 	}
 
-	app.Refresh.governorMu.Lock()
-	planned := maps.Clone(app.Refresh.governorPlanned)
-	app.Refresh.governorMu.Unlock()
 	require.Equal(t, map[string]system.ResourceTier{
 		a: system.TierCold,
 		b: system.TierBackground,
 		c: system.TierBackground,
 		d: system.TierForeground,
-	}, planned)
+	}, plannedTiers(app))
 }
 
 // On relaunch the restored clusters seed the governor before any window
@@ -1107,6 +1104,62 @@ func TestSeedBeforeWindowReportHandsForegroundToTheWindow(t *testing.T) {
 	require.Equal(t, []string{b}, plannedForeground())
 	app.Refresh.SetWindowVisibleCluster("workspace-1", a)
 	require.Equal(t, []string{a}, plannedForeground())
+}
+
+// A window can stay on one cluster while another window visits several. The cluster it then
+// leaves was viewed last, so it is not the one to pause.
+func TestClusterAWindowJustLeftStaysLive(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keepLive int
+		leave    func(r *RefreshCoordinator, next string)
+	}{
+		"for another cluster": {3, func(r *RefreshCoordinator, next string) { r.SetWindowVisibleCluster("workspace-2", next) }},
+		"for Global":          {2, func(r *RefreshCoordinator, _ string) { r.SetWindowVisibleCluster("workspace-2", "") }},
+		"by closing the window": {2, func(r *RefreshCoordinator, _ string) {
+			r.releaseWorkspaceWindowForeground("workspace-2")
+			r.reconcileGovernor()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, ids := governorTestApp(t, []kubeconfigSelection{
+				{Path: "/p/left", Context: "left"},
+				{Path: "/p/older", Context: "older"},
+				{Path: "/p/visible", Context: "visible"},
+				{Path: "/p/next", Context: "next"},
+			}, tc.keepLive)
+			left, older, visible, next := ids[0], ids[1], ids[2], ids[3]
+			app.Refresh.SetWindowVisibleCluster("workspace-2", left)
+			app.Refresh.SetWindowVisibleCluster("workspace-1", older)
+			app.Refresh.SetWindowVisibleCluster("workspace-1", visible)
+
+			tc.leave(app.Refresh, next)
+
+			planned := plannedTiers(app)
+			require.Equal(t, system.TierBackground, planned[left])
+			require.Equal(t, system.TierCold, planned[older])
+		})
+	}
+}
+
+// A window on Global shows no cluster. That is a report too: loading a cluster must not
+// put one in view by default, as it does before any window has reported.
+func TestNoClusterIsInViewWhileTheOnlyWindowShowsGlobal(t *testing.T) {
+	app, ids := governorTestApp(t, []kubeconfigSelection{
+		{Path: "/p/a", Context: "a"},
+		{Path: "/p/b", Context: "b"},
+	}, 0)
+	app.Refresh.SetWindowVisibleCluster("workspace-1", ids[0])
+	app.Refresh.SetWindowVisibleCluster("workspace-1", "")
+
+	app.Refresh.seedGovernorFromOpenClusters()
+
+	require.Equal(t, map[string]system.ResourceTier{ids[0]: system.TierCold, ids[1]: system.TierCold}, plannedTiers(app))
+}
+
+func plannedTiers(app *workspaceCoordinatorTestFixture) map[string]system.ResourceTier {
+	app.Refresh.governorMu.Lock()
+	defer app.Refresh.governorMu.Unlock()
+	return maps.Clone(app.Refresh.governorPlanned)
 }
 
 func TestSetVisibleClusterReplaysCurrentLifecycleState(t *testing.T) {

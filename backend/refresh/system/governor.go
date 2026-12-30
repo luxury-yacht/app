@@ -35,26 +35,32 @@ func (t ResourceTier) String() string {
 // inputs — independent of the subsystem build/teardown wiring — is what makes the
 // memory policy unit-testable on its own; the wiring layer just applies the result.
 type GovernorPolicy struct {
-	// KeepWarm is the maximum number of non-visible clusters kept in Background (warm).
-	// Beyond it, clusters go Cold.
-	KeepWarm int
+	// KeepLive is how many clusters stay live in all. Those in view come first and stay
+	// live beyond it. The most recently viewed others fill what is left as Background, and
+	// the rest go Cold.
+	KeepLive int
 }
 
 // Assign returns the desired tier for each open cluster. `mru` lists the open clusters
 // in most-recently-visible-first order; `visible` contains every cluster currently
 // shown by at least one peer window (always Foreground if open). `pausedForMemory` contains
-// the clusters that were paused to free memory. One still takes its place in the warm
-// budget: an older cluster would otherwise load in its place and use that memory again.
+// the clusters that were paused to free memory. One still takes its place in the count:
+// an older cluster would otherwise load in its place and use that memory again.
 func (p GovernorPolicy) Assign(mru []string, visible, pausedForMemory map[string]bool) map[string]ResourceTier {
 	out := make(map[string]ResourceTier, len(mru))
-	background := 0
+	taken := 0
+	for _, id := range mru {
+		if visible[id] {
+			taken++
+		}
+	}
 	for _, id := range mru {
 		if visible[id] {
 			out[id] = TierForeground
 			continue
 		}
-		background++
-		if background <= p.KeepWarm && !pausedForMemory[id] {
+		taken++
+		if taken <= p.KeepLive && !pausedForMemory[id] {
 			out[id] = TierBackground
 		} else {
 			out[id] = TierCold

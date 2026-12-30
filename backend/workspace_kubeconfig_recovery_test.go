@@ -139,7 +139,7 @@ func (f *kubeconfigRecoveryFixture) allowPausing() {
 // settings, which would replace a limit set on the governor itself.
 func (f *kubeconfigRecoveryFixture) keepLive(count int) {
 	f.t.Helper()
-	require.NoError(f.t, updatePreference(f.Preferences, preferenceschema.KeyBackgroundClusterLimit, count))
+	require.NoError(f.t, updatePreference(f.Preferences, preferenceschema.KeyLiveClusterLimit, count))
 }
 
 // idle reports whether no cluster has any work.

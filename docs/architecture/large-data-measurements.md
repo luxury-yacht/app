@@ -129,7 +129,7 @@ Time from switching to a cluster until an object created just before the switch 
 | 10,229 Pods, 150 ms added to each request | about 0.1 s | 3.3-3.9 s |
 | 1,049 Pods, 150 ms added to each request | not measured | 2.6-3.6 s |
 
-Background clusters under the default settings (2 clusters, 25% of memory), with a pretend
+Background clusters under the default settings (2 in the background, 25% of memory), with a pretend
 memory size. "In use" is the Go heap after a collection, about 1.3-1.5 times the live data:
 
 | Computer | Open | Background clusters | In use |

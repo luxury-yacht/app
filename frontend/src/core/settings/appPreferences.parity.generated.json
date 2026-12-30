@@ -412,52 +412,52 @@
       "repaired": 256
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": null,
-      "repaired": 2
+      "repaired": 3
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": 0,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": -1,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": "x",
-      "repaired": 2
+      "repaired": 3
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": 0.5,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": 0.9,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": -0.5,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": -10.7,
       "repaired": 0
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": 100,
       "repaired": 100
     },
     {
-      "key": "backgroundClusterLimit",
+      "key": "liveClusterLimit",
       "input": 101,
       "repaired": 100
     },

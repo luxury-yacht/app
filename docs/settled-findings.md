@@ -74,6 +74,8 @@ are in [product decisions](product-decisions.md).
 - **Memory tiering (governor, spill, Cold mmap serving):** measured on 2026-12-29
   ([numbers](architecture/large-data-measurements.md#memory-of-open-clusters)). Both limits
   are user settings. 25% of the computer's memory is a judgment, not a measured optimum.
+  The count covers every live cluster: counting only background ones let the total grow with
+  each window, and kept a cluster live that Global hides.
   Pausing every background cluster was turned down: a switch then waits 1-4 s for current
   data. Pausing by full teardown frees nearly all of a cluster's memory, but it is a much
   larger change and loses rows while a cluster is unreachable.

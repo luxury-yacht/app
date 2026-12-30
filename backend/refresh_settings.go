@@ -31,7 +31,7 @@ func (r *RefreshCoordinator) SetMetricsRefreshInterval(intervalMs int) {
 	}
 }
 
-// SetBackgroundClusterLimits sets how many clusters stay live without being in view, and
+// SetBackgroundClusterLimits sets how many clusters stay live, those in view included, and
 // the share of the computer's memory above which they are paused. A changed limit gives
 // the clusters that were paused to free memory another chance.
 func (r *RefreshCoordinator) SetBackgroundClusterLimits(keepLive, memoryPercent int) {
@@ -48,9 +48,9 @@ func (r *RefreshCoordinator) SetBackgroundClusterLimits(keepLive, memoryPercent 
 	budget := memory / 100 * uint64(memoryPercent)
 
 	r.governorMu.Lock()
-	changed := keepLive != r.governorPolicy.KeepWarm || budget != r.governorBudget
+	changed := keepLive != r.governorPolicy.KeepLive || budget != r.governorBudget
 	if changed {
-		r.governorPolicy.KeepWarm = keepLive
+		r.governorPolicy.KeepLive = keepLive
 		r.governorBudget = budget
 		clear(r.governorPausedForMemory)
 	}

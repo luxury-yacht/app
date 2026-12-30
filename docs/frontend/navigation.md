@@ -13,8 +13,8 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
   launch and on import (`saved_data_migration.go`), never in the live route union.
 - The Global tab shows only while more than one cluster is open. Below two, the shell
   exits Global and restores the foreground cluster's route.
-- Entering Global keeps the foreground kubeconfig. Choosing a cluster exits Global
-  before activating it. Close does nothing on Global, because it would close the
+- Entering Global keeps the foreground kubeconfig, but reports no cluster in view, so the
+  backend may pause that cluster. Choosing a cluster exits Global before activating it. Close does nothing on Global, because it would close the
   foreground cluster that Global hides.
 - A link from Global prepares the target cluster's route and sidebar selection, exits
   Global, and only then activates the kubeconfig.

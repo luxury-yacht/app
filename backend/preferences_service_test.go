@@ -119,7 +119,7 @@ func TestEnsureLoadedCoalescesConcurrentStartupFallbackAndPublishesAfterDefaultP
 	require.Equal(t, []int{defaults.ObjPanelLogsTargetGlobalLimit}, refresh.globalLimits)
 	require.Equal(t, [][2]int{{defaults.KubernetesClientQPS, defaults.KubernetesClientBurst}}, cluster.values)
 	require.Equal(t, []int{defaults.MetricsRefreshIntervalMs}, refresh.metrics)
-	require.Equal(t, [][2]int{{defaults.BackgroundClusterLimit, defaults.BackgroundClusterMemoryPercent}}, refresh.background)
+	require.Equal(t, [][2]int{{defaults.LiveClusterLimit, defaults.BackgroundClusterMemoryPercent}}, refresh.background)
 }
 
 func TestEnsureLoadedFailureInstallsNothingAndCanRetry(t *testing.T) {

@@ -309,7 +309,7 @@ func TestReconcileGovernorPublishesForegroundPlanBeforeStartingCatalog(t *testin
 
 func TestReconcileGovernorPublishesColdPlanBeforeTeardownStarts(t *testing.T) {
 	app, target := catalogLifecycleTestApp(t, system.TierBackground, false)
-	app.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 0}
+	app.Refresh.governorPolicy = system.GovernorPolicy{KeepLive: 0}
 	app.Refresh.governorMRU = []string{target.meta.ID}
 
 	app.Refresh.reconcileGovernorWith(&catalogStartingGovernorExecutor{app: app, target: target})

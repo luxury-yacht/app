@@ -68,7 +68,7 @@ const (
 	KeyKubernetesClientQPS                      = "kubernetesClientQPS"
 	KeyKubernetesClientBurst                    = "kubernetesClientBurst"
 	KeyPermissionSSRRFetchConcurrency           = "permissionSSRRFetchConcurrency"
-	KeyBackgroundClusterLimit                   = "backgroundClusterLimit"
+	KeyLiveClusterLimit                         = "liveClusterLimit"
 	KeyBackgroundClusterMemoryPercent           = "backgroundClusterMemoryPercent"
 	KeyObjPanelLogsBufferMaxSize                = "objPanelLogsBufferMaxSize"
 	KeyObjPanelLogsAPITimestampFormat           = "objPanelLogsApiTimestampFormat"
@@ -117,9 +117,9 @@ const (
 	MinPermissionSSRRFetchConcurrency     = 1
 	MaxPermissionSSRRFetchConcurrency     = config.PermissionSSRRFetchConcurrency * 8
 
-	DefaultBackgroundClusterLimit         = config.GovernorKeepWarm
-	MinBackgroundClusterLimit             = 0
-	MaxBackgroundClusterLimit             = 100
+	DefaultLiveClusterLimit               = config.GovernorKeepLive
+	MinLiveClusterLimit                   = 0
+	MaxLiveClusterLimit                   = 100
 	DefaultBackgroundClusterMemoryPercent = config.GovernorMemoryPercent
 	MinBackgroundClusterMemoryPercent     = 10
 	MaxBackgroundClusterMemoryPercent     = 75
@@ -226,7 +226,7 @@ var preferences = []Preference{
 	ranged(KeyKubernetesClientBurst, DefaultKubernetesClientBurst, MinKubernetesClientBurst, MaxKubernetesClientBurst, NonPositiveDefault),
 	ranged(KeyPermissionSSRRFetchConcurrency, DefaultPermissionSSRRFetchConcurrency, MinPermissionSSRRFetchConcurrency, MaxPermissionSSRRFetchConcurrency, NonPositiveDefault),
 	// Zero keeps no background cluster live.
-	ranged(KeyBackgroundClusterLimit, DefaultBackgroundClusterLimit, MinBackgroundClusterLimit, MaxBackgroundClusterLimit, NonPositiveClamp),
+	ranged(KeyLiveClusterLimit, DefaultLiveClusterLimit, MinLiveClusterLimit, MaxLiveClusterLimit, NonPositiveClamp),
 	ranged(KeyBackgroundClusterMemoryPercent, DefaultBackgroundClusterMemoryPercent, MinBackgroundClusterMemoryPercent, MaxBackgroundClusterMemoryPercent, NonPositiveDefault),
 	ranged(KeyObjPanelLogsBufferMaxSize, DefaultObjPanelLogsBufferMaxSize, MinObjPanelLogsBufferMaxSize, MaxObjPanelLogsBufferMaxSize, NonPositiveDefault),
 	{Key: KeyObjPanelLogsAPITimestampFormat, Type: String, Default: DefaultObjPanelLogsAPITimestampFormat, Validation: ValidationDayjsFormat},

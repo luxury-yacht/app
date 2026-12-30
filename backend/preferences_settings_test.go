@@ -1367,11 +1367,11 @@ func TestBackgroundClusterSettingsFromFile(t *testing.T) {
 		preferences        string
 		keepLive, memoryPc float64
 	}{
-		"older file":            {`{}`, 2, 25},
-		"memory only":           {`{"backgroundClusters":{"memoryPercent":40}}`, 2, 40},
-		"zero clusters":         {`{"backgroundClusters":{"keepLive":0}}`, 0, 25},
-		"below what can be":     {`{"backgroundClusters":{"keepLive":-3,"memoryPercent":1}}`, 0, 10},
-		"more than what can be": {`{"backgroundClusters":{"keepLive":5000,"memoryPercent":100}}`, 100, 75},
+		"older file":            {`{}`, 3, 25},
+		"memory only":           {`{"backgroundClusters":{"memoryPercent":40}}`, 3, 40},
+		"zero clusters":         {`{"backgroundClusters":{"totalLive":0}}`, 0, 25},
+		"below what can be":     {`{"backgroundClusters":{"totalLive":-3,"memoryPercent":1}}`, 0, 10},
+		"more than what can be": {`{"backgroundClusters":{"totalLive":5000,"memoryPercent":100}}`, 100, 75},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setTestConfigEnv(t)
@@ -1388,7 +1388,7 @@ func TestBackgroundClusterSettingsFromFile(t *testing.T) {
 				require.NoError(t, err)
 				var fields map[string]any
 				require.NoError(t, json.Unmarshal(data, &fields))
-				return map[string]any{"count": fields["backgroundClusterLimit"], "percent": fields["backgroundClusterMemoryPercent"]}
+				return map[string]any{"count": fields["liveClusterLimit"], "percent": fields["backgroundClusterMemoryPercent"]}
 			}
 			want := map[string]any{"count": tc.keepLive, "percent": tc.memoryPc}
 			require.Equal(t, want, served())
@@ -1436,7 +1436,7 @@ func TestSettingsEffectDispatcherAppliesEveryRoute(t *testing.T) {
 	settings.ObjPanelLogsTargetPerScopeLimit = 77
 	settings.ObjPanelLogsTargetGlobalLimit = 2
 	settings.MetricsRefreshIntervalMs = 6789
-	settings.BackgroundClusterLimit = 7
+	settings.LiveClusterLimit = 7
 	settings.BackgroundClusterMemoryPercent = 40
 	app.Preferences.effects.Dispatch(settings, settingsSideEffects{
 		errorReporting:             true,
@@ -1459,7 +1459,7 @@ func TestSettingsEffectDispatcherAppliesEveryRoute(t *testing.T) {
 	require.Equal(t, []time.Duration{6789 * time.Millisecond}, metricsPoller.recordedIntervals())
 	memory, err := systemmemory.Total()
 	require.NoError(t, err)
-	require.Equal(t, 7, app.Refresh.governorPolicy.KeepWarm)
+	require.Equal(t, 7, app.Refresh.governorPolicy.KeepLive)
 	require.Equal(t, memory/100*40, app.Refresh.governorBudget)
 
 	require.NotNil(t, app.Refresh.containerLogsTargetLimiter)

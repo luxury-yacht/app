@@ -27,6 +27,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -146,7 +147,8 @@ interface NavigationStateProviderProps {
 }
 
 const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ children }) => {
-  const { selectedClusterId, selectedClusterIds, managedClusterIds } = useKubeconfig();
+  const { selectedClusterId, selectedClusterIds, managedClusterIds, setShowingGlobal } =
+    useKubeconfig();
   // Keep navigation state scoped per cluster tab to avoid cross-tab state bleed.
   const [navigationStateByCluster, setNavigationStateByCluster] = useState<
     Record<string, NavigationTabState>
@@ -163,6 +165,12 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
   } = activeState;
   const resolvedWorkspace = resolveNavigationWorkspace(workspace, selectedClusterIds.length);
   const viewType: ViewType = resolvedWorkspace === 'global' ? 'global' : activeClusterViewType;
+
+  // Before the views' own effects, so that a cluster that comes back into view holds
+  // their requests until the backend serves it.
+  useLayoutEffect(() => {
+    setShowingGlobal(resolvedWorkspace === 'global');
+  }, [resolvedWorkspace, setShowingGlobal]);
 
   // Keep a ref to the latest navigation state map for stable callback access.
   const navigationStateByClusterRef = useRef(navigationStateByCluster);

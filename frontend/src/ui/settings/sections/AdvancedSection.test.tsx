@@ -136,8 +136,8 @@ describe('AdvancedSection', () => {
         { label: 'Client burst allowance', typed: '20000', value: 10000 },
         { label: 'SSRR concurrency', typed: '12', value: 12 },
         // Zero is a choice here: it pauses every cluster that is not in view.
-        { label: 'Clusters to keep live', typed: '0', value: 0 },
-        { label: 'Memory threshold', typed: '90', value: 75 },
+        { label: 'Number of live clusters', typed: '0', value: 0 },
+        { label: 'Live cluster memory threshold', typed: '90', value: 75 },
       ];
 
       for (const { label, typed } of edits) {
@@ -162,7 +162,7 @@ describe('AdvancedSection', () => {
         { key: 'kubernetesClientQPS', value: 321 },
         { key: 'kubernetesClientBurst', value: 10000 },
         { key: 'permissionSSRRFetchConcurrency', value: 12 },
-        { key: 'backgroundClusterLimit', value: 0 },
+        { key: 'liveClusterLimit', value: 0 },
         { key: 'backgroundClusterMemoryPercent', value: 75 },
       ]);
       expect(edits.map(({ label }) => inputNamed(label).value)).toEqual(
