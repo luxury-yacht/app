@@ -72,3 +72,23 @@ two discovery requests, and no custom-resource LIST. This supports the shared
 full-resync contract for this fixture only; remote clusters and aggregated
 extension APIs were absent. Re-measure them before justifying partial
 recollection.
+
+## Catalog changes under load
+
+Local Kind, 2026-12-29: production macOS build, one cluster with 10,229 Pods on fake
+nodes opened through several contexts, pausing turned off for the background case.
+Each restart replaces a Deployment's 4 Pods. App CPU over 12-16 s, as a percentage of
+one core. "Before" reread a kind whenever one of its changes met a busy catalog;
+"after" queues the change.
+
+| Clusters | Restarts/s | Before | After |
+| --- | ---: | ---: | ---: |
+| 3 in the background | 1 | 470% | 33% |
+| 3 in the background | 5 | 502% | 82% |
+| 1 in view | 1 | 174-188% | 151-165% |
+| 1 in view | 5 | 189-198% | 213-223% |
+
+The cluster in view does not improve, because a second cost takes over: every catalog
+query decodes all published rows (26,372 here), 57% of the CPU samples after the change.
+From the code, the query is the sidebar's one-row check for available views, which
+repeats on each catalog signal. Remote clusters were not measured.

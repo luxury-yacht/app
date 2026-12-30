@@ -1,9 +1,15 @@
 package objectcatalog
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/resourcekind"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
@@ -101,5 +107,122 @@ func TestKindFacetListsAKindAtEachScopeItExists(t *testing.T) {
 		if got := svc.Query(QueryOptions{}).Kinds; !reflect.DeepEqual(got, want[1:]) {
 			t.Fatalf("kinds after the cluster-wide object went = %v, want %v", got, want[1:])
 		}
+	}
+}
+
+// facetFixture is a catalog of objects spread over built-in, custom, and
+// family kinds in three namespaces. Policy exists at both scopes.
+func facetFixture(t *testing.T, objects int) (*Service, []Summary) {
+	t.Helper()
+	kinds := []oracleKind{
+		{"Pod", "", "v1", "pods", ScopeNamespace},
+		{"Node", "", "v1", "nodes", ScopeCluster},
+		{"Deployment", "apps", "v1", "deployments", ScopeNamespace},
+		{"Widget", "example.com", "v1", "widgets", ScopeNamespace},
+		{"Policy", "a.example.com", "v1", "policies", ScopeNamespace},
+		{"Policy", "b.example.com", "v1", "policies", ScopeCluster},
+		{"Application", "argoproj.io", "v1alpha1", "applications", ScopeNamespace},
+	}
+	namespaces := []string{"default", "kube-system", "team-alpha"}
+	rows := make([]Summary, 0, objects)
+	for i := range objects {
+		kind := kinds[i%len(kinds)]
+		namespace := ""
+		if kind.scope == ScopeNamespace {
+			// Every kind skips one namespace, so a namespace filter changes the kinds.
+			namespace = namespaces[(i%len(kinds)+(i/len(kinds))%2)%len(namespaces)]
+		}
+		rows = append(rows, Summary{
+			Ref: resourcemodel.ResourceRef{
+				ClusterID: "cluster-a", Group: kind.group, Version: kind.version, Kind: kind.kind, Resource: kind.resource,
+				Namespace: namespace, Name: fmt.Sprintf("object-%d", i), UID: fmt.Sprintf("uid-%d", i),
+			},
+			Scope: kind.scope,
+		})
+	}
+	svc := newEquivalenceService(t, rows)
+	newCRDDiscoveryHook(newWatchNotifier(svc)).ReplaceBundles([]ingest.Bundle{crdBundle(establishedWidgetDefinition())})
+	return svc, rows
+}
+
+// The filter menus list exactly the kinds and namespaces that a walk over every
+// object finds, for each combination of view and filter.
+func TestQueryFacetsMatchEveryObject(t *testing.T) {
+	svc, rows := facetFixture(t, 84)
+	customResources, _ := svc.apiResources.customQueryResources()
+	views := []QueryOptions{
+		{},
+		{Scope: ScopeNamespace, ScopeNamespaces: []string{"default"}},
+		{CustomOnly: true},
+		{CustomOnly: true, Scope: ScopeNamespace, ScopeNamespaces: []string{"team-alpha"}},
+		{ResourceFamily: resourcekind.ArgoCDFamily},
+	}
+	for _, view := range views {
+		for _, namespaces := range [][]string{nil, {"default"}, {"cluster"}, {"cluster", "kube-system"}} {
+			for _, kinds := range [][]string{nil, {"Pod"}, {"Policy"}, {"DoesNotExist"}} {
+				for _, groups := range [][]string{nil, {""}, {"example.com", "b.example.com"}} {
+					for _, scopes := range [][]Scope{nil, {ScopeCluster}, {ScopeNamespace}} {
+						for _, search := range []string{"", "object-1", "team object"} {
+							opts := view
+							opts.Namespaces, opts.Kinds, opts.Groups, opts.ResourceScopes, opts.Search = namespaces, kinds, groups, scopes, search
+							label := fmt.Sprintf("%+v", opts)
+							result := svc.Query(opts)
+							opts.customResources = customResources
+							wantKinds, wantNamespaces := walkedFacets(rows, opts)
+							require.Equal(t, wantKinds, result.Kinds, label)
+							require.Equal(t, wantNamespaces, result.Namespaces, label)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// walkedFacets reads the facet lists from every object. The kind list follows the
+// view and the namespace, group, and scope filters, never the kind filter or the
+// search. The namespace list is the whole catalog's, except in a custom or family
+// view, which lists the namespaces its search, kind, and namespace filters leave.
+func walkedFacets(rows []Summary, opts QueryOptions) ([]KindInfo, []string) {
+	inView, inNamespaces := newCustomOnlyMatcher(opts), newNamespaceMatcher(opts.Namespaces)
+	kindMatches, searchMatches := newKindMatcher(opts.Kinds), newSearchMatcher(opts.Search)
+	structured := opts.CustomOnly || opts.ResourceFamily != ""
+	kinds, namespaces := map[KindInfo]bool{}, map[string]bool{}
+	for _, row := range rows {
+		member := inView(row) && catalogFamilyMatches(row, opts.ResourceFamily)
+		if member && inNamespaces(row.Ref.Namespace, row.Scope) &&
+			(len(opts.Groups) == 0 || slices.Contains(opts.Groups, row.Ref.Group)) &&
+			(len(opts.ResourceScopes) == 0 || slices.Contains(opts.ResourceScopes, row.Scope)) {
+			kinds[kindInfoOf(row)] = true
+		}
+		if row.Ref.Namespace != "" && (!structured || member && matchesCatalogQuery(row, kindMatches, inNamespaces, searchMatches)) {
+			namespaces[row.Ref.Namespace] = true
+		}
+	}
+	return snapshotSortedKindInfos(kinds), snapshotSortedKeys(namespaces)
+}
+
+// The open view repeats its query on every catalog change, so a query must not
+// unpack objects outside its page: at 26,000 objects that kept more than one CPU
+// core busy.
+func TestQueryCostDoesNotGrowWithTheCatalog(t *testing.T) {
+	small, _ := facetFixture(t, 84)
+	large, _ := facetFixture(t, 2100)
+	for name, opts := range map[string]QueryOptions{
+		"available views": {},
+		"one namespace":   {Namespaces: []string{"default"}, ScopeNamespaces: []string{"default"}},
+		"kind filter":     {Kinds: []string{"Pod"}},
+		"group and scope": {Groups: []string{"apps"}, ResourceScopes: []Scope{ScopeNamespace}},
+		"custom objects":  {CustomOnly: true},
+		"resource family": {ResourceFamily: resourcekind.ArgoCDFamily},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts.Limit = 1
+			allocations := func(svc *Service) float64 {
+				return testing.AllocsPerRun(20, func() { svc.Query(opts) })
+			}
+			before, after := allocations(small), allocations(large)
+			require.Less(t, after, 2*before, "25 times the objects took %.0f allocations instead of %.0f", after, before)
+		})
 	}
 }

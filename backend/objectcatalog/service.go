@@ -87,11 +87,10 @@ type Service struct {
 	health   healthStatus
 
 	ingestPendingMu sync.Mutex
-	ingestPending   map[schema.GroupVersionResource]struct{}
+	ingestPending   map[schema.GroupVersionResource]*pendingIngest
 	ingestDrainDone chan struct{}
 	ingestStopped   bool
-	syncMu          sync.Mutex  // serializes full syncs, incremental ingest changes, and queued rereads
-	syncInProgress  atomic.Bool // true while sync() is running, which also holds syncMu
+	syncMu          sync.Mutex // serializes full syncs, incremental ingest changes, and queued ingest work
 	catalogRetry    chan struct{}
 
 	startOnce sync.Once

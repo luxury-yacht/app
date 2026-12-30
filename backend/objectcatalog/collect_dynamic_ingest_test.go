@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -335,6 +336,68 @@ func TestDynamicPublicationPreservesReplacementIdentity(t *testing.T) {
 	require.Equal(t, "v2", result.Items[0].Ref.Version)
 	svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: source.Spec, Generation: source.Generation, Row: current, Deleted: true})
 	require.Zero(t, svc.Query(QueryOptions{}).TotalItems, "the matching incarnation must still delete")
+}
+
+// countingDynamicSource counts how often the catalog reads a custom
+// resource's whole row set.
+type countingDynamicSource struct {
+	*ingest.IngestManager
+	rereads atomic.Int64
+}
+
+func (source *countingDynamicSource) ReadDynamicCatalogSource(gr schema.GroupResource) (ingest.DynamicCatalogSnapshot, bool) {
+	source.rereads.Add(1)
+	return source.IngestManager.ReadDynamicCatalogSource(gr)
+}
+
+// A custom resource's change that waits for a busy catalog costs its own row and
+// keeps the catalog's identity for the kind. A change from a retired source or
+// another cluster never enters.
+func TestCustomResourceChangesDuringABusyCatalogDoNotRereadTheirKind(t *testing.T) {
+	mgr, svc, desc := dynamicCatalogFixture(t, "c1")
+	active, ok := mgr.ReadDynamicCatalogSource(desc.GVR().GroupResource())
+	require.True(t, ok)
+	source := &countingDynamicSource{IngestManager: mgr}
+	svc.deps.IngestSource = source
+	// The selected watch version can differ from discovery's canonical version.
+	desc.Version = "v2"
+	registerDesc(svc, desc)
+	row := func(clusterID, name string) Summary {
+		return summaryFromObject(clusterID, widgetDesc(), widgetObject("default", name, "1"))
+	}
+
+	whileCatalogIsBusy(svc, func() {
+		svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: active.Spec, Generation: active.Generation, Row: row("c1", "current")})
+		svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: active.Spec, Generation: active.Generation - 1, Row: row("c1", "retired")})
+		svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: active.Spec, Generation: active.Generation, Row: row("another-cluster", "foreign")})
+	})
+	waitForIngestReconciliation(t, svc)
+
+	result := svc.Query(QueryOptions{})
+	require.Len(t, result.Items, 1)
+	require.Equal(t, "current", result.Items[0].Ref.Name)
+	require.Equal(t, "v2", result.Items[0].Ref.Version)
+	require.Zero(t, source.rereads.Load(), "single changes reread every object of their kind")
+}
+
+// A custom resource's relist arrives without rows. It rereads the source and
+// replaces a change that was still waiting for an object the relist no longer has.
+func TestCustomResourceRelistReplacesWaitingChanges(t *testing.T) {
+	mgr, svc, desc := dynamicCatalogFixture(t, "c1")
+	active, ok := mgr.ReadDynamicCatalogSource(desc.GVR().GroupResource())
+	require.True(t, ok)
+	registerDesc(svc, desc)
+
+	whileCatalogIsBusy(svc, func() {
+		gone := summaryFromObject("c1", desc, widgetObject("default", "gone", "1"))
+		svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: active.Spec, Generation: active.Generation, Row: gone})
+		svc.applyDynamicCatalogChange(ingest.DynamicCatalogChange{Source: active.Spec, Generation: active.Generation})
+	})
+	waitForIngestReconciliation(t, svc)
+
+	result := svc.Query(QueryOptions{})
+	require.Len(t, result.Items, 1)
+	require.Equal(t, "widget", result.Items[0].Ref.Name)
 }
 
 func TestDynamicCollectionRejectsAnotherClustersProjection(t *testing.T) {

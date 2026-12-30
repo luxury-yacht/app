@@ -41,8 +41,15 @@ refresh rows are enrichments, not competing identity systems.
 - Rows, counts, facets, UIDs, and finalizer findings change together under one
   publication, and a query holds the read lock across all of them.
 - Ingest callbacks can run with their source store locked. They never wait for the
-  catalog's publication lock; on contention or a whole-kind delivery they queue a
-  reread by partition instead. Never take these locks in reverse.
+  catalog's publication lock. On contention they queue the object's newest change; a
+  whole-kind delivery queues a reread by partition, which replaces the kind's queued
+  changes. Never take these locks in reverse.
+- The worker takes queued work only once it holds the publication lock, and a change
+  that publishes at once removes the object's queued one. Otherwise an older row could
+  overwrite a newer one.
+- Rejected: rereading a kind when one of its changes meets a busy catalog. The reread
+  keeps the catalog busy, so the next change queues another.
+  [Measured](large-data-measurements.md#catalog-changes-under-load).
 
 ## Watch-To-Query Ordering
 

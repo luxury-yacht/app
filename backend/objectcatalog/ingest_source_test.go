@@ -7,7 +7,10 @@
 package objectcatalog
 
 import (
+	"runtime"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,14 +67,11 @@ func TestRegistrationKeepsQueuedCustomResourceReconciliation(t *testing.T) {
 
 	// The drain worker is busy with another kind when the retired Widget
 	// source's reconcile is queued.
-	done := make(chan struct{})
-	svc.ingestPendingMu.Lock()
-	svc.ingestPending = map[schema.GroupVersionResource]struct{}{widgetGVR: {}}
-	svc.ingestDrainDone = done
-	svc.ingestPendingMu.Unlock()
+	drain := holdIngestWorker(svc)
+	svc.queueIngestReconciliation(widgetGVR)
 
 	svc.registerIngestCatalogSinks()
-	svc.drainIngestReconciliation(done)
+	drain()
 
 	require.Zero(t, svc.Query(QueryOptions{}).TotalItems, "registration dropped the queued Widget reconcile")
 }
@@ -212,6 +212,176 @@ func TestIngestReplayReconcilesAuthoritativeRows(t *testing.T) {
 	defer svc.ingestPendingMu.Unlock()
 	if svc.ingestDrainDone != nil || len(svc.ingestPending) != 0 {
 		t.Fatal("retired catalog spawned another reconciliation")
+	}
+}
+
+// countingIngestSource counts how often the catalog reads a built-in kind's
+// whole row set.
+type countingIngestSource struct {
+	replayIngestSource
+	rereads *atomic.Int64
+}
+
+func (source countingIngestSource) CatalogRows(gvr schema.GroupVersionResource) []interface{} {
+	source.rereads.Add(1)
+	return source.replayIngestSource.CatalogRows(gvr)
+}
+
+// busyCatalogFixture is a catalog of ConfigMaps whose store holds stored.
+func busyCatalogFixture(t *testing.T, stored ...Summary) (*Service, ingestCatalogSink, *atomic.Int64) {
+	t.Helper()
+	gvr := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	rows := make([]interface{}, 0, len(stored))
+	for _, row := range stored {
+		rows = append(rows, row)
+	}
+	rereads := &atomic.Int64{}
+	source := countingIngestSource{
+		replayIngestSource: replayIngestSource{rows: map[schema.GroupVersionResource][]interface{}{gvr: rows}},
+		rereads:            rereads,
+	}
+	svc := NewService(Dependencies{IngestSource: source, ClusterID: "cluster-a"}, nil)
+	registerDesc(svc, builtinDescriptor("", "v1", "ConfigMap", "configmaps", true))
+	t.Cleanup(svc.stopIngestReconciliation)
+	return svc, ingestCatalogSink{service: svc, gvr: gvr}, rereads
+}
+
+func configMapRow(name, uid, version string) Summary {
+	return Summary{
+		Ref: resourcemodel.ResourceRef{
+			ClusterID: "cluster-a", Version: "v1", Kind: "ConfigMap", Resource: "configmaps",
+			Namespace: "default", Name: name, UID: uid,
+		},
+		Scope: ScopeNamespace, ResourceVersion: version,
+	}
+}
+
+// whileCatalogIsBusy runs deliver while another update owns the catalog.
+func whileCatalogIsBusy(svc *Service, deliver func()) {
+	svc.syncMu.Lock()
+	defer svc.syncMu.Unlock()
+	deliver()
+}
+
+// holdIngestWorker keeps queued work waiting until the returned func runs it.
+func holdIngestWorker(svc *Service) (drain func()) {
+	done := make(chan struct{})
+	svc.ingestPendingMu.Lock()
+	svc.ingestDrainDone = done
+	svc.ingestPendingMu.Unlock()
+	return func() { svc.drainIngestReconciliation(done) }
+}
+
+// catalogVersions maps each published object to its UID and resourceVersion.
+func catalogVersions(svc *Service) map[string]string {
+	versions := map[string]string{}
+	for _, row := range svc.Query(QueryOptions{}).Items {
+		versions[row.Ref.Name] = row.Ref.UID + "@" + row.ResourceVersion
+	}
+	return versions
+}
+
+// Changes that arrive while the catalog is busy cost their own rows, not a
+// reread of their whole kind. A reread keeps the catalog busy long enough for the
+// next change to queue another, which held a busy cluster at several CPU cores.
+func TestChangesDuringABusyCatalogDoNotRereadTheirKind(t *testing.T) {
+	svc, sink, rereads := busyCatalogFixture(t,
+		configMapRow("updated", "u1", "3"), configMapRow("created", "u3", "1"), configMapRow("untouched", "u4", "1"))
+	for _, row := range []Summary{
+		configMapRow("updated", "u1", "1"), configMapRow("deleted", "u2", "1"), configMapRow("untouched", "u4", "1"),
+	} {
+		sink.Upsert(row)
+	}
+
+	whileCatalogIsBusy(svc, func() {
+		sink.Upsert(configMapRow("updated", "u1", "2"))
+		sink.Upsert(configMapRow("updated", "u1", "3"))
+		sink.Upsert(configMapRow("created", "u3", "1"))
+		sink.Delete(configMapRow("deleted", "u2", "1"))
+	})
+	waitForIngestReconciliation(t, svc)
+
+	require.Equal(t, map[string]string{"updated": "u1@3", "created": "u3@1", "untouched": "u4@1"}, catalogVersions(svc))
+	require.Zero(t, rereads.Load(), "single changes reread every object of their kind")
+}
+
+// A change that waited for the busy catalog never overwrites what the store
+// delivered after it, whichever way the later delivery reached the catalog.
+func TestWaitingChangeNeverOverwritesALaterDelivery(t *testing.T) {
+	old, updated, recreated := configMapRow("demo", "u1", "1"), configMapRow("demo", "u1", "2"), configMapRow("demo", "u2", "3")
+	for _, test := range []struct {
+		name    string
+		stored  []Summary
+		waiting func(ingestCatalogSink)
+		later   func(*Service, ingestCatalogSink)
+		want    map[string]string
+	}{
+		{
+			name: "a later update", stored: []Summary{updated},
+			waiting: func(sink ingestCatalogSink) { sink.Upsert(old) },
+			later:   func(_ *Service, sink ingestCatalogSink) { sink.Upsert(updated) },
+			want:    map[string]string{"demo": "u1@2"},
+		},
+		{
+			name:    "a later delete",
+			waiting: func(sink ingestCatalogSink) { sink.Upsert(old) },
+			later:   func(_ *Service, sink ingestCatalogSink) { sink.Delete(old) },
+			want:    map[string]string{},
+		},
+		{
+			name: "a later recreation", stored: []Summary{recreated},
+			waiting: func(sink ingestCatalogSink) { sink.Delete(old) },
+			later:   func(_ *Service, sink ingestCatalogSink) { sink.Upsert(recreated) },
+			want:    map[string]string{"demo": "u2@3"},
+		},
+		{
+			name: "a recreation the full sync published", stored: []Summary{recreated},
+			waiting: func(sink ingestCatalogSink) { sink.Delete(old) },
+			later: func(svc *Service, sink ingestCatalogSink) {
+				svc.replaceIngestCatalogSummaries(sink.gvr, []Summary{recreated})
+			},
+			want: map[string]string{"demo": "u2@3"},
+		},
+		{
+			name:    "a relist without the object",
+			waiting: func(sink ingestCatalogSink) { sink.Upsert(old) },
+			later:   func(_ *Service, sink ingestCatalogSink) { sink.Replace(nil) },
+			want:    map[string]string{},
+		},
+		{
+			name: "a change after a waiting relist", stored: []Summary{updated},
+			waiting: func(sink ingestCatalogSink) { sink.Replace([]interface{}{old}) },
+			later: func(svc *Service, sink ingestCatalogSink) {
+				whileCatalogIsBusy(svc, func() { sink.Upsert(updated) })
+			},
+			want: map[string]string{"demo": "u1@2"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			svc, sink, _ := busyCatalogFixture(t, test.stored...)
+			sink.Upsert(old)
+			drain := holdIngestWorker(svc)
+			whileCatalogIsBusy(svc, func() { test.waiting(sink) })
+			test.later(svc, sink)
+			drain()
+			require.Equal(t, test.want, catalogVersions(svc))
+		})
+	}
+}
+
+// A change can publish at once just as the worker reaches the object's older,
+// waiting change. The last one delivered must still be the one shown.
+func TestLastDeliveryWinsAgainstTheWaitingWorker(t *testing.T) {
+	svc, sink, _ := busyCatalogFixture(t)
+	for round := range 500 {
+		waiting, last := strconv.Itoa(2*round), strconv.Itoa(2*round+1)
+		whileCatalogIsBusy(svc, func() {
+			sink.Upsert(configMapRow("demo", "u1", waiting))
+			runtime.Gosched() // let the worker reach the busy catalog
+		})
+		sink.Upsert(configMapRow("demo", "u1", last))
+		waitForIngestReconciliation(t, svc)
+		require.Equal(t, map[string]string{"demo": "u1@" + last}, catalogVersions(svc))
 	}
 }
 

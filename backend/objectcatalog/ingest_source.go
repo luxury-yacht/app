@@ -17,9 +17,13 @@ package objectcatalog
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
 	"github.com/luxury-yacht/app/backend/kind/kindspec"
@@ -118,55 +122,92 @@ func requestedNamespaceSet(desc Descriptor, namespaces []string) map[string]stru
 	return out
 }
 
-// applyIngestCatalogSummary applies one incremental Catalog-half update from the
-// ingest sink to the published catalog indexes before broadcasting. It never waits for
-// a full sync, because the caller can hold its store's lock: it queues a reread instead.
+// ingestChange is the newest row a source delivered for one object.
+type ingestChange struct {
+	row     Summary
+	deleted bool
+	// A runtime-discovered source can be retired while its change waits, so the
+	// change names the generation that delivered it.
+	dynamic    bool
+	generation uint64
+}
+
+// applyIngestCatalogSummary applies one Catalog-half row from a built-in kind's
+// ingest sink.
 func (s *Service) applyIngestCatalogSummary(gvr schema.GroupVersionResource, summary Summary, deleted bool) {
+	s.applyIngestChange(gvr, ingestChange{row: summary, deleted: deleted})
+}
+
+// applyIngestChange publishes one object's change. It never waits for the
+// catalog, because the caller can hold its store's lock: a change that finds the
+// catalog busy waits in the queue instead.
+func (s *Service) applyIngestChange(gvr schema.GroupVersionResource, change ingestChange) {
 	if !s.syncMu.TryLock() {
-		s.queueIngestReconciliation(gvr)
+		s.queueIngestChange(gvr, change)
 		return
 	}
 	defer s.syncMu.Unlock()
-	if s.syncInProgress.Load() {
-		return
-	}
+	s.dropSupersededIngestChange(gvr, change)
+	s.publishIngestChanges(gvr, []ingestChange{change})
+}
 
+// publishIngestChanges is the publication boundary for built-in and
+// runtime-discovered kinds, whether or not their changes waited. The caller owns
+// syncMu. Changes that waited together publish and signal once.
+func (s *Service) publishIngestChanges(gvr schema.GroupVersionResource, changes []ingestChange) {
 	desc, ok := s.resolveIngestDescriptor(gvr)
 	if !ok {
 		return
 	}
-	s.publishIngestSummary(desc, summary, deleted)
-}
-
-// The caller owns syncMu; both static and dynamic updates use this publication boundary.
-func (s *Service) publishIngestSummary(desc Descriptor, summary Summary, deleted bool) {
-	key := catalogKey(desc, summary.Ref.Namespace, summary.Ref.Name)
+	changes = s.currentIngestChanges(gvr, desc, changes)
+	now := s.now()
 
 	s.mu.Lock()
-	if s.catalogIndex.listDenied(desc, summary.Ref.Namespace) {
-		s.mu.Unlock()
-		return
-	}
-	var change catalogChange
-	changed := true
-	if deleted {
-		if existing, ok := s.catalogIndex.items[key]; ok && existing.Ref.UID != summary.Ref.UID {
-			s.mu.Unlock()
-			return
+	updates := make([]catalogChange, 0, len(changes))
+	for _, change := range changes {
+		if update, changed := s.catalogIndex.applyIngestChange(desc, change, now); changed {
+			updates = append(updates, update)
 		}
-		change, changed = s.catalogIndex.deleteItem(key)
-	} else {
-		change = s.catalogIndex.setItem(key, summary, s.now())
 	}
-	if !changed {
-		s.mu.Unlock()
-		return
-	}
-	published := s.publishCatalogChangesLocked([]catalogChange{change})
+	published := len(updates) > 0 && s.publishCatalogChangesLocked(updates)
 	s.mu.Unlock()
 	if published {
 		s.broadcastStreaming(true)
 	}
+}
+
+// currentIngestChanges drops the changes of a retired runtime-discovered source
+// and gives the others the catalog's identity for their kind.
+func (s *Service) currentIngestChanges(gvr schema.GroupVersionResource, desc Descriptor, changes []ingestChange) []ingestChange {
+	current := make([]ingestChange, 0, len(changes))
+	for _, change := range changes {
+		if change.dynamic {
+			if !s.deps.IngestSource.IsDynamicCatalogGeneration(gvr.GroupResource(), change.generation) {
+				continue
+			}
+			change.row = dynamicSummaryIdentity(change.row, desc)
+		}
+		current = append(current, change)
+	}
+	return current
+}
+
+// applyIngestChange updates one object's row. It reports false when the change
+// does not apply: its partition is denied, or it deletes an object that is
+// already gone or was recreated under another UID.
+func (idx *catalogIndex) applyIngestChange(desc Descriptor, change ingestChange, now time.Time) (catalogChange, bool) {
+	ref := change.row.Ref
+	if idx.listDenied(desc, ref.Namespace) {
+		return catalogChange{}, false
+	}
+	key := catalogKey(desc, ref.Namespace, ref.Name)
+	if !change.deleted {
+		return idx.setItem(key, change.row, now), true
+	}
+	if existing, ok := idx.items[key]; ok && existing.Ref.UID != ref.UID {
+		return catalogChange{}, false
+	}
+	return idx.deleteItem(key)
 }
 
 func (s *Service) replaceIngestCatalogSummariesLocked(gvr schema.GroupVersionResource, rows []Summary) {
@@ -256,30 +297,82 @@ func (s ingestCatalogSink) Replace([]interface{}) {
 	s.service.queueIngestReconciliation(s.gvr)
 }
 
-// Coalesce contention by kind, then reread its authoritative store after the
-// callback releases the store lock. Waiting for syncMu inside a sink would
-// invert the full-sync -> source-store lock order.
+// pendingIngest is one kind's work waiting for the catalog: either a reread of
+// the whole kind, or the newest change of each object that changed. A reread
+// covers every change delivered before it runs, so the two never wait together.
+type pendingIngest struct {
+	reread  bool
+	changes map[types.NamespacedName]ingestChange
+}
+
+func ingestChangeKey(change ingestChange) types.NamespacedName {
+	return types.NamespacedName{Namespace: change.row.Ref.Namespace, Name: change.row.Ref.Name}
+}
+
+// queueIngestReconciliation queues a reread of the kind's authoritative store,
+// for a delivery that covers the whole kind. The reread runs after the callback
+// releases the store lock: waiting for syncMu inside a sink would invert the
+// full-sync -> source-store lock order.
 func (s *Service) queueIngestReconciliation(gvr schema.GroupVersionResource) {
 	s.ingestPendingMu.Lock()
 	defer s.ingestPendingMu.Unlock()
-	if s.ingestStopped || s.deps.IngestSource == nil {
-		return
+	if pending := s.pendingIngestLocked(gvr); pending != nil {
+		pending.reread, pending.changes = true, nil
 	}
-	if s.ingestPending == nil {
-		s.ingestPending = make(map[schema.GroupVersionResource]struct{})
-	}
-	s.ingestPending[gvr] = struct{}{}
-	if s.ingestDrainDone != nil {
-		return
-	}
-	done := make(chan struct{})
-	s.ingestDrainDone = done
-	go s.drainIngestReconciliation(done)
 }
 
-// dropPendingIngestReconciliation removes the queued kinds in gvrs, for a
-// caller that owns syncMu and reconciles them itself. Other queued kinds, such
-// as custom resources, stay queued for the drain worker.
+// queueIngestChange queues one object's change behind the busy catalog. It does
+// not queue a reread: rereading a large kind keeps the catalog busy, so the next
+// change would queue another reread, and a busy cluster would never stop.
+func (s *Service) queueIngestChange(gvr schema.GroupVersionResource, change ingestChange) {
+	s.ingestPendingMu.Lock()
+	defer s.ingestPendingMu.Unlock()
+	pending := s.pendingIngestLocked(gvr)
+	if pending == nil || pending.reread {
+		return
+	}
+	if pending.changes == nil {
+		pending.changes = make(map[types.NamespacedName]ingestChange)
+	}
+	pending.changes[ingestChangeKey(change)] = change
+}
+
+// pendingIngestLocked returns gvr's waiting work with a drain worker running for
+// it, or nil when the catalog is stopped or has no source. The caller holds
+// ingestPendingMu and adds the work before releasing it.
+func (s *Service) pendingIngestLocked(gvr schema.GroupVersionResource) *pendingIngest {
+	if s.ingestStopped || s.deps.IngestSource == nil {
+		return nil
+	}
+	if s.ingestPending == nil {
+		s.ingestPending = make(map[schema.GroupVersionResource]*pendingIngest)
+	}
+	pending := s.ingestPending[gvr]
+	if pending == nil {
+		pending = &pendingIngest{}
+		s.ingestPending[gvr] = pending
+	}
+	if s.ingestDrainDone == nil {
+		done := make(chan struct{})
+		s.ingestDrainDone = done
+		go s.drainIngestReconciliation(done)
+	}
+	return pending
+}
+
+// dropSupersededIngestChange removes the object's waiting change, for a caller
+// that owns syncMu and publishes a newer one.
+func (s *Service) dropSupersededIngestChange(gvr schema.GroupVersionResource, change ingestChange) {
+	s.ingestPendingMu.Lock()
+	defer s.ingestPendingMu.Unlock()
+	if pending := s.ingestPending[gvr]; pending != nil {
+		delete(pending.changes, ingestChangeKey(change))
+	}
+}
+
+// dropPendingIngestReconciliation removes the queued work of the kinds in gvrs,
+// for a caller that owns syncMu and reconciles them itself. Other queued kinds,
+// such as custom resources, stay queued for the drain worker.
 func (s *Service) dropPendingIngestReconciliation(gvrs map[schema.GroupVersionResource]struct{}) {
 	s.ingestPendingMu.Lock()
 	defer s.ingestPendingMu.Unlock()
@@ -291,23 +384,43 @@ func (s *Service) dropPendingIngestReconciliation(gvrs map[schema.GroupVersionRe
 func (s *Service) drainIngestReconciliation(done chan struct{}) {
 	defer close(done)
 	for {
-		s.ingestPendingMu.Lock()
-		if s.ingestStopped || len(s.ingestPending) == 0 {
-			s.ingestDrainDone = nil
-			s.ingestPendingMu.Unlock()
+		gvr, waiting := s.nextPendingIngest()
+		if !waiting {
 			return
 		}
-		var gvr schema.GroupVersionResource
-		for candidate := range s.ingestPending {
-			gvr = candidate
-			break
-		}
-		delete(s.ingestPending, gvr)
-		s.ingestPendingMu.Unlock()
+		s.applyPendingIngest(gvr)
+	}
+}
 
-		s.syncMu.Lock()
+// nextPendingIngest picks a kind with waiting work, or retires the drain worker.
+func (s *Service) nextPendingIngest() (schema.GroupVersionResource, bool) {
+	s.ingestPendingMu.Lock()
+	defer s.ingestPendingMu.Unlock()
+	if !s.ingestStopped {
+		for gvr := range s.ingestPending {
+			return gvr, true
+		}
+	}
+	s.ingestDrainDone = nil
+	return schema.GroupVersionResource{}, false
+}
+
+// applyPendingIngest takes the kind's work only once it owns the catalog. Work
+// taken earlier could be older than a change published while it waited.
+func (s *Service) applyPendingIngest(gvr schema.GroupVersionResource) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	s.ingestPendingMu.Lock()
+	pending := s.ingestPending[gvr]
+	delete(s.ingestPending, gvr)
+	s.ingestPendingMu.Unlock()
+	switch {
+	case pending == nil:
+		return
+	case pending.reread:
 		s.reconcileCurrentIngestSource(gvr)
-		s.syncMu.Unlock()
+	default:
+		s.publishIngestChanges(gvr, slices.Collect(maps.Values(pending.changes)))
 	}
 }
 

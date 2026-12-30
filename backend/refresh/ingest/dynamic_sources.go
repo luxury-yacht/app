@@ -259,8 +259,8 @@ func (m *IngestManager) ReadDynamicCatalogSource(gr schema.GroupResource) (Dynam
 	return DynamicCatalogSnapshot{Spec: e.dynamic.spec, Generation: e.dynamic.generation, ReadyNamespaces: ready, Rows: rows}, true
 }
 
-// SubscribeDynamicCatalogChanges delivers source identities after store writes
-// finish. Consumers reread current state instead of retaining event payloads.
+// SubscribeDynamicCatalogChanges delivers changes after store writes finish. A
+// consumer that applies one later checks its generation first.
 func (m *IngestManager) SubscribeDynamicCatalogChanges(listener func(DynamicCatalogChange)) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
