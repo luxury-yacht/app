@@ -92,6 +92,16 @@ export interface AppSettings {
     "permissionSSRRFetchConcurrency": number;
 
     /**
+     * Clusters kept live, those in view included; 0 keeps only those in view
+     */
+    "liveClusterLimit": number;
+
+    /**
+     * Share of the computer's memory before background clusters are paused
+     */
+    "backgroundClusterMemoryPercent": number;
+
+    /**
      * Max container log entries kept in memory per Object Panel Logs Tab
      */
     "objPanelLogsBufferMaxSize": number;

@@ -432,6 +432,7 @@ export interface CatalogSnapshotPayload {
   totalBatches: number;
   isFinal: boolean;
   firstBatchLatencyMs?: number;
+  loading?: boolean;
 }
 
 export interface CertManagerAuthority {

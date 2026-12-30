@@ -16,7 +16,11 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
-import type { CanonicalRowTestOverrides, CatalogItem } from '@/core/refresh/types';
+import type {
+  CanonicalRowTestOverrides,
+  CatalogItem,
+  CatalogSnapshotPayload,
+} from '@/core/refresh/types';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -147,6 +151,8 @@ const groups = () =>
   Array.from(document.querySelectorAll('.command-palette legend')).map((legend) =>
     legend.textContent?.trim()
   );
+
+const claimsNoMatch = () => document.querySelector('.command-palette-empty') !== null;
 
 // A command runs once the palette has closed.
 const runPendingCommand = () =>
@@ -690,6 +696,83 @@ describe('CommandPalette catalog search', () => {
     ]);
     expect(document.querySelector('.command-palette-loading')).toBeNull();
     expect(options()).toEqual([]);
+    expect(claimsNoMatch()).toBe(false);
+  });
+
+  it('claims no match only when it searched the cluster, which it cannot while it is paused', async () => {
+    let paused = true;
+    app.snapshots.respond(({ domain, scope }) =>
+      domain === 'catalog' && isPaletteSearch(dev, scope) && paused
+        ? statusResponse(makeErrorStatus('ClusterNotReady', 'object catalog service unavailable'))
+        : undefined
+    );
+    app.snapshots.answer(({ domain, scope }) =>
+      domain === 'catalog' && isPaletteSearch(dev, scope) ? catalogPayload(dev, []) : undefined
+    );
+    await showPalette([command('settings', 'Settings', 'Application')]);
+    await openFromViewMenu();
+    vi.useFakeTimers();
+    const search = async (text: string) => {
+      await type(text);
+      await finishSearchDebounce();
+      await app.settle();
+    };
+
+    await search('metrics');
+    expect(claimsNoMatch()).toBe(false);
+    expect(groups()).toEqual(['Catalog Results']);
+    // A command that matches must not hide that the objects were left out.
+    await search('settings');
+    expect(groups()).toEqual(['Application', 'Catalog Results']);
+
+    paused = false;
+    await search('metrics');
+    expect(claimsNoMatch()).toBe(true);
+  });
+
+  // A cluster that comes back answers "not ready", then with part of its objects.
+  it('searches again on its own until the cluster’s catalog has loaded', async () => {
+    let answer: () => Response | Partial<CatalogSnapshotPayload> = () =>
+      statusResponse(makeErrorStatus('ClusterNotReady', 'object catalog service unavailable'));
+    app.snapshots.respond(({ domain, scope }) => {
+      if (domain !== 'catalog' || !isPaletteSearch(dev, scope)) {
+        return undefined;
+      }
+      const next = answer();
+      return next instanceof Response
+        ? next
+        : snapshotResponse({
+            domain,
+            scope,
+            version: 1,
+            payload: { ...catalogPayload(dev, []), ...next },
+          });
+    });
+    await showPalette([]);
+    await openFromViewMenu();
+    vi.useFakeTimers();
+    const searchAgain = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      await app.settle();
+    };
+    await type('metrics');
+    await finishSearchDebounce();
+    await app.settle();
+    expect(claimsNoMatch()).toBe(false);
+
+    answer = () => ({ loading: true, isFinal: false });
+    await searchAgain();
+    expect(claimsNoMatch()).toBe(false);
+
+    answer = () => ({ items: [catalogPod(dev, 'team-a', 'metrics')], total: 1 });
+    await searchAgain();
+    expect(optionLabels()).toEqual([expect.stringContaining('metrics')]);
+
+    const settled = app.snapshots.reads('catalog').length;
+    await searchAgain();
+    expect(app.snapshots.reads('catalog')).toHaveLength(settled);
   });
 });
 

@@ -79,8 +79,13 @@ const normalizeInitialPageLimit = (value: number, fallback: TablePageSize): numb
   return Math.max(1, Math.min(TABLE_PAGE_SIZE_OPTIONS[TABLE_PAGE_SIZE_OPTIONS.length - 1], value));
 };
 
+const isCatalogLoading = (payload: CatalogSnapshotPayload): boolean => payload.loading === true;
+
+// While the catalog loads, no rows is not an empty result, and an object it does
+// not list yet is not missing.
 const isRenderableCatalogPayload = (payload: CatalogSnapshotPayload): boolean =>
-  payload.isFinal !== false || (payload.items?.length ?? 0) > 0;
+  !isCatalogLoading(payload) ||
+  ((payload.items?.length ?? 0) > 0 && payload.anchor?.found !== false);
 
 const getCatalogPagePayload = (result: QueryPageRequestResult): CatalogSnapshotPayload | null => {
   if (result.status !== 'executed' || !result.data) {
@@ -562,9 +567,8 @@ export function useBrowseCatalog({
           setQueryError(outcome.failure);
           return 'landed';
         case 'warmup':
-          return 'warmup';
         case 'rebuilding':
-          return 'landed';
+          return 'warmup';
         case 'cursor-invalid':
           itemsRef.current = [];
           setItems([]);
@@ -582,14 +586,15 @@ export function useBrowseCatalog({
             address.token ?? null,
             scopeIdentity
           );
-          return 'landed';
+          return isCatalogLoading(outcome.payload) ? 'warmup' : 'landed';
       }
     },
     [applyPage, resetPage]
   );
 
-  // A first page that came back empty (the cluster is not serviceable yet, or
-  // reads are paused) is read again by the next signal or after a pause.
+  // A first page that came back empty or partial (the cluster is not serviceable
+  // yet, its catalog is still loading, or reads are paused) is read again by the
+  // next signal or after a pause. No signals arrive while auto-refresh is off.
   const warmUp = useCallback(() => {
     if (queryPhaseRef.current === 'landed') {
       return;
@@ -793,6 +798,7 @@ export function useBrowseCatalog({
     enabled: liveReady && !metadataUsesActiveScope,
     liveDataVersion: live.liveDataVersion,
     label: diagnosticLabel,
+    isPartial: isCatalogLoading,
   });
 
   // Read page one of each new query once the live scope is ready.
@@ -884,7 +890,10 @@ export function useBrowseCatalog({
     activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null,
     metadata.payload
   );
-  const filterOptionsResolved = Boolean(filterOptionsPayload);
+  // A saved filter may name a kind that a loading catalog does not list yet.
+  const filterOptionsResolved = Boolean(
+    filterOptionsPayload && !isCatalogLoading(filterOptionsPayload)
+  );
   const filterOptions = useMemo<BrowseFilterOptions>(() => {
     if (
       !filterOptionsPayload &&

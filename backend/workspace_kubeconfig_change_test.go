@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +20,6 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
-	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	restypes "github.com/luxury-yacht/app/backend/resources/types"
 	"github.com/stretchr/testify/assert"
@@ -271,15 +271,8 @@ func TestEditedClusterWhoseTabClosedIsNotKept(t *testing.T) {
 func TestEditedBackgroundClusterLeavesMemoryAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newKubeconfigRecoveryFixture(t, "visible", "background")
-		build := newRefreshSubsystemWithServices
-		newRefreshSubsystemWithServices = func(ctx context.Context, cfg system.Config) (*system.Subsystem, error) {
-			subsystem, err := build(ctx, cfg)
-			subsystem.Registry = domain.New()
-			return subsystem, err
-		}
-		t.Cleanup(func() { newRefreshSubsystemWithServices = build })
-		f.Refresh.spillRoot = t.TempDir()
-		f.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 0}
+		f.allowPausing()
+		f.keepLive(0)
 		id := clusterIDOf(f.tab("background"))
 		require.Nil(t, f.open("visible", "background"))
 		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab("visible")))
@@ -292,6 +285,173 @@ func TestEditedBackgroundClusterLeavesMemoryAgain(t *testing.T) {
 		require.Eventually(t, func() bool { return f.clients("background") != before }, time.Minute, time.Second)
 		require.Eventually(t, cooled, time.Minute, time.Second)
 	})
+}
+
+// Closing a tab makes room for another cluster, even if the tab was not in view or its
+// cluster never loaded.
+func TestClosingABackgroundTabMakesRoomForAPausedCluster(t *testing.T) {
+	for name, failure := range map[string]error{
+		"live":         nil,
+		"reconnecting": errorstatus.ClusterNotReady(errors.New("the cluster does not answer")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKubeconfigRecoveryFixture(t, "visible", "background", "paused")
+			server := newAnsweringServer(t, http.StatusServiceUnavailable)
+			server.answers.Store(true)
+			f.pointAt("paused", server.Server)
+			f.allowPausing()
+			f.gateDataServices().setFailure("background", failure)
+			require.Nil(t, f.open("visible", "background", "paused"))
+			f.requireServed("paused")
+			f.settle()
+			t.Cleanup(f.clients("paused").authManager.Shutdown)
+			for _, name := range []string{"paused", "background", "visible"} {
+				f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
+			}
+			live := func(name string) bool { return f.Refresh.clusterIsLive(clusterIDOf(f.tab(name))) }
+			require.Equal(t, failure == nil, live("background"))
+			// A lower limit while the clusters open could pause any of them.
+			f.keepLive(2)
+			require.Eventually(t, func() bool { return !live("paused") }, 5*time.Second, time.Millisecond)
+			f.settle()
+
+			require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("background"))))
+			require.Eventually(t, func() bool { return live("paused") }, 5*time.Second, time.Millisecond)
+		})
+	}
+}
+
+// A panel window shows its cluster whatever tab is in view. A docked panel shows only
+// together with its tab.
+func TestClusterStaysLiveWhileItsPanelWindowIsOpen(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "visible", "windowed", "docked")
+	f.allowPausing()
+	f.keepLive(0)
+	require.Nil(t, f.open("visible", "windowed", "docked"))
+	for _, name := range []string{"visible", "windowed", "docked"} {
+		f.requireServed(name)
+	}
+	f.settle()
+	windowed, docked := clusterIDOf(f.tab("windowed")), clusterIDOf(f.tab("docked"))
+	paused := func(clusterID string) func() bool {
+		return func() bool { return !f.Refresh.clusterIsLive(clusterID) }
+	}
+
+	require.NoError(t, f.Workspace.RetainPanelCluster("panel-workspace:"+docked, docked))
+	require.NoError(t, f.Workspace.RetainPanelCluster("panel-1", windowed))
+	f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab("visible")))
+	require.Eventually(t, paused(docked), 5*time.Second, time.Millisecond)
+	// The governor plans every cluster before it pauses one, and a pause can take a while.
+	f.Refresh.governorMu.Lock()
+	plan := f.Refresh.governorPlanned[windowed]
+	f.Refresh.governorMu.Unlock()
+	require.Equal(t, system.TierForeground, plan)
+
+	f.Workspace.ReleaseWorkspaceWindow("panel-1")
+	require.NoError(t, f.Workspace.ReleasePanelCluster("panel-1"))
+	require.Eventually(t, paused(windowed), 5*time.Second, time.Millisecond)
+}
+
+// The cluster a closing window showed was viewed last, but it closes with its tab. It must
+// not take the place of a cluster that another window keeps.
+func TestClosingAWindowPausesNoClusterForOneThatCloses(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "visible", "background", "closing")
+	f.allowPausing()
+	f.keepLive(3)
+	require.Nil(t, f.open("visible", "background"))
+	require.Nil(t, f.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "app-b", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{f.tab("closing")},
+		VisibleClusterID: clusterIDOf(f.tab("closing")),
+	}).Error)
+	for _, name := range []string{"visible", "background", "closing"} {
+		f.requireServed(name)
+	}
+	for _, name := range []string{"background", "visible"} {
+		f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab(name)))
+	}
+	f.settle()
+	pausing := func() bool {
+		f.Refresh.governorMu.Lock()
+		defer f.Refresh.governorMu.Unlock()
+		return f.Refresh.governorPlanned[clusterIDOf(f.tab("background"))] == system.TierCold
+	}
+	require.False(t, pausing())
+
+	// The tabs of the closed window wait behind other work.
+	busy, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = f.Workspace.runOrderedSelectionMutation("other-work", func(*selectionMutation) error {
+			close(busy)
+			<-release
+			return nil
+		})
+	}()
+	<-busy
+	go func() {
+		defer close(closed)
+		f.Workspace.ReleaseWorkspaceWindow("app-b")
+	}()
+	require.Eventually(t, func() bool { return f.Refresh.visibleClusterForWindow("app-b") == "" }, 2*time.Second, time.Millisecond)
+	require.Never(t, pausing, 100*time.Millisecond, time.Millisecond)
+	close(release)
+	<-closed
+	require.Eventually(t, func() bool { return f.clients("closing") == nil }, 2*time.Second, time.Millisecond)
+	require.Never(t, pausing, 100*time.Millisecond, time.Millisecond)
+}
+
+// Windows show when a paused cluster's data stopped updating, whether they learn it from
+// the workspace state or from the event.
+func TestWindowsLearnWhenAClusterIsPausedAndLiveAgain(t *testing.T) {
+	f := newKubeconfigRecoveryFixture(t, "visible", "background")
+	server := newAnsweringServer(t, http.StatusServiceUnavailable)
+	server.answers.Store(true)
+	f.pointAt("background", server.Server)
+	f.allowPausing()
+	var mu sync.Mutex
+	var reported []int64
+	background := clusterIDOf(f.tab("background"))
+	emit := f.Refresh.emitEventFn
+	f.Refresh.emitEventFn = func(name string, args ...any) {
+		if name == clusterPauseChangedEventName {
+			event := args[0].(ClusterPauseChangedEvent)
+			if event.ClusterID == background {
+				mu.Lock()
+				reported = append(reported, event.PausedAt)
+				mu.Unlock()
+			}
+		}
+		emit(name, args...)
+	}
+	reports := func() []int64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(reported)
+	}
+	pausedAt := func() int64 { return f.Workspace.GetClusterWorkspaceState().Clusters[background].PausedAt }
+
+	require.Nil(t, f.open("visible", "background"))
+	f.requireServed("visible")
+	f.requireServed("background")
+	f.settle()
+	t.Cleanup(f.clients("background").authManager.Shutdown)
+	// Opening shows no cluster yet, so a lower limit before this could pause both.
+	f.Refresh.SetWindowVisibleCluster("app-a", background)
+	f.keepLive(0)
+	require.Zero(t, pausedAt())
+	require.Empty(t, reports())
+
+	before := time.Now().UnixMilli()
+	f.Refresh.SetWindowVisibleCluster("app-a", clusterIDOf(f.tab("visible")))
+	require.Eventually(t, func() bool { return len(reports()) == 1 }, 5*time.Second, time.Millisecond)
+	since := reports()[0]
+	require.GreaterOrEqual(t, since, before)
+	require.LessOrEqual(t, since, time.Now().UnixMilli())
+	require.Equal(t, since, pausedAt())
+
+	f.Refresh.SetWindowVisibleCluster("app-a", background)
+	require.Eventually(t, func() bool { return len(reports()) == 2 }, 5*time.Second, time.Millisecond)
+	require.Equal(t, []int64{since, 0}, reports())
+	require.Zero(t, pausedAt())
 }
 
 // rebuildWork is work that can be the first to read a changed kubeconfig.

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
@@ -602,15 +603,41 @@ func TestCatalogDiffBuildUsesCatalogSnapshotQueryContract(t *testing.T) {
 	}
 }
 
-func TestCatalogBuildErrorsWhenServiceUnavailable(t *testing.T) {
+// Another page is not a reason to read again. A catalog that has not read the whole
+// cluster yet is: its rows, kinds, and namespaces may be only some of them.
+func TestCatalogSaysWhenItIsStillLoading(t *testing.T) {
+	summaries := []objectcatalog.Summary{
+		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-a", UID: "uid-a"}, Scope: objectcatalog.ScopeNamespace},
+		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-b", UID: "uid-b"}, Scope: objectcatalog.ScopeNamespace},
+	}
+	svc := seedCatalogService(t, summaries)
+	builder := &catalogBuilder{
+		domain:         catalogDomain,
+		catalogService: func() *objectcatalog.Service { return svc },
+	}
+	read := func() CatalogSnapshot {
+		snap, err := builder.Build(context.Background(), "limit=1")
+		require.NoError(t, err)
+		payload := snap.Payload.(CatalogSnapshot)
+		require.True(t, payload.HasNext)
+		return payload
+	}
+
+	require.True(t, read().Loading)
+	markCatalogCachesReady(t, svc, summaries)
+	require.False(t, read().Loading)
+}
+
+// A paused cluster has no catalog until it is live again. The windows report any other
+// reason as an error.
+func TestCatalogIsNotReadyWithoutItsService(t *testing.T) {
 	builder := &catalogBuilder{
 		domain:         catalogDomain,
 		catalogService: func() *objectcatalog.Service { return nil },
 	}
 	_, err := builder.Build(context.Background(), "")
-	if err == nil {
-		t.Fatal("expected error when catalog service is unavailable")
-	}
+	require.Error(t, err)
+	require.Equal(t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
 }
 
 func TestCatalogBuildAddsNamespaceGroups(t *testing.T) {

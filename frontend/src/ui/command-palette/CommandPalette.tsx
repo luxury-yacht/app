@@ -633,6 +633,7 @@ interface CatalogGroupProps extends Omit<ResultRowInteractionProps, 'currentInde
   entries: CatalogDisplayEntry[];
   stats: CatalogStats;
   loading: boolean;
+  unsearched: string | null;
   baseIndex: number;
   executePaletteItem: (item: PaletteItem) => void;
 }
@@ -648,6 +649,7 @@ const CatalogGroup = (props: CatalogGroupProps) => (
     {props.loading && props.entries.length === 0 ? (
       <div className="command-palette-loading">Searching catalog…</div>
     ) : null}
+    {props.unsearched ? <div className="command-palette-note">{props.unsearched}</div> : null}
     {props.entries.map((entry, index) => (
       <CatalogResultRow
         key={entry.item.ref.uid}
@@ -675,6 +677,7 @@ interface PaletteResultsProps extends Omit<ResultRowInteractionProps, 'currentIn
   hasCommandResults: boolean;
   commandGroups: CommandGroup[];
   catalogLoading: boolean;
+  catalogUnsearched: string | null;
   catalogEntries: CatalogDisplayEntry[];
   catalogStats: CatalogStats;
   catalogBaseIndex: number;
@@ -688,11 +691,12 @@ const PaletteResults = (props: PaletteResultsProps) => {
   return (
     <>
       {props.hasCommandResults ? <CommandGroups {...props} /> : null}
-      {props.catalogLoading || props.catalogEntries.length > 0 ? (
+      {props.catalogLoading || props.catalogUnsearched || props.catalogEntries.length > 0 ? (
         <CatalogGroup
           entries={props.catalogEntries}
           stats={props.catalogStats}
           loading={props.catalogLoading}
+          unsearched={props.catalogUnsearched}
           baseIndex={props.catalogBaseIndex}
           selectedIndex={props.selectedIndex}
           itemRefs={props.itemRefs}
@@ -764,6 +768,7 @@ export const CommandPalette = memo(function CommandPaletteComponent({
     items: catalogResults,
     stats: catalogStats,
     loading: catalogLoading,
+    unsearched: catalogUnsearched,
   } = usePaletteCatalogSearch({
     enabled: showCatalogSearch,
     clusterId: selectedClusterId,
@@ -802,7 +807,11 @@ export const CommandPalette = memo(function CommandPaletteComponent({
   // While the workspace picker's list is still being read, it claims nothing.
   const workspacesLoading = selectMode === 'workspaces' && savedWorkspaces.status === 'loading';
   const noResults =
-    !hasCommandResults && !hasCatalogResults && !catalogLoading && !workspacesLoading;
+    !hasCommandResults &&
+    !hasCatalogResults &&
+    !catalogLoading &&
+    !catalogUnsearched &&
+    !workspacesLoading;
 
   const catalogBaseIndex = rankedCommands.length;
 
@@ -1281,6 +1290,7 @@ export const CommandPalette = memo(function CommandPaletteComponent({
             hasCommandResults={hasCommandResults}
             commandGroups={commandGroups}
             catalogLoading={catalogLoading}
+            catalogUnsearched={catalogUnsearched}
             catalogEntries={catalogDisplayItems}
             catalogStats={catalogStats}
             catalogBaseIndex={catalogBaseIndex}

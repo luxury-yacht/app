@@ -43,8 +43,14 @@ func (a *WorkspaceCoordinator) WindowClusterIDs(windowID string) []string {
 	return ids
 }
 
+// sharedPanelReference holds a cluster for all its panels. Every other panel reference
+// is the name of a panel window.
+const sharedPanelReference = "panel-workspace:"
+
 // RetainPanelCluster keeps a cluster selected while its shared panel workspace
-// has a reference, independently of which app windows display cluster tabs.
+// has a reference, independently of which app windows display cluster tabs. A panel
+// window also counts as showing its cluster, until ReleaseWorkspaceWindow. The shared
+// reference does not: the app window that shows a docked panel reports its cluster.
 func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string) error {
 	if strings.TrimSpace(referenceID) == "" || strings.TrimSpace(clusterID) == "" {
 		return fmt.Errorf("panel retention requires reference and cluster identity")
@@ -54,6 +60,16 @@ func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string)
 	}
 	finish := a.beginSelectionMutationDrain()
 	defer finish()
+	if err := a.retainPanelReference(referenceID, clusterID); err != nil {
+		return err
+	}
+	if !strings.HasPrefix(referenceID, sharedPanelReference) {
+		a.refresh.SetWindowVisibleCluster(referenceID, clusterID)
+	}
+	return nil
+}
+
+func (a *WorkspaceCoordinator) retainPanelReference(referenceID, clusterID string) error {
 	if handled, err := a.retainOwnedPanelCluster(referenceID, clusterID); handled {
 		return err
 	}
@@ -129,7 +145,7 @@ func (a *WorkspaceCoordinator) ReleasePanelCluster(referenceID string) error {
 	}
 
 	return a.runOrderedSelectionMutation("release-panel-cluster", func(mutation *selectionMutation) error {
-		if clusterID, shared := strings.CutPrefix(referenceID, "panel-workspace:"); shared && a.PanelWorkspaceDirectory().HasClusterReference(clusterID) {
+		if clusterID, shared := strings.CutPrefix(referenceID, sharedPanelReference); shared && a.PanelWorkspaceDirectory().HasClusterReference(clusterID) {
 			return nil
 		}
 		a.workspaceSelectionsMu.Lock()
@@ -154,7 +170,7 @@ func (a *WorkspaceCoordinator) releaseOwnedPanelCluster(referenceID string) bool
 	if selection == "" {
 		return true
 	}
-	if clusterID, shared := strings.CutPrefix(referenceID, "panel-workspace:"); shared && a.PanelWorkspaceDirectory().HasClusterReference(clusterID) {
+	if clusterID, shared := strings.CutPrefix(referenceID, sharedPanelReference); shared && a.PanelWorkspaceDirectory().HasClusterReference(clusterID) {
 		return true
 	}
 	if !a.selectionHasOwnerLocked(selection, referenceID) {

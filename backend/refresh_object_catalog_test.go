@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -19,6 +20,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/luxury-yacht/app/backend/resources/common"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apiextensionsfake "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/fake"
@@ -309,7 +311,7 @@ func TestReconcileGovernorPublishesForegroundPlanBeforeStartingCatalog(t *testin
 
 func TestReconcileGovernorPublishesColdPlanBeforeTeardownStarts(t *testing.T) {
 	app, target := catalogLifecycleTestApp(t, system.TierBackground, false)
-	app.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 0}
+	app.Refresh.governorPolicy = system.GovernorPolicy{KeepLive: 0}
 	app.Refresh.governorMRU = []string{target.meta.ID}
 
 	app.Refresh.reconcileGovernorWith(&catalogStartingGovernorExecutor{app: app, target: target})
@@ -644,25 +646,84 @@ func TestFindCatalogObjectMatchRequiresCompleteIdentity(t *testing.T) {
 	// A complete reference for a cluster with no catalog reports that, not a match.
 	_, err := app.Resources.FindCatalogObjectMatch(complete)
 	require.EqualError(t, err, `object catalog service unavailable for cluster "cluster-b"`)
+	require.Equal(t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
 }
 
-func TestFindCatalogObjectMatchUsesExactCatalogIdentity(t *testing.T) {
+// Diff Objects says "No match found" for a nil match, so every other reason that the
+// catalog has no such row must be an error.
+func TestFindCatalogObjectMatchIsNilOnlyForAnObjectTheClusterLacks(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	svc := objectcatalog.NewService(objectcatalog.Dependencies{}, nil)
-	setCatalogServiceItems(t, svc, map[string]objectcatalog.Summary{
-		"apps/v1, Resource=deployments/apps/alpha":        {Ref: resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "apps", Name: "alpha", UID: "alpha-uid"}, Scope: objectcatalog.ScopeNamespace},
-		"apps/v1, Resource=deployments/apps/alpha-canary": {Ref: resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "apps", Name: "alpha-canary", UID: "alpha-canary-uid"}, Scope: objectcatalog.ScopeNamespace},
+	namespaced := func(name, kind string) metav1.APIResource {
+		return metav1.APIResource{Name: name, Kind: kind, Namespaced: true, Verbs: metav1.Verbs{"get", "list", "watch"}}
+	}
+	kube := cgofake.NewClientset()
+	kube.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{
+		{GroupVersion: "v1", APIResources: []metav1.APIResource{namespaced("configmaps", "ConfigMap"), namespaced("secrets", "Secret")}},
+		{GroupVersion: "apps/v1", APIResources: []metav1.APIResource{namespaced("deployments", "Deployment")}},
+	}
+	alpha := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apps/v1", "kind": "Deployment",
+		"metadata": map[string]any{"namespace": "apps", "name": "alpha", "uid": "alpha-uid"},
+	}}
+	dynamic := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		{Version: "v1", Resource: "configmaps"}:                 "ConfigMapList",
+		{Version: "v1", Resource: "secrets"}:                    "SecretList",
+		{Group: "apps", Version: "v1", Resource: "deployments"}: "DeploymentList",
+	}, alpha)
+	dynamic.PrependReactor("list", "configmaps", func(cgotesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "", nil)
 	})
+	dynamic.PrependReactor("list", "secrets", func(cgotesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("etcd is slow")
+	})
+	svc := objectcatalog.NewService(objectcatalog.Dependencies{
+		ClusterID: "cluster-b", Common: common.Dependencies{KubernetesClient: kube, DynamicClient: dynamic},
+	}, &objectcatalog.Options{ResyncInterval: time.Hour, FailedSyncRetryInterval: time.Hour})
 	app.Refresh.storeObjectCatalogEntry("cluster-b", &objectCatalogEntry{service: svc})
+	find := func(group, version, kind, name string) (*objectcatalog.Summary, errorstatus.Status) {
+		match, err := app.Resources.FindCatalogObjectMatch(resourcemodel.ResourceRef{
+			ClusterID: "cluster-b", Group: group, Version: version, Kind: kind, Namespace: "apps", Name: name,
+		})
+		if err == nil {
+			return match, errorstatus.Status{}
+		}
+		require.Nil(t, match)
+		return nil, errorstatus.Classify(err)
+	}
 
-	match, err := app.Resources.FindCatalogObjectMatch(resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "alpha"})
-	require.NoError(t, err)
-	require.NotNil(t, match)
-	require.Equal(t, "alpha-uid", match.Ref.UID)
+	// The catalog of a cluster that just became live may still be loading the object.
+	_, status := find("apps", "v1", "Deployment", "alpha")
+	require.Equal(t, errorstatus.ReasonClusterNotReady, status.Reason)
 
-	noMatch, err := app.Resources.FindCatalogObjectMatch(resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "alp"})
-	require.NoError(t, err)
-	require.Nil(t, noMatch)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { _ = svc.Run(ctx) }()
+	t.Cleanup(func() { cancel(); svc.Wait() })
+	require.Eventually(t, svc.CachesReady, 5*time.Second, 5*time.Millisecond)
+
+	// The two clusters may list the object's kind under different versions.
+	for _, version := range []string{"v1", "v1beta1"} {
+		match, _ := find("apps", version, "Deployment", "alpha")
+		require.NotNil(t, match, version)
+		require.Equal(t, "alpha-uid", match.Ref.UID)
+		require.Equal(t, "v1", match.Ref.Version)
+	}
+
+	for _, absent := range [][4]string{
+		{"apps", "v1", "Deployment", "alp"},
+		{"example.com", "v1", "Widget", "alpha"}, // the cluster does not serve this kind
+	} {
+		match, status := find(absent[0], absent[1], absent[2], absent[3])
+		require.Nil(t, match)
+		require.Empty(t, status.Reason, "%v is a miss, not a failure: %s", absent, status.Message)
+	}
+
+	_, status = find("", "v1", "ConfigMap", "settings")
+	require.Equal(t, errorstatus.ReasonForbidden, status.Reason)
+	require.True(t, status.UserAction, "no view shows this denial, so the window must")
+
+	_, status = find("", "v1", "Secret", "token")
+	require.NotEmpty(t, status.Reason)
+	require.NotEqual(t, errorstatus.ReasonClusterNotReady, status.Reason)
 }
 
 func TestFindCatalogObjectByUIDUsesCatalogIdentity(t *testing.T) {

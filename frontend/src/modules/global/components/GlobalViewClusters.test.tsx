@@ -14,11 +14,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
 import { makeClusterOverviewSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
+import { setAutoRefreshEnabled } from '@/core/settings/appPreferences';
 import {
   installAppStateHarness,
   type MountedApp,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -94,6 +96,16 @@ const openGlobalClusters = async () => {
   await view.goTo({ globalView: 'fleet' });
 };
 
+/** The backend announces that alpha's overview changed. */
+const changeOverview = async (version: string) => {
+  await act(async () => {
+    app.streams.ring('cluster-overview', overviewScope(alpha), 'metric', version);
+    // Signals apply after the stream's coalescing window (resourceStreamManager.ts).
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  await app.settle();
+};
+
 beforeEach(() => {
   alpha = app.cluster({ name: 'alpha', context: 'alpha' });
   beta = app.cluster({
@@ -165,6 +177,104 @@ describe('GlobalViewClusters', () => {
       health: backend.ClusterHealthState.ClusterHealthHealthy,
     });
     expect(cellText('alpha', 'connection')).toBe('Ready');
+  });
+
+  // A paused cluster keeps the counts it last read, so its row says how old they are.
+  it('shows a paused cluster as paused, with the age of its data', async () => {
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const state = (name: string) => [cellText(name, 'connection'), cellText(name, 'updated')];
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+    // Nothing updates the row of a cluster that has not loaded or rejected its login.
+    expect(state('beta')).toEqual(['Loading', '-']);
+    expect(state('gamma')).toEqual(['Authentication required', '-']);
+
+    const pausedAt = Date.now() - 12 * 60_000;
+    await app.setClusterState(alpha, { pausedAt });
+    await app.setClusterState(beta, { pausedAt });
+    expect(state('alpha')).toEqual(['Paused', '12m ago']);
+    expect(cellText('alpha', 'pods')).toBe('25 / 30');
+    // It was paused before it had loaded, so it is not loading anymore.
+    expect(state('beta')).toEqual(['Paused', '12m ago']);
+
+    await app.setClusterState(alpha, {
+      health: backend.ClusterHealthState.ClusterHealthDegraded,
+    });
+    expect(state('alpha')).toEqual(['Reconnecting', '12m ago']);
+
+    await app.setClusterState(alpha, {
+      health: backend.ClusterHealthState.ClusterHealthHealthy,
+      pausedAt: 0,
+    });
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+  });
+
+  it('does not call a row live while auto-refresh is off', async () => {
+    await app.setClusterState(beta, { pausedAt: Date.now() - 3 * 60 * 60_000 });
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const updated = () => [cellText('alpha', 'updated'), cellText('beta', 'updated')];
+    app.backend.answer('UpdateAppPreferences', (request) => ({
+      settings: null,
+      changedKeys: (request.changes ?? []).map(({ key }) => key),
+    }));
+    const setAutoRefresh = async (enabled: boolean) => {
+      act(() => setAutoRefreshEnabled(enabled));
+      await app.settle();
+    };
+    expect(updated()).toEqual(['Live', '3h ago']);
+
+    await setAutoRefresh(false);
+    expect(cellText('alpha', 'connection')).toBe('Ready');
+    expect(updated()).toEqual(['-', '3h ago']);
+
+    await setAutoRefresh(true);
+    expect(updated()).toEqual(['Live', '3h ago']);
+  });
+
+  it('does not call a row live while its overview cannot be read', async () => {
+    vi.useFakeTimers();
+    const denied = app.cluster({ name: 'denied', context: 'denied' });
+    app.namespaces(denied, ['default']);
+    app.snapshots.fail(
+      'cluster-overview',
+      overviewScope(denied),
+      makeErrorStatus('Forbidden', 'overview is forbidden')
+    );
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const state = (name: string) => [cellText(name, 'connection'), cellText(name, 'updated')];
+    expect(state('denied')).toEqual(['Ready', '-']);
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+
+    app.snapshots.fail(
+      'cluster-overview',
+      overviewScope(alpha),
+      makeErrorStatus('InternalError', 'overview is broken')
+    );
+    await changeOverview('v2');
+    expect(cellText('alpha', 'pods')).toBe('25 / 30');
+    expect(state('alpha')).toEqual(['Ready', '-']);
+
+    serveOverview(alpha);
+    await changeOverview('v3');
+    expect(state('alpha')).toEqual(['Ready', 'Live']);
+    app.errors.take((record) => String(record.error).includes('overview is'));
+  });
+
+  it('knows which clusters were paused before the window opened', async () => {
+    const delta = app.cluster({
+      name: 'delta',
+      context: 'delta',
+      pausedAt: Date.now() - 3 * 60 * 60_000,
+    });
+    app.namespaces(delta, ['default']);
+    serveOverview(delta);
+    view = await app.mountApp();
+    await openGlobalClusters();
+
+    expect(cellText('delta', 'connection')).toBe('Paused');
+    expect(cellText('delta', 'updated')).toBe('3h ago');
   });
 
   it('tells apart two clusters that share a name', async () => {

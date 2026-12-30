@@ -18,6 +18,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/refresh/querypage"
 	"github.com/luxury-yacht/app/backend/resourcekind"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
 // querypage sort-key names. They are lowercase to match the request's normalized
@@ -170,6 +171,17 @@ func catalogResourceIdentity(group, version, resource, kind string, scope Scope)
 	return strings.Join([]string{group, version, resource, kind, string(scope)}, catalogEngineFieldSep)
 }
 
+// catalogResourceRow turns a catalogResourceIdentity value back into a row that
+// holds only those fields. A cluster has few resources and many objects, so queries
+// read what they need about kinds from the resource facet instead of unpacking rows.
+func catalogResourceRow(identity string) Summary {
+	fields := strings.Split(identity, catalogEngineFieldSep)
+	return Summary{
+		Ref:   resourcemodel.ResourceRef{Group: fields[0], Version: fields[1], Resource: fields[2], Kind: fields[3]},
+		Scope: Scope(fields[4]),
+	}
+}
+
 // catalogEngineEmptyAgeSentinel sorts AFTER every inverted real timestamp, so an
 // empty creation timestamp (oldest) ends up last in "age ascending" (newest-first) —
 // matching the legacy age comparator, where an empty raw timestamp is the smallest
@@ -302,28 +314,22 @@ func normalizeCatalogResourceScopes(scopes []Scope) []string {
 
 // catalogEngineKindFilterIdentities expands a kind filter into the exact set of
 // canonical kindidentity facet values it selects, by running the real candidate-key
-// matcher (newKindMatcher) over the distinct identities present in the store. The
+// matcher (newKindMatcher) over the distinct resources present in the store. The
 // engine's single-value facet cannot express the catalog's "match if any of the
 // row's six candidate keys is in the filter" rule directly, so the filter side is
 // resolved to identities instead. Rows sharing a canonical identity (group/version/
 // kind) always match a kind filter identically (the matcher reads only kind/group/
 // version/resource, and a GVK maps to one resource in the catalog), so this is exact.
-func catalogEngineKindFilterIdentities(rows []Summary, kinds []string) []string {
+func catalogEngineKindFilterIdentities(store *querypage.Store[Summary], kinds []string) []string {
 	matcher := newKindMatcher(kinds)
-	seen := make(map[string]struct{})
-	result := make([]string, 0)
-	for _, row := range rows {
-		identity := catalogEngineKindIdentity(row)
-		if _, ok := seen[identity]; ok {
-			continue
-		}
-		seen[identity] = struct{}{}
+	identities := make(map[string]struct{})
+	for resource := range store.FacetCounts()[catalogEngineFacetResource] {
+		row := catalogResourceRow(resource)
 		if matcher(row.Ref.Kind, row.Ref.Group, row.Ref.Version, row.Ref.Resource) {
-			result = append(result, identity)
+			identities[catalogEngineKindIdentity(row)] = struct{}{}
 		}
 	}
-	sort.Strings(result)
-	return result
+	return snapshotSortedKeys(identities)
 }
 
 // catalogEngineNamespaceFilterValues maps the request namespace filter to the facet
@@ -362,11 +368,10 @@ func (s *Service) queryViaEngine(opts QueryOptions) (QueryResult, bool) {
 	}
 	// Maintained-store path: facets resolve from the publish-time cached kinds/namespaces
 	// lists (catalogEngineFacets).
-	rows := store.Snapshot()
 	resolveFacets := func(metadataExact bool) ([]KindInfo, []string) {
-		return catalogEngineFacets(rows, opts, cachedKinds, cachedNamespaces, metadataExact)
+		return catalogEngineFacets(store, opts, cachedKinds, cachedNamespaces, metadataExact)
 	}
-	return s.queryViaEngineWithStore(opts, store, rows, descriptors, resolveFacets), true
+	return s.queryViaEngineWithStore(opts, store, descriptors, resolveFacets), true
 }
 
 // queryViaEngineFromSnapshot serves a query when no chunks have been published, by
@@ -375,25 +380,23 @@ func (s *Service) queryViaEngine(opts QueryOptions) (QueryResult, bool) {
 // match sets the maintained-store path uses — a deliberate, distinct facet contract for
 // the snapshot path (see catalogEngineSnapshotFacets).
 func (s *Service) queryViaEngineFromSnapshot(opts QueryOptions, descriptors []Descriptor) (QueryResult, bool) {
-	rows := s.catalogIndex.snapshot()
 	if len(descriptors) == 0 {
 		descriptors = s.catalogIndex.descriptors()
 	}
-	store := catalogQueryStoreFromRows(rows)
+	store := catalogQueryStoreFromRows(s.catalogIndex.snapshot())
 	resolveFacets := func(metadataExact bool) ([]KindInfo, []string) {
-		return catalogEngineSnapshotFacets(rows, opts, metadataExact)
+		return catalogEngineSnapshotFacets(store, opts, metadataExact)
 	}
-	return s.queryViaEngineWithStore(opts, store, rows, descriptors, resolveFacets), true
+	return s.queryViaEngineWithStore(opts, store, descriptors, resolveFacets), true
 }
 
-// queryViaEngineWithStore maps a query onto a prepared store + row set and the Page
-// back onto a QueryResult. Both the maintained-store and ephemeral-snapshot paths use
+// queryViaEngineWithStore maps a query onto a prepared store and the Page back onto a
+// QueryResult. Both the maintained-store and ephemeral-snapshot paths use
 // it (each supplying its own facet resolver), so the catalog serves every query
 // through one engine mapping.
 func (s *Service) queryViaEngineWithStore(
 	opts QueryOptions,
 	store *querypage.Store[Summary],
-	rows []Summary,
 	descriptors []Descriptor,
 	resolveFacets func(metadataExact bool) ([]KindInfo, []string),
 ) QueryResult {
@@ -402,7 +405,7 @@ func (s *Service) queryViaEngineWithStore(
 	direction := catalogEngineDirection(normalizeCatalogQuerySortDirection(opts.SortDirection))
 	signature := catalogEngineSignature(opts, limit)
 
-	filters := s.catalogEngineFilters(rows, opts)
+	filters := catalogEngineFilters(store, opts)
 
 	// Cursor decode/validate and the backward dead-end rule are owned by the engine
 	// (querypage.Store.Query): an invalid token restarts at page 1 (NextCursor/
@@ -420,7 +423,7 @@ func (s *Service) queryViaEngineWithStore(
 		MatchNone: opts.MatchNone,
 	}
 	anchorUnavailable := s.anchorUnavailable(opts.Anchor)
-	page, anchorOutcome, err := catalogEnginePage(store, engineQuery, opts, rows, anchorUnavailable)
+	page, anchorOutcome, err := catalogEnginePage(store, engineQuery, opts, anchorUnavailable)
 	if err != nil {
 		// The only remaining engine error is an unknown sort key; sortKey is
 		// normalized above, so this is defensive.
@@ -471,7 +474,6 @@ func catalogEnginePage(
 	store *querypage.Store[Summary],
 	engineQuery querypage.Query,
 	opts QueryOptions,
-	rows []Summary,
 	anchorUnavailable bool,
 ) (querypage.Page[Summary], *querypage.AnchorOutcome, error) {
 	switch {
@@ -488,7 +490,7 @@ func catalogEnginePage(
 		// walks the engine's not-found path — first page + reason.
 		key := ""
 		if !anchorUnavailable {
-			if summary, ok := findAnchorSummary(rows, opts.Anchor); ok {
+			if summary, ok := findAnchorSummary(store.Snapshot(), opts.Anchor); ok {
 				key = catalogEngineUID(summary)
 			}
 		}
@@ -534,15 +536,28 @@ func findAnchorSummary(rows []Summary, anchor *QueryAnchor) (Summary, bool) {
 // filter is expanded to the matching canonical identities, namespace/API-group/
 // resource-scope filters map to their facet buckets, and CustomOnly uses the
 // CRD identities in the structural boundary.
-func (s *Service) catalogEngineFilters(rows []Summary, opts QueryOptions) map[string][]string {
+func catalogEngineFilters(store *querypage.Store[Summary], opts QueryOptions) map[string][]string {
 	filters := catalogEngineStructuralFilters(opts)
-	if kinds := normalizeQueryValues(opts.Kinds); len(kinds) > 0 {
-		values := catalogEngineKindFilterIdentities(rows, kinds)
-		if len(values) == 0 {
-			values = []string{catalogEngineNoMatchFacetValue}
-		}
-		filters[catalogEngineFacetKindIdentity] = values
+	addCatalogKindFilter(filters, store, opts)
+	addCatalogKindListFilters(filters, opts)
+	return filters
+}
+
+func addCatalogKindFilter(filters map[string][]string, store *querypage.Store[Summary], opts QueryOptions) {
+	kinds := normalizeQueryValues(opts.Kinds)
+	if len(kinds) == 0 {
+		return
 	}
+	values := catalogEngineKindFilterIdentities(store, kinds)
+	if len(values) == 0 {
+		values = []string{catalogEngineNoMatchFacetValue}
+	}
+	filters[catalogEngineFacetKindIdentity] = values
+}
+
+// addCatalogKindListFilters adds the user filters that also narrow the Kinds facet:
+// every one except the kind filter itself and the search.
+func addCatalogKindListFilters(filters map[string][]string, opts QueryOptions) {
 	if values := catalogEngineNamespaceFilterValues(opts.Namespaces); len(values) > 0 {
 		filters[catalogEngineFacetNamespace] = values
 	}
@@ -560,7 +575,6 @@ func (s *Service) catalogEngineFilters(rows []Summary, opts QueryOptions) map[st
 		}
 		filters[catalogEngineFacetResourceScope] = values
 	}
-	return filters
 }
 
 func catalogEngineStructuralFilters(opts QueryOptions) map[string][]string {
@@ -610,129 +624,80 @@ func catalogEngineStructuralMetadata(store *querypage.Store[Summary], opts Query
 	return total, groups, resourceScopes
 }
 
-// catalogEngineFacets derives the maintained-store path's Kinds/Namespaces facets over
-// the store snapshot, using the publish-time cached lists:
-//   - Kinds: customOnly → kinds among custom matches; namespace/API group/resource-scope
-//     filters → kinds present in their intersection; otherwise the full cached kinds list.
-//   - Namespaces: the full cached namespaces list (or, when none were cached but matches
-//     contribute namespaces, the matched namespaces).
+// catalogEngineFacets derives the maintained-store path's Kinds/Namespaces facets,
+// using the publish-time cached lists where a filter cannot change them:
+//   - Kinds: a custom or family view, or a namespace/API group/resource-scope filter →
+//     kinds present in their intersection; otherwise the full cached kinds list.
+//   - Namespaces: a custom or family view → the matched namespaces; otherwise the full
+//     cached namespaces list.
 //
-// When the match count exceeds the exact-metadata threshold the match-facet contribution
-// is dropped; metadataExact carries that, so the facet derivation stays consistent.
-func catalogEngineFacets(rows []Summary, opts QueryOptions, cachedKinds []KindInfo, cachedNamespaces []string, metadataExact bool) ([]KindInfo, []string) {
-	filters := newCatalogFacetFilters(opts)
-	var facets catalogFacetSets
-	if metadataExact {
-		kindMatches := newKindMatcher(opts.Kinds)
-		searchMatches := newSearchMatcher(opts.Search)
-		facets = collectCatalogFacets(rows, filters, func(item Summary) bool {
-			return matchesCatalogQuery(item, kindMatches, filters.namespaceMatcher, searchMatches)
-		})
-	}
-
+// When the match count exceeds the exact-metadata threshold (metadataExact is false), a
+// list that needs the matches stays empty.
+func catalogEngineFacets(store *querypage.Store[Summary], opts QueryOptions, cachedKinds []KindInfo, cachedNamespaces []string, metadataExact bool) ([]KindInfo, []string) {
+	kindFilters := catalogEngineFacetView(opts)
+	addCatalogKindListFilters(kindFilters, opts)
 	kinds := cachedKinds
-	switch {
-	case opts.CustomOnly || filters.hasDependentKindFilter:
-		kinds = snapshotSortedKindInfos(facets.dependentKinds)
-	case len(cachedKinds) == 0 && len(facets.allKinds) > 0:
-		kinds = snapshotSortedKindInfos(facets.allKinds)
+	if opts.CustomOnly || len(kindFilters) > 0 || len(cachedKinds) == 0 {
+		kinds = nil
+		if metadataExact {
+			kinds = catalogEngineKinds(store, kindFilters)
+		}
 	}
 
 	namespaces := cachedNamespaces
-	if opts.CustomOnly || opts.ResourceFamily != "" || (len(cachedNamespaces) == 0 && len(facets.namespaces) > 0) {
-		namespaces = snapshotSortedKeys(facets.namespaces)
+	if opts.CustomOnly || opts.ResourceFamily != "" || len(cachedNamespaces) == 0 {
+		namespaces = nil
+		if metadataExact {
+			filters := catalogEngineFacetView(opts)
+			addCatalogKindFilter(filters, store, opts)
+			addCatalogKindListFilters(filters, QueryOptions{Namespaces: opts.Namespaces})
+			namespaces = catalogEngineNamespaces(store, filters, opts.Search)
+		}
 	}
-
 	return kinds, namespaces
-}
-
-type catalogFacetFilters struct {
-	resourceFamily         string
-	namespaceMatcher       namespaceMatcher
-	customMatcher          customOnlyMatcher
-	hasDependentKindFilter bool
-	groups                 map[string]struct{}
-	resourceScopes         map[string]struct{}
-}
-
-func newCatalogFacetFilters(opts QueryOptions) catalogFacetFilters {
-	filters := catalogFacetFilters{
-		resourceFamily:   opts.ResourceFamily,
-		namespaceMatcher: newNamespaceMatcher(opts.Namespaces),
-		customMatcher:    newCustomOnlyMatcher(opts),
-		groups:           make(map[string]struct{}, len(opts.Groups)),
-		resourceScopes:   make(map[string]struct{}, len(opts.ResourceScopes)),
-	}
-	for _, group := range normalizeCatalogAPIGroups(opts.Groups) {
-		filters.groups[group] = struct{}{}
-	}
-	for _, scope := range normalizeCatalogResourceScopes(opts.ResourceScopes) {
-		filters.resourceScopes[scope] = struct{}{}
-	}
-	filters.hasDependentKindFilter = opts.ResourceFamily != "" || len(opts.Namespaces) > 0 || len(filters.groups) > 0 || len(filters.resourceScopes) > 0
-	return filters
-}
-
-type catalogFacetSets struct {
-	allKinds       map[KindInfo]struct{}
-	dependentKinds map[KindInfo]struct{}
-	namespaces     map[string]struct{}
-}
-
-// Both query paths share kind dependencies. Each supplies its own namespace
-// predicate: maintained rows use query matches; snapshot rows use the universe.
-func collectCatalogFacets(rows []Summary, filters catalogFacetFilters, includeNamespace func(Summary) bool) catalogFacetSets {
-	facets := catalogFacetSets{
-		allKinds:       make(map[KindInfo]struct{}),
-		dependentKinds: make(map[KindInfo]struct{}),
-		namespaces:     make(map[string]struct{}),
-	}
-	for _, item := range rows {
-		if !filters.customMatcher(item) || !catalogFamilyMatches(item, filters.resourceFamily) {
-			continue
-		}
-		if item.Ref.Kind != "" {
-			facets.allKinds[kindInfoOf(item)] = struct{}{}
-		}
-		if item.Ref.Kind != "" && filters.matchesDependentKind(item) {
-			facets.dependentKinds[kindInfoOf(item)] = struct{}{}
-		}
-		if includeNamespace(item) && item.Ref.Namespace != "" {
-			facets.namespaces[item.Ref.Namespace] = struct{}{}
-		}
-	}
-	return facets
-}
-
-func (f catalogFacetFilters) matchesDependentKind(item Summary) bool {
-	if !f.namespaceMatcher(item.Ref.Namespace, item.Scope) {
-		return false
-	}
-	if len(f.groups) > 0 && !stringSetContains(f.groups, catalogAPIGroupFacetValue(item.Ref.Group)) {
-		return false
-	}
-	return len(f.resourceScopes) == 0 || stringSetContains(f.resourceScopes, strings.ToLower(string(item.Scope)))
 }
 
 // catalogEngineSnapshotFacets derives the ephemeral-snapshot path's facets (it has no
 // publish-time cached facet lists). Unlike the maintained-store path (catalogEngineFacets),
-// the Namespaces facet is the FULL in-scope namespace set (every custom-matched namespace
-// in the snapshot), independent of the kind/namespace/search filter — so a cluster-scope
-// filter still surfaces the cluster's namespaces in the facet list. Kinds are the full
-// custom-matched kind set, scoped to the intersection of namespace/API group/resource-scope
-// filters when any are active. CustomOnly is honored solely by customMatcher gating the
-// universe — there is no separate CustomOnly kind branch.
-func catalogEngineSnapshotFacets(rows []Summary, opts QueryOptions, metadataExact bool) ([]KindInfo, []string) {
+// the Namespaces facet is every namespace in the view, independent of the kind/namespace/
+// search filter, so a cluster-scope filter still surfaces the cluster's namespaces.
+func catalogEngineSnapshotFacets(store *querypage.Store[Summary], opts QueryOptions, metadataExact bool) ([]KindInfo, []string) {
 	if !metadataExact {
 		return nil, nil
 	}
-	filters := newCatalogFacetFilters(opts)
-	facets := collectCatalogFacets(rows, filters, func(Summary) bool { return true })
-	kinds := facets.allKinds
-	if filters.hasDependentKindFilter {
-		kinds = facets.dependentKinds
+	kindFilters := catalogEngineFacetView(opts)
+	addCatalogKindListFilters(kindFilters, opts)
+	return catalogEngineKinds(store, kindFilters), catalogEngineNamespaces(store, catalogEngineFacetView(opts), "")
+}
+
+// catalogEngineFacetView returns the structural filters that bound the facet lists. A
+// custom view lists only what its scope holds; other views list the whole catalog's.
+func catalogEngineFacetView(opts QueryOptions) map[string][]string {
+	if opts.CustomOnly {
+		return catalogEngineStructuralFilters(opts)
 	}
-	return snapshotSortedKindInfos(kinds), snapshotSortedKeys(facets.namespaces)
+	return catalogEngineStructuralFilters(QueryOptions{ResourceFamily: opts.ResourceFamily})
+}
+
+// catalogEngineKinds lists the kinds of the rows matching filters, without unpacking them.
+func catalogEngineKinds(store *querypage.Store[Summary], filters map[string][]string) []KindInfo {
+	facets, _ := store.Scope(filters, "", false)
+	kinds := make(map[KindInfo]struct{})
+	for resource := range facets[catalogEngineFacetResource] {
+		if row := catalogResourceRow(resource); row.Ref.Kind != "" {
+			kinds[kindInfoOf(row)] = struct{}{}
+		}
+	}
+	return snapshotSortedKindInfos(kinds)
+}
+
+// catalogEngineNamespaces lists the namespaces of the rows matching filters and search,
+// without unpacking them. The namespace facet puts cluster-scoped rows under "cluster",
+// so it reads namespaced rows only.
+func catalogEngineNamespaces(store *querypage.Store[Summary], filters map[string][]string, search string) []string {
+	filters[catalogEngineFacetResourceScope] = []string{strings.ToLower(string(ScopeNamespace))}
+	facets, _ := store.Scope(filters, search, false)
+	return snapshotSortedKeys(facets[catalogEngineFacetNamespace])
 }
 
 func catalogFamilyMatches(item Summary, family string) bool {

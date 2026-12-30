@@ -133,6 +133,8 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 	refreshSettings := newRefreshSettingBridge(
 		preferenceschema.DefaultObjPanelLogsTargetGlobalLimit,
 		preferenceschema.DefaultMetricsRefreshIntervalMs,
+		preferenceschema.DefaultLiveClusterLimit,
+		preferenceschema.DefaultBackgroundClusterMemoryPercent,
 	)
 	clusterRateLimits := newClusterRateLimitBridge(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
 	preferences := NewPreferencesService(

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -75,6 +76,9 @@ type CatalogSnapshot struct {
 	TotalBatches        int   `json:"totalBatches"`
 	IsFinal             bool  `json:"isFinal"`
 	FirstBatchLatencyMs int64 `json:"firstBatchLatencyMs,omitempty"`
+	// Loading is true until the catalog has read the whole cluster once. Until then the
+	// rows and every facet may be only part of what the cluster has, so read again.
+	Loading bool `json:"loading,omitempty"`
 }
 
 // CatalogNamespaceGroup captures per-cluster namespace lists and selection.
@@ -133,7 +137,7 @@ func (b *catalogBuilder) Build(ctx context.Context, scope string) (*refresh.Snap
 
 	svc := b.catalogService()
 	if svc == nil {
-		return nil, errors.New("object catalog service unavailable")
+		return nil, errorstatus.ClusterNotReady(errors.New("object catalog service unavailable"))
 	}
 
 	meta := ClusterMetaFromContext(ctx)

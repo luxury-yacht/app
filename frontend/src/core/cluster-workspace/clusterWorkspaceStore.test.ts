@@ -31,6 +31,7 @@ describe('ClusterWorkspaceStore', () => {
       runtime.emit('cluster:auth:failed', { clusterId: 'cluster-a', reason: 'expired' });
       const later = store.refresh();
       runtime.emit('cluster:health:degraded', { clusterId: 'cluster-b' });
+      runtime.emit('cluster:pause:changed', { clusterId: 'cluster-b', pausedAt: 7 });
       runtime.emit('cluster:scope:changed', { clusterId: 'new-cluster' });
       const wire: ClusterWorkspaceWireState = {
         ...emptyState(),
@@ -45,6 +46,7 @@ describe('ClusterWorkspaceStore', () => {
               auth: { state: 'valid' },
               health: 'healthy',
               scopeRevision: 4,
+              pausedAt: 5,
             },
           ])
         ),
@@ -56,11 +58,13 @@ describe('ClusterWorkspaceStore', () => {
         auth: { hasError: true, reason: 'expired' },
         health: 'healthy',
         scopeRevision: 4,
+        pausedAt: 5,
       });
       expect(store.getCluster('cluster-b')).toMatchObject({
         auth: { hasError: false },
         health: 'degraded',
         scopeRevision: 4,
+        pausedAt: 7,
       });
       expect(store.getCluster('new-cluster')?.scopeRevision).toBe(1);
 
@@ -106,6 +110,7 @@ describe('ClusterWorkspaceStore', () => {
               auth: { state: 'valid' },
               health: 'healthy',
               scopeRevision: 3,
+              pausedAt: 0,
             },
           },
         },
@@ -235,6 +240,7 @@ describe('ClusterWorkspaceStore', () => {
           auth: { state: 'valid' },
           health: 'healthy',
           scopeRevision: 1,
+          pausedAt: 0,
         },
       },
     });
@@ -370,6 +376,7 @@ describe('ClusterWorkspaceStore', () => {
             auth: { state: 'valid' },
             health: 'healthy',
             scopeRevision: 1,
+            pausedAt: 0,
           },
         },
       });
@@ -410,6 +417,7 @@ describe('ClusterWorkspaceStore', () => {
           auth: { state: 'unknown' },
           health: 'unknown',
           scopeRevision: 0,
+          pausedAt: 0,
         },
       },
     });
@@ -434,6 +442,7 @@ describe('ClusterWorkspaceStore', () => {
             auth: { state: 'unknown' },
             health: 'unknown',
             scopeRevision: 0,
+            pausedAt: 0,
           },
         },
       })
@@ -448,6 +457,7 @@ describe('ClusterWorkspaceStore', () => {
             auth: { state: 'valid' },
             health: 'healthy',
             scopeRevision: 2,
+            pausedAt: 0,
           },
         },
       });
@@ -528,6 +538,7 @@ describe('ClusterWorkspaceStore', () => {
             auth: { state: 'unknown' },
             health: 'unknown',
             scopeRevision: 0,
+            pausedAt: 0,
           },
         },
       })
@@ -542,6 +553,7 @@ describe('ClusterWorkspaceStore', () => {
             auth: { state: 'valid' },
             health: 'healthy',
             scopeRevision: 1,
+            pausedAt: 0,
           },
         },
       });
@@ -595,6 +607,7 @@ describe('ClusterWorkspaceStore', () => {
           auth: { state: 'valid' },
           health: 'healthy',
           scopeRevision: 1,
+          pausedAt: 0,
         },
       },
     });
@@ -642,6 +655,7 @@ describe('ClusterWorkspaceStore', () => {
               auth: { state: 'valid' },
               health: 'healthy',
               scopeRevision: 0,
+              pausedAt: 0,
             },
           },
         },

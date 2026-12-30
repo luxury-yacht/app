@@ -13,7 +13,9 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
@@ -119,6 +121,25 @@ func newKubeconfigRecoveryFixture(t *testing.T, contexts ...string) *kubeconfigR
 		require.Eventually(t, app.ClusterRuntime.clusterOps.idle, 5*time.Second, time.Millisecond, "no cluster work may outlive the app")
 	})
 	return fixture
+}
+
+// allowPausing gives the clusters what pausing one needs.
+func (f *kubeconfigRecoveryFixture) allowPausing() {
+	build := newRefreshSubsystemWithServices
+	newRefreshSubsystemWithServices = func(ctx context.Context, cfg system.Config) (*system.Subsystem, error) {
+		subsystem, err := build(ctx, cfg)
+		subsystem.Registry = domain.New()
+		return subsystem, err
+	}
+	f.t.Cleanup(func() { newRefreshSubsystemWithServices = build })
+	f.Refresh.spillRoot = f.t.TempDir()
+}
+
+// keepLive sets how many background clusters stay live. Opening a cluster loads the
+// settings, which would replace a limit set on the governor itself.
+func (f *kubeconfigRecoveryFixture) keepLive(count int) {
+	f.t.Helper()
+	require.NoError(f.t, updatePreference(f.Preferences, preferenceschema.KeyLiveClusterLimit, count))
 }
 
 // idle reports whether no cluster has any work.

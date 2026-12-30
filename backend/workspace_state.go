@@ -65,9 +65,10 @@ func (a *WorkspaceCoordinator) buildClusterWorkspaceState(windowID string) Clust
 	state.VisibleClusterID = a.refresh.visibleClusterForWindow(windowID)
 
 	mergeClusterLifecycleStates(state.Clusters, a.clusterRuntime.clusterLifecycleStates())
-	health, revisions := a.clusterWorkspace.clusterWorkspaceRuntimeState()
+	health, revisions, pausedAt := a.clusterWorkspace.clusterWorkspaceRuntimeState()
 	mergeClusterHealthStates(state.Clusters, health)
 	mergeClusterScopeRevisions(state.Clusters, revisions)
+	mergeClusterPauses(state.Clusters, pausedAt)
 	a.describeClusters(state)
 	return state
 }
@@ -369,7 +370,7 @@ func (a *WorkspaceCoordinator) updateClusterWorkspaceSelections(
 func (a *WorkspaceCoordinator) updateClusterWorkspaceVisibility(windowID string, command ClusterWorkspaceCommand) {
 	clusterID := strings.TrimSpace(command.VisibleClusterID)
 	if windowID != "" {
-		a.refresh.SetWindowVisibleCluster(windowID, clusterID)
+		a.refresh.SetWindowVisibleCluster(windowID, clusterID, command.ComparedClusterIDs...)
 		return
 	}
 	if clusterID == "" {

@@ -3,8 +3,10 @@ package backend
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +17,8 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 )
 
-// initGovernor seeds the process-wide resource governor with its default policy
-// and memory budget. Called once during ApplicationRuntime composition.
+// initGovernor seeds the process-wide resource governor. Its limits come from the
+// settings (SetBackgroundClusterLimits). Called once during ApplicationRuntime composition.
 func (a *RefreshCoordinator) initGovernor() {
 	if a == nil {
 		return
@@ -27,11 +29,10 @@ func (a *RefreshCoordinator) initGovernor() {
 	a.resetSpillRootForFormat()
 	a.governorMu.Lock()
 	defer a.governorMu.Unlock()
-	a.governorPolicy = system.GovernorPolicy{KeepWarm: config.GovernorKeepWarm}
 	a.governorWindows = make(map[string]string)
+	a.governorCompared = make(map[string][]string)
 	a.governorPlanned = make(map[string]system.ResourceTier)
 	a.governorApplied = make(map[string]system.ResourceTier)
-	a.governorBudget = config.GovernorHeapBudgetBytes
 	a.governorNow = time.Now
 }
 
@@ -42,11 +43,17 @@ func (a *RefreshCoordinator) ensureGovernorStateLocked() {
 	if a.governorWindows == nil {
 		a.governorWindows = make(map[string]string)
 	}
+	if a.governorCompared == nil {
+		a.governorCompared = make(map[string][]string)
+	}
 	if a.governorPlanned == nil {
 		a.governorPlanned = make(map[string]system.ResourceTier)
 	}
 	if a.governorApplied == nil {
 		a.governorApplied = make(map[string]system.ResourceTier)
+	}
+	if a.governorPausedForMemory == nil {
+		a.governorPausedForMemory = make(map[string]bool)
 	}
 	if a.governorNow == nil {
 		a.governorNow = time.Now
@@ -139,8 +146,10 @@ func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 }
 
 // SetWindowVisibleCluster records one peer window's foreground demand. Multiple
-// windows may therefore keep different clusters in the Foreground tier.
-func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string) {
+// windows may therefore keep different clusters in the Foreground tier. A window that
+// shows no cluster, such as one on Global, reports an empty ID. The compared clusters are
+// in view too, in the window's open comparison. Each report replaces the last one.
+func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string, compared ...string) {
 	windowID = strings.TrimSpace(windowID)
 	clusterID = strings.TrimSpace(clusterID)
 	if a == nil || windowID == "" {
@@ -148,36 +157,52 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string)
 	}
 	a.governorMu.Lock()
 	a.ensureGovernorStateLocked()
-	if clusterID == "" {
-		_, existed := a.governorWindows[windowID]
-		if existed {
-			delete(a.governorWindows, windowID)
-			a.clusterWorkspace.markClusterWorkspaceChanged()
-		}
-		a.governorMu.Unlock()
-		if existed {
-			a.reconcileGovernor()
-		}
-		return
-	}
-	if len(a.governorWindows) == 0 && a.governorVisible != "" {
-		a.governorVisible = ""
-		a.clusterWorkspace.markClusterWorkspaceChanged()
-	}
-	if a.governorWindows[windowID] != clusterID {
+	// The default stands in only until a window reports.
+	a.setGovernorVisibleLocked("")
+	if previous, reported := a.governorWindows[windowID]; !reported || previous != clusterID {
+		a.leaveWindowClusterLocked(windowID)
 		a.governorWindows[windowID] = clusterID
 		a.clusterWorkspace.markClusterWorkspaceChanged()
 	}
-	a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	a.setWindowComparedLocked(windowID, compared)
+	if clusterID != "" {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	}
 	a.governorMu.Unlock()
 
 	a.reconcileGovernor()
-	a.clusterRuntime.replayClusterLifecycle(clusterID)
+	if clusterID != "" {
+		a.clusterRuntime.replayClusterLifecycle(clusterID)
+	}
 }
 
-// releaseWorkspaceWindowForeground removes a closed peer window's foreground
-// demand. Cluster-tab ownership is released by ReleaseWorkspaceWindow at the
-// serialized selection boundary.
+// setWindowComparedLocked replaces the clusters a window compares. Like the cluster it
+// shows, a compared one was viewed until now. The caller holds governorMu.
+func (a *RefreshCoordinator) setWindowComparedLocked(windowID string, compared []string) {
+	for _, clusterID := range slices.Concat(a.governorCompared[windowID], compared) {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	}
+	if len(compared) == 0 {
+		delete(a.governorCompared, windowID)
+		return
+	}
+	a.governorCompared[windowID] = compared
+}
+
+// leaveWindowClusterLocked ends a window's foreground demand. The window showed its
+// cluster until now, however long ago it switched to it, so the cluster was viewed last.
+// The caller holds governorMu.
+func (a *RefreshCoordinator) leaveWindowClusterLocked(windowID string) {
+	if clusterID := a.governorWindows[windowID]; clusterID != "" {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+		a.clusterWorkspace.markClusterWorkspaceChanged()
+	}
+	delete(a.governorWindows, windowID)
+}
+
+// releaseWorkspaceWindowForeground removes a closed window's foreground demand.
+// Cluster-tab ownership is released by ReleaseWorkspaceWindow at the serialized
+// selection boundary. The close does not wait for the cluster to pause.
 func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	windowID = strings.TrimSpace(windowID)
 	if a == nil || windowID == "" {
@@ -185,15 +210,10 @@ func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	}
 	a.governorMu.Lock()
 	a.ensureGovernorStateLocked()
-	_, existed := a.governorWindows[windowID]
-	if existed {
-		delete(a.governorWindows, windowID)
-		a.clusterWorkspace.markClusterWorkspaceChanged()
-	}
+	a.setWindowComparedLocked(windowID, nil)
+	a.leaveWindowClusterLocked(windowID)
 	a.governorMu.Unlock()
-	if existed {
-		a.reconcileGovernor()
-	}
+	a.reconcileGovernorSoon()
 }
 
 func (a *RefreshCoordinator) visibleClustersLocked() map[string]bool {
@@ -207,6 +227,16 @@ func (a *RefreshCoordinator) visibleClustersLocked() map[string]bool {
 		}
 	}
 	return visible
+}
+
+func (a *RefreshCoordinator) comparedClustersLocked() map[string]bool {
+	compared := make(map[string]bool)
+	for _, clusterIDs := range a.governorCompared {
+		for _, clusterID := range clusterIDs {
+			compared[clusterID] = true
+		}
+	}
+	return compared
 }
 
 // moveToFront returns mru with id at the front, preserving the relative order of
@@ -243,6 +273,15 @@ func (a *RefreshCoordinator) reconcileGovernor() {
 	a.reconcileGovernorWith(a.realGovernorExecutor())
 }
 
+// reconcileGovernorSoon has the memory loop reconcile, for a caller that must not wait
+// for clusters to pause.
+func (a *RefreshCoordinator) reconcileGovernorSoon() {
+	select {
+	case a.governorRecheck <- struct{}{}:
+	default:
+	}
+}
+
 // reconcileGovernorWith is the testable core: it reads the governor state under
 // governorMu, computes transitions, then dispatches them through exec. Slow executor
 // calls run outside governorMu so newer visibility and pressure intent can still be
@@ -269,13 +308,18 @@ func (a *RefreshCoordinator) reconcileGovernorWith(exec governorExecutor) {
 	for clusterID := range visible {
 		open[clusterID] = true
 	}
+	// A compared cluster can close while its dialog is open. It then stays closed.
+	compared := a.comparedClustersLocked()
+	maps.DeleteFunc(compared, func(clusterID string, _ bool) bool { return !open[clusterID] })
+	maps.Copy(visible, compared)
 	// Restrict the MRU to clusters that are still open (closed clusters are torn
 	// down by the connection lifecycle, not the governor) and drop their stale
 	// tier so a later re-open re-tiers from scratch.
 	mru := intersectOrdered(a.governorMRU, open)
 	a.governorMRU = mru
 	a.forgetOutdatedTiersLocked(open)
-	desired := a.governorPolicy.Assign(mru, visible, a.governorPressure)
+	a.releasePausedForMemoryLocked(open, visible)
+	desired := a.governorPolicy.Assign(mru, visible, a.governorPausedForMemory)
 	transitions := system.PlanGovernorTransitions(a.governorApplied, desired)
 	// Catalog start/stop runs inside the lifecycle executor. Publish the plan
 	// first so those nested operations see where the serialized transition is
@@ -303,6 +347,22 @@ func (a *RefreshCoordinator) reconcileGovernorWith(exec governorExecutor) {
 			a.governorApplied[t.ClusterID] = t.Tier
 			a.governorMu.Unlock()
 		}
+	}
+}
+
+// releasePausedForMemoryLocked lets clusters that were paused to free memory return: one
+// that is opened, and all of them once a cluster has closed. Nothing else brings them
+// back, because the memory that pausing freed is what loading them would use again. The
+// caller holds governorMu.
+func (a *RefreshCoordinator) releasePausedForMemoryLocked(open, visible map[string]bool) {
+	for id := range a.governorPlanned {
+		if !open[id] {
+			clear(a.governorPausedForMemory)
+			return
+		}
+	}
+	for id := range visible {
+		delete(a.governorPausedForMemory, id)
 	}
 }
 
@@ -413,6 +473,7 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 			// preparation is canceled, and every available store is spilled before
 			// heap is reclaimed. The catalog stops with the live producers.
 			a.teardownSubsystem(clusterID, subsystem)
+			a.reportPaused(clusterID)
 			runtime.GC()
 			debug.FreeOSMemory()
 			return true
@@ -420,8 +481,27 @@ func (e *refreshGovernorExecutor) teardown(clusterID string) bool {
 		return false
 	}
 	a.coolClusterToMmapServing(clusterID, subsystem)
-	subsystem = a.getRefreshSubsystem(clusterID)
-	return subsystem == nil || subsystem.Cooled.Load()
+	a.reportPaused(clusterID)
+	return !a.clusterIsLive(clusterID)
+}
+
+// reportPaused tells the windows that a cluster's data no longer updates. One that has
+// closed or loaded again meanwhile is not paused.
+func (a *RefreshCoordinator) reportPaused(clusterID string) {
+	now := a.governorTime().UnixMilli()
+	a.refreshTopologyMu.Lock()
+	defer a.refreshTopologyMu.Unlock()
+	if a.clusterRuntime.clusterClientsForID(clusterID) != nil && !a.clusterIsLive(clusterID) {
+		a.reportPausedAtLocked(clusterID, now)
+	}
+}
+
+// reportPausedAtLocked runs under refreshTopologyMu, which the caller holds, so that the
+// windows hear of a pause and a return in the order in which they happened.
+func (a *RefreshCoordinator) reportPausedAtLocked(clusterID string, pausedAt int64) {
+	if a.clusterWorkspace.setClusterPausedAt(clusterID, pausedAt) && a.emitEventFn != nil {
+		a.emitEventFn(clusterPauseChangedEventName, ClusterPauseChangedEvent{ClusterID: clusterID, PausedAt: pausedAt})
+	}
 }
 
 const (
@@ -635,40 +715,69 @@ func (a *RefreshCoordinator) seedGovernorFromOpenClusters() {
 	a.reconcileGovernor()
 }
 
-// handleGovernorPressureSample records the latest heap sample. Every sample that
-// remains over budget re-drives reconciliation so a Cold transition deferred for
-// retained-baseline preparation can reach its bounded pressure fallback.
+// sampleGovernorMemory reads the heap in use and frees memory when it is over the
+// threshold. Garbage that is not collected yet also counts as in use, and can be as much
+// as the clusters' own data. A paused cluster stays paused, so none is chosen until the
+// garbage is gone.
+func (a *RefreshCoordinator) sampleGovernorMemory(heapInuse func() uint64, collectGarbage func()) {
+	inUse := heapInuse()
+	a.governorMu.Lock()
+	couldPause := inUse > a.governorBudget && a.leastRecentlyViewedLiveLocked() != ""
+	a.governorMu.Unlock()
+	if couldPause {
+		collectGarbage()
+		inUse = heapInuse()
+	}
+	a.handleGovernorPressureSample(inUse)
+}
+
+// handleGovernorPressureSample pauses at most one cluster per sample, so the next sample
+// shows whether that was enough. Every sample over the threshold re-drives reconciliation
+// so a Cold transition deferred for retained-baseline preparation can reach its bounded
+// pressure fallback.
 func (a *RefreshCoordinator) handleGovernorPressureSample(heapInuse uint64) {
 	if a == nil {
 		return
 	}
 	a.governorMu.Lock()
-	budget := a.governorBudget
-	underPressure := budget > 0 && heapInuse > budget
-	changed := underPressure != a.governorPressure
+	a.ensureGovernorStateLocked()
+	underPressure := heapInuse > a.governorBudget
 	a.governorPressure = underPressure
 	a.governorHeapInuse = heapInuse
+	if underPressure {
+		if id := a.leastRecentlyViewedLiveLocked(); id != "" {
+			a.governorPausedForMemory[id] = true
+		}
+	}
 	a.governorMu.Unlock()
 
-	if changed || underPressure {
+	if underPressure {
 		a.reconcileGovernor()
 	}
 }
 
-// startGovernorPressureLoop periodically samples heap usage. It stops when ctx
-// is cancelled (bound to the refresh context, so no goroutine leak on shutdown).
+// leastRecentlyViewedLiveLocked returns the next cluster to pause for memory, or "" when
+// every live one is in view. One that is already being paused is returned again until it
+// stops: it has not freed its memory yet, so choosing another would pause too many. The
+// caller holds governorMu.
+func (a *RefreshCoordinator) leastRecentlyViewedLiveLocked() string {
+	visible := a.visibleClustersLocked()
+	maps.Copy(visible, a.comparedClustersLocked())
+	for _, id := range slices.Backward(a.governorMRU) {
+		if !visible[id] && a.clusterIsLive(id) {
+			return id
+		}
+	}
+	return ""
+}
+
+// startGovernorPressureLoop periodically samples heap usage and answers
+// reconcileGovernorSoon. It stops when ctx is cancelled (bound to the refresh context, so
+// no goroutine leak on shutdown).
 func (a *RefreshCoordinator) startGovernorPressureLoop(ctx context.Context) {
 	if a == nil || ctx == nil {
 		return
 	}
-	a.governorMu.Lock()
-	budget := a.governorBudget
-	a.governorMu.Unlock()
-	if budget == 0 {
-		// Pressure-driven demotion disabled; nothing to poll.
-		return
-	}
-
 	ticker := time.NewTicker(config.GovernorPressureInterval)
 	defer ticker.Stop()
 
@@ -676,10 +785,16 @@ func (a *RefreshCoordinator) startGovernorPressureLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-a.governorRecheck:
+			a.reconcileGovernor()
 		case <-ticker.C:
-			var stats runtime.MemStats
-			runtime.ReadMemStats(&stats)
-			a.handleGovernorPressureSample(stats.HeapInuse)
+			a.sampleGovernorMemory(processHeapInuse, runtime.GC)
 		}
 	}
+}
+
+func processHeapInuse() uint64 {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return stats.HeapInuse
 }

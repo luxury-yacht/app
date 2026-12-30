@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -29,8 +31,8 @@ func (g *ResourceGateway) GetCatalogDiagnostics() (*CatalogDiagnostics, error) {
 	return diag, nil
 }
 
-// FindCatalogObjectMatch resolves a single catalog object in the requested
-// cluster by canonical identity.
+// FindCatalogObjectMatch finds an object in the requested cluster, under whichever version its
+// catalog lists the kind. It returns nil only when the cluster has no such object.
 func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRef) (*objectcatalog.Summary, error) {
 	if g == nil {
 		return nil, fmt.Errorf("resource gateway is not initialised")
@@ -51,15 +53,58 @@ func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRe
 
 	svc := g.objectCatalogServiceForCluster(target.ClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(target.ClusterID), target.ClusterID))
+		return nil, g.catalogNotReady("unavailable", target.ClusterID)
 	}
 
-	match, ok := svc.FindExactMatch(target.Namespace, target.Group, target.Version, target.Kind, target.Name)
-	if !ok {
+	// Asked before the lookup, because the catalog may finish loading in between.
+	loaded := svc.CachesReady()
+	lookup := svc.LookupObject(target.Namespace, target.Group, target.Kind, target.Name)
+	switch {
+	case lookup.Found:
+		return &lookup.Summary, nil
+	case lookup.Absent:
 		return nil, nil
+	case lookup.Denied != "":
+		return nil, catalogListDenied(target, lookup.Denied)
+	case !loaded:
+		return nil, g.catalogNotReady("still loading", target.ClusterID)
 	}
+	return nil, g.catalogKindUnread(svc, target)
+}
 
-	return &match, nil
+// catalogListDenied reports a denial that no view shows, since the user asked for this lookup.
+func catalogListDenied(target resourcemodel.ResourceRef, resource string) error {
+	name, _, _ := strings.Cut(resource, ".")
+	return errorstatus.UserAction(
+		errorstatus.ObjectRef{
+			ClusterID: target.ClusterID, Group: target.Group, Version: target.Version,
+			Kind: target.Kind, Namespace: target.Namespace, Name: target.Name,
+		},
+		errorstatus.Denied(nil, errorstatus.Details{Group: target.Group, Resource: name},
+			fmt.Errorf("permission denied for list %s", resource)),
+	)
+}
+
+// catalogKindUnread says why a loaded catalog cannot tell whether an object exists. It is nil
+// for a kind the cluster does not serve, because the cluster then has no such object.
+func (g *ResourceGateway) catalogKindUnread(svc *objectcatalog.Service, target resourcemodel.ResourceRef) error {
+	_, served, err := svc.ResolveResourceForGVK(g.CtxOrBackground(), schema.GroupVersionKind{
+		Group: target.Group, Version: target.Version, Kind: target.Kind,
+	})
+	if err == nil && !served {
+		return nil
+	}
+	name := cmp.Or(g.clusterNameForID(target.ClusterID), target.ClusterID)
+	if err != nil {
+		return fmt.Errorf("could not look up %s in cluster %q: %w", target.Kind, name, err)
+	}
+	return errorstatus.ClusterOutcome(fmt.Errorf("could not list %s in cluster %q", target.Kind, name))
+}
+
+// catalogNotReady says that a lookup could not answer yet, which is not a miss.
+func (g *ResourceGateway) catalogNotReady(state, clusterID string) error {
+	name := cmp.Or(g.clusterNameForID(clusterID), clusterID)
+	return errorstatus.ClusterNotReady(fmt.Errorf("object catalog service %s for cluster %q", state, name))
 }
 
 // FindCatalogObjectByUID resolves a single catalog object in the requested
@@ -80,7 +125,7 @@ func (g *ResourceGateway) FindCatalogObjectByUID(clusterID, uid string) (*object
 
 	svc := g.objectCatalogServiceForCluster(trimmedClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(trimmedClusterID), trimmedClusterID))
+		return nil, g.catalogNotReady("unavailable", trimmedClusterID)
 	}
 
 	match, ok := svc.FindByUID(trimmedUID)

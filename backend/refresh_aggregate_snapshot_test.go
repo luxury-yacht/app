@@ -8,6 +8,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -653,4 +654,106 @@ func TestAggregateSnapshotServiceRejectsScopeWithoutACluster(t *testing.T) {
 	aggregate := &aggregateSnapshotService{services: map[string]refresh.SnapshotBuilder{}}
 	_, err := aggregate.Build(context.Background(), "pods", "namespace:default")
 	require.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason)
+}
+
+// Pausing, resuming, or closing a cluster stops the reads its service is running. The
+// caller still waits for an answer, so the service now in its place gives it, and the
+// user sees no error.
+func TestReadStoppedByAClusterChangeIsAnsweredByItsCurrentService(t *testing.T) {
+	const scope = "cluster-a|"
+	// newService answers with name, but its first read runs until it is stopped.
+	newService := func(name string, blockFirst bool) (service *snapshot.Service, reading chan struct{}) {
+		reading = make(chan struct{})
+		blocked := blockFirst
+		registry := domain.New()
+		require.NoError(t, registry.Register(refresh.DomainConfig{
+			Name: "object-details",
+			BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+				if blocked {
+					blocked = false
+					close(reading)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return &refresh.Snapshot{Domain: "object-details", Scope: scope, Payload: name}, nil
+			},
+		}))
+		meta := snapshot.ClusterMeta{ClusterID: "cluster-a", ClusterName: "a"}
+		return snapshot.NewServiceWithPermissions(registry, nil, meta, nil), reading
+	}
+	serve := func(service *snapshot.Service) map[string]*system.Subsystem {
+		return map[string]*system.Subsystem{"cluster-a": {SnapshotService: service}}
+	}
+
+	for _, test := range []struct {
+		name   string
+		change func(*aggregateSnapshotService, *snapshot.Service)
+		want   string
+		reason errorstatus.Reason
+	}{
+		{
+			name:   "paused",
+			change: func(_ *aggregateSnapshotService, old *snapshot.Service) { old.CancelInFlight() },
+			want:   "old",
+		},
+		{
+			name: "resumed",
+			change: func(aggregate *aggregateSnapshotService, old *snapshot.Service) {
+				replacement, _ := newService("new", false)
+				aggregate.Update(serve(replacement))
+				old.Retire()
+			},
+			want: "new",
+		},
+		{
+			name:   "resuming, with no replacement yet",
+			change: func(_ *aggregateSnapshotService, old *snapshot.Service) { old.Retire() },
+			reason: errorstatus.ReasonClusterNotReady,
+		},
+		{
+			name: "closed",
+			change: func(aggregate *aggregateSnapshotService, old *snapshot.Service) {
+				aggregate.Update(nil)
+				old.Retire()
+			},
+			reason: errorstatus.ReasonClusterNotReady,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			old, reading := newService("old", true)
+			aggregate := newAggregateSnapshotService(serve(old))
+			go func() {
+				<-reading
+				test.change(aggregate, old)
+			}()
+
+			answer, err := aggregate.Build(context.Background(), "object-details", scope)
+
+			if test.reason != "" {
+				require.Error(t, err)
+				require.Equal(t, test.reason, errorstatus.Classify(err).Reason)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.want, answer.Payload)
+		})
+	}
+}
+
+// A caller that gave up gets no second read.
+func TestReadItsCallerCancelledIsNotRepeated(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reads := 0
+	aggregate := &aggregateSnapshotService{services: map[string]refresh.SnapshotBuilder{
+		"cluster-a": stubSnapshotService{build: func(ctx context.Context, _, _ string) (*refresh.Snapshot, error) {
+			reads++
+			cancel()
+			return nil, ctx.Err()
+		}},
+	}}
+
+	_, err := aggregate.Build(ctx, "object-details", "cluster-a|")
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, reads)
 }

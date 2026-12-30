@@ -10,8 +10,10 @@ Kubernetes API work. Mechanics and transport:
 1. **Paint retained data immediately.** Selecting a tab or view shows its retained
    snapshot in the same render. Never clear it or show a loading screen first.
 2. **Reconcile immediately after activation.** A newly leased scope starts one
-   non-manual read. While a cooled backend restarts, every read waits on the
-   activation boundary instead of reporting it unavailable.
+   non-manual read. While a cooled backend restarts, its saved rows still serve. What it
+   cannot serve yet, such as the catalog, answers `ClusterNotReady`: warm-up, so it is
+   not reported as an error and gets no retry delay, which would drop the change that
+   says the cluster is back.
 3. **Keep background work passive.** Only leases create demand. An open inactive
    cluster keeps its snapshots and its `namespaces` lease; nothing else reads it just
    because its tab is open.

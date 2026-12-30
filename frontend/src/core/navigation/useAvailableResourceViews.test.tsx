@@ -24,6 +24,7 @@ import {
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 import { useAvailableClusterViews } from './useAvailableResourceViews';
 
@@ -183,6 +184,26 @@ describe('discovered resource view availability', () => {
     await app.settle();
 
     expect(view.container.textContent).toContain('karpenter');
+  });
+
+  // A paused cluster has no catalog until it is live again. What it answers meanwhile is
+  // no failure, so a change that follows at once is still read.
+  it('offers what a paused cluster’s discovery finds as soon as the cluster is live again', async () => {
+    vi.useFakeTimers();
+    view = await app.mountApp();
+    app.snapshots.fail(
+      'catalog',
+      discoveryScope(beta),
+      makeErrorStatus('ClusterNotReady', 'object catalog service unavailable')
+    );
+    await view.selectCluster(beta);
+    await ringCatalog(beta, 'catalog:1');
+
+    serveDiscovery(beta, { cluster: ['karpenter'], namespaced: [] });
+    await ringCatalog(beta, 'catalog:2');
+
+    expect((await offeredExtensions()).cluster).toContain('karpenter');
+    expect(app.errors.records()).toEqual([]);
   });
 
   it('reads discovery again only when the catalog changes', async () => {

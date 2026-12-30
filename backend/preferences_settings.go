@@ -77,26 +77,27 @@ func (settings *settingsFile) setClusterSection(clusterID string, section settin
 
 // settingsPreferences captures user-configurable preferences.
 type settingsPreferences struct {
-	SidebarClusterExtensionsExpanded   bool                   `json:"sidebarClusterExtensionsExpanded"`
-	SidebarClusterCostExpanded         bool                   `json:"sidebarClusterCostExpanded"`
-	SidebarNamespaceExtensionsExpanded bool                   `json:"sidebarNamespaceExtensionsExpanded"`
-	AppearanceMode                     string                 `json:"appearanceMode"`
-	UseShortResourceNames              bool                   `json:"useShortResourceNames"`
-	DimInactiveNamespaces              *bool                  `json:"dimInactiveNamespaces,omitempty"`
-	ExclusiveNamespaces                *bool                  `json:"exclusiveNamespaces,omitempty"`
-	ErrorReportingEnabled              *bool                  `json:"errorReportingEnabled,omitempty"`
-	Refresh                            *settingsRefresh       `json:"refresh"`
-	KubernetesAPI                      *settingsKubernetesAPI `json:"kubernetesAPI,omitempty"`
-	ObjPanelLogs                       *settingsObjPanelLogs  `json:"objPanelLogs,omitempty"`
-	GridTablePersistenceMode           string                 `json:"gridTablePersistenceMode"`
-	DefaultTablePageSize               int                    `json:"defaultTablePageSize"`
-	UseExactCostPrecision              bool                   `json:"useExactCostPrecision"`
-	SeparateIdleCost                   bool                   `json:"separateIdleCost"`
-	DefaultObjectPanelPosition         string                 `json:"defaultObjectPanelPosition"`
-	ObjectPanelDockedRightWidth        int                    `json:"objectPanelDockedRightWidth"`
-	ObjectPanelDockedBottomHeight      int                    `json:"objectPanelDockedBottomHeight"`
-	ObjectPanelFloatingWidth           int                    `json:"objectPanelFloatingWidth"`
-	ObjectPanelFloatingHeight          int                    `json:"objectPanelFloatingHeight"`
+	SidebarClusterExtensionsExpanded   bool                        `json:"sidebarClusterExtensionsExpanded"`
+	SidebarClusterCostExpanded         bool                        `json:"sidebarClusterCostExpanded"`
+	SidebarNamespaceExtensionsExpanded bool                        `json:"sidebarNamespaceExtensionsExpanded"`
+	AppearanceMode                     string                      `json:"appearanceMode"`
+	UseShortResourceNames              bool                        `json:"useShortResourceNames"`
+	DimInactiveNamespaces              *bool                       `json:"dimInactiveNamespaces,omitempty"`
+	ExclusiveNamespaces                *bool                       `json:"exclusiveNamespaces,omitempty"`
+	ErrorReportingEnabled              *bool                       `json:"errorReportingEnabled,omitempty"`
+	Refresh                            *settingsRefresh            `json:"refresh"`
+	KubernetesAPI                      *settingsKubernetesAPI      `json:"kubernetesAPI,omitempty"`
+	BackgroundClusters                 *settingsBackgroundClusters `json:"backgroundClusters,omitempty"`
+	ObjPanelLogs                       *settingsObjPanelLogs       `json:"objPanelLogs,omitempty"`
+	GridTablePersistenceMode           string                      `json:"gridTablePersistenceMode"`
+	DefaultTablePageSize               int                         `json:"defaultTablePageSize"`
+	UseExactCostPrecision              bool                        `json:"useExactCostPrecision"`
+	SeparateIdleCost                   bool                        `json:"separateIdleCost"`
+	DefaultObjectPanelPosition         string                      `json:"defaultObjectPanelPosition"`
+	ObjectPanelDockedRightWidth        int                         `json:"objectPanelDockedRightWidth"`
+	ObjectPanelDockedBottomHeight      int                         `json:"objectPanelDockedBottomHeight"`
+	ObjectPanelFloatingWidth           int                         `json:"objectPanelFloatingWidth"`
+	ObjectPanelFloatingHeight          int                         `json:"objectPanelFloatingHeight"`
 
 	// Saved theme library. Order matters: first match wins for cluster pattern matching.
 	Themes []Theme `json:"themes,omitempty"`
@@ -206,6 +207,13 @@ type settingsKubernetesAPI struct {
 	PermissionSSRRFetchConcurrency int `json:"permissionSSRRFetchConcurrency"`
 }
 
+// settingsBackgroundClusters captures when clusters that are not in view are paused.
+// TotalLive is a pointer because zero is a choice and absent means the default.
+type settingsBackgroundClusters struct {
+	TotalLive     *int `json:"totalLive,omitempty"`
+	MemoryPercent int  `json:"memoryPercent"`
+}
+
 // settingsObjPanelLogs captures user-configurable Object Panel Logs Tab settings.
 type settingsObjPanelLogs struct {
 	BufferMaxSize       int    `json:"bufferMaxSize"`       // Max container log entries kept in memory per Object Panel Logs Tab
@@ -292,6 +300,8 @@ func completePreferences(preferences *settingsPreferences) {
 	fillNil(&preferences.ErrorReportingEnabled, defaults.ErrorReportingEnabled)
 	fillNil(&preferences.Refresh, defaults.Refresh)
 	fillNil(&preferences.KubernetesAPI, defaults.KubernetesAPI)
+	fillNil(&preferences.BackgroundClusters, defaults.BackgroundClusters)
+	fillNil(&preferences.BackgroundClusters.TotalLive, defaults.BackgroundClusters.TotalLive)
 	fillNil(&preferences.ObjPanelLogs, defaults.ObjPanelLogs)
 	fillEmpty(&preferences.AppearanceMode, defaults.AppearanceMode)
 	fillEmpty(&preferences.GridTablePersistenceMode, defaults.GridTablePersistenceMode)
@@ -334,6 +344,8 @@ func readAppPreferences(preferences *settingsPreferences, settings *AppSettings)
 	settings.KubernetesClientQPS = preferences.KubernetesAPI.ClientQPS
 	settings.KubernetesClientBurst = preferences.KubernetesAPI.ClientBurst
 	settings.PermissionSSRRFetchConcurrency = preferences.KubernetesAPI.PermissionSSRRFetchConcurrency
+	settings.LiveClusterLimit = *preferences.BackgroundClusters.TotalLive
+	settings.BackgroundClusterMemoryPercent = preferences.BackgroundClusters.MemoryPercent
 	settings.ObjPanelLogsBufferMaxSize = preferences.ObjPanelLogs.BufferMaxSize
 	settings.ObjPanelLogsTargetPerScopeLimit = preferences.ObjPanelLogs.TargetPerScopeLimit
 	settings.ObjPanelLogsTargetGlobalLimit = preferences.ObjPanelLogs.TargetGlobalLimit
@@ -368,6 +380,11 @@ func writeAppPreferences(preferences *settingsPreferences, settings *AppSettings
 		ClientQPS:                      settings.KubernetesClientQPS,
 		ClientBurst:                    settings.KubernetesClientBurst,
 		PermissionSSRRFetchConcurrency: settings.PermissionSSRRFetchConcurrency,
+	}
+	totalLive := settings.LiveClusterLimit
+	preferences.BackgroundClusters = &settingsBackgroundClusters{
+		TotalLive:     &totalLive,
+		MemoryPercent: settings.BackgroundClusterMemoryPercent,
 	}
 	preferences.ObjPanelLogs = &settingsObjPanelLogs{
 		BufferMaxSize:       settings.ObjPanelLogsBufferMaxSize,
@@ -716,6 +733,7 @@ type settingsSideEffects struct {
 	containerLogsPerScopeLimit bool
 	containerLogsGlobalLimit   bool
 	metricsInterval            bool
+	backgroundClusterLimits    bool
 }
 
 type preparedPreferenceUpdate struct {

@@ -26,6 +26,7 @@ type ContainerLogsPerScopeLimitSetter interface {
 type RefreshSettingSink interface {
 	SetContainerLogsGlobalLimit(int)
 	SetMetricsRefreshInterval(int)
+	SetBackgroundClusterLimits(keepLive, memoryPercent int)
 }
 
 type clusterRateLimitBridge struct {
@@ -77,10 +78,14 @@ type refreshSettingBridge struct {
 	target      RefreshSettingSink
 	globalLimit int
 	metricsMs   int
+	keepLive    int
+	memoryPct   int
 }
 
-func newRefreshSettingBridge(globalLimit, metricsMs int) *refreshSettingBridge {
-	return &refreshSettingBridge{globalLimit: globalLimit, metricsMs: metricsMs}
+func newRefreshSettingBridge(globalLimit, metricsMs, keepLive, memoryPercent int) *refreshSettingBridge {
+	return &refreshSettingBridge{
+		globalLimit: globalLimit, metricsMs: metricsMs, keepLive: keepLive, memoryPct: memoryPercent,
+	}
 }
 
 func (b *refreshSettingBridge) SetContainerLogsGlobalLimit(limit int) {
@@ -109,6 +114,19 @@ func (b *refreshSettingBridge) SetMetricsRefreshInterval(intervalMs int) {
 	}
 }
 
+func (b *refreshSettingBridge) SetBackgroundClusterLimits(keepLive, memoryPercent int) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.keepLive, b.memoryPct = keepLive, memoryPercent
+	target := b.target
+	b.mu.Unlock()
+	if target != nil {
+		target.SetBackgroundClusterLimits(keepLive, memoryPercent)
+	}
+}
+
 func (b *refreshSettingBridge) bind(target RefreshSettingSink) {
 	if b == nil || target == nil {
 		panic("refresh setting bridge requires a target")
@@ -121,9 +139,11 @@ func (b *refreshSettingBridge) bind(target RefreshSettingSink) {
 	b.target = target
 	globalLimit := b.globalLimit
 	metricsMs := b.metricsMs
+	keepLive, memoryPercent := b.keepLive, b.memoryPct
 	b.mu.Unlock()
 	target.SetContainerLogsGlobalLimit(globalLimit)
 	target.SetMetricsRefreshInterval(metricsMs)
+	target.SetBackgroundClusterLimits(keepLive, memoryPercent)
 }
 
 // SettingsEffectDispatcher is the complete write-only bridge from persisted
@@ -165,6 +185,7 @@ func (d *SettingsEffectDispatcher) Dispatch(settings *AppSettings, effects setti
 	d.dispatchContainerLogsPerScopeLimit(settings, effects)
 	d.dispatchContainerLogsGlobalLimit(settings, effects)
 	d.dispatchMetricsInterval(settings, effects)
+	d.dispatchBackgroundClusterLimits(settings, effects)
 }
 
 func (d *SettingsEffectDispatcher) dispatchErrorReporting(settings *AppSettings, effects settingsSideEffects) {
@@ -205,6 +226,12 @@ func (d *SettingsEffectDispatcher) dispatchMetricsInterval(settings *AppSettings
 	}
 }
 
+func (d *SettingsEffectDispatcher) dispatchBackgroundClusterLimits(settings *AppSettings, effects settingsSideEffects) {
+	if effects.backgroundClusterLimits && d.refresh != nil {
+		d.refresh.SetBackgroundClusterLimits(settings.LiveClusterLimit, settings.BackgroundClusterMemoryPercent)
+	}
+}
+
 func allSettingsSideEffects() settingsSideEffects {
 	return settingsSideEffects{
 		errorReporting:             true,
@@ -213,6 +240,7 @@ func allSettingsSideEffects() settingsSideEffects {
 		containerLogsPerScopeLimit: true,
 		containerLogsGlobalLimit:   true,
 		metricsInterval:            true,
+		backgroundClusterLimits:    true,
 	}
 }
 
@@ -226,5 +254,6 @@ func loadSettingsSideEffects() settingsSideEffects {
 		containerLogsPerScopeLimit: true,
 		containerLogsGlobalLimit:   true,
 		metricsInterval:            true,
+		backgroundClusterLimits:    true,
 	}
 }

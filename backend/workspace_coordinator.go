@@ -51,7 +51,7 @@ type workspaceClusterRuntime interface {
 }
 
 type workspaceClusterProjection interface {
-	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64)
+	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64, map[string]int64)
 	incrementClusterScopeRevision(string)
 	markClusterWorkspaceChanged()
 	removeClusterWorkspaceRuntimeState(string)
@@ -62,7 +62,7 @@ type workspaceClusterProjection interface {
 type workspaceRefresh interface {
 	askPermissionsAgain(string)
 	SetVisibleCluster(string)
-	SetWindowVisibleCluster(string, string)
+	SetWindowVisibleCluster(windowID, clusterID string, compared ...string)
 	currentTelemetryRecorder() *telemetry.Recorder
 	ensureObjectCatalogForCluster(string) error
 	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)

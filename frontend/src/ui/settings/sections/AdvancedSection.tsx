@@ -1,7 +1,8 @@
 /**
  * frontend/src/ui/settings/sections/AdvancedSection.tsx
  *
- * Advanced tab content: refresh, persistence, Kubernetes API, and reset actions.
+ * Advanced tab content: refresh, background clusters, Kubernetes API, persistence, and
+ * reset actions.
  */
 
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
@@ -17,13 +18,34 @@ import {
   type GridTablePersistenceMode,
   hydrateAppPreferences,
   setAutoRefreshEnabled,
+  setBackgroundClusterMemoryPercent,
   setGridTablePersistenceMode,
   setKubernetesClientBurst,
   setKubernetesClientQPS,
+  setLiveClusterLimit,
   setPermissionSSRRFetchConcurrency,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
 import { PreferenceNumberRow, type PreferenceNumberSetting, SettingRow } from './SettingsControls';
+
+const BACKGROUND_CLUSTER_SETTINGS: PreferenceNumberSetting[] = [
+  {
+    title: 'Number of live clusters',
+    help: 'How many clusters stay live, across all windows. Clusters shown in a window count first and are never paused. The others are paused until you open them.',
+    prefKey: 'liveClusterLimit',
+    persist: setLiveClusterLimit,
+    step: 1,
+    unit: 'clusters',
+  },
+  {
+    title: 'Live cluster memory threshold',
+    help: "When cluster data uses more than this share of your computer's memory, background clusters are paused one at a time, starting with the one you viewed longest ago.",
+    prefKey: 'backgroundClusterMemoryPercent',
+    persist: setBackgroundClusterMemoryPercent,
+    step: 5,
+    unit: '% of memory',
+  },
+];
 
 const KUBERNETES_API_SETTINGS: PreferenceNumberSetting[] = [
   {
@@ -129,6 +151,17 @@ function AdvancedSection() {
           ariaLabel="Auto-refresh"
         />
       </SettingRow>
+
+      <div className="settings-subgroup-label">Background clusters</div>
+      <hr className="settings-subgroup-divider" />
+
+      {BACKGROUND_CLUSTER_SETTINGS.map((setting) => (
+        <PreferenceNumberRow
+          key={setting.prefKey}
+          setting={setting}
+          id={`${elementIdPrefix}-${setting.prefKey}`}
+        />
+      ))}
 
       <div className="settings-subgroup-label">Kubernetes API</div>
       <hr className="settings-subgroup-divider" />

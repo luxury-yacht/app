@@ -10,8 +10,7 @@ import (
 )
 
 // A startup burst larger than the former 8192-event object queue must converge
-// by rereading the authoritative ingest projection after baseline publication,
-// without LIST.
+// from each object's newest change after baseline publication, without LIST.
 func TestCustomResourceStartupBurstCoalescesWithoutFullSync(t *testing.T) {
 	mgr, svc, desc := dynamicCatalogFixture(t, "c1")
 	dyn := svc.deps.Common.DynamicClient

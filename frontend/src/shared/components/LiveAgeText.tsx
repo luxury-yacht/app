@@ -1,6 +1,11 @@
 import { useAgeClock } from '@shared/hooks/useAgeClock';
 import type React from 'react';
-import { type AgeTimestampInput, formatAge, formatFullDate } from '@/utils/ageFormatter';
+import {
+  type AgeTimestampInput,
+  formatAge,
+  formatAgeAgo,
+  formatFullDate,
+} from '@/utils/ageFormatter';
 
 export const formatLiveAgeText = (
   timestamp: AgeTimestampInput,
@@ -42,3 +47,8 @@ export function LiveAgeText({
     </span>
   );
 }
+
+/** How long ago a moment was, such as "12m ago", kept current while it shows. */
+export const LiveAgeAgo = ({ timestamp }: Readonly<{ timestamp: number }>) => (
+  <>{formatAgeAgo(timestamp, useAgeClock(timestamp))}</>
+);

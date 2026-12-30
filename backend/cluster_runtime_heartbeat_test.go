@@ -83,7 +83,7 @@ func TestHeartbeatDoesNotWaitForAnUnreachableCluster(t *testing.T) {
 	go func() { defer close(finished); app.ClusterRuntime.runHeartbeatIteration() }()
 	defer func() { close(release); <-finished }()
 	require.Eventually(t, func() bool {
-		health, _ := app.ClusterWorkspace.clusterWorkspaceRuntimeState()
+		health, _, _ := app.ClusterWorkspace.clusterWorkspaceRuntimeState()
 		return len(asked) == 2 && health["healthy"] == ClusterHealthHealthy
 	}, 2*time.Second, time.Millisecond)
 }

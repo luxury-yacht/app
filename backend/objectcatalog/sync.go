@@ -317,8 +317,8 @@ func (s *Service) runLoop(ctx context.Context) error {
 	// sink-registration replay walks populated ingest stores and can take a while,
 	// and a failed initial sync — the startup race — is exactly when the fast retry
 	// below must fire promptly. Registration racing a sync is safe by design: the
-	// contended ingest callbacks queue a trailing authoritative read, including
-	// changes arriving after the full sync already collected their kind.
+	// contended ingest callbacks queue their work behind it, including changes
+	// arriving after the full sync already collected their kind.
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	waitForNotifier := s.startWatchNotifier(watchCtx, notifier)
 	// Defers run in reverse order: cancel before joining the notifier.
@@ -435,8 +435,6 @@ func (s *Service) sync(ctx context.Context) error {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	start := s.now()
-	s.syncInProgress.Store(true)
-	defer s.syncInProgress.Store(false)
 	run := newCatalogSync(s, start)
 	empty, err := run.discover(ctx)
 	if err != nil {

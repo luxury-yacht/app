@@ -690,7 +690,7 @@ func TestOpenTabsAreManagedWhileALoginIsPending(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newKubeconfigRecoveryFixture(t, "login", "served", "failed", "removed")
-			f.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 9}
+			f.keepLive(9)
 			f.runtime.setBroken("failed", true)
 			require.Nil(t, f.open("served", "failed", "removed"))
 			f.requireServed("served")
@@ -899,7 +899,7 @@ func TestTabCommandsDoNotWaitForACooledCluster(t *testing.T) {
 	for _, silent := range []bool{true, false} {
 		t.Run(map[bool]string{true: "that never answers", false: "that loads slowly"}[silent], func(t *testing.T) {
 			f := newKubeconfigRecoveryFixture(t, "cooled", "other", "new")
-			f.Refresh.governorPolicy = system.GovernorPolicy{KeepWarm: 9}
+			f.keepLive(9)
 			answering := newAnsweringServer(t, http.StatusServiceUnavailable)
 			answering.answers.Store(true)
 			var hangs atomic.Bool
@@ -975,7 +975,7 @@ func TestCooledClusterThatIsLiveAgainIsLeftAlone(t *testing.T) {
 	require.Same(t, live, f.Refresh.getRefreshSubsystem(id))
 	executor := newRecordingGovernorExecutor()
 	f.Refresh.governorMu.Lock()
-	f.Refresh.governorPressure = true
+	f.Refresh.governorPausedForMemory[id] = true
 	f.Refresh.governorWindows["app-a"] = clusterIDOf(f.tab("other"))
 	f.Refresh.governorMu.Unlock()
 	f.Refresh.reconcileGovernorWith(executor)

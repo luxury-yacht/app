@@ -69,6 +69,8 @@ func unloggedPreference(descriptor preferenceDescriptor) preferenceDescriptor {
 
 func rateLimitEffect(e *settingsSideEffects) { e.kubernetesClientRateLimits = true }
 
+func backgroundClusterEffect(e *settingsSideEffects) { e.backgroundClusterLimits = true }
+
 // appPreferenceTable is in schema declaration order (a binding-coverage test
 // holds it there).
 var appPreferenceTable = []preferenceDescriptor{
@@ -101,6 +103,10 @@ var appPreferenceTable = []preferenceDescriptor{
 	bindPreference(preferenceschema.KeyPermissionSSRRFetchConcurrency, "Permission SSRR fetch concurrency changed to",
 		func(e *settingsSideEffects) { e.permissionFetchConcurrency = true },
 		func(s *AppSettings) *int { return &s.PermissionSSRRFetchConcurrency }),
+	bindPreference(preferenceschema.KeyLiveClusterLimit, "Number of live clusters changed to", backgroundClusterEffect,
+		func(s *AppSettings) *int { return &s.LiveClusterLimit }),
+	bindPreference(preferenceschema.KeyBackgroundClusterMemoryPercent, "Live cluster memory threshold (percent) changed to", backgroundClusterEffect,
+		func(s *AppSettings) *int { return &s.BackgroundClusterMemoryPercent }),
 	bindPreference(preferenceschema.KeyObjPanelLogsBufferMaxSize, "ObjPanelLogs buffer max size changed to", nil,
 		func(s *AppSettings) *int { return &s.ObjPanelLogsBufferMaxSize }),
 	bindPreference(preferenceschema.KeyObjPanelLogsAPITimestampFormat, "Object Panel Logs Tab API timestamp format changed to", nil,

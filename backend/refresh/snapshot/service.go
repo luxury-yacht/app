@@ -65,7 +65,8 @@ type Service struct {
 // reflector's watch is RBAC-forbidden and can never complete.
 var errFeedSyncTimeout = errors.New("refresh feed not synced")
 
-var errServiceRetired = errors.New("snapshot service retired")
+// errServiceRetired answers a read that reached a replaced or closed cluster's service.
+var errServiceRetired = errorstatus.ClusterNotReady(errors.New("snapshot service retired"))
 
 type cacheEntry struct {
 	snapshot  *refresh.Snapshot

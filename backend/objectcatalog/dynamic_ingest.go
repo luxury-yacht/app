@@ -135,24 +135,18 @@ func dynamicSummaryIdentity(row Summary, desc Descriptor) Summary {
 	return row
 }
 
+// applyDynamicCatalogChange receives a runtime-discovered source's change. A
+// change without a row covers the whole kind (its first LIST, a relist, or its
+// retirement), so the kind is reread.
 func (s *Service) applyDynamicCatalogChange(change ingest.DynamicCatalogChange) {
 	gvr := change.Source.GVR
-	if change.Row == nil || !s.syncMu.TryLock() {
+	if change.Row == nil {
 		s.queueIngestReconciliation(gvr)
-		return
-	}
-	defer s.syncMu.Unlock()
-	if !s.deps.IngestSource.IsDynamicCatalogGeneration(gvr.GroupResource(), change.Generation) {
-		return
-	}
-	desc, ok := s.resolveIngestDescriptor(gvr)
-	if !ok {
 		return
 	}
 	row, ok := change.Row.(Summary)
 	if !ok || row.Ref.ClusterID != s.clusterID {
 		return
 	}
-	row = dynamicSummaryIdentity(row, desc)
-	s.publishIngestSummary(desc, row, change.Deleted)
+	s.applyIngestChange(gvr, ingestChange{row: row, deleted: change.Deleted, dynamic: true, generation: change.Generation})
 }

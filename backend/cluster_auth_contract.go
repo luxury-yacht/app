@@ -199,6 +199,7 @@ func (r clusterSubsystemRebuild) publishSubsystem(
 		return activation, nil, err
 	}
 	activation.commit()
+	a.reportPausedAtLocked(r.clusterID, 0)
 	return activation, previous, nil
 }
 

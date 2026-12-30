@@ -1213,6 +1213,25 @@ export const StopSquareIcon: React.FC<FixedColorIconProps> = ({
   </svg>
 );
 
+export const PauseIcon: React.FC<FixedColorIconProps> = ({
+  width = 24,
+  height = 24,
+  className,
+}) => (
+  <svg
+    className={className}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    width={width}
+    height={height}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <rect x="3.5" y="2.5" width="3" height="11" rx="0.75" />
+    <rect x="9.5" y="2.5" width="3" height="11" rx="0.75" />
+  </svg>
+);
+
 export const PlayOutlineIcon: React.FC<FixedColorIconProps> = ({
   width = 24,
   height = 24,

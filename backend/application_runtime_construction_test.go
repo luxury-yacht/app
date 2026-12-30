@@ -54,7 +54,10 @@ func TestOwnerConstructorsRejectIncompleteDependencyGraphs(t *testing.T) {
 			Context: fixture.Lifecycle.CtxOrBackground, RuntimeAvailable: fixture.Lifecycle.runtimeAvailable,
 			EmitEvent: fixture.Lifecycle.emitEvent, ResourceProjection: newRefreshResourceProjection(),
 			NodeMaintenanceStore: fixture.NodeMaintenanceStore,
-			SettingsBridge:       newRefreshSettingBridge(preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs),
+			SettingsBridge: newRefreshSettingBridge(
+				preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs,
+				preferenceschema.DefaultLiveClusterLimit, preferenceschema.DefaultBackgroundClusterMemoryPercent,
+			),
 		}
 	}
 	refreshCases := []struct {
