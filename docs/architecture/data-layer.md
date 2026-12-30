@@ -102,10 +102,11 @@ the main memory saving.
 - **Which clusters are live:** the user's count covers all of them, whatever the number of
   windows. The ones in view take their places first and stay live beyond it, and the most
   recently viewed others fill what is left. A cluster is in view while a window shows its
-  tab or a panel window of it is open, and counts as viewed until the window leaves it. A
-  window on Global has no cluster in view. When the heap in use passes the user's share of
-  the computer's memory, the governor pauses one more background cluster per sample, viewed
-  longest ago first. It never pauses one in view, so the share is a threshold, not a cap.
+  tab or one of its panels, and counts as viewed until the window leaves it. A window on
+  Global has no cluster in view, except the active one while its panels are open there.
+  When the heap in use passes the user's share of the computer's memory, the governor
+  pauses one more background cluster per sample, viewed longest ago first. It never pauses
+  one in view, so the share is a threshold, not a cap.
 - **A cluster paused for memory never returns by itself.** Pausing it frees the memory that
   coming back needs, so a return on low memory alone would repeat forever. It returns when it
   is opened, another cluster closes, or either setting changes, and it keeps its place in the

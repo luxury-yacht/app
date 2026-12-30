@@ -14,8 +14,10 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
 - The Global tab shows only while more than one cluster is open. Below two, the shell
   exits Global and restores the foreground cluster's route.
 - Entering Global keeps the foreground kubeconfig, but reports no cluster in view, so the
-  backend may pause that cluster. Choosing a cluster exits Global before activating it. Close does nothing on Global, because it would close the
-  foreground cluster that Global hides.
+  backend may pause that cluster. The foreground cluster's panels stay open over Global,
+  and while one is open the cluster stays in view.
+- Choosing a cluster exits Global before activating it. Close does nothing on Global,
+  because it would close the foreground cluster that Global hides.
 - A link from Global prepares the target cluster's route and sidebar selection, exits
   Global, and only then activates the kubeconfig.
 - Global views fan out over per-cluster refresh scopes. Never create an aggregate

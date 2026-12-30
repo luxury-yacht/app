@@ -120,8 +120,8 @@ interface KubeconfigContextType {
   openKubeconfig: (selection: string) => Promise<void>;
   closeKubeconfig: (selectionOrClusterId: string) => Promise<void>;
   setActiveKubeconfig: (config: string) => void;
-  /** The active cluster is not in view while the window shows Global. */
-  setShowingGlobal: (showing: boolean) => void;
+  /** The window shows nothing of the active cluster, so the cluster is not in view. */
+  setActiveClusterHidden: (hidden: boolean) => void;
   getClusterMeta: (config: string) => { id: string; name: string };
   loadKubeconfigs: (refreshWorkspace?: boolean) => Promise<void>;
   registerClusterClosePreflight: (preflight: ClusterClosePreflight) => () => void;
@@ -184,7 +184,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
       openKubeconfig: () => Promise.resolve(),
       closeKubeconfig: () => Promise.resolve(),
       setActiveKubeconfig: () => undefined,
-      setShowingGlobal: () => undefined,
+      setActiveClusterHidden: () => undefined,
       getClusterMeta: () => ({ id: clusterId, name: clusterName }),
       loadKubeconfigs: () => Promise.resolve(),
       registerClusterClosePreflight: () => () => undefined,
@@ -232,7 +232,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const selectionQueueRef = useRef<Promise<void> | null>(null);
   const visibilityQueueRef = useRef<Promise<void> | null>(null);
   const latestVisibilityRequestIdRef = useRef(0);
-  const showingGlobalRef = useRef(false);
+  const activeClusterHiddenRef = useRef(false);
   const clusterClosePreflightsRef = useRef(new Set<ClusterClosePreflight>());
   const closingClustersRef = useRef(new Map<string, Promise<void>>());
   const closingSelectionsRef = useRef(new Set<string>());
@@ -302,9 +302,9 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     refreshOrchestrator.setConnectedClusters(committedSelectedClusterIds);
   }, [committedSelectedClusterIds]);
 
-  // Every command names the cluster in view, or none while the window shows Global.
+  // Every command names the cluster in view, or none while the active one is hidden.
   const clusterInView = useCallback(
-    (clusterId: string) => (showingGlobalRef.current ? '' : clusterId),
+    (clusterId: string) => (activeClusterHiddenRef.current ? '' : clusterId),
     []
   );
 
@@ -370,12 +370,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     [activateVisibleCluster, clusterInView]
   );
 
-  const setShowingGlobal = useCallback(
-    (showing: boolean) => {
-      if (showing === showingGlobalRef.current) {
+  const setActiveClusterHidden = useCallback(
+    (hidden: boolean) => {
+      if (hidden === activeClusterHiddenRef.current) {
         return;
       }
-      showingGlobalRef.current = showing;
+      activeClusterHiddenRef.current = hidden;
       // A tab that is still opening is reported when that change ends.
       const active = selectedKubeconfigRef.current;
       if (!active || committedSelectionsRef.current.includes(active)) {
@@ -868,7 +868,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       openKubeconfig,
       closeKubeconfig,
       setActiveKubeconfig,
-      setShowingGlobal,
+      setActiveClusterHidden,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,
@@ -890,7 +890,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       openKubeconfig,
       closeKubeconfig,
       setActiveKubeconfig,
-      setShowingGlobal,
+      setActiveClusterHidden,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,

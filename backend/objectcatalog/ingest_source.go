@@ -126,6 +126,9 @@ func requestedNamespaceSet(desc Descriptor, namespaces []string) map[string]stru
 type ingestChange struct {
 	row     Summary
 	deleted bool
+	// The change took the place of a waiting upsert, which would have overwritten
+	// the catalog's row. That row is outdated, whatever its UID.
+	replacedUpsert bool
 	// A runtime-discovered source can be retired while its change waits, so the
 	// change names the generation that delivered it.
 	dynamic    bool
@@ -147,7 +150,7 @@ func (s *Service) applyIngestChange(gvr schema.GroupVersionResource, change inge
 		return
 	}
 	defer s.syncMu.Unlock()
-	s.dropSupersededIngestChange(gvr, change)
+	change = s.replaceWaitingIngestChange(gvr, change)
 	s.publishIngestChanges(gvr, []ingestChange{change})
 }
 
@@ -194,7 +197,7 @@ func (s *Service) currentIngestChanges(gvr schema.GroupVersionResource, desc Des
 
 // applyIngestChange updates one object's row. It reports false when the change
 // does not apply: its partition is denied, or it deletes an object that is
-// already gone or was recreated under another UID.
+// already gone or that a full sync published again under another UID.
 func (idx *catalogIndex) applyIngestChange(desc Descriptor, change ingestChange, now time.Time) (catalogChange, bool) {
 	ref := change.row.Ref
 	if idx.listDenied(desc, ref.Namespace) {
@@ -204,7 +207,8 @@ func (idx *catalogIndex) applyIngestChange(desc Descriptor, change ingestChange,
 	if !change.deleted {
 		return idx.setItem(key, change.row, now), true
 	}
-	if existing, ok := idx.items[key]; ok && existing.Ref.UID != ref.UID {
+	existing, ok := idx.items[key]
+	if ok && existing.Ref.UID != ref.UID && !change.replacedUpsert {
 		return catalogChange{}, false
 	}
 	return idx.deleteItem(key)
@@ -305,6 +309,16 @@ type pendingIngest struct {
 	changes map[types.NamespacedName]ingestChange
 }
 
+// replaceWaiting takes the object's waiting change out of the queue for a newer one.
+func (p *pendingIngest) replaceWaiting(change ingestChange) ingestChange {
+	key := ingestChangeKey(change)
+	if waiting, ok := p.changes[key]; ok {
+		change.replacedUpsert = !waiting.deleted
+		delete(p.changes, key)
+	}
+	return change
+}
+
 func ingestChangeKey(change ingestChange) types.NamespacedName {
 	return types.NamespacedName{Namespace: change.row.Ref.Namespace, Name: change.row.Ref.Name}
 }
@@ -334,7 +348,7 @@ func (s *Service) queueIngestChange(gvr schema.GroupVersionResource, change inge
 	if pending.changes == nil {
 		pending.changes = make(map[types.NamespacedName]ingestChange)
 	}
-	pending.changes[ingestChangeKey(change)] = change
+	pending.changes[ingestChangeKey(change)] = pending.replaceWaiting(change)
 }
 
 // pendingIngestLocked returns gvr's waiting work with a drain worker running for
@@ -360,14 +374,15 @@ func (s *Service) pendingIngestLocked(gvr schema.GroupVersionResource) *pendingI
 	return pending
 }
 
-// dropSupersededIngestChange removes the object's waiting change, for a caller
-// that owns syncMu and publishes a newer one.
-func (s *Service) dropSupersededIngestChange(gvr schema.GroupVersionResource, change ingestChange) {
+// replaceWaitingIngestChange takes the object's waiting change out of the queue,
+// for a caller that owns syncMu and publishes the newer one.
+func (s *Service) replaceWaitingIngestChange(gvr schema.GroupVersionResource, change ingestChange) ingestChange {
 	s.ingestPendingMu.Lock()
 	defer s.ingestPendingMu.Unlock()
 	if pending := s.ingestPending[gvr]; pending != nil {
-		delete(pending.changes, ingestChangeKey(change))
+		return pending.replaceWaiting(change)
 	}
+	return change
 }
 
 // dropPendingIngestReconciliation removes the queued work of the kinds in gvrs,

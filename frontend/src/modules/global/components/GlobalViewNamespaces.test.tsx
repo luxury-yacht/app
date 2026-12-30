@@ -17,6 +17,7 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GetClusterWorkspaceStateForWindow } from '@/core/backend-api';
 import { eventBus } from '@/core/events';
 import {
   makeClusterAttentionSnapshot,
@@ -420,6 +421,29 @@ describe('GlobalViewNamespaces', () => {
     const owners = view.owners();
     expect(owners.viewState?.viewType).toBe('global');
     expect(owners.namespace.selectedNamespace).not.toBe('payments');
+  });
+
+  // The backend pauses a cluster no window shows, and a paused cluster's panel would
+  // show old data.
+  it('puts the namespace’s cluster in view while its panel is open', async () => {
+    const inView = async () =>
+      (await GetClusterWorkspaceStateForWindow(app.windowName)).visibleClusterId;
+    app.startScreen(beta);
+    app.servePanel(beta, namespaceTarget(beta, 'payments'));
+    await openGlobalNamespaces();
+    expect(await inView()).toBe('');
+
+    await click(control(rowOf(beta, 'payments'), 'name'));
+    expect(await inView()).toBe(beta.clusterId);
+
+    await click(
+      requireValue(
+        document.querySelector<HTMLElement>('[aria-label="Close all tabs in this panel"]'),
+        'expected the panel’s close button'
+      )
+    );
+    expect(view.openPanels()).toEqual([]);
+    expect(await inView()).toBe('');
   });
 
   it('opens the row’s cluster Overview from its cluster link without selecting the namespace', async () => {

@@ -343,6 +343,25 @@ func TestWaitingChangeNeverOverwritesALaterDelivery(t *testing.T) {
 			want: map[string]string{"demo": "u2@3"},
 		},
 		{
+			name: "the delete of a recreation that waited with it",
+			waiting: func(sink ingestCatalogSink) {
+				sink.Delete(old)
+				sink.Upsert(recreated)
+				sink.Delete(recreated)
+			},
+			later: func(*Service, ingestCatalogSink) {},
+			want:  map[string]string{},
+		},
+		{
+			name: "a later delete of a waiting recreation",
+			waiting: func(sink ingestCatalogSink) {
+				sink.Delete(old)
+				sink.Upsert(recreated)
+			},
+			later: func(_ *Service, sink ingestCatalogSink) { sink.Delete(recreated) },
+			want:  map[string]string{},
+		},
+		{
 			name:    "a relist without the object",
 			waiting: func(sink ingestCatalogSink) { sink.Upsert(old) },
 			later:   func(_ *Service, sink ingestCatalogSink) { sink.Replace(nil) },

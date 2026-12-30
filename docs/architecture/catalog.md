@@ -47,6 +47,9 @@ refresh rows are enrichments, not competing identity systems.
 - The worker takes queued work only once it holds the publication lock, and a change
   that publishes at once removes the object's queued one. Otherwise an older row could
   overwrite a newer one.
+- A delete that takes the place of a queued upsert removes the catalog's row under any UID.
+  That upsert would have overwritten the row, so an object recreated and deleted while the
+  catalog was busy leaves nothing behind. Any other delete applies only to its own UID.
 - Rejected: rereading a kind when one of its changes meets a busy catalog. The reread
   keeps the catalog busy, so the next change queues another.
   [Measured](large-data-measurements.md#catalog-changes-under-load).

@@ -147,8 +147,9 @@ interface NavigationStateProviderProps {
 }
 
 const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ children }) => {
-  const { selectedClusterId, selectedClusterIds, managedClusterIds, setShowingGlobal } =
+  const { selectedClusterId, selectedClusterIds, managedClusterIds, setActiveClusterHidden } =
     useKubeconfig();
+  const { showObjectPanel } = useObjectPanelState();
   // Keep navigation state scoped per cluster tab to avoid cross-tab state bleed.
   const [navigationStateByCluster, setNavigationStateByCluster] = useState<
     Record<string, NavigationTabState>
@@ -166,11 +167,13 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
   const resolvedWorkspace = resolveNavigationWorkspace(workspace, selectedClusterIds.length);
   const viewType: ViewType = resolvedWorkspace === 'global' ? 'global' : activeClusterViewType;
 
-  // Before the views' own effects, so that a cluster that comes back into view holds
+  // Global shows no cluster of its own, but the active cluster's panels stay open over
+  // it. Before the views' own effects, so that a cluster that comes back into view holds
   // their requests until the backend serves it.
+  const activeClusterHidden = resolvedWorkspace === 'global' && !showObjectPanel;
   useLayoutEffect(() => {
-    setShowingGlobal(resolvedWorkspace === 'global');
-  }, [resolvedWorkspace, setShowingGlobal]);
+    setActiveClusterHidden(activeClusterHidden);
+  }, [activeClusterHidden, setActiveClusterHidden]);
 
   // Keep a ref to the latest navigation state map for stable callback access.
   const navigationStateByClusterRef = useRef(navigationStateByCluster);

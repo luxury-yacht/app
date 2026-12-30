@@ -323,6 +323,22 @@ describe('showing Global', () => {
     expect(clusterReadiness.isServiceable(id('alpha'))).toBe(true);
   });
 
+  // The window still shows the panel, so its cluster must keep updating.
+  it('keeps the cluster in view on Global while one of its panels is open', async () => {
+    await start(['alpha', 'beta']);
+    const target = { group: '', version: 'v1', kind: 'Namespace', namespace: '', name: 'default' };
+    app.servePanel(clusters.alpha, target);
+    act(() => view.owners().objectPanels.onRowClick({ clusterId: id('alpha'), ...target }));
+    await app.settle();
+    const before = workspaceCommands().length;
+    await goToGlobal();
+    expect(reportedSince(before)).toEqual([]);
+
+    act(() => view.owners().objectPanels.onCloseObjectPanel());
+    await app.settle();
+    expect(reportedSince(before)).toEqual(['']);
+  });
+
   it('puts only the chosen cluster in view when another one is chosen', async () => {
     await start(['alpha', 'beta']);
     await goToGlobal();

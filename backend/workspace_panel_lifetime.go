@@ -50,7 +50,7 @@ const sharedPanelReference = "panel-workspace:"
 // RetainPanelCluster keeps a cluster selected while its shared panel workspace
 // has a reference, independently of which app windows display cluster tabs. A panel
 // window also counts as showing its cluster, until ReleaseWorkspaceWindow. The shared
-// reference does not: a docked panel shows only together with its tab.
+// reference does not: the app window that shows a docked panel reports its cluster.
 func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string) error {
 	if strings.TrimSpace(referenceID) == "" || strings.TrimSpace(clusterID) == "" {
 		return fmt.Errorf("panel retention requires reference and cluster identity")
