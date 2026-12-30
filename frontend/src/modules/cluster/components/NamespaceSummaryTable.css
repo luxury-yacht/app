@@ -1,0 +1,18 @@
+/* The mark on a paused cluster's rows. The box has a fixed width because the column
+   measurer sees this element, but not the chip that a component draws in it. */
+.paused-cluster-mark {
+  display: inline-block;
+  width: 24px;
+  margin-right: var(--spacing-sm);
+  vertical-align: middle;
+}
+
+.status-chip.paused-cluster-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 18px;
+  padding: 0;
+}

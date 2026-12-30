@@ -15,12 +15,12 @@ import { clusterFileLabel } from '@modules/kubernetes/config/kubeconfigSelection
 import { boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
 import ResourceInventoryTable from '@modules/resource-grid/ResourceInventoryTable';
 import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceGridTable';
+import { LiveAgeAgo } from '@shared/components/LiveAgeText';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { buildClusterScopedKey } from '@shared/components/tables/GridTable.utils';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
 import { TABLE_NO_VALUE_TEXT } from '@shared/components/tables/tableNoValue';
-import { useAgeClock } from '@shared/hooks/useAgeClock';
 import React, { useCallback, useMemo } from 'react';
 import { useRefreshScopedDomainStates } from '@/core/refresh';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -154,10 +154,6 @@ const updatedText = ({ pausedAt, connection }: GlobalClusterRow): string => {
   }
   return UPDATING_CONNECTIONS.has(connection) ? 'Live' : TABLE_NO_VALUE_TEXT;
 };
-
-const PausedAge: React.FC<{ pausedAt: number }> = ({ pausedAt }) => (
-  <>{formatAgeAgo(pausedAt, useAgeClock(pausedAt))}</>
-);
 
 /** Orders live rows first, then paused ones by age, then those with nothing to show. */
 const updatedSortValue = ({ pausedAt, connection }: GlobalClusterRow): number => {
@@ -360,7 +356,7 @@ const GlobalViewClusters: React.FC = () => {
         render: (row) =>
           row.pausedAt ? (
             <span data-gridtable-export-text={updatedText(row)}>
-              <PausedAge pausedAt={row.pausedAt} />
+              <LiveAgeAgo timestamp={row.pausedAt} />
             </span>
           ) : (
             updatedText(row)

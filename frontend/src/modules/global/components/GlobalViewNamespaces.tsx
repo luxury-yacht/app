@@ -1,4 +1,7 @@
-import { useClusterNameResolver } from '@core/cluster-workspace/useClusterWorkspace';
+import {
+  useClusterNameResolver,
+  useClusterWorkspaceSnapshot,
+} from '@core/cluster-workspace/useClusterWorkspace';
 import { useClusterLifecycle } from '@core/contexts/ClusterLifecycleContext';
 import { useSidebarState } from '@core/contexts/SidebarStateContext';
 import { useViewState } from '@core/contexts/ViewStateContext';
@@ -66,6 +69,7 @@ const NamespaceMetricsOwner = ({ scope }: { scope: string }) => {
 const GlobalViewNamespaces: React.FC = () => {
   const { selectedKubeconfigs, getClusterMeta, setActiveKubeconfig } = useKubeconfig();
   const resolveClusterName = useClusterNameResolver();
+  const { clusters } = useClusterWorkspaceSnapshot();
   const { getClusterState } = useClusterLifecycle();
   const { setSelectedNamespace } = useNamespace();
   const namespaceStatesByScope = useNamespaceStatesByScope();
@@ -125,13 +129,15 @@ const GlobalViewNamespaces: React.FC = () => {
         const metrics = namespaceMetricStatesByScope[
           buildClusterRefreshScope('namespace-metrics', target.clusterId)
         ]?.data as NamespaceMetricsSnapshotPayload | null | undefined;
+        const clusterPausedAt = clusters.get(target.clusterId)?.pausedAt;
         return joinNamespaceMetrics(data.namespaces ?? [], metrics?.namespaces)
           .filter((namespace) => namespace.ref.clusterId === target.clusterId)
-          .map((namespace) =>
-            projectNamespaceSummary(namespace, metrics?.metricsState ?? 'unavailable')
-          );
+          .map((namespace) => ({
+            ...projectNamespaceSummary(namespace, metrics?.metricsState ?? 'unavailable'),
+            clusterPausedAt,
+          }));
       }),
-    [namespaceMetricStatesByScope, resolvedTargets]
+    [clusters, namespaceMetricStatesByScope, resolvedTargets]
   );
 
   const targetByClusterId = useMemo(

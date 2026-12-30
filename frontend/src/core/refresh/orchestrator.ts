@@ -1436,7 +1436,13 @@ class RefreshOrchestrator {
       this.notifyRefreshError(domain, execution.scope, message, error, options.correlationId);
       return;
     }
-    execution.runtime.markReconciliationFailed(domain, execution.scope);
+    if (errorStatusOf(error)?.reason === 'ClusterNotReady') {
+      // Warm-up, not failure: the retry delay would drop the change that says the
+      // cluster is back.
+      execution.runtime.markReconciliationPending(domain, execution.scope);
+    } else {
+      execution.runtime.markReconciliationFailed(domain, execution.scope);
+    }
     if (this.errorNotifier.shouldSuppressStartupError(error)) {
       setScopedDomainState(domain, execution.scope, (previous) => ({
         ...previous,

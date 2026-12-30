@@ -6,6 +6,9 @@ import { useClusterResourceGridTable } from '@modules/resource-grid/useResourceG
 import type { ResourceInventoryCacheKey } from '@modules/resource-grid/useResourceInventoryTable';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import type { DropdownOption } from '@shared/components/dropdowns/Dropdown';
+import { PauseIcon } from '@shared/components/icons/SharedIcons';
+import { LiveAgeAgo } from '@shared/components/LiveAgeText';
+import { StatusChip } from '@shared/components/StatusChip';
 import * as cf from '@shared/components/tables/columnFactories';
 import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
 import type { GridTablePartialData } from '@shared/components/tables/GridTable.types';
@@ -22,10 +25,13 @@ import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorks
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import type { NamespaceSignalState } from '@/core/refresh/types';
 import { usePreference } from '@/core/settings/usePreference';
+import './NamespaceSummaryTable.css';
 
 export interface NamespaceTableRow extends NamespaceSummaryWithMetrics {
   ageTimestamp?: number;
   metricsState: NamespaceSignalState;
+  /** When the row stopped updating because its cluster is paused, in Unix ms; 0 while live. */
+  clusterPausedAt?: number;
 }
 
 interface NamespaceSummaryTableProps {
@@ -129,6 +135,43 @@ const createNamespaceResourceColumn = (
   };
 };
 
+/** Links to the row's cluster, marked while that cluster is paused and the row is out of date. */
+const createClusterColumn = (
+  getClusterName: (row: NamespaceTableRow) => string,
+  navigateCluster: NamespaceSummaryTableProps['navigateCluster']
+): GridColumnDefinition<NamespaceTableRow> => {
+  const column = cf.createTextColumn<NamespaceTableRow>('cluster', 'Cluster', getClusterName, {
+    onClick: navigateCluster,
+    getClassName: () => 'object-panel-link',
+  });
+  return {
+    ...column,
+    render: (row) =>
+      row.clusterPausedAt ? (
+        <span data-gridtable-export-text={getClusterName(row)}>
+          <span className="paused-cluster-mark">
+            <StatusChip
+              variant="info"
+              className="paused-cluster-chip"
+              tooltip={
+                <>
+                  Paused <LiveAgeAgo timestamp={row.clusterPausedAt} />. This row shows what the
+                  cluster had then. Open the cluster to update it.
+                </>
+              }
+            >
+              <PauseIcon width={10} height={10} />
+              <span className="sr-only">Paused</span>
+            </StatusChip>
+          </span>
+          {column.render(row)}
+        </span>
+      ) : (
+        column.render(row)
+      ),
+  };
+};
+
 const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
   rows,
   goToNamespace,
@@ -188,14 +231,9 @@ const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
     ];
     if (showClusterColumn) {
       result.push(
-        cf.createTextColumn(
-          'cluster',
-          'Cluster',
+        createClusterColumn(
           (row) => resolveClusterName(row.ref.clusterId) ?? row.ref.clusterId,
-          {
-            onClick: navigateCluster,
-            getClassName: () => 'object-panel-link',
-          }
+          navigateCluster
         )
       );
     }

@@ -149,6 +149,8 @@ Beyond it:
 - **Global → Clusters** shows a paused cluster as Paused, with the age of its data under
   Updated. A login or connection problem outranks Paused, and the age stays. Updated says
   Live only while the cluster is connected and loaded.
+- **Global → Namespaces** marks a paused cluster's rows with the pause chip beside the cluster
+  name. The chip stays whatever the connection does, because it is about the row's age.
 - In **Global → Clusters** only the Cluster link navigates. Every Global link
   prepares the destination before activating its kubeconfig
   ([navigation](../frontend/navigation.md)).

@@ -2,10 +2,11 @@
  * frontend/src/modules/global/components/GlobalViewNamespaces.test.tsx
  *
  * The Global Namespaces view joins every open cluster's namespace list with
- * that cluster's namespace metrics into one table with a Cluster column, still
- * lists the other clusters when one cluster's list is denied, keeps metrics
- * live only while shown, and keeps its table state when clusters close. Its links act in the row's
- * own cluster: the namespace opens in its Object Panel without leaving the
+ * that cluster's namespace metrics into one table with a Cluster column, marks
+ * the rows of a paused cluster, still lists the other clusters when one
+ * cluster's list is denied, keeps metrics live only while shown, and keeps its
+ * table state when clusters close. Its links act in the row's own cluster: the
+ * namespace opens in its Object Panel without leaving the
  * Global view; the cluster link, Go to Namespace, and the attention links
  * switch to that cluster's Overview, workloads, or filtered attention; and a
  * row's menu reflects its own cluster's permissions. The namespace table's
@@ -294,6 +295,41 @@ describe('GlobalViewNamespaces', () => {
       'expected the table footer'
     );
     expect(footer.textContent).toContain('1 of 3 clusters not shown');
+  });
+
+  // A paused cluster's rows keep what it last read, so they must not pass for current ones.
+  it('marks the rows of a paused cluster, and says how old they are', async () => {
+    await openGlobalNamespaces();
+    const clusterCells = () =>
+      rows().map((row) => row.querySelector('[data-column="cluster"]')?.textContent?.trim());
+    const live = ['beta', 'alpha', 'alpha', 'beta'];
+    expect(clusterCells()).toEqual(live);
+
+    await app.setClusterState(alpha, { pausedAt: Date.now() - 12 * 60_000 });
+    expect(clusterCells()).toEqual(['beta', 'Pausedalpha', 'Pausedalpha', 'beta']);
+    // An export keeps the plain cluster name.
+    expect(
+      rows()[1]
+        .querySelector('[data-column="cluster"] [data-gridtable-export-text]')
+        ?.getAttribute('data-gridtable-export-text')
+    ).toBe('alpha');
+
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const mark = requireValue(
+      view.container.querySelector<HTMLElement>('[data-column="cluster"] .tooltip-trigger'),
+      'expected the paused mark'
+    );
+    await act(async () => {
+      mark.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain(
+      'Paused 12m ago'
+    );
+    vi.useRealTimers();
+
+    await app.setClusterState(alpha, { pausedAt: 0 });
+    expect(clusterCells()).toEqual(live);
   });
 
   it('keeps namespace metrics live only while the view is shown', async () => {

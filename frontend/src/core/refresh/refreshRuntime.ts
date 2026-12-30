@@ -815,8 +815,8 @@ export class ClusterRefreshRuntime {
     });
   }
 
-  // A signal held back while auto-refresh was off: the next allowed read
-  // reconciles the scope, with no failure backoff.
+  // A signal held back while auto-refresh was off, or a read its cluster was not
+  // ready for: the next allowed read reconciles the scope, with no failure backoff.
   markReconciliationPending(domain: RefreshDomain, scope: string): void {
     const state = this.getScopeState(domain, scope);
     if (state.reconciliation.status === 'pending') {

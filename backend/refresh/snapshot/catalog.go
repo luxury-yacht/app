@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -133,7 +134,7 @@ func (b *catalogBuilder) Build(ctx context.Context, scope string) (*refresh.Snap
 
 	svc := b.catalogService()
 	if svc == nil {
-		return nil, errors.New("object catalog service unavailable")
+		return nil, errorstatus.ClusterNotReady(errors.New("object catalog service unavailable"))
 	}
 
 	meta := ClusterMetaFromContext(ctx)
