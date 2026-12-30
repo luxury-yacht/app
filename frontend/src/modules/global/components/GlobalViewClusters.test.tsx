@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
 import { makeClusterOverviewSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
+import { setAutoRefreshEnabled } from '@/core/settings/appPreferences';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -195,6 +196,29 @@ describe('GlobalViewClusters', () => {
       pausedAt: 0,
     });
     expect(state('alpha')).toEqual(['Ready', 'Live']);
+  });
+
+  it('does not call a row live while auto-refresh is off', async () => {
+    await app.setClusterState(beta, { pausedAt: Date.now() - 3 * 60 * 60_000 });
+    view = await app.mountApp();
+    await openGlobalClusters();
+    const updated = () => [cellText('alpha', 'updated'), cellText('beta', 'updated')];
+    app.backend.answer('UpdateAppPreferences', (request) => ({
+      settings: null,
+      changedKeys: (request.changes ?? []).map(({ key }) => key),
+    }));
+    const setAutoRefresh = async (enabled: boolean) => {
+      act(() => setAutoRefreshEnabled(enabled));
+      await app.settle();
+    };
+    expect(updated()).toEqual(['Live', '3h ago']);
+
+    await setAutoRefresh(false);
+    expect(cellText('alpha', 'connection')).toBe('Ready');
+    expect(updated()).toEqual(['-', '3h ago']);
+
+    await setAutoRefresh(true);
+    expect(updated()).toEqual(['Live', '3h ago']);
   });
 
   it('knows which clusters were paused before the window opened', async () => {

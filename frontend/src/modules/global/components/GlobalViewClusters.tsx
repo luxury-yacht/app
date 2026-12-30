@@ -29,6 +29,7 @@ import type {
   ClusterOverviewPayload,
   ClusterOverviewSnapshotPayload,
 } from '@/core/refresh/types';
+import { usePreference } from '@/core/settings/usePreference';
 import { type ClusterHealthStatus, useClusterHealthListener } from '@/hooks/useWailsRuntimeEvents';
 import { formatAgeAgo } from '@/utils/ageFormatter';
 import { errorHandler } from '@/utils/errorHandler';
@@ -43,6 +44,8 @@ interface GlobalClusterRow {
   selection: string;
   connection: string;
   pausedAt: number;
+  /** Whether anything keeps the row current. */
+  live: boolean;
   clusterType: string;
   clusterVersion: string;
   readyNodes: number | null;
@@ -145,22 +148,22 @@ const connectionFor = (
   }
 };
 
-/** The states in which a cluster that is not paused keeps its row current. */
+/** The states in which a cluster that is not paused serves current data. */
 const UPDATING_CONNECTIONS: ReadonlySet<string> = new Set(['Ready', 'Data incomplete']);
 
-const updatedText = ({ pausedAt, connection }: GlobalClusterRow): string => {
+const updatedText = ({ pausedAt, live }: GlobalClusterRow): string => {
   if (pausedAt) {
     return formatAgeAgo(pausedAt);
   }
-  return UPDATING_CONNECTIONS.has(connection) ? 'Live' : TABLE_NO_VALUE_TEXT;
+  return live ? 'Live' : TABLE_NO_VALUE_TEXT;
 };
 
 /** Orders live rows first, then paused ones by age, then those with nothing to show. */
-const updatedSortValue = ({ pausedAt, connection }: GlobalClusterRow): number => {
+const updatedSortValue = ({ pausedAt, live }: GlobalClusterRow): number => {
   if (pausedAt) {
     return -pausedAt;
   }
-  return UPDATING_CONNECTIONS.has(connection) ? -Number.MAX_SAFE_INTEGER : 0;
+  return live ? -Number.MAX_SAFE_INTEGER : 0;
 };
 
 const statusPresentation = (connection: string): string => {
@@ -238,6 +241,8 @@ const GlobalViewClusters: React.FC = () => {
   const { selectedKubeconfigs, kubeconfigsLoading, getClusterMeta, setActiveKubeconfig } =
     useKubeconfig();
   const resolveClusterName = useClusterNameResolver();
+  // Nothing reads the overviews again while it is off.
+  const autoRefresh = usePreference('autoRefreshEnabled');
   const { clusters } = useClusterWorkspaceSnapshot();
   const { getClusterState } = useClusterLifecycle();
   const { getClusterAuthState } = useAuthError();
@@ -277,6 +282,7 @@ const GlobalViewClusters: React.FC = () => {
             selection,
             connection,
             pausedAt,
+            live: autoRefresh && pausedAt === 0 && UPDATING_CONNECTIONS.has(connection),
             ...overviewCells(overview),
             metrics: metricsLabel(metrics),
             overview,
@@ -285,6 +291,7 @@ const GlobalViewClusters: React.FC = () => {
         ];
       }),
     [
+      autoRefresh,
       clusters,
       getClusterAuthState,
       getClusterHealth,
