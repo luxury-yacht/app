@@ -793,6 +793,15 @@ func TestClusterPausedForMemoryReturnsWhenOpened(t *testing.T) {
 	require.Equal(t, []int{0, 2}, f.live(), "the cluster viewed longest ago makes room for it")
 }
 
+func TestMemoryThresholdKeepsComparedClusters(t *testing.T) {
+	f := newMemoryThresholdFixture(t, 3, 400, 400, 400)
+	f.Refresh.SetWindowVisibleCluster("app-a", f.ids[0], f.ids[2])
+	f.loadReturning()
+
+	require.Zero(t, f.settle())
+	require.Equal(t, []int{0, 2}, f.live(), "the one nobody is looking at makes room")
+}
+
 func TestClusterPausedForMemoryReturnsWhenAnotherCloses(t *testing.T) {
 	f := newMemoryThresholdFixture(t, 3, 400, 400, 400)
 	f.settle()
@@ -1139,6 +1148,48 @@ func TestClusterAWindowJustLeftStaysLive(t *testing.T) {
 			require.Equal(t, system.TierCold, planned[older])
 		})
 	}
+}
+
+// Comparing two objects reads both clusters' catalogs, which a paused cluster does not have.
+func TestClustersAWindowComparesStayLive(t *testing.T) {
+	app, ids := governorTestApp(t, []kubeconfigSelection{
+		{Path: "/p/visible", Context: "visible"},
+		{Path: "/p/compared", Context: "compared"},
+		{Path: "/p/other", Context: "other"},
+	}, 1)
+	visible, compared, other := ids[0], ids[1], ids[2]
+	paused := func() []string {
+		var cold []string
+		for _, id := range ids {
+			if plannedTiers(app)[id] == system.TierCold {
+				cold = append(cold, id)
+			}
+		}
+		return cold
+	}
+	app.Refresh.SetWindowVisibleCluster("workspace-1", visible)
+	require.Equal(t, []string{compared, other}, paused())
+
+	app.Refresh.SetWindowVisibleCluster("workspace-1", visible, visible, compared)
+	require.Equal(t, []string{other}, paused())
+
+	app.Refresh.SetWindowVisibleCluster("workspace-1", visible)
+	require.Equal(t, []string{compared, other}, paused(), "the comparison ended")
+
+	app.Refresh.SetWindowVisibleCluster("workspace-1", visible, compared)
+	app.Refresh.releaseWorkspaceWindowForeground("workspace-1")
+	app.Refresh.SetWindowVisibleCluster("workspace-2", visible)
+	require.Equal(t, []string{compared, other}, paused(), "the window closed with its dialog open")
+}
+
+// A cluster can close while a dialog still compares it. Loading it again would leave a
+// cluster running that no tab shows.
+func TestComparingAClosedClusterDoesNotOpenIt(t *testing.T) {
+	app, ids := governorTestApp(t, []kubeconfigSelection{{Path: "/p/visible", Context: "visible"}}, 3)
+
+	app.Refresh.SetWindowVisibleCluster("workspace-1", ids[0], "closed")
+
+	require.Equal(t, map[string]system.ResourceTier{ids[0]: system.TierForeground}, plannedTiers(app))
 }
 
 // A window on Global shows no cluster. That is a report too: loading a cluster must not

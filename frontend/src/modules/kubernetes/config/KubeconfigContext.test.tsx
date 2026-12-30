@@ -154,6 +154,7 @@ describe('startup and discovery', () => {
       selectedKubeconfigs: [],
       updateSelectedKubeconfigs: false,
       visibleClusterId: id('alpha'),
+      comparedClusterIds: [],
     });
     await release(activate);
   });
@@ -337,6 +338,27 @@ describe('showing Global', () => {
     act(() => view.owners().objectPanels.onCloseObjectPanel());
     await app.settle();
     expect(reportedSince(before)).toEqual(['']);
+  });
+
+  // Every command replaces what the backend has, so one without them would pause them.
+  it('names the compared clusters in every command until the comparison ends', async () => {
+    await start(['alpha', 'beta']);
+    const lastCompared = () => lastOf(workspaceCommands())?.comparedClusterIds;
+    const applied = app.backend.hold('ApplyClusterWorkspace');
+    const opening = begin((owner) => owner.openKubeconfig(sel('gamma')));
+    act(() => kube().setComparedClusters([id('alpha'), id('beta')]));
+    await release(applied);
+    await finish(opening);
+    expect(lastCompared()).toEqual([id('alpha'), id('beta')]);
+
+    await goToGlobal();
+    expect(lastCompared()).toEqual([id('alpha'), id('beta')]);
+    await finish(begin((owner) => owner.openKubeconfig(sel('gamma'))));
+    expect(lastCompared()).toEqual([id('alpha'), id('beta')]);
+
+    act(() => kube().setComparedClusters([]));
+    await app.settle();
+    expect(lastCompared()).toEqual([]);
   });
 
   it('puts only the chosen cluster in view when another one is chosen', async () => {

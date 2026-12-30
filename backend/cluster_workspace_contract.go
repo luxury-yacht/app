@@ -45,6 +45,8 @@ type ClusterWorkspaceCommand struct {
 	SelectedKubeconfigs       []string `json:"selectedKubeconfigs"`
 	UpdateSelectedKubeconfigs bool     `json:"updateSelectedKubeconfigs"`
 	VisibleClusterID          string   `json:"visibleClusterId"`
+	// ComparedClusterIDs are the clusters whose objects the window's open comparison reads.
+	ComparedClusterIDs []string `json:"comparedClusterIds"`
 }
 
 // ClusterWorkspaceResult returns the latest coherent workspace state even when

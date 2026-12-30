@@ -6,7 +6,7 @@
  */
 
 import type React from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './ObjectDiffModal.css';
 import { useRefreshScopedDomain } from '@core/refresh';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
@@ -40,6 +40,7 @@ import ModalSurface from '@shared/components/modals/ModalSurface';
 import { useModalFocusTrap } from '@shared/components/modals/useModalFocusTrap';
 import { useModalPresence } from '@shared/components/modals/useModalPresence';
 import { kindDisplayName, kindNameDisplay } from '@shared/kinds/kindDisplay';
+import { errorHandler } from '@utils/errorHandler';
 import {
   readCatalogObjectMatchForRef,
   requestData,
@@ -48,6 +49,7 @@ import {
 import { failureMessage, type RefreshFailure } from '@/core/refresh/refreshFailure';
 import { usePreference } from '@/core/settings/usePreference';
 import { formatAgeAgo, formatFullDate } from '@/utils/ageFormatter';
+import { errorStatusOf } from '@/utils/errorStatus';
 import { useObjectDiffYaml } from './useObjectDiffYaml';
 
 interface ObjectDiffModalProps {
@@ -360,7 +362,7 @@ const buildCatalogSideStatus = (
   catalogError: failureMessage(objectState.error ?? namespaceState.error ?? baseState.error),
 });
 
-const requestCatalogObjectMatch = async (selection: ObjectDiffSelectionSeed) => {
+const readCatalogMatch = async (selection: ObjectDiffSelectionSeed) => {
   const result = await requestData({
     resource: 'catalog-object-match',
     reason: 'user',
@@ -375,6 +377,39 @@ const requestCatalogObjectMatch = async (selection: ObjectDiffSelectionSeed) => 
       }),
   });
   return toCatalogItem(result.status === 'executed' ? result.data : null);
+};
+
+const CATALOG_RETRY_MS = 500;
+const CATALOG_WAIT_MS = 30_000;
+
+/**
+ * Resolves to null only when the cluster's catalog has no such object. A cluster that was
+ * paused until it was chosen has no catalog for its first seconds, so the lookup waits.
+ */
+const requestCatalogObjectMatch = async (
+  selection: ObjectDiffSelectionSeed,
+  isCurrent: () => boolean
+) => {
+  const giveUpAt = Date.now() + CATALOG_WAIT_MS;
+  for (;;) {
+    try {
+      return await readCatalogMatch(selection);
+    } catch (error) {
+      const waits = errorStatusOf(error)?.reason === 'ClusterNotReady' && Date.now() < giveUpAt;
+      if (!waits || !isCurrent()) {
+        throw error;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, CATALOG_RETRY_MS));
+  }
+};
+
+const reportFailedMatch = (error: unknown, clusterId: string) => {
+  errorHandler.handle(
+    error,
+    { action: 'findObjectToCompare', clusterId },
+    'Failed to look up the object to compare'
+  );
 };
 
 interface ObjectMatchRequest {
@@ -412,9 +447,14 @@ const executeObjectMatch = async (
   controller.setMatching(true);
   controller.setNoMatch(false);
 
+  const isCurrent = () => isCurrentObjectMatch(request, controller);
+
   try {
-    const match = await requestCatalogObjectMatch({ ...selection.ref, clusterId: targetClusterId });
-    if (!isCurrentObjectMatch(request, controller)) {
+    const match = await requestCatalogObjectMatch(
+      { ...selection.ref, clusterId: targetClusterId },
+      isCurrent
+    );
+    if (!isCurrent()) {
       return;
     }
     if (!match) {
@@ -422,12 +462,12 @@ const executeObjectMatch = async (
       return;
     }
     controller.applyMatch(match);
-  } catch {
-    if (isCurrentObjectMatch(request, controller)) {
-      controller.showNoMatch();
+  } catch (error) {
+    if (isCurrent()) {
+      reportFailedMatch(error, targetClusterId);
     }
   } finally {
-    if (isCurrentObjectMatch(request, controller)) {
+    if (isCurrent()) {
       controller.setMatching(false);
     }
   }
@@ -570,7 +610,7 @@ const resolveInitialCatalogSelection = async (
   showNoMatch: () => void
 ) => {
   try {
-    const match = await requestCatalogObjectMatch(selection);
+    const match = await requestCatalogObjectMatch(selection, isCurrent);
     if (!isCurrent()) {
       return;
     }
@@ -579,9 +619,9 @@ const resolveInitialCatalogSelection = async (
       return;
     }
     applyMatch(match);
-  } catch {
+  } catch (error) {
     if (isCurrent()) {
-      showNoMatch();
+      reportFailedMatch(error, selection.clusterId);
     }
   }
 };
@@ -977,7 +1017,7 @@ const ObjectDiffModal: React.FC<ObjectDiffModalProps> = ({
   onClose,
 }) => {
   const elementIdPrefix = useId();
-  const { selectedKubeconfigs, getClusterMeta } = useKubeconfig();
+  const { selectedKubeconfigs, getClusterMeta, setComparedClusters } = useKubeconfig();
   const { isClosing, shouldRender } = useModalPresence(isOpen);
   const [leftClusterId, setLeftClusterId] = useState('');
   const [rightClusterId, setRightClusterId] = useState('');
@@ -1019,6 +1059,13 @@ const ObjectDiffModal: React.FC<ObjectDiffModalProps> = ({
       document.body.style.overflow = '';
     };
   }, [isOpen]);
+
+  // Reported before this render's catalog reads start: a paused cluster cannot answer them.
+  useLayoutEffect(() => {
+    const chosen = [leftClusterId, rightClusterId].filter(Boolean);
+    setComparedClusters(isOpen ? [...new Set(chosen)] : []);
+  }, [isOpen, leftClusterId, rightClusterId, setComparedClusters]);
+  useEffect(() => () => setComparedClusters([]), [setComparedClusters]);
 
   useEffect(() => {
     leftClusterIdRef.current = leftClusterId;

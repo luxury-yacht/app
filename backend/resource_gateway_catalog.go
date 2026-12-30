@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -51,15 +52,24 @@ func (g *ResourceGateway) FindCatalogObjectMatch(target resourcemodel.ResourceRe
 
 	svc := g.objectCatalogServiceForCluster(target.ClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(target.ClusterID), target.ClusterID))
+		return nil, g.catalogNotReady("unavailable", target.ClusterID)
 	}
 
 	match, ok := svc.FindExactMatch(target.Namespace, target.Group, target.Version, target.Kind, target.Name)
+	if !ok && !svc.CachesReady() {
+		return nil, g.catalogNotReady("still loading", target.ClusterID)
+	}
 	if !ok {
 		return nil, nil
 	}
 
 	return &match, nil
+}
+
+// catalogNotReady says that a lookup could not answer yet, which is not a miss.
+func (g *ResourceGateway) catalogNotReady(state, clusterID string) error {
+	name := cmp.Or(g.clusterNameForID(clusterID), clusterID)
+	return errorstatus.ClusterNotReady(fmt.Errorf("object catalog service %s for cluster %q", state, name))
 }
 
 // FindCatalogObjectByUID resolves a single catalog object in the requested
@@ -80,7 +90,7 @@ func (g *ResourceGateway) FindCatalogObjectByUID(clusterID, uid string) (*object
 
 	svc := g.objectCatalogServiceForCluster(trimmedClusterID)
 	if svc == nil {
-		return nil, fmt.Errorf("object catalog service unavailable for cluster %q", cmp.Or(g.clusterNameForID(trimmedClusterID), trimmedClusterID))
+		return nil, g.catalogNotReady("unavailable", trimmedClusterID)
 	}
 
 	match, ok := svc.FindByUID(trimmedUID)

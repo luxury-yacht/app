@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -644,6 +645,7 @@ func TestFindCatalogObjectMatchRequiresCompleteIdentity(t *testing.T) {
 	// A complete reference for a cluster with no catalog reports that, not a match.
 	_, err := app.Resources.FindCatalogObjectMatch(complete)
 	require.EqualError(t, err, `object catalog service unavailable for cluster "cluster-b"`)
+	require.Equal(t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
 }
 
 func TestFindCatalogObjectMatchUsesExactCatalogIdentity(t *testing.T) {
@@ -660,7 +662,13 @@ func TestFindCatalogObjectMatchUsesExactCatalogIdentity(t *testing.T) {
 	require.NotNil(t, match)
 	require.Equal(t, "alpha-uid", match.Ref.UID)
 
-	noMatch, err := app.Resources.FindCatalogObjectMatch(resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "alp"})
+	// The catalog of a cluster that just became live may still be loading the object.
+	absent := resourcemodel.ResourceRef{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "apps", Name: "alp"}
+	_, err = app.Resources.FindCatalogObjectMatch(absent)
+	require.Equal(t, errorstatus.ReasonClusterNotReady, errorstatus.Classify(err).Reason)
+
+	setCatalogServiceLoaded(t, svc)
+	noMatch, err := app.Resources.FindCatalogObjectMatch(absent)
 	require.NoError(t, err)
 	require.Nil(t, noMatch)
 }
@@ -867,6 +875,13 @@ func setCatalogServiceItems(
 		copyItems[key] = item
 	}
 	reflect.NewAt(value.Type(), unsafe.Pointer(value.UnsafeAddr())).Elem().Set(reflect.ValueOf(copyItems))
+}
+
+func setCatalogServiceLoaded(t *testing.T, svc *objectcatalog.Service) {
+	t.Helper()
+	value := reflect.ValueOf(svc).Elem().FieldByName("cachesReady")
+	require.True(t, value.IsValid(), "cachesReady field not found")
+	reflect.NewAt(value.Type(), unsafe.Pointer(value.UnsafeAddr())).Elem().SetBool(true)
 }
 
 func TestCatalogNamespaceGroupsServesConfiguredScope(t *testing.T) {

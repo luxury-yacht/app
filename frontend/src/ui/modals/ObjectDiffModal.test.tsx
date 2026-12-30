@@ -14,7 +14,7 @@
  */
 
 import { act } from 'react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { objectcatalog } from '@/core/backend-api/models';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { parseRefreshScope } from '@/core/refresh/scopeSelector';
@@ -25,6 +25,7 @@ import {
   type ObjectIdentity,
   type TestCluster,
 } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -156,6 +157,10 @@ beforeEach(async () => {
   view = await app.mountApp();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const control = (label: string) =>
   requireValue(
     document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`),
@@ -237,6 +242,9 @@ const selectorButton = (side: 'Left' | 'Right', label: 'Match' | 'Clear') => {
     `expected the ${side} ${label} button`
   );
 };
+
+const noMatchShown = () =>
+  document.querySelector('.object-diff-modal')?.textContent?.includes('No match found');
 
 /** Whether the side has an object chosen; Clear is offered only then. */
 const hasObject = (side: 'Left' | 'Right') => !selectorButton(side, 'Clear').disabled;
@@ -432,6 +440,72 @@ describe('ObjectDiffModal', () => {
     expect(chosen('Right namespace')).toContain('apps');
     expect(chosen('Right kind')).toContain('Deployment');
     expect(chosen('Right object')).toContain('alpha');
+  });
+
+  // The backend pauses a cluster that no window shows, and a paused one has no catalog.
+  it('keeps both chosen clusters in view until it closes', async () => {
+    const lastCompared = () =>
+      app.backend.calls('ApplyClusterWorkspace').pop()?.[0].comparedClusterIds;
+    await openDiff();
+    await choose('Left cluster', dev.clusterName);
+    expect(lastCompared()).toEqual([dev.clusterId]);
+    await choose('Right cluster', stg.clusterName);
+    expect(lastCompared()).toEqual([dev.clusterId, stg.clusterId]);
+
+    await press('Escape');
+    await app.settle();
+    expect(lastCompared()).toEqual([]);
+
+    // The choices are kept, so they are in view again.
+    await openDiff();
+    expect(lastCompared()).toEqual([dev.clusterId, stg.clusterId]);
+  });
+
+  it('waits for a paused cluster’s catalog before matching', async () => {
+    const stgAlpha = deploymentMatch(stg, 'alpha', 'alpha-stg-uid');
+    serveYaml(stg, deploymentIdentity('alpha'), manifest('alpha'));
+    let live = false;
+    app.backend.answer('FindCatalogObjectMatch', () => {
+      if (!live) {
+        throw bindingRejection(makeErrorStatus('ClusterNotReady', 'catalog unavailable'));
+      }
+      return stgAlpha;
+    });
+    await openDiff();
+    await chooseDeployment('Left', dev, 'alpha');
+    await choose('Right cluster', stg.clusterName);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    await click(selectorButton('Left', 'Match'));
+    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    expect(noMatchShown()).toBe(false);
+    expect(hasObject('Right')).toBe(false);
+
+    live = true;
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    await app.settle();
+    expect(chosen('Right object')).toContain('alpha');
+  });
+
+  it.each([
+    ['Match', async () => click(selectorButton('Left', 'Match'))],
+    ['the Diff action', async () => diffFromPanel('beta')],
+  ])('says there is no match only when %s looked and found none', async (_action, look) => {
+    await openDiff();
+    await chooseDeployment('Left', dev, 'alpha');
+    await choose('Right cluster', stg.clusterName);
+    app.backend.answer('FindCatalogObjectMatch', () => {
+      throw new Error('lookup failed');
+    });
+    await look();
+    expect(noMatchShown()).toBe(false);
+    expect(
+      app.errors.take((record) => String(record.error).includes('lookup failed'))
+    ).toHaveLength(1);
+
+    app.backend.answer('FindCatalogObjectMatch', () => null);
+    await look();
+    expect(noMatchShown()).toBe(true);
   });
 
   it('opens from an object’s Diff action with that object looked up in the catalog on the left', async () => {

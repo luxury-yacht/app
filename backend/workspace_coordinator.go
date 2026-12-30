@@ -62,7 +62,7 @@ type workspaceClusterProjection interface {
 type workspaceRefresh interface {
 	askPermissionsAgain(string)
 	SetVisibleCluster(string)
-	SetWindowVisibleCluster(string, string)
+	SetWindowVisibleCluster(windowID, clusterID string, compared ...string)
 	currentTelemetryRecorder() *telemetry.Recorder
 	ensureObjectCatalogForCluster(string) error
 	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)

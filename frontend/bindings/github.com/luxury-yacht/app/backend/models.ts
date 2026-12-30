@@ -425,6 +425,11 @@ export interface ClusterWorkspaceCommand {
     "selectedKubeconfigs": string[] | null;
     "updateSelectedKubeconfigs": boolean;
     "visibleClusterId": string;
+
+    /**
+     * ComparedClusterIDs are the clusters whose objects the window's open comparison reads.
+     */
+    "comparedClusterIds": string[] | null;
 }
 
 /**

@@ -13,5 +13,6 @@
 - With two or more very large clusters open, the ones in the background no longer reload over and over.
 - Global → Clusters no longer calls a paused cluster Ready. It shows Paused, and a new Updated column shows how old each paused cluster's data is. Global → Namespaces marks the namespaces of paused clusters with a pause symbol.
 - Switching to a paused cluster no longer shows an "object catalog service unavailable" or "context canceled" error. The sidebar also no longer misses optional views, such as cert-manager, when their resource types were added or removed while the cluster was paused.
+- Diff Objects now works with paused clusters. Match could say "No match found" for an object that exists, and that cluster's lists stayed on "Loading...".
 - With several windows open, a cluster that a window just left is no longer paused before clusters that were left earlier.
 - Panels in their own window keep updating while their cluster isn't in view in the main window. Lists such as a workload's Pods could stop updating.

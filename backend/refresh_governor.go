@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -29,6 +30,7 @@ func (a *RefreshCoordinator) initGovernor() {
 	a.governorMu.Lock()
 	defer a.governorMu.Unlock()
 	a.governorWindows = make(map[string]string)
+	a.governorCompared = make(map[string][]string)
 	a.governorPlanned = make(map[string]system.ResourceTier)
 	a.governorApplied = make(map[string]system.ResourceTier)
 	a.governorNow = time.Now
@@ -40,6 +42,9 @@ func (a *RefreshCoordinator) initGovernor() {
 func (a *RefreshCoordinator) ensureGovernorStateLocked() {
 	if a.governorWindows == nil {
 		a.governorWindows = make(map[string]string)
+	}
+	if a.governorCompared == nil {
+		a.governorCompared = make(map[string][]string)
 	}
 	if a.governorPlanned == nil {
 		a.governorPlanned = make(map[string]system.ResourceTier)
@@ -142,8 +147,9 @@ func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 
 // SetWindowVisibleCluster records one peer window's foreground demand. Multiple
 // windows may therefore keep different clusters in the Foreground tier. A window that
-// shows no cluster, such as one on Global, reports an empty ID.
-func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string) {
+// shows no cluster, such as one on Global, reports an empty ID. The compared clusters are
+// in view too, in the window's open comparison. Each report replaces the last one.
+func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string, compared ...string) {
 	windowID = strings.TrimSpace(windowID)
 	clusterID = strings.TrimSpace(clusterID)
 	if a == nil || windowID == "" {
@@ -158,6 +164,7 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string)
 		a.governorWindows[windowID] = clusterID
 		a.clusterWorkspace.markClusterWorkspaceChanged()
 	}
+	a.setWindowComparedLocked(windowID, compared)
 	if clusterID != "" {
 		a.governorMRU = moveToFront(a.governorMRU, clusterID)
 	}
@@ -167,6 +174,19 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string)
 	if clusterID != "" {
 		a.clusterRuntime.replayClusterLifecycle(clusterID)
 	}
+}
+
+// setWindowComparedLocked replaces the clusters a window compares. Like the cluster it
+// shows, a compared one was viewed until now. The caller holds governorMu.
+func (a *RefreshCoordinator) setWindowComparedLocked(windowID string, compared []string) {
+	for _, clusterID := range slices.Concat(a.governorCompared[windowID], compared) {
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
+	}
+	if len(compared) == 0 {
+		delete(a.governorCompared, windowID)
+		return
+	}
+	a.governorCompared[windowID] = compared
 }
 
 // leaveWindowClusterLocked ends a window's foreground demand. The window showed its
@@ -190,6 +210,7 @@ func (a *RefreshCoordinator) releaseWorkspaceWindowForeground(windowID string) {
 	}
 	a.governorMu.Lock()
 	a.ensureGovernorStateLocked()
+	a.setWindowComparedLocked(windowID, nil)
 	a.leaveWindowClusterLocked(windowID)
 	a.governorMu.Unlock()
 	a.reconcileGovernorSoon()
@@ -206,6 +227,16 @@ func (a *RefreshCoordinator) visibleClustersLocked() map[string]bool {
 		}
 	}
 	return visible
+}
+
+func (a *RefreshCoordinator) comparedClustersLocked() map[string]bool {
+	compared := make(map[string]bool)
+	for _, clusterIDs := range a.governorCompared {
+		for _, clusterID := range clusterIDs {
+			compared[clusterID] = true
+		}
+	}
+	return compared
 }
 
 // moveToFront returns mru with id at the front, preserving the relative order of
@@ -277,6 +308,10 @@ func (a *RefreshCoordinator) reconcileGovernorWith(exec governorExecutor) {
 	for clusterID := range visible {
 		open[clusterID] = true
 	}
+	// A compared cluster can close while its dialog is open. It then stays closed.
+	compared := a.comparedClustersLocked()
+	maps.DeleteFunc(compared, func(clusterID string, _ bool) bool { return !open[clusterID] })
+	maps.Copy(visible, compared)
 	// Restrict the MRU to clusters that are still open (closed clusters are torn
 	// down by the connection lifecycle, not the governor) and drop their stale
 	// tier so a later re-open re-tiers from scratch.
@@ -727,6 +762,7 @@ func (a *RefreshCoordinator) handleGovernorPressureSample(heapInuse uint64) {
 // caller holds governorMu.
 func (a *RefreshCoordinator) leastRecentlyViewedLiveLocked() string {
 	visible := a.visibleClustersLocked()
+	maps.Copy(visible, a.comparedClustersLocked())
 	for _, id := range slices.Backward(a.governorMRU) {
 		if !visible[id] && a.clusterIsLive(id) {
 			return id

@@ -110,6 +110,7 @@ type RefreshCoordinator struct {
 	governorMRU         []string
 	governorVisible     string
 	governorWindows     map[string]string
+	governorCompared    map[string][]string
 	governorPlanned     map[string]system.ResourceTier
 	governorApplied     map[string]system.ResourceTier
 	governorPressure    bool

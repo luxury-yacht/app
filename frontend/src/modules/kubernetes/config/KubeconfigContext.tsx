@@ -122,6 +122,8 @@ interface KubeconfigContextType {
   setActiveKubeconfig: (config: string) => void;
   /** The window shows nothing of the active cluster, so the cluster is not in view. */
   setActiveClusterHidden: (hidden: boolean) => void;
+  /** The clusters an open comparison reads. They are in view as well. */
+  setComparedClusters: (clusterIds: string[]) => void;
   getClusterMeta: (config: string) => { id: string; name: string };
   loadKubeconfigs: (refreshWorkspace?: boolean) => Promise<void>;
   registerClusterClosePreflight: (preflight: ClusterClosePreflight) => () => void;
@@ -185,6 +187,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
       closeKubeconfig: () => Promise.resolve(),
       setActiveKubeconfig: () => undefined,
       setActiveClusterHidden: () => undefined,
+      setComparedClusters: () => undefined,
       getClusterMeta: () => ({ id: clusterId, name: clusterName }),
       loadKubeconfigs: () => Promise.resolve(),
       registerClusterClosePreflight: () => () => undefined,
@@ -233,6 +236,9 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const visibilityQueueRef = useRef<Promise<void> | null>(null);
   const latestVisibilityRequestIdRef = useRef(0);
   const activeClusterHiddenRef = useRef(false);
+  const comparedClustersRef = useRef<string[]>([]);
+  // The list that the last command carried.
+  const reportedComparedClustersRef = useRef(comparedClustersRef.current);
   const clusterClosePreflightsRef = useRef(new Set<ClusterClosePreflight>());
   const closingClustersRef = useRef(new Map<string, Promise<void>>());
   const closingSelectionsRef = useRef(new Set<string>());
@@ -308,54 +314,67 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     []
   );
 
-  const activateVisibleCluster = useCallback((clusterId: string, reportFailure = false) => {
-    const requestId = ++latestVisibilityRequestIdRef.current;
-    const selectionRequestId = latestSelectionRequestIdRef.current;
-    clusterReadiness.beginForegroundActivation(clusterId);
-    const activate = () => {
-      if (
-        requestId !== latestVisibilityRequestIdRef.current ||
-        selectionRequestId !== latestSelectionRequestIdRef.current
-      ) {
-        return Promise.resolve(null);
-      }
-      return clusterWorkspaceStore.reconcileCommand(
-        () =>
-          ApplyClusterWorkspace({
-            windowId: getWindowIdentity(),
-            selectedKubeconfigs: [],
-            updateSelectedKubeconfigs: false,
-            visibleClusterId: clusterId,
-          }),
-        () =>
-          requestId === latestVisibilityRequestIdRef.current &&
-          selectionRequestId === latestSelectionRequestIdRef.current &&
-          !selectionPendingRef.current
-      );
-    };
-    const pending = (visibilityQueueRef.current?.then(activate) ?? activate())
-      .then((result) => {
-        if (result?.error) {
-          throw statusError(result.error);
-        }
-      })
-      .catch((error) => {
-        if (reportFailure) {
-          errorHandler.handle(
-            error,
-            { action: 'activateInitialCluster' },
-            'Failed to activate the initial cluster'
-          );
-        }
-      })
-      .finally(() => {
-        clusterReadiness.endForegroundActivation(clusterId);
-        if (visibilityQueueRef.current === pending) {
-          visibilityQueueRef.current = null;
-        }
-      });
-    visibilityQueueRef.current = pending;
+  const inViewFields = useCallback((visibleClusterId: string) => {
+    const comparedClusterIds = comparedClustersRef.current;
+    reportedComparedClustersRef.current = comparedClusterIds;
+    return { visibleClusterId, comparedClusterIds };
   }, []);
+
+  const activateVisibleCluster = useCallback(
+    (clusterId: string, { reportFailure = false, holdRequests = true } = {}) => {
+      const requestId = ++latestVisibilityRequestIdRef.current;
+      const selectionRequestId = latestSelectionRequestIdRef.current;
+      if (holdRequests) {
+        clusterReadiness.beginForegroundActivation(clusterId);
+      }
+      const activate = () => {
+        if (
+          requestId !== latestVisibilityRequestIdRef.current ||
+          selectionRequestId !== latestSelectionRequestIdRef.current
+        ) {
+          return Promise.resolve(null);
+        }
+        return clusterWorkspaceStore.reconcileCommand(
+          () =>
+            ApplyClusterWorkspace({
+              windowId: getWindowIdentity(),
+              selectedKubeconfigs: [],
+              updateSelectedKubeconfigs: false,
+              ...inViewFields(clusterId),
+            }),
+          () =>
+            requestId === latestVisibilityRequestIdRef.current &&
+            selectionRequestId === latestSelectionRequestIdRef.current &&
+            !selectionPendingRef.current
+        );
+      };
+      const pending = (visibilityQueueRef.current?.then(activate) ?? activate())
+        .then((result) => {
+          if (result?.error) {
+            throw statusError(result.error);
+          }
+        })
+        .catch((error) => {
+          if (reportFailure) {
+            errorHandler.handle(
+              error,
+              { action: 'activateInitialCluster' },
+              'Failed to activate the initial cluster'
+            );
+          }
+        })
+        .finally(() => {
+          if (holdRequests) {
+            clusterReadiness.endForegroundActivation(clusterId);
+          }
+          if (visibilityQueueRef.current === pending) {
+            visibilityQueueRef.current = null;
+          }
+        });
+      visibilityQueueRef.current = pending;
+    },
+    [inViewFields]
+  );
 
   /** Reports the active cluster unless the backend already has it, as `reported`, in view. */
   const reportClusterInView = useCallback(
@@ -365,9 +384,29 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       );
       if (visibilityQueueRef.current || inView !== reported) {
         activateVisibleCluster(inView);
+      } else if (reportedComparedClustersRef.current !== comparedClustersRef.current) {
+        // The cluster in view stays the same, so its requests need not wait for this.
+        activateVisibleCluster(inView, { holdRequests: false });
       }
     },
     [activateVisibleCluster, clusterInView]
+  );
+
+  const setComparedClusters = useCallback(
+    (clusterIds: string[]) => {
+      if (clusterIds.join('\n') === comparedClustersRef.current.join('\n')) {
+        return;
+      }
+      comparedClustersRef.current = clusterIds;
+      // A tab that is still opening reports them when that change ends.
+      if (!selectionPendingRef.current) {
+        reportClusterInView(
+          selectedKubeconfigRef.current,
+          clusterWorkspaceStore.getSnapshot().visibleClusterId
+        );
+      }
+    },
+    [reportClusterInView]
   );
 
   const setActiveClusterHidden = useCallback(
@@ -421,7 +460,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       applyCommittedSelection(normalized, active);
       const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
       if (meta.id) {
-        activateVisibleCluster(clusterInView(meta.id), true);
+        activateVisibleCluster(clusterInView(meta.id), { reportFailure: true });
       }
     },
     [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection, clusterInView]
@@ -562,7 +601,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
                 windowId: getWindowIdentity(),
                 selectedKubeconfigs: plan.normalizedSelections,
                 updateSelectedKubeconfigs: true,
-                visibleClusterId: clusterInView(plan.nextClusterId),
+                ...inViewFields(clusterInView(plan.nextClusterId)),
               }),
             () => requestId === latestSelectionRequestIdRef.current
           );
@@ -610,6 +649,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       beginSelectionTransition,
       clusterInView,
       completeSelectionTransition,
+      inViewFields,
       rollbackSelectionTransition,
     ]
   );
@@ -869,6 +909,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       closeKubeconfig,
       setActiveKubeconfig,
       setActiveClusterHidden,
+      setComparedClusters,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,
@@ -891,6 +932,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       closeKubeconfig,
       setActiveKubeconfig,
       setActiveClusterHidden,
+      setComparedClusters,
       getClusterMeta,
       loadKubeconfigs,
       registerClusterClosePreflight,

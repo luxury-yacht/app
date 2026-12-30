@@ -370,7 +370,7 @@ func (a *WorkspaceCoordinator) updateClusterWorkspaceSelections(
 func (a *WorkspaceCoordinator) updateClusterWorkspaceVisibility(windowID string, command ClusterWorkspaceCommand) {
 	clusterID := strings.TrimSpace(command.VisibleClusterID)
 	if windowID != "" {
-		a.refresh.SetWindowVisibleCluster(windowID, clusterID)
+		a.refresh.SetWindowVisibleCluster(windowID, clusterID, command.ComparedClusterIDs...)
 		return
 	}
 	if clusterID == "" {

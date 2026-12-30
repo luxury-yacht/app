@@ -263,6 +263,20 @@ func TestApplyClusterWorkspaceKeepsClusterUntilEveryWindowClosesItsTab(t *testin
 	app.ClusterRuntime.clusterClientsMu.Unlock()
 }
 
+func TestApplyClusterWorkspaceRecordsTheClustersAWindowCompares(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+
+	app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID:           "workspace-1",
+		VisibleClusterID:   "cluster-a",
+		ComparedClusterIDs: []string{"cluster-b"},
+	})
+	require.Equal(t, map[string][]string{"workspace-1": {"cluster-b"}}, app.Refresh.governorCompared)
+
+	app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "workspace-1", VisibleClusterID: "cluster-a"})
+	require.Empty(t, app.Refresh.governorCompared)
+}
+
 func TestReleaseWorkspaceWindowDropsOnlyThatWindowsTabOwnership(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
