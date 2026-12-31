@@ -55,7 +55,6 @@ describe('browseCatalogData', () => {
         namespaces: [],
         apiGroups: ['(core)', 'apps'],
       },
-      availableNamespaces: ['default', 'kube-system'],
       pageLimit: 200,
     });
 
@@ -66,7 +65,6 @@ describe('browseCatalogData', () => {
       'cluster-1|limit=1&resourceScope=namespace&apiGroup=%28core%29&apiGroup=apps&namespace=default&scopeNamespace=default'
     );
     expect(plan.metadataUsesActiveScope).toBe(false);
-    expect(plan.hasUserNamespaceScope).toBe(true);
     expect(plan.namespacesToQuery).toEqual(['default']);
     expect(
       buildBrowseCatalogPageScope(
@@ -89,18 +87,25 @@ describe('browseCatalogData', () => {
     );
   });
 
-  it('separates user namespace scope from backend namespace expansion', () => {
+  it('limits All Namespaces only when a namespace filter is selected', () => {
     const plan = buildBrowseCatalogPlan({
       clusterId: 'cluster-1',
       clusterScopedOnly: false,
       pinnedNamespaces: [],
       filters: { search: '', kinds: [], namespaces: [] },
-      availableNamespaces: ['default', 'kube-system'],
       pageLimit: 200,
     });
 
-    expect(plan.namespacesToQuery).toEqual(['default', 'kube-system']);
-    expect(plan.hasUserNamespaceScope).toBe(false);
+    expect(plan.namespacesToQuery).toEqual([]);
+    const selected = buildBrowseCatalogPlan({
+      clusterId: 'cluster-1',
+      clusterScopedOnly: false,
+      pinnedNamespaces: [],
+      filters: { search: '', kinds: [], namespaces: ['kube-system'] },
+      pageLimit: 200,
+    });
+    expect(selected.catalogScope).toContain('namespace=kube-system');
+    expect(selected.metadataScope).not.toContain('namespace=kube-system');
   });
 
   it('carries the cluster Browse boundary separately from active filters', () => {
@@ -109,7 +114,6 @@ describe('browseCatalogData', () => {
       clusterScopedOnly: true,
       pinnedNamespaces: [],
       filters: { search: '', kinds: ['Node'], namespaces: [] },
-      availableNamespaces: ['default', 'kube-system'],
       pageLimit: 50,
     });
 
@@ -126,7 +130,6 @@ describe('browseCatalogData', () => {
       pinnedNamespaces: ['default'],
       filters: { search: '', kinds: [], namespaces: [] },
       sort: { key: 'name', direction: 'desc' },
-      availableNamespaces: ['default'],
       pageLimit: 200,
     });
 

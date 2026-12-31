@@ -515,7 +515,22 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	app.Refresh.resourceProjection.sessions.replaceRefresh(metaA.ID, &system.Subsystem{})
 	app.Refresh.resourceProjection.sessions.replaceRefresh(metaB.ID, &system.Subsystem{})
 
+	app.Workspace.workspaceSelectionsMu.Lock()
+	app.Workspace.setWorkspaceSelectionsLocked("reader", []string{selectionB})
+	app.Workspace.setWorkspaceSelectionsLocked("other", []string{selectionA, selectionB})
+	app.Workspace.workspaceSelectionsMu.Unlock()
+	app.Refresh.SetWindowVisibleCluster("reader", metaB.ID)
+	app.Refresh.SetWindowVisibleCluster("other", metaA.ID, metaB.ID)
+
 	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{dirA}))
+
+	reader := app.Workspace.GetClusterWorkspaceStateForWindow("reader")
+	assert.Empty(t, reader.SelectedKubeconfigs)
+	assert.Empty(t, reader.VisibleClusterID)
+	assert.Equal(t, metaA.ID, app.Workspace.GetClusterWorkspaceStateForWindow("other").VisibleClusterID)
+	app.Refresh.governorMu.Lock()
+	assert.NotContains(t, app.Refresh.comparedClustersLocked(), metaB.ID)
+	app.Refresh.governorMu.Unlock()
 
 	assert.Equal(t, []string{selectionA}, app.Workspace.GetSelectedKubeconfigs())
 	require.NotNil(t, app.Preferences.appSettings)

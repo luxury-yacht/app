@@ -108,7 +108,11 @@ Beyond it:
 - Discovery and delayed snapshots never overwrite a newer selection or event.
 - A search-path edit refreshes discovery and prunes unavailable tabs before
   notifying every window. Each window rereads its own membership. Only startup
-  can reuse the original workspace hydration.
+  can reuse the original workspace hydration. Initial admission requires
+  discovery. Later, a successful membership read remains authoritative
+  even when discovery fails. A rejected selection command can also report
+  an empty window. Retiring a cluster clears its foreground and comparison
+  demand in every window, even when an empty window sends no further report.
 
 ### Close
 

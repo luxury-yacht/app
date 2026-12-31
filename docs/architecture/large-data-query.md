@@ -108,6 +108,12 @@ treats each published result as immutable.
 
 - `useCursorPageSession` owns cursors and footer position for typed and Browse
   queries. `useQuerySearch` owns the search debounce.
+- A failed page change, including a numbered jump, restores the previous
+  page's controls and subscription. An anchor landing on page one resumes
+  at the start of the query so later inserts cannot move the view with the object.
+- Browse and custom resource queries send namespace filters only for explicit
+  selections or pinned namespaces. In All Namespaces a change in the list of
+  available namespaces updates the choices without changing the page address.
 - `watchQueryPage` leases a page through data access and follows its scoped
   store entry. A second viewer receives the existing result. Releasing one
   viewer keeps the query alive until its last consumer leaves.
@@ -123,8 +129,9 @@ treats each published result as immutable.
 
 - Each exact scope receives its own result, including a newly selected page
   on a healthy connection. The live watch finishes partial catalog pages.
-  A paused foreground read of a partial page has no such watch, so its lease
-  retries the same address until a final answer, release, or resume.
+  While paused, the refresh orchestrator retries a partial catalog read
+  once per leased address until a final answer, release, or resume. This
+  applies to discovery and filter choices as well as the visible page.
   Partial and final deliveries advance the page position only once.
   Replacement results for an old subscription cannot overwrite a new page.
 - [Refresh leases and readiness](data-freshness.md#retention-and-leases)

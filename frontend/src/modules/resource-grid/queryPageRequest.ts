@@ -11,10 +11,6 @@ import {
 } from '@/core/refresh/refreshFailure';
 import { getScopedDomainState, subscribe } from '@/core/refresh/store';
 
-import { getPreference } from '@/core/settings/appPreferences';
-
-export const QUERY_WARMUP_RETRY_MS = 1000;
-
 export type QueryPageRequestResult = Awaited<ReturnType<typeof requestRefreshDomainState>>;
 
 interface QueryPageRequestCallbacks {
@@ -53,7 +49,6 @@ export function watchQueryPage(
   const { domain, scope } = request;
   const lease = { domain, scope, preserveState: request.preserveState };
   let active = true;
-  let retry: number | undefined;
   const read = () => {
     void requestRefreshDomain({ ...request, reason: 'foreground' }).catch((error: unknown) => {
       if (active && (callbacks.acceptsError ?? callbacks.isCurrent)()) {
@@ -69,7 +64,6 @@ export function watchQueryPage(
     if (previous === data || !active || !callbacks.isCurrent()) {
       return;
     }
-    clearTimeout(retry);
     const retrying = previous?.status === 'error';
     previous = data;
     if (data.status === 'initialising' && retrying) {
@@ -78,20 +72,6 @@ export function watchQueryPage(
     }
     if (data.status !== 'ready' && data.status !== 'error') {
       return;
-    }
-    // Only a paused foreground read lacks the server watch that would
-    // finish a partial catalog. Keep the exact address, including any seek.
-    if (
-      domain === 'catalog' &&
-      data.status === 'ready' &&
-      !getPreference('autoRefreshEnabled') &&
-      getScopedDomainState('catalog', scope).data?.loading
-    ) {
-      retry = window.setTimeout(() => {
-        if (active && callbacks.isCurrent() && !getPreference('autoRefreshEnabled')) {
-          read();
-        }
-      }, QUERY_WARMUP_RETRY_MS);
     }
     callbacks.onResult({ status: 'executed', data });
     callbacks.onSettled();
@@ -102,7 +82,6 @@ export function watchQueryPage(
   read();
   return () => {
     active = false;
-    clearTimeout(retry);
     unsubscribe();
     releaseRefreshDomainLease(lease);
   };

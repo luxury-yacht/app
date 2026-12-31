@@ -640,6 +640,23 @@ describe('hidden document', () => {
 });
 
 describe('manual refresh', () => {
+  it('signals a completed manual page read even when the server confirms the cached version', async () => {
+    setAutoRefresh(false);
+    const clusterId = 'cached-page';
+    markClusterReady(clusterId);
+    const lease = { domain: 'cluster-events', scope: eventsScope(clusterId) } as const;
+    acquireRefreshDomainLease(lease);
+    await requestRefreshDomain({ ...lease, reason: 'foreground' });
+    const page = getScopedDomainState(lease.domain, lease.scope);
+    expect(page.status).toBe('ready');
+    app.snapshots.respond(() => new Response(null, { status: 304 }));
+    await requestContextRefresh({ reason: 'user', clusterId });
+    const updated = getScopedDomainState(lease.domain, lease.scope);
+    expect(updated.data).toBe(page.data);
+    expect(updated.lastManualRefresh).toBeGreaterThan(0);
+    releaseRefreshDomainLease(lease);
+  });
+
   it('reads every leased scope of the named cluster and nothing in other clusters', async () => {
     markClusterReady('manual-a');
     markClusterReady('manual-b');
@@ -716,6 +733,54 @@ describe('snapshotless domains', () => {
 });
 
 describe('request intent survives deferral', () => {
+  it.each(['auth', 'lifecycle'])(
+    'finishes a paused foreground read after auth fails mid-load and %s recovers first',
+    async (first) => {
+      setAutoRefresh(false);
+      const clusterId = 'auth-interrupted';
+      const scope = yamlScope(clusterId);
+      const view = { domain: 'object-yaml', scope } as const;
+      markClusterReady(clusterId);
+      acquireRefreshDomainLease(view);
+      app.snapshots.respond(({ signal }) => stalledRead(signal));
+      const request = requestRefreshDomain({ ...view, reason: 'foreground' });
+      await settle();
+      expect(readsOf(view.domain, scope)).toBe(1);
+      eventBus.emit('cluster:lifecycle', { clusterId, state: 'auth_failed' });
+      eventBus.emit('cluster:auth:failed', { clusterId });
+      await request;
+      answerReads();
+      const recoverAuth = () => eventBus.emit('cluster:auth:recovered', { clusterId });
+      const serve = () => markClusterReady(clusterId);
+      const steps = first === 'auth' ? [recoverAuth, serve] : [serve, recoverAuth];
+      steps[0]();
+      await settle();
+      expect(readsOf(view.domain, scope)).toBe(1);
+      steps[1]();
+      await settle();
+      expect(getScopedDomainState(view.domain, scope).status).toBe('ready');
+      expect(readsOf(view.domain, scope)).toBe(2);
+      expect(app.streams.active()).toEqual([]);
+      releaseRefreshDomainLease(view);
+    }
+  );
+
+  it('does not pass a released manual request to a new passive lease at the same address', async () => {
+    setAutoRefresh(false);
+    const clusterId = 'held-manual';
+    const view = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    acquireRefreshDomainLease(view);
+    await requestRefreshDomain({ ...view, reason: 'user' });
+    releaseRefreshDomainLease(view);
+    acquireRefreshDomainLease(view);
+    markClusterReady(clusterId);
+    await settle();
+    expect(readsOf(view.domain, view.scope)).toBe(0);
+    await requestRefreshDomain({ ...view, reason: 'foreground' });
+    expect(readsOf(view.domain, view.scope)).toBe(1);
+    releaseRefreshDomainLease(view);
+  });
+
   it('runs a deferred foreground read while paused and holds deferred passive reads', async () => {
     const foregroundScope = yamlScope('defer-a');
     const passiveScope = testScope('defer-a', 'default:apps/v1:Deployment:other');

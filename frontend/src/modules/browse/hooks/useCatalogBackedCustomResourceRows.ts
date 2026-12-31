@@ -31,6 +31,7 @@ export function useCatalogBackedCustomResourceRows({
   const pinnedNamespaces = !clusterScopedOnly && namespace && !allNamespaces ? [namespace] : [];
   const {
     items: catalogItems,
+    manualPageRefresh,
     loading,
     hasLoadedOnce,
     error,
@@ -60,7 +61,7 @@ export function useCatalogBackedCustomResourceRows({
     diagnosticLabel,
   });
 
-  const rows = useHydratedCustomCatalogRows(clusterId, catalogItems);
+  const rows = useHydratedCustomCatalogRows(clusterId, catalogItems, manualPageRefresh);
 
   // Download source: every matching catalog item (all pages) hydrated into rows, so the
   // CSV matches the columns shown on screen.

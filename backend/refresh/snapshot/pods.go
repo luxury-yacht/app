@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,9 +134,17 @@ func encodePodOwnerFacetValue(scope, kind, name, clusterID, group, version, name
 	return string(encoded)
 }
 
-func podOwnerFacetLabel(value string) string {
+func decodePodOwnerFacetValue(value string) []string {
 	var identity []string
 	if err := json.Unmarshal([]byte(value), &identity); err != nil || len(identity) != 7 {
+		return nil
+	}
+	return identity
+}
+
+func podOwnerFacetLabel(value string) string {
+	identity := decodePodOwnerFacetValue(value)
+	if identity == nil {
 		return value
 	}
 	if identity[0] == "pod" {
@@ -246,6 +255,53 @@ const podDomainName = "pods"
 
 var podSource = typedTableResourceSource{Kind: PodGVK.Kind, Group: PodGVR.Group, Resource: PodGVR.Resource}
 
+// Object panels select a workload by scope. Attached tables and the Owner
+// filter use exact identities, possibly spanning several namespaces.
+func podOwnerNamespaces(query typedTableQuery) map[schema.GroupVersionKind][]string {
+	selected := make(map[schema.GroupVersionKind][]string)
+	selector, _ := domain.ParseDomainSelector(podDomainName, query.BaseScope)
+	if selector.Kind == refresh.ScopeSelectorWorkload {
+		selected[selector.Object.GVK] = []string{selector.Object.Namespace}
+	}
+	if len(query.Request.Facets["owners"]) == 0 {
+		return selected
+	}
+	namespaces := typedTableQueryNamespaces(podDomainName, query)
+	for _, value := range query.Request.Facets["owners"] {
+		id := decodePodOwnerFacetValue(value)
+		if id == nil || id[0] != "owner" || id[3] != query.Request.ClusterID {
+			continue
+		}
+		if len(namespaces) > 0 && !slices.Contains(namespaces, id[6]) {
+			continue
+		}
+		gvk := schema.GroupVersionKind{Group: id[4], Version: id[5], Kind: id[1]}
+		selected[gvk] = append(selected[gvk], id[6])
+	}
+	return selected
+}
+
+// A direct owner is on the Pod itself. Missing the next hop only hides
+// rows when the query specifically requests that ancestor.
+func podQuerySources(ctx context.Context, query typedTableQuery) ([]typedTableResourceSource, []ResourceQueryIssue) {
+	sources := []typedTableResourceSource{podSource}
+	issues := typedTableQueryResourceIssues(ctx, podDomainName, query, []typedTableResourceSource{podSource})
+	selected := podOwnerNamespaces(query)
+	for _, join := range podControllerJoins {
+		source := join.tableSource()
+		sources = append(sources, source)
+		namespaces := selected[join.parent]
+		if len(namespaces) == 0 {
+			continue
+		}
+		query.Request.Namespaces = namespaces
+		source.QueryKinds = []string{PodGVK.Kind}
+		source.Impact = fmt.Sprintf("The table uses %s to match Pods to %s.", pluralKind(source.Kind), pluralKind(join.parent.Kind))
+		issues = append(issues, typedTableQueryResourceIssues(ctx, podDomainName, query, []typedTableResourceSource{source})...)
+	}
+	return withTypedTableResourceReadiness(ctx, podDomainName, sources), issues
+}
+
 // RegisterPodDomain registers the pods snapshot domain.
 //
 // The per-cluster maintained store of pod rows is fed by the owned pod reflector's
@@ -293,11 +349,7 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 		return nil, err
 	}
 
-	sources := withTypedTableResourceReadiness(ctx, podDomainName, []typedTableResourceSource{
-		podSource,
-		replicaSetSource,
-		{Kind: JobGVK.Kind, Group: JobGVR.Group, Resource: JobGVR.Resource},
-	})
+	sources, issues := podQuerySources(ctx, query)
 	summaries, version, err := b.collectSummariesFromStore(baseScope, tableVisibility(ctx, podDomainName, sources))
 	if err != nil {
 		return nil, err
@@ -337,7 +389,7 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 			config.SnapshotNamespacePodsEntryLimit,
 			"pods",
 			func(PodSummary) string { return podres.Identity.Kind },
-			typedTableQueryResourceIssues(ctx, podDomainName, query, []typedTableResourceSource{podSource}),
+			issues,
 		),
 		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)+" "+tableAccessFingerprint(ctx, podDomainName)),
 	)

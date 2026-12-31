@@ -64,10 +64,8 @@ import {
   type BrowseFilters,
   buildBrowseCatalogPageScope,
   buildBrowseCatalogPlan,
-  catalogSortScope,
   deriveBrowseFilterOptions,
   filterBrowseCatalogItems,
-  namespacesChanged,
 } from './browseCatalogData';
 
 export type { BrowseFilterOptions, BrowseFilters } from './browseCatalogData';
@@ -106,9 +104,12 @@ type PageReadOutcome =
   | { kind: 'warmup' }
   | { kind: 'rebuilding' }
   | { kind: 'cursor-invalid' }
-  | { kind: 'page'; payload: CatalogSnapshotPayload };
+  | { kind: 'page'; payload: CatalogSnapshotPayload; manualPageRefresh?: number };
 
-const classifyPageResult = (result: QueryPageRequestResult): PageReadOutcome => {
+const classifyPageResult = (
+  result: QueryPageRequestResult,
+  address: BrowsePageAddress
+): PageReadOutcome => {
   const failure = result.status === 'executed' ? failureOfState(result.data) : null;
   if (failure) {
     return { kind: 'failed', failure };
@@ -117,10 +118,19 @@ const classifyPageResult = (result: QueryPageRequestResult): PageReadOutcome => 
   if (!payload) {
     return { kind: 'warmup' };
   }
-  if (!isRenderableCatalogPayload(payload)) {
+  // Keep the existing watch until a focus request receives its decision.
+  // Handing off an unanswered request would immediately start it again.
+  if (!isRenderableCatalogPayload(payload) || (address.focus && !payload.anchor)) {
     return { kind: 'rebuilding' };
   }
-  return payload.cursorInvalid ? { kind: 'cursor-invalid' } : { kind: 'page', payload };
+  if (payload.cursorInvalid) {
+    return { kind: 'cursor-invalid' };
+  }
+  const manualPageRefresh =
+    result.status === 'executed' && result.data?.isManual
+      ? result.data.lastManualRefresh
+      : undefined;
+  return { kind: 'page', payload, manualPageRefresh };
 };
 
 // Page one of the current query, or a cursor page of it.
@@ -138,13 +148,10 @@ const hasBrowsePageAddress = (direction: BrowsePageDirection, address: BrowsePag
 
 const settlePageFocus = (
   request: AnchorableFocusRequest,
-  result: ResourceQueryAnchorResult | undefined
+  result: ResourceQueryAnchorResult
 ): GridTableFocusRequest | null => {
   if (peekPendingFocusRequest() !== request) {
     return null;
-  }
-  if (!result) {
-    return request;
   }
   if (result.found) {
     const confirmed = { ...request, requiresAnchor: false };
@@ -248,6 +255,8 @@ export interface BrowseCatalogPagination {
 export interface UseBrowseCatalogResult {
   /** The filtered and deduplicated catalog items */
   items: CatalogItem[];
+  /** A successful manual read can refresh row details without changing membership. */
+  manualPageRefresh?: number;
   /** Fetch EVERY matching catalog item (all pages) for the current query — used by export. */
   fetchAllRows: () => Promise<CatalogItem[]>;
   /** Whether the catalog is currently loading */
@@ -292,8 +301,6 @@ export interface UseBrowseCatalogResult {
   pagination: BrowseCatalogPagination;
   /** Refreshes the current query scope without changing filters or page size. */
   refresh: () => void;
-  /** Exact debounced backend query descriptor currently used by this table. */
-  queryDescriptor: BrowseCatalogQueryDescriptor;
   /** True while persisted search text is ahead of the active backend query. */
   queryPending: boolean;
   /**
@@ -302,19 +309,6 @@ export interface UseBrowseCatalogResult {
    * doorbell re-read of the page on screen does not set it.
    */
   pageStale: boolean;
-}
-
-export interface BrowseCatalogQueryDescriptor {
-  clusterId: string;
-  namespaces: string[];
-  hasUserNamespaceScope: boolean;
-  kinds: string[];
-  apiGroups: string[];
-  search: string;
-  sortField: string;
-  sortDirection: string;
-  scope: string;
-  customOnly: boolean;
 }
 
 /**
@@ -352,6 +346,7 @@ export function useBrowseCatalog({
     scopeIdentity: string;
     query: string;
     payload: CatalogSnapshotPayload;
+    manualPageRefresh?: number;
   } | null>(null);
   // Last derived filter options, held across transient no-payload gaps so the
   // filter dropdowns never blank mid-interaction (see the filterOptions memo).
@@ -396,9 +391,6 @@ export function useBrowseCatalog({
     [onPageLimitChange]
   );
 
-  // Track available namespaces from the catalog snapshot.
-  // Used to query all namespaces when no filter is selected in all-namespaces mode.
-  const [availableNamespaces, setAvailableNamespaces] = useState<string[]>([]);
   const plan = useMemo(
     () =>
       buildBrowseCatalogPlan({
@@ -409,12 +401,10 @@ export function useBrowseCatalog({
         pinnedNamespaces,
         filters: queryFilters,
         sort,
-        availableNamespaces,
         pageLimit,
       }),
     [
       pageLimit,
-      availableNamespaces,
       clusterId,
       clusterScopedOnly,
       customOnly,
@@ -431,7 +421,6 @@ export function useBrowseCatalog({
     setTotalCount(0);
     setUnfilteredTotal(0);
     setTotalIsExact(true);
-    setAvailableNamespaces([]);
     setActivePage(null);
   }, []);
   // A denied page can be retried at its leased address. A change to
@@ -459,35 +448,7 @@ export function useBrowseCatalog({
     setQueryError(null);
     setDebouncedSearch(search);
   }
-  const activeSort = catalogSortScope(sort);
   const queryPending = search !== debouncedSearch;
-  const queryDescriptor = useMemo<BrowseCatalogQueryDescriptor>(
-    () => ({
-      clusterId: clusterId ?? '',
-      namespaces: plan.namespacesToQuery,
-      hasUserNamespaceScope: plan.hasUserNamespaceScope,
-      kinds: queryFilters.kinds ?? [],
-      apiGroups: queryFilters.apiGroups ?? [],
-      search: queryFilters.search ?? '',
-      sortField: activeSort.sort ?? '',
-      sortDirection: activeSort.sortDirection ?? '',
-      scope: catalogScope,
-      customOnly,
-    }),
-    [
-      activeSort.sort,
-      activeSort.sortDirection,
-      catalogScope,
-      clusterId,
-      customOnly,
-      plan.hasUserNamespaceScope,
-      plan.namespacesToQuery,
-      queryFilters.kinds,
-      queryFilters.apiGroups,
-      queryFilters.search,
-    ]
-  );
-
   // Cursor-page handler. Fetches a cursor page using a paginated scope and
   // replaces the current row window. The refresh store remains scoped by the
   // request that produced the data; Browse keeps only the current page/window.
@@ -502,7 +463,7 @@ export function useBrowseCatalog({
 
   const applyPage = useCallback(
     (
-      payload: CatalogSnapshotPayload,
+      { payload, manualPageRefresh }: Extract<PageReadOutcome, { kind: 'page' }>,
       direction: BrowsePageDirection,
       token: string | null,
       scopeIdentity: string
@@ -510,7 +471,7 @@ export function useBrowseCatalog({
       const next = applyCatalogBaseline(itemsRef.current, payload);
       itemsRef.current = next.items;
       // A page only lands while its query is current (requestPage isCurrent).
-      setActivePage({ scopeIdentity, query: catalogScopeRef.current, payload });
+      setActivePage({ scopeIdentity, query: catalogScopeRef.current, payload, manualPageRefresh });
       setItems(next.items);
       setTotalCount(next.totalCount);
       setUnfilteredTotal(next.unfilteredTotal);
@@ -557,7 +518,7 @@ export function useBrowseCatalog({
       readFirstPage: () => void,
       onFailure: (failure: RefreshFailure) => void
     ): boolean => {
-      const outcome = classifyPageResult(result);
+      const outcome = classifyPageResult(result, address);
       switch (outcome.kind) {
         case 'failed':
           onFailure(outcome.failure);
@@ -573,11 +534,11 @@ export function useBrowseCatalog({
           readFirstPage();
           return false;
         case 'page':
-          if (address.focus) {
+          if (address.focus && outcome.payload.anchor) {
             ownedFocusRef.current = settlePageFocus(address.focus, outcome.payload.anchor);
           }
           applyPage(
-            outcome.payload,
+            outcome,
             address.focus ? 'jump' : direction,
             address.token ?? null,
             scopeIdentity
@@ -698,7 +659,9 @@ export function useBrowseCatalog({
               setQueryError(null);
             }
             keepNavigationError = false;
-            if (position.direction !== 'current' && seek && currentPageTokenRef.current) {
+            // A seek is one-shot. Page one has no self cursor, so hand it
+            // off to the unanchored query even when the token is empty.
+            if (position.direction !== 'current' && seek) {
               followPage(seq, 'handoff');
             }
             position = { direction: 'current', address: { token: currentPageTokenRef.current } };
@@ -926,21 +889,6 @@ export function useBrowseCatalog({
     return derived;
   }, [clusterScopedOnly, filterOptionsPayload, plan.isNamespaceScoped, plan.scopeIdentityKey]);
 
-  // Update available namespaces when the snapshot includes them.
-  // This enables querying all namespaces when no filter is selected in all-namespaces mode.
-  useEffect(() => {
-    const snapshotNamespaces = filterOptions.namespaces;
-    if (snapshotNamespaces.length > 0 && !plan.isNamespaceScoped) {
-      // Only update if the list has actually changed to avoid infinite loops
-      setAvailableNamespaces((prev) => {
-        if (!namespacesChanged(prev, snapshotNamespaces)) {
-          return prev;
-        }
-        return snapshotNamespaces;
-      });
-    }
-  }, [filterOptions.namespaces, plan.isNamespaceScoped]);
-
   // Compute loading state. Loading is reported ONLY before the first applied
   // result for the current scope (hasLoadedOnce resets on scope identity
   // changes, not on filter changes). Later refreshes — filter-driven, manual,
@@ -1052,6 +1000,7 @@ export function useBrowseCatalog({
 
   return {
     items: stableFilteredItems,
+    manualPageRefresh: activePage?.manualPageRefresh,
     fetchAllRows,
     loading: passiveLoadingState.loading,
     hasLoadedOnce,
@@ -1072,7 +1021,6 @@ export function useBrowseCatalog({
     setPageLimit,
     pagination,
     refresh: refreshCurrentQuery,
-    queryDescriptor,
     queryPending,
     pageStale: queryPending || isRequestingMore || activePage?.query !== catalogScope,
   };

@@ -381,6 +381,7 @@ type ScopedRefreshState = {
   scope: string;
   activation: ScopedActivationState;
   fetch?: InFlightRequest;
+  catalogWarmup?: ReturnType<typeof setTimeout>;
   readiness: ScopedReadinessState;
   permission: ScopedPermissionState;
   stream: ScopedStreamState;
@@ -418,10 +419,10 @@ export class ClusterRefreshRuntime {
   private storeScopeState(state: ScopedRefreshState): void {
     const key = makeInFlightKey(state.domain, state.scope);
     if (
-      state.activation.status === 'untracked' &&
+      state.activation.status !== 'enabled' &&
       !state.fetch &&
       state.readiness.status === 'ready' &&
-      state.permission.status === 'unknown' &&
+      state.permission.status !== 'denied' &&
       state.stream.initialization.status === 'idle' &&
       state.stream.connection.status === 'inactive' &&
       state.stream.startRetry.status === 'idle' &&
@@ -441,7 +442,14 @@ export class ClusterRefreshRuntime {
     const state = this.getScopeState(domain, scope);
     const next = transitionScopedActivationState(state.activation, event);
     if (next !== state.activation) {
-      this.storeScopeState({ ...state, activation: next });
+      // Deferred work belongs to this lease lifetime, even if the same
+      // address is opened again before its cluster becomes ready.
+      const readiness = next.status === 'disabled' ? { status: 'ready' as const } : state.readiness;
+      const catalogWarmup = demandsFor(next).snapshot ? state.catalogWarmup : undefined;
+      if (catalogWarmup !== state.catalogWarmup) {
+        clearTimeout(state.catalogWarmup);
+      }
+      this.storeScopeState({ ...state, activation: next, readiness, catalogWarmup });
     }
     return { previous: state.activation, next };
   }
@@ -449,9 +457,16 @@ export class ClusterRefreshRuntime {
   deleteDomain(domain: RefreshDomain): void {
     Array.from(this.scopedStates.entries()).forEach(([key, state]) => {
       if (state.domain === domain) {
+        clearTimeout(state.catalogWarmup);
         this.scopedStates.delete(key);
       }
     });
+  }
+
+  setCatalogWarmup(scope: string, timer?: ReturnType<typeof setTimeout>): void {
+    const state = this.getScopeState('catalog', scope);
+    clearTimeout(state.catalogWarmup);
+    this.storeScopeState({ ...state, catalogWarmup: timer });
   }
 
   getKnownScopes(domain: RefreshDomain): string[] {
@@ -473,8 +488,7 @@ export class ClusterRefreshRuntime {
   }
 
   isScopedDomainEnabled(domain: RefreshDomain, scope: string): boolean {
-    const status = this.getScopeState(domain, scope).activation.status;
-    return status === 'untracked' || status === 'enabled';
+    return this.getScopeState(domain, scope).activation.status === 'enabled';
   }
 
   // Disables a scope no lease holds; a held scope stays enabled.
@@ -856,6 +870,9 @@ export class ClusterRefreshRuntime {
   }
 
   resetAllState(): void {
+    for (const state of this.scopedStates.values()) {
+      clearTimeout(state.catalogWarmup);
+    }
     this.scopedStates.clear();
     this.authState = { status: 'available' };
   }

@@ -14,7 +14,10 @@
 
 - Tables
   - Previous from page two shows new rows that sort ahead of the old first row, including in Browse, Pods and Workloads.
+  - If a page change fails, the current page keeps receiving updates and the page number stays in sync.
+  - Pod tables explain when missing ReplicaSet or Job access prevents them from finding a Deployment’s or CronJob’s Pods.
   - If a permission check fails to get an answer, the table keeps readable resources visible and retries the check.
 - Clusters
   - Changing kubeconfig search paths in Settings updates all windows and keeps closed cluster tabs closed.
   - After access changes, views discard data from the old permissions, including retained log lines.
+  - With auto-refresh paused, Refresh Now updates custom resource details even when the same objects are still listed.

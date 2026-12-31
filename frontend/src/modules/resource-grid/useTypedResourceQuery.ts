@@ -138,8 +138,11 @@ interface CanonicalQueryRow {
   ref: CanonicalResourceRef;
 }
 
+type PageNavigation =
+  { direction: 'next' | 'previous'; token: string | null } | { direction: 'jump'; page: number };
+
 interface PendingNavigation {
-  direction: 'next' | 'previous';
+  direction: PageNavigation['direction'];
   revertToken: string | null;
 }
 
@@ -517,6 +520,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     const pending = pendingNavigationRef.current;
     pendingNavigationRef.current = null;
     if (pending) {
+      setStartRankIntent(null);
       setRequestToken(pending.revertToken);
     }
   }, []);
@@ -599,30 +603,37 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     hasCurrentAccess,
   ]);
 
-  const loadMore = useCallback(() => {
-    if (!continueToken || isRequestingMore) {
-      return;
-    }
-    setIsRequestingMore(true);
-    // Manual pagination deliberately leaves the jump context behind.
-    setAnchorIntent(null);
-    setAnchorResult(null);
-    setStartRankIntent(null);
-    pendingNavigationRef.current = { direction: 'next', revertToken: requestToken };
-    setRequestToken(continueToken);
-  }, [continueToken, isRequestingMore, requestToken]);
+  const navigate = useCallback(
+    (target: PageNavigation) => {
+      // Only exact totals support numbered jumps. Cursor navigation needs
+      // the corresponding backend token even when returning to page one.
+      const jump = target.direction === 'jump';
+      if (isRequestingMore || (jump ? !totalIsExact : !target.token)) {
+        return;
+      }
+      setIsRequestingMore(true);
+      setAnchorIntent(null);
+      setAnchorArmed(false);
+      setAnchorResult(null);
+      pendingNavigationRef.current = { direction: target.direction, revertToken: requestToken };
+      setStartRankIntent(jump ? queryPageStartRank(target.page, pageLimitRef.current) : null);
+      setRequestToken(jump ? null : requestedPageToken(target.direction, pageIndex, target.token));
+    },
+    [isRequestingMore, totalIsExact, pageIndex, requestToken]
+  );
 
-  const loadPrevious = useCallback(() => {
-    if (!previousToken || isRequestingMore) {
-      return;
-    }
-    setIsRequestingMore(true);
-    setAnchorIntent(null);
-    setAnchorResult(null);
-    setStartRankIntent(null);
-    pendingNavigationRef.current = { direction: 'previous', revertToken: requestToken };
-    setRequestToken(requestedPageToken('previous', pageIndex, previousToken));
-  }, [isRequestingMore, pageIndex, previousToken, requestToken]);
+  const loadMore = useCallback(
+    () => navigate({ direction: 'next', token: continueToken }),
+    [navigate, continueToken]
+  );
+  const loadPrevious = useCallback(
+    () => navigate({ direction: 'previous', token: previousToken }),
+    [navigate, previousToken]
+  );
+  const jumpToPage = useCallback(
+    (page: number) => navigate({ direction: 'jump', page }),
+    [navigate]
+  );
 
   const anchorTo = useCallback(
     (anchor: ResourceQueryAnchor) => {
@@ -635,24 +646,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       pendingNavigationRef.current = null;
     },
     [resetPage]
-  );
-
-  const jumpToPage = useCallback(
-    (page: number) => {
-      // Numbered jumps are exact-total territory (approximate totals keep
-      // first/prev/next only, per large-data.md).
-      if (!totalIsExact || isRequestingMore) {
-        return;
-      }
-      setStartRankIntent(queryPageStartRank(page, pageLimitRef.current));
-      setAnchorIntent(null);
-      setAnchorArmed(false);
-      setAnchorResult(null);
-      setRequestToken(null);
-      resetPage(true);
-      pendingNavigationRef.current = null;
-    },
-    [isRequestingMore, totalIsExact, resetPage]
   );
 
   const fetchAllRows = useCallback(

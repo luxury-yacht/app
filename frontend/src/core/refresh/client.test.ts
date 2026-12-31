@@ -77,6 +77,22 @@ describe('fetchSnapshot', () => {
     }
   });
 
+  test('releasing a page during backoff cancels the retry before another GET', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+    globalThis.fetch = fetchMock;
+    const { fetchSnapshot } = await import('./client');
+    const controller = new AbortController();
+    const outcome = fetchSnapshot('catalog', { signal: controller.signal }).catch(
+      (error: unknown) => error
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await vi.runAllTimersAsync();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
+  });
+
   test('stops after three network attempts and preserves the final failure', async () => {
     vi.useFakeTimers();
     const failure = new TypeError('Failed to fetch');

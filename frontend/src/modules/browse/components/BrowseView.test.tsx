@@ -18,9 +18,9 @@ import { OBJECT_ACTION_IDS, objectActionLabel } from '@shared/actions/objectActi
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
+import { CATALOG_WARMUP_RETRY_MS } from '@/core/refresh/orchestrator';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import type { CatalogItem, CatalogSnapshotPayload } from '@/core/refresh/types';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/queryPageRequest';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import { requestGridTableFilters } from '@/shared/components/tables/hooks/gridTableFilterRequest';
 import { buildGridTableFocusRequest } from '@/shared/components/tables/hooks/gridTableFocusRequest';
@@ -151,7 +151,7 @@ const catalogPage = (
               ? { found: true, rank }
               : { found: false, rank, reason: anchor ? 'filtered' : 'not-found' },
           pageStartRank: start,
-          self: String(start),
+          self: start > 0 ? String(start) : '',
         }
       : {}),
     continue: start + limit < matching.length ? String(start + limit) : '',
@@ -288,6 +288,27 @@ describe('BrowseView', () => {
     expect(rowNames()).toEqual(['api']);
     expect(lastPageQuery().getAll('scopeNamespace')).toEqual(['team-a']);
     expect(columnKeys()).not.toContain('namespace');
+  });
+
+  it('stays on page one after a focused Browse object moves to a later page', async () => {
+    await persistTables({ browse: { sort: { key: 'name', direction: 'asc' }, pageSize: 25 } });
+    const widget = (name: string) => catalogItem({ kind: 'Widget', name, group: 'example.com' });
+    const target = widget('widget-target');
+    const items = [target];
+    serveCatalog(items);
+    const navigateToView = await mountWithNavigation();
+    await act(async () => navigateToView({ ...target.ref }));
+    await app.settle();
+    expect(rowOf(target.ref.name).getAttribute('data-row-focused')).toBe('true');
+
+    items.push(...Array.from({ length: 25 }, (_, index) => widget(`widget-${index}`)));
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(rowNames()[0]).toBe('widget-0');
+    expect(rowNames()).not.toContain(target.ref.name);
+    expect(lastPageQuery().has('anchor.name')).toBe(false);
   });
 
   it.each([
@@ -565,7 +586,7 @@ describe('BrowseView', () => {
     finishLoading();
     serveCatalog([inApps('StatefulSet', 'db'), inApps('Deployment', 'web')]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
     });
     await app.settle();
 
@@ -738,7 +759,7 @@ describe('BrowseView', () => {
       finishLoading();
       serveCatalog([node(), definition('widgets.example.com')]);
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, QUERY_WARMUP_RETRY_MS));
+        await new Promise((resolve) => setTimeout(resolve, CATALOG_WARMUP_RETRY_MS));
       });
       await app.settle();
 

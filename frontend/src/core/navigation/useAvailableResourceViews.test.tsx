@@ -11,6 +11,7 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import {
   buildClusterRefreshScope,
@@ -131,6 +132,31 @@ const ringCatalog = async (cluster: TestCluster, version: string) => {
 };
 
 describe('discovered resource view availability', () => {
+  it('finishes discovery after an access change even when the new catalog is still loading and updates are paused', async () => {
+    vi.useFakeTimers();
+    view = await app.mountApp();
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    await act(async () => setAutoRefresh(false));
+    app.snapshots.serve('catalog', discoveryScope(alpha), {
+      ...discovery(alpha, {}),
+      loading: true,
+    });
+    await act(async () => eventBus.emit('cluster:scope-changed', { clusterId: alpha.clusterId }));
+    await app.settle();
+    expect((await offeredExtensions()).cluster).not.toContain('cert-manager');
+    serveDiscovery(alpha, { namespaced: ['argocd'] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    await app.settle();
+    expect((await offeredExtensions()).namespaced).toContain('argocd');
+    app.snapshots.clearReads();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(app.snapshots.reads('catalog')).toHaveLength(0);
+  });
+
   it('keeps each cluster’s discovered extensions available on a paused return visit', async () => {
     serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
     view = await app.mountApp();

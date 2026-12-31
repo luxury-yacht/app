@@ -432,3 +432,44 @@ pull request for `rewrite` to check for remote Sonar results.
 The final `mise exec -- wails3 task qc:prerelease` passed, including the Go
 race suite, TypeScript, 6,259 frontend tests in 582 files, Knip and Trivy.
 The opt-in Logs benchmark was skipped. Biome applied no edits.
+
+## Review of recovery across windows, tables and refresh
+
+Starting from `e83c78d5`, three fresh reviewers followed tab membership,
+page navigation and resource ownership. The integration pass checked how
+those paths interact with access changes, paused refresh and cleanup.
+
+| Workflow | Result | Evidence |
+| --- | --- | --- |
+| Competing window updates | Passed | [Renderer tests](../../frontend/src/modules/kubernetes/config/KubeconfigContext.test.tsx) supply a rejected command with empty membership and a failed discovery alongside a successful membership read. Neither brings a closed tab back. The [search path test](../../backend/kubeconfigs_test.go) uses temporary kubeconfigs and seeded clients. Removing a path clears the removed cluster's visibility and comparison demand and preserves the peer's active cluster. |
+| Matching Pods to owners | Passed | [Permission tests](../../backend/refresh/snapshot/permission_recovery_test.go) use fixture listers and simulated watch denials. Deployment and CronJob queries report an incomplete answer for the affected namespace. Direct owners, an unrelated API group and a readable namespace stay clear. |
+| Numbered navigation | Passed | The [typed query harness](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) fails a jump, delivers an update to the restored page and allows a second jump. The [footer test](../../frontend/src/shared/components/tables/TablePaginationControls.test.tsx) checks the displayed page and guards against a second submission on blur. |
+| Browse focus and new namespaces | Passed | [Browse](../../frontend/src/modules/browse/components/BrowseView.test.tsx) stays on page one when incoming rows push the focused object to a later page. The first full run caught a repeated request in the [Pod panel](../../frontend/src/modules/object-panel/components/ObjectPanel/Pods/PodsTab.test.tsx) with a simulated answer lacking a focus decision. That watch now waits for the decision. |
+| Authentication and startup | Passed | [Demand tests](../../frontend/src/core/refresh/orchestrator.demand.test.ts) interrupt a paused YAML read and simulate both orders of authentication and lifecycle recovery. Only the second signal restarts it. Released work stays cancelled. [Transport tests](../../frontend/src/core/refresh/client.test.ts) and [refresh tests](../../frontend/src/core/refresh/orchestrator.test.ts) inject startup and network failures and check retry, cancellation and exhaustion. |
+| Paused discovery and custom rows | Passed | [Discovery tests](../../frontend/src/core/navigation/useAvailableResourceViews.test.tsx) supply an incomplete catalog after a scope change and verify that retries stop after completion. [Custom tables](../../frontend/src/modules/namespace/components/NsViewCustom.test.tsx) refresh the same identities twice. [Delayed detail responses](../../frontend/src/modules/browse/hooks/useHydratedCustomCatalogRows.test.tsx) cannot restore old access. These tests replace the refresh transport and desktop bindings. |
+
+### Native verification on macOS
+
+Wails MCP drove isolated builds against a temporary Kind cluster. Fault
+injection for failed navigation, discovery errors and interrupted startup
+was confined to automated tests.
+
+| Workflow | Result | Evidence |
+| --- | --- | --- |
+| Missing ReplicaSet watch | Passed | A reader with list access saw a warning in the expanded Deployment row and the panel's Pods tab. Granting watch and changing namespace scope cleared both notices and displayed the same two running Pods. |
+| Live tables | Passed | Pods moved through pages 1, 2, 3 and 2. Adding a namespace and a ConfigMap left All Namespaces Browse on page two with the same leading row. The count rose from 115 to 116. Previous showed the new ConfigMap on page one. |
+| Paused access changes | Passed | With a sample Argo CD custom resource, stale details disappeared after a scope change. The sidebar recovered without another action. Refresh Now restored the project and health. After another change, enabling auto-refresh also restored them. |
+| Two desktop windows | Passed | Removing a search path through the desktop service cleared the last tab of one window. An initial native check found its old cluster still marked visible. In the rebuilt app both the tab and visible ID cleared. The peer retained its active cluster. Restoring the path left the window empty until explicit reopen. The tab and both windows closed and the process exited. |
+| Isolation | Passed | Removed the temporary cluster, isolated home, binaries and new WebKit and cache directories. The original inventory matched after cleanup. |
+
+Both coverage tasks passed. Across the production files changed in this
+review, Go covered 773 of 877 statements (88.14%) and the frontend covered
+2,042 of 2,189 (93.28%). Across the migration since `bcffc024` the figures
+were 16,624 of 19,356 (85.89%) and 6,930 of 7,353 (94.25%). All changed
+functions scored at most 12 in the local complexity checks. The unchanged
+`podTableQueryAdapter` scored 13. There was no pull request for `rewrite`
+to check for remote Sonar results.
+
+The final `mise exec -- wails3 task qc:prerelease` passed. It included
+the Go race suite, TypeScript, 6,276 frontend tests in 582 files, Knip
+and Trivy. The optional Logs benchmark was skipped. Biome made no edits.

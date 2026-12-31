@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"context"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -12,9 +13,47 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
+	"github.com/luxury-yacht/app/backend/testsupport"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes/fake"
 )
+
+func TestPodOwnerQueriesDoNotReportExactZeroWhenTheControllerCannotBeRead(t *testing.T) {
+	meta := testClusterMeta()
+	reg := domain.New()
+	builder := newTestPodBuilder(t, meta, testsupport.NewPodLister(t, controllerTestPod()), testsupport.NewReplicaSetLister(t, controllerTestReplicaSet()), nil)
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: podDomainName, BuildSnapshot: builder.Build}))
+	checker := permissions.NewCheckerWithReview(meta.ClusterID, time.Minute, func(_ context.Context, _, resource, verb, namespace string) (bool, error) {
+		return namespace == "team-b" || verb != "watch" || (resource != "replicasets" && resource != "jobs"), nil
+	})
+	checker.SetScope([]string{"team-a", "team-b"}, func(_, _ string) bool { return true })
+	service := NewServiceWithPermissions(reg, nil, meta, checker)
+	read := func(scope string) PodSnapshot {
+		page, err := service.Build(t.Context(), podDomainName, refresh.JoinClusterScope(meta.ClusterID, scope))
+		require.NoError(t, err)
+		return page.Payload.(PodSnapshot)
+	}
+	attached := func(group, kind, namespace string) string {
+		value := encodePodOwnerFacetValue("owner", kind, "web", meta.ClusterID, group, "v1", namespace)
+		return "namespace:all?limit=50&facet.owners=" + url.QueryEscape(value)
+	}
+
+	for _, scope := range []string{"workload:team-a:apps:v1:Deployment:web?limit=50", attached("apps", "Deployment", "team-a")} {
+		page := read(scope)
+		require.Empty(t, page.Rows)
+		require.Equal(t, []string{"ReplicaSet"}, issueKinds(page.Issues))
+		require.False(t, page.TotalIsExact)
+	}
+	require.Equal(t, []string{"Job"}, issueKinds(read(attached("batch", "CronJob", "team-a")).Issues))
+	require.Empty(t, read(attached("apps", "Deployment", "team-b")).Issues)
+	require.Empty(t, read(attached("custom.io", "Deployment", "team-a")).Issues)
+	for _, scope := range []string{"namespace:team-a?limit=50", "workload:team-a:apps:v1:ReplicaSet:web-7d9c8b6f5?limit=50"} {
+		page := read(scope)
+		require.Empty(t, page.Issues)
+		require.Len(t, page.Rows, 1)
+		require.Equal(t, "ReplicaSet", page.Rows[0].OwnerKind)
+	}
+}
 
 func TestWorkloadsReportMissingReplicaSetWatchOnlyForDeploymentFigures(t *testing.T) {
 	reg := domain.New()

@@ -392,6 +392,44 @@ describe('useTypedResourceQuery', () => {
     expect(current().isRequestingMore).toBe(false);
   });
 
+  it('keeps the current page live after a failed numbered jump and allows the same jump again', async () => {
+    await start();
+    let updated = false;
+    answerPage = ({ params }) => {
+      if (params.get('startRank') === '4') {
+        return page(['e'], { total: 5, previous: 'second', pageStartRank: 4, self: 'third' });
+      }
+      if (params.get('continue') === 'third') {
+        return page(['e'], { total: 5, previous: 'second' });
+      }
+      if (params.get('continue') === 'second') {
+        return page([updated ? 'updated' : 'c', 'd'], {
+          total: 5,
+          previous: 'first',
+          continue: 'third',
+        });
+      }
+      return page(['a', 'b'], { total: 5, continue: 'second' });
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    const second = lastRead();
+    failReads((params) => params.get('startRank') === '4');
+    await run(() => current().jumpToPage(3));
+    expect(takeReadFailures()).toHaveLength(1);
+    expect(lastRead()).toBe(second);
+    expect(current().pageIndex).toBe(2);
+    expect(current().hasPrevious).toBe(true);
+    expect(current().continueToken).toBe('third');
+    app.snapshots.respond(null);
+    updated = true;
+    await replacePage();
+    expect(rowNames()).toEqual(['updated', 'd']);
+    await run(() => current().jumpToPage(3));
+    expect(current().pageIndex).toBe(3);
+    expect(rowNames()).toEqual(['e']);
+  });
+
   it('keeps the backend-published kind vocabulary across filter refetches', async () => {
     await start();
     const capabilities = {

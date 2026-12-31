@@ -310,6 +310,23 @@ describe('switching tabs', () => {
     }
   );
 
+  it('drops a transferred tab when membership refresh succeeds but discovery fails', async () => {
+    await start(['alpha', 'beta']);
+    const workspace = await backendWorkspace();
+    app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+      ...workspace,
+      visibleClusterId: id('beta'),
+      selectedKubeconfigs: sels('beta'),
+    }));
+    app.backend.answer('GetKubeconfigs', () => {
+      throw new Error('discovery unavailable');
+    });
+    await finish(begin((owner) => owner.loadKubeconfigs(true)));
+    app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+    expect(kube().selectedClusterId).toBe(id('beta'));
+  });
+
   // The backend keeps a cluster open while its kubeconfig cannot be read.
   it('starts a window whose open cluster is missing from the kubeconfig list', async () => {
     app.backend.answer('GetKubeconfigs', () => ({
@@ -588,6 +605,22 @@ describe('opening tabs', () => {
 
     expect(kube().selectedKubeconfig).toBe(sel('alpha'));
     expect((await backendWorkspace()).visibleClusterId).toBe(id('alpha'));
+  });
+
+  it('accepts an empty window after the last tab disappears during a refused open', async () => {
+    await start(['alpha']);
+    const refusal = makeErrorStatus('BadRequest', 'selection removed') as unknown as NonNullable<
+      BackendResult<'ApplyClusterWorkspace'>['error']
+    >;
+    app.backend.answer('ApplyClusterWorkspace', (command) => ({
+      state: { selectedKubeconfigs: [], visibleClusterId: '', clusters: {} },
+      ...(command.updateSelectedKubeconfigs ? { error: refusal } : {}),
+    }));
+    await finish(begin((owner) => owner.openKubeconfig(sel('beta'))));
+    const reports = app.errors.take((record) => record.context?.context === 'openKubeconfig');
+    expect(reports.map(({ error }) => errorStatusOf(error)?.reason)).toEqual(['BadRequest']);
+    expect(kube().managedClusterIds).toEqual([]);
+    expect(kube().selectedKubeconfig).toBe('');
   });
 
   it('reports a refused selection and discards its pending route before checkpointing', async () => {

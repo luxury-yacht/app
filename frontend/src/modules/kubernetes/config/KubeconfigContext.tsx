@@ -106,6 +106,22 @@ const resolveKubeconfigDiscoveryState = (
   return kubeconfigs.length > 0 ? 'available' : 'no_kubeconfigs';
 };
 
+async function readWindowKubeconfigs(refreshWorkspace: boolean) {
+  const [discovery, membership] = await Promise.allSettled([
+    requestAppState({ resource: 'kubeconfigs', read: readKubeconfigs }),
+    refreshWorkspace ? clusterWorkspaceStore.refresh() : clusterWorkspaceStore.hydrate(),
+  ]);
+  if (membership.status === 'rejected') {
+    throw membership.reason;
+  }
+  // Initial admission, including a named workspace restore, requires discovery.
+  // Later transfers and search path edits can retire tabs even if it fails.
+  if (!refreshWorkspace && discovery.status === 'rejected') {
+    throw discovery.reason;
+  }
+  return { discovery, membership: membership.value };
+}
+
 interface KubeconfigContextType {
   /** The contexts that can be opened: the latest discovery. */
   kubeconfigs: types.KubeconfigInfo[];
@@ -500,19 +516,21 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
 
   const applyDiscovery = useCallback(
     (
-      discovery: Awaited<ReturnType<typeof readKubeconfigs>>,
+      discovery: Awaited<ReturnType<typeof readKubeconfigs>> | null,
       currentSelection: Awaited<ReturnType<typeof clusterWorkspaceStore.refresh>>,
       requestId: number
     ) => {
-      const configs = discovery.kubeconfigs || [];
+      const configs = discovery?.kubeconfigs || [];
       knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
         ...configs,
         ...openKubeconfigs(currentSelection?.clusters),
       ]);
       setKnownKubeconfigs(knownKubeconfigsRef.current);
       setKubeconfigs(configs);
-      setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
-      setKubeconfigSearchPaths(discovery.searchPaths || []);
+      if (discovery) {
+        setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
+        setKubeconfigSearchPaths(discovery.searchPaths || []);
+      }
       if (
         requestId !== latestSelectionRequestIdRef.current ||
         selectionPendingRef.current ||
@@ -533,19 +551,16 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       const requestId = latestSelectionRequestIdRef.current;
       setKubeconfigsLoading(true);
       try {
-        // Load both the list of configs and the currently selected list.
-        const [discovery, currentSelection] = await Promise.all([
-          requestAppState({
-            resource: 'kubeconfigs',
-            read: () => readKubeconfigs(),
-          }),
-          refreshWorkspace ? clusterWorkspaceStore.refresh() : clusterWorkspaceStore.hydrate(),
-        ]);
-
+        const { discovery, membership } = await readWindowKubeconfigs(refreshWorkspace);
         // Settings and another window's discovery notification can overlap.
-        if (sequence === discoverySequence.current) {
-          applyDiscovery(discovery, currentSelection, requestId);
+        if (sequence !== discoverySequence.current) {
+          return;
         }
+        if (discovery.status === 'rejected') {
+          applyDiscovery(null, membership, requestId);
+          throw discovery.reason;
+        }
+        applyDiscovery(discovery.value, membership, requestId);
       } catch (error) {
         if (sequence !== discoverySequence.current) {
           return;
@@ -610,13 +625,11 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
 
   const rollbackSelectionTransition = useCallback(() => {
     selectionPendingRef.current = false;
-    const workspaceSelections = normalizeSelections([
+    // Rejected commands also return the current membership, including an
+    // empty window. Transport failures leave the last snapshot intact.
+    const rollbackSelections = normalizeSelections([
       ...clusterWorkspaceStore.getSnapshot().selectedKubeconfigs,
     ]);
-    const rollbackSelections =
-      workspaceSelections.length === 0 && committedSelectionsRef.current.length > 0
-        ? committedSelectionsRef.current
-        : workspaceSelections;
     const rollbackActive = retainedActiveSelection(
       visibleSelectionsFor(rollbackSelections),
       committedActiveRef.current

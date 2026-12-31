@@ -145,6 +145,30 @@ func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 	return a.governorVisible
 }
 
+// Discovery can close the last tab without another report from the window.
+// Retire its demand with the cluster. An empty window still counts as having
+// reported, so opening another cluster cannot give it a default foreground.
+func (a *RefreshCoordinator) retireClusterDemand(clusterID string) {
+	a.governorMu.Lock()
+	if a.governorVisible == clusterID {
+		a.setGovernorVisibleLocked("")
+	}
+	for window, visible := range a.governorWindows {
+		if visible == clusterID {
+			a.governorWindows[window] = ""
+			a.clusterWorkspace.markClusterWorkspaceChanged()
+		}
+	}
+	for window, compared := range a.governorCompared {
+		if slices.Contains(compared, clusterID) {
+			remaining := slices.DeleteFunc(slices.Clone(compared), func(id string) bool { return id == clusterID })
+			a.storeWindowComparedLocked(window, remaining)
+		}
+	}
+	a.governorMu.Unlock()
+	a.reconcileGovernorSoon()
+}
+
 // SetWindowVisibleCluster records one peer window's foreground demand. Multiple
 // windows may therefore keep different clusters in the Foreground tier. A window that
 // shows no cluster, such as one on Global, reports an empty ID. The compared clusters are
@@ -182,6 +206,11 @@ func (a *RefreshCoordinator) setWindowComparedLocked(windowID string, compared [
 	for _, clusterID := range slices.Concat(a.governorCompared[windowID], compared) {
 		a.governorMRU = moveToFront(a.governorMRU, clusterID)
 	}
+	a.storeWindowComparedLocked(windowID, compared)
+}
+
+// Retiring a cluster must not reorder the other clusters in the MRU.
+func (a *RefreshCoordinator) storeWindowComparedLocked(windowID string, compared []string) {
 	if len(compared) == 0 {
 		delete(a.governorCompared, windowID)
 		return

@@ -66,6 +66,7 @@ type workspaceRefresh interface {
 	ensureObjectCatalogForCluster(string) error
 	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)
 	releaseWorkspaceWindowForeground(string)
+	retireClusterDemand(string)
 	retireClustersExcept(map[string]struct{}) (stop func())
 	stopWithoutClusters() (stopped bool)
 	startClusterSubsystem(context.Context, kubeconfigSelection) error

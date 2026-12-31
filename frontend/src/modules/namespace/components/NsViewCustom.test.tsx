@@ -17,6 +17,8 @@
 import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
+import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CustomResourceSummary } from '@/core/refresh/types';
@@ -24,6 +26,7 @@ import {
   installAppStateHarness,
   type MountedApp,
   type ObjectIdentity,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { requireValue } from '@/test-utils/requireValue';
@@ -197,6 +200,27 @@ beforeEach(() => {
 });
 
 describe('NsViewCustom', () => {
+  it('refreshes details for unchanged catalog rows after access changes while paused', async () => {
+    const instance = { ...rdsInstance };
+    serveCustomResources([instance]);
+    await start({ namespace: 'team-a', view: 'custom' });
+    expect(rowTexts()).toEqual([expect.stringMatching(/Available/)]);
+    await activate(() => setAutoRefresh(false));
+    await activate(() =>
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
+    );
+    expect(rowTexts().join('')).not.toContain('Available');
+
+    for (const status of ['Rebuilding', 'Recovered']) {
+      instance.hydrated = { status };
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(rowTexts().join('')).toContain(status);
+    }
+  });
+
   it('lists the namespace’s custom resources from the catalog with their hydrated status, in the visible cluster', async () => {
     serveCustomResources([rdsInstance, { ...rdsInstance, namespace: 'team-b', name: 'db-2' }]);
     await start({ namespace: 'team-a', view: 'custom' });

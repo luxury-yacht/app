@@ -68,6 +68,8 @@ type DomainFetchOptions = {
 
 type ReplayOptions = Pick<DomainFetchOptions, 'intent' | 'coalesce'>;
 
+export const CATALOG_WARMUP_RETRY_MS = 1000;
+
 const isUserIntent = (options: { intent: RefreshIntent }): boolean => options.intent === 'user';
 
 type ScopedFetchExecution<K extends RefreshDomain> = {
@@ -172,7 +174,7 @@ class RefreshOrchestrator {
       this.handleClusterBecameServiceable(clusterId)
     );
     clusterReadiness.onForegroundActivationStarted((clusterId) =>
-      this.handleForegroundActivationStarted(clusterId)
+      this.suspendClusterReads(clusterId)
     );
     // Emit a single log so operators can confirm streaming config at runtime.
     logInfo('[refresh] resource streaming enabled (mode=active, domains=all)');
@@ -210,7 +212,7 @@ class RefreshOrchestrator {
     });
   }
 
-  private handleForegroundActivationStarted(clusterId: string): void {
+  private suspendClusterReads(clusterId: string): void {
     const runtime = this.clusterRuntimes.get(clusterId);
     if (!runtime) {
       return;
@@ -229,13 +231,17 @@ class RefreshOrchestrator {
   }
 
   private handleClusterBecameServiceable(clusterId: string): void {
-    const pending = this.clusterRuntimes.get(clusterId)?.takeDeferredReadinessRequests() ?? [];
-    for (const request of pending) {
+    // Authentication and lifecycle notifications can arrive in either order.
+    const runtime = this.clusterRuntimes.get(clusterId);
+    if (!runtime?.isAuthAvailable() || !clusterReadiness.isServiceable(clusterId)) {
+      return;
+    }
+    for (const request of runtime.takeDeferredReadinessRequests()) {
       this.replayDeferredRequest(clusterId, request);
     }
     // Snapshotless streams have no queued fetch to wake them. Re-evaluate all
     // retained streaming leases whenever the activation hold is released.
-    this.handleStreamingScopeChanges();
+    this.handleStreamingScopeChanges([runtime]);
   }
 
   private replayDeferredRequest(clusterId: string, request: PendingClusterReadinessRequest): void {
@@ -1192,6 +1198,7 @@ class RefreshOrchestrator {
         ...previous,
         status: previous.data ? 'ready' : 'idle',
         isManual: isUserIntent(options),
+        lastManualRefresh: isUserIntent(options) ? Date.now() : previous.lastManualRefresh,
         lastAutoRefresh: isUserIntent(options) ? previous.lastAutoRefresh : Date.now(),
       }));
       this.clearRefreshError(domain, scope);
@@ -1233,7 +1240,12 @@ class RefreshOrchestrator {
       return;
     }
 
-    if (this.errorNotifier.shouldSuppressStartupError(error)) {
+    // A watch can replace a transient startup error. A finite read has
+    // exhausted its retries and must settle the view even when toasts are muted.
+    if (
+      this.shouldStreamScope(domain, execution.scope) &&
+      this.errorNotifier.shouldSuppressStartupError(error)
+    ) {
       setScopedDomainState(domain, execution.scope, (previous) => ({
         ...previous,
         status: previous.data ? 'ready' : previous.status,
@@ -1347,10 +1359,14 @@ class RefreshOrchestrator {
         signal: execution.controller.signal,
         ifNoneMatch: previousState.sourceVersion ?? previousState.etag,
         manual: isUserIntent(options) && !isResourceStreamDomain(domain),
+        retryStartupError: (error) => this.errorNotifier.shouldSuppressStartupError(error),
         correlationId: options.correlationId,
       });
       if (this.fetchCanCommit(execution)) {
         this.applyFetchResult(domain, execution, options, result);
+        if (domain === 'catalog') {
+          this.finishPausedCatalogRead(execution.runtime, scope);
+        }
       }
     } catch (error) {
       if (this.fetchCanCommit(execution)) {
@@ -1361,6 +1377,31 @@ class RefreshOrchestrator {
       execution.complete();
       await repeat;
     }
+  }
+
+  // A paused catalog has no watch to finish its first read. Pages, facets
+  // and discovery share one retry per leased address until caches are ready.
+  private finishPausedCatalogRead(runtime: ClusterRefreshRuntime, scope: string): void {
+    const page = getScopedDomainState('catalog', scope);
+    if (
+      getPreference('autoRefreshEnabled') ||
+      !runtime.hasScopedDemand('catalog', scope, 'snapshot') ||
+      !page.data?.loading
+    ) {
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      runtime.setCatalogWarmup(scope);
+      if (getPreference('autoRefreshEnabled') || getScopedDomainState('catalog', scope) !== page) {
+        return;
+      }
+      this.replayDeferredRequest(runtime.clusterId, {
+        domain: 'catalog',
+        scope,
+        intents: [page.isManual ? 'user' : 'foreground'],
+      });
+    }, CATALOG_WARMUP_RETRY_MS);
+    runtime.setCatalogWarmup(scope, timer);
   }
 
   private applySnapshot<K extends RefreshDomain>(
@@ -1522,10 +1563,7 @@ class RefreshOrchestrator {
     }
     logInfo('[refresh] pausing cluster — auth failed', { clusterId });
 
-    this.stopRuntimeStreaming(runtime, false);
-    runtime.forEachInFlight((details, key) => {
-      this.teardownInFlight(runtime, key, details);
-    });
+    this.suspendClusterReads(clusterId);
     // Clear async streaming bookkeeping so stale entries from in-progress
     // connections don't block restart when auth recovers.
     runtime.clearAsyncStreamingBookkeeping();
@@ -1546,9 +1584,7 @@ class RefreshOrchestrator {
     runtime.forEachScopedDomain((domain, scope) => {
       this.errorNotifier.clear(domain, scope);
     });
-    // Re-evaluate enabled scopes. The affected cluster remains behind its
-    // lifecycle serviceability gate until the backend rebuild is ready.
-    this.handleStreamingScopeChanges();
+    this.handleClusterBecameServiceable(clusterId);
   };
 
   private readonly handleClusterScopeChanged = (payload: { clusterId: string }) => {

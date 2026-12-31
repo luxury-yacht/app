@@ -103,8 +103,10 @@ const PageJumpInput: React.FC<{
   const [draft, setDraft] = useState(String(pageIndex));
   const commit = (typed: string) => {
     const page = Math.min(Number(typed), totalPages);
+    // Only a successful landing changes the displayed page. Blur after
+    // Enter must not resubmit a request that already failed.
+    setDraft(String(pageIndex));
     if (page < 1 || page === pageIndex) {
-      setDraft(String(pageIndex));
       return;
     }
     onPageJump(page);

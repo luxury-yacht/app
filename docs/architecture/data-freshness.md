@@ -57,6 +57,13 @@ Kubernetes API work. Mechanics and transport:
   release invalid pages, surviving snapshot leases get one foreground read.
   Pausing during an active first load also lets the page finish with a finite
   read. Neither case restarts passive subscriptions.
+- An interrupted foreground read can resume once the cluster both accepts
+  credentials and serves requests. A released lease leaves no deferred
+  request for the next visit. The runtime drops inactive page addresses
+  after cleanup, retaining settled denials until access changes.
+- Startup and network failures share the finite snapshot GET retry budget.
+  An exhausted read settles inline even during startup toast suppression.
+  Retrying a GET never resubmits a manual job.
 - Live Logs keeps lines across ordinary pauses and reconnects. A change in
   cluster access discards both retained lines and resume points. A forbidden
   stream also drops its lines. A per-container denial removes that target's

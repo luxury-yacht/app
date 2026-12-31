@@ -1,6 +1,8 @@
 import { readHydratedCustomCatalogRows, requestData } from '@core/data-access';
 import { useEffect, useMemo, useState } from 'react';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import type { CanonicalResourceRef, CatalogItem } from '@/core/refresh/types';
+import { usePreference } from '@/core/settings/usePreference';
 import { reportOperationalError } from '@/utils/errorHandler';
 import {
   type CatalogBackedCustomResourceRow,
@@ -106,8 +108,11 @@ export async function hydrateCustomCatalogRows(
 
 export function useHydratedCustomCatalogRows(
   clusterId: string | null | undefined,
-  catalogItems: CatalogItem[]
+  catalogItems: CatalogItem[],
+  manualPageRefresh?: number
 ): CatalogBackedCustomResourceRow[] {
+  const autoRefresh = usePreference('autoRefreshEnabled');
+  const passive = autoRefresh && manualPageRefresh === undefined;
   const fallbackRows = useMemo(
     () => catalogItems.map(catalogItemToFallbackCustomRow),
     [catalogItems]
@@ -117,10 +122,12 @@ export function useHydratedCustomCatalogRows(
     [catalogItems]
   );
   const [hydratedRows, setHydratedRows] = useState<CatalogBackedCustomResourceRow[]>([]);
+  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => setHydratedRows([]));
 
   useEffect(() => {
+    const reason = manualPageRefresh !== undefined ? 'user' : passive ? 'startup' : null;
     const resolvedClusterId = clusterId?.trim();
-    if (!resolvedClusterId || requestRows.length === 0) {
+    if (!reason || !resolvedClusterId || requestRows.length === 0) {
       return undefined;
     }
 
@@ -128,13 +135,13 @@ export function useHydratedCustomCatalogRows(
     requestData({
       resource: 'custom-catalog-hydration',
       adapter: 'rpc-read',
-      reason: 'startup',
+      reason,
       label: 'Custom catalog page hydration',
       scope: `${resolvedClusterId}|rows=${requestRows.length}`,
       read: () => readHydratedCustomCatalogRows(resolvedClusterId, requestRows),
     })
       .then((result) => {
-        if (cancelled) {
+        if (cancelled || !hasCurrentAccess()) {
           return;
         }
         if (result.status === 'executed') {
@@ -142,6 +149,9 @@ export function useHydratedCustomCatalogRows(
         }
       })
       .catch((error) => {
+        if (cancelled || !hasCurrentAccess()) {
+          return;
+        }
         reportOperationalError(error, {
           source: 'CustomCatalogRows',
           action: 'hydrateCatalogRows',
@@ -151,7 +161,7 @@ export function useHydratedCustomCatalogRows(
     return () => {
       cancelled = true;
     };
-  }, [clusterId, requestRows]);
+  }, [clusterId, requestRows, hasCurrentAccess, passive, manualPageRefresh]);
 
   // Catalog membership wins on every render. Retain details only for the same
   // object while refreshing; a new page, cluster or UID cannot inherit them.

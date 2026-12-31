@@ -20,29 +20,44 @@ type podController struct {
 	name       string
 }
 
+// The same owner chains drive intake, read-time visibility and notices.
+type podControllerJoin struct {
+	resource      schema.GroupVersionResource
+	child, parent schema.GroupVersionKind
+}
+
+var deploymentPodJoin = podControllerJoin{ReplicaSetGVR, ReplicaSetGVK, DeploymentGVK}
+var podControllerJoins = []podControllerJoin{
+	deploymentPodJoin,
+	{JobGVR, JobGVK, CronJobGVK},
+}
+
+func (join podControllerJoin) tableSource() typedTableResourceSource {
+	return typedTableResourceSource{Kind: join.child.Kind, Group: join.resource.Group, Resource: join.resource.Resource}
+}
+
 // RegisterPodControllerView derives ancestry from the same owner references
 // used by the object map. Each key lives inside a single cluster generation.
 func RegisterPodControllerView(m *ingest.IngestManager) error {
+	sources := make(map[schema.GroupVersionResource]func(ingest.Bundle) (string, podController), len(podControllerJoins))
+	for _, join := range podControllerJoins {
+		sources[join.resource] = join.controller
+	}
 	return ingest.RegisterDerivedView(m, ingest.DerivedView[podController]{
 		Target: PodGVR, Index: podControllerIndexName,
-		Sources: map[schema.GroupVersionResource]func(ingest.Bundle) (string, podController){
-			ReplicaSetGVR: controllerSource(ReplicaSetGVK, DeploymentGVK),
-			JobGVR:        controllerSource(JobGVK, CronJobGVK),
-		},
+		Sources:    sources,
 		Dependency: podControllerKey,
 		Apply:      derivePodController,
 	})
 }
 
-func controllerSource(child, parent schema.GroupVersionKind) func(ingest.Bundle) (string, podController) {
-	return func(bundle ingest.Bundle) (string, podController) {
-		node := bundle.Relationships
-		if node == nil {
-			return "", podController{}
-		}
-		key := WorkloadOwnerKey(child, node.Namespace, node.Name)
-		return key, controllerParent(node.UID, node.Controller(), parent)
+func (join podControllerJoin) controller(bundle ingest.Bundle) (string, podController) {
+	node := bundle.Relationships
+	if node == nil {
+		return "", podController{}
 	}
+	key := WorkloadOwnerKey(join.child, node.Namespace, node.Name)
+	return key, controllerParent(node.UID, node.Controller(), join.parent)
 }
 
 func controllerParent(sourceUID string, owner metav1.OwnerReference, parent schema.GroupVersionKind) podController {
@@ -58,9 +73,10 @@ func podControllerKey(bundle ingest.Bundle) string {
 		return ""
 	}
 	direct := schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind)
-	switch direct {
-	case ReplicaSetGVK, JobGVK:
-		return WorkloadOwnerKey(direct, row.Ref.Namespace, row.DirectOwnerName)
+	for _, join := range podControllerJoins {
+		if direct == join.child {
+			return WorkloadOwnerKey(direct, row.Ref.Namespace, row.DirectOwnerName)
+		}
 	}
 	return ""
 }
@@ -74,7 +90,7 @@ func restrictPodOwner(row *PodSummary, visible rowVisibility) bool {
 	return (podController{}).apply(row, "")
 }
 
-var replicaSetSource = typedTableResourceSource{Kind: ReplicaSetGVK.Kind, Group: ReplicaSetGVR.Group, Resource: ReplicaSetGVR.Resource}
+var replicaSetSource = deploymentPodJoin.tableSource()
 
 func derivePodController(bundle ingest.Bundle, parent podController) (ingest.Bundle, bool) {
 	row, ok := bundle.Table.(PodSummary)

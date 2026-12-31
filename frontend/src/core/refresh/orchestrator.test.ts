@@ -1614,25 +1614,43 @@ describe('failures and error reports', () => {
       return state;
     };
 
-    // The backend is republishing its refresh service and cluster handlers;
-    // these answers are start-up, not failures.
+    // A paused view has no stream to finish a read that overlapped startup.
     it.each([
       ['RefreshUnavailable', 'refresh subsystem not initialised'],
       ['ClusterNotReady', 'no active clusters available (requested: [cluster-a])'],
-    ] as const)('does not report a %s answer', async (reason, message) => {
-      const state = await failRead(`startup-${reason}`, failWith(reason, message));
+    ] as const)(
+      'finishes a paused read after transient %s without a toast',
+      async (reason, message) => {
+        const clusterId = `startup-${reason}`;
+        const payload = yamlPayload(clusterId);
+        let starting = true;
+        const state = await failRead(clusterId, () => {
+          if (starting) {
+            starting = false;
+            return failWith(reason, message)();
+          }
+          return snapshotResponse({
+            domain: 'object-yaml',
+            scope: yamlScope(clusterId),
+            version: 1,
+            payload,
+          });
+        });
 
-      expect(app.errors.records()).toEqual([]);
-      expect(state.status).not.toBe('error');
-    });
+        expect(app.errors.records()).toEqual([]);
+        expect(state.status).toBe('ready');
+        expect(state.data).toEqual(payload);
+      }
+    );
 
-    it('does not report a browser fetch failure', async () => {
+    it('settles an exhausted browser retry inline without a startup toast', async () => {
       const state = await failRead('startup-browser', () =>
         Promise.reject(new TypeError('Failed to fetch'))
       );
 
       expect(app.errors.records()).toEqual([]);
-      expect(state.status).not.toBe('error');
+      expect(state.status).toBe('error');
+      expect(state.error?.kind).toBe('local');
     });
 
     it('still reports a real failure', async () => {

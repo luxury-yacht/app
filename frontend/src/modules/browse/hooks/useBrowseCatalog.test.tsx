@@ -15,12 +15,12 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
 import { eventBus } from '@/core/events';
+import { CATALOG_WARMUP_RETRY_MS } from '@/core/refresh/orchestrator';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CatalogSnapshotPayload, ErrorStatus } from '@/core/refresh/types';
 import { backendQuerySource } from '@/modules/resource-grid/backendQuerySource';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/queryPageRequest';
 import { useResourceInventoryTable } from '@/modules/resource-grid/useResourceInventoryTable';
 import {
   installAppStateHarness,
@@ -96,9 +96,11 @@ const pageOf = (scope: string, query: URLSearchParams): Partial<CatalogSnapshotP
       (pinned.length === 0 || pinned.includes(entry.ref.namespace ?? ''))
   );
   const kinds = query.getAll('kind');
+  const namespaces = query.getAll('namespace');
   const matching = inScope.filter(
     (entry) =>
       (kinds.length === 0 || kinds.includes(entry.ref.kind)) &&
+      (namespaces.length === 0 || namespaces.includes(entry.ref.namespace ?? 'cluster')) &&
       entry.ref.name.includes(query.get('search') ?? '')
   );
   const limit = Number(query.get('limit'));
@@ -591,7 +593,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
     catalog.items = [item('fresh')];
     catalog.override = null;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
     });
     await app.settle();
     expect(names()).toEqual(['fresh']);
@@ -609,7 +611,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
     expect(catalogNow().pageIndex).toBe(2);
     catalog.override = null;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+      await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
     });
     await app.settle();
     expect(names()).toEqual(['three', 'four']);
@@ -649,7 +651,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
       catalog.items = [item('pod-a'), item('pod-b')];
       catalog.override = null;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+        await vi.advanceTimersByTimeAsync(CATALOG_WARMUP_RETRY_MS);
       });
       await app.settle();
       expect(names()).toEqual(['pod-a', 'pod-b']);
@@ -657,7 +659,7 @@ describe('useBrowseCatalog loading and scope switches', () => {
 
       const settled = reads().length;
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3 * QUERY_WARMUP_RETRY_MS);
+        await vi.advanceTimersByTimeAsync(3 * CATALOG_WARMUP_RETRY_MS);
       });
       expect(reads()).toHaveLength(settled);
     }
@@ -836,6 +838,18 @@ describe('useBrowseCatalog doorbells', () => {
 });
 
 describe('useBrowseCatalog paging', () => {
+  it('keeps All Namespaces on its current page as the namespace options grow', async () => {
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show({ pinnedNamespaces: [] });
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['c']);
+    catalog.items.push(item('d', { namespace: 'other' }));
+    await ringCatalog();
+    expect(catalogNow().filterOptions.namespaces).toEqual(['default', 'other']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['c', 'd']);
+  });
+
   it('keeps page one live at the start of the list after navigating back from page two', async () => {
     vi.useFakeTimers();
     catalog.items = ['a', 'b', 'c'].map((name) => item(name));
@@ -851,7 +865,7 @@ describe('useBrowseCatalog paging', () => {
     expect(catalogNow().pageIndex).toBe(1);
   });
 
-  it.each(['next', 'previous'])(
+  it.each(['next', 'previous', 'jump'])(
     'keeps the visible page live after a failed %s',
     async (direction) => {
       vi.useFakeTimers();
@@ -862,9 +876,16 @@ describe('useBrowseCatalog paging', () => {
         query.get('limit') !== '1' && query.get('continue') !== '2'
           ? makeErrorStatus('InternalError')
           : undefined;
-      await run(() =>
-        direction === 'next' ? catalogNow().handleLoadMore() : catalogNow().handleLoadPrevious()
-      );
+      await run(() => {
+        const current = catalogNow();
+        if (direction === 'jump') {
+          current.pagination.onJumpToPage(3);
+        } else if (direction === 'next') {
+          current.handleLoadMore();
+        } else {
+          current.handleLoadPrevious();
+        }
+      });
       expect(catalogNow().error).toBeTruthy();
       app.errors.take(() => true);
       catalog.override = null;

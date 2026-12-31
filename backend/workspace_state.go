@@ -18,6 +18,7 @@ func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
 	a.kubeconfigsMu.Lock()
 	delete(a.closedClusters, clusterID)
 	a.kubeconfigsMu.Unlock()
+	a.refresh.retireClusterDemand(clusterID)
 	a.PanelWorkspaceDirectory().RemoveCluster(clusterID)
 	a.clusterRuntime.retireClusterSession(clusterID)
 }

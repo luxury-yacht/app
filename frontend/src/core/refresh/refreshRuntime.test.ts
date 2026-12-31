@@ -150,6 +150,27 @@ describe('transitionScopedActivationState', () => {
 });
 
 describe('ClusterRefreshRuntime', () => {
+  it('retires old page addresses while keeping a denial until access changes', () => {
+    const runtime = new ClusterRefreshRuntime('cluster-a');
+    const denied = 'cluster-a|namespace:default?limit=50';
+    const page = 'cluster-a|namespace:default?continue=page2&limit=50';
+    for (const scope of [denied, page]) {
+      runtime.acquireScopedLease('pods', scope);
+      if (scope === denied) {
+        runtime.markPermissionDenied('pods', scope);
+      } else {
+        runtime.markPermissionAllowed('pods', scope);
+      }
+      runtime.releaseScopedLease('pods', scope);
+      runtime.disableScopedDomain('pods', scope);
+    }
+    expect(runtime.getKnownScopes('pods')).toEqual([denied]);
+    expect(runtime.isScopedDomainEnabled('pods', page)).toBe(false);
+    expect(runtime.isPermissionDenied('pods', denied)).toBe(true);
+    runtime.resetPermissionEpoch();
+    expect(runtime.getKnownScopes('pods')).toEqual([]);
+  });
+
   it('lists exactly the leased scopes as enabled', () => {
     const runtime = new ClusterRefreshRuntime('cluster-a');
 
