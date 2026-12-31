@@ -532,7 +532,10 @@
       "pods": {
         "completeIsScopeLevel": true,
         "primaryResources": [{"group": "", "version": "v1", "kind": "Pod", "resource": "pods"}],
-        "relatedResources": [{"group": "apps", "version": "v1", "kind": "ReplicaSet", "resource": "replicasets"}]
+        "relatedResources": [
+          {"group": "apps", "version": "v1", "kind": "ReplicaSet", "resource": "replicasets"},
+          {"group": "batch", "version": "v1", "kind": "Job", "resource": "jobs"}
+        ]
       },
       "namespace-workloads": {
         "completeIsScopeLevel": true,

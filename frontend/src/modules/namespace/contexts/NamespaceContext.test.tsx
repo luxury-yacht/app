@@ -502,8 +502,10 @@ describe('namespace selection', () => {
     await select('team-d', beta.clusterId);
 
     expect(selection().namespace).toBeUndefined();
-    expect(ns().getClusterNamespace(beta.clusterId)).toBe('team-d');
-    expect(ns().getClusterNamespace(alpha.clusterId)).toBeUndefined();
+    await view.selectCluster(beta);
+    expect(selection()).toEqual({ namespace: 'team-d', clusterId: beta.clusterId });
+    await view.selectCluster(alpha);
+    expect(selection().namespace).toBeUndefined();
   });
 
   it('forgets a closed cluster tab’s namespace selection', async () => {

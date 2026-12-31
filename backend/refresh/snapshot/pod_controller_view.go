@@ -3,7 +3,9 @@ package snapshot
 import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // PodOwnerKeyIndexName indexes the visible workload for usage rollups. The
@@ -38,13 +40,16 @@ func controllerSource(child, parent schema.GroupVersionKind) func(ingest.Bundle)
 		if node == nil {
 			return "", podController{}
 		}
-		key := workloadOwnerKey(child.Kind, node.Namespace, node.Name)
-		owner := node.Controller()
-		if owner.Kind != parent.Kind || owner.APIVersion != parent.GroupVersion().String() || owner.Name == "" {
-			return key, podController{}
-		}
-		return key, podController{node.UID, owner.APIVersion, owner.Kind, owner.Name}
+		key := WorkloadOwnerKey(child, node.Namespace, node.Name)
+		return key, controllerParent(node.UID, node.Controller(), parent)
 	}
+}
+
+func controllerParent(sourceUID string, owner metav1.OwnerReference, parent schema.GroupVersionKind) podController {
+	if owner.Kind != parent.Kind || owner.APIVersion != parent.GroupVersion().String() || owner.Name == "" {
+		return podController{}
+	}
+	return podController{sourceUID, owner.APIVersion, owner.Kind, owner.Name}
 }
 
 func podControllerKey(bundle ingest.Bundle) string {
@@ -52,10 +57,10 @@ func podControllerKey(bundle ingest.Bundle) string {
 	if !ok || row.DirectOwnerName == "" {
 		return ""
 	}
-	switch {
-	case row.DirectOwnerKind == ReplicaSetGVK.Kind && row.DirectOwnerAPIVersion == ReplicaSetGVK.GroupVersion().String(),
-		row.DirectOwnerKind == JobGVK.Kind && row.DirectOwnerAPIVersion == JobGVK.GroupVersion().String():
-		return workloadOwnerKey(row.DirectOwnerKind, row.Ref.Namespace, row.DirectOwnerName)
+	direct := schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind)
+	switch direct {
+	case ReplicaSetGVK, JobGVK:
+		return WorkloadOwnerKey(direct, row.Ref.Namespace, row.DirectOwnerName)
 	}
 	return ""
 }
@@ -65,19 +70,26 @@ func derivePodController(bundle ingest.Bundle, parent podController) (ingest.Bun
 	if !ok {
 		return bundle, false
 	}
-	direct := bundle.Relationships.Controller()
-	if parent.name == "" || (direct.UID != "" && parent.sourceUID != "" && string(direct.UID) != parent.sourceUID) {
-		parent = podController{apiVersion: row.DirectOwnerAPIVersion, kind: row.DirectOwnerKind, name: row.DirectOwnerName}
-	}
-	if row.OwnerAPIVersion == parent.apiVersion && row.OwnerName == parent.name && row.OwnerKind == parent.kind {
+	if !parent.apply(&row, bundle.Relationships.Controller().UID) {
 		return bundle, false
 	}
-	row.OwnerAPIVersion, row.OwnerKind, row.OwnerName = parent.apiVersion, parent.kind, parent.name
 	bundle.Table = row
 	if facts, ok := streamrows.PodObservation.Read(bundle.Facts); ok {
-		facts.OwnerKey = podAggregateOwnerKey(row)
-		facts.WorkloadKind = podWorkloadKind(row)
+		facts.OwnerKey, facts.WorkloadKind = podWorkloadOwner(row)
 		bundle.Facts = streamrows.PodObservation.Store(facts)
 	}
 	return bundle, true
+}
+
+// The list-only Overview path and the live view can both observe a controller
+// and a Pod from different points in time. A new UID breaks the relationship.
+func (parent podController) apply(row *PodSummary, directUID types.UID) bool {
+	if parent.name == "" || (directUID != "" && parent.sourceUID != "" && string(directUID) != parent.sourceUID) {
+		parent = podController{apiVersion: row.DirectOwnerAPIVersion, kind: row.DirectOwnerKind, name: row.DirectOwnerName}
+	}
+	if row.OwnerAPIVersion == parent.apiVersion && row.OwnerName == parent.name && row.OwnerKind == parent.kind {
+		return false
+	}
+	row.OwnerAPIVersion, row.OwnerKind, row.OwnerName = parent.apiVersion, parent.kind, parent.name
+	return true
 }

@@ -33,6 +33,7 @@ type workspaceClusterRuntime interface {
 	holdActions(kubeconfigSelection)
 	compareKubeconfig(kubeconfigSelection) kubeconfigChange
 	ownsTransportRebuild(ClusterRuntimeIntent) bool
+	startTransportRebuild(ClusterRuntimeIntent) bool
 	finishTransportRebuild(ClusterRuntimeIntent, bool)
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
 	refreshKubeconfigDiscoveryAndWatch() error

@@ -78,7 +78,7 @@ func TestNewPodIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 			t.Fatalf("Table half mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Table, wantTable)
 		}
 
-		wantAgg := projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})
+		wantAgg := projectPodAggregate(pod, replicaSetOwnersFromSlice([]*appsv1.ReplicaSet{rsWithDeploy}))
 		if gotAgg, ok := streamrows.PodObservation.Read(bundle.Facts); !ok || gotAgg.PodAggregate != wantAgg {
 			t.Fatalf("retained fact mismatch for %s/%s:\n got=%#v\nwant=%#v", pod.Namespace, pod.Name, bundle.Facts, wantAgg)
 		}

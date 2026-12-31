@@ -244,3 +244,60 @@ func TestOneWindowsSuccessfulReadCannotSilenceAnotherWindowsRecovery(t *testing.
 		require.Len(t, ticks, 1)
 	})
 }
+
+func TestLateAutomaticReadCannotReplaceManualRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := New()
+		r := Request{Domain: "cluster-storage", Scope: "c1|?limit=1"}
+		e.Observe(r.SelectorKey(), Delivery{})
+		read := func(ctx context.Context, n uint64, hold <-chan struct{}) (*refresh.Snapshot, error) {
+			return e.Read(ctx, r, time.Minute, func(context.Context) (*refresh.Snapshot, error) {
+				if hold != nil {
+					<-hold
+				}
+				return &refresh.Snapshot{Sequence: n}, nil
+			}, func(s *refresh.Snapshot) bool { return s != nil })
+		}
+		hold := make(chan struct{})
+		go func() {
+			if got, err := read(t.Context(), 1, hold); err != nil || got.Sequence != 1 {
+				t.Errorf("first reader lost its own response: %v %v", got, err)
+			}
+		}()
+		synctest.Wait()
+		got, err := read(refresh.WithCacheBypass(t.Context()), 2, nil)
+		close(hold)
+		synctest.Wait()
+		require.NoError(t, err)
+		require.Equal(t, uint64(2), got.Sequence)
+		got, err = read(t.Context(), 3, nil)
+		require.NoError(t, err)
+		require.Equal(t, uint64(2), got.Sequence)
+	})
+}
+
+func TestNewViewerSharesTheRebuildAlreadyInProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := New()
+		r := Request{Domain: "cluster-storage", Scope: "c1|?limit=1"}
+		hold := make(chan struct{})
+		var builds atomic.Int32
+		read := func(ctx context.Context) {
+			_, err := e.Read(ctx, r, time.Minute, func(context.Context) (*refresh.Snapshot, error) {
+				builds.Add(1)
+				<-hold
+				return &refresh.Snapshot{}, nil
+			}, func(s *refresh.Snapshot) bool { return s != nil })
+			if err != nil {
+				t.Errorf("reader lost the shared rebuild: %v", err)
+			}
+		}
+		go read(refresh.WithCacheBypass(t.Context()))
+		synctest.Wait()
+		go read(t.Context())
+		synctest.Wait()
+		close(hold)
+		synctest.Wait()
+		require.EqualValues(t, 1, builds.Load())
+	})
+}

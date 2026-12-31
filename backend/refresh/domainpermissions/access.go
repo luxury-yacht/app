@@ -200,7 +200,9 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 	for _, req := range policy.Runtime {
 		allowed, err := allowedResources.check(ctx, checker, req, policy.TrackPartitions)
 		key := permissions.ResourceKey(req.Group, req.Resource)
-		if err != nil && (policy.Mode != ModeAny || ctx.Err() != nil) {
+		// An unconfirmed partition cannot veto other readable partitions
+		// or catalog-owned findings when these sources are optional.
+		if err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
 			return nil, false, err
 		}
 		if err != nil {

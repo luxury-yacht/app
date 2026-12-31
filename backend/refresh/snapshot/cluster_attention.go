@@ -131,7 +131,7 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	if strings.TrimSpace(baseScope) != "" {
 		return nil, fmt.Errorf("%s scope must be cluster-wide", clusterAttentionDomainName)
 	}
-	rows, queryScope, filteredCauses := b.visibleRows(ctx)
+	rows, queryScope, filtered := b.visibleRows(ctx)
 	severityCounts := countAttentionSeverities(rows)
 	capabilities := clusterAttentionQueryCapabilities()
 	capabilities.KindVocabulary = make([]string, 0, len(queryScope.availableKinds))
@@ -152,8 +152,9 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	)
 	adapter, querySchema := attentionTableQueryAdapter(), attentionQuerypageSchema()
 	var resolved typedSnapshotPage[AttentionFinding]
-	if filteredCauses {
-		// Removing evidence can change search matches, severity sort, and facets.
+	if filtered {
+		// A resource-wide query filter cannot exclude a single namespace
+		// or account for evidence removed from an otherwise visible row.
 		resolved = resolveTypedSnapshotPageViaStore(query.Request.Table, windowRows(), query, adapter, querySchema, pageConfig)
 	} else {
 		resolved = resolveMaintainedDirect(b.index.maintained.store, query, queryScope, adapter, querySchema, windowRows, pageConfig)
@@ -180,24 +181,20 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 }
 
 func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionFinding, maintainedQueryScope, bool) {
-	unavailable := make(map[schema.GroupResource]bool)
-	for _, source := range withTypedTableResourceReadiness(ctx, clusterAttentionDomainName, b.sources) {
-		unavailable[schema.GroupResource{Group: source.Group, Resource: source.Resource}] = !source.State.servesRows()
-	}
+	unavailable := attentionSourceUnavailable(ctx, b.sources)
 	rows := b.index.Snapshot()
 	visible := rows[:0]
 	kinds := make(map[string]bool)
 	resources := make(map[string]bool)
-	filteredCauses := false
+	filtered := false
 	for _, row := range rows {
-		// Catalog-owned kinds have their own permission checks. Match the complete
-		// group/resource so a revoked built-in kind cannot hide an unrelated CRD.
-		if unavailable[schema.GroupResource{Group: row.Ref.Group, Resource: row.Ref.Resource}] {
+		if unavailable(schema.GroupResource{Group: row.Ref.Group, Resource: row.Ref.Resource}, row.Ref.Namespace) {
+			filtered = true
 			continue
 		}
 		var changed bool
 		row, changed = attentionFilterUnavailableCauses(row, unavailable)
-		filteredCauses = filteredCauses || changed
+		filtered = filtered || changed
 		if changed && len(row.Causes) == 0 {
 			continue
 		}
@@ -212,7 +209,7 @@ func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionF
 	return visible, maintainedQueryScope{
 		availableKinds: kinds,
 		filters:        map[string][]string{"resource": allowed},
-	}, filteredCauses
+	}, filtered
 }
 
 func countAttentionSeverities(rows []AttentionFinding) AttentionSeverityCounts {

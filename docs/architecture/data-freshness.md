@@ -50,8 +50,15 @@ Kubernetes API work. Mechanics and transport:
 
 - Retained data is keyed by one `clusterId` and scope. Lifecycle and readiness may
   gate work but never remove that key or hide its rows. Closing the cluster, a view or
-  kubeconfig reset, and a typed permission denial do clear it. A namespace-scope or
-  permission change also clears `namespaces`.
+  kubeconfig reset, and a typed permission denial do clear it. A namespace-scope
+  or permission change evicts the affected cluster's active and retained
+  snapshots, validators, projected rows, cursors and filter metadata together.
+  This also applies while automatic refresh is paused.
+- Live Logs keeps lines across ordinary pauses and reconnects. A change in
+  cluster access discards both retained lines and resume points. A forbidden
+  stream also drops its lines. A per-container denial removes that target's
+  history and resume point, leaving its peers intact. Previous logs are a
+  separate finite read and recheck access before publishing a replacement.
 - Disabling or switching a scope keeps its last data (`preserveState: true`).
 - A view across clusters holds one lease per cluster and touches only the leases
   that change.

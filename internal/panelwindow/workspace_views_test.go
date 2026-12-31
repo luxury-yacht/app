@@ -60,7 +60,7 @@ func TestClusterTransferCommitsItsLogicalViewTogetherWithPanelPlacement(t *testi
 	tab := workspaceTab("east", "api")
 	_, _, err = d.Open(tab, PanelLocation{Kind: PanelLocationDocked, WindowName: "source", GroupID: "right"})
 	require.NoError(t, err)
-	_, err = d.BeginViewTransfer("move", "source", "dest", "east")
+	_, err = d.BeginViewTransfer("move", "source", "dest", "east", false)
 	require.NoError(t, err)
 	require.Error(t, d.CommitViewTransfer("move", "source", "dest", "wrong"))
 	require.Len(t, d.WorkspaceWindow("source").Views.Clusters, 1)

@@ -171,8 +171,10 @@ func PartitionResources() map[string]bool {
 		if !spec.TrackPartitions {
 			continue
 		}
-		for _, r := range spec.Runtime {
-			resources[permissions.ResourceKey(r.Group, r.Resource)] = true
+		for _, group := range [][]Resource{spec.Runtime, spec.Optional} {
+			for _, r := range group {
+				resources[permissions.ResourceKey(r.Group, r.Resource)] = true
+			}
 		}
 	}
 	return resources
@@ -429,7 +431,8 @@ var policySpecs = []policySpec{
 		},
 	},
 	{
-		Domain: "cluster-attention",
+		Domain:          "cluster-attention",
+		TrackPartitions: true,
 		// Attention's catalog source owns RBAC for its open discovery set.
 		// These fixed sources add operational health when readable but must
 		// never gate catalog-backed findings.

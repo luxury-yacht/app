@@ -12,7 +12,7 @@ import {
 import { errorHandler } from '@utils/errorHandler';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { requestRefreshDomainState } from '@/core/data-access';
-import { eventBus } from '@/core/events';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import {
   isPermissionDenied,
   type RefreshFailure,
@@ -400,30 +400,13 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     setStartRankIntent(null);
   }, [discardPage, resetPage]);
 
-  // Invalidate in-flight reads immediately, including a read whose scope
-  // remains identical after a permission or namespace change.
-  const accessEpoch = useRef(0);
-  const [accessRevision, setAccessRevision] = useState(0);
   // Discarding a denied page resets the scope to page one. Suppress that
   // reset read while allowing new navigation and live or permission changes.
   const deniedQuery = useRef<string | null>(null);
-  useEffect(() => {
-    const invalidate = (event: { clusterId: string }) => {
-      if (event.clusterId !== clusterId) {
-        return;
-      }
-      accessEpoch.current++;
-      deniedQuery.current = null;
-      discardAccess();
-      setAccessRevision(accessEpoch.current);
-    };
-    const offPermissions = eventBus.on('cluster:permissions-changed', invalidate);
-    const offScope = eventBus.on('cluster:scope-changed', invalidate);
-    return () => {
-      offPermissions();
-      offScope();
-    };
-  }, [clusterId, discardAccess]);
+  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
+    deniedQuery.current = null;
+    discardAccess();
+  });
 
   // A changed query restarts paging but leaves the applied rows visible
   // while its new first page loads. Re-anchor a pending jump in the new order.
@@ -565,9 +548,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       { domain, scope, label, reason: 'user', preserveState: false },
       {
         isCurrent: () =>
-          !cancelled &&
-          queryIdentityRef.current === identityAtRequest &&
-          accessEpoch.current === accessRevision,
+          !cancelled && queryIdentityRef.current === identityAtRequest && hasCurrentAccess(),
         onPending: () => {
           setLoading(true);
           setError(null);
@@ -618,7 +599,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     scope,
     queryIdentity,
     firstPage,
-    accessRevision,
+    hasCurrentAccess,
   ]);
 
   const loadMore = useCallback(() => {

@@ -14,7 +14,7 @@ import (
 //
 // NOTE: This is called from the auth manager with the mutex held, so heavy
 // operations must be run asynchronously to avoid blocking other auth operations.
-func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, state authstate.State, diag authstate.FailureDiagnostic) {
+func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, manager *authstate.Manager, state authstate.State, diag authstate.FailureDiagnostic) {
 	if m == nil || clusterID == "" {
 		return
 	}
@@ -29,11 +29,12 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, s
 	m.applyClusterAuthLifecycle(command)
 	if command.mutation != clusterAuthMutationNone {
 		m.intents.Publish(ClusterRuntimeIntent{
-			Kind:       ClusterRuntimeIntentAuthRebuild,
-			ClusterID:  clusterID,
-			Generation: m.intentGeneration.Add(1),
-			AuthState:  state,
-			Diagnostic: diag,
+			Kind:        ClusterRuntimeIntentAuthRebuild,
+			ClusterID:   clusterID,
+			Generation:  m.intentGeneration.Add(1),
+			authManager: manager,
+			AuthState:   state,
+			Diagnostic:  diag,
 		})
 	}
 }

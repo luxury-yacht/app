@@ -70,11 +70,10 @@ var projectionDescriptors = map[string]ProjectionDescriptor{
 		RowIdentity:      "clusterId + /v1 Pod namespace/name",
 		UpdateIdentity:   fullResourceRefUpdateIdentity,
 		PrimaryResources: []ResourceDescriptor{fromIdentity(podspkg.Identity)},
-		RelatedResources: []ResourceDescriptor{fromIdentity(replicasetpkg.Identity)},
-		// The metric clock joins live usage onto served rows at serve (snapshot
-		// query path); stream row pushes stay object-clocked.
+		RelatedResources: []ResourceDescriptor{fromIdentity(replicasetpkg.Identity), fromIdentity(jobpkg.Identity)},
+		// The query joins current metrics onto the rows maintained by ingestion.
 		SourceClocks:         []Source{SourceObject, SourceMetric},
-		Projection:           "pods.BuildStreamSummaryFromRSMap (ingest projection)",
+		Projection:           "snapshot.NewPodIngestProjector + snapshot.RegisterPodControllerView",
 		AffectedRowResolver:  "pods store publication -> pod scopes, namespace workloads, node",
 		StaleScopeResolver:   "pods store publication rings the previous row's scopes (podDoorbellScopes)",
 		CompleteIsScopeLevel: true,

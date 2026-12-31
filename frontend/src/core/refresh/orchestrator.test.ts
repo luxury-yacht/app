@@ -949,6 +949,47 @@ describe('manual refresh', () => {
 });
 
 describe('manual refresh of a streamed scope', () => {
+  it('keeps the live lease when a manual rebuild fails before the first watch', async () => {
+    const clusterId = 'first-manual';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? new Response(null, { status: 500 })
+        : harnessFetch(input, init);
+    refreshOrchestrator.acquireScopedDomainLease('catalog', scope);
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    expect(app.streams.active()).toContain(streamKey('catalog', scope));
+    expect(getScopedDomainState('catalog', scope).data).toBeTruthy();
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+    app.errors.take(() => true);
+  });
+
+  it('ignores a failed first rebuild after the lease was released and acquired anew', async () => {
+    const clusterId = 'reopened-manual';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    const job = heldRead(null);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? job.response
+        : harnessFetch(input, init);
+    refreshOrchestrator.acquireScopedDomainLease('catalog', scope);
+    const refresh = refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+    await leaseHealthy('catalog', scope);
+    expect(getScopedDomainState('catalog', scope).status).toBe('ready');
+    job.finish(new Response(null, { status: 500 }));
+    await refresh;
+    await settle();
+    expect(getScopedDomainState('catalog', scope).status).toBe('ready');
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+  });
+
   it('renews a resource table watch for a fresh page', async () => {
     const clusterId = 'manual-stream';
     const scope = namespaceScope(clusterId);
@@ -1343,6 +1384,50 @@ describe('leases and scopes', () => {
 });
 
 describe('auto-refresh pause and scope changes', () => {
+  it('does not let a finite read made while paused overwrite a newer live answer', async () => {
+    const clusterId = 'resumed';
+    const scope = baseScope(clusterId);
+    const domain = 'cluster-config';
+    markClusterReady(clusterId);
+    setAutoRefresh(false);
+    refreshOrchestrator.acquireScopedDomainLease(domain, scope);
+    const slow = heldRead(null);
+    app.snapshots.respond(() => slow.response);
+    const request = refreshOrchestrator.fetchScopedDomain(domain, scope, { intent: 'foreground' });
+    await settle();
+    expect(readsOf(domain, scope)).toBe(1);
+    answerReads();
+    setAutoRefresh(true);
+    await settle();
+    const live = getScopedDomainState(domain, scope).data;
+    expect(live).toBeTruthy();
+    slow.finish(
+      snapshotResponse({ domain, scope, version: 1, payload: { stale: true }, itemCount: 0 })
+    );
+    await request;
+    expect(getScopedDomainState(domain, scope).data).toBe(live);
+    refreshOrchestrator.releaseScopedDomainLease(domain, scope);
+  });
+
+  it('evicts previously authorized data even while reads are paused on access change', async () => {
+    const clusterId = 'rechecked';
+    const other = 'unchanged';
+    markClusterReady(clusterId);
+    markClusterReady(other);
+    await leaseHealthy('object-yaml', yamlScope(clusterId));
+    await leaseHealthy('object-yaml', yamlScope(other));
+    setAutoRefresh(false);
+    const data = (id: string) => getScopedDomainState('object-yaml', yamlScope(id)).data;
+    expect(data(clusterId)).toBeTruthy();
+    const peer = data(other);
+    expect(peer).toBeTruthy();
+    eventBus.emit('cluster:permissions-changed', { clusterId });
+    expect(data(clusterId)).toBeNull();
+    expect(data(other)).toBe(peer);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(clusterId));
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(other));
+  });
+
   it('streams a scope only while auto-refresh is on and keeps its rows across a pause', async () => {
     const clusterId = 'pause-stream';
     const scope = baseScope(clusterId);

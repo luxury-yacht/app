@@ -14,6 +14,7 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
+import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -391,6 +392,40 @@ describe('useBrowseCatalog queries', () => {
     await releaseHeld();
     expect(names()).toEqual(['api']);
     expect(catalogNow().pageStale).toBe(false);
+  });
+
+  it.each(['cluster:permissions-changed', 'cluster:scope-changed'] as const)(
+    'withdraws the old page and facets until access is rechecked after %s',
+    async (event) => {
+      catalog.items = [item('private')];
+      await show();
+      catalog.hold = () => true;
+      await run(() => eventBus.emit(event, { clusterId: stg.clusterId }));
+      expect(names()).toEqual(['private']);
+      await run(() => eventBus.emit(event, { clusterId: dev.clusterId }));
+      expect(names()).toEqual([]);
+      expect(shown()).toBe('');
+      expect(catalogNow().totalCount).toBe(0);
+      expect(catalogNow().filterOptions.kinds).toEqual([]);
+      catalog.items = [item('public')];
+      await releaseHeld();
+      expect(names()).toEqual(['public']);
+    }
+  );
+
+  it('withdraws a previously successful page when the live read is denied', async () => {
+    vi.useFakeTimers();
+    catalog.items = [item('private')];
+    await show();
+    expect(names()).toEqual(['private']);
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    expect(catalogNow().error).toBeTruthy();
+    expect(names()).toEqual([]);
+    expect(shown()).toBe('');
+    expect(catalogNow().totalCount).toBe(0);
+    expect(catalogNow().filterOptions.kinds).toEqual([]);
+    app.errors.take(() => true);
   });
 
   it('keeps the rows marked stale when the new query fails', async () => {

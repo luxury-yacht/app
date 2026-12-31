@@ -123,7 +123,7 @@ func TestClusterTextNamesTheClusterInsteadOfItsID(t *testing.T) {
 	require.ErrorContains(t, err, "/work/config:prod")
 
 	// Credentials are first rejected while the cluster is still connecting.
-	app.ClusterRuntime.handleClusterAuthStateChange(work, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "401"})
+	app.ClusterRuntime.handleClusterAuthStateChange(work, nil, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "401"})
 	require.Len(t, events, 1)
 	require.Equal(t, "prod", events[0].ClusterName)
 }

@@ -184,7 +184,11 @@ func TestRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 		c.SetScope(namespaces, scopedResourcePredicate())
 		return c
 	}
-	for _, source := range []struct{ group, resource string }{{"", "services"}, {"rbac.authorization.k8s.io", "rolebindings"}} {
+	for _, source := range []struct{ group, resource string }{
+		{"", "services"},
+		{"rbac.authorization.k8s.io", "rolebindings"},
+		{"autoscaling", "horizontalpodautoscalers"},
+	} {
 		t.Run(source.resource, func(t *testing.T) {
 			for _, tc := range []struct{ before, after string }{{"", "list"}, {"", "watch"}, {"list", ""}, {"watch", ""}} {
 				start := checker(tc.before)

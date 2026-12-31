@@ -1336,6 +1336,11 @@ func beginTestPanelWindow(t *testing.T, registry *Registry, snapshot PanelGroupS
 }
 
 func (b *recordingLifecycleBackend) StageClusterViewTransfer(source, target, clusterID string) (bool, error) {
+	defer func() {
+		directory := b.PanelWorkspaceDirectory()
+		directory.SetWindowClusters(source, b.WindowClusterIDs(source))
+		directory.SetWindowClusters(target, b.WindowClusterIDs(target))
+	}()
 	if b.windowClusters == nil {
 		return true, nil
 	}
@@ -1352,7 +1357,7 @@ func (b *recordingLifecycleBackend) CommitClusterViewTransfer(source, target, cl
 	if b.commitClusterTransferError != nil {
 		return b.commitClusterTransferError
 	}
-	if err := b.PanelWorkspaceDirectory().CommitGroupTransfer(transferID); err != nil {
+	if err := b.PanelWorkspaceDirectory().CommitViewTransfer(transferID, source, target, clusterID); err != nil {
 		return err
 	}
 	if b.windowClusters != nil {

@@ -30,9 +30,16 @@ type version struct {
 	period     uint64
 }
 
+// A manual read starts a new group for just this page. Retired groups
+// can still answer their own callers but cannot repopulate the cache.
+type readGroup struct {
+	readers int
+	fresh   bool
+}
+
 type flightKey struct {
+	group *readGroup
 	version
-	bypass bool
 	serial uint64
 }
 
@@ -66,7 +73,19 @@ func (e *Engine) plan(ctx context.Context, r Request) flightKey {
 	if v.owner != nil {
 		v.period = v.owner.period
 	}
-	plan := flightKey{version: v, bypass: refresh.HasCacheBypass(ctx)}
+	bypass := refresh.HasCacheBypass(ctx)
+	group := e.readers[r]
+	if bypass || group == nil {
+		group = &readGroup{fresh: bypass}
+		e.readers[r] = group
+	}
+	if bypass {
+		if elem := e.results[r]; elem != nil {
+			e.remove(elem)
+		}
+	}
+	group.readers++
+	plan := flightKey{version: v, group: group}
 	if domain.BypassesSingleflight(r.Domain) {
 		e.serial++
 		plan.serial = e.serial
@@ -74,16 +93,31 @@ func (e *Engine) plan(ctx context.Context, r Request) flightKey {
 	return plan
 }
 
+func (e *Engine) detach(plan flightKey) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	plan.group.readers--
+	if plan.group.readers == 0 && e.readers[plan.Request] == plan.group {
+		delete(e.readers, plan.Request)
+	}
+}
+
 // Read coalesces work for the same observed version. Cancellation detaches
 // individual readers. A release or invalidation fences off the old builder
 // even when its last consumer is still waiting for an answer.
 func (e *Engine) Read(ctx context.Context, r Request, ttl time.Duration, build func(context.Context) (*refresh.Snapshot, error), admit func(*refresh.Snapshot) bool) (*refresh.Snapshot, error) {
 	plan := e.plan(ctx, r)
+	defer e.detach(plan)
 	if domain.BypassesSnapshotCache(r.Domain) {
 		ttl = 0
 	}
 	if cached := e.cached(plan, ttl); cached != nil {
 		return cached, nil
+	}
+	// A viewer arriving between plan and join may become the builder.
+	// The group's freshness requirement belongs to whichever viewer wins.
+	if plan.group.fresh {
+		ctx = refresh.WithCacheBypass(ctx)
 	}
 	flight := e.flights.join(plan, ctx, func(work context.Context) (*refresh.Snapshot, error) {
 		if cached := e.cached(plan, ttl); cached != nil {
@@ -91,7 +125,7 @@ func (e *Engine) Read(ctx context.Context, r Request, ttl time.Duration, build f
 		}
 		value, err := build(work)
 		if err == nil && ttl > 0 && admit != nil && admit(value) {
-			e.store(work, plan.version, value, ttl)
+			e.store(work, plan, value, ttl)
 		}
 		if work.Err() != nil {
 			return nil, work.Err()
@@ -108,7 +142,7 @@ func (e *Engine) Read(ctx context.Context, r Request, ttl time.Duration, build f
 }
 
 func (e *Engine) cached(plan flightKey, ttl time.Duration) *refresh.Snapshot {
-	if ttl <= 0 || plan.bypass {
+	if ttl <= 0 {
 		return nil
 	}
 	v := plan.version
@@ -119,7 +153,7 @@ func (e *Engine) cached(plan flightKey, ttl time.Duration) *refresh.Snapshot {
 		return nil
 	}
 	cached := elem.Value.(result)
-	if cached.version != v {
+	if cached.version != v || !e.current(v) || e.readers[v.Request] != plan.group {
 		return nil
 	}
 	if !time.Now().Before(cached.expires) {
@@ -134,10 +168,11 @@ func (e *Engine) current(v version) bool {
 	return e.generation == v.generation && e.revisions[v.Domain] == v.revision && e.active[v.key] == v.owner && (v.owner == nil || v.owner.period == v.period)
 }
 
-func (e *Engine) store(ctx context.Context, v version, value *refresh.Snapshot, ttl time.Duration) {
+func (e *Engine) store(ctx context.Context, plan flightKey, value *refresh.Snapshot, ttl time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if ctx.Err() != nil || !e.current(v) {
+	v := plan.version
+	if ctx.Err() != nil || !e.current(v) || e.readers[v.Request] != plan.group {
 		return
 	}
 	if previous := e.results[v.Request]; previous != nil {

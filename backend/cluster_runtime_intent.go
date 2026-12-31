@@ -26,8 +26,11 @@ type ClusterRuntimeIntent struct {
 	Generation uint64
 	Paths      []string
 	Cause      string
-	AuthState  authstate.State
-	Diagnostic authstate.FailureDiagnostic
+	// Preflight can publish before client installation. Recheck the issuing
+	// manager after admission, since reopening the same cluster replaces it.
+	authManager *authstate.Manager
+	AuthState   authstate.State
+	Diagnostic  authstate.FailureDiagnostic
 }
 
 type clusterRuntimeIntentKey struct {

@@ -5,7 +5,6 @@ import { parseRefreshScope } from '../scopeSelector';
 import type { ResourceStreamServerMessage } from '../types';
 import { ResourceStreamConnection } from './resourceStreamConnection';
 import { DOORBELL_STREAM_DOMAINS, type DoorbellDomain } from './resourceStreamDomains';
-import { type ResourceStreamHealthStatus, ResourceStreamHealthStore } from './resourceStreamHealth';
 
 export type ResourceStreamTelemetrySummary = {
   resyncCount: number;
@@ -18,13 +17,24 @@ export type QueryDelivery =
 
 type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
 type InputListener = (source?: string, version?: string) => void;
-type LiveQuery = { phase: 'live'; queryId: string; sequence: bigint };
+type LiveQuery = { phase: 'live'; queryId: string; sequence: bigint; missedChanges: boolean };
 type QueryState =
   LiveQuery | { phase: 'queued'; reason?: string } | { phase: 'fenced' } | { phase: 'rejected' };
+
+type StreamHealth = {
+  domain: DoorbellDomain;
+  scope: string;
+  status: 'healthy' | 'degraded' | 'unhealthy';
+  reason: string;
+  connectionStatus: 'connected' | 'disconnected';
+  lastMessageAt: number;
+  lastDeliveryAt?: number;
+};
 
 // One logical lease may own several successive backend subscriptions. Only
 // the current subscription can publish or settle this lease's pending readers.
 type Watch = {
+  health?: StreamHealth;
   readonly address: string;
   readonly clusterId: string;
   readonly domain: DoorbellDomain;
@@ -66,7 +76,6 @@ export class ResourceStreamManager {
   private connection: ResourceStreamConnection | null = null;
   private connected = false;
   private nextID = 0;
-  private readonly health = new ResourceStreamHealthStore();
   private readonly telemetry = new Map<string, ResourceStreamTelemetrySummary>();
   private receiver?: Receiver;
 
@@ -100,23 +109,19 @@ export class ResourceStreamManager {
   }
 
   getHealthSnapshot(domain: string, scope: string) {
-    return this.health.snapshot(domain, scope);
-  }
-
-  getHealthStatus(domain: DoorbellDomain, scope: string) {
-    return this.health.status(domain, scope);
+    return this.watches.get(key(domain, scope))?.health ?? null;
   }
 
   isHealthy(domain: DoorbellDomain, scope: string) {
-    return this.getHealthStatus(domain, scope) === 'healthy';
+    return this.getHealthSnapshot(domain, scope)?.status === 'healthy';
   }
 
-  private report(watch: Watch, status: ResourceStreamHealthStatus, reason: string) {
+  private report(watch: Watch, status: StreamHealth['status'], reason: string) {
     if (watch.inputs) {
       return;
     }
     const { domain, scope, lastDeliveryAt } = watch;
-    this.health.set({
+    watch.health = {
       domain,
       scope,
       status,
@@ -124,11 +129,11 @@ export class ResourceStreamManager {
       lastDeliveryAt,
       lastMessageAt: Date.now(),
       connectionStatus: this.connected ? 'connected' : 'disconnected',
-    });
+    };
   }
 
   observeInputs(domain: DoorbellDomain, scope: string, invalidated: InputListener) {
-    const watch = this.open(domain, scope, undefined, true);
+    const watch = this.open(domain, scope, { inputs: true });
     watch.inputs?.add(invalidated);
     return () => {
       if (watch.inputs?.delete(invalidated) && !watch.inputs.size) {
@@ -138,10 +143,22 @@ export class ResourceStreamManager {
   }
 
   start(domain: DoorbellDomain, scope: string, correlationId?: string) {
-    this.open(domain, scope, correlationId);
+    this.open(domain, scope, { correlationId });
   }
 
-  private open(domain: DoorbellDomain, scope: string, correlationId?: string, inputs = false) {
+  private open(
+    domain: DoorbellDomain,
+    scope: string,
+    {
+      inputs = false,
+      correlationId,
+      initial,
+    }: {
+      inputs?: boolean;
+      correlationId?: string;
+      initial?: QueryState;
+    }
+  ) {
     const { clusterId } = parseRefreshScope(domain, scope);
     const address = key(domain, scope, inputs);
     const existing = this.watches.get(address);
@@ -155,7 +172,7 @@ export class ResourceStreamManager {
       scope,
       inputs: inputs ? new Set() : undefined,
       waiters: new Set(),
-      state: { phase: 'queued' },
+      state: initial ?? { phase: 'queued' },
       fresh: false,
       correlationId,
     };
@@ -179,7 +196,12 @@ export class ResourceStreamManager {
     clearTimeout(watch.timer);
     const { reason } = watch.state;
     const queryId = String(++this.nextID);
-    watch.state = { phase: 'live', queryId, sequence: 0n };
+    watch.state = {
+      phase: 'live',
+      queryId,
+      sequence: 0n,
+      missedChanges: Boolean(reason && watch.inputs),
+    };
     watch.timer = window.setTimeout(
       () => this.retry(watch, 'subscription timeout'),
       ACK_TIMEOUT_MS
@@ -276,6 +298,14 @@ export class ResourceStreamManager {
       case 'ACK':
         clearTimeout(watch.timer);
         this.report(watch, 'healthy', 'confirmed');
+        // Full watches replay a page. Changes-only consumers must recheck
+        // their inputs once after any gap, even if the source is now quiet.
+        if (query.missedChanges) {
+          query.missedChanges = false;
+          watch.inputs?.forEach((notify) => {
+            notify();
+          });
+        }
         return;
       case 'COMPLETE':
         this.retry(watch, 'generation retired');
@@ -400,11 +430,9 @@ export class ResourceStreamManager {
   // Invalidate pending answers synchronously, before the manual job can run.
   // Each job may renew only its own fence, including while disconnected.
   fence(domain: DoorbellDomain, scope: string, correlationId?: string) {
-    const watch = this.watches.get(key(domain, scope));
-    if (!watch) {
-      return undefined;
-    }
     const fence = { phase: 'fenced' } as const;
+    // Reserve the identity even when a job beats the initial subscription.
+    const watch = this.open(domain, scope, { initial: fence });
     this.retire(watch, fence);
     return () => {
       if (this.watches.get(watch.address) !== watch || watch.state !== fence) {
@@ -437,12 +465,10 @@ export class ResourceStreamManager {
     this.watches.delete(watch.address);
     this.retire(watch, { phase: 'queued' });
     this.settle(watch);
-    this.report(watch, 'unhealthy', 'inactive');
     if (!this.watches.size) {
       this.connected = false;
       this.connection?.close();
       this.connection = null;
-      this.health.clear();
     }
   }
 

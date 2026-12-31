@@ -7,7 +7,7 @@ HTTP API. Container logs still use their own stream.
 
 The saved workspace format is unchanged. An unsaved workspace checkpoint
 lasts for the native window's lifetime. Reopening a saved workspace after a
-restart is a separate operation. Schema 6 of the local projection cache
+restart is a separate operation. Schema 7 of the local projection cache
 requires one fresh Kubernetes LIST when the previous spill is incompatible.
 
 ## Acceptance
@@ -41,9 +41,9 @@ OS focus behavior, multi-display placement or behavior on other platforms.
 The two independent Kubernetes API fixtures cover cross-cluster isolation.
 The native run did not use two independent Kubernetes servers.
 
-## Integrated checks
+## Initial migration checks
 
-The final `mise exec -- wails3 task qc:prerelease` passed. That included
+The initial `mise exec -- wails3 task qc:prerelease` passed. That included
 generated bindings, Go vet, staticcheck, the full Go race suite, Biome,
 error-reporting checks, TypeScript, Vitest, Knip and Trivy. Vitest passed
 6,212 tests in 581 files. The opt-in Logs benchmark was skipped. Trivy
@@ -60,7 +60,7 @@ access changes, shared pages and recovery. The changed-file coverage sample
 expanded during the migration, so the percentages below cannot isolate the
 effect of removing those suites.
 
-## Measured scope
+## Initial measured scope
 
 Both repository coverage tasks passed. The counts include instrumented
 production files changed or added in the checkout, excluding generated files,
@@ -81,3 +81,58 @@ bindings and test utilities. Each count covers whole files.
 Local gocognit and Biome checks found no changed production function
 above 12. The findings in the file scans were compared against HEAD and
 were unchanged. No pushed revision was analyzed by Sonar.
+
+## Independent review of the cutover
+
+The review compared `8028dd46` with `bcffc024` and followed the changes
+into hosting, cluster sessions, queries, resource projections and window
+recovery. The following checks cover the subsequent fixes. The review removed the
+unnamed selection path that could replace process-wide membership, the
+ability to commit panels separately during cluster moves, two obsolete navigation getters
+and the separate diagnostics store that retained retired query addresses.
+
+| Area | Status | Evidence |
+| --- | --- | --- |
+| [Permission changes](../../frontend/src/core/refresh/clusterAccess.ts) | Passed | Browse and typed queries use the same access boundary. The renderer harness holds replacement replies and checks that rows, totals and facets disappear, including after denial. Paused snapshots are evicted before a new read. An unrelated cluster keeps its data. Go permission fixtures revoke one namespace's EndpointSlice access and fail a separate review while preserving readable findings. |
+| [Query order and ownership](../../backend/refresh/livequery/results.go) | Passed | Controlled Go builders prove that an old caller can finish without replacing a forced result and an arriving viewer shares the rebuild. The renderer harness holds a finite response across resume and a manual failure across release and reacquisition. Socket fixtures also exercise initial rebuild failure, retired health records and input-only observation gaps. |
+| [Log access](../../frontend/src/core/refresh/streaming/containerLogsStreamManager.ts) | Passed | Rendered tests use scripted Wails frames and previous-log RPC answers. They cover denial, access changes while active or paused, reloading previous logs, and preserving unrelated clusters. Buffer tests cover selective denial in a resumed snapshot and in live changes, including same-name init containers. |
+| [Cluster lifetime](../../backend/cluster_sessions.go) | Passed | Race tests cover delayed auth teardown, cooldown after client replacement, shutdown with queued selection, shutdown before feed startup and window-specific membership. A local helper and test API exercise exec credentials in the headless command. |
+| [Resource identity](../../backend/refresh/snapshot/pod_aggregate.go) | Passed | Pod fixtures distinguish same-name controllers in different APIs and reject recreated ReplicaSets. Registration and permission tests cover Job dependencies, optional HPA inputs and retained Attention evidence. A prior schema marker causes the incompatible Pod cache to be discarded. |
+| [Workspace transactions](../../internal/panelwindow/workspace_revision.go) | Passed | Registry tests preserve the existing destination's defaults on reload. Renderer tests delay membership and fail page admission through the Wails test boundary. They verify checkpoint order and that a rejected page cannot read the descriptor. |
+
+### Native review checks
+
+The macOS app used the Wails MCP server. The first review run had two
+administrator contexts and one restricted identity on a temporary Kind
+cluster. The focused Logs run used a second temporary Kind cluster. Each
+run used its own isolated home. Both used the app and Kubernetes API.
+
+| Workflow | Status | Observed result |
+| --- | --- | --- |
+| Upgrade | Passed | Restarting on the profile produced during the review advanced the local projection marker from 6 to 7. The restricted identity's saved namespace and the three Pods returned. |
+| Restricted access | Passed | The cluster-wide read reported insufficient permission. With only the namespace RoleBinding and the sidebar scope set to `review`, Pods showed the three allowed rows. Revoking the binding and changing the namespace scope triggered a rebuild. Browse went from seven rows to none. Restoring the grant and original scope brought all seven back. This exercised explicit scope rebuilds. Background-only revalidation is covered by tests. |
+| Transfer, reload and delivery | Passed | The Deployment scaled from two Pods to three. All Pod rows named the correct owner. Moving the cluster to a new window through the tab menu and reloading kept Workloads, the Deployment and its YAML tab. Scaling back down updated both the table and YAML. The peer window retained its own view. |
+| Independent consumers | Passed | The headless check observed six namespaces before a seventh was created. Both the command and the native Namespaces table received the addition. Cluster Data diagnostics showed three clusters and zero issues at inspection. |
+| Selective log denial | Passed | CoreDNS logs remained visible on pause. Restricting the role to Pod metadata kept the Pod ready. Resuming showed the denial and removed the old lines. Restoring access and resuming returned the lines. A second revocation with a scope rebuild removed the history even before resume. |
+| Cleanup | Passed | The app and headless command exited. Both temporary clusters and profiles were deleted. Each run added only two scratch WebKit cache directories to the recorded listings. Both were removed after each run. |
+
+Physical cross-window dragging, window placement, OS focus and other platforms
+remain outside the MCP evidence. The existing-destination merge used the
+registry and renderer suites. The native menu creates a new destination.
+
+### Review checks
+
+Both coverage tasks passed. Whole production files affected by the review
+measured 3,258/3,861 statements in Go (84.38%) and 2,436/2,624 in the
+frontend (92.84%). Across the migration relative to `bcffc024`, the same
+filter measured 14,384/16,923 in Go (85.00%) and 5,784/6,143 in the
+frontend (94.16%). Generated code, bindings and test helpers are excluded.
+Local complexity checks found no changed production function over 12.
+The two higher-scoring Go functions in the scanned files were unchanged.
+There was no pushed Sonar analysis of these edits.
+
+The final `mise exec -- wails3 task qc:prerelease` passed after the native
+Logs fix. This included the Go race suite, static checks, bindings,
+TypeScript, Vitest, Knip and Trivy. Vitest passed 6,229 tests in 581 files.
+The opt-in Logs benchmark was skipped. Biome made no changes. Trivy
+reported zero high or critical vulnerabilities in the dependency manifests.

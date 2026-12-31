@@ -323,7 +323,10 @@ func (d *WorkspaceDirectory) ApplyWorkspaceCommand(name string, edit WorkspaceEd
 	return d.currentRevisionLocked(), nil
 }
 
-type viewMove struct{ source, target, clusterID string }
+type viewMove struct {
+	source, target, clusterID string
+	targetAlreadyOpen         bool
+}
 
 // CommitViewTransfer moves a cluster and its panels even when there were no
 // panels. Keep an existing target route, including one the destination just
@@ -332,13 +335,19 @@ func (d *WorkspaceDirectory) CommitViewTransfer(id, source, target, clusterID st
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	from, to := d.windows[source], d.windows[target]
-	if d.viewMoves[id] != (viewMove{source, target, clusterID}) || from == nil || to == nil || !slices.Contains(from.clusters, clusterID) || !slices.Contains(to.clusters, clusterID) {
+	move, pending := d.viewMoves[id]
+	if !pending || move.source != source || move.target != target || move.clusterID != clusterID ||
+		from == nil || to == nil || !slices.Contains(from.clusters, clusterID) || !slices.Contains(to.clusters, clusterID) {
 		return fmt.Errorf("workspace transfer no longer owns this view")
 	}
 	if err := d.commitGroupTransferLocked(id); err != nil {
 		return err
 	}
-	to.adopt(from, clusterID)
+	// A default route or layout has no entry. Its absence in an existing
+	// tab is meaningful, even after the renderer reloads.
+	if !move.targetAlreadyOpen {
+		to.adopt(from, clusterID)
+	}
 	d.setWindowClustersLocked(source, slices.DeleteFunc(slices.Clone(from.clusters), func(v string) bool { return v == clusterID }))
 	return nil
 }

@@ -38,11 +38,11 @@ func TestRegisterPodReflectorIndexesPodsByOwnerKey(t *testing.T) {
 	require.NoError(t, store.Add(standalone))
 
 	rows := mgr.RowsByIndex(snapshot.PodGVR, snapshot.PodOwnerKeyIndexName, []string{
-		snapshot.WorkloadOwnerKey("Deployment", "team-a", "web"),
+		snapshot.WorkloadOwnerKey(snapshot.DeploymentGVK, "team-a", "web"),
 	})
 	require.Len(t, rows, 1)
 	require.Equal(t, "web-7d9c8b6f5-abcde", rows[0].(ingest.Bundle).Table.(snapshot.PodSummary).Ref.Name)
 	require.Empty(t, mgr.RowsByIndex(snapshot.PodGVR, snapshot.PodOwnerKeyIndexName, []string{
-		snapshot.WorkloadOwnerKey("", "team-a", "debug"),
+		snapshot.WorkloadOwnerKey(snapshot.PodGVK, "team-a", "debug"),
 	}))
 }

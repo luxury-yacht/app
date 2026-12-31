@@ -16,6 +16,7 @@
 import { act, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import type { Favorite } from '@/core/persistence/favorites';
 import type { NamespaceSummary } from '@/core/refresh/types';
 import {
@@ -252,7 +253,7 @@ describe('favorites', () => {
     );
     expect(navigation().viewType).toBe('global');
     expect(navigation().activeGlobalTab).toBe('global-namespaces');
-    expect(navigation().getClusterNavigationState(alpha.clusterId).viewType).toBe('overview');
+    expect(workspaceViews.getNavigation(alpha.clusterId).viewType).toBe('overview');
 
     await activate(null);
     await activate(favorite({ id: 'global', viewType: 'global', view: 'fleet', namespace: '' }));
@@ -270,7 +271,7 @@ describe('favorites', () => {
 
     expect(navigation().viewType).toBe('cluster');
     expect(navigation().activeClusterTab).toBe('nodes');
-    expect(navigation().getClusterNavigationState(alpha.clusterId).viewType).toBe('overview');
+    expect(workspaceViews.getNavigation(alpha.clusterId).viewType).toBe('overview');
   });
 
   it.each(['cluster', 'lifecycle', 'namespace list'] as const)(

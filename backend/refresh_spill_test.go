@@ -244,17 +244,22 @@ func TestRetiringGenerationClosesOnlyItsOwnMappings(t *testing.T) {
 }
 
 func TestSpillRejectsPreviousProjectionSchemaWithinSameVersion(t *testing.T) {
-	app := newRefreshCoordinatorTestFixture(t)
-	app.Refresh.spillRoot = t.TempDir()
-	app.Refresh.spillFormat = "dev"
-	require.NoError(t, os.WriteFile(filepath.Join(app.Refresh.spillRoot, spillFormatMarkerFile), []byte("dev"), 0600))
-	dir, err := app.Refresh.clusterIngestSpillDir("cluster-a", "")
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(dir, 0700))
-	file := filepath.Join(dir, "core.v1.pods.bundles")
-	require.NoError(t, os.WriteFile(file, []byte("previous schema"), 0600))
-	app.Refresh.resetSpillRootForFormat()
-	require.NoFileExists(t, file)
+	// Schema 6 stored Pod ownership without the API group and version.
+	for _, previous := range []string{"dev", "dev/projections-6"} {
+		t.Run(previous, func(t *testing.T) {
+			app := newRefreshCoordinatorTestFixture(t)
+			app.Refresh.spillRoot = t.TempDir()
+			app.Refresh.spillFormat = "dev"
+			require.NoError(t, os.WriteFile(filepath.Join(app.Refresh.spillRoot, spillFormatMarkerFile), []byte(previous), 0600))
+			dir, err := app.Refresh.clusterIngestSpillDir("cluster-a", "")
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(dir, 0700))
+			file := filepath.Join(dir, "core.v1.pods.bundles")
+			require.NoError(t, os.WriteFile(file, []byte("previous schema"), 0600))
+			app.Refresh.resetSpillRootForFormat()
+			require.NoFileExists(t, file)
+		})
+	}
 }
 
 // blockingShutdownHub holds up the stop of a cluster's data services.

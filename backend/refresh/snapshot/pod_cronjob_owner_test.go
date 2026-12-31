@@ -52,7 +52,7 @@ func TestJobAppearanceAndRemovalReconcilePodScopesWithoutMovingJobUsage(t *testi
 	require.Equal(t, "nightly-29123456", row().DirectOwnerName)
 	facts, ok := streamrows.PodObservation.Read(m.Rows(PodGVR)[0].(ingest.Bundle).Facts)
 	require.True(t, ok)
-	require.Equal(t, WorkloadOwnerKey("Job", "batch", job.Name), facts.OwnerKey)
+	require.Equal(t, WorkloadOwnerKey(JobGVK, "batch", job.Name), facts.OwnerKey)
 	for _, scope := range []string{"workload:batch:batch:v1:CronJob:nightly", "workload:batch:batch:v1:Job:nightly-29123456"} {
 		got, err := filterPodRowsByScope([]PodSummary{row()}, scope)
 		require.NoError(t, err)

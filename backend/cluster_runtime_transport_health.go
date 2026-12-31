@@ -27,6 +27,10 @@ func (m *ClusterRuntimeManager) ownsTransportRebuild(intent ClusterRuntimeIntent
 	return m.sessions.ownsTransportRebuild(intent)
 }
 
+func (m *ClusterRuntimeManager) startTransportRebuild(intent ClusterRuntimeIntent) bool {
+	return m.sessions.startTransportRebuild(intent)
+}
+
 func (m *ClusterRuntimeManager) finishTransportRebuild(intent ClusterRuntimeIntent, started bool) {
 	m.sessions.finishTransportRebuild(intent, started)
 }

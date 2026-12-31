@@ -18,6 +18,8 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 // Catch transitive dependencies too. Even importing a Wails adapter registers
@@ -80,6 +82,34 @@ func TestCheckRejectsCanceledStartup(t *testing.T) {
 	}
 }
 
+func TestHeadlessCredentialHelper(t *testing.T) {
+	if os.Getenv("LY_CHECK_TEST_HELPER") == "1" {
+		fmt.Println(`{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"fake-test-token"}}`)
+		os.Exit(0)
+	}
+}
+
+func TestCheckAuthenticatesWithConfiguredExecProvider(t *testing.T) {
+	path, _ := commandKubeconfig(t)
+	cfg, err := clientcmd.LoadFromFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AuthInfos["test"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		Command: os.Args[0], Args: []string{"-test.run=^TestHeadlessCredentialHelper$"},
+		APIVersion: "client.authentication.k8s.io/v1", InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+		Env: []clientcmdapi.ExecEnvVar{{Name: "LY_CHECK_TEST_HELPER", Value: "1"}},
+	}}
+	if err := clientcmd.WriteToFile(*cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := check(ctx, path, "test", "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func isolateCheckEnvironment(t *testing.T) {
 	t.Helper()
 	home := t.TempDir()
@@ -93,7 +123,11 @@ func commandKubeconfig(t *testing.T) (string, *ingesttest.APIServer) {
 	isolateCheckEnvironment(t)
 	api := ingesttest.NewAPIServer(t, corev1.SchemeGroupVersion.WithKind("Namespace"), corev1.SchemeGroupVersion.WithKind("Pod"))
 	api.Create(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer fake-test-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		switch r.URL.Path {
 		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
 			w.Header().Set("Content-Type", "application/json")
@@ -114,6 +148,7 @@ clusters:
 - name: test
   cluster:
     server: %s
+    insecure-skip-tls-verify: true
 contexts:
 - name: test
   context:

@@ -13,7 +13,6 @@ import (
 	daemonsetpkg "github.com/luxury-yacht/app/backend/resources/daemonset"
 	deploymentpkg "github.com/luxury-yacht/app/backend/resources/deployment"
 	jobpkg "github.com/luxury-yacht/app/backend/resources/job"
-	podres "github.com/luxury-yacht/app/backend/resources/pods"
 	statefulsetpkg "github.com/luxury-yacht/app/backend/resources/statefulset"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -34,7 +33,6 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	eventres "github.com/luxury-yacht/app/backend/resources/events"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
@@ -456,7 +454,7 @@ func projectClusterOverviewPods(
 		if pod == nil {
 			continue
 		}
-		aggregates = append(aggregates, projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: rsOwners}))
+		aggregates = append(aggregates, projectPodAggregate(pod, rsOwners))
 		version = maxSnapshotVersion(version, pod)
 	}
 	return aggregates, version
@@ -836,26 +834,19 @@ func buildWorkloadResourceUsage(podAggregates []streamrows.PodAggregate, podUsag
 	}
 }
 
-// replicaSetOwnersFromSlice builds the ReplicaSet owner lookup over the supplied
-// slice. The cluster-overview list fallback uses it to resolve a pod's
-// metrics-bucketing workload kind through projectPodAggregate, so the fallback's
-// WorkloadKind resolution matches the ingest path's exactly, from the RS list the
-// fallback already fetched.
-func replicaSetOwnersFromSlice(replicaSets []*appsv1.ReplicaSet) podres.ReplicaSetOwnerLookup {
-
-	owners := make(map[types.NamespacedName]metav1.OwnerReference, len(replicaSets))
+// The list-only path uses the same keys and controller checks as the live view.
+func replicaSetOwnersFromSlice(replicaSets []*appsv1.ReplicaSet) map[string]podController {
+	owners := make(map[string]podController, len(replicaSets))
 	for _, rs := range replicaSets {
 		if rs == nil {
 			continue
 		}
 		if controller := metav1.GetControllerOfNoCopy(rs); controller != nil {
-			owners[types.NamespacedName{Namespace: rs.Namespace, Name: rs.Name}] = *controller
+			key := WorkloadOwnerKey(ReplicaSetGVK, rs.Namespace, rs.Name)
+			owners[key] = controllerParent(string(rs.UID), *controller, DeploymentGVK)
 		}
 	}
-	return func(namespace, name string) (metav1.OwnerReference, bool) {
-		controller, ok := owners[types.NamespacedName{Namespace: namespace, Name: name}]
-		return controller, ok
-	}
+	return owners
 }
 
 func countPodStatusPresentation(overview *ClusterOverviewPayload, presentation string) {

@@ -31,6 +31,33 @@ func TestClusterTabTransferWaitsForSourceAndDestinationAndRejectsStaleAcknowledg
 	require.Error(t, registry.RequestClusterTabTransfer(target, request))
 }
 
+func TestClusterTransferKeepsTheExistingTargetsDefaultRouteAndFiltersOnReload(t *testing.T) {
+	registry := NewRegistry(application.New(application.Options{}), &recordingLifecycleBackend{})
+	source, target := registry.Create(true).Name(), registry.Create(false).Name()
+	registry.emitWindowEvent = func(string, string, any) bool { return true }
+	for _, name := range []string{source, target} {
+		registry.workspace.SetWindowClusters(name, []string{"cluster-1"})
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 1))
+	}
+	views := panelwindow.WorkspaceViews{SchemaVersion: 1, Revision: 1, Workspace: "cluster", ActiveClusterID: "cluster-1"}
+	require.NoError(t, applyViewEdit(registry, target, 1, views))
+	views.Clusters = []panelwindow.ClusterView{{ClusterID: "cluster-1", Namespace: "source-only"}}
+	_, err := registry.ApplyWorkspaceCommand(source, panelwindow.WorkspaceEdit{
+		Page: 1, Sequence: 1, Views: &views, Tables: []panelwindow.WorkspaceTables{{ClusterID: "cluster-1", Entries: "{}"}},
+	})
+	require.NoError(t, err)
+
+	request := panelwindow.ClusterTabTransferRequest{TransferID: "reuse-default", ClusterID: "cluster-1", SourceWindowName: source, TargetWindowName: target}
+	require.NoError(t, registry.RequestClusterTabTransfer(target, request))
+	require.NoError(t, registry.AcceptClusterTabTransfer(source, request.TransferID, panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}))
+	require.NoError(t, registry.AcknowledgeClusterTabTransfer(target, request.TransferID))
+	require.NoError(t, registry.WithdrawRendererReady(target, 2))
+	descriptor, err := registry.WindowDescriptor(target)
+	require.NoError(t, err)
+	require.Empty(t, descriptor.Workspace.State.Views.Clusters)
+	require.Empty(t, descriptor.Workspace.State.Tables)
+}
+
 func TestClusterTabTransferFailureDoesNotCloseExistingDestinationView(t *testing.T) {
 	registry := NewRegistry(application.New(application.Options{}), &recordingLifecycleBackend{})
 	source, target := registry.Create(true).Name(), registry.Create(false).Name()

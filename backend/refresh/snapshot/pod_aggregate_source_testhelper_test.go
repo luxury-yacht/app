@@ -258,6 +258,10 @@ func (s fakePodAggregateSource) withNodes(meta ClusterMeta, nodeRV string, nodes
 	return s
 }
 
+type PodOwnerSources struct {
+	ReplicaSetOwner podres.ReplicaSetOwnerLookup
+}
+
 // newFakePodAggregateSource projects the supplied typed pods to PodAggregate rows the
 // same way the pod ingest projector does, so a domain test feeds the feed-backed
 // builder exactly the rows ingest would supply for those pods. rsLister resolves the
@@ -268,7 +272,8 @@ func newFakePodAggregateSource(rsLister appslisters.ReplicaSetLister, pods ...*c
 		if pod == nil {
 			continue
 		}
-		aggregates = append(aggregates, projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)}))
+		projection := podres.ProjectStream(ClusterMeta{}, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil)
+		aggregates = append(aggregates, projectPodAggregateFromProjection(pod, projection))
 	}
 	return fakePodAggregateSource{aggregates: aggregates}
 }
@@ -325,16 +330,17 @@ func (s fakePodWorkloadsIngestSource) StoreRevision(gvr schema.GroupVersionResou
 // typed pod RV, so the workloads version watermark matches the prior typed-pod path.
 // rsLister resolves the owner for the PodSummary Table half (RS->Deployment collapse).
 func newFakePodWorkloadsIngestSource(meta ClusterMeta, rsLister appslisters.ReplicaSetLister, pods ...*corev1.Pod) fakePodWorkloadsIngestSource {
-	streamMeta := meta // ClusterMeta is a type alias of streamrows.ClusterMeta
+	owners := testsupport.ReplicaSetOwnerLookup(rsLister)
 	bundles := make([]ingest.Bundle, 0, len(pods))
 	var maxRV uint64
 	for _, pod := range pods {
 		if pod == nil {
 			continue
 		}
+		projection := podres.ProjectStream(meta, pod, owners, nil)
 		bundles = append(bundles, ingest.Bundle{
-			Table: podres.BuildStreamSummary(streamMeta, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil),
-			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})}),
+			Table: projection.Summary,
+			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregateFromProjection(pod, projection)}),
 		})
 		if rv, err := strconv.ParseUint(pod.ResourceVersion, 10, 64); err == nil && rv > maxRV {
 			maxRV = rv

@@ -1,14 +1,18 @@
 package backend
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 	"k8s.io/utils/clock"
+	clocktesting "k8s.io/utils/clock/testing"
 )
 
 func TestReopeningClusterStartsWithFreshTransportHealth(t *testing.T) {
@@ -164,6 +168,70 @@ func TestDelayedTransportRebuildCannotResetReopenedClusterFailures(t *testing.T)
 	app.Workspace.consumeClusterRuntimeIntent(pending[0])
 	require.True(t, app.Workspace.waitForSelectionMutationIdle(3*time.Second))
 	require.Equal(t, 1, m.transportSnapshot(id).failureCount)
+}
+
+type successfulTransportRefresh struct {
+	workspaceRefresh
+	runtime *ClusterRuntimeManager
+}
+
+func (r successfulTransportRefresh) rebuildClusterSubsystem(_ context.Context, id string) bool {
+	return r.runtime.replaceClusterClient(id, r.runtime.sessions.client(id), &clusterClients{client: &kubernetes.Clientset{}})
+}
+
+func TestSuccessfulClientReplacementKeepsTransportRebuildCooldown(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	m := app.ClusterRuntime
+	app.Workspace.refresh = successfulTransportRefresh{app.Refresh, m}
+	clock := clocktesting.NewFakeClock(time.Now())
+	m.sessions.clock = clock
+	const id = "cluster-a"
+	for range config.ClusterTransportFailureThreshold {
+		m.testTransportFailure(id)
+	}
+	pending := m.intents.Drain()
+	require.Len(t, pending, 1)
+	previous := m.sessions.client(id)
+	require.NoError(t, app.Workspace.rebuildClusterTransport(pending[0]))
+	require.NotSame(t, previous, m.sessions.client(id))
+	for range config.ClusterTransportFailureThreshold {
+		m.testTransportFailure(id)
+	}
+	require.Empty(t, m.intents.Drain(), "an outage must not immediately rebuild the replacement")
+	clock.Step(config.ClusterTransportRebuildCooldown)
+	for range config.ClusterTransportFailureThreshold {
+		m.testTransportFailure(id)
+	}
+	require.Len(t, m.intents.Drain(), 1)
+}
+
+func TestDelayedAuthFailureCannotTearDownReopenedCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	m := app.ClusterRuntime
+	const id = "cluster-a"
+	// Auth callbacks can run during preflight before installing the client.
+	loginFailure := func() (*clusterClients, ClusterRuntimeIntent) {
+		auth := m.createClusterAuthManager(ClusterMeta{ID: id})
+		t.Cleanup(auth.Shutdown)
+		auth.SetRecoveryTest(func() error { return context.DeadlineExceeded })
+		auth.ReportFailure("expired")
+		pending := m.intents.Drain()
+		require.Len(t, pending, 1)
+		return &clusterClients{authManager: auth}, pending[0]
+	}
+	old, stale := loginFailure()
+	m.sessions.seedClient(id, old)
+	app.Workspace.cleanupRemovedClusterClients(m.removeUndesiredClusterClients(nil))
+	current, valid := loginFailure()
+	m.sessions.seedClient(id, current)
+	routed := &system.Subsystem{}
+	app.Refresh.setRefreshSubsystem(id, routed)
+	app.Workspace.consumeClusterRuntimeIntent(stale)
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
+	require.Same(t, routed, app.Refresh.getRefreshSubsystem(id))
+	app.Workspace.consumeClusterRuntimeIntent(valid)
+	require.True(t, app.Workspace.waitForSelectionMutationIdle(time.Second))
+	require.Nil(t, app.Refresh.getRefreshSubsystem(id))
 }
 
 func (m *ClusterRuntimeManager) testTransportFailure(id string) {

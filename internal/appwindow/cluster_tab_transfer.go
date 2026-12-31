@@ -108,7 +108,7 @@ func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwin
 // with the view; the insert event names them for the target's acknowledgement.
 func (r *Registry) beginClusterViewPlacementLocked(transfer *clusterViewTransfer) error {
 	request := transfer.event.Request
-	groups, err := r.workspace.BeginViewTransfer(request.TransferID, request.SourceWindowName, request.TargetWindowName, request.ClusterID)
+	groups, err := r.workspace.BeginViewTransfer(request.TransferID, request.SourceWindowName, request.TargetWindowName, request.ClusterID, transfer.event.TargetAlreadyOpen)
 	if err != nil {
 		return err
 	}

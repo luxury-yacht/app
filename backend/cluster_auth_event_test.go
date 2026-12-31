@@ -54,7 +54,7 @@ func TestHandleClusterAuthStateChange_InvalidEmitsAuthFailed(t *testing.T) {
 	})
 
 	// Trigger the StateInvalid handler with a typed diagnostic (missing exec helper).
-	app.ClusterRuntime.handleClusterAuthStateChange("test-cluster", authstate.StateInvalid, authstate.FailureDiagnostic{
+	app.ClusterRuntime.handleClusterAuthStateChange("test-cluster", nil, authstate.StateInvalid, authstate.FailureDiagnostic{
 		Reason:      "token expired",
 		Kind:        "missing-helper",
 		Summary:     "The kubeconfig's credential helper could not be found.",
@@ -124,7 +124,7 @@ func TestHandleClusterAuthStateChange_RecoveringEmitsEvent(t *testing.T) {
 		},
 	})
 
-	app.ClusterRuntime.handleClusterAuthStateChange("cluster-r", authstate.StateRecovering, authstate.FailureDiagnostic{
+	app.ClusterRuntime.handleClusterAuthStateChange("cluster-r", nil, authstate.StateRecovering, authstate.FailureDiagnostic{
 		Reason:      "401 unauthorized",
 		ExecCommand: "aws",
 	})
@@ -182,7 +182,7 @@ func TestHandleClusterAuthStateChange_ValidEmitsRecoveredEvent(t *testing.T) {
 		},
 	})
 
-	app.ClusterRuntime.handleClusterAuthStateChange("cluster-v", authstate.StateValid, authstate.FailureDiagnostic{})
+	app.ClusterRuntime.handleClusterAuthStateChange("cluster-v", nil, authstate.StateValid, authstate.FailureDiagnostic{})
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -221,7 +221,7 @@ func TestHandleClusterAuthStateChange_InvalidWithoutCauseIsolatesBackgroundClust
 		}
 	}
 
-	app.ClusterRuntime.handleClusterAuthStateChange("cluster-background", authstate.StateInvalid, authstate.FailureDiagnostic{
+	app.ClusterRuntime.handleClusterAuthStateChange("cluster-background", nil, authstate.StateInvalid, authstate.FailureDiagnostic{
 		Reason:  "credentials rejected",
 		Class:   "auth",
 		Kind:    "unauthorized",
@@ -268,13 +268,9 @@ func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock
 		})
 	}()
 	<-busy
-	manager := authstate.New(authstate.Config{
-		MaxAttempts:     1,
-		BackoffSchedule: []time.Duration{time.Hour},
-		OnStateChange: func(state authstate.State, diag authstate.FailureDiagnostic) {
-			app.ClusterRuntime.handleClusterAuthStateChange(clusterID, state, diag)
-		},
-	})
+	manager := app.ClusterRuntime.createClusterAuthManager(ClusterMeta{ID: clusterID})
+	manager.SetRecoveryTest(func() error { return context.DeadlineExceeded })
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{authManager: manager})
 	defer manager.Shutdown()
 
 	reported := make(chan struct{})
@@ -300,7 +296,7 @@ func TestHandleClusterAuthStateChange_UnknownStateNoOp(t *testing.T) {
 		require.Fail(t, "unknown auth state emitted an event")
 	}
 
-	app.ClusterRuntime.handleClusterAuthStateChange("cluster-a", authstate.State(99), authstate.FailureDiagnostic{})
+	app.ClusterRuntime.handleClusterAuthStateChange("cluster-a", nil, authstate.State(99), authstate.FailureDiagnostic{})
 
 	require.Empty(t, app.AppLogs.logger.GetEntries())
 	require.Zero(t, app.Workspace.selectionGeneration.Load())
@@ -322,7 +318,7 @@ func TestExecuteClusterAuthMutationRejectsCancelledAndUnknownCommands(t *testing
 func TestHandleClusterAuthStateChange_NilAppNoOp(t *testing.T) {
 	var manager *ClusterRuntimeManager
 	// Should not panic.
-	manager.handleClusterAuthStateChange("any-cluster", authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "reason"})
+	manager.handleClusterAuthStateChange("any-cluster", nil, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "reason"})
 }
 
 // TestHandleClusterAuthStateChange_EmptyClusterIDNoOp verifies the empty clusterID guard.
@@ -337,7 +333,7 @@ func TestHandleClusterAuthStateChange_EmptyClusterIDNoOp(t *testing.T) {
 		eventCalled = true
 	}
 
-	app.ClusterRuntime.handleClusterAuthStateChange("", authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "reason"})
+	app.ClusterRuntime.handleClusterAuthStateChange("", nil, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "reason"})
 	require.False(t, eventCalled, "no event should be emitted for empty clusterID")
 }
 

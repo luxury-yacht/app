@@ -165,7 +165,6 @@ export class WorkspaceViews {
   }
 
   getNavigation = (clusterId: string) => clusterView(this.state, clusterId).navigation;
-  getNamespace = (clusterId: string) => clusterView(this.state, clusterId).namespace;
 
   setNamespace = (clusterId: string, namespace?: string) => {
     this.update(clusterId, { namespace: namespace?.trim() || undefined });

@@ -101,6 +101,7 @@ type NamespaceWorkloadsBuilder struct {
 // version. *ingest.IngestManager satisfies it.
 type podWorkloadsIngestSource interface {
 	Rows(gvr schema.GroupVersionResource) []interface{}
+	RowsByIndex(gvr schema.GroupVersionResource, indexName string, values []string) []interface{}
 	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
@@ -423,7 +424,7 @@ func (a *workloadRowAssembler) append(summary WorkloadSummary) {
 
 func (a *workloadRowAssembler) appendWorkloads(rows []WorkloadSummary) {
 	for _, row := range rows {
-		key := workloadOwnerKey(row.Ref.Kind, row.Ref.Namespace, row.Ref.Name)
+		key := workloadRowOwnerKey(row)
 		a.append(reaggregateWorkloadSummary(row, a.podsByOwner[key], a.podUsage))
 	}
 }
@@ -659,10 +660,6 @@ func aggregateWorkloadPodResources(pods []streamrows.PodAggregate, usage map[str
 		}
 	}
 	return totals
-}
-
-func workloadOwnerKey(kind, namespace, name string) string {
-	return fmt.Sprintf("%s/%s/%s", namespace, kind, name)
 }
 
 func workloadPodReadyStatus(pods []streamrows.PodAggregate, fallbackReady, fallbackTotal int32) string {

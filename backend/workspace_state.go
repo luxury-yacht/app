@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/internal/panelwindow"
 )
 
@@ -38,9 +39,7 @@ func (a *WorkspaceCoordinator) GetClusterWorkspaceStateForWindow(windowID string
 		return ClusterWorkspaceState{Clusters: make(map[string]ClusterWorkspaceClusterState)}
 	}
 	windowID = strings.TrimSpace(windowID)
-	if a.isWorkspaceWindowFn != nil && a.isWorkspaceWindowFn(windowID) {
-		a.ensureWorkspaceSelections(windowID)
-	}
+	a.ensureWorkspaceSelections(windowID)
 	return a.captureClusterWorkspaceState(windowID)
 }
 
@@ -99,6 +98,9 @@ func (a *WorkspaceCoordinator) describeClusters(state ClusterWorkspaceState) {
 }
 
 func (a *WorkspaceCoordinator) ensureWorkspaceSelections(windowID string) {
+	if a.isWorkspaceWindowFn == nil || !a.isWorkspaceWindowFn(windowID) {
+		return
+	}
 	a.workspaceSelectionsMu.Lock()
 	defer a.workspaceSelectionsMu.Unlock()
 	a.ensureWorkspaceSelectionsLocked(windowID)
@@ -313,70 +315,13 @@ func (a *WorkspaceCoordinator) ApplyClusterWorkspace(command ClusterWorkspaceCom
 			a.ensureWorkspaceSelections(windowID)
 		}
 		a.updateClusterWorkspaceVisibility(windowID, command)
-		return clusterWorkspaceResult(a.latestClusterWorkspaceState(windowID), nil)
+		return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), nil)
 	}
-	if windowID != "" {
-		return a.acceptWorkspaceSelection(windowID, command)
+	if windowID == "" {
+		err := errorstatus.BadRequest(fmt.Errorf("cluster selection requires a window ID"))
+		return clusterWorkspaceResult(a.GetClusterWorkspaceState(), err)
 	}
-	var state ClusterWorkspaceState
-	captured := false
-	err := a.runClusterWorkspaceMutation(windowID, func(mutation *selectionMutation) error {
-		if err := a.applyClusterWorkspaceMutation(mutation, windowID, command); err != nil {
-			return err
-		}
-		state = a.captureClusterWorkspaceState(windowID)
-		captured = true
-		return nil
-	})
-	// A superseded mutation skips the callback. Return the latest coherent state
-	// in that case; an applied mutation captures before releasing its serialized
-	// selection boundary.
-	if !captured {
-		state = a.latestClusterWorkspaceState(windowID)
-	}
-	return clusterWorkspaceResult(state, err)
-}
-
-func (a *WorkspaceCoordinator) runClusterWorkspaceMutation(
-	windowID string,
-	apply func(*selectionMutation) error,
-) error {
-	if windowID != "" {
-		return a.runOrderedSelectionMutation("apply-cluster-workspace", apply)
-	}
-	return a.runSelectionMutation("apply-cluster-workspace", apply)
-}
-
-func (a *WorkspaceCoordinator) applyClusterWorkspaceMutation(
-	mutation *selectionMutation,
-	windowID string,
-	command ClusterWorkspaceCommand,
-) error {
-	if err := a.updateClusterWorkspaceSelections(mutation, windowID, command); err != nil {
-		return err
-	}
-	if err := mutation.context().Err(); err != nil {
-		return err
-	}
-	a.updateClusterWorkspaceVisibility(windowID, command)
-	return nil
-}
-
-func (a *WorkspaceCoordinator) updateClusterWorkspaceSelections(
-	mutation *selectionMutation,
-	windowID string,
-	command ClusterWorkspaceCommand,
-) error {
-	if !command.UpdateSelectedKubeconfigs {
-		if windowID != "" {
-			a.ensureWorkspaceSelections(windowID)
-		}
-		return nil
-	}
-	if windowID != "" {
-		return a.applyWorkspaceSelections(mutation, windowID, command.SelectedKubeconfigs)
-	}
-	return a.setSelectedKubeconfigs(mutation, command.SelectedKubeconfigs)
+	return a.acceptWorkspaceSelection(windowID, command)
 }
 
 func (a *WorkspaceCoordinator) updateClusterWorkspaceVisibility(windowID string, command ClusterWorkspaceCommand) {
@@ -389,13 +334,6 @@ func (a *WorkspaceCoordinator) updateClusterWorkspaceVisibility(windowID string,
 		return
 	}
 	a.refresh.SetVisibleCluster(clusterID)
-}
-
-func (a *WorkspaceCoordinator) latestClusterWorkspaceState(windowID string) ClusterWorkspaceState {
-	if windowID != "" {
-		return a.GetClusterWorkspaceStateForWindow(windowID)
-	}
-	return a.GetClusterWorkspaceState()
 }
 
 func appendWorkspaceSelection(union *[]string, wanted, seen map[string]struct{}, selection string) {

@@ -66,12 +66,15 @@ Rules:
 
 - Auth and namespace callbacks wait only for their cluster's work slot, never in the
   selection queue ([multi-cluster](multi-cluster.md#open-and-selection-ordering)), and
-  never cancel the client construction that produced them.
-- client-go drops a credential helper's stderr. The app's exec wrapper forwards it and
+  never cancel the client construction that produced them. Before teardown or
+  recovery, auth callbacks check that the installed clients still use the
+  manager that issued the callback.
+- client-go drops a credential helper's stderr. The desktop's exec wrapper forwards it and
   hands back only a recognized diagnostic kind, never provider output or credentials,
   through a private per-cluster file. The file's identity stays the same for the process,
   so client-go's authenticator cache does not grow with each probe. A storage failure
-  keeps ordinary auth.
+  keeps ordinary auth. Headless engines run the configured provider directly
+  because the embedding executable has no desktop wrapper entry point.
 - Restricted exec plugin policies keep client-go's original command check and
   are not rewritten for capture; their errors keep the available client-go
   detail. Process-global stderr never supplies a cluster's diagnosis.

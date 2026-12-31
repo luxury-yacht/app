@@ -25,6 +25,7 @@ type Observations interface {
 
 type Engine struct {
 	flights    snapshotBuildFlights
+	readers    map[Request]*readGroup
 	results    map[Request]*list.Element
 	order      list.List
 	revisions  map[string]uint64
@@ -49,7 +50,12 @@ type Observation struct {
 }
 
 func New() *Engine {
-	return &Engine{active: make(map[Key]*Observation), results: make(map[Request]*list.Element), revisions: make(map[string]uint64)}
+	return &Engine{
+		readers:   make(map[Request]*readGroup),
+		active:    make(map[Key]*Observation),
+		results:   make(map[Request]*list.Element),
+		revisions: make(map[string]uint64),
+	}
 }
 
 // Overview's metric source can be absent and some object types have no

@@ -91,14 +91,17 @@ the main memory saving.
   target, source GVRs, dependency key and derivation. Source changes enqueue
   keys. A worker recomputes from the latest relationship and publishes through
   normal target-store mutations. Apply the same derivation at initial projection
-  and after permission-filtered restore, before serving.
+  and after permission-filtered restore, before serving. Registration can
+  start workers. Shutdown releases them even if the generation never starts,
+  and a retired manager cannot start again.
 - **Many sources per target.** Use `ingest.CountView` for additive joins.
   An update retracts the old contribution and credits the new target under
   one lock. A relist publishes a single set of changes. Seed the view from
   authorized restored partitions, including empty ones. Network and Attention
   share ready address totals per Service. Workloads use the number of HPAs
-  targeting each group, kind and name in the namespace. Network and Workloads
-  check grants in each source namespace for both retained rows and joins.
+  targeting each group, kind and name in the namespace. Network, Attention
+  and Workloads check grants in each source namespace for retained rows,
+  supporting evidence and joins. Revalidation includes optional sources.
   HPAs are optional. Their absence proves a workload unmanaged only when
   every HPA partition covering the request is readable and ready.
 - **Pod ancestry.** The dependency index follows the direct ReplicaSet or Job

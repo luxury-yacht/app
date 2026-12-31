@@ -51,9 +51,9 @@ Beyond it:
 - Watcher, auth, and transport producers publish `ClusterRuntimeIntent` values
   without blocking. The queue retains the newest generation per cluster
   and kind even if publications arrive out of order. Workspace drops stale
-  work. Transport outcomes name the issuing Kubernetes client. Only the
-  pending rebuild for the current connection can consume its cooldown or
-  reset its failure history.
+  work. Transport outcomes name the issuing Kubernetes client. A transport
+  rebuild starts its cooldown on admission. Replacing the client resets
+  failure history and keeps the cooldown until it expires or the tab closes.
 - One `clusterSessions` directory per engine indexes the current session by
   opaque cluster ID. The session holds clients, config and action barriers,
   transport health, lifecycle timer, work slot, API metrics, permission rules,

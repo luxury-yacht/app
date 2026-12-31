@@ -18,6 +18,7 @@ import { Clipboard } from '@wailsio/runtime';
 import type React from 'react';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import type {
   ContainerLogsStreamEventPayload,
   ContainerLogsTargetIssue,
@@ -751,6 +752,17 @@ describe('LogViewer active pod synchronisation', () => {
     expect(streamFailureReports()).toEqual([['expected-denial']]);
   });
 
+  it('drops retained lines and resume points when a live Logs read is forbidden', async () => {
+    await openLogs(DEFAULT_LINES, { activePodNames: ['web-1', 'web-2'] });
+    await failStream('cannot read pod logs', 'Forbidden');
+    expect(container().textContent).not.toContain('first');
+    expect(streamFailureReports()).toEqual([['expected-denial']]);
+    await press('r');
+    expect(streamRequests()).toHaveLength(2);
+    expect(streamRequests()[1]).not.toHaveProperty('resume');
+    expect(container().textContent).not.toContain('first');
+  });
+
   // AC13: a failure that cannot be retried stops the stream, keeps the lines,
   // explains itself, and turns auto-refresh off so one toggle retries.
   it('turns auto-refresh off after a permanent failure and retries on one toggle', async () => {
@@ -786,6 +798,33 @@ describe('LogViewer active pod synchronisation', () => {
     expect(streamRequests()).toHaveLength(2);
     expect(container().textContent).toContain('first');
   });
+
+  it.each([true, false])(
+    'discards log history and resume points after access changes (paused=%s)',
+    async (paused) => {
+      await openLogs(DEFAULT_LINES, { activePodNames: ['web-1', 'web-2'] });
+      if (paused) {
+        await press('r');
+      }
+      const change = async (clusterId: string) => {
+        await act(async () => {
+          eventBus.emit('cluster:permissions-changed', { clusterId });
+        });
+        await app.settle();
+      };
+      await change('other');
+      expect(container().textContent).toContain('first');
+      await change(dev.clusterId);
+      if (paused) {
+        await press('r');
+      }
+      expect(container().textContent).not.toContain('first');
+      expect(streamRequests()).toHaveLength(2);
+      expect(streamRequests()[1]).not.toHaveProperty('resume');
+      await sendSnapshot([logLine('web-1', 'new grant', '2024-05-01T10:00:10Z')]);
+      expect(container().textContent).toContain('new grant');
+    }
+  );
 
   // A cluster switch unmounts and remounts the panel; the buffered lines stay.
   it('keeps the lines across a cluster-switch remount', async () => {
@@ -2368,6 +2407,21 @@ describe('LogViewer active pod synchronisation', () => {
     await press('v');
     expect(container().textContent).toContain('live line');
     expect(container().textContent).not.toContain('before the restart');
+  });
+
+  it('rechecks previous container logs on a scope change before using another result', async () => {
+    let lines = [logLine('api', 'earlier access', '2024-05-01T09:00:00Z')];
+    app.backend.answer('FetchContainerLogs', () => ({ entries: lines }));
+    await openLogs([], podProps());
+    await press('v');
+    expect(container().textContent).toContain('earlier access');
+    lines = [logLine('api', 'current access', '2024-05-01T09:10:00Z')];
+    await act(async () => {
+      eventBus.emit('cluster:scope-changed', { clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(container().textContent).not.toContain('earlier access');
+    expect(container().textContent).toContain('current access');
   });
 
   it('says when a container has no previous logs', async () => {

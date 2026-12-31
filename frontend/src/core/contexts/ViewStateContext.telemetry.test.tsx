@@ -12,6 +12,7 @@
 
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { setActiveViewContext } from '@/core/telemetry/sentry';
 import {
   installAppStateHarness,
@@ -137,7 +138,7 @@ describe('navigation', () => {
 
     const decide = await beginClose(alpha, accept);
     // The hidden tab's navigation survives until the backend decides.
-    expect(navigation().getClusterNavigationState(alpha.clusterId).activeClusterView).toBe('nodes');
+    expect(workspaceViews.getNavigation(alpha.clusterId).activeClusterView).toBe('nodes');
     await decide();
     if (accept) {
       await reopen(alpha);

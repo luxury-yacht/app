@@ -14,11 +14,13 @@
 import { act } from 'react';
 import { expect, it } from 'vitest';
 import { panelwindow } from '@/core/backend-api/models';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { makeNamespaceWorkloadSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   buildGridTableStorageKey,
   computeClusterHash,
+  loadPersistedState,
   registerPendingGridTableSave,
   savePersistedState,
 } from '@/shared/components/tables/persistence/gridTablePersistence';
@@ -65,14 +67,14 @@ const navigation = {
   activeNamespaceView: 'workloads',
   activeClusterView: null,
 };
-const snapshot = () => ({
+const snapshot = (tables: Record<string, unknown> = {}) => ({
   schemaVersion: 1,
   viewState: JSON.stringify({
     clusterId: production.clusterId,
     navigation,
     namespace: 'payments',
     sidebar: { type: 'namespace', value: 'payments' },
-    tables: {},
+    tables,
   }),
 });
 const sourceRequest = () => ({
@@ -243,7 +245,7 @@ it.each([
 
 it('reuses existing destination navigation and acknowledges only after publication', async () => {
   await start();
-  const before = view.owners().viewState?.getClusterNavigationState(production.clusterId);
+  const before = workspaceViews.getNavigation(production.clusterId);
   const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
 
@@ -253,8 +255,8 @@ it('reuses existing destination navigation and acknowledges only after publicati
   await act(async () => publish());
   await app.settle();
   expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
-  expect(view.owners().viewState?.getClusterNavigationState(production.clusterId)).toEqual(before);
-  expect(view.owners().namespace.getClusterNamespace(production.clusterId)).not.toBe('payments');
+  expect(workspaceViews.getNavigation(production.clusterId)).toEqual(before);
+  expect(view.owners().namespace.selectedNamespace).not.toBe('payments');
 });
 
 it('restores the source navigation when the destination tab is new', async () => {
@@ -262,11 +264,49 @@ it('restores the source navigation when the destination tab is new', async () =>
 
   await insertTarget({ targetAlreadyOpen: false });
 
-  expect(view.owners().viewState?.getClusterNavigationState(production.clusterId)).toEqual(
+  expect(workspaceViews.getNavigation(production.clusterId)).toEqual(
     expect.objectContaining(navigation)
   );
-  expect(view.owners().namespace.getClusterNamespace(production.clusterId)).toBe('payments');
+  expect(view.owners().namespace.selectedNamespace).toBe('payments');
   expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
+});
+
+it('waits for membership before restoring a newly transferred table layout and checkpoints it before acknowledgment', async () => {
+  await start({ openApi: false });
+  // The backend stages the incoming cluster after this renderer hydrated.
+  production = app.cluster({ name: 'dev', context: 'incoming' });
+  app.namespaces(production, ['payments']);
+  app.startScreen(production);
+  const key = requireValue(
+    buildGridTableStorageKey({
+      clusterHash: await computeClusterHash(production.clusterId),
+      viewId: 'namespace-pods',
+    }),
+    'table identity'
+  );
+  const tables = { [key]: { version: 3, pageSize: 75 } };
+  const admit = app.backend.hold('GetClusterWorkspaceStateForWindow');
+  await emit('cluster-tab-transfer:insert', {
+    request: targetRequest(),
+    snapshot: snapshot(tables),
+    groups: [],
+    targetAlreadyOpen: false,
+  });
+  const beforeAdmission = loadPersistedState(key);
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
+  await act(async () => admit());
+  await app.settle();
+  const earlyAcknowledgments = app.backend.calls('AcknowledgeClusterTabTransfer').length;
+  await act(async () => publish());
+  await app.settle();
+  expect(beforeAdmission).toBeNull();
+  expect(earlyAcknowledgments).toBe(0);
+  expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
+  const entries = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .flatMap(([, edit]) => edit.tables ?? [])
+    .find((item) => item.clusterId === production.clusterId)?.entries;
+  expect(JSON.parse(requireValue(entries, 'transferred table layout'))).toEqual(tables);
 });
 
 it('acknowledges once the directory-listed panels are mounted, without mounting them itself', async () => {

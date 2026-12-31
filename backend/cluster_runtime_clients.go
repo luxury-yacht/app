@@ -385,20 +385,22 @@ func (a *ClusterRuntimeManager) preflightClusterClientWithContext(ctx context.Co
 
 // createClusterAuthManager creates a new auth state manager for a specific cluster.
 func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *authstate.Manager {
-	return authstate.New(authstate.Config{
+	var manager *authstate.Manager
+	manager = authstate.New(authstate.Config{
 		MaxAttempts:               authstate.DefaultMaxAttempts,
 		BackoffSchedule:           authstate.DefaultBackoffSchedule,
 		ClassifyError:             classifyRecoveryError,
 		ConnectivityRetryInterval: appconfig.ClusterAuthConnectivityRetryInterval,
 		SteadyRetryInterval:       appconfig.ClusterAuthSteadyRetryInterval,
 		OnStateChange: func(state authstate.State, diag authstate.FailureDiagnostic) {
-			m.handleClusterAuthStateChange(meta.ID, state, diag)
+			m.handleClusterAuthStateChange(meta.ID, manager, state, diag)
 		},
 		OnRecoveryProgress: func(progress authstate.RecoveryProgress) {
 			m.handleClusterAuthRecoveryProgress(meta.ID, progress)
 		},
 		OnSnapshotChange: m.projection.markClusterWorkspaceChanged,
 	})
+	return manager
 }
 
 // buildRestConfig attaches the cluster's rate limiter, diagnostics, and auth-aware

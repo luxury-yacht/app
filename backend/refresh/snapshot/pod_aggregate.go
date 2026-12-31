@@ -1,43 +1,26 @@
-// backend/refresh/snapshot/pod_aggregate.go
-//
-// projectPodAggregate reduces a typed Pod to the small streamrows.PodAggregate
-// row that the cluster-overview, namespace-workloads, and node domains consume.
-// It is the SINGLE place those domains' pod aggregation reads raw Pod spec/status
-// fields, so a later ingest step can feed PodAggregate rows from a reflector
-// without those domains ever touching a typed Pod.
-//
-// Every aggregate here reproduces the exact math the three domains used inline
-// before this projector existed (see the per-field comments), so the re-pointed
-// domains stay byte-equivalent.
+// Overview, Workloads and Nodes share the same Pod counters.
 package snapshot
 
 import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
-	daemonsetpkg "github.com/luxury-yacht/app/backend/resources/daemonset"
-	deploymentpkg "github.com/luxury-yacht/app/backend/resources/deployment"
-	jobpkg "github.com/luxury-yacht/app/backend/resources/job"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
-	statefulsetpkg "github.com/luxury-yacht/app/backend/resources/statefulset"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// PodOwnerSources supplies the ReplicaSet lookup for typed list projections.
-type PodOwnerSources struct {
-	ReplicaSetOwner podres.ReplicaSetOwnerLookup
-}
-
-// projectPodAggregate computes the per-pod aggregation row from a typed Pod.
-// A nil pod yields the zero PodAggregate (matching the nil-skip guards the
-// callers already apply before aggregating). The owner sources resolve
-// controller ancestry through actual owner references. A nil ReplicaSet source
-// leaves a ReplicaSet-owned Pod's WorkloadKind empty, matching the overview
-// metrics-bucketing behavior when that relationship source is unavailable.
-func projectPodAggregate(pod *corev1.Pod, sources PodOwnerSources) streamrows.PodAggregate {
+func projectPodAggregate(pod *corev1.Pod, parents map[string]podController) streamrows.PodAggregate {
 	if pod == nil {
 		return streamrows.PodAggregate{}
 	}
 
-	return projectPodAggregateFromProjection(pod, podres.ProjectStream(streamrows.ClusterMeta{}, pod, sources.ReplicaSetOwner, nil))
+	projection := podres.ProjectStream(streamrows.ClusterMeta{}, pod, nil, nil)
+	if direct := metav1.GetControllerOfNoCopy(pod); direct != nil && len(parents) > 0 {
+		gvk := schema.FromAPIVersionAndKind(direct.APIVersion, direct.Kind)
+		parent := parents[WorkloadOwnerKey(gvk, pod.Namespace, direct.Name)]
+		parent.apply(&projection.Summary, direct.UID)
+	}
+	return projectPodAggregateFromProjection(pod, projection)
 }
 
 func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.StreamProjection) streamrows.PodAggregate {
@@ -53,16 +36,11 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 		SchedulingFailure:   podSchedulingFailure(pod),
 		ContainerCount:      len(pod.Spec.Containers),
 		InitContainerCount:  len(pod.Spec.InitContainers),
-		// The grouping key attributes metrics to the visible owning workload.
-		OwnerKey: podAggregateOwnerKey(ownerSummary),
-		// WorkloadKind is cluster-overview's metrics-bucketing kind: the controlling
-		// owner's kind, with a ReplicaSet resolved to Deployment via the RS index
-		// (the actual RS owner ref), matching clusterOverviewWorkloadKind exactly.
-		WorkloadKind: podWorkloadKind(ownerSummary),
 		// Status presentation is derived once from the typed pod (overview reads
 		// exactly this string via BuildResourceModel(...).Status.Presentation).
 		StatusPresentation: ownerSummary.StatusPresentation,
 	}
+	agg.OwnerKey, agg.WorkloadKind = podWorkloadOwner(ownerSummary)
 	if !podres.Finished(pod) {
 		agg.CPURequestMilli, agg.CPULimitMilli = ownerSummary.CPURequestMilli, ownerSummary.CPULimitMilli
 		agg.MemRequestBytes, agg.MemLimitBytes = ownerSummary.MemoryRequestBytes, ownerSummary.MemoryLimitBytes
@@ -81,16 +59,23 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 	return agg
 }
 
-func podAggregateOwnerKey(summary streamrows.PodSummary) string {
-	ownerKey := ""
-	if summary.OwnerKind != "" && summary.OwnerKind != "None" && summary.OwnerName != "" && summary.OwnerName != "None" {
-		ownerKey = workloadOwnerKey(summary.OwnerKind, summary.Ref.Namespace, summary.OwnerName)
+// The Workloads table and Overview attribute usage to the same owner. A
+// custom controller still owns its Pod but has no built-in Overview bucket.
+func podWorkloadOwner(row streamrows.PodSummary) (key, bucket string) {
+	gvk := schema.FromAPIVersionAndKind(row.OwnerAPIVersion, row.OwnerKind)
+	name := row.OwnerName
+	// A CronJob's Pods contribute to the visible Job that launched them.
+	if schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind) == JobGVK {
+		gvk, name = JobGVK, row.DirectOwnerName
 	}
-	// Jobs are visible workload rows, so their Pods remain attributed to the direct Job.
-	if summary.DirectOwnerKind == "Job" && summary.DirectOwnerName != "" {
-		ownerKey = workloadOwnerKey(summary.DirectOwnerKind, summary.Ref.Namespace, summary.DirectOwnerName)
+	if gvk.Kind == "" || gvk.Kind == "None" || name == "" || name == "None" {
+		return "", ""
 	}
-	return ownerKey
+	switch gvk {
+	case DeploymentGVK, DaemonSetGVK, StatefulSetGVK, JobGVK:
+		bucket = gvk.Kind
+	}
+	return WorkloadOwnerKey(gvk, row.Ref.Namespace, name), bucket
 }
 
 func sumContainerRestarts(statuses []corev1.ContainerStatus) int32 {
@@ -99,15 +84,4 @@ func sumContainerRestarts(statuses []corev1.ContainerStatus) int32 {
 		total += status.RestartCount
 	}
 	return total
-}
-
-func podWorkloadKind(row streamrows.PodSummary) string {
-	if row.DirectOwnerKind == jobpkg.Identity.Kind {
-		return row.DirectOwnerKind
-	}
-	switch row.OwnerKind {
-	case deploymentpkg.Identity.Kind, daemonsetpkg.Identity.Kind, statefulsetpkg.Identity.Kind:
-		return row.OwnerKind
-	}
-	return ""
 }

@@ -32,7 +32,7 @@ type ClusterRuntimeManager struct {
 	kubeconfigReadMu sync.Mutex
 	clusterOps       *clusterOperationCoordinator
 	clusterLifecycle *clusterLifecycle
-	execDiagnostics  execDiagnosticStore
+	execDiagnostics  *execDiagnosticStore
 	rateLimitMu      sync.RWMutex
 	kubernetesQPS    int
 	kubernetesBurst  int
@@ -69,6 +69,7 @@ func (r *unavailableKubeconfigDiscoveryRepository) DiscoveredKubeconfigSearchPat
 
 type ClusterRuntimeManagerDependencies struct {
 	sessions            *clusterSessions
+	execDiagnostics     *execDiagnosticStore
 	DiscoveryRepository kubeconfigDiscoveryRepository
 	Logger              *Logger
 	ContainerLogsPolicy *ContainerLogsSelectionPolicy
@@ -105,6 +106,7 @@ func newClusterRuntimeManager(dependencies ClusterRuntimeManagerDependencies) *C
 	}
 	manager := &ClusterRuntimeManager{
 		sessions:            sessions,
+		execDiagnostics:     dependencies.execDiagnostics,
 		discoveryRepository: repository,
 		logger:              logger,
 		containerLogsPolicy: containerLogsPolicy,

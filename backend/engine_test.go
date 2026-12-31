@@ -124,6 +124,61 @@ func TestHeadlessEngineRejectsCanceledStartup(t *testing.T) {
 	require.Nil(t, engine)
 }
 
+func TestHeadlessSelectionQueuedAtShutdownCannotCommitToTheProfile(t *testing.T) {
+	path := writeTestKubeconfig(t, "https://127.0.0.1:1")
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	t.Cleanup(engine.Close)
+	workspace := engine.core.Workspace
+	workspace.selectionMutationMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.SelectCluster(path, "test-context")
+		done <- err
+	}()
+	queued := assert.Eventually(t, func() bool { return workspace.selectionWaiting.Load() > 0 }, time.Second, time.Millisecond)
+	engine.Close()
+	workspace.selectionMutationMu.Unlock()
+	require.True(t, queued)
+	require.ErrorIs(t, <-done, context.Canceled)
+	require.Empty(t, engine.GetClusterWorkspaceState().SelectedKubeconfigs)
+	require.Empty(t, engine.core.Preferences.SelectedKubeconfigs())
+}
+
+func TestReadingHeadlessWindowStatusDoesNotRetainOtherWindowsClusters(t *testing.T) {
+	path, _ := engineKubeconfig(t)
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	defer engine.Close()
+	id, err := engine.SelectCluster(path, "test-context")
+	require.NoError(t, err)
+	require.Equal(t, id, engine.GetClusterWorkspaceStateForWindow("headless").VisibleClusterID)
+	observer := engine.GetClusterWorkspaceStateForWindow("observer")
+	visibility := engine.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "observer", VisibleClusterID: id})
+	require.Nil(t, visibility.Error)
+	closed := engine.ApplyClusterWorkspace(ClusterWorkspaceCommand{WindowID: "headless", UpdateSelectedKubeconfigs: true})
+	require.Nil(t, closed.Error)
+	require.Empty(t, engine.GetClusterWorkspaceState().SelectedKubeconfigs)
+	require.Empty(t, observer.SelectedKubeconfigs)
+	require.Empty(t, visibility.State.SelectedKubeconfigs)
+}
+
+func TestUnscopedWorkspaceSelectionCannotCloseAnotherWindowsTabs(t *testing.T) {
+	path, _ := engineKubeconfig(t)
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	defer engine.Close()
+	_, err = engine.SelectCluster(path, "test-context")
+	require.NoError(t, err)
+	selected := engine.GetClusterWorkspaceState().SelectedKubeconfigs
+	require.Len(t, selected, 1)
+	result := engine.ApplyClusterWorkspace(ClusterWorkspaceCommand{UpdateSelectedKubeconfigs: true})
+	require.Equal(t, selected, engine.GetClusterWorkspaceState().SelectedKubeconfigs)
+	require.NotNil(t, result.Error)
+	require.Equal(t, errorstatus.ReasonBadRequest, result.Error.Reason)
+	require.Equal(t, selected, result.State.SelectedKubeconfigs)
+}
+
 func TestEngineDiscoveryAndStorageAreBoundToTheHost(t *testing.T) {
 	setTestConfigEnv(t)
 	ctx := t.Context()

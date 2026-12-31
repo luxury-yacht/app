@@ -86,8 +86,6 @@ interface NamespaceContextType {
   setSelectedNamespace: (namespace: string, clusterId?: string) => void;
   loadNamespaces: () => Promise<void>;
   refreshNamespaces: () => Promise<void>;
-  // Lookup a specific cluster's selected namespace (for background refresh).
-  getClusterNamespace: (clusterId: string) => string | undefined;
 }
 
 export const NamespaceContext = createContext<NamespaceContextType | undefined>(undefined);
@@ -293,8 +291,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   const requestedNamespaceScopesRef = useRef<Set<string>>(new Set());
   const previousForegroundNamespacesScopeRef = useRef(namespacesRefreshScope);
   const namespaceMetricsScopeRef = useRef('');
-
-  const getClusterNamespace = workspaceViews.getNamespace;
 
   const [namespaceList, setNamespaceList] = useState<{
     clusterId: string;
@@ -601,7 +597,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       setSelectedNamespace: handleSetSelectedNamespace,
       loadNamespaces,
       refreshNamespaces: loadNamespaces,
-      getClusterNamespace,
     }),
     [
       namespaces,

@@ -63,9 +63,11 @@ diagnostics, and tests.
   before asking the engine to read. The exact page, access decision and
   readiness fingerprint partition results. An in-flight build belongs to its
   observation, generation, source revision and period. Release, replacement
-  and invalidation fence late results. Cancelling one waiter leaves peers
-  running. Results use the domain cache policy and TTL, with an additional
-  limit of 128 entries per generation.
+  and invalidation fence late results. A forced read supersedes prior builds
+  for that exact page. New viewers can join the rebuild. Retired readers
+  may finish for their callers but cannot replace its cached answer.
+  Cancelling one waiter leaves peers running. Results use the domain cache
+  policy and TTL, with an additional limit of 128 entries per generation.
 - `orchestrator.ts` translates renderer demand into leases and reads.
   `refreshRuntime.ts` holds window-local state per cluster. Request intent
   enters through `core/data-access`. Headless callers use
@@ -114,12 +116,19 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   A finite reader can lease the same state without creating another watch.
   Closing a cluster prunes its runtime and the associated scoped store.
 - `ResourceStreamManager` owns socket lifetime, query identities, server
-  acknowledgements and retry on disconnect. The orchestrator applies accepted
-  results only to an active lease. The runtime rejects events from retired
-  owners. Each viewer reads the current answer on attachment.
+  acknowledgements, per-watch diagnostics and retry on disconnect. The
+  orchestrator applies accepted results only to an active lease. The
+  runtime rejects events from retired owners. Each viewer reads the current
+  answer on attachment. Resuming a watch retires any finite read started
+  while the subscription was paused.
+- `clusterAccess.ts` joins permission and namespace scope changes for
+  consumers with retained data. A local projection invalidates pending
+  callbacks synchronously and rechecks access even at the same address.
 - A manual job retires the old delivery identity before asking the backend
-  to rebuild. Only the current job can renew its watch. Resource tables can
-  request a fresh page directly. A permission denial is a settled answer.
+  to rebuild. Even before the first subscription, the job owns a watch that
+  pause or release can retire. Only the current job can renew its watch.
+  Resource tables can request a fresh page directly. A permission denial
+  is a settled answer.
 
 ### Resource-stream protocol
 
@@ -133,6 +142,8 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   result from a different query ID or an older sequence is ignored.
 - The Cost report has a changes-only watch on its node inputs. That observer
   receives clock notifications without building or sending a node table.
+  After a delivery gap the next acknowledgement invalidates those inputs
+  once, subject to the report's normal recalculation interval.
 
 ## Behavior classes
 

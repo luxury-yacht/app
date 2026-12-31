@@ -16,6 +16,7 @@ import {
 import { getPreference, subscribePreference } from '@/core/settings/appPreferences';
 import { compareUtf16Strings } from '@/shared/utils/sort';
 import { fetchSnapshot, type Snapshot, setMetricsActive, waitForManualRefresh } from './client';
+import { onClusterAccessChange } from './clusterAccess';
 import { clusterReadiness } from './clusterReadiness';
 import { describeScopeForLog, parseClusterScope } from './clusterScope';
 import { registerDefaultRefreshDomains } from './domainRegistrations';
@@ -38,15 +39,14 @@ import {
   type RefreshDemand,
 } from './refreshRuntime';
 import { normalizeRefreshDomainScope } from './scopeNormalization';
-import { buildClusterRefreshScope, tryParseRefreshScope } from './scopeSelector';
+import { tryParseRefreshScope } from './scopeSelector';
 import { mergePollingListPayload } from './snapshotMerge';
 import {
   type DomainSnapshotState,
-  getRefreshState,
   getScopedDomainState,
   markPendingRequest,
   resetAllScopedDomainStates,
-  resetPermissionDeniedScopedDomainStates,
+  resetClusterSnapshots,
   resetScopedDomainState,
   setScopedDomainState,
 } from './store';
@@ -167,8 +167,7 @@ class RefreshOrchestrator {
     });
     eventBus.on('cluster:auth:failed', this.handleClusterAuthFailed);
     eventBus.on('cluster:auth:recovered', this.handleClusterAuthRecovered);
-    eventBus.on('cluster:scope-changed', this.handleClusterScopeChanged);
-    eventBus.on('cluster:permissions-changed', this.handleClusterScopeChanged);
+    onClusterAccessChange(this.handleClusterScopeChanged);
     clusterReadiness.onBecameServiceable((clusterId) =>
       this.handleClusterBecameServiceable(clusterId)
     );
@@ -715,6 +714,8 @@ class RefreshOrchestrator {
     }
     this.clearTimer(runtime.takeStreamStartRetry(domain, scope));
 
+    // A read started while paused must not overwrite a resumed subscription.
+    this.cancelInFlightForScopedDomain(domain, scope);
     const startPromise = streaming.start(scope, correlationId);
     runtime.beginStreamingStart(domain, scope, startPromise);
 
@@ -916,7 +917,7 @@ class RefreshOrchestrator {
     // set, so snapshot/stream scopes that carry retained data but no polling lease — e.g.
     // cluster-events, polling disabled — are cleaned up too. forEachScopedDomain only sees
     // enabled leases, so it would leave those orphaned for a closed cluster.
-    this.resetScopedStatesForRemovedClusters(connected);
+    resetClusterSnapshots((id) => !connected.has(id));
     this.errorNotifier.clearRemovedClusters(connected);
     Array.from(this.clusterRuntimes.entries()).forEach(([clusterId, runtime]) => {
       if (connected.has(clusterId)) {
@@ -934,21 +935,6 @@ class RefreshOrchestrator {
       eventBus.emit('refresh:cluster-pruned', { clusterId });
     });
     this.updateMetricsDemand();
-  }
-
-  // resetScopedStatesForRemovedClusters clears the global scoped-domain state of every scope
-  // whose cluster is absent from the connected set. A scope with no cluster id belongs to
-  // the coordinator runtime (not a cluster) and is left untouched.
-  private resetScopedStatesForRemovedClusters(connected: Set<string>): void {
-    const { scopedDomainEntries } = getRefreshState();
-    (Object.keys(scopedDomainEntries) as RefreshDomain[]).forEach((domain) => {
-      (scopedDomainEntries[domain] ?? []).forEach(([scope]) => {
-        const { clusterId } = parseClusterScope(scope);
-        if (clusterId && !connected.has(clusterId)) {
-          resetScopedDomainState(domain, scope);
-        }
-      });
-    });
   }
 
   // Only an exact result subscription can have a server refresh interval.
@@ -1044,13 +1030,15 @@ class RefreshOrchestrator {
     if (!manual) {
       await Promise.resolve();
     }
-    if (manual && !(await this.rebuildPage(domain, scope, runtime, options))) {
+    if (manual && !(await this.rebuildPage(domain, scope, streaming, runtime, options))) {
       return;
     }
     if (!this.isRuntimeCurrent(runtime) || !this.shouldStreamScope(domain, scope)) {
       return;
     }
-    await this.startStreamingScope(domain, scope, streaming, options.correlationId);
+    if (!manual) {
+      await this.startStreamingScope(domain, scope, streaming, options.correlationId);
+    }
     if (!this.isRuntimeCurrent(runtime)) {
       return;
     }
@@ -1071,16 +1059,20 @@ class RefreshOrchestrator {
   private async rebuildPage(
     domain: Exclude<RefreshDomain, 'container-logs'>,
     scope: string,
+    streaming: StreamingRegistration,
     runtime: ClusterRefreshRuntime,
     options: DomainFetchOptions
   ): Promise<boolean> {
     const renew = resourceStreamManager.fence(domain, scope, options.correlationId);
+    // Attach the reserved watch to the runtime so pause and last release
+    // retire the job even before its first result.
+    await this.startStreamingScope(domain, scope, streaming, options.correlationId);
     try {
       if (!isResourceStreamDomain(domain)) {
         await waitForManualRefresh(domain, scope, options.signal, options.correlationId);
       }
     } catch (error) {
-      if (renew && !renew()) {
+      if (!renew()) {
         return false;
       }
       if (this.isRuntimeCurrent(runtime) && runtime.hasScopedDemand(domain, scope, 'snapshot')) {
@@ -1088,7 +1080,7 @@ class RefreshOrchestrator {
       }
       return false;
     }
-    return renew?.() ?? true;
+    return renew();
   }
 
   private canFetchScope(
@@ -1600,11 +1592,8 @@ class RefreshOrchestrator {
     if (!clusterId) {
       return;
     }
+    resetClusterSnapshots((id) => id === clusterId);
     const runtime = this.clusterRuntimes.get(clusterId);
-    // Namespace lists feed both the sidebar and the local inventory tables.
-    // A retained list belongs to the old scope until its replacement arrives.
-    resetScopedDomainState('namespaces', buildClusterRefreshScope('namespaces', clusterId));
-    resetPermissionDeniedScopedDomainStates(clusterId);
     if (!runtime) {
       return;
     }
@@ -1612,7 +1601,7 @@ class RefreshOrchestrator {
     this.stopRuntimeStreaming(runtime, false);
     runtime.forEachInFlight((details, key) => this.teardownInFlight(runtime, key, details));
     runtime.clearAsyncStreamingBookkeeping();
-    this.resetRuntimePermissionEpoch(runtime);
+    runtime.resetPermissionEpoch();
     runtime.forEachScopedDomain((domain, scope) => {
       this.errorNotifier.clear(domain, scope);
     });

@@ -13,11 +13,6 @@ import type { GridTableFilterRequest } from '@shared/components/tables/hooks/gri
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
 import type { ClusterLifecycleState } from '@/core/contexts/clusterLifecycleState';
 
-import type { DoorbellDomain as DoorbellStreamDomain } from '@/core/refresh/streaming/resourceStreamDomains';
-
-type ResourceStreamHealthStatus = 'healthy' | 'degraded' | 'unhealthy';
-type ResourceStreamConnectionStatus = 'connected' | 'disconnected';
-
 // Event payload types
 export interface AppEvents {
   // Kubeconfig events
@@ -84,16 +79,6 @@ export interface AppEvents {
   /** A manual refresh of `clusterId` began. */
   'refresh:start': { name: string; isManual: boolean; clusterId: string };
   'refresh:complete': { name: string; isManual: boolean; success: boolean; error?: unknown };
-  'refresh:resource-stream-health': {
-    domain: DoorbellStreamDomain;
-    scope: string;
-    status: ResourceStreamHealthStatus;
-    reason: string;
-    connectionStatus: ResourceStreamConnectionStatus;
-    lastMessageAt?: number;
-    lastDeliveryAt?: number;
-  };
-
   // Preference changes are not bus events: subscribe through
   // subscribePreference / usePreference in core/settings.
 

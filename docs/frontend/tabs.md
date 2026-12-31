@@ -78,11 +78,13 @@ tab is inactive.
 Moves (drag or menu) share one lifecycle:
 
 - A new destination window is seeded with the cluster before its renderer
-  starts.
+  starts. The target renderer waits for membership before restoring table
+  layouts, then activates the tab and checkpoints the view before
+  acknowledging.
 - The move carries the source view's navigation, namespace, filters, and docked
-  panels. An existing destination tab is reused and keeps its navigation;
-  incoming docked panels append. Floating panel windows keep position and
-  cluster identity.
+  panels. An existing destination tab keeps its navigation, namespace and
+  table layouts, even when they are defaults. Incoming docked panels append.
+  Floating panel windows keep position and cluster identity.
 - The source view stays until the
   [handoff commits](dockable-panels.md#acknowledged-handoffs). The runtime retains both
   views until then, so moving never disconnects the cluster.

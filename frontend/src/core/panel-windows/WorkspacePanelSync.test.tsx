@@ -15,6 +15,7 @@
 import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 import { panelwindow } from '@/core/backend-api/models';
+import { DEFAULT_NAVIGATION_STATE } from '@/core/navigation/workspaceViews';
 import { makePodSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope } from '@/core/refresh/scopeSelector';
 import { useObjectPanelState } from '@/modules/object-panel/contexts/ObjectPanelStateContext';
@@ -252,7 +253,7 @@ it.each([false, true])(
               clusterId: production.clusterId,
               navigation: obsolete
                 ? { viewType: 'retired', activeNamespaceView: 'retired' }
-                : view.owners().viewState?.getClusterNavigationState(production.clusterId),
+                : DEFAULT_NAVIGATION_STATE,
               sidebar: null,
               tables: {},
             },

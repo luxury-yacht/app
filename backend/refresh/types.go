@@ -20,8 +20,8 @@ type Manager struct {
 	snapshotService SnapshotBuilder
 	metricsPoller   MetricsPoller
 	manualQueue     ManualQueue
-	mu              sync.RWMutex
-	started         bool
+	mu              sync.Mutex
+	stopped         bool
 	// runCancel stops reflectors/metrics/manual queue without requiring callers to hold the parent cancel.
 	runCancel context.CancelFunc
 }
@@ -206,8 +206,8 @@ func NewManager(reg Registry, hub FeedHub, svc SnapshotBuilder, poller MetricsPo
 
 // Start boots the feed hub and captures the metrics poller context once.
 func (m *Manager) Start(ctx context.Context) error {
-	runCtx, started := m.startContext(ctx)
-	if started {
+	runCtx, admitted := m.startContext(ctx)
+	if !admitted {
 		return nil
 	}
 	if m.feedHub != nil {
@@ -223,16 +223,15 @@ func (m *Manager) Start(ctx context.Context) error {
 func (m *Manager) startContext(ctx context.Context) (context.Context, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.started {
-		return nil, true
+	if m.stopped || m.runCancel != nil {
+		return nil, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	m.started = true
 	m.runCancel = cancel
-	return runCtx, false
+	return runCtx, true
 }
 
 func (m *Manager) startMetricsPoller(runCtx context.Context) {
@@ -287,14 +286,15 @@ func (m *Manager) SetMetricsInterval(interval time.Duration) {
 	}
 }
 
-// Shutdown terminates running background services.
+// Shutdown retires this generation even if its asynchronous Start has not
+// run yet. The feed already owns workers from registration at that point.
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
-	if !m.started {
+	if m.stopped {
 		m.mu.Unlock()
 		return nil
 	}
-	m.started = false
+	m.stopped = true
 	cancel := m.runCancel
 	m.runCancel = nil
 	m.mu.Unlock()
@@ -305,7 +305,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 
 	var firstErr error
-	if m.metricsPoller != nil {
+	if cancel != nil && m.metricsPoller != nil {
 		if err := m.metricsPoller.Stop(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}

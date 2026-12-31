@@ -27,7 +27,7 @@ func TestClusterViewTransferKeepsRuntimeSelectionAndMovesOnlySourceView(t *testi
 	require.Equal(t, []string{clusterID}, coordinator.WindowClusterIDs("app-b"))
 	require.Error(t, coordinator.CommitClusterViewTransfer("app-a", "app-b", clusterID, "never-begun"))
 	require.Equal(t, []string{clusterID}, coordinator.WindowClusterIDs("app-a"))
-	_, err = coordinator.PanelWorkspaceDirectory().BeginViewTransfer("view-1", "app-a", "app-b", clusterID)
+	_, err = coordinator.PanelWorkspaceDirectory().BeginViewTransfer("view-1", "app-a", "app-b", clusterID, alreadyOpen)
 	require.NoError(t, err)
 	require.NoError(t, coordinator.CommitClusterViewTransfer("app-a", "app-b", clusterID, "view-1"))
 	require.Empty(t, coordinator.WindowClusterIDs("app-a"))

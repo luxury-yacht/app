@@ -91,8 +91,9 @@ func OpenEngine(ctx context.Context, options EngineOptions) (*HeadlessEngine, er
 	preferences := NewPreferencesService(nil, policies.effects(nil, logger), logger)
 	preferences.profile = profile
 	engine := newEngine(engineHost{
-		clock:   options.Clock,
-		signals: signals, logger: logger, isWorkspace: func(string) bool { return true },
+		clock: options.Clock,
+		// Only native windows inherit the open tabs on first observation.
+		signals: signals, logger: logger, isWorkspace: func(string) bool { return false },
 	}, preferences, policies)
 
 	run, cancel := context.WithCancel(ctx)
@@ -135,6 +136,7 @@ type engineHost struct {
 	clock                clock.WithTickerAndDelayedExecution
 	signals              *applicationRuntimeSignals
 	logger               *Logger
+	execDiagnostics      *execDiagnosticStore
 	isWorkspace          func(string) bool
 	migrateFoundClusters func()
 }
@@ -171,6 +173,7 @@ func newEngine(host engineHost, preferences *PreferencesService, policies engine
 	containerLogsPolicy, permissionFetchPolicy := policies.containerLogs, policies.permissions
 	clusterRuntime := newClusterRuntimeManager(ClusterRuntimeManagerDependencies{
 		sessions:            sessions,
+		execDiagnostics:     host.execDiagnostics,
 		DiscoveryRepository: preferences, Logger: host.logger, ContainerLogsPolicy: containerLogsPolicy,
 		Projection: clusterWorkspace, EmitEvent: signals.emitEvent, Context: signals.CtxOrBackground,
 		RateLimitsBridge: policies.rateLimits,
@@ -236,9 +239,6 @@ func newEngine(host engineHost, preferences *PreferencesService, policies engine
 // SelectCluster selects exactly one discovered kubeconfig context. The
 // returned cluster ID scopes reads and subscriptions while it connects.
 func (e *HeadlessEngine) SelectCluster(path, contextName string) (string, error) {
-	if err := e.core.ClusterRuntime.context().Err(); err != nil {
-		return "", err
-	}
 	discovery, err := e.GetKubeconfigs()
 	if err != nil {
 		return "", err
@@ -253,6 +253,9 @@ func (e *HeadlessEngine) SelectCluster(path, contextName string) (string, error)
 			UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{selection.String()},
 		})
 		if result.Error != nil {
+			if err := e.core.ClusterRuntime.context().Err(); err != nil {
+				return "", err
+			}
 			return "", errors.New(result.Error.Message)
 		}
 		return config.ClusterID, nil

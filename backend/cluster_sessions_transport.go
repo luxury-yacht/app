@@ -32,7 +32,6 @@ func (s *clusterSessions) transportFailed(id string, source kubernetes.Interface
 		state.pending == 0 && now.Sub(state.lastRebuild) >= config.ClusterTransportRebuildCooldown
 	if shouldRebuild {
 		state.pending = generation
-		state.lastRebuild = now
 	}
 	s.putLocked(id, session)
 	return shouldRebuild
@@ -52,6 +51,19 @@ func (s *clusterSessions) ownsTransportRebuild(intent ClusterRuntimeIntent) bool
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return intent.Generation != 0 && s.byID[intent.ClusterID].transport.pending == intent.Generation
+}
+
+// Charge the cooldown only once the cluster slot has admitted this attempt.
+func (s *clusterSessions) startTransportRebuild(intent ClusterRuntimeIntent) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.byID[intent.ClusterID]
+	if intent.Generation == 0 || session.transport.pending != intent.Generation {
+		return false
+	}
+	session.transport.lastRebuild = s.timeSource().Now()
+	s.putLocked(intent.ClusterID, session)
+	return true
 }
 
 // A queued recovery can run after a tab closes and reopens. Only the

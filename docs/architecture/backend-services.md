@@ -36,8 +36,11 @@ for lifecycle timers, heartbeat and diagnostics. Kubernetes request deadlines
 remain tied to their contexts.
 
 Use `GetKubeconfigs` for discovery. Opening a profile never reconnects its
-saved selection. Select an explicit path and context with `SelectCluster`, or
-apply a complete window selection with `ApplyClusterWorkspace`. Membership
+saved selection. Select an explicit path and context with `SelectCluster`
+in the `headless` window, or apply a complete selection to a named window
+with `ApplyClusterWorkspace`. Selection updates require `WindowID`. A headless
+window acquires tabs only through explicit selection. Reading its status
+or changing visibility cannot retain another window's tabs. Membership
 can commit before Kubernetes clients are ready. Read projected status with
 `GetClusterWorkspaceStateForWindow` and access the authoritative window
 revision through `WorkspaceDirectory`.

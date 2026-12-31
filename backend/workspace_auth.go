@@ -12,7 +12,8 @@ func (a *WorkspaceCoordinator) dispatchClusterAuthMutation(intent ClusterRuntime
 	reason := fmt.Sprintf("cluster-auth-%s:%s", command.mutation, a.clusterRuntime.clusterLabelForID(command.clusterID))
 	a.runSelectionWorkInBackground(reason, func() error {
 		return a.clusterRuntime.runQueuedClusterOperation(a.CtxOrBackground(), command.clusterID, func(opCtx context.Context) error {
-			if !a.clusterRuntimeIntentIsCurrent(intent) {
+			client := a.clusterRuntime.clusterClientsForID(command.clusterID)
+			if intent.authManager == nil || client == nil || client.authManager != intent.authManager || !a.clusterRuntimeIntentIsCurrent(intent) {
 				return nil
 			}
 			return a.executeClusterAuthMutation(opCtx, command)

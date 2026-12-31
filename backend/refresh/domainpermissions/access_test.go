@@ -91,6 +91,23 @@ func TestRuntimeAccessKeepsOptionalAttentionSourcesWhenAllAreDenied(t *testing.T
 	}
 }
 
+func TestAttentionKeepsReadableNamespacesWhenOneEndpointSliceReviewFails(t *testing.T) {
+	const group, resource = "discovery.k8s.io", "endpointslices"
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, r, _, ns string) (bool, error) {
+		if ns == "prod" && r == resource {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, r string) bool { return r == resource })
+	decision, err := NewRuntimeAccess().Check(t.Context(), "cluster-attention", checker)
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	require.True(t, decision.AllowedResources.AllowsInNamespace(group, resource, "dev"))
+	require.False(t, decision.AllowedResources.AllowsInNamespace(group, resource, "prod"))
+	require.True(t, decision.AllowedResources.UnconfirmedInNamespace(group, resource, "prod"))
+}
+
 // The namespace-helm domain reads Helm releases from the Secrets ingest
 // partitions, so under a namespace scope a per-namespace secrets grant
 // registers it, exactly like namespace-config (docs/architecture/namespace-scope.md).
@@ -238,6 +255,7 @@ func TestBestPracticesUnconfirmedPartitionPreventsFalseDomainDenial(t *testing.T
 func TestRelationshipInputsRequireAGrantInTheSameNamespace(t *testing.T) {
 	for _, tt := range []struct{ domain, primary, group, related string }{
 		{"namespace-network", "services", "discovery.k8s.io", "endpointslices"},
+		{"cluster-attention", "services", "discovery.k8s.io", "endpointslices"},
 		{"namespace-workloads", "deployments", "autoscaling", "horizontalpodautoscalers"},
 	} {
 		t.Run(tt.domain, func(t *testing.T) {

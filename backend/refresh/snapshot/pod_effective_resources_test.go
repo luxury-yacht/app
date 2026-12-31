@@ -23,7 +23,7 @@ func TestPodTotalsMatchWhatKubernetesReserves(t *testing.T) {
 		spec.NodeName = "node-1"
 		return projectPodAggregate(&corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "team-a"}, Spec: spec, Status: corev1.PodStatus{Phase: phase},
-		}, PodOwnerSources{})
+		}, nil)
 	}
 	pods := []streamrows.PodAggregate{
 		pod("migrates-first", corev1.PodRunning, corev1.PodSpec{

@@ -27,7 +27,6 @@ import { useWorkspaceViews } from '@/core/navigation/useWorkspaceViews';
 import {
   type ClusterNavigationTarget,
   clusterView,
-  type NavigationTabState,
   resolveNavigationWorkspace,
   workspaceViews,
 } from '@/core/navigation/workspaceViews';
@@ -65,9 +64,6 @@ interface NavigationStateContextType {
   navigateToNamespace: () => void;
   onNamespaceSelect: (namespace: string) => void;
   onClusterObjectsClick: () => void;
-
-  // Read another tab without activating it.
-  getClusterNavigationState: (clusterId: string) => NavigationTabState;
 }
 
 const NavigationStateContext = createContext<NavigationStateContextType | undefined>(undefined);
@@ -191,7 +187,6 @@ const NavigationStateProvider: React.FC<NavigationStateProviderProps> = ({ child
       navigateToNamespace,
       onNamespaceSelect,
       onClusterObjectsClick,
-      getClusterNavigationState: workspaceViews.getNavigation,
     }),
     [
       viewType,

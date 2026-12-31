@@ -78,9 +78,10 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 				app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
 				app.Workspace.ReleaseWorkspaceWindow("workspace-1")
 			case "move-cluster", "cancel-move":
-				_, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"))
+				var alreadyOpen bool
+				alreadyOpen, err = app.Workspace.StageClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"))
 				if err == nil && action == "move-cluster" {
-					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired")); err == nil {
+					if _, err = app.Workspace.PanelWorkspaceDirectory().BeginViewTransfer("move-cluster", "workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"), alreadyOpen); err == nil {
 						err = app.Workspace.CommitClusterViewTransfer("workspace-1", "workspace-2", clusterIDOf("/tmp/config:expired"), "move-cluster")
 					}
 				} else if err == nil {

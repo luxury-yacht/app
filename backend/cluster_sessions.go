@@ -80,7 +80,13 @@ func (s *clusterSessions) setClientLocked(id string, clients *clusterClients) {
 	session := s.byID[id]
 	if session.clients != clients {
 		session.rules = nil
-		session.transport = transportFailureState{}
+		// Failures belong to the issuing client. The cooldown of a rebuild
+		// that actually ran belongs to the open tab, including its replacement.
+		transport := transportFailureState{}
+		if clients != nil && session.clients != nil {
+			transport.lastRebuild = session.transport.lastRebuild
+		}
+		session.transport = transport
 	}
 	session.clients = clients
 	s.workspaceRevision.Add(1)

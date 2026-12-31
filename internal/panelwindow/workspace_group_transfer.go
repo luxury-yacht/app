@@ -75,7 +75,7 @@ func (d *WorkspaceDirectory) BeginGroupTransfer(transfer GroupTransfer, reservat
 // group, order, and activation, appended after the target's existing tabs. It
 // returns the moving groups so the target knows what it will reconstruct. A
 // view without panels records an empty move that still commits.
-func (d *WorkspaceDirectory) BeginViewTransfer(transferID, source, target, clusterID string, reservations ...*WorkspaceReservation) ([]WorkspaceGroup, error) {
+func (d *WorkspaceDirectory) BeginViewTransfer(transferID, source, target, clusterID string, targetAlreadyOpen bool, reservations ...*WorkspaceReservation) ([]WorkspaceGroup, error) {
 	if transferID == "" || source == "" || target == "" || source == target || clusterID == "" {
 		return nil, fmt.Errorf("view transfer requires transfer, cluster, and distinct window identity")
 	}
@@ -106,7 +106,7 @@ func (d *WorkspaceDirectory) BeginViewTransfer(transferID, source, target, clust
 	if d.viewMoves == nil {
 		d.viewMoves = make(map[string]viewMove)
 	}
-	d.viewMoves[transferID] = viewMove{source, target, clusterID}
+	d.viewMoves[transferID] = viewMove{source, target, clusterID, targetAlreadyOpen}
 	d.revision++
 	return viewGroups(clusterID, moving), nil
 }
@@ -240,6 +240,9 @@ func (d *WorkspaceDirectory) validateGroupTransferSourceLocked(source string, ne
 func (d *WorkspaceDirectory) CommitGroupTransfer(transferID string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if _, movingView := d.viewMoves[transferID]; movingView {
+		return fmt.Errorf("cluster view transfer requires a view commit")
+	}
 	return d.commitGroupTransferLocked(transferID)
 }
 func (d *WorkspaceDirectory) commitGroupTransferLocked(transferID string) error {

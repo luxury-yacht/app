@@ -26,7 +26,7 @@ func (a *WorkspaceCoordinator) rebuildClusterTransport(intent ClusterRuntimeInte
 	defer func() { a.clusterRuntime.finishTransportRebuild(intent, started) }()
 
 	if err := a.clusterRuntime.runBackgroundClusterOperation(a.CtxOrBackground(), clusterID, func(opCtx context.Context) error {
-		if !a.clusterRuntime.ownsTransportRebuild(intent) {
+		if !a.clusterRuntime.startTransportRebuild(intent) {
 			return nil
 		}
 		started = true

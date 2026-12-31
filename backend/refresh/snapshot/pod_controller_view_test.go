@@ -102,6 +102,20 @@ func TestRestoredPodDropsRelationshipWhenSourcePermissionIsLost(t *testing.T) {
 	require.Equal(t, "ReplicaSet", rows[0].(PodSummary).OwnerKind)
 }
 
+func TestListOnlyOverviewRejectsRecreatedReplicaSet(t *testing.T) {
+	pod, rs := controllerTestPod(), controllerTestReplicaSet()
+	pod.OwnerReferences[0].UID = "original"
+	rs.UID = "replacement"
+	read := func() string {
+		aggregates, _ := projectClusterOverviewPods([]*corev1.Pod{pod}, []*appsv1.ReplicaSet{rs})
+		require.Len(t, aggregates, 1)
+		return aggregates[0].WorkloadKind
+	}
+	require.Empty(t, read())
+	rs.UID = "original"
+	require.Equal(t, "Deployment", read())
+}
+
 // Feed the same derivation as production from the static ReplicaSet fixtures
 // used in projection benchmarks and tests without a running manager.
 func fixturePodProjector(meta ClusterMeta, sources PodOwnerSources) ingest.ProjectFunc {

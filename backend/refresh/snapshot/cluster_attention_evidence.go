@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strings"
@@ -19,8 +20,26 @@ func sortedAttentionWindow(rows []AttentionFinding) []AttentionFinding {
 	return window
 }
 
-func attentionFilterUnavailableCauses(row AttentionFinding, unavailable map[schema.GroupResource]bool) (AttentionFinding, bool) {
-	eventsDenied, slicesDenied := unavailable[EventGVR.GroupResource()], unavailable[EndpointSliceGVR.GroupResource()]
+type unavailableSource func(schema.GroupResource, string) bool
+
+// Only the fixed sources belong to the table's permission policy. The catalog
+// gates its own kinds, including CRDs with the same name as a built-in kind.
+func attentionSourceUnavailable(ctx context.Context, sources []typedTableResourceSource) unavailableSource {
+	ready := withTypedTableResourceReadiness(ctx, clusterAttentionDomainName, sources)
+	visible := tableVisibility(ctx, clusterAttentionDomainName, ready)
+	kinds := make(map[schema.GroupResource]string, len(sources))
+	for _, source := range sources {
+		kinds[schema.GroupResource{Group: source.Group, Resource: source.Resource}] = source.Kind
+	}
+	return func(resource schema.GroupResource, namespace string) bool {
+		kind, fixed := kinds[resource]
+		return fixed && !visible(kind, namespace)
+	}
+}
+
+func attentionFilterUnavailableCauses(row AttentionFinding, unavailable unavailableSource) (AttentionFinding, bool) {
+	eventsDenied := unavailable(EventGVR.GroupResource(), row.Ref.Namespace)
+	slicesDenied := unavailable(EndpointSliceGVR.GroupResource(), row.Ref.Namespace)
 	if !eventsDenied && !slicesDenied {
 		return row, false
 	}

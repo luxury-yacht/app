@@ -128,7 +128,7 @@ func TestRemainingWorkloadSummariesCarryCanonicalResourceRefs(t *testing.T) {
 		)
 		row := buildStandalonePodSummaryFromRows(
 			podRow,
-			projectPodAggregate(object, PodOwnerSources{}),
+			projectPodAggregate(object, nil),
 			nil,
 		)
 		require.Equal(t, pods.BuildResourceModel("cluster-a", object).Ref, row.Ref)

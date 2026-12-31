@@ -130,6 +130,7 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 	var savedData *savedDataMigration
 	engine := newEngine(engineHost{
 		signals: signals, logger: appLogs.Logger(), isWorkspace: isWorkspaceWindow,
+		execDiagnostics:      &execDiagnosticStore{},
 		migrateFoundClusters: func() { savedData.convertFoundClusters() },
 	}, preferences, policies)
 	savedData = &savedDataMigration{

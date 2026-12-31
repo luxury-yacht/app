@@ -171,6 +171,16 @@ describe('query subscription lifetime', () => {
     expect(manager.getHealthSnapshot(domain, beta)).toBeNull();
   });
 
+  it('forgets retired query scopes while another cluster keeps the socket open', () => {
+    const socket = connect(alpha, beta);
+    socket.answer(socket.watches(alpha)[0], 'ACK');
+    socket.answer(socket.watches(beta)[0], 'ACK');
+    expect(manager.isHealthy(domain, alpha)).toBe(true);
+    manager.stop(domain, alpha);
+    expect(manager.getHealthSnapshot(domain, alpha)).toBeNull();
+    expect(manager.isHealthy(domain, beta)).toBe(true);
+  });
+
   it('recovers only the unacknowledged scope and withdraws a scheduled retry on release', async () => {
     const socket = connect(alpha, beta);
     const [peer] = socket.watches(beta);
@@ -295,6 +305,28 @@ describe('query transport recovery', () => {
     const current = sockets[1];
     current.onopen?.();
     expect(current.watches(alpha)[0]).toMatchObject({ fresh: true });
+  });
+
+  it('invalidates changes-only inputs once when a replacement watch covers a delivery gap', async () => {
+    const report = vi.fn();
+    const release = manager.observeInputs(domain, alpha, report);
+    const socket = connect();
+    const [first] = socket.watches(alpha);
+    socket.answer(first, 'ACK');
+    expect(report).not.toHaveBeenCalled();
+    socket.onclose?.();
+    await vi.advanceTimersByTimeAsync(2000);
+    const replacement = sockets[1];
+    replacement.onopen?.();
+    const [second] = replacement.watches(alpha);
+    replacement.answer(second, 'ACK');
+    replacement.answer(second, 'ACK');
+    expect(report).toHaveBeenCalledOnce();
+    replacement.answer(second, 'COMPLETE');
+    await vi.advanceTimersByTimeAsync(1000);
+    replacement.answer(replacement.watches(alpha)[1], 'ACK');
+    expect(report).toHaveBeenCalledTimes(2);
+    release();
   });
 
   it('does not let an input-only subscription replace, fail or cancel a full-page watch', async () => {

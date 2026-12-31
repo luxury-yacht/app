@@ -45,7 +45,7 @@ if (appElement) {
     } catch (error) {
       // A page that failed to start cannot answer either, and a workspace
       // switch that is waiting for this window to load should stop waiting.
-      void startRendererPage(getWindowIdentity());
+      void startRendererPage(getWindowIdentity()).catch(() => undefined);
       void AcknowledgeNamedWorkspaceRestore(
         getWindowIdentity(),
         'The window could not start.'

@@ -40,7 +40,9 @@ func TestOpenClusterWindowPreservesSourceAndSharedPanels(t *testing.T) {
 			require.NotEmpty(t, target)
 			require.ElementsMatch(t, []string{source, target}, registry.lifecycle.Names())
 			require.Equal(t, clusters, backend.WindowClusterIDs(source))
-			require.Equal(t, before, registry.workspace.Snapshot("cluster-1"))
+			after := registry.workspace.Snapshot("cluster-1")
+			require.Greater(t, after.Revision, before.Revision, "the new window joined the cluster")
+			require.Equal(t, before.Panels, after.Panels)
 			require.Empty(t, registry.clusterTransfers.pending, "opening another view must not leave a pending transfer")
 		})
 	}

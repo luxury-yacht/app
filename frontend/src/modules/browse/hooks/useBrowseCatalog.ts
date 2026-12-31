@@ -42,10 +42,15 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { type DataRequestReason, requestRefreshDomainState } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import { useRefreshScopedDomain } from '@/core/refresh';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import { useCatalogDiagnostics } from '@/core/refresh/diagnostics/useCatalogDiagnostics';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
-import { type RefreshFailure, refreshFailureOf } from '@/core/refresh/refreshFailure';
+import {
+  isPermissionDenied,
+  type RefreshFailure,
+  refreshFailureOf,
+} from '@/core/refresh/refreshFailure';
 import type {
   CatalogItem,
   CatalogSnapshotPayload,
@@ -420,11 +425,7 @@ export function useBrowseCatalog({
     ]
   );
   const { catalogScope, metadataScope, metadataUsesActiveScope } = plan;
-  // Like typed resource queries, reset structural scope changes before commit:
-  // an effect would let the table cache the previous rows under the new view.
-  const [appliedScopeIdentity, setAppliedScopeIdentity] = useState(plan.scopeIdentityKey);
-  if (appliedScopeIdentity !== plan.scopeIdentityKey) {
-    setAppliedScopeIdentity(plan.scopeIdentityKey);
+  const discardPage = useCallback(() => {
     setItems([]);
     setHasLoadedOnce(false);
     setTotalCount(0);
@@ -432,6 +433,23 @@ export function useBrowseCatalog({
     setTotalIsExact(true);
     setAvailableNamespaces([]);
     setActivePage(null);
+  }, []);
+  const discardAccess = useCallback(() => {
+    discardPage();
+    itemsRef.current = [];
+    hasLoadedOnceRef.current = false;
+    lastFilterOptionsRef.current = null;
+    currentPageTokenRef.current = null;
+    resetPage();
+  }, [discardPage, resetPage]);
+
+  // Like typed resource queries, reset structural scope changes before commit:
+  // an effect would let the table cache the previous rows under the new view.
+  const [appliedScopeIdentity, setAppliedScopeIdentity] = useState(plan.scopeIdentityKey);
+  if (appliedScopeIdentity !== plan.scopeIdentityKey) {
+    setAppliedScopeIdentity(plan.scopeIdentityKey);
+    discardPage();
+    setQueryError(null);
     setDebouncedSearch(search);
   }
   const activeSort = catalogSortScope(sort);
@@ -513,6 +531,17 @@ export function useBrowseCatalog({
     [pageLimit, publishPage]
   );
 
+  const applyFailure = useCallback(
+    (failure: RefreshFailure) => {
+      // Transient failures can keep stale rows. A denial revokes them.
+      if (isPermissionDenied(failure)) {
+        discardAccess();
+      }
+      setQueryError(failure);
+    },
+    [discardAccess]
+  );
+
   const applyPageResult = useCallback(
     (
       result: QueryPageRequestResult,
@@ -524,9 +553,7 @@ export function useBrowseCatalog({
       const outcome = classifyPageResult(result);
       switch (outcome.kind) {
         case 'failed':
-          // The refresh layer already reported it; the current page stays
-          // and Browse shows the failure.
-          setQueryError(outcome.failure);
+          applyFailure(outcome.failure);
           return 'landed';
         case 'warmup':
         case 'rebuilding':
@@ -551,7 +578,7 @@ export function useBrowseCatalog({
           return isCatalogLoading(outcome.payload) ? 'warmup' : 'landed';
       }
     },
-    [applyPage, resetPage]
+    [applyPage, applyFailure, resetPage]
   );
 
   const settlePageRequest = useCallback((seq: number) => {
@@ -571,6 +598,16 @@ export function useBrowseCatalog({
       warmupRetryRef.current = null;
     }
   }, []);
+
+  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
+    pageRequestSeqRef.current++;
+    cancelPage();
+    requestedQueryRef.current = null;
+    userPageRequestInFlightRef.current = false;
+    setIsRequestingMore(false);
+    setQueryError(null);
+    discardAccess();
+  });
 
   const followPage = useCallback(
     (seq: number, action: 'warmup' | 'cursor') => {
@@ -664,7 +701,7 @@ export function useBrowseCatalog({
               source: 'useBrowseCatalog',
               clusterId,
             });
-            setQueryError(refreshFailureOf(error));
+            applyFailure(refreshFailureOf(error));
           },
           onSettled: () => settlePageRequest(seq),
         }
@@ -672,6 +709,7 @@ export function useBrowseCatalog({
     },
     [
       applyPageResult,
+      applyFailure,
       pageLimit,
       queryFilters,
       sort,
@@ -766,7 +804,7 @@ export function useBrowseCatalog({
       requestedQueryRef.current = null;
       return;
     }
-    if (!liveReady || requestedQueryRef.current === catalogScope) {
+    if (!liveReady || !hasCurrentAccess() || requestedQueryRef.current === catalogScope) {
       return;
     }
     requestedQueryRef.current = catalogScope;
@@ -793,7 +831,15 @@ export function useBrowseCatalog({
     }
 
     reReadCurrentPageRef.current('user');
-  }, [cancelPage, catalogScope, enabled, liveReady, plan.scopeIdentityKey, resetPage]);
+  }, [
+    hasCurrentAccess,
+    cancelPage,
+    catalogScope,
+    enabled,
+    liveReady,
+    plan.scopeIdentityKey,
+    resetPage,
+  ]);
 
   // Returning to the same search while debounce was pending need not load
   // a first page, but it may have delayed an exact focus request.
@@ -842,11 +888,13 @@ export function useBrowseCatalog({
   // them mid-interaction). A real payload always wins, including a genuinely
   // empty one; the ref clears on structural scope changes (see the reset
   // effect) so cluster/namespace switches never leak stale options.
-  const filterOptionsPayload = selectFilterOptionsPayload(
-    metadataUsesActiveScope,
-    activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null,
-    metadata.payload
-  );
+  const filterOptionsPayload = isPermissionDenied(queryError)
+    ? null
+    : selectFilterOptionsPayload(
+        metadataUsesActiveScope,
+        activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null,
+        metadata.payload
+      );
   // A saved filter may name a kind that a loading catalog does not list yet.
   const filterOptionsResolved = Boolean(
     filterOptionsPayload && !isCatalogLoading(filterOptionsPayload)

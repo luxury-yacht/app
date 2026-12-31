@@ -14,10 +14,6 @@ import (
 
 const podOwnerKeyIndexName = "pods:owner-key"
 
-type podWorkloadsIndexReader interface {
-	RowsByIndex(gvr schema.GroupVersionResource, indexName string, values []string) []interface{}
-}
-
 // Changes to Pod facts advance the revision used by each aggregate domain.
 type podAggregateIngestSource interface {
 	FactRows(gvr schema.GroupVersionResource) []observation.Value
@@ -53,7 +49,7 @@ func workloadOwnerPodRowsFromIngest(source podWorkloadsIngestSource, ownRows []W
 		if row.Ref.Kind == podres.Identity.Kind || !visible(podres.Identity.Kind, row.Ref.Namespace) {
 			continue
 		}
-		owners[workloadOwnerKey(row.Ref.Kind, row.Ref.Namespace, row.Ref.Name)] = struct{}{}
+		owners[workloadRowOwnerKey(row)] = struct{}{}
 	}
 	if len(owners) == 0 {
 		return nil, nil
@@ -63,12 +59,7 @@ func workloadOwnerPodRowsFromIngest(source podWorkloadsIngestSource, ownRows []W
 		ownerKeys = append(ownerKeys, owner)
 	}
 	sort.Strings(ownerKeys)
-	var bundles []interface{}
-	if indexed, ok := source.(podWorkloadsIndexReader); ok {
-		bundles = indexed.RowsByIndex(PodGVR, podOwnerKeyIndexName, ownerKeys)
-	} else {
-		bundles = source.Rows(PodGVR)
-	}
+	bundles := source.RowsByIndex(PodGVR, podOwnerKeyIndexName, ownerKeys)
 	return podRowsFromBundles(bundles, func(aggregate streamrows.PodAggregate) bool {
 		_, included := owners[aggregate.OwnerKey]
 		return included

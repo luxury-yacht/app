@@ -44,7 +44,8 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
   keeps it in process memory. Native close drops the window and releases its
   cluster views. Keep credentials, rows, drafts and session content out of it.
 - A replacement page withdraws readiness and retires the previous writer
-  before reading its descriptor. A renderer may select clusters during
+  before reading its descriptor. If withdrawal fails, page startup stops
+  before any descriptor read. A renderer may select clusters during
   bootstrap. The selection coordinator rechecks the page after queueing and
   commits membership in the directory. A renderer cannot add members with a
   navigation edit or a panel arrangement.

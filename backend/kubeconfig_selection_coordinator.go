@@ -111,6 +111,7 @@ func (a *WorkspaceCoordinator) runSelectionMutationWithQueuePolicy(
 	finishDrain := a.beginSelectionMutationDrain()
 	defer finishDrain()
 
+	host := a.CtxOrBackground()
 	requestStarted := time.Now()
 	a.selectionDiagnosticsEnqueue()
 
@@ -131,6 +132,16 @@ func (a *WorkspaceCoordinator) runSelectionMutationWithQueuePolicy(
 	a.selectionWaiting.Add(-1)
 	queueWait := time.Since(requestStarted)
 	defer a.selectionMutationMu.Unlock()
+
+	// Shutdown can overtake a command while it waits. Do not commit a new
+	// membership or persist it to the retired host's profile.
+	if err := host.Err(); err != nil {
+		a.selectionDiagnosticsFinalize(selectionMutationSample{
+			queueMs: queueWait.Milliseconds(), totalMs: time.Since(requestStarted).Milliseconds(),
+			reason: reason, canceled: true,
+		})
+		return err
+	}
 
 	// Skip only for a newer replacement. Generations also advance for tab
 	// changes ahead in the queue, which say nothing about this command.

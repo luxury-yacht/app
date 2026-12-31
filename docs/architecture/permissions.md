@@ -53,8 +53,8 @@ handling of a denial:
 - Background revalidation skips a busy cluster; it never cancels foreground work.
 - An unchanged construction error is reported once per stage and generation. That never
   suppresses the rebuild attempts.
-- `cluster:permissions:changed` clears only that cluster's frontend denials and asks its
-  recorded checks again. An edited kubeconfig sends it too, because its account can be
+- `cluster:permissions:changed` clears that cluster's frontend snapshots and
+  permission decisions and asks its recorded checks again. An edited kubeconfig sends it too, because its account can be
   another one. Never record an answer that was on its way when it arrived.
 - Every window has its own permission store. App and panel windows attach theirs with
   `useActivePermissionCluster`, even before the cluster connects, or they hear of no

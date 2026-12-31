@@ -77,6 +77,7 @@ func newClusterRuntimeTestFixture(t testing.TB, reporters ...sentryreporting.Rep
 	projection := newClusterWorkspaceProjection(sessions)
 	clusterRuntime := newClusterRuntimeManager(ClusterRuntimeManagerDependencies{
 		sessions:            sessions,
+		execDiagnostics:     &execDiagnosticStore{},
 		DiscoveryRepository: preferences, Logger: base.AppLogs.Logger(),
 		ContainerLogsPolicy: containerLogsPolicy, Projection: projection,
 		EmitEvent: base.signals.emitEvent, Context: base.signals.CtxOrBackground,
