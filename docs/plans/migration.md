@@ -401,3 +401,34 @@ bindings, vet, staticcheck, the full Go race suite, Biome, TypeScript, Vitest,
 Knip and Trivy. Both the prerelease and coverage runs passed 6,259 frontend
 tests in 582 files. The opt-in Logs benchmark was skipped. Biome changed no
 files. Trivy found no high or critical issues in the dependency manifests.
+
+## Deployment figures and returning to page one
+
+This pass starts at `b374578d`. The [producer inventory](../architecture/large-data-producers.md)
+and [table modes](../architecture/large-data.md#table-modes) still apply. Only
+the Previous action changes the page address. Typed grids and Browse share the
+rule, including the catalog pages used for custom resources. The two direct
+detail readers have no Previous control. Bounded tables, query limits, sort,
+filters, row identities, selection, export and actions are unchanged.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Restricted Deployment figures | Passed | A [simulated access review](../../backend/refresh/snapshot/permission_recovery_test.go) denies only ReplicaSet watch. The Deployment remains visible. Before the fix its page reported complete. Now the result identifies the missing source and a Pod-only query stays clear. |
+| Namespace coverage | Passed | The first backend coverage run exposed six summaries for one missing namespace. The [local API tests](../../backend/refresh/system/table_namespace_gaps_test.go) now verify a single summary with or without ReplicaSet access, plus a separate ReplicaSet gap confined to one namespace and the affected kinds. |
+| Previous and live inserts | Passed | The [typed query test](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) supplies pages through the renderer harness. A simulated insert was skipped on return to page one. The corrected request has no cursor and still uses the backend cursor from page three to two. [Browse tests](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) cover live inserts and failed navigation. |
+| Native Workloads | Passed | In the macOS Wails window an account with ReplicaSet list and no watch saw the running Deployment and a notice explaining the restart, CPU and memory gaps. The administrator saw no notice. Granting watch and refreshing access through a namespace scope change cleared it for the reader. This verified the notice and recovery. We did not measure live CPU or memory values. |
+| Native paging | Passed | After an empty search, a filtered Pods table showed 112 results. Inserting a leading Pod while on page two kept the current first row stable. Previous showed the new row first and 113 results. A second insert on page two of Workloads returned first with 114 results. |
+| Isolation and cleanup | Passed | Wails MCP drove both native builds with an isolated home and two contexts on one temporary Kind cluster. Both processes exited. The cluster, profile, binaries and new caches were removed. The original inventory matched. |
+| Review and release guidance | Passed | The branch checklist follows the [resource stream protocol](../architecture/refresh-system.md#resource-stream-protocol). The previous pending notes were identical to the v2.15.2 tag. The [new notes](../release/pending.md) cover the user-facing changes since that release. |
+
+Both coverage tasks passed on the final code. The two affected Go files
+covered 300 of 330 statements (90.91%). The three frontend files covered
+578 of 611 (94.60%). Across the migration from `bcffc024` the same measure
+was 16,244 of 18,948 (85.73%) in Go and 6,781 of 7,197 (94.22%) in the
+frontend. Local complexity checks found no changed production function above
+12. The unchanged `workloadTableQueryAdapter` scored 13. There was no open
+pull request for `rewrite` to check for remote Sonar results.
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including the Go
+race suite, TypeScript, 6,259 frontend tests in 582 files, Knip and Trivy.
+The opt-in Logs benchmark was skipped. Biome applied no edits.

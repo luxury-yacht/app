@@ -35,7 +35,8 @@ scoped `AGENTS.md`. Also look for:
   parity test;
 - auth, recovery, operations, streams, or cleanup that reaches beyond the affected cluster;
 - a refresh domain whose metadata, timing, registration, diagnostics, and tests disagree;
-- rows, totals, or page metadata carried on a resource stream, which may only signal a change;
+- a [resource stream](../../../docs/architecture/refresh-system.md#resource-stream-protocol)
+  that sends row deltas, omits page metadata, or applies a result to a different query;
 - links or navigation rebuilt from a kind and name instead of `ResourceLink.ref`;
 - a denied domain that disappears or reads as an empty success. What is left out on purpose and
   what stays visible with a reason is in

@@ -19,6 +19,7 @@ type typedTableResourceSource struct {
 	Resource   string
 	State      typedTableResourceState
 	QueryKinds []string
+	Impact     string
 }
 
 type typedTableResourceState uint8
@@ -203,7 +204,7 @@ func nameNamespaces(names []string, _ int) string {
 }
 
 func sourceGapIssues(gaps []sourceGap, describe describeNamespaces) []ResourceQueryIssue {
-	wholeNamespaces := missWholeNamespaces(gaps)
+	wholeNamespaces := whollyMissingNamespaces(gaps)
 	var issues []ResourceQueryIssue
 	for _, gap := range gaps {
 		issues = append(issues, gap.issue(wholeNamespaces, describe)...)
@@ -211,25 +212,25 @@ func sourceGapIssues(gaps []sourceGap, describe describeNamespaces) []ResourceQu
 	return issues
 }
 
-// missWholeNamespaces reports whether every source is unreadable in the same
-// namespaces, so the table lists nothing from them. Otherwise the table has
-// some of each namespace, and only a kind can be called missing.
-func missWholeNamespaces(gaps []sourceGap) bool {
+// Only sources that supply rows determine whether entire namespaces are
+// missing. A join may have a separate gap in otherwise visible namespaces.
+func whollyMissingNamespaces(gaps []sourceGap) []string {
 	var missing []string
-	for index, gap := range gaps {
+	for _, gap := range gaps {
+		if !gap.source.listsItsKind() {
+			continue
+		}
 		names, every := gap.coverage.namespacesIn(storeUnreadable)
-		if index == 0 {
-			missing = names
+		if every || len(names) == 0 || (missing != nil && !slices.Equal(names, missing)) {
+			return nil
 		}
-		if every || len(names) == 0 || !slices.Equal(names, missing) || !gap.source.listsItsKind() {
-			return false
-		}
+		missing = names
 	}
-	return len(gaps) > 0
+	return missing
 }
 
 // issue is the source's one issue, or none when nothing is missing.
-func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []ResourceQueryIssue {
+func (g sourceGap) issue(wholeNamespaces []string, describe describeNamespaces) []ResourceQueryIssue {
 	kinds, total := pluralKind(g.source.Kind), len(g.coverage.byNamespace)
 	denied, allDenied := g.coverage.namespacesIn(storeUnreadable)
 	pending, allPending := g.coverage.namespacesIn(storePending)
@@ -250,6 +251,9 @@ func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []Re
 	if len(messages) == 0 {
 		return nil
 	}
+	if g.source.Impact != "" {
+		messages = append(messages, g.source.Impact)
+	}
 
 	summary := kinds + " still loading"
 	if allDenied || len(denied) > 0 {
@@ -258,8 +262,8 @@ func (g sourceGap) issue(wholeNamespaces bool, describe describeNamespaces) []Re
 	return []ResourceQueryIssue{{Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " ")}}
 }
 
-func (g sourceGap) deniedSummary(kinds string, wholeNamespaces bool, denied []string, total int) string {
-	if wholeNamespaces {
+func (g sourceGap) deniedSummary(kinds string, wholeNamespaces, denied []string, total int) string {
+	if len(wholeNamespaces) > 0 && slices.Equal(wholeNamespaces, denied) {
 		return countNamespaces(denied, total) + " not shown"
 	}
 	summary := kinds + " not shown"

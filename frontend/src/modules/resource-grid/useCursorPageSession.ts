@@ -42,6 +42,14 @@ const landingPageIndex = (current: number, landing?: PageLanding): number => {
 export const queryPageStartRank = (page: number, pageSize: number): number =>
   (Math.max(1, Math.floor(page)) - 1) * pageSize;
 
+// A back cursor can skip new rows that sort before the old first row.
+// Keep it for intermediate pages, but open page one from the start.
+export const requestedPageToken = (
+  direction: CursorPageDirection | 'first',
+  pageIndex: number,
+  token?: string | null
+) => (direction === 'previous' && pageIndex === 2 ? null : (token ?? null));
+
 // Both query adapters publish one page at a time. Their request and failure
 // policies differ, but cursors and the footer position have one owner.
 export function useCursorPageSession() {

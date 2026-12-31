@@ -16,6 +16,28 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestWorkloadsReportMissingReplicaSetWatchOnlyForDeploymentFigures(t *testing.T) {
+	reg := domain.New()
+	builder := hpaWorkloadsBuilder(t, nil)
+	builder.includePods = true
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: namespaceWorkloadsDomainName, BuildSnapshot: builder.Build}))
+	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, group, resource, verb, _ string) (bool, error) {
+		return !(group == "apps" && resource == "replicasets" && verb == "watch"), nil
+	})
+	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
+	read := func(kind string) NamespaceWorkloadsSnapshot {
+		page, err := service.Build(t.Context(), namespaceWorkloadsDomainName, "cluster-a|namespace:default?limit=50&kinds="+kind)
+		require.NoError(t, err)
+		return page.Payload.(NamespaceWorkloadsSnapshot)
+	}
+	deployments := read("Deployment")
+	require.Len(t, deployments.Rows, 1)
+	require.Equal(t, "web", deployments.Rows[0].Ref.Name)
+	require.Equal(t, ResourceQueryPartial, deployments.Completeness)
+	require.Equal(t, []string{"ReplicaSet"}, issueKinds(deployments.Issues))
+	require.Empty(t, read("Pod").Issues)
+}
+
 func TestWorkloadsRetryAnUnansweredReviewWithoutServingRetainedRows(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reg := domain.New()

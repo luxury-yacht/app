@@ -21,6 +21,7 @@ import {
 import {
   type CursorPageDirection,
   queryPageStartRank,
+  requestedPageToken,
   useCursorPageSession,
   useQuerySearch,
 } from '@modules/resource-grid/useCursorPageSession';
@@ -134,14 +135,6 @@ interface BrowsePageAddress {
 
 const hasBrowsePageAddress = (direction: BrowsePageDirection, address: BrowsePageAddress) =>
   direction === 'first' || Boolean(address.token) || typeof address.startRank === 'number';
-
-// A back cursor is anchored to the earlier first row. Page one must remain
-// open to insertions before that row.
-const requestedPageToken = (
-  direction: BrowsePageDirection,
-  pageIndex: number,
-  address: BrowsePageAddress
-) => (direction === 'previous' && pageIndex === 2 ? '' : (address.token ?? ''));
 
 const settlePageFocus = (
   request: AnchorableFocusRequest,
@@ -657,7 +650,7 @@ export function useBrowseCatalog({
           pinnedNamespaces,
           customOnly,
         },
-        requestedPageToken(direction, pageIndex, address),
+        requestedPageToken(direction, pageIndex, address.token) ?? '',
         address.startRank,
         address.focus && focusRequestAnchor(address.focus)
       );

@@ -251,7 +251,7 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 
 	sources := withTypedTableResourceReadiness(ctx, namespaceWorkloadsDomainName, b.resourceSources())
 	issues := typedTableQueryResourceIssues(ctx, namespaceWorkloadsDomainName, query, sources)
-	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, append(sources, replicaSetSource))
+	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, sources)
 	ownRows := b.workloadOwnRows(namespace, visible)
 	podAggregates, podSummaries := b.joinedPods(namespace, ownRows, visible)
 	targets, hpaKnown := b.autoscalers(ctx, namespace)
@@ -459,6 +459,9 @@ func sortWorkloadSummaries(items []WorkloadSummary) {
 }
 
 func (b *NamespaceWorkloadsBuilder) resourceSources() []typedTableResourceSource {
+	replicaSets := replicaSetSource
+	replicaSets.QueryKinds = []string{deployment.Identity.Kind}
+	replicaSets.Impact = "The table uses ReplicaSets to match Pods to Deployments. Deployment restart counts, CPU usage and memory usage may be incomplete."
 	return []typedTableResourceSource{
 		{
 			Kind:       podres.Identity.Kind,
@@ -472,6 +475,7 @@ func (b *NamespaceWorkloadsBuilder) resourceSources() []typedTableResourceSource
 		{Kind: daemonset.Identity.Kind, Group: "apps", Resource: "daemonsets", State: typedTableSourceState(b.includeDaemonSets)},
 		{Kind: jobres.Identity.Kind, Group: "batch", Resource: "jobs", State: typedTableSourceState(b.includeJobs)},
 		{Kind: cronjob.Identity.Kind, Group: "batch", Resource: "cronjobs", State: typedTableSourceState(b.includeCronJobs)},
+		replicaSets,
 	}
 }
 

@@ -24,8 +24,12 @@ table on the same domain.
 ## Workloads
 
 `backend/refresh/snapshot/namespace_workloads.go` feeds `Query Backed Dynamic` tables. Pod
-aggregates, HPA, and metrics join at serve. Status options stay available when a Status
-selection or fixed health predicate narrows results.
+aggregates, HPA, and metrics join at serve. Deployment figures depend on readable
+ReplicaSets in the same namespace. While that source is loading or unreadable,
+queries that include Deployments keep readable rows visible and explain which
+figures may be incomplete.
+Status options stay available when a Status selection or fixed health predicate
+narrows results.
 
 A Workloads or Nodes row opens its pods in a Pods table attached under it
 ([row detail](../frontend/gridtable-interaction.md#row-detail)). Each attached table is its

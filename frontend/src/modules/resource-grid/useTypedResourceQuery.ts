@@ -34,7 +34,12 @@ import {
   type TypedQueryPayload,
   typedResourceQueryLifecycleIdentity,
 } from './typedResourceQueryScope';
-import { queryPageStartRank, useCursorPageSession, useQuerySearch } from './useCursorPageSession';
+import {
+  queryPageStartRank,
+  requestedPageToken,
+  useCursorPageSession,
+  useQuerySearch,
+} from './useCursorPageSession';
 
 export type { TypedQueryPayload } from './typedResourceQueryScope';
 
@@ -616,8 +621,8 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     setAnchorResult(null);
     setStartRankIntent(null);
     pendingNavigationRef.current = { direction: 'previous', revertToken: requestToken };
-    setRequestToken(previousToken);
-  }, [isRequestingMore, previousToken, requestToken]);
+    setRequestToken(requestedPageToken('previous', pageIndex, previousToken));
+  }, [isRequestingMore, pageIndex, previousToken, requestToken]);
 
   const anchorTo = useCallback(
     (anchor: ResourceQueryAnchor) => {

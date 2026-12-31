@@ -849,21 +849,33 @@ describe('useTypedResourceQuery', () => {
     await release();
   });
 
-  it('pages forward and back on the backend’s cursors', async () => {
+  it('keeps intermediate back cursors but includes new leading rows on return to page one', async () => {
     await start();
+    let inserted = false;
     answerPage = ({ params }) => {
       switch (params.get('continue')) {
         case 'cursor-page-2':
-          return page(['pod-c'], { total: 3, previous: 'cursor-page-1-prev' });
+        case 'cursor-page-2-prev':
+          return page(['pod-c', 'pod-d'], {
+            total: 5,
+            previous: 'cursor-page-1-prev',
+            continue: 'cursor-page-3',
+          });
+        case 'cursor-page-3':
+          return page(['pod-e'], { total: 5, previous: 'cursor-page-2-prev' });
+        case 'cursor-page-1-prev':
+          return page(['pod-a', 'pod-b'], { total: 6, previous: 'before-pod-a' });
         default:
-          return page(['pod-a', 'pod-b'], { total: 3, continue: 'cursor-page-2' });
+          return inserted
+            ? page(['pod-0', 'pod-a'], { total: 6, continue: 'after-pod-a' })
+            : page(['pod-a', 'pod-b'], { total: 5, continue: 'cursor-page-2' });
       }
     };
     await view.show(<QueryProbe pageLimit={2} />);
     expect(current()).toMatchObject({
       pageIndex: 1,
       pageSize: 2,
-      totalCount: 3,
+      totalCount: 5,
       totalIsExact: true,
       continueToken: 'cursor-page-2',
       hasPrevious: false,
@@ -871,14 +883,20 @@ describe('useTypedResourceQuery', () => {
 
     await run(() => current().loadMore());
     expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-2');
-    expect(rowNames()).toEqual(['pod-c']);
+    expect(rowNames()).toEqual(['pod-c', 'pod-d']);
     expect(current().pageIndex).toBe(2);
     expect(current().hasPrevious).toBe(true);
 
-    // Backward paging rides the backend's previous cursor, not a client stack.
+    await run(() => current().loadMore());
+    expect(rowNames()).toEqual(['pod-e']);
     await run(() => current().loadPrevious());
-    expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-1-prev');
-    expect(rowNames()).toEqual(['pod-a', 'pod-b']);
+    expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-2-prev');
+    expect(rowNames()).toEqual(['pod-c', 'pod-d']);
+
+    inserted = true;
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['pod-0', 'pod-a']);
+    expect(paramsOf('pods', lastRead()).has('continue')).toBe(false);
     expect(current().pageIndex).toBe(1);
     expect(current().hasPrevious).toBe(false);
   });

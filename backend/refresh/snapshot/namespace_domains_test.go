@@ -2021,6 +2021,7 @@ func TestNamespaceWorkloadsQueryMarksDeniedKindsPartial(t *testing.T) {
 	seedWorkloadsFromBuilderSource(builder, ClusterMeta{})
 	ctx := domainpermissions.WithAllowedResources(context.Background(), namespaceWorkloadsDomainName, domainpermissions.AllowedResources{
 		"core/pods":         true,
+		"apps/replicasets":  true,
 		"apps/deployments":  true,
 		"apps/statefulsets": true,
 		"apps/daemonsets":   true,
