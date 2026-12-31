@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -582,8 +581,6 @@ func maintainedQueryFacetValues[T any](counts map[string]map[string]int, facets 
 type maintainedQueryScope struct {
 	availableKinds map[string]bool
 	namespace      string
-	// Server-owned constraints apply to both visible rows and unfiltered totals.
-	filters map[string][]string
 }
 
 // Required scope filters differ from optional UI filters: an empty allowed
@@ -637,12 +634,10 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 	// matched-only store queried with no filters. Cursor decode/validate is owned by
 	// the engine: an invalid token restarts at page 1 on page.CursorInvalid.
 	pageBase := maintainedScopeBase(scope.availableKinds, scope.namespace, query.Request.Kinds, query.Request.Namespaces, true)
-	matchNone := query.Request.MatchNone || maintainedScopeEmpty(pageBase) || maintainedScopeEmpty(scope.filters)
+	matchNone := query.Request.MatchNone || maintainedScopeEmpty(pageBase)
 	for key, selected := range query.Request.Facets {
 		pageBase[key] = stableFacetSelection(selected)
 	}
-	// User facets cannot replace server-owned constraints.
-	maps.Copy(pageBase, scope.filters)
 	engineQuery := typedEngineQuery(query, schema)
 	// This store retains all rows, so the engine applies the request filters
 	// and owns the found/filtered/not-found anchor result.
@@ -657,7 +652,6 @@ func resolveMaintainedDirect[T any](store *querypage.Store[T], query typedTableQ
 	// the count of in-scope rows the list path passed in as `items`.
 	matchedFacets, matchedTotal := maintainedScopeCounts(store, pageBase, strings.ToLower(strings.TrimSpace(query.Request.Search)), query.Request.IncludeMetadata, matchNone)
 	scopeOnlyBase := maintainedScopeBase(scope.availableKinds, scope.namespace, nil, nil, false)
-	maps.Copy(scopeOnlyBase, scope.filters)
 	scopeOnlyFacets, unfilteredTotal := maintainedScopeCounts(store, scopeOnlyBase, "", false, maintainedScopeEmpty(scopeOnlyBase))
 
 	// availableKinds keys are the original-cased Kind the rows carry (the descriptor

@@ -248,13 +248,22 @@ func (c *Checker) ConfirmInNamespace(ctx context.Context, group, resource, verb,
 	return c.canInNamespace(ctx, group, resource, verb, namespace, false)
 }
 
-// ScopedListWatch checks the same namespace pairs as the partitioned
-// reflectors. An expired grant cannot authorize a cached partition. A nil
+// PartitionAccess describes which verbs authorize each namespace of a source.
+type PartitionAccess uint8
+
+const (
+	Unpartitioned PartitionAccess = iota
+	PartitionList
+	PartitionListWatch
+)
+
+// ScopedRead checks the same namespaces and verbs as the source.
+// An expired grant cannot authorize a cached partition. A nil
 // map means the resource has a single cluster-wide source. On a partial
 // failure the caller still gets each confirmed decision and the first error.
-func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (map[string]GrantDecision, error) {
+func (c *Checker) ScopedRead(ctx context.Context, group, resource string, access PartitionAccess) (map[string]GrantDecision, error) {
 	scope := c.scopeFor(group, resource)
-	if len(scope) == 0 {
+	if access == Unpartitioned || len(scope) == 0 {
 		return nil, nil
 	}
 	parts := make(map[string]GrantDecision, len(scope))
@@ -264,7 +273,7 @@ func (c *Checker) ScopedListWatch(ctx context.Context, group, resource string) (
 	for _, ns := range scope {
 		wg.Go(func() {
 			decision, err := c.ConfirmInNamespace(ctx, group, resource, "list", ns)
-			if err == nil && decision.Allowed {
+			if access == PartitionListWatch && err == nil && decision.Allowed {
 				decision, err = c.ConfirmInNamespace(ctx, group, resource, "watch", ns)
 			}
 			mu.Lock()

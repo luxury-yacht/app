@@ -11,6 +11,10 @@ import {
 } from '@/core/refresh/refreshFailure';
 import { getScopedDomainState, subscribe } from '@/core/refresh/store';
 
+import { getPreference } from '@/core/settings/appPreferences';
+
+export const QUERY_WARMUP_RETRY_MS = 1000;
+
 export type QueryPageRequestResult = Awaited<ReturnType<typeof requestRefreshDomainState>>;
 
 interface QueryPageRequestCallbacks {
@@ -43,12 +47,21 @@ export const failureOfState = (
 // Keep the exact page leased until its consumer changes the declaration.
 // The transport commits complete replacements into the scoped store.
 export function watchQueryPage(
-  request: Parameters<typeof requestRefreshDomainState>[0],
+  request: Omit<Parameters<typeof requestRefreshDomainState>[0], 'reason'>,
   callbacks: QueryPageRequestCallbacks
 ): () => void {
   const { domain, scope } = request;
   const lease = { domain, scope, preserveState: request.preserveState };
   let active = true;
+  let retry: number | undefined;
+  const read = () => {
+    void requestRefreshDomain({ ...request, reason: 'foreground' }).catch((error: unknown) => {
+      if (active && (callbacks.acceptsError ?? callbacks.isCurrent)()) {
+        callbacks.onError(error);
+        callbacks.onSettled();
+      }
+    });
+  };
   acquireRefreshDomainLease(lease);
   let previous: ReturnType<typeof getScopedDomainState> | undefined;
   const onChange = () => {
@@ -56,6 +69,7 @@ export function watchQueryPage(
     if (previous === data || !active || !callbacks.isCurrent()) {
       return;
     }
+    clearTimeout(retry);
     const retrying = previous?.status === 'error';
     previous = data;
     if (data.status === 'initialising' && retrying) {
@@ -65,30 +79,30 @@ export function watchQueryPage(
     if (data.status !== 'ready' && data.status !== 'error') {
       return;
     }
+    // Only a paused foreground read lacks the server watch that would
+    // finish a partial catalog. Keep the exact address, including any seek.
+    if (
+      domain === 'catalog' &&
+      data.status === 'ready' &&
+      !getPreference('autoRefreshEnabled') &&
+      getScopedDomainState('catalog', scope).data?.loading
+    ) {
+      retry = window.setTimeout(() => {
+        if (active && callbacks.isCurrent() && !getPreference('autoRefreshEnabled')) {
+          read();
+        }
+      }, QUERY_WARMUP_RETRY_MS);
+    }
     callbacks.onResult({ status: 'executed', data });
     callbacks.onSettled();
   };
   const unsubscribe = subscribe(onChange);
   // A second observer of an already delivered page gets the current result.
   onChange();
-  void requestRefreshDomain({
-    ...request,
-    reason: request.reason === 'user' ? 'foreground' : request.reason,
-  })
-    .then((response) => {
-      if (active && response.status === 'blocked' && callbacks.isCurrent()) {
-        callbacks.onResult({ status: 'blocked', blockedReason: response.blockedReason });
-        callbacks.onSettled();
-      }
-    })
-    .catch((error: unknown) => {
-      if (active && (callbacks.acceptsError ?? callbacks.isCurrent)()) {
-        callbacks.onError(error);
-        callbacks.onSettled();
-      }
-    });
+  read();
   return () => {
     active = false;
+    clearTimeout(retry);
     unsubscribe();
     releaseRefreshDomainLease(lease);
   };

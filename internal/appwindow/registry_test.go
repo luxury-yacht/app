@@ -17,6 +17,7 @@ type recordingLifecycleBackend struct {
 	releasedPanelReferences    []string
 	directory                  *panelwindow.WorkspaceDirectory
 	windowClusters             map[string][]string
+	seededForeground           map[string]string
 	releasedWindow             string
 	preparedWindow             string
 	savedWindow                string
@@ -1416,8 +1417,11 @@ func (b *recordingLifecycleBackend) WriteRestartSelectionOf(windows ...string) {
 }
 
 // A seeded window holds its clusters, as the workspace coordinator records them.
-func (b *recordingLifecycleBackend) SeedNamedWorkspaceWindow(window string, clusters []string, _ string) error {
+func (b *recordingLifecycleBackend) SeedNamedWorkspaceWindow(window string, clusters []string, visible string) error {
 	b.PanelWorkspaceDirectory().SetWindowClusters(window, clusters)
+	if b.seededForeground != nil {
+		b.seededForeground[window] = visible
+	}
 	if b.windowClusters != nil {
 		b.windowClusters[window] = clusters
 	}

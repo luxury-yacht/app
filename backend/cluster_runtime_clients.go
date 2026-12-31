@@ -190,7 +190,9 @@ func (m *ClusterRuntimeManager) applyKubernetesClientRateLimits(qps, burst int) 
 		if item.rateLimiter != nil {
 			item.rateLimiter.Set(qps, burst)
 		}
-		m.sessions.metricsFor(item.meta, qps, burst)
+		if metrics := m.sessions.clientMetrics(item); metrics != nil {
+			metrics.setLimits(qps, burst)
+		}
 		if item.restConfig != nil {
 			item.restConfig.QPS = float32(qps)
 			item.restConfig.Burst = burst
@@ -235,7 +237,8 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		clusterAuthMgr = a.createClusterAuthManager(meta)
 	}
 
-	config, err := a.buildRestConfig(reading, meta, clusterAuthMgr)
+	authTransport := clusterAuthMgr.NewClientTransport()
+	config, err := a.buildRestConfig(ctx, reading, meta, authTransport)
 	if err != nil {
 		shutdownClusterAuthManagerIfOwned(clusterAuthMgr, ownsManager)
 		return nil, err
@@ -270,6 +273,7 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		restConfig:          config,
 		rateLimiter:         config.RateLimiter.(*mutableKubernetesRateLimiter),
 		authManager:         clusterAuthMgr,
+		authTransport:       authTransport,
 		authFailedOnInit:    authFailedOnInit,
 	}, nil
 }
@@ -405,7 +409,7 @@ func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *auth
 
 // buildRestConfig attaches the cluster's rate limiter, diagnostics, and auth-aware
 // transport to the connection settings of its kubeconfig.
-func (a *ClusterRuntimeManager) buildRestConfig(reading kubeconfigReading, meta ClusterMeta, clusterAuthMgr *authstate.Manager) (*rest.Config, error) {
+func (a *ClusterRuntimeManager) buildRestConfig(ctx context.Context, reading kubeconfigReading, meta ClusterMeta, authTransport *authstate.ClientTransport) (*rest.Config, error) {
 	config, err := reading.restConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build config from %s: %w", reading.Path, err)
@@ -422,13 +426,16 @@ func (a *ClusterRuntimeManager) buildRestConfig(reading kubeconfigReading, meta 
 
 	// Wrap transport once so diagnostics see real outbound Kubernetes requests,
 	// then preserve the auth-aware layer for per-cluster auth state management.
-	apiMetrics := a.sessions.metricsFor(meta, qps, burst)
+	apiMetrics := a.sessions.metricsFor(ctx, meta, qps, burst)
+	if apiMetrics == nil {
+		return nil, context.Canceled
+	}
 	// The kubeconfig's login stays outside them, where client-go puts its own.
 	login := config.WrapTransport
 	config.WrapTransport = transport.Wrappers(func(rt http.RoundTripper) http.RoundTripper {
 		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: apiMetrics, now: a.sessions.timeSource().Now}
-		if clusterAuthMgr != nil {
-			rt = clusterAuthMgr.WrapTransport(rt)
+		if authTransport != nil {
+			rt = authTransport.Wrap(rt)
 		}
 		return rt
 	}, login)

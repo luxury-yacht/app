@@ -116,7 +116,12 @@ func (r domainRegistrationRunner) registerPermissionDenied(ctx context.Context, 
 	if r.checker == nil || registration.skipRuntimePolicy {
 		return false, nil
 	}
-	decision, err := r.access.Check(ctx, registration.name, r.checker)
+	check := r.access.Check
+	if registration.listWatch != nil && registration.listWatch.registerFallback != nil {
+		// Let the gate choose the source before requiring a watch grant.
+		check = r.access.CheckDirectList
+	}
+	decision, err := check(ctx, registration.name, r.checker)
 	if err != nil || decision.Allowed {
 		return false, nil
 	}
@@ -345,6 +350,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 				return snapshot.RegisterClusterOverviewDomainList(
 					deps.registry,
 					deps.cfg.KubernetesClient,
+					deps.cfg.AllowedNamespaces,
 					deps.metricsProvider,
 					deps.serverHost,
 				)
@@ -393,6 +399,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 				return snapshot.RegisterNodeDomainList(
 					deps.registry,
 					deps.cfg.KubernetesClient,
+					deps.cfg.AllowedNamespaces,
 					deps.metricsProvider,
 					deps.ingestManager,
 					deps.bell,

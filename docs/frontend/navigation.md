@@ -13,8 +13,10 @@ in `frontend/src/modules/global`.
   page before React mounts. It restores the [native revision](../architecture/application-lifecycle.md#windows),
   then serializes route, tab order, table layout and docked arrangement changes.
   A retired writer cannot publish over a replacement.
-- The kubeconfig owner confirms membership and active selection. Translate
-  saved tab order by cluster ID once those members are known. Match the active
+- The kubeconfig owner confirms membership and active selection. A tab may be
+  visible while it opens. The writer waits for the selection queue to settle
+  before checkpointing routes, order and table layouts. Translate saved
+  tab order by cluster ID once those members are known. Match the active
   ID even when Global hides that cluster. Pending close or failed discovery
   must leave the route intact. Only confirmed removal retires it.
 - Table layout changes use the existing persistence codec and hashed cluster

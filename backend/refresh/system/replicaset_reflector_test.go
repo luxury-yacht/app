@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -13,8 +14,107 @@ import (
 	"k8s.io/utils/ptr"
 
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
+
+// The same retained rows and page indexes can outlive a grant. Recheck
+// both the Pod and the source of its inferred owner before scoping a page.
+func TestRetainedPodPagesRecheckOwnershipAndRowsPerNamespace(t *testing.T) {
+	h := newIngestHarness(t, "team-a", "team-b")
+	require.NoError(t, h.store(t, replicaSetGVR).Add(replicaSetOwnedByDeployment("web-1", "web")))
+	require.NoError(t, h.store(t, deploymentGVR).Add(teamDeployment("web")))
+	require.NoError(t, h.store(t, nodeGVR).Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}))
+	pod := ownedPod("1", replicaSetOwner("web-1"))
+	pod.Spec.NodeName = "worker"
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", RestartCount: 7}}
+	require.NoError(t, h.store(t, podGVR).Add(pod))
+	peer := ownedPod("2", nil)
+	peer.Namespace, peer.Name, peer.UID = "team-b", "peer", "peer-uid"
+	peer.Spec.NodeName = "worker"
+	require.NoError(t, h.store(t, podGVR).Add(peer))
+
+	read := func(denied, domain, scope string) any {
+		t.Helper()
+		checker := permissions.NewCheckerWithReview("c1", time.Minute, func(_ context.Context, _, resource, _, ns string) (bool, error) {
+			return ns != "team-a" || resource != denied, nil
+		})
+		checker.SetScope([]string{"team-a", "team-b"}, scopedResourcePredicate())
+		service := snapshot.NewServiceWithPermissions(h.subsystem.Registry, nil, h.subsystem.ClusterMeta, checker)
+		service.SetFeedHub(NewCooledFeedHub())
+		defer service.Retire()
+		if domain != "cluster-overview" {
+			scope += "?limit=10"
+		}
+		result, err := service.Build(t.Context(), domain, "c1|"+scope)
+		require.NoError(t, err)
+		return result.Payload
+	}
+	t.Run("visible owner and its scopes", func(t *testing.T) {
+		owner := func(denied string) string {
+			page := read(denied, "pods", "namespace:team-a").(snapshot.PodSnapshot)
+			require.Len(t, page.Rows, 1)
+			return page.Rows[0].OwnerKind
+		}
+		require.Equal(t, "Deployment", owner(""))
+		require.Equal(t, "ReplicaSet", owner("replicasets"))
+		require.Empty(t, read("replicasets", "pods", workloadScope("Deployment", "web")).(snapshot.PodSnapshot).Rows)
+		require.Len(t, read("replicasets", "pods", workloadScope("ReplicaSet", "web-1")).(snapshot.PodSnapshot).Rows, 1)
+		require.Equal(t, "Deployment", owner(""))
+	})
+	t.Run("namespace rows and counts", func(t *testing.T) {
+		require.Len(t, read("", "pods", "namespace:all").(snapshot.PodSnapshot).Rows, 2)
+		page := read("pods", "pods", "namespace:all").(snapshot.PodSnapshot)
+		require.Len(t, page.Rows, 1)
+		require.Equal(t, "team-b", page.Rows[0].Ref.Namespace)
+		require.Equal(t, 1, page.TotalCount)
+		require.Zero(t, page.HealthCounts["restarts"])
+		require.Len(t, page.Issues, 1, "a frozen table must report the missing Pod partition")
+		require.Equal(t, "Pod", page.Issues[0].Kind)
+		require.Len(t, read("", "pods", "namespace:all").(snapshot.PodSnapshot).Rows, 2)
+	})
+	t.Run("node counts", func(t *testing.T) {
+		node := func(denied string) snapshot.NodeSummary {
+			page := read(denied, "nodes", "").(snapshot.NodeSnapshot)
+			require.Len(t, page.Rows, 1)
+			return page.Rows[0]
+		}
+		require.Equal(t, "2", node("").Pods)
+		restricted := node("pods")
+		require.Equal(t, "1", restricted.Pods)
+		require.Zero(t, restricted.Restarts)
+		require.Equal(t, int32(7), node("").Restarts)
+	})
+	t.Run("overview counts", func(t *testing.T) {
+		overview := read("pods", "cluster-overview", "").(snapshot.ClusterOverviewSnapshot).Overview
+		require.Equal(t, 1, overview.TotalPods)
+		require.NoError(t, h.store(t, snapshot.EventGVR).Add(&corev1.Event{
+			ObjectMeta: metav1.ObjectMeta{Name: "warning", Namespace: "team-a", UID: "event-id"},
+			Type:       corev1.EventTypeWarning, LastTimestamp: metav1.Now(),
+			InvolvedObject: corev1.ObjectReference{Kind: "Node", APIVersion: "v1", Name: "worker"},
+		}))
+		summary := func(denied string) snapshot.ClusterOverviewPayload {
+			return read(denied, "cluster-overview", "").(snapshot.ClusterOverviewSnapshot).Overview
+		}
+		require.Equal(t, 1, summary("").TotalDeployments)
+		require.Zero(t, summary("deployments").TotalDeployments)
+		require.Len(t, summary("").RecentEvents, 1)
+		require.Empty(t, summary("events").RecentEvents)
+		require.Len(t, summary("").RecentEvents, 1)
+	})
+	for _, scope := range []string{"namespace:team-a", "namespace:all"} {
+		t.Run("workload joins "+scope, func(t *testing.T) {
+			restarts := func(denied string) int32 {
+				page := read(denied, "namespace-workloads", scope).(snapshot.NamespaceWorkloadsSnapshot)
+				require.Len(t, page.Rows, 1)
+				return page.Rows[0].Restarts
+			}
+			require.Equal(t, int32(7), restarts(""))
+			require.Zero(t, restarts("replicasets"))
+			require.Equal(t, int32(7), restarts(""))
+		})
+	}
+}
 
 func replicaSetOwnedByDeployment(name, deployment string) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{

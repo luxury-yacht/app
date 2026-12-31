@@ -13,7 +13,6 @@ const (
 	MessageTypeWatch     MessageType = "WATCH"
 	MessageTypePending   MessageType = "PENDING"
 	MessageTypeResult    MessageType = "RESULT"
-	MessageTypeRefresh   MessageType = "REFRESH"
 	MessageTypeCancel    MessageType = "CANCEL"
 	MessageTypeAck       MessageType = "ACK"
 	MessageTypeError     MessageType = "ERROR"
@@ -101,6 +100,5 @@ type Subscription struct {
 	Scope   string
 	Updates <-chan ServerMessage
 	Drops   <-chan DropReason
-	Refresh func()
 	Cancel  func()
 }

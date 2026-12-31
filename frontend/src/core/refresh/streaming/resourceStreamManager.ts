@@ -396,12 +396,12 @@ export class ResourceStreamManager {
   }
 
   // Readers can leave independently. Only releasing the lease cancels the query.
-  wait(domain: DoorbellDomain, scope: string, force: boolean, signal?: AbortSignal) {
+  wait(domain: DoorbellDomain, scope: string, signal?: AbortSignal) {
     const watch = this.watches.get(key(domain, scope));
     if (!watch || signal?.aborted || watch.state.phase === 'rejected') {
       return Promise.resolve();
     }
-    if (!force && watch.state.phase === 'live' && watch.state.sequence > 0n) {
+    if (watch.state.phase === 'live' && watch.state.sequence > 0n) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {
@@ -412,18 +412,6 @@ export class ResourceStreamManager {
       };
       watch.waiters.add(done);
       signal?.addEventListener('abort', done, { once: true });
-      if (force) {
-        watch.fresh = true;
-        if (watch.state.phase === 'live') {
-          this.connection?.send({
-            type: 'REFRESH',
-            domain,
-            scope,
-            clusterId: watch.clusterId,
-            queryId: watch.state.queryId,
-          });
-        }
-      }
     });
   }
 
@@ -444,11 +432,6 @@ export class ResourceStreamManager {
       this.subscribe(watch);
       return true;
     };
-  }
-
-  async refreshOnce(domain: DoorbellDomain, scope: string) {
-    parseRefreshScope(domain, scope);
-    await this.wait(domain, scope, true);
   }
 
   stop(domain: DoorbellDomain, scope: string) {

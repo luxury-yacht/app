@@ -80,9 +80,9 @@ describe('query subscription lifetime', () => {
     const [watch] = socket.watches(alpha);
     expect(manager.isHealthy(domain, alpha)).toBe(false);
     const controller = new AbortController();
-    const cancelled = manager.wait(domain, alpha, false, controller.signal);
+    const cancelled = manager.wait(domain, alpha, controller.signal);
     const delivered = vi.fn();
-    const retained = manager.wait(domain, alpha, false).then(delivered);
+    const retained = manager.wait(domain, alpha).then(delivered);
     socket.answer(watch, 'ACK');
     controller.abort();
     await cancelled;
@@ -95,7 +95,7 @@ describe('query subscription lifetime', () => {
     await retained;
     expect(receive).toHaveBeenCalledWith(domain, alpha, { snapshot: page });
     expect(delivered).toHaveBeenCalledOnce();
-    await manager.wait(domain, alpha, false);
+    await manager.wait(domain, alpha);
     expect(socket.frames).toHaveLength(1);
   });
 
@@ -104,7 +104,7 @@ describe('query subscription lifetime', () => {
     const [watch] = socket.watches(alpha);
     socket.answer(watch, 'ACK');
     const errorDetails = makeErrorStatus('ClusterNotReady');
-    const first = manager.wait(domain, alpha, false);
+    const first = manager.wait(domain, alpha);
     socket.answer(watch, 'RESULT', { sequence: '1', errorDetails });
     await first;
     expect(receive).toHaveBeenLastCalledWith(domain, alpha, {
@@ -113,14 +113,17 @@ describe('query subscription lifetime', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(socket.frames).toHaveLength(1);
     const done = vi.fn();
-    const refreshed = manager.refreshOnce(domain, alpha).then(done);
-    expect(socket.frames.slice(-1)[0]).toMatchObject({ ...watch, type: 'REFRESH' });
-    socket.answer(watch, 'PENDING');
+    expect(manager.fence(domain, alpha)()).toBe(true);
+    const replacement = socket.watches(alpha)[1];
+    expect(replacement).toMatchObject({ fresh: true });
+    const refreshed = manager.wait(domain, alpha).then(done);
+    socket.answer(watch, 'RESULT', { sequence: '2', result: await result(alpha) });
+    socket.answer(replacement, 'PENDING');
     await Promise.resolve();
     expect(receive).toHaveBeenLastCalledWith(domain, alpha, { pending: true });
     expect(done).not.toHaveBeenCalled();
     const recovered = await result(alpha);
-    socket.answer(watch, 'RESULT', { sequence: '2', result: recovered });
+    socket.answer(replacement, 'RESULT', { sequence: '1', result: recovered });
     await refreshed;
     expect(receive).toHaveBeenLastCalledWith(domain, alpha, { snapshot: recovered });
     expect(done).toHaveBeenCalledOnce();
@@ -129,7 +132,7 @@ describe('query subscription lifetime', () => {
   it('reconnects only live leases and discards buffered completions from the previous socket', async () => {
     const previous = connect(alpha, beta);
     const [old] = previous.watches(alpha);
-    const pending = manager.wait(domain, alpha, false);
+    const pending = manager.wait(domain, alpha);
     previous.onclose?.();
     manager.stop(domain, beta);
     await vi.advanceTimersByTimeAsync(2000);
@@ -154,7 +157,7 @@ describe('query subscription lifetime', () => {
     const socket = connect(alpha, beta);
     const [first] = socket.watches(alpha);
     const [peer] = socket.watches(beta);
-    const waiting = manager.wait(domain, alpha, false);
+    const waiting = manager.wait(domain, alpha);
     eventBus.emit('refresh:cluster-pruned', { clusterId: 'alpha' });
     await waiting;
     expect(socket.frames.slice(-1)[0]).toMatchObject({ ...first, type: 'CANCEL' });
@@ -237,7 +240,7 @@ describe('query subscription lifetime', () => {
     const [watch] = socket.watches(alpha);
     socket.answer(socket.watches(beta)[0], 'ACK');
     const errorDetails = makeErrorStatus('Forbidden');
-    const waiting = manager.wait(domain, alpha, false);
+    const waiting = manager.wait(domain, alpha);
     socket.answer(watch, 'ERROR', { errorDetails });
     await waiting;
     socket.answer(watch, 'ACK');
@@ -353,7 +356,7 @@ describe('query transport recovery', () => {
     const [rejected] = socket.watches(alpha);
     socket.answer(rejected, 'ERROR', { errorDetails: makeErrorStatus('BadRequest') });
     const done = vi.fn();
-    void manager.wait(domain, alpha, false).then(done);
+    void manager.wait(domain, alpha).then(done);
     await Promise.resolve();
     expect(done).toHaveBeenCalledOnce();
     socket.onclose?.();
@@ -453,7 +456,7 @@ it('counts only the pages actually resubscribed after disconnect and drops retir
 it('settles a transient command error and retries once under a new identity', async () => {
   const socket = connect(alpha);
   const [first] = socket.watches(alpha);
-  const waiting = manager.wait(domain, alpha, false);
+  const waiting = manager.wait(domain, alpha);
   const errorDetails = makeErrorStatus('ClusterNotReady');
   socket.answer(first, 'ERROR', { errorDetails, correlationId: 'startup' });
   await waiting;

@@ -106,7 +106,6 @@ export const RESOURCE_STREAM_MESSAGE_TYPES = [
   'WATCH',
   'PENDING',
   'RESULT',
-  'REFRESH',
   'CANCEL',
   'ACK',
   'ERROR',

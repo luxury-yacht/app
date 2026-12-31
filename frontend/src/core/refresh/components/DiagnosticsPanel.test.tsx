@@ -425,8 +425,8 @@ describe('DiagnosticsPanel', () => {
     expect(visible.Orchestrator.title).toContain('Failed 1');
     expect(visible.Metrics.primary).toBe('OK');
     expect(visible.Metrics.secondary).toContain('7 polls');
-    expect(visible.Events.primary).toBe('12 delivered');
-    expect(visible['Catalog Stream'].primary).toBe('20 batches');
+    expect(visible.Events.primary).toBe('12 signals');
+    expect(visible['Catalog Stream'].primary).toBe('20 signals');
     expect(visible['Catalog Stream'].title).toContain('Catalog subscription disconnected');
     expect(visible.Logs.primary).toBe('9 delivered');
     // Only this cluster's Logs tabs count; every figure the headline drops
@@ -442,8 +442,8 @@ describe('DiagnosticsPanel', () => {
 
     const switched = cards();
     expect(switched.Metrics.secondary).toContain('3 polls');
-    expect(switched.Events.primary).toBe('600 delivered');
-    expect(switched['Catalog Stream'].primary).not.toContain('20 batches');
+    expect(switched.Events.primary).toBe('600 signals');
+    expect(switched['Catalog Stream'].primary).not.toContain('20 signals');
     expect(switched.Logs.primary).toBe('40 delivered');
     expect(switched.Logs.title).toContain('Scopes: 1');
   });

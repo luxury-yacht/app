@@ -728,7 +728,7 @@ func TestAppSetKubernetesClientRateLimitsUpdatesExistingClients(t *testing.T) {
 			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
 		},
 	})
-	app.ClusterRuntime.sessions.metricsFor(ClusterMeta{ID: "cluster-a", Name: "Cluster A"}, preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
+	app.ClusterRuntime.sessions.metricsFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Cluster A"}, preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
 
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyKubernetesClientQPS, 150))
 	qps, burst := limiter.Limits()

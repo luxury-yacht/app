@@ -634,6 +634,39 @@ func oneAppWindowWorkspace(clusters ...string) panelwindow.NamedWorkspace {
 	}}}
 }
 
+func TestRestoredGlobalWorkspaceOnlyForegroundsTheSelectedClusterForAnOpenDock(t *testing.T) {
+	panel := validPanelGroupSnapshot()
+	for _, test := range []struct {
+		name, selected, visible string
+	}{
+		{"hidden tab", "peer", ""},
+		{"visible dock", panel.ClusterID, panel.ClusterID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &recordingLifecycleBackend{
+				availableWorkspaceClusters: []string{panel.ClusterID, "peer"},
+				windowClusters:             map[string][]string{},
+				seededForeground:           map[string]string{},
+			}
+			r, source := switchRegistry(t, backend, new([]panelwindow.NamedWorkspaceWarningsEvent))
+			workspace := oneAppWindowWorkspace(panel.ClusterID, "peer")
+			window := &workspace.AppWindows[0]
+			window.SelectedClusterID = test.selected
+			window.GlobalView = &panelwindow.NamedWorkspaceGlobalView{View: "fleet"}
+			window.DockedGroups = []panelwindow.NamedWorkspaceDockedGroup{{
+				Group: panelwindow.WorkspaceGroup{ClusterID: panel.ClusterID, GroupID: "right", Tabs: panel.Tabs, ActivePanelID: panel.ActivePanelID},
+				Width: 400, Height: 450,
+			}}
+			require.NoError(t, r.OpenNamedWorkspace(context.Background(), source, workspace))
+			name := r.lifecycle.Names()[0]
+			view := r.workspace.WorkspaceWindow(name).Views
+			require.Equal(t, "global", view.Workspace)
+			require.Equal(t, test.selected, view.ActiveClusterID)
+			require.Equal(t, test.visible, backend.seededForeground[name])
+		})
+	}
+}
+
 // Save and switch ask every window, so a window whose renderer cannot answer
 // yet would make them wait out a deadline. They refuse to start instead, and
 // ask nobody.

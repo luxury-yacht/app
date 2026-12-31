@@ -11,7 +11,7 @@ export type ResourceStreamClientMessage = Pick<
   WireMessage,
   'correlationId' | 'changesOnly' | 'fresh'
 > & {
-  type: Extract<WireMessage['type'], 'WATCH' | 'CANCEL' | 'REFRESH'>;
+  type: Extract<WireMessage['type'], 'WATCH' | 'CANCEL'>;
   queryId: string;
   clusterId: string;
   domain: DoorbellDomain;

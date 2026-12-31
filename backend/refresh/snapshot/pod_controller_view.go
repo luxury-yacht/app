@@ -65,6 +65,17 @@ func podControllerKey(bundle ingest.Bundle) string {
 	return ""
 }
 
+// The Pod itself names its direct owner. Only the next hop depends on
+// access to the ReplicaSet or Job, which may have changed since intake.
+func restrictPodOwner(row *PodSummary, visible rowVisibility) bool {
+	if row.DirectOwnerKind == "" || row.DirectOwnerKind == row.OwnerKind || visible(row.DirectOwnerKind, row.Ref.Namespace) {
+		return false
+	}
+	return (podController{}).apply(row, "")
+}
+
+var replicaSetSource = typedTableResourceSource{Kind: ReplicaSetGVK.Kind, Group: ReplicaSetGVR.Group, Resource: ReplicaSetGVR.Resource}
+
 func derivePodController(bundle ingest.Bundle, parent podController) (ingest.Bundle, bool) {
 	row, ok := bundle.Table.(PodSummary)
 	if !ok {

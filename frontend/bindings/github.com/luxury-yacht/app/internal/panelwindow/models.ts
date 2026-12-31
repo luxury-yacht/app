@@ -101,14 +101,6 @@ export interface NamedWorkspaceAppView {
     "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
 }
 
-export interface NamedWorkspaceAppWindow {
-    "geometry": NamedWorkspaceGeometry;
-    "selectedClusterId"?: string;
-    "clusterTabs": NamedWorkspaceClusterTab[] | null;
-    "globalView"?: NamedWorkspaceGlobalView | null;
-    "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
-}
-
 export interface NamedWorkspaceCaptureRequest {
     "id": string;
     "windowName": string;
@@ -134,21 +126,6 @@ export interface NamedWorkspaceEntry {
     "revision": string;
 }
 
-/**
- * NamedWorkspaceGeometry is where a window sits in its normal state, and the
- * state it was saved in. Minimized combines with either of the others; a
- * fullscreen window is not also recorded as maximized.
- */
-export interface NamedWorkspaceGeometry {
-    "x": number;
-    "y": number;
-    "width": number;
-    "height": number;
-    "maximized": boolean;
-    "fullscreen": boolean;
-    "minimized": boolean;
-}
-
 export interface NamedWorkspaceGlobalView {
     "view": string;
     "tables"?: { [_ in string]?: json$0.RawMessage } | null;
@@ -156,7 +133,8 @@ export interface NamedWorkspaceGlobalView {
 
 export interface NamedWorkspaceRestoreRequest {
     "windowName": string;
-    "window": NamedWorkspaceAppWindow;
+    "clusterIds": string[] | null;
+    "dockedGroups"?: NamedWorkspaceDockedGroup[] | null;
 }
 
 /**

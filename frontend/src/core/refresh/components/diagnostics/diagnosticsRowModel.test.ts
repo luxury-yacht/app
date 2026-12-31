@@ -17,12 +17,12 @@ import {
   buildBrokerReadsSummary,
   buildCapabilityBatchRows,
   buildContainerLogsSummary,
-  buildEventStreamSummary,
   buildKubernetesAPIClientRows,
   buildKubernetesAPISummary,
   buildMetricsSummary,
   buildOrchestratorSummary,
   buildPermissionRows,
+  buildQueryStreamSummary,
   dedupeDiagnosticsRows,
   selectCatalogStreamTelemetry,
   selectClusterMetrics,
@@ -123,6 +123,7 @@ describe('diagnosticsRowModel', () => {
     };
 
     expect(selectDomainStreamTelemetry([socket, catalog], 'resources', 'catalog')).toBe(catalog);
+    expect(selectDomainStreamTelemetry([socket, catalog], 'resources', 'pods')).toBeUndefined();
   });
 
   test('selects resource-domain telemetry from the requested cluster', () => {
@@ -212,6 +213,34 @@ describe('diagnosticsRowModel', () => {
 
   // Each summary card shows the active cluster only, whatever other clusters
   // are open.
+  test('assigns only currently watched pages to each cluster’s Catalog and Events cards', () => {
+    const base = {
+      name: 'resources',
+      clusterId: 'dev',
+      totalMessages: 0,
+      droppedMessages: 0,
+      skippedTargets: 0,
+      errorCount: 0,
+      lastConnect: 20,
+      lastEvent: 0,
+      leafKind: 'domain' as const,
+    };
+    const streams = [
+      { ...base, leaf: 'catalog', activeSessions: 2 },
+      { ...base, leaf: 'cluster-events', activeSessions: 1 },
+      { ...base, leaf: 'namespace-events', activeSessions: 2, lastConnect: 25 },
+      { ...base, leaf: 'catalog', clusterId: 'peer', activeSessions: 6 },
+    ];
+    expect(selectCatalogStreamTelemetry(streams, 'dev')).toMatchObject({
+      activeSessions: 2,
+      lastConnect: 20,
+    });
+    expect(selectEventStreamTelemetry(streams, 'dev')).toMatchObject({
+      activeSessions: 3,
+      lastConnect: 25,
+    });
+  });
+
   test('counts only the active cluster in the Catalog and Events cards', () => {
     const base = {
       activeSessions: 0,
@@ -276,12 +305,12 @@ describe('diagnosticsRowModel', () => {
     ];
 
     expect(selectCatalogStreamTelemetry(streams, 'cluster-a')).toMatchObject({
-      activeSessions: 1,
+      activeSessions: 0,
       totalMessages: 20,
     });
-    // Only this cluster's event-table deliveries count, with the socket's sessions.
+    // A shared socket can stay open after the last page has closed.
     expect(selectEventStreamTelemetry(streams, 'cluster-a')).toMatchObject({
-      activeSessions: 1,
+      activeSessions: 0,
       totalMessages: 7,
     });
     expect(selectEventStreamTelemetry(streams, 'cluster-c')).toBeUndefined();
@@ -638,8 +667,8 @@ describe('diagnosticsRowModel', () => {
     });
 
     expect(
-      buildEventStreamSummary({
-        eventStreamTelemetry: {
+      buildQueryStreamSummary({
+        stream: {
           name: 'resources',
           activeSessions: 1,
           totalMessages: 12,
@@ -653,7 +682,7 @@ describe('diagnosticsRowModel', () => {
         telemetryError: null,
       })
     ).toMatchObject({
-      primary: '12 delivered',
+      primary: '12 signals',
       className: 'diagnostics-summary-warning',
     });
 

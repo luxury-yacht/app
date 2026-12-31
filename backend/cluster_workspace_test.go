@@ -510,8 +510,8 @@ func TestApplySelectionPruneRemovesClusterWorkspaceState(t *testing.T) {
 	app.ClusterRuntime.sessions.seedClient(clusterB, &clusterClients{meta: ClusterMeta{ID: clusterB, Name: "Staging"}})
 
 	registry := app.ClusterRuntime.sessions
-	registry.metricsFor(ClusterMeta{ID: "cluster-a"}, 200, 500)
-	registry.metricsFor(ClusterMeta{ID: clusterB}, 200, 500)
+	registry.metricsFor(t.Context(), ClusterMeta{ID: "cluster-a"}, 200, 500)
+	registry.metricsFor(t.Context(), ClusterMeta{ID: clusterB}, 200, 500)
 	app.Workspace.applySelectionPrune([]string{survivor.String()}, []kubeconfigSelection{survivor}, "test")
 
 	state := app.Workspace.GetClusterWorkspaceState()

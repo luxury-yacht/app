@@ -3,6 +3,8 @@ package backend
 import (
 	"time"
 
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 	"k8s.io/utils/clock"
 )
 
@@ -24,6 +26,44 @@ type lifecycleEmitter func(string, ClusterLifecycleState, ClusterLifecycleState)
 func (s *clusterSessions) transition(id string, next ClusterLifecycleState, threshold time.Duration, emit lifecycleEmitter) (ClusterLifecycleState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.transitionLocked(id, next, threshold, emit)
+}
+
+// A namespaces read can finish after its tab closes and reopens under the same
+// ID. Check its generation and commit readiness in one session transition.
+func (s *clusterSessions) settleNamespaces(id string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) (previous, next ClusterLifecycleState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.byID[id]
+	if source == nil || session.refresh != source || session.lifecycle == nil {
+		return "", ""
+	}
+	previous = session.lifecycle.state
+	next = namespaceLifecycleStateForWorkloadReadiness(previous, readiness)
+	if next != previous {
+		s.transitionLocked(id, next, 0, nil)
+	}
+	return previous, next
+}
+
+func namespaceLifecycleStateForWorkloadReadiness(
+	current ClusterLifecycleState,
+	readiness snapshot.NamespaceWorkloadReadiness,
+) ClusterLifecycleState {
+	switch readiness {
+	case snapshot.NamespaceWorkloadReady:
+		if current == ClusterStateLoading || current == ClusterStateLoadingSlow || current == ClusterStateDegraded {
+			return ClusterStateReady
+		}
+	case snapshot.NamespaceWorkloadDegraded:
+		if current == ClusterStateLoading || current == ClusterStateLoadingSlow {
+			return ClusterStateDegraded
+		}
+	}
+	return current
+}
+
+func (s *clusterSessions) transitionLocked(id string, next ClusterLifecycleState, threshold time.Duration, emit lifecycleEmitter) (ClusterLifecycleState, bool) {
 	if s.closed || id == "" {
 		return "", false
 	}

@@ -1,19 +1,19 @@
+import { useRefreshDomainHandle } from '@core/data-access';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
-import { useLiveQueryRead } from '@modules/resource-grid/useLiveQueryRead';
 import { CLUSTER_VIEW_DESCRIPTORS, NAMESPACE_VIEW_DESCRIPTORS } from './viewRegistry';
 
 // Subscribe before any optional view is opened: availability describes discovered
 // APIs, including installations whose resource tables are empty or denied. The
 // catalog watch returns a single row plus the complete discovery metadata.
 function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
-  const { payload } = useLiveQueryRead({
+  const { data: payload } = useRefreshDomainHandle({
     domain: 'catalog',
     scope: clusterId
       ? buildRefreshScope('catalog', { clusterId, selector: CLUSTER_SELECTOR, query: 'limit=1' })
       : '',
     enabled: Boolean(clusterId),
     // Passive: discovery pauses with auto-refresh, as the catalog stream does.
-    reason: 'startup',
+    fetchOnEnable: 'startup',
   });
   return clusterId && payload?.clusterId === clusterId ? payload?.resourceFamilies : undefined;
 }

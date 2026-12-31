@@ -108,8 +108,17 @@ the main memory saving.
   reference even after resolution. The visible workload index follows the
   Deployment or direct Job for metrics. Join only matching API identities inside
   one cluster generation and reject a replacement object with a different UID.
-  Missing sources leave the direct owner visible. Generated names do not prove
-  ancestry. See `pod_controller_view_test.go` and `replicaset_reflector_test.go`.
+  Before filtering Pods or joining them to Workloads, check the current
+  ReplicaSet or Job grant in the Pod's namespace. Missing or unreadable
+  sources leave the direct owner visible. Generated names do not prove
+  ancestry. Nodes and Overview count only Pods from readable partitions.
+  See `pod_controller_view_test.go` and `replicaset_reflector_test.go`.
+- **Retained queries.** A page index that depends on permissions includes
+  the grants and partition readiness in its cache key. A frozen table
+  still reports denied partitions when the stopped feeds supply no readiness.
+  Attention uses its maintained index only when the page and the authorized
+  findings share a revision. Otherwise it queries the authorized copy so
+  newly arriving evidence cannot bypass filtering.
 - **Runtime-discovered kinds** use the same manager. The CRD reflector supplies
   definitions, and a delayed check never restores an older or deleted one.
 - **Events:** the store keeps the catalog Summary and a slim fact, not the Event.

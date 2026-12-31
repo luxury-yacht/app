@@ -1,10 +1,12 @@
 package authstate
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -79,19 +81,6 @@ func TestReportFailureIsIdempotent(t *testing.T) {
 
 	// Only first failure should trigger state change
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
-}
-
-func TestReportSuccessResetsToValid(t *testing.T) {
-	m := New(Config{MaxAttempts: 0})
-	defer m.Shutdown()
-	m.ReportFailure("token expired")
-
-	m.ReportSuccess()
-
-	state, reason := m.State()
-	require.Equal(t, StateValid, state)
-	require.Empty(t, reason)
-	require.True(t, m.IsValid())
 }
 
 func TestRecoverySucceedsOnFirstAttempt(t *testing.T) {
@@ -198,6 +187,60 @@ func TestAuthFailuresSettleInvalidAndKeepProbing(t *testing.T) {
 	require.Equal(t, []State{StateRecovering, StateInvalid, StateValid}, states,
 		"the invalid verdict must settle exactly once, then recover")
 	mu.Unlock()
+}
+
+func TestRetryFromFailureNotificationPreservesRecoveryOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var manager *Manager
+		var delivered []State
+		manager = New(Config{
+			MaxAttempts:  1,
+			RecoveryTest: func() error { return nil },
+			OnStateChange: func(state State, _ FailureDiagnostic) {
+				if state == StateRecovering {
+					manager.TriggerRetry()
+					synctest.Wait()
+				}
+				delivered = append(delivered, state)
+			},
+		})
+		defer manager.Shutdown()
+		manager.ReportFailure("credentials expired")
+		synctest.Wait()
+		require.Equal(t, []State{StateRecovering, StateValid}, delivered)
+		require.True(t, manager.IsValid())
+	})
+}
+
+func TestSupersededLoginCannotReplaceTheRetryVerdict(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		finishOldLogin := make(chan struct{})
+		manager := New(Config{
+			MaxAttempts: 1,
+			RecoveryTest: func() error {
+				<-finishOldLogin
+				return errors.New("login rejected")
+			},
+			ClassifyError: func(err error) ErrorClass {
+				if errors.Is(err, context.DeadlineExceeded) {
+					return ErrorClassConnectivity
+				}
+				return ErrorClassAuth
+			},
+			ConnectivityRetryInterval: time.Hour,
+		})
+		defer manager.Shutdown()
+		manager.ReportFailure("credentials expired")
+		synctest.Wait()
+		manager.SetRecoveryTest(func() error { return context.DeadlineExceeded })
+		manager.TriggerRetry()
+		synctest.Wait()
+		before := manager.RecoveryInfo()
+		close(finishOldLogin)
+		synctest.Wait()
+		require.Equal(t, ErrorClassConnectivity, before.ErrorClass)
+		require.Equal(t, before, manager.RecoveryInfo())
+	})
 }
 
 func TestTriggerRetryProbesImmediately(t *testing.T) {
@@ -366,7 +409,11 @@ func TestOnStateChangeCallback(t *testing.T) {
 }
 
 func TestReportFailureDiagnosticStoresTypedFields(t *testing.T) {
-	m := New(Config{MaxAttempts: 0})
+	resume := make(chan struct{})
+	m := New(Config{MaxAttempts: 1, RecoveryTest: func() error {
+		<-resume
+		return nil
+	}})
 	defer m.Shutdown()
 
 	diag := FailureDiagnostic{
@@ -379,12 +426,13 @@ func TestReportFailureDiagnosticStoresTypedFields(t *testing.T) {
 	m.ReportFailureDiagnostic(diag)
 
 	state, reason := m.State()
-	require.Equal(t, StateInvalid, state)
+	require.Equal(t, StateRecovering, state)
 	require.Equal(t, diag.Reason, reason, "State() reason comes from the diagnostic")
 	require.Equal(t, diag, m.FailureDiagnostic())
 
 	// Recovery clears the stored diagnostic.
-	m.ReportSuccess()
+	close(resume)
+	require.Eventually(t, m.IsValid, time.Second, time.Millisecond)
 	require.Equal(t, FailureDiagnostic{}, m.FailureDiagnostic())
 }
 
@@ -420,22 +468,6 @@ func TestFailureDiagnosticEqualityIncludesUserVisibleDiagnosis(t *testing.T) {
 	require.True(t, equalFailureDiagnostic(left, right))
 	right.Summary = "different diagnosis"
 	require.False(t, equalFailureDiagnostic(left, right))
-}
-
-func TestReportSuccessWhileValid(t *testing.T) {
-	var calls int32
-	m := New(Config{
-		MaxAttempts: 0,
-		OnStateChange: func(s State, _ FailureDiagnostic) {
-			atomic.AddInt32(&calls, 1)
-		},
-	})
-	defer m.Shutdown()
-
-	// Manager starts valid, ReportSuccess should not trigger state change
-	m.ReportSuccess()
-
-	require.Equal(t, int32(0), atomic.LoadInt32(&calls))
 }
 
 func TestTriggerRetryWhileValid(t *testing.T) {

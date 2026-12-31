@@ -153,7 +153,7 @@ func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) 
 	coordinator := app.Workspace
 	app.ClusterRuntime.initializeClusterLifecycle()
 	app.ClusterRuntime.setClusterLifecycleState(clusterIDOf("/tmp/config:prod"), ClusterStateReady)
-	app.ClusterRuntime.sessions.metricsFor(ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, 200, 500).record(200, time.Now())
+	app.ClusterRuntime.sessions.metricsFor(t.Context(), ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, 200, 500).record(200, time.Now())
 	coordinator.kubeconfigsMu.Lock()
 	coordinator.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
 	coordinator.kubeconfigsMu.Unlock()

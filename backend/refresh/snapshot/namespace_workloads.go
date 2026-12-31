@@ -20,7 +20,6 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
-	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
@@ -248,21 +247,20 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 		return nil, err
 	}
 	namespace := parsedScope.Namespace
-	issues := b.queryIssues(ctx, query)
 	version := b.storeRevisions()
 
 	sources := withTypedTableResourceReadiness(ctx, namespaceWorkloadsDomainName, b.resourceSources())
-	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, sources)
+	issues := typedTableQueryResourceIssues(ctx, namespaceWorkloadsDomainName, query, sources)
+	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, append(sources, replicaSetSource))
 	ownRows := b.workloadOwnRows(namespace, visible)
 	podAggregates, podSummaries := b.joinedPods(namespace, ownRows, visible)
 	targets, hpaKnown := b.autoscalers(ctx, namespace)
-	grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, namespaceWorkloadsDomainName)
-	states, _ := ctx.Value(resourceReadinessContextKey{}).(map[string]refresh.ResourceReadiness)
-	access := domainpermissions.AllowedResourcesFingerprint(grants) + " " + resourceReadinessFingerprint(states)
+	access := tableAccessFingerprint(ctx, namespaceWorkloadsDomainName)
 
 	return b.buildSnapshot(meta, refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed)), namespaceWorkloadSnapshotInputs{
 		version: version, access: access, query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
-		hpaTargets: targets, hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
+		capabilities: capabilitiesWithAvailableKinds(namespaceWorkloadsQueryCapabilities(), sources),
+		hpaTargets:   targets, hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
 	})
 }
 
@@ -283,7 +281,7 @@ func (b *NamespaceWorkloadsBuilder) joinedPods(namespace string, rows []Workload
 		if !visible(podres.Identity.Kind, namespace) {
 			return nil, nil
 		}
-		return namespacePodRowsFromIngest(b.podIngest, namespace)
+		return namespacePodRowsFromIngest(b.podIngest, namespace, visible)
 	}
 	return workloadOwnerPodRowsFromIngest(b.podIngest, rows, visible)
 }
@@ -310,6 +308,7 @@ type namespaceWorkloadSnapshotInputs struct {
 	version uint64
 	// access is what the request may read; it changes the rows but not version.
 	access          string
+	capabilities    ResourceQueryCapabilities
 	query           typedTableQuery
 	podAggregates   []streamrows.PodAggregate
 	podSummaries    map[string]streamrows.PodSummary
@@ -341,7 +340,7 @@ func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string
 		workloadTableQueryAdapter(),
 		workloadsQuerypageSchema(),
 		newTypedSnapshotPageConfig(
-			b.queryCapabilities(),
+			inputs.capabilities,
 			config.SnapshotNamespaceWorkloadsEntryLimit,
 			"workloads",
 			func(r WorkloadSummary) string { return r.Ref.Kind },
@@ -474,16 +473,6 @@ func (b *NamespaceWorkloadsBuilder) resourceSources() []typedTableResourceSource
 		{Kind: jobres.Identity.Kind, Group: "batch", Resource: "jobs", State: typedTableSourceState(b.includeJobs)},
 		{Kind: cronjob.Identity.Kind, Group: "batch", Resource: "cronjobs", State: typedTableSourceState(b.includeCronJobs)},
 	}
-}
-
-// queryCapabilities narrows the family vocabulary to the kinds whose backing
-// listers exist (see capabilitiesWithAvailableKinds).
-func (b *NamespaceWorkloadsBuilder) queryCapabilities() ResourceQueryCapabilities {
-	return capabilitiesWithAvailableKinds(namespaceWorkloadsQueryCapabilities(), b.resourceSources())
-}
-
-func (b *NamespaceWorkloadsBuilder) queryIssues(ctx context.Context, query typedTableQuery) []ResourceQueryIssue {
-	return typedTableQueryResourceIssues(ctx, namespaceWorkloadsDomainName, query, b.resourceSources())
 }
 
 // workloadsQuerypageSchema derives the querypage Schema for the workloads table

@@ -77,7 +77,7 @@ type Config struct {
 	// settled to invalid. If 0, config.ClusterAuthSteadyRetryInterval is used.
 	SteadyRetryInterval time.Duration
 
-	// OnStateChange is called whenever the auth state changes. The diagnostic
+	// OnStateChange runs in transition order outside the manager lock. The diagnostic
 	// carries the reason plus typed credential fields for failure states; it is
 	// the zero value for the transition back to StateValid.
 	OnStateChange func(state State, diag FailureDiagnostic)
@@ -114,7 +114,8 @@ type Manager struct {
 	mu sync.RWMutex
 
 	// state is the current authentication state.
-	state State
+	state   State
+	pending []stateChange
 
 	// failureDiagnostic stores the diagnostic for the current failure. Its
 	// Reason field is what State() returns; the zero value means no failure.
@@ -187,11 +188,15 @@ func (m *Manager) ReportFailure(reason string) {
 // diagnostic. If already in StateInvalid or StateRecovering, this call is ignored
 // (idempotent). If MaxAttempts > 0, recovery is triggered automatically.
 func (m *Manager) ReportFailureDiagnostic(diag FailureDiagnostic) {
+	m.reportFailureDiagnostic(diag, nil)
+}
+
+func (m *Manager) reportFailureDiagnostic(diag FailureDiagnostic, source *ClientTransport) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	// Idempotent: ignore if not in valid state
-	if m.stopped || m.state != StateValid {
+	if m.stopped || m.state != StateValid || (source != nil && source.retired.Load()) {
 		return
 	}
 
@@ -201,29 +206,12 @@ func (m *Manager) ReportFailureDiagnostic(diag FailureDiagnostic) {
 	// Transition to recovering or invalid based on config
 	if m.config.MaxAttempts > 0 {
 		m.setState(StateRecovering, diag)
-		m.startRecoveryLocked()
+		// The notification may have triggered a retry or closed the tab.
+		if !m.stopped && m.state == StateRecovering && m.recoveryCancel == nil {
+			m.startRecoveryLocked()
+		}
 	} else {
 		m.setState(StateInvalid, diag)
-	}
-}
-
-// ReportSuccess reports that authentication is working.
-// This resets the state to StateValid from any other state.
-func (m *Manager) ReportSuccess() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stopped {
-		return
-	}
-
-	// Cancel any ongoing recovery
-	if m.recoveryCancel != nil {
-		m.recoveryCancel()
-		m.recoveryCancel = nil
-	}
-
-	if m.state != StateValid {
-		m.setState(StateValid, FailureDiagnostic{})
 	}
 }
 
@@ -264,8 +252,14 @@ func (m *Manager) Shutdown() {
 	m.stopped = true
 }
 
-// setState changes the current state and calls the OnStateChange callback.
-// Must be called with m.mu held.
+type stateChange struct {
+	state      State
+	diagnostic FailureDiagnostic
+}
+
+// setState commits under m.mu. A host can immediately read its workspace in
+// the callback. Concurrent transitions leave delivery to the first caller so
+// that their teardown and rebuild intents cannot arrive in reverse order.
 func (m *Manager) setState(newState State, diag FailureDiagnostic) {
 	if m.state == newState && equalFailureDiagnostic(m.failureDiagnostic, diag) {
 		return
@@ -273,9 +267,28 @@ func (m *Manager) setState(newState State, diag FailureDiagnostic) {
 	m.state = newState
 	m.failureDiagnostic = diag
 	m.markSnapshotChangeLocked()
-	if m.config.OnStateChange != nil {
-		m.config.OnStateChange(newState, diag)
+	if m.config.OnStateChange == nil {
+		return
 	}
+	m.pending = append(m.pending, stateChange{newState, diag})
+	if len(m.pending) == 1 {
+		m.deliverChangesLocked()
+	}
+}
+
+func (m *Manager) deliverChangesLocked() {
+	defer func() { m.pending = nil }()
+	for len(m.pending) > 0 && !m.stopped {
+		next := m.pending[0]
+		m.notifyStateChange(next)
+		m.pending = m.pending[1:]
+	}
+}
+
+func (m *Manager) notifyStateChange(next stateChange) {
+	m.mu.Unlock()
+	defer m.mu.Lock()
+	m.config.OnStateChange(next.state, next.diagnostic)
 }
 
 func equalFailureDiagnostic(left, right FailureDiagnostic) bool {
@@ -324,7 +337,6 @@ func (m *Manager) runRecovery(ctx context.Context) {
 		if finished {
 			return
 		}
-		m.recordRecoveryProbeClass(class)
 		if class == ErrorClassConnectivity {
 			delay = m.connectivityRetryDelay()
 			continue
@@ -344,7 +356,7 @@ func (m *Manager) waitForRecoveryDelay(ctx context.Context, delay time.Duration)
 		return false
 	}
 	for remaining := int(delay.Seconds()); remaining > 0; remaining-- {
-		m.emitProgress(remaining)
+		m.emitProgress(ctx, remaining)
 		select {
 		case <-ctx.Done():
 			return false
@@ -355,29 +367,32 @@ func (m *Manager) waitForRecoveryDelay(ctx context.Context, delay time.Duration)
 }
 
 func (m *Manager) runRecoveryProbe(ctx context.Context) (ErrorClass, bool) {
-	m.emitProgress(0)
+	m.emitProgress(ctx, 0)
 	if ctx.Err() != nil {
 		return ErrorClassUnknown, true
 	}
 	err := m.testRecovery()
+	var class ErrorClass
 	if err != nil {
-		return m.classifyProbeError(err), false
+		class = m.classifyProbeError(err)
 	}
+	// A manual retry cancels the old probe but cannot stop a login helper.
+	// Check both success and failure against the current attempt under lock.
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if ctx.Err() == nil && m.state != StateValid {
+	if ctx.Err() != nil {
+		return ErrorClassUnknown, true
+	}
+	if err == nil {
+		m.recoveryCancel = nil
 		m.setState(StateValid, FailureDiagnostic{})
+		return ErrorClassUnknown, true
 	}
-	return ErrorClassUnknown, true
-}
-
-func (m *Manager) recordRecoveryProbeClass(class ErrorClass) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.stopped && m.lastProbeClass != class {
+	if m.lastProbeClass != class {
 		m.lastProbeClass = class
 		m.markSnapshotChangeLocked()
 	}
+	return class, false
 }
 
 func (m *Manager) settleInvalidCredentials(ctx context.Context) {
@@ -427,9 +442,9 @@ func (m *Manager) steadyRetryDelay() time.Duration {
 }
 
 // emitProgress updates tracked progress and calls the OnRecoveryProgress callback if set.
-func (m *Manager) emitProgress(secondsUntilRetry int) {
+func (m *Manager) emitProgress(ctx context.Context, secondsUntilRetry int) {
 	m.mu.Lock()
-	if m.stopped {
+	if ctx.Err() != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -478,7 +493,7 @@ func (m *Manager) getBackoffDelay(attempt int) time.Duration {
 // testRecovery runs the recovery test function. The function pointer is
 // snapshotted under the lock because SetRecoveryTest can swap it concurrently,
 // then invoked outside the lock: the probe does network I/O and may re-enter the
-// manager via the auth-aware transport (ReportSuccess/ReportFailure take m.mu),
+// manager via the auth-aware transport (ReportFailure takes m.mu),
 // so holding the lock across the call would self-deadlock.
 func (m *Manager) testRecovery() error {
 	m.mu.RLock()

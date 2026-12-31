@@ -10,6 +10,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 )
 
 type typedTableResourceSource struct {
@@ -114,12 +115,23 @@ func (state typedTableResourceState) coverage() storeCoverage {
 // serves rows while some namespaces can't be read, so its own state hides them.
 func typedTableSourceCoverage(ctx context.Context, domainName string, source typedTableResourceSource) storeCoverage {
 	readiness := namespaceReadinessFor(ctx, source.Group, source.Resource)
-	if !source.State.servesRows() || len(readiness) == 0 {
+	if !source.State.servesRows() {
 		return source.State.coverage()
 	}
 	coverage := storeCoverage{byNamespace: make(map[string]storeState, len(readiness))}
 	for namespace, state := range readiness {
 		coverage.byNamespace[namespace] = storeStateOf(state)
+	}
+	// A cooled hub no longer reports partition readiness. Its retained
+	// table still has to report which namespaces this request cannot read.
+	if len(readiness) == 0 {
+		grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, domainName)
+		for _, namespace := range grants.ScopedNamespaces(source.Group, source.Resource) {
+			coverage.byNamespace[namespace] = source.State.coverage().all
+		}
+		if len(coverage.byNamespace) == 0 {
+			return source.State.coverage()
+		}
 	}
 	gvr := schema.GroupVersionResource{Group: source.Group, Resource: source.Resource}
 	return coverage.restrict(gvr, currentStoreAccess(ctx, domainName, nil))

@@ -375,8 +375,7 @@ func TestWorkloadQuerySortsByLiveUsage(t *testing.T) {
 }
 
 func TestWorkloadQueryCapabilitiesPublishMetricSorts(t *testing.T) {
-	builder := &NamespaceWorkloadsBuilder{}
-	capabilities := builder.queryCapabilities()
+	capabilities := namespaceWorkloadsQueryCapabilities()
 	require.Contains(t, capabilities.SortableFields, "cpu")
 	require.Contains(t, capabilities.SortableFields, "memory")
 }

@@ -61,13 +61,13 @@ const (
 // requirements describe resources that resource streams must be able to list
 // and watch.
 type Policy struct {
-	TrackPartitions bool
-	Domain          string
-	Mode            Mode
-	Reason          string
-	Runtime         []permissions.ResourceRequirement
-	Optional        []permissions.ResourceRequirement
-	Stream          []permissions.ResourceRequirement
+	Partitions permissions.PartitionAccess
+	Domain     string
+	Mode       Mode
+	Reason     string
+	Runtime    []permissions.ResourceRequirement
+	Optional   []permissions.ResourceRequirement
+	Stream     []permissions.ResourceRequirement
 }
 
 // Resource describes one Kubernetes resource used by a refresh domain. Group
@@ -91,11 +91,11 @@ type Composition struct {
 }
 
 type policySpec struct {
-	TrackPartitions bool
-	Domain          string
-	Mode            Mode
-	Reason          string
-	Runtime         []Resource
+	Partitions permissions.PartitionAccess
+	Domain     string
+	Mode       Mode
+	Reason     string
+	Runtime    []Resource
 	// Optional resources are read sources the domain does not require: each is
 	// checked per read and reported in AllowedResources, but never denies the
 	// domain or holds its feed readiness.
@@ -168,7 +168,7 @@ func StreamRequirementsByDomain() map[string][]permissions.ResourceRequirement {
 func PartitionResources() map[string]bool {
 	resources := make(map[string]bool)
 	for _, spec := range policySpecs {
-		if !spec.TrackPartitions {
+		if spec.Partitions == permissions.Unpartitioned {
 			continue
 		}
 		for _, group := range [][]Resource{spec.Runtime, spec.Optional} {
@@ -211,13 +211,13 @@ func buildPolicies() []Policy {
 	result := make([]Policy, 0, len(policySpecs))
 	for _, spec := range policySpecs {
 		result = append(result, Policy{
-			TrackPartitions: spec.TrackPartitions,
-			Domain:          spec.Domain,
-			Mode:            spec.Mode,
-			Reason:          spec.Reason,
-			Runtime:         listRequirements(spec.Runtime),
-			Optional:        listRequirements(spec.Optional),
-			Stream:          listWatchRequirements(spec.Stream),
+			Partitions: spec.Partitions,
+			Domain:     spec.Domain,
+			Mode:       spec.Mode,
+			Reason:     spec.Reason,
+			Runtime:    listRequirements(spec.Runtime),
+			Optional:   listRequirements(spec.Optional),
+			Stream:     listWatchRequirements(spec.Stream),
 		})
 	}
 	return result
@@ -283,11 +283,11 @@ var policySpecs = []policySpec{
 		Runtime: []Resource{fromIdentity(namespaces.Identity)},
 	},
 	{
-		Domain:          "namespace-workloads",
-		TrackPartitions: true,
-		Optional:        []Resource{fromIdentity(hpa.Identity)},
-		Mode:            ModeAny,
-		Reason:          "workload resources",
+		Domain:     "namespace-workloads",
+		Partitions: permissions.PartitionListWatch,
+		Optional:   []Resource{fromIdentity(hpa.Identity), fromIdentity(replicaset.Identity)},
+		Mode:       ModeAny,
+		Reason:     "workload resources",
 		Runtime: []Resource{
 			fromIdentity(pods.Identity),
 			fromIdentity(deployment.Identity),
@@ -315,10 +315,10 @@ var policySpecs = []policySpec{
 		Stream:  []Resource{fromIdentity(configmap.Identity), fromIdentity(secretpkg.Identity)},
 	},
 	{
-		Domain:          "namespace-network",
-		TrackPartitions: true,
-		Mode:            ModeAny,
-		Reason:          "network resources",
+		Domain:     "namespace-network",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAny,
+		Reason:     "network resources",
 		Runtime: []Resource{
 			fromIdentity(service.Identity),
 			fromIdentity(endpointslice.Identity),
@@ -403,15 +403,18 @@ var policySpecs = []policySpec{
 		Runtime: []Resource{fromIdentity(events.Identity)},
 	},
 	{
-		Domain:  "pods",
-		Mode:    ModeAll,
-		Runtime: []Resource{fromIdentity(pods.Identity)},
-		Stream:  []Resource{fromIdentity(pods.Identity)},
+		Domain:     "pods",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAll,
+		Runtime:    []Resource{fromIdentity(pods.Identity)},
+		Optional:   []Resource{fromIdentity(replicaset.Identity), fromIdentity(job.Identity)},
+		Stream:     []Resource{fromIdentity(pods.Identity)},
 	},
 	{
-		Domain:  "nodes",
-		Mode:    ModeAll,
-		Runtime: []Resource{fromIdentity(nodes.Identity)},
+		Domain:     "nodes",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAll,
+		Runtime:    []Resource{fromIdentity(nodes.Identity)},
 		// Each node's pod counts come from pods; without them the table is partial.
 		Optional: []Resource{fromIdentity(pods.Identity)},
 		Stream:   []Resource{fromIdentity(nodes.Identity)},
@@ -421,18 +424,24 @@ var policySpecs = []policySpec{
 		// (issue #244 — the standard view role has pods+namespaces but no nodes).
 		// The builder marks the denied sources in the payload instead of the
 		// domain failing outright.
-		Domain: "cluster-overview",
-		Mode:   ModeAny,
-		Reason: "Cluster Overview requires list and watch on nodes, pods, and namespaces",
+		Domain:     "cluster-overview",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAny,
+		Reason:     "Cluster Overview requires access to nodes, pods, or namespaces",
 		Runtime: []Resource{
 			fromIdentity(nodes.Identity),
 			fromIdentity(pods.Identity),
 			fromIdentity(namespaces.Identity),
 		},
+		Optional: []Resource{
+			fromIdentity(deployment.Identity), fromIdentity(statefulset.Identity),
+			fromIdentity(daemonset.Identity), fromIdentity(cronjob.Identity),
+			fromIdentity(events.Identity), fromIdentity(replicaset.Identity),
+		},
 	},
 	{
-		Domain:          "cluster-attention",
-		TrackPartitions: true,
+		Domain:     "cluster-attention",
+		Partitions: permissions.PartitionListWatch,
 		// Attention's catalog source owns RBAC for its open discovery set.
 		// These fixed sources add operational health when readable but must
 		// never gate catalog-backed findings.
@@ -456,10 +465,10 @@ var policySpecs = []policySpec{
 		// Security levels; without them every namespace is held to baseline.
 		// Services and budgets only feed the join checks, which are skipped
 		// without them.
-		Domain:          "cluster-best-practices",
-		TrackPartitions: true,
-		Mode:            ModeAny,
-		Reason:          "best practices sources",
+		Domain:     "cluster-best-practices",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAny,
+		Reason:     "best practices sources",
 		Runtime: []Resource{
 			fromIdentity(pods.Identity),
 			fromIdentity(deployment.Identity),
@@ -473,11 +482,11 @@ var policySpecs = []policySpec{
 		},
 	},
 	{
-		Domain:          "cluster-identities",
-		TrackPartitions: true,
-		Mode:            ModeAny,
-		Reason:          "identity source bindings",
-		Runtime:         []Resource{fromIdentity(rolebinding.Identity), fromIdentity(clusterrolebinding.Identity)},
+		Domain:     "cluster-identities",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAny,
+		Reason:     "identity source bindings",
+		Runtime:    []Resource{fromIdentity(rolebinding.Identity), fromIdentity(clusterrolebinding.Identity)},
 	},
 	{
 		Domain:  "cluster-rbac",

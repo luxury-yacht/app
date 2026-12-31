@@ -137,7 +137,10 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   It never triggers a second read. `RESULT` carries an increasing sequence
   and either a snapshot or a typed failure. `PENDING` indicates an attempt
   to recover a previously failed page.
-- `CANCEL` and `REFRESH` target the same identity. `COMPLETE` retires it.
+- `CANCEL` ends a watch. A manual refresh replaces it with a new
+  `WATCH` carrying `fresh: true` and its own query ID. On a generation
+  change, the server detaches affected watches before cancelling their
+  producers and sending `COMPLETE`. Buffered pages cannot follow retirement.
   A new connection opens fresh watches only for current demand. A late
   result from a different query ID or an older sequence is ignored.
 - The Cost report has a changes-only watch on its node inputs. That observer
@@ -165,7 +168,9 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   If the deadline settles one without data the cluster is `degraded` until it
   recovers.
 - The backend builds the namespaces snapshot itself. Readiness never waits for the
-  frontend to ask.
+  frontend to ask. The session checks the subsystem that produced the answer
+  and commits the transition under the same lock. Closing or replacing that
+  subsystem retires its authority to mark the cluster ready.
 
 ## Snapshot caches
 
@@ -200,6 +205,10 @@ answer. See `orchestrator.streamingFlap.test.ts`, `resourceStreamManager.test.ts
 
 - **Cluster Data** is a tree of cluster, domain, and scope. A domain has at most one
   stream, so stream counters are columns on its row.
+- The Catalog and Events cards count active page watches in the selected
+  cluster, including distinct pages that observe one selector. Only socket
+  rows report physical connections. Domain delivery totals count input
+  signals, which a busy query can combine into one result.
 - **Connections** is flat by design. Its rows share no parent; do not invent one.
 - Telemetry is keyed by the complete `(cluster, domain, scope)`. Never copy a domain
   total onto scope rows, and join leaves only within one kind and cluster.

@@ -221,12 +221,35 @@ it('warns in the restored window about each thing the switch could not do', asyn
   expect(await warningsAfter(app.windowName, {})).toBe(0);
 });
 
+it('reports a failed restore if discovery never admitted the saved tabs', async () => {
+  production = app.cluster({ name: 'dev', context: 'production' });
+  serveCluster(production);
+  app.backend.answer('GetKubeconfigs', () => {
+    throw new Error('discovery failed');
+  });
+  app.backend.answer('AcknowledgeNamedWorkspaceRestore', () => undefined);
+  view = await app.mountApp(<Probe />);
+  app.errors.take((record) => record.context?.context === 'loadKubeconfigs');
+  await act(async () => {
+    app.events.emit('named-workspace:restore', {
+      windowName: app.windowName,
+      clusterIds: [production.clusterId],
+    });
+  });
+  await app.settle();
+  const [reply] = app.backend.calls('AcknowledgeNamedWorkspaceRestore');
+  expect(reply[0]).toBe(app.windowName);
+  expect(reply[1]).not.toBe('');
+});
+
 it.each([false, true])(
-  'restores the saved dock with obsolete navigation fields: %s',
-  async (obsolete) => {
-    await start({ open: [] });
+  'waits for the directory to mount a saved dock when the restore event arrives first: %s',
+  async (eventFirst) => {
+    production = app.cluster({ name: 'dev', context: 'production' });
+    serveCluster(production);
+    const { clusterId } = production;
     const tab = tabOf('api');
-    await directorySays(2, [
+    const panels = [
       {
         tab,
         location: {
@@ -237,28 +260,47 @@ it.each([false, true])(
           active: true,
         },
       },
-    ]);
+    ];
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: {
+          revision: 1,
+          clusterIds: [clusterId],
+          panels: eventFirst ? [] : panels,
+          views: {
+            schemaVersion: 1,
+            revision: 1,
+            activeClusterId: clusterId,
+            activeGlobalView: 'fleet',
+            workspace: 'cluster',
+            clusters: [
+              {
+                clusterId,
+                navigation: { ...DEFAULT_NAVIGATION_STATE, viewType: 'retired' },
+                sidebar: null,
+              },
+            ],
+          },
+        },
+      },
+    }));
+    app.backend.answer('GetPanelWorkspace', () => ({
+      revision: 1,
+      panels: eventFirst ? [] : panels,
+    }));
+    view = await app.mountApp(<Probe />);
+    expect(view.owners().viewState?.viewType).toBe('overview');
     const observed: string[][] = [];
     app.backend.answer('AcknowledgeNamedWorkspaceRestore', (window, failure) => {
       observed.push([window, failure, ...dockedIn('right')]);
     });
-    const request = {
-      window: {
-        geometry: { x: 0, y: 0, width: 1200, height: 800, maximized: false },
-        selectedClusterId: production.clusterId,
-        clusterTabs: [
-          {
-            clusterId: production.clusterId,
-            viewState: {
-              clusterId: production.clusterId,
-              navigation: obsolete
-                ? { viewType: 'retired', activeNamespaceView: 'retired' }
-                : DEFAULT_NAVIGATION_STATE,
-              sidebar: null,
-              tables: {},
-            },
-          },
-        ],
+    await act(async () => {
+      app.events.emit('named-workspace:restore', {
+        windowName: app.windowName,
+        clusterIds: [clusterId],
         dockedGroups: [
           {
             width: 430,
@@ -272,15 +314,14 @@ it.each([false, true])(
             },
           },
         ],
-      },
-    };
-    await act(async () => {
-      app.events.emit('named-workspace:restore', {
-        windowName: app.windowName,
-        window: request.window,
       });
     });
     await app.settle();
+    if (eventFirst) {
+      expect(isOpenHere('api')).toBe(false);
+      expect(observed).toEqual([]);
+      await directorySays(2, panels);
+    }
     expect(observed).toEqual([[app.windowName, '', tab.panelId]]);
     expect(isOpenHere('api')).toBe(true);
     expect(

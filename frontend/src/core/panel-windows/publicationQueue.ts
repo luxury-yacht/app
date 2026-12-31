@@ -113,7 +113,7 @@ export class PanelPublicationQueue {
 
 // Waits for the promise read() returns, and again if work queued meanwhile
 // replaced it.
-async function untilSettled(read: () => Promise<void>): Promise<void> {
+export async function untilSettled(read: () => Promise<void>): Promise<void> {
   const pending = read();
   await pending;
   if (pending !== read()) {

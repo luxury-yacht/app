@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/objectcatalog"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -207,7 +208,7 @@ func TestClusterAttentionDomainDelegatesOpenKindPermissionsToCatalog(t *testing.
 	t.Cleanup(index.stopForTest)
 	config, exists := registry.Get(clusterAttentionDomainName)
 	require.True(t, exists)
-	require.False(t, config.RuntimePolicyExempt)
+	require.Equal(t, refresh.RuntimePolicyDefault, config.RuntimePolicy)
 }
 
 // A re-warm restores Attention findings from their own spill, but the source

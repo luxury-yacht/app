@@ -47,14 +47,13 @@ import type {
 import {
   buildBrokerReadRows,
   buildCapabilityBatchRows,
-  buildCatalogSummary,
   buildContainerLogsSummary,
-  buildEventStreamSummary,
   buildKubernetesAPIClientRows,
   buildKubernetesAPISummary,
   buildMetricsSummary,
   buildOrchestratorSummary,
   buildPermissionRows,
+  buildQueryStreamSummary,
   type CapabilityBatchRow,
   type DiagnosticsPanelProps,
   type DiagnosticsRow,
@@ -1391,14 +1390,18 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
   }, [telemetryMetrics, telemetrySummary, telemetryError]);
 
   const eventSummary = useMemo(() => {
-    return buildEventStreamSummary({ eventStreamTelemetry, telemetrySummary, telemetryError });
+    return buildQueryStreamSummary({
+      stream: eventStreamTelemetry,
+      telemetrySummary,
+      telemetryError,
+    });
   }, [eventStreamTelemetry, telemetryError, telemetrySummary]);
 
   const catalogSummary = useMemo(() => {
     const catalogState = pickPreferredScopeState(catalogScopeEntries, selectedClusterId);
-    return buildCatalogSummary({
+    return buildQueryStreamSummary({
       catalogState,
-      catalogStreamTelemetry,
+      stream: catalogStreamTelemetry,
       telemetrySummary,
       telemetryError,
     });

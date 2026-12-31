@@ -336,13 +336,13 @@ func registerNamespaceSnapshotBuilder(
 	builder *NamespaceBuilder,
 	notifier *NamespaceChangeNotifier,
 ) (*NamespaceChangeNotifier, error) {
+	policy := refresh.RuntimePolicyDefault
+	if len(builder.scope) > 0 {
+		// The configured names themselves supply the rows.
+		policy = refresh.RuntimePolicyExempt
+	}
 	if err := reg.Register(refresh.DomainConfig{
-		Name:          "namespaces",
-		BuildSnapshot: builder.Build,
-		// Scoped rows are synthesized from configuration: no cluster
-		// permission is needed, so BOTH permission gates (registration-time
-		// and the snapshot service's per-request check) must stand down.
-		RuntimePolicyExempt: len(builder.scope) > 0,
+		Name: "namespaces", BuildSnapshot: builder.Build, RuntimePolicy: policy,
 	}); err != nil {
 		return nil, err
 	}

@@ -116,6 +116,44 @@ func TestHeadlessEngineOpensOnlyRequestedClustersAndRetiresTheirClients(t *testi
 	require.Error(t, err)
 }
 
+func TestHeadlessAuthEventCanReadTheWorkspace(t *testing.T) {
+	var engine *HeadlessEngine
+	var err error
+	observed := make(chan string, 1)
+	engine, err = OpenEngine(t.Context(), EngineOptions{
+		ProfileDir: t.TempDir(),
+		EmitEvent: func(_ context.Context, name string, _ ...interface{}) {
+			if name != clusterAuthRecoveringEventName {
+				return
+			}
+			// Host code commonly reacts to a notification by reading current state.
+			// Bound the read so a lock regression does not hang engine shutdown.
+			state := make(chan string, 1)
+			go func() { state <- engine.GetClusterWorkspaceState().Clusters["alpha"].Auth.State }()
+			select {
+			case value := <-state:
+				observed <- value
+			case <-time.After(time.Second):
+				observed <- "blocked"
+			}
+		},
+	})
+	require.NoError(t, err)
+	defer engine.Close()
+	runtime := engine.core.ClusterRuntime
+	meta := ClusterMeta{ID: "alpha", Name: "Alpha"}
+	manager := runtime.createClusterAuthManager(meta)
+	manager.SetRecoveryTest(func() error { return context.DeadlineExceeded })
+	runtime.sessions.seedClient(meta.ID, &clusterClients{meta: meta, authManager: manager})
+	manager.ReportFailure("credentials expired")
+	select {
+	case state := <-observed:
+		require.Equal(t, "recovering", state)
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing recovery event")
+	}
+}
+
 func TestHeadlessEngineRejectsCanceledStartup(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

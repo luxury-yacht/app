@@ -1,7 +1,7 @@
 # Runtime migration verification
 
 The desktop and engine ship together. The resource stream now accepts
-`WATCH`, `REFRESH` and `CANCEL`. Each mounted page receives complete
+`WATCH` and `CANCEL`. Each mounted page receives complete
 replacement results. Finite reads and manual jobs keep the same-origin
 HTTP API. Container logs still use their own stream.
 
@@ -136,3 +136,124 @@ Logs fix. This included the Go race suite, static checks, bindings,
 TypeScript, Vitest, Knip and Trivy. Vitest passed 6,229 tests in 581 files.
 The opt-in Logs benchmark was skipped. Biome made no changes. Trivy
 reported zero high or critical vulnerabilities in the dependency manifests.
+
+## Second independent review
+
+The second pass started at `59ef5ac2` and included both migration commits
+relative to `bcffc024`. Three new reviewers followed cluster lifetime, data
+production and window state. A fourth isolated a race caught by the full
+coverage suite. The integration pass traced reads from mounted
+views through the multiplexer and back to the renderer.
+
+The largest correctness risks were retained data crossing a permission
+boundary and callbacks crossing a cluster generation. The source now
+determines the permissions and readiness for each read. The session
+that owns the source also owns the transition to ready. The other
+changes remove redundant ways to publish or consume that state.
+
+| Contract | Status | Evidence |
+| --- | --- | --- |
+| [Auth and client lifetime](../../backend/internal/authstate/manager.go) | Passed | Go race tests replay a delayed successful response, a retired client's rejection, overlapping probes, close and reopen, and client creation after cancellation. An engine callback reads its own workspace during notification. A reentrant retry observes recovery in commit order. The gateway rejects access before recovery and serves the Pod through the production resolver afterwards. Client responses and probe timing are controlled. |
+| [Retained data](../../backend/refresh/snapshot/table_query_issues.go) | Passed | Go tests with production registrations and scripted permission reviews withdraw access after the Pod, Workloads and Nodes tables have loaded. They check rows, owner selectors, counts and restoration without a new source event. A controlled catalog check changes the Attention index after authorization to exercise concurrent publication. |
+| [Workspace](../../frontend/src/core/panel-windows/workspaceCheckpoint.ts) | Passed | Registry and renderer tests exercise rejection of an opening tab, late discovery of saved tab order, Global selection, transfers into a Global peer, and missing tabs during named restore. The Wails test harness holds discovery and publication replies. The panel directory reconstructs panels on both restore and reload. |
+| [Live delivery](../../backend/refresh/streammux/query.go) | Passed | The Go stream fixture retires one cluster with an undelivered result while another cluster stays live. Only completion survives for the retired query. Manual refresh renews the watch with a new ID. The duplicate in-place refresh command and its renderer path were removed. |
+| [Table recovery](../../frontend/src/modules/resource-grid/queryPageRequest.ts) | Passed | The app state harness supplies backend pages. A second-page denial clears rendered content and still allows Refresh Now on that address. Browse can finish a partial manual result after pause without changing its address. A partial page followed by a final answer advances the footer once. |
+| [Diagnostics](../../backend/refresh/telemetry/recorder.go) | Passed | A real Go manager and recorder count two Catalog pages on one selector and a separate Events watch, then release each. Renderer fixtures cover cluster isolation and socket totals without a domain match. Catalog and Events report change signals and active queries. |
+| [Scoped fallback reads](../../backend/refresh/snapshot/cluster_overview.go) | Passed | Production registrations admit a LIST-only reader. An API fixture rejects one of three namespaces and includes an object outside the scope. Nodes and Overview retain both readable namespaces. Switching grants between siblings changes the cache key. Separate tests reject retained workload counts, warning Events and inferred Deployment usage after grant loss. |
+| [Session readiness](../../backend/cluster_sessions_lifecycle.go) | Passed | A held namespace read on the old subsystem initially marked a reopened session ready. The regression and the original close-during-kubeconfig-edit test passed 100 shuffled race runs with subsystem identity checked at transition time. |
+
+### Native checks for the second review
+
+An isolated macOS Wails MCP build used a disposable Kind cluster, two
+administrator contexts and a reader allowed in two namespaces.
+
+- **Scoped reads passed.** Before selecting namespaces, the limited reader
+  could not list them. The scoped Pods table showed four rows. After removing
+  ReplicaSet permission in west and rebuilding the scope, only west showed
+  direct ReplicaSet owners. East still showed the Deployment. Removing the
+  west Pod grant left the two east rows and a partial-access notice. Attention
+  reported the unavailable west sources. Restoring the grants and rebuilding
+  brought back all four rows with Deployment owners. These were explicit
+  scope rebuilds. The tests above exercise retained data and exact races.
+- **Refresh passed.** Scaling a Deployment and waiting for completed Pod
+  deletion updated the open table in both directions. With automatic refresh
+  disabled, four rows stayed on screen until Refresh Now showed five.
+  Re-enabling updates delivered the subsequent deletion. Browse went from
+  eight rows to nine after an external Pod creation. It held nine during a
+  paused deletion and returned to eight on Refresh Now.
+- **Concurrent hosts passed.** Closing and reopening an administrator
+  context left the peer on Namespaces. Both the peer and the independent
+  headless command saw the eighth namespace arrive. The command exited
+  after retiring its subscription.
+- **Window recovery passed.** The tab menu changed tab order. Reload and
+  opening the named workspace restored the order and Global selection,
+  including an empty foreground cluster. Selecting the limited tab revealed
+  its Workloads view and saved Deployment panel. A transfer into a second
+  window on Global selected the existing Pods view there. After reload it
+  still had four Pods and exactly one docked panel. The source kept its peer
+  on Namespaces. The transfer used the app's bound command. Physical drag,
+  OS focus, placement and other operating systems were outside the check.
+- **Diagnostics passed.** Before the fix, three healthy Catalog scopes
+  showed zero active sessions. The rebuilt app reported three Catalog
+  watches on Browse. Switching to Events showed one discovery watch and
+  one Events watch. On Pods, the next diagnostics sample showed zero
+  active Events watches. Cluster Data showed zero issues at inspection.
+- **Cleanup passed.** All test processes exited. The scratch cluster, profile,
+  executables and two new WebKit cache directories were removed. The recorded
+  kubeconfig, settings and cache directory names and Docker image inventory
+  matched their initial values.
+
+A second isolated macOS build and Kind cluster exercised direct lists with
+a service account allowed to list Pods and Deployments in east, west and
+outside, without watch access.
+
+- **Direct lists passed.** With east and west configured, Overview showed
+  two Pods and two Deployments. Nodes showed two Pods and initially
+  reported that neither Pods nor Nodes could be read. After the readiness
+  fix, the same two Pods appeared without the spurious warning. Adding
+  an inaccessible third namespace kept the count and surfaced just the
+  one missing Pod partition. Removing node access and selecting east alone
+  left one Pod and one Deployment visible. The rebuilt app explained the
+  separate permissions for direct reads and live updates.
+- **Edited context passed.** After updating the scratch reader token and
+  closing its tab, the workspace reported no clusters and no foreground
+  ID. Reopening produced a single ready reader and the expected counts.
+  Only the automated test controls the exact callback timing.
+- **Cleanup passed.** The second cluster, isolated profile, binary and
+  both new WebKit cache folders were removed. The same inventory check
+  matched the pre-launch snapshot.
+
+### Second review checks
+
+A gateway fixture previously returned an untyped error. The recovery test
+now uses the production resolver. The first prerelease run included the
+newly added failing diagnostics case before that fix landed. The corrected
+producer and card tests passed together. A coverage run concurrent with
+native compilation and Go coverage exceeded the five-second timeout in
+the YAML draft cluster-switch test. All 16 draft tests passed together
+with the existing timeouts.
+
+Backend coverage caught the late readiness transition described above.
+A subsequent run overlapped conversion of the cooled routing test fixture
+to subsystem identity. The completed fixture passed the focused race runs
+and the full backend coverage rerun.
+
+Local complexity checks found no changed production function above 12.
+The four Go findings, `retryManualOperation`, `waitForFeedSync`,
+`podTableQueryAdapter` and `workloadTableQueryAdapter`, were unchanged.
+No remote Sonar analysis covers the local edits.
+
+Both coverage tasks passed. Counts include whole instrumented production
+files changed in the indicated range, excluding tests, generated files
+and bindings.
+
+| Scope | Go statements | Frontend statements |
+| --- | --- | --- |
+| Second review from `59ef5ac2` | 5,111 / 5,810 (87.97%) | 3,455 / 3,707 (93.20%) |
+| Full migration from `bcffc024` | 15,607 / 18,258 (85.48%) | 6,420 / 6,814 (94.22%) |
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including the
+Go race suite, bindings, static checks, TypeScript, Vitest, Knip and Trivy.
+Vitest and the separate frontend coverage run each passed 6,235 tests in
+581 files. The opt-in Logs benchmark was skipped. Biome made no changes.
+Trivy reported no high or critical findings in the dependency manifests.

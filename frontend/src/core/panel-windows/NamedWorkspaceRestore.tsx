@@ -2,32 +2,30 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AcknowledgeNamedWorkspaceRestore } from '@/core/backend-api';
 import type { panelwindow } from '@/core/backend-api/models';
 import { getWindowIdentity, onEvent } from '@/core/desktop-runtime';
-import { useObjectPanelState } from '@/modules/object-panel/contexts/ObjectPanelStateContext';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { reportOperationalError } from '@/utils/errorHandler';
+import { workspaceGroupsMounted } from './tabTransfer';
 import { workspaceFailureReason } from './useNamedWorkspaceCapture';
 import { useNamedWorkspaceNotice } from './useNamedWorkspaceNotice';
-import { useRestoreWorkspacePanels } from './useRestoreWorkspacePanels';
-import { usePanelWorkspaceSync } from './WorkspacePanelSync';
 
-type SavedWindow = panelwindow.NamedWorkspaceAppWindow;
+interface RestoreProps {
+  clusterIds: readonly string[];
+  groups: panelwindow.WorkspaceGroup[];
+  flush: () => Promise<void>;
+}
 
-// The directory restores routes, tab order and table settings before
-// bootstrap. This handler only rebuilds dock geometry and confirms mounts.
-export function NamedWorkspaceRestore() {
+// The directory mounts the saved panels through the regular reload path.
+// The restore event only sizes the docks and asks for a mount confirmation.
+export function NamedWorkspaceRestore({ clusterIds, groups, flush }: Readonly<RestoreProps>) {
   const name = getWindowIdentity();
-  const sync = usePanelWorkspaceSync();
   useNamedWorkspaceNotice(name);
   const { updateClusterGroupLayout } = useDockablePanelContext();
-  const { panelIdsForCluster } = useObjectPanelState();
-  const restorePanels = useRestoreWorkspacePanels();
-  const [mounted, setMounted] = useState<SavedWindow | null>(null);
+  const [expected, setExpected] = useState<panelwindow.WorkspaceGroup[] | null>(null);
   const started = useRef(false);
   const restoreDock = useCallback(
     (dock: panelwindow.NamedWorkspaceDockedGroup) => {
       const { group, width, height } = dock;
       const edge = group.groupId === 'bottom' ? 'bottom' : 'right';
-      restorePanels(group, edge);
       updateClusterGroupLayout(group.clusterId, edge, {
         ...(edge === 'right'
           ? { rightSize: { width, height } }
@@ -36,7 +34,7 @@ export function NamedWorkspaceRestore() {
         isInitialized: true,
       });
     },
-    [restorePanels, updateClusterGroupLayout]
+    [updateClusterGroupLayout]
   );
   useEffect(
     () =>
@@ -46,8 +44,12 @@ export function NamedWorkspaceRestore() {
         }
         started.current = true;
         try {
-          event.window.dockedGroups?.forEach(restoreDock);
-          setMounted(event.window);
+          if (event.clusterIds?.some((id) => !clusterIds.includes(id))) {
+            throw new Error('A saved cluster could not be opened');
+          }
+          const docks = event.dockedGroups ?? [];
+          docks.forEach(restoreDock);
+          setExpected(docks.map(({ group }) => group));
         } catch (failure) {
           void AcknowledgeNamedWorkspaceRestore(name, workspaceFailureReason(failure)).catch(
             (error) =>
@@ -55,23 +57,15 @@ export function NamedWorkspaceRestore() {
           );
         }
       }),
-    [restoreDock, name]
+    [clusterIds, restoreDock, name]
   );
 
   useEffect(() => {
-    if (!mounted) {
+    if (!expected || !workspaceGroupsMounted(expected, groups)) {
       return;
     }
-    const panelsReady = (mounted.dockedGroups ?? []).every(({ group }) => {
-      const ids = panelIdsForCluster(group.clusterId);
-      return (group.tabs ?? []).every(({ panelId }) => ids.includes(panelId));
-    });
-    if (!panelsReady) {
-      return;
-    }
-    setMounted(null);
-    void sync
-      .flush()
+    setExpected(null);
+    void flush()
       .then(
         () => AcknowledgeNamedWorkspaceRestore(name, ''),
         (error) => AcknowledgeNamedWorkspaceRestore(name, workspaceFailureReason(error))
@@ -79,7 +73,7 @@ export function NamedWorkspaceRestore() {
       .catch((error) =>
         reportOperationalError(error, { source: 'NamedWorkspace', action: 'acknowledgeRestore' })
       );
-  }, [mounted, name, panelIdsForCluster, sync]);
+  }, [expected, groups, name, flush]);
 
   return null;
 }

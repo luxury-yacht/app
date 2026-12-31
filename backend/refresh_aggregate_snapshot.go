@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"sync"
 	"time"
 
@@ -18,22 +17,22 @@ import (
 
 // aggregateSnapshotService routes cluster-scoped snapshot builds to per-cluster services.
 type aggregateSnapshotService struct {
-	services map[string]refresh.SnapshotBuilder
+	services map[string]*system.Subsystem
 	mu       sync.RWMutex
 
 	// onNamespaceSnapshot is called when a namespace snapshot reaches a settled workload state.
 	// Used by the lifecycle module to transition loading -> degraded -> ready.
-	onNamespaceSnapshot func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness)
+	onNamespaceSnapshot func(clusterID string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness)
 }
 
 // newAggregateSnapshotService builds an aggregator for the provided cluster snapshot services.
 func newAggregateSnapshotService(subsystems map[string]*system.Subsystem) *aggregateSnapshotService {
-	services := make(map[string]refresh.SnapshotBuilder)
+	services := make(map[string]*system.Subsystem)
 	for id, subsystem := range subsystems {
 		if subsystem == nil || subsystem.SnapshotService == nil {
 			continue
 		}
-		services[id] = subsystem.SnapshotService
+		services[id] = subsystem
 	}
 
 	return &aggregateSnapshotService{services: services}
@@ -43,9 +42,9 @@ func newAggregateSnapshotService(subsystems map[string]*system.Subsystem) *aggre
 func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 	target, scopeValue := refresh.SplitClusterScope(scope)
 	scoped := refresh.JoinClusterScope(target, scopeValue)
-	snapshotData, err := s.buildOnCurrentService(ctx, domain, target, scoped)
+	snapshotData, source, err := s.buildOnCurrentService(ctx, domain, target, scoped)
 	if stoppedByClusterChange(ctx, err) {
-		snapshotData, err = s.buildOnCurrentService(ctx, domain, target, scoped)
+		snapshotData, source, err = s.buildOnCurrentService(ctx, domain, target, scoped)
 	}
 	if stoppedByClusterChange(ctx, err) {
 		return nil, errorstatus.ClusterNotReady(errors.New("the cluster is changing"))
@@ -58,7 +57,7 @@ func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope stri
 		// "loading" forever. The error still propagates: the client renders
 		// the permission message instead of a namespace list.
 		if domain == "namespaces" && errorstatus.IsPermissionDenied(err) {
-			s.notifyNamespaceSnapshot(target, snapshot.NamespaceWorkloadReady)
+			s.notifyNamespaceSnapshot(target, source, snapshot.NamespaceWorkloadReady)
 		}
 		return nil, err
 	}
@@ -70,7 +69,7 @@ func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope stri
 	if domain == "namespaces" {
 		readiness := namespaceSnapshotWorkloadReadiness(snapshotData)
 		if readiness != snapshot.NamespaceWorkloadPending {
-			s.notifyNamespaceSnapshot(target, readiness)
+			s.notifyNamespaceSnapshot(target, source, readiness)
 		}
 	}
 	return snapshotData, nil
@@ -80,16 +79,17 @@ func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope stri
 func (s *aggregateSnapshotService) buildOnCurrentService(
 	ctx context.Context,
 	domain, target, scoped string,
-) (*refresh.Snapshot, error) {
+) (*refresh.Snapshot, *system.Subsystem, error) {
 	services := s.snapshotConfig()
 	if err := requireActiveTarget(domain, target, services); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	service := services[target]
-	if service == nil {
-		return nil, errorstatus.ClusterNotReady(errors.New("the snapshot service is unavailable for the cluster"))
+	source := services[target]
+	if source == nil || source.SnapshotService == nil {
+		return nil, nil, errorstatus.ClusterNotReady(errors.New("the snapshot service is unavailable for the cluster"))
 	}
-	return service.Build(ctx, domain, scoped)
+	data, err := source.SnapshotService.Build(ctx, domain, scoped)
+	return data, source, err
 }
 
 // stoppedByClusterChange reports a read that was cancelled although its caller still
@@ -124,12 +124,11 @@ func requireActiveTarget[T any](domain, target string, active map[string]T) erro
 	return nil
 }
 
-func (s *aggregateSnapshotService) snapshotConfig() map[string]refresh.SnapshotBuilder {
+func (s *aggregateSnapshotService) snapshotConfig() map[string]*system.Subsystem {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	services := make(map[string]refresh.SnapshotBuilder, len(s.services))
-	maps.Copy(services, s.services)
-	return services
+	// Updates replace the entire map, so a read keeps its original route.
+	return s.services
 }
 
 // Update refreshes the aggregate snapshot configuration after selection changes.
@@ -144,11 +143,11 @@ func (s *aggregateSnapshotService) Update(subsystems map[string]*system.Subsyste
 }
 
 // notifyNamespaceSnapshot fires the lifecycle callback for a successful namespace snapshot.
-func (s *aggregateSnapshotService) notifyNamespaceSnapshot(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
+func (s *aggregateSnapshotService) notifyNamespaceSnapshot(clusterID string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 	if s.onNamespaceSnapshot == nil {
 		return
 	}
-	s.onNamespaceSnapshot(clusterID, readiness)
+	s.onNamespaceSnapshot(clusterID, source, readiness)
 }
 
 // runNamespacesReadinessSelfBuild closes the cluster workload-readiness loop server-side.

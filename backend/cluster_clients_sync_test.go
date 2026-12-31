@@ -37,7 +37,7 @@ users:
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(kubeconfig), 0o600))
 
-	cfg, err := app.ClusterRuntime.buildRestConfig(readKubeconfig(kubeconfigSelection{
+	cfg, err := app.ClusterRuntime.buildRestConfig(t.Context(), readKubeconfig(kubeconfigSelection{
 		Path:    configPath,
 		Context: "test-context",
 	}), ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)
@@ -55,7 +55,7 @@ users:
 		KubernetesClientBurst: 500,
 	}
 	app.ClusterRuntime.SetKubernetesClientRateLimits(250, 500)
-	cfg, err = app.ClusterRuntime.buildRestConfig(readKubeconfig(kubeconfigSelection{
+	cfg, err = app.ClusterRuntime.buildRestConfig(t.Context(), readKubeconfig(kubeconfigSelection{
 		Path:    configPath,
 		Context: "test-context",
 	}), ClusterMeta{ID: "test-cluster", Name: "Test Cluster"}, nil)

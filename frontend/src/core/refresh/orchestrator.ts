@@ -614,15 +614,6 @@ class RefreshOrchestrator {
     return { streaming, scope: normalizedScope };
   }
 
-  async refreshStreamingDomainOnce(domain: RefreshDomain, scope: string): Promise<void> {
-    const target = this.getStreamingTarget(domain, scope);
-    if (target.streaming.refreshOnce) {
-      await target.streaming.refreshOnce(target.scope);
-      return;
-    }
-    await this.restartStreamingDomain(domain, target.scope);
-  }
-
   async restartStreamingDomain(domain: RefreshDomain, scope: string): Promise<void> {
     const target = this.getStreamingTarget(domain, scope);
     this.stopStreamingScope(domain, target.scope, target.streaming, false);
@@ -1042,7 +1033,7 @@ class RefreshOrchestrator {
     if (!this.isRuntimeCurrent(runtime)) {
       return;
     }
-    await resourceStreamManager.wait(domain, scope, false, options.signal);
+    await resourceStreamManager.wait(domain, scope, options.signal);
     if (
       manual &&
       this.isRuntimeCurrent(runtime) &&

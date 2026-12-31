@@ -19,7 +19,7 @@ import {
   onClusterTabTransferRequested,
 } from './index';
 import { usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
-import { samePanelTab } from './tabTransfer';
+import { workspaceGroupsMounted } from './tabTransfer';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
@@ -180,11 +180,13 @@ export function ClusterTabTransferCoordinator() {
       if (target.phase !== 'mounted') {
         return;
       }
+      // Global can hide even the already-selected tab.
+      workspaceViews.activateCluster();
       if (selectedClusterId !== request.clusterId) {
         activateTargetCluster(request.clusterId);
         return;
       }
-      if (!clusterGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
+      if (!workspaceGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
         return;
       }
       target.phase = 'acknowledging';
@@ -235,22 +237,4 @@ export function ClusterTabTransferCoordinator() {
   useEffect(() => onClusterTabTransferCommitted((event) => settle(event, true)), [settle]);
   useEffect(() => onClusterTabTransferFailed((event) => settle(event, false)), [settle]);
   return null;
-}
-
-function clusterGroupsMounted(
-  expected: panelwindow.WorkspaceGroup[],
-  current: panelwindow.WorkspaceGroup[]
-): boolean {
-  return expected.every((group) => {
-    const mounted = current.find((candidate) => candidate.groupId === group.groupId);
-    return (
-      !!mounted &&
-      (group.tabs ?? []).every((tab) =>
-        samePanelTab(
-          mounted.tabs?.find((candidate) => candidate.panelId === tab.panelId) ?? null,
-          tab
-        )
-      )
-    );
-  });
 }

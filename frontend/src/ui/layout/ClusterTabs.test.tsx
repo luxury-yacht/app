@@ -124,6 +124,13 @@ describe('ClusterTabs', () => {
 
       expect(labels()).toEqual(['Global', 'b', 'a']);
       expect(savedOrders()).toEqual([]);
+      // The shared order already matches, but a replacement page recovers
+      // this window's order from the directory by cluster ID.
+      const checkpoint = app.backend
+        .calls('ApplyWorkspaceCommand')
+        .flatMap(([, edit]) => (edit.order ? [edit.order] : []))
+        .pop();
+      expect(checkpoint).toEqual([b.clusterId, a.clusterId]);
     }
   );
 

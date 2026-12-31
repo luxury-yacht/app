@@ -712,16 +712,27 @@ func (r *Registry) placeRestoredGroup(window string, kind panelwindow.PanelLocat
 	return r.workspace.PlaceNamedWorkspaceGroup(window, kind, group)
 }
 
+// Global remembers the selected tab but shows it only through its docked panels.
+func restoredForeground(state panelwindow.NamedWorkspaceAppWindow) string {
+	if state.GlobalView == nil || slices.ContainsFunc(state.DockedGroups, func(dock panelwindow.NamedWorkspaceDockedGroup) bool {
+		return dock.Group.ClusterID == state.SelectedClusterID
+	}) {
+		return state.SelectedClusterID
+	}
+	return ""
+}
+
 func (r *Registry) createRestoredAppWindow(restore *namedWorkspaceRestore, state panelwindow.NamedWorkspaceAppWindow) error {
 	name := r.lifecycle.Add()
-	err := r.backend.SeedNamedWorkspaceWindow(name, workspaceClusterIDs(state), state.SelectedClusterID)
+	request := panelwindow.NamedWorkspaceRestoreRequest{WindowName: name, ClusterIDs: workspaceClusterIDs(state), DockedGroups: state.DockedGroups}
+	err := r.backend.SeedNamedWorkspaceWindow(name, request.ClusterIDs, restoredForeground(state))
 	if err == nil {
 		err = r.workspace.RestoreWindow(name, state.NamedWorkspaceAppView)
 	}
 	for i := 0; err == nil && i < len(state.DockedGroups); i++ {
 		err = r.placeRestoredGroup(name, panelwindow.PanelLocationDocked, state.DockedGroups[i].Group)
 	}
-	if err == nil && !r.queueWorkspaceEvent(name, panelwindow.NamedWorkspaceRestoreRequested, panelwindow.NamedWorkspaceRestoreRequest{WindowName: name, Window: state}) {
+	if err == nil && !r.queueWorkspaceEvent(name, panelwindow.NamedWorkspaceRestoreRequested, request) {
 		err = fmt.Errorf("could not queue the restored app window")
 	}
 	// Listed before its native window exists: the window's first events ask

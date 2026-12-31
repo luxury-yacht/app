@@ -182,16 +182,20 @@ func (s *session) invalidateClusterSubscriptions(clusterID string) {
 	s.deliveryMu.Lock()
 	defer s.deliveryMu.Unlock()
 	s.mu.Lock()
-	subscriptions := make([]*Subscription, 0)
-	for _, entry := range s.subs {
+	retired := make(map[string]*sessionSubscription)
+	for key, entry := range s.subs {
 		if entry.clusterID == clusterID {
-			subscriptions = append(subscriptions, entry.sub)
+			delete(s.subs, key)
+			retired[key] = entry
 		}
 	}
 	s.mu.Unlock()
 
-	for _, sub := range subscriptions {
-		sub.Cancel()
+	// Removing the lease before cancellation fences pages still buffered
+	// by its producer. Its forwarder can no longer emit a second COMPLETE.
+	for key, entry := range retired {
+		entry.sub.Cancel()
+		s.enqueue(entry.completion(key, DropReasonClosed))
 	}
 }
 
@@ -240,15 +244,16 @@ func (s *session) forwardSubscription(key string, entry *sessionSubscription) {
 	if entry == nil {
 		return
 	}
-	reason := DropReasonClosed
-	defer func() {
-		s.deliverSubscriptionMessage(key, entry, ServerMessage{
-			Type: MessageTypeComplete, Domain: entry.sub.Domain, Scope: entry.sub.Scope,
-			ClusterID: entry.clusterID, ClusterName: entry.clusterName,
-			Error: fmt.Sprintf("subscription ended: %s", reason),
-		}, true)
-	}()
-	reason = s.forwardSubscriptionUpdates(key, entry)
+	reason := s.forwardSubscriptionUpdates(key, entry)
+	s.deliverSubscriptionMessage(key, entry, entry.completion(key, reason), true)
+}
+
+func (entry *sessionSubscription) completion(key string, reason DropReason) ServerMessage {
+	return ServerMessage{
+		Type: MessageTypeComplete, QueryID: key, Domain: entry.sub.Domain, Scope: entry.sub.Scope,
+		ClusterID: entry.clusterID, ClusterName: entry.clusterName,
+		Error: fmt.Sprintf("subscription ended: %s", reason),
+	}
 }
 
 func (s *session) forwardSubscriptionUpdates(key string, entry *sessionSubscription) DropReason {

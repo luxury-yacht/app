@@ -29,6 +29,8 @@ poisons other selected clusters.
 - Durable state lives in the per-cluster auth manager as explicit states, never derived
   from error strings or stderr. Captured stderr is only logged.
 - Every `cluster:auth:*` event names its cluster, and a consumer updates only that one.
+- State-change callbacks run in commit order after releasing the manager lock.
+  Both hosts can read the workspace from a notification.
 - Frontend consumers read auth through the store or its facade; never install
   another set of Wails auth listeners or another cluster-keyed auth map
   ([state plane](multi-cluster.md#cluster-workspace-state-plane)).
@@ -48,8 +50,9 @@ or cancellation. Each failed probe has a class (`authstate.ErrorClass`):
 
 Rules:
 
-- Only probe results change the verdict. `TriggerRetry` probes at once without touching
-  the state.
+- Only the current probe can change the verdict or resume traffic. A request
+  sent before rejection may still succeed. `TriggerRetry` probes at once and
+  retires the earlier attempt, even if its login helper is still running.
 - No public attempt counter. Progress carries `secondsUntilRetry` and the last verdict.
 - The blocking auth overlay appears only for confirmed auth verdicts (settled
   `invalid`, or a probe rejected by the cluster), with one message and a
@@ -86,11 +89,11 @@ Rules:
 
 ### Rebuild wiring invariant
 
-`rebuildClusterSubsystem` wires rebuilt client transports to the cluster's
-EXISTING auth manager (`buildClusterClientsWithManager`). Rejected: building
-around a fresh manager and swapping afterwards — transports then report to a
-discarded manager, auth failures block all traffic forever while the tracked
-manager stays valid, and `RetryClusterAuth` no-ops.
+`rebuildClusterSubsystem` wires rebuilt clients to the cluster's existing auth
+manager before discovery (`buildClusterClientsWithManager`). Every client
+generation has its own `authstate.ClientTransport`. Replacing or removing the
+clients retires that transport's failure reports. Late requests still return
+their own errors to the caller.
 
 ### Refresh runtime invariant
 

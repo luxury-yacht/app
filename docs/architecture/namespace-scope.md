@@ -38,8 +38,8 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   serve the same list. A cached GET per name fills in real status or says why it cannot:
   `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
   - Every domain has two permission gates: at registration, and again on each snapshot
-    request. An exemption must cover both, and `DomainConfig.RuntimePolicyExempt` is its
-    single declaration.
+    request. The scoped registration skips the cluster check and sets
+    `DomainConfig.RuntimePolicy` to `RuntimePolicyExempt` for subsequent reads.
   - A row says whether its signals are known. Warning Events tell an authoritative
     zero from loading and from unavailable, per namespace. Quota pressure does too, but
     with one state for the whole cluster. Workload presence is known or unknown, and only a
@@ -60,6 +60,13 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   maintained stores. A denied namespace is skipped without blanking or blocking others.
   Restore covers only partitions whose access is confirmed, and only a cluster-wide spill
   resumes a cluster-wide reflector ([data layer](data-layer.md)).
+- **Overview and Nodes** use the registered source to determine access and readiness.
+  Retained rows require current grants for each partition, including the sources
+  of joined values. The direct LIST builders use `RuntimePolicyDirectList`.
+  They check LIST in each configured namespace and use actual list responses
+  for availability. An unavailable watch cannot block a direct list or add a
+  warning to its result. Both policies include per-namespace decisions in the
+  snapshot cache key.
 - **Object catalog** (`backend/objectcatalog`): collection and its permission preflight
   both run per namespace, and one forbidden namespace never fails the kind.
 - **Runtime-discovered resources**: ingest admits one watch per permitted

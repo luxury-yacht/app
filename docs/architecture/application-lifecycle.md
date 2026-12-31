@@ -147,10 +147,14 @@ rolled back.
   app window flushes before capture and replies with its page and sequence.
   A later edit in a window that already answered invalidates the capture.
   Check the directory revision again after assembling all windows.
-- Restore loads the saved tab order, routes and table layouts into the
-  directory before creating the native windows. A renderer acknowledges
-  mounted groups and dock sizing. Replace, rename, delete and open name the
-  saved revision, so a stale dialog is refused.
+- Restore loads the saved tab order, routes, table layouts and panels into
+  the directory before creating the native windows. A Global window keeps its
+  selected tab, but only its visible dock can put that cluster in the foreground.
+  The same directory projection mounts panels on restore and reload. The
+  restore event lists the expected clusters and docks so the renderer can
+  verify membership, size the docks and acknowledge mounted groups.
+- Replace, rename, delete and open name the saved revision, so a stale
+  dialog is refused.
 
 ## Factory Reset
 

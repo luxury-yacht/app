@@ -237,7 +237,8 @@ func TestInvalidCommandPreservesCorrelationAndCannotCreateAQuery(t *testing.T) {
 	for _, msg := range []ClientMessage{
 		{Type: MessageTypeWatch, Domain: "pods", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
 		{Type: MessageTypeCancel, Domain: "pods", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
-		{Type: MessageTypeRefresh, Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "beta|namespace:dev"},
+		{Type: MessageTypeCancel, Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "beta|namespace:dev"},
+		{Type: "REFRESH", Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
 		{Type: "REQUEST", Domain: "pods", QueryID: "q", ClusterID: "alpha", Scope: "alpha|namespace:dev"},
 	} {
 		msg.CorrelationID = "operation"
@@ -253,9 +254,8 @@ func TestInvalidCommandPreservesCorrelationAndCannotCreateAQuery(t *testing.T) {
 	}
 }
 
-func TestWatchRequiresExactIdentityForOpeningRefreshingAndCancelling(t *testing.T) {
+func TestWatchRequiresExactIdentityForOpeningAndCancelling(t *testing.T) {
 	const cluster = "prod,eu.yaml:ctx"
-	refreshed := make(chan struct{}, 1)
 	stopped := make(chan struct{})
 	watch := func(ctx context.Context, domain, scope string) (*Subscription, error) {
 		if domain != "nodes" {
@@ -264,7 +264,7 @@ func TestWatchRequiresExactIdentityForOpeningRefreshingAndCancelling(t *testing.
 		updates := make(chan ServerMessage, 2)
 		updates <- ServerMessage{Type: MessageTypeResult, Sequence: "1", Result: &refresh.Snapshot{Domain: domain, Scope: scope}}
 		updates <- ServerMessage{Type: MessageTypeResult, Sequence: "2", Result: &refresh.Snapshot{Domain: domain, Scope: scope}}
-		return &Subscription{Domain: domain, Scope: scope, Updates: updates, Cancel: sync.OnceFunc(func() { close(stopped); close(updates) }), Refresh: func() { refreshed <- struct{}{} }}, nil
+		return &Subscription{Domain: domain, Scope: scope, Updates: updates, Cancel: sync.OnceFunc(func() { close(stopped); close(updates) })}, nil
 	}
 	handler, err := NewHandler(Config{WatchQuery: watch, StreamName: "resources"})
 	require.NoError(t, err)
@@ -303,7 +303,7 @@ func TestWatchRequiresExactIdentityForOpeningRefreshingAndCancelling(t *testing.
 			require.Empty(t, msg.CorrelationID)
 		}
 	}
-	for _, kind := range []MessageType{MessageTypeWatch, MessageTypeRefresh, MessageTypeCancel} {
+	for _, kind := range []MessageType{MessageTypeWatch, MessageTypeCancel} {
 		peer := request
 		peer.Type, peer.ClusterID, peer.Scope = kind, "other", "other|"
 		conn.requests <- peer
@@ -311,18 +311,10 @@ func TestWatchRequiresExactIdentityForOpeningRefreshingAndCancelling(t *testing.
 		require.NotNil(t, response.ErrorDetails)
 		require.Equal(t, errorstatus.ReasonBadRequest, response.ErrorDetails.Reason)
 	}
-	require.Empty(t, refreshed)
 	select {
 	case <-stopped:
 		t.Fatal("foreign cancel retired a live page")
 	default:
-	}
-	request.Type = MessageTypeRefresh
-	conn.requests <- request
-	select {
-	case <-refreshed:
-	case <-time.After(time.Second):
-		t.Fatal("refresh was not forwarded")
 	}
 	request.Type = MessageTypeCancel
 	conn.requests <- request
@@ -337,6 +329,25 @@ func TestWatchRequiresExactIdentityForOpeningRefreshingAndCancelling(t *testing.
 	require.Equal(t, "two", denial.QueryID)
 	require.Equal(t, "core/pods", denial.ErrorDetails.Details.Resource)
 	require.Equal(t, "pods", denial.ErrorDetails.Details.Domain)
+}
+
+func TestRetirementFencesBufferedPagesBeforeTheProducerFinishes(t *testing.T) {
+	s := newSession(stubConn{}, Config{Logger: applog.Noop})
+	t.Cleanup(s.shutdown)
+	updates := make(chan ServerMessage, 1)
+	updates <- ServerMessage{Type: MessageTypeResult, Sequence: "1"}
+	old := s.storeSubscription("old", &Subscription{Domain: "nodes", Scope: "alpha|", Updates: updates, Cancel: func() { close(updates) }}, "alpha", "")
+	peer := s.storeSubscription("peer", &Subscription{Domain: "nodes", Scope: "beta|", Cancel: func() {}}, "beta", "")
+	s.invalidateClusterSubscriptions("alpha")
+	// The old producer still had a page queued at the time of cancellation.
+	s.forwardSubscription("old", old)
+	require.True(t, s.deliverSubscriptionMessage("peer", peer, ServerMessage{Type: MessageTypeResult}, false))
+	require.Len(t, s.outgoing, 2)
+	retired := <-s.outgoing
+	require.Equal(t, MessageTypeComplete, retired.Type)
+	require.Equal(t, "old", retired.QueryID)
+	require.Equal(t, "alpha|", retired.Scope)
+	require.Equal(t, "peer", (<-s.outgoing).QueryID)
 }
 
 func TestClusterRetirementCannotMissAWatchOpeningOnTheOldGeneration(t *testing.T) {

@@ -1189,8 +1189,8 @@ func TestServiceBuildServesRuntimePolicyExemptDomainForDeniedIdentity(t *testing
 	reg := domain.New()
 	called := false
 	if err := reg.Register(refresh.DomainConfig{
-		Name:                "namespaces",
-		RuntimePolicyExempt: true,
+		Name:          "namespaces",
+		RuntimePolicy: refresh.RuntimePolicyExempt,
 		BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
 			called = true
 			return &refresh.Snapshot{Domain: "namespaces", Scope: scope}, nil

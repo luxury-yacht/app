@@ -353,7 +353,7 @@ func TestColdPreparationUsesAggregateLifecycleBeforeCooling(t *testing.T) {
 	}
 	app.Refresh.setRefreshSubsystem("cluster-a", subsystem)
 	aggregate := newAggregateSnapshotService(map[string]*system.Subsystem{"cluster-a": subsystem})
-	aggregate.onNamespaceSnapshot = func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
+	aggregate.onNamespaceSnapshot = func(clusterID string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 		if readiness != snapshot.NamespaceWorkloadReady {
 			return
 		}
@@ -1261,7 +1261,7 @@ func TestCooledMappingsOutliveSnapshotRouting(t *testing.T) {
 			closed, closedWhileRouted := false, false
 			app.Refresh.setCooledClosers(subsystem, []func() error{func() error {
 				closed = true
-				closedWhileRouted = aggregate.snapshotConfig()["cluster-a"] == old
+				closedWhileRouted = aggregate.snapshotConfig()["cluster-a"] == subsystem
 				return nil
 			}})
 			if action == "teardown" {

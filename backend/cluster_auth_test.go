@@ -207,8 +207,8 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 		}, nil
 	}}
 	aggregate := &aggregateSnapshotService{
-		services: map[string]refresh.SnapshotBuilder{clusterID: service},
-		onNamespaceSnapshot: func(id string, readiness snapshot.NamespaceWorkloadReadiness) {
+		services: map[string]*system.Subsystem{clusterID: {SnapshotService: service}},
+		onNamespaceSnapshot: func(id string, _ *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
 			if readiness != snapshot.NamespaceWorkloadReady {
 				return
 			}

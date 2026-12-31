@@ -13,7 +13,6 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
-	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
@@ -237,13 +236,7 @@ func (a *RefreshCoordinator) buildRefreshMux(
 
 	// Wire the workload lifecycle transition: deadline-settled data becomes
 	// operational-but-degraded; a later authoritative sync becomes ready.
-	aggregateService.onNamespaceSnapshot = func(clusterID string, readiness snapshot.NamespaceWorkloadReadiness) {
-		state := a.clusterRuntime.clusterLifecycleState(clusterID)
-		next := namespaceLifecycleStateForWorkloadReadiness(state, readiness)
-		if next != state {
-			a.clusterRuntime.setClusterLifecycleState(clusterID, next)
-		}
-	}
+	aggregateService.onNamespaceSnapshot = a.clusterRuntime.applyNamespaceReadiness
 	aggregateQueue := newAggregateManualQueue(subsystems)
 	aggregateContainerLogs := newAggregateContainerLogsStreamHandler(subsystems)
 	aggregateResources, err := newAggregateResourceStreamHandler(subsystems, a.logger, sharedTelemetry)
@@ -272,23 +265,6 @@ func (a *RefreshCoordinator) buildRefreshMux(
 		metrics:       aggregateMetrics,
 	}
 	return mux, aggregates, nil
-}
-
-func namespaceLifecycleStateForWorkloadReadiness(
-	current ClusterLifecycleState,
-	readiness snapshot.NamespaceWorkloadReadiness,
-) ClusterLifecycleState {
-	switch readiness {
-	case snapshot.NamespaceWorkloadReady:
-		if current == ClusterStateLoading || current == ClusterStateLoadingSlow || current == ClusterStateDegraded {
-			return ClusterStateReady
-		}
-	case snapshot.NamespaceWorkloadDegraded:
-		if current == ClusterStateLoading || current == ClusterStateLoadingSlow {
-			return ClusterStateDegraded
-		}
-	}
-	return current
 }
 
 // refreshAggregateHandlers stores aggregate endpoints that need live cluster updates.

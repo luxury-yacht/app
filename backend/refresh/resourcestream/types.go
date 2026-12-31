@@ -8,7 +8,6 @@ type MessageType = streammux.MessageType
 const (
 	MessageTypeWatch     = streammux.MessageTypeWatch
 	MessageTypeResult    = streammux.MessageTypeResult
-	MessageTypeRefresh   = streammux.MessageTypeRefresh
 	MessageTypeCancel    = streammux.MessageTypeCancel
 	MessageTypeAck       = streammux.MessageTypeAck
 	MessageTypeError     = streammux.MessageTypeError

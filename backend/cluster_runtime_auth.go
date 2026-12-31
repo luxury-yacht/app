@@ -12,8 +12,8 @@ import (
 // It only affects the cluster that experienced the auth failure, allowing other
 // clusters to continue operating.
 //
-// NOTE: This is called from the auth manager with the mutex held, so heavy
-// operations must be run asynchronously to avoid blocking other auth operations.
+// This can run inside client construction. Dependent work waits on its
+// cluster operation slot so the issuing clients can finish installing.
 func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, manager *authstate.Manager, state authstate.State, diag authstate.FailureDiagnostic) {
 	if m == nil || clusterID == "" {
 		return
@@ -25,7 +25,6 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, m
 	}
 
 	m.reportClusterAuthState(command)
-	m.emitEvent(command.eventName, command.eventPayload)
 	m.applyClusterAuthLifecycle(command)
 	if command.mutation != clusterAuthMutationNone {
 		m.intents.Publish(ClusterRuntimeIntent{
@@ -37,6 +36,9 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, m
 			Diagnostic:  diag,
 		})
 	}
+	// A host can close and reopen this tab from the notification itself.
+	// Commit lifecycle state and reserve the intent generation first.
+	m.emitEvent(command.eventName, command.eventPayload)
 }
 
 func (m *ClusterRuntimeManager) clusterAuthDisplayName(clusterID string) string {

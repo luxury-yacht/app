@@ -2,10 +2,11 @@ package backend
 
 import (
 	"context"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
@@ -138,25 +139,30 @@ func TestResourceGatewayUsesDefaultAndLiveRuntimePolicies(t *testing.T) {
 
 func TestResourceGatewayResumesRequestsAfterAuthRecovery(t *testing.T) {
 	const clusterID = "cluster-auth-recovery"
-	manager := authstate.New(authstate.Config{MaxAttempts: 0})
+	resume := make(chan struct{})
+	manager := authstate.New(authstate.Config{MaxAttempts: 1, RecoveryTest: func() error {
+		<-resume
+		return nil
+	}})
+	defer manager.Shutdown()
 	client := cgofake.NewClientset(&corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
 		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
 	})
-	fixture := newResourceGatewayFixture()
-	fixture.setCluster(clusterID, &clusterClients{
+	fixture := newRefreshCoordinatorTestFixture(t)
+	fixture.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:        ClusterMeta{ID: clusterID, Name: "Recovered"},
 		client:      client,
 		authManager: manager,
 	})
 
 	manager.ReportFailure("expired credentials")
-	if _, err := fixture.gateway.GetPodContainers(resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: "default", Name: "web"}); err == nil || !strings.Contains(err.Error(), "auth failed for Recovered") {
-		t.Fatalf("request during failed auth = %v, want cluster auth failure", err)
-	}
-
-	manager.ReportSuccess()
-	containers, err := fixture.gateway.GetPodContainers(resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: "default", Name: "web"})
+	ref := resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: "default", Name: "web"}
+	_, err := fixture.Resources.GetPodContainers(ref)
+	close(resume)
+	require.Equal(t, errorstatus.ReasonCredentialsRejected, errorstatus.Classify(err).Reason)
+	require.Eventually(t, manager.IsValid, time.Second, time.Millisecond)
+	containers, err := fixture.Resources.GetPodContainers(ref)
 	if err != nil {
 		t.Fatalf("request after auth recovery: %v", err)
 	}

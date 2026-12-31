@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -131,33 +132,29 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	if strings.TrimSpace(baseScope) != "" {
 		return nil, fmt.Errorf("%s scope must be cluster-wide", clusterAttentionDomainName)
 	}
-	rows, queryScope, filtered := b.visibleRows(ctx)
+	findings, rules, revision := b.index.snapshotForBuild()
+	rows, queryScope, filtered := b.visibleRows(ctx, findings)
 	severityCounts := countAttentionSeverities(rows)
 	capabilities := clusterAttentionQueryCapabilities()
-	capabilities.KindVocabulary = make([]string, 0, len(queryScope.availableKinds))
-	for kind := range queryScope.availableKinds {
-		capabilities.KindVocabulary = append(capabilities.KindVocabulary, kind)
-	}
-	sort.Strings(capabilities.KindVocabulary)
-	windowRows := func() []AttentionFinding { return sortedAttentionWindow(rows) }
-	issues := typedTableQueryResourceIssues(ctx, clusterAttentionDomainName, query, b.sources)
-	if b.catalogService != nil {
-		if service := b.catalogService(); service != nil {
-			issues = append(issues, catalogHealthIssues(service.Health())...)
-		}
-	}
+	capabilities.KindVocabulary = slices.Sorted(maps.Keys(queryScope.availableKinds))
 	pageConfig := newTypedSnapshotPageConfig(
 		capabilities, config.SnapshotClusterAttentionEntryLimit, "findings",
-		func(row AttentionFinding) string { return row.Ref.Kind }, issues,
+		func(row AttentionFinding) string { return row.Ref.Kind }, b.queryIssues(ctx, query),
 	)
 	adapter, querySchema := attentionTableQueryAdapter(), attentionQuerypageSchema()
 	var resolved typedSnapshotPage[AttentionFinding]
-	if filtered {
-		// A resource-wide query filter cannot exclude a single namespace
-		// or account for evidence removed from an otherwise visible row.
-		resolved = resolveTypedSnapshotPageViaStore(query.Request.Table, windowRows(), query, adapter, querySchema, pageConfig)
-	} else {
-		resolved = resolveMaintainedDirect(b.index.maintained.store, query, queryScope, adapter, querySchema, windowRows, pageConfig)
+	useSnapshot := filtered || !query.Enabled
+	if !useSnapshot {
+		resolved = resolveMaintainedDirect(b.index.maintained.store, query, queryScope, adapter, querySchema, nil, pageConfig)
+		// A new finding or cause can arrive after the access check. Only use
+		// the live page if it still describes the exact set we authorized.
+		useSnapshot = b.index.Revision() != revision
+	}
+	if useSnapshot {
+		if !query.Enabled {
+			sortAttentionWindow(rows)
+		}
+		resolved = resolveTypedSnapshotPageViaStore(query.Request.Table, rows, query, adapter, querySchema, pageConfig)
 	}
 
 	snapshotScope := ""
@@ -167,12 +164,12 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	return &refresh.Snapshot{
 		Domain:  clusterAttentionDomainName,
 		Scope:   snapshotScope,
-		Version: b.index.Revision(),
+		Version: revision,
 		Payload: ClusterAttentionSnapshot{
 			ClusterMeta:           meta,
 			ResourceQueryEnvelope: resolved.Envelope,
 			SeverityCounts:        severityCounts,
-			IgnoreRules:           b.index.IgnoreRules(),
+			IgnoreRules:           rules,
 			FindingTypes:          AttentionFindingTypes(),
 			Rows:                  resolved.Rows,
 		},
@@ -180,12 +177,20 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 	}, nil
 }
 
-func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionFinding, maintainedQueryScope, bool) {
+func (b *ClusterAttentionBuilder) queryIssues(ctx context.Context, query typedTableQuery) []ResourceQueryIssue {
+	issues := typedTableQueryResourceIssues(ctx, clusterAttentionDomainName, query, b.sources)
+	if b.catalogService != nil {
+		if service := b.catalogService(); service != nil {
+			issues = append(issues, catalogHealthIssues(service.Health())...)
+		}
+	}
+	return issues
+}
+
+func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context, rows []AttentionFinding) ([]AttentionFinding, maintainedQueryScope, bool) {
 	unavailable := attentionSourceUnavailable(ctx, b.sources)
-	rows := b.index.Snapshot()
 	visible := rows[:0]
 	kinds := make(map[string]bool)
-	resources := make(map[string]bool)
 	filtered := false
 	for _, row := range rows {
 		if unavailable(schema.GroupResource{Group: row.Ref.Group, Resource: row.Ref.Resource}, row.Ref.Namespace) {
@@ -200,16 +205,8 @@ func (b *ClusterAttentionBuilder) visibleRows(ctx context.Context) ([]AttentionF
 		}
 		visible = append(visible, row)
 		kinds[row.Ref.Kind] = true
-		resources[attentionResourceKey(row)] = true
 	}
-	allowed := make([]string, 0, len(resources))
-	for resource := range resources {
-		allowed = append(allowed, resource)
-	}
-	return visible, maintainedQueryScope{
-		availableKinds: kinds,
-		filters:        map[string][]string{"resource": allowed},
-	}, filtered
+	return visible, maintainedQueryScope{availableKinds: kinds}, filtered
 }
 
 func countAttentionSeverities(rows []AttentionFinding) AttentionSeverityCounts {
@@ -1095,6 +1092,12 @@ func (i *clusterAttentionIndex) EvaluateDue(now time.Time) {
 	i.armTimerLocked()
 }
 
+func (i *clusterAttentionIndex) snapshotForBuild() ([]AttentionFinding, AttentionIgnoreRules, uint64) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.Snapshot(), cloneAttentionIgnoreRules(i.ignoreRules), i.revision
+}
+
 func (i *clusterAttentionIndex) Snapshot() []AttentionFinding {
 	if i == nil {
 		return nil
@@ -1175,16 +1178,10 @@ func attentionRefKey(ref resourcemodel.ResourceRef) string {
 }
 
 func attentionQuerypageSchema() querypage.Schema[AttentionFinding] {
-	schema := querypageSchemaFromAdapter(
+	return querypageSchemaFromAdapter(
 		attentionTableQueryAdapter(),
 		clusterAttentionQueryCapabilities().SortableFields,
 	)
-	schema.Facets["resource"] = attentionResourceKey
-	return schema
-}
-
-func attentionResourceKey(row AttentionFinding) string {
-	return row.Ref.Group + "\x00" + row.Ref.Resource
 }
 
 func attentionTableQueryAdapter() typedTableQueryAdapter[AttentionFinding] {

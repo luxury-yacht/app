@@ -235,9 +235,6 @@ class FakeStreamSocket {
     if (old && type === 'CANCEL') {
       this.cancel(old);
     }
-    if (old && type === 'REFRESH') {
-      void this.read(old);
-    }
     if (type !== 'WATCH' || typeof domain !== 'string' || !isSupportedDomain(domain)) {
       return;
     }
@@ -428,7 +425,7 @@ const createFakeStreams = (
       });
       return Array.from(active).sort(compareUtf16Strings);
     },
-    requests: () => frames().filter((frame) => frame.type === 'WATCH' || frame.type === 'REFRESH'),
+    requests: () => frames().filter((frame) => frame.type === 'WATCH'),
     acknowledge(domain, scope) {
       deliver({ type: 'ACK', ...wireIdentity(domain, scope) });
     },

@@ -161,3 +161,16 @@ func TestWorkloadPageRechecksRetainedRowsAndTheirAutoscalersInTheSameNamespace(t
 	require.Empty(t, read(false, true))
 	require.Equal(t, ptrTo(true), read(true, true)[0].HPAManaged)
 }
+
+func TestWorkloadsDropRevokedKindsFromFiltersAlongsideTheirRows(t *testing.T) {
+	builder := hpaWorkloadsBuilder(t, nil)
+	builder.includeJobs = true
+	ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), testClusterMeta()), namespaceWorkloadsDomainName, domainpermissions.AllowedResources{
+		"batch/jobs": true, "apps/deployments": false,
+	})
+	page, err := builder.Build(ctx, "namespace:default?limit=50")
+	require.NoError(t, err)
+	payload := page.Payload.(NamespaceWorkloadsSnapshot)
+	require.Empty(t, payload.Rows)
+	require.Equal(t, []string{"Job"}, payload.Capabilities.KindVocabulary)
+}

@@ -239,9 +239,18 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 		return nil, snapshotBuildRequestPlan{}, errorstatus.BadRequest(errors.New("snapshot scope must identify the serving cluster"))
 	}
 	ctx = WithClusterMeta(ctx, s.cluster)
-	ctx, permissionCacheKey, err := s.ensurePermissions(ctx, domainName, scope)
+	var cfg refresh.DomainConfig
+	if s.registry != nil {
+		cfg, _ = s.registry.Get(domainName)
+	}
+	ctx, permissionCacheKey, err := s.ensurePermissions(ctx, domainName, scope, cfg)
 	if err != nil {
 		return nil, snapshotBuildRequestPlan{}, err
+	}
+	request := livequery.Request{Domain: domainName, Scope: scope, Access: permissionCacheKey}
+	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
+		// The builder obtains availability from the API calls themselves.
+		return ctx, snapshotBuildRequestPlan{request: request}, nil
 	}
 	syncWait, err := s.waitForFeedSync(ctx, domainName)
 	if err != nil {
@@ -249,11 +258,8 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 		return nil, snapshotBuildRequestPlan{}, err
 	}
 	readiness := s.resourceReadiness(domainName)
-	ctx = withResourceReadiness(ctx, readiness)
-	return ctx, snapshotBuildRequestPlan{
-		request:  livequery.Request{Domain: domainName, Scope: scope, Access: permissionCacheKey, Readiness: resourceReadinessFingerprint(readiness)},
-		syncWait: syncWait,
-	}, nil
+	request.Readiness = resourceReadinessFingerprint(readiness)
+	return withResourceReadiness(ctx, readiness), snapshotBuildRequestPlan{request: request, syncWait: syncWait}, nil
 }
 
 func (s *Service) resourceReadiness(domainName string) map[string]refresh.ResourceReadiness {
@@ -385,24 +391,19 @@ func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.
 // ensurePermissions blocks snapshot builds when the current identity no longer has list access.
 // Permission-denied placeholder domains are skipped — their BuildSnapshot stub already
 // returns the correct PermissionDeniedError, so firing SSAR calls is redundant.
-func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string) (context.Context, string, error) {
+func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string, cfg refresh.DomainConfig) (context.Context, string, error) {
 	if s == nil || s.permissionChecker == nil {
 		return ctx, "", nil
 	}
-	// Skip SSAR checks for domains already registered as permission-denied placeholders.
-	// The domain's BuildSnapshot will return a PermissionDeniedError on its own.
-	if s.registry != nil && s.registry.IsPermissionDenied(domainName) {
+	if cfg.PermissionDenied || cfg.RuntimePolicy == refresh.RuntimePolicyExempt {
 		return ctx, "", nil
 	}
-	// A runtime-policy-exempt domain's data source needs no cluster
-	// permission in this configuration (the scoped namespaces domain serves
-	// synthesized names) — the serve-time gate must match the source exactly
-	// as the registration-time gate does (docs/architecture/namespace-scope.md).
-	if s.registry != nil && s.registry.IsRuntimePolicyExempt(domainName) {
-		return ctx, "", nil
+	check := s.runtimeAccess.Check
+	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
+		check = s.runtimeAccess.CheckDirectList
 	}
 	start := time.Now()
-	decision, err := s.runtimeAccess.Check(ctx, domainName, s.permissionChecker)
+	decision, err := check(ctx, domainName, s.permissionChecker)
 	permissionCacheKey := domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
 	if len(decision.AllowedResources) > 0 {
 		ctx = domainpermissions.WithAllowedResources(ctx, domainName, decision.AllowedResources)

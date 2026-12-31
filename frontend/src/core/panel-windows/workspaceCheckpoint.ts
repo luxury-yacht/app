@@ -3,6 +3,7 @@ import type { panelwindow } from '@/core/backend-api/models';
 import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
 import { routeMap, type WorkspaceSnapshot, workspaceViews } from '@/core/navigation/workspaceViews';
 import {
+  getClusterTabOrder,
   restoreWindowClusterTabOrder,
   subscribeClusterTabOrder,
 } from '@/core/persistence/clusterTabOrder';
@@ -19,6 +20,7 @@ import {
 import { parseGlobalViewType } from '@/types/navigation/views';
 import { reportOperationalError } from '@/utils/errorHandler';
 import { readSavedClusterViewState } from './clusterViewState';
+import { untilSettled } from './publicationQueue';
 
 function hydrate(views: panelwindow.WorkspaceViews): WorkspaceSnapshot {
   if (views.schemaVersion !== 1 || !Number.isSafeInteger(views.revision) || views.revision < 1) {
@@ -51,6 +53,7 @@ function currentRoutes(): panelwindow.WorkspaceViews {
 }
 
 type Change = Omit<panelwindow.WorkspaceEdit, 'page' | 'sequence'>;
+type Metadata = { views?: true; order?: true };
 
 // One writer per native page, independent of the React root. Commands are
 // serialized, so an arrangement cannot overtake a route or table edit.
@@ -62,9 +65,10 @@ class WorkspaceClient {
   private readonly prefixes = new Map<string, Promise<string>>();
   private sequence = 0;
   private tail = Promise.resolve();
-  private pending?: Change;
+  private pending?: Metadata;
   private readonly dirty = new Set<string>();
-  private failed?: { change: Change; keys: string[] };
+  private failed?: { change: Metadata; keys: string[] };
+  admission = Promise.resolve();
   private disposed = false;
   private readonly unsubscribe: Array<() => void> = [];
 
@@ -82,15 +86,8 @@ class WorkspaceClient {
     for (const panel of state?.panels ?? []) {
       this.panels.get(panelTargetFromSnapshot(panel.tab).clusterId)?.panels?.push(panel);
     }
-    this.unsubscribe.push(workspaceViews.subscribe(() => this.stage({ views: currentRoutes() })));
-    this.unsubscribe.push(
-      subscribeClusterTabOrder((order) => {
-        const ids = order.flatMap((selection) => this.members.get(selection) ?? []);
-        if (ids.length) {
-          this.stage({ order: ids });
-        }
-      })
-    );
+    this.unsubscribe.push(workspaceViews.subscribe(() => this.stage({ views: true })));
+    this.unsubscribe.push(subscribeClusterTabOrder(() => this.stage({ order: true })));
     this.unsubscribe.push(
       subscribeTableLayouts((key) => {
         this.dirty.add(key);
@@ -107,8 +104,13 @@ class WorkspaceClient {
   }
 
   confirm(members: Map<string, string>) {
+    const previous = this.members;
     this.members = members;
     if (!this.order) {
+      // The saved order can arrive before discovery can translate its selections.
+      if ([...members.keys()].some((selection) => !previous.has(selection))) {
+        this.stage({ order: true });
+      }
       return;
     }
     const byID = new Map([...members].map(([selection, id]) => [id, selection]));
@@ -129,7 +131,7 @@ class WorkspaceClient {
     return state;
   }
 
-  private stage(change: Change) {
+  private stage(change: Metadata) {
     if (!this.pending) {
       queueMicrotask(() => this.publish());
     }
@@ -187,17 +189,24 @@ class WorkspaceClient {
 
   // A failed metadata edit is retried from current state, never from the
   // stale table contents or membership the first attempt tried to publish.
-  private async metadata(change: Change, keys: string[]) {
+  private async metadata(change: Metadata, keys: string[]) {
+    // The shell can edit an opening tab before its selection command lands.
+    // Resolve routes, order and table owners only after admission or rollback.
+    await untilSettled(() => this.admission);
     const next = { ...this.failed?.change, ...change };
     const changed = [...new Set([...(this.failed?.keys ?? []), ...keys])];
+    const edit: Change = {};
     if (next.views) {
-      next.views = currentRoutes();
+      edit.views = currentRoutes();
     }
     if (next.order) {
-      next.order = next.order.filter((id) => [...this.members.values()].includes(id));
+      const ids = getClusterTabOrder().flatMap((selection) => this.members.get(selection) ?? []);
+      if (ids.length) {
+        edit.order = ids;
+      }
     }
     this.failed = { change: next, keys: changed };
-    await this.send({ ...next, ...(await this.changedTables(changed)) });
+    await this.send({ ...edit, ...(await this.changedTables(changed)) });
     this.failed = undefined;
   }
 
@@ -259,6 +268,11 @@ export async function attachWorkspaceCheckpoint(
 
 export const confirmWorkspaceMembership = (members: Map<string, string>) =>
   client?.confirm(members);
+export function trackWorkspaceAdmission(settled: Promise<void>) {
+  if (client) {
+    client.admission = settled;
+  }
+}
 export function workspaceCursor() {
   if (!client) {
     throw new Error('Missing workspace writer');

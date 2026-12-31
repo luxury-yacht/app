@@ -159,11 +159,17 @@ func TestWatchedPageNeverRoutesAcrossGenerationsOrClusters(t *testing.T) {
 	require.Equal(t, "page", first.QueryID)
 	require.Equal(t, request.Scope, first.Result.Scope)
 	require.Equal(t, false, first.Result.Payload)
-	request.Type = streammux.MessageTypeRefresh
+	request.Type = streammux.MessageTypeCancel
 	conn.incoming <- request
-	require.Equal(t, true, conn.read(t).Result.Payload)
+	request.Type, request.QueryID, request.Fresh = streammux.MessageTypeWatch, "renewed", true
+	conn.incoming <- request
+	require.Equal(t, streammux.MessageTypeAck, conn.read(t).Type)
+	renewed := conn.read(t)
+	require.Equal(t, streammux.MessageTypeResult, renewed.Type)
+	require.Equal(t, request.QueryID, renewed.QueryID)
+	require.Equal(t, true, renewed.Result.Payload)
 	require.NoError(t, handler.Update(nil))
 	terminal := conn.read(t)
-	require.Equal(t, "page", terminal.QueryID)
+	require.Equal(t, "renewed", terminal.QueryID)
 	require.Equal(t, streammux.MessageTypeComplete, terminal.Type)
 }

@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -10,12 +11,14 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/kind/observation"
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	daemonsetpkg "github.com/luxury-yacht/app/backend/resources/daemonset"
 	deploymentpkg "github.com/luxury-yacht/app/backend/resources/deployment"
 	jobpkg "github.com/luxury-yacht/app/backend/resources/job"
 	statefulsetpkg "github.com/luxury-yacht/app/backend/resources/statefulset"
 
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,7 +54,7 @@ type clusterOverviewIngestSource interface {
 	RawHasSyncedFor(gvr schema.GroupVersionResource) bool
 	// Rows returns the whole per-object bundle for a GVR in one consistent store read; the
 	// overview reads the node store's facts (nodeOverviewFact) and the events
-	// store through it.
+	// store through it. Pod usage joins each fact to its direct owner from the same bundle.
 	Rows(gvr schema.GroupVersionResource) []interface{}
 	// PermissionSkippedFor reports whether the gvr's reflector was permission-skipped at
 	// Start (the identity cannot list+watch the kind). The overview marks such a source
@@ -83,11 +86,17 @@ type ClusterOverviewBuilder struct {
 
 // workloadIngestCount returns the number of projected catalog rows in the cut workload
 // kind's ingest store, or 0 when the store has not synced yet or no ingest source is wired (a unit test / list fallback).
-func (b *ClusterOverviewBuilder) workloadIngestCount(gvr schema.GroupVersionResource) int {
+func (b *ClusterOverviewBuilder) workloadIngestCount(access storeAccess, gvr schema.GroupVersionResource) int {
 	if b.ingest == nil || !b.ingest.HasSyncedFor(gvr) {
 		return 0
 	}
-	return len(b.ingest.CatalogRows(gvr))
+	count := 0
+	for _, row := range b.ingest.CatalogRows(gvr) {
+		if summary, ok := row.(objectcatalog.Summary); ok && access(gvr, summary.Ref.Namespace) == storeKnown {
+			count++
+		}
+	}
+	return count
 }
 
 // ClusterOverviewSnapshot is the payload published for the cluster overview domain.
@@ -237,6 +246,7 @@ func RegisterClusterOverviewDomain(
 }
 
 type ClusterOverviewListBuilder struct {
+	namespaces []string
 	client     kubernetes.Interface
 	metrics    metrics.Provider
 	versionFn  func(context.Context) string
@@ -244,7 +254,7 @@ type ClusterOverviewListBuilder struct {
 }
 
 // RegisterClusterOverviewDomainList registers a list-based fallback builder when list+watch is denied.
-func RegisterClusterOverviewDomainList(reg *domain.Registry, client kubernetes.Interface, provider metrics.Provider, serverHost string) error {
+func RegisterClusterOverviewDomainList(reg *domain.Registry, client kubernetes.Interface, namespaces []string, provider metrics.Provider, serverHost string) error {
 	if reg == nil {
 		return fmt.Errorf("cluster overview: registry is nil")
 	}
@@ -254,6 +264,7 @@ func RegisterClusterOverviewDomainList(reg *domain.Registry, client kubernetes.I
 
 	delegate := &ClusterOverviewBuilder{client: client, metrics: provider, serverHost: serverHost}
 	builder := &ClusterOverviewListBuilder{
+		namespaces: slices.Clone(namespaces),
 		client:     client,
 		metrics:    provider,
 		versionFn:  delegate.serverVersion,
@@ -262,6 +273,7 @@ func RegisterClusterOverviewDomainList(reg *domain.Registry, client kubernetes.I
 
 	return reg.Register(refresh.DomainConfig{
 		Name:          clusterOverviewDomainName,
+		RuntimePolicy: refresh.RuntimePolicyDirectList,
 		BuildSnapshot: builder.Build,
 	})
 }
@@ -303,17 +315,70 @@ type clusterOverviewListData struct {
 	namespacesDenied bool
 }
 
+// A configured scope is a hard boundary, including for identities that
+// could list more. A forbidden partition must not blank readable siblings.
+func listInNamespaces[L any, C interface {
+	List(context.Context, metav1.ListOptions) (*L, error)
+}](ctx context.Context, namespaces []string, client func(string) C, collect func(*L)) ([]string, error) {
+	if len(namespaces) == 0 {
+		namespaces = []string{metav1.NamespaceAll}
+	}
+	var readable []string
+	for _, namespace := range namespaces {
+		result, err := client(namespace).List(ctx, metav1.ListOptions{})
+		if apierrors.IsForbidden(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		readable = append(readable, namespace)
+		collect(result)
+	}
+	return readable, nil
+}
+
+func listScopedPods(ctx context.Context, client kubernetes.Interface, namespaces []string) ([]*corev1.Pod, []string, error) {
+	var pods []*corev1.Pod
+	readable, err := listInNamespaces(ctx, namespaces, client.CoreV1().Pods, func(list *corev1.PodList) {
+		pods = append(pods, parallel.CopyToPointers(list.Items)...)
+	})
+	return pods, readable, err
+}
+
 func (b *ClusterOverviewListBuilder) listTasks(data *clusterOverviewListData) []func(context.Context) error {
+	apps := b.client.AppsV1()
 	return []func(context.Context) error{
 		func(ctx context.Context) error { return data.listNodes(ctx, b.client) },
-		func(ctx context.Context) error { return data.listPods(ctx, b.client) },
+		func(ctx context.Context) error {
+			pods, readable, err := listScopedPods(ctx, b.client, b.namespaces)
+			data.pods, data.podsForbidden = pods, len(readable) == 0
+			return err
+		},
 		func(ctx context.Context) error { return data.listNamespaces(ctx, b.client) },
-		func(ctx context.Context) error { return data.listDeployments(ctx, b.client) },
-		func(ctx context.Context) error { return data.listReplicaSets(ctx, b.client) },
-		func(ctx context.Context) error { return data.listStatefulSets(ctx, b.client) },
-		func(ctx context.Context) error { return data.listDaemonSets(ctx, b.client) },
-		func(ctx context.Context) error { return data.listCronJobs(ctx, b.client) },
-		func(ctx context.Context) error { return data.listEvents(ctx, b.client) },
+		func(ctx context.Context) error {
+			_, err := listInNamespaces(ctx, b.namespaces, apps.Deployments, func(list *appsv1.DeploymentList) { data.deploymentCount += len(list.Items) })
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := listInNamespaces(ctx, b.namespaces, apps.ReplicaSets, func(list *appsv1.ReplicaSetList) {
+				data.replicaSets = append(data.replicaSets, parallel.CopyToPointers(list.Items)...)
+			})
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := listInNamespaces(ctx, b.namespaces, apps.StatefulSets, func(list *appsv1.StatefulSetList) { data.statefulSetCount += len(list.Items) })
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := listInNamespaces(ctx, b.namespaces, apps.DaemonSets, func(list *appsv1.DaemonSetList) { data.daemonSetCount += len(list.Items) })
+			return err
+		},
+		func(ctx context.Context) error {
+			_, err := listInNamespaces(ctx, b.namespaces, b.client.BatchV1().CronJobs, func(list *batchv1.CronJobList) { data.cronJobCount += len(list.Items) })
+			return err
+		},
+		func(ctx context.Context) error { return b.listEvents(ctx, data) },
 	}
 }
 
@@ -331,20 +396,6 @@ func (d *clusterOverviewListData) listNodes(ctx context.Context, client kubernet
 	return nil
 }
 
-func (d *clusterOverviewListData) listPods(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: pod list forbidden; proceeding without pod metrics")
-		d.podsForbidden = true
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.pods = parallel.CopyToPointers(resp.Items)
-	return nil
-}
-
 func (d *clusterOverviewListData) listNamespaces(ctx context.Context, client kubernetes.Interface) error {
 	resp, err := client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if apierrors.IsForbidden(err) {
@@ -359,87 +410,19 @@ func (d *clusterOverviewListData) listNamespaces(ctx context.Context, client kub
 	return nil
 }
 
-func (d *clusterOverviewListData) listDeployments(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.AppsV1().Deployments("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: deployment list forbidden; proceeding without deployment count")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.deploymentCount = len(resp.Items)
-	return nil
-}
-
-func (d *clusterOverviewListData) listReplicaSets(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.AppsV1().ReplicaSets("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: replicaset list forbidden; deployment usage may be incomplete")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.replicaSets = parallel.CopyToPointers(resp.Items)
-	return nil
-}
-
-func (d *clusterOverviewListData) listStatefulSets(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.AppsV1().StatefulSets("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: statefulset list forbidden; proceeding without statefulset count")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.statefulSetCount = len(resp.Items)
-	return nil
-}
-
-func (d *clusterOverviewListData) listDaemonSets(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.AppsV1().DaemonSets("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: daemonset list forbidden; proceeding without daemonset count")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.daemonSetCount = len(resp.Items)
-	return nil
-}
-
-func (d *clusterOverviewListData) listCronJobs(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.BatchV1().CronJobs("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: cronjob list forbidden; proceeding without cronjob count")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	d.cronJobCount = len(resp.Items)
-	return nil
-}
-
-func (d *clusterOverviewListData) listEvents(ctx context.Context, client kubernetes.Interface) error {
-	resp, err := client.CoreV1().Events("").List(ctx, metav1.ListOptions{})
-	if apierrors.IsForbidden(err) {
-		klog.V(2).Info("cluster-overview fallback: event list forbidden; proceeding without recent warning events")
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+func (b *ClusterOverviewListBuilder) listEvents(ctx context.Context, data *clusterOverviewListData) error {
 	meta := ClusterMetaFromContext(ctx)
 	project := newEventRecordProjector(meta.ClusterID)
-	records := make([]eventRecord, 0, len(resp.Items))
-	for i := range resp.Items {
-		records = append(records, project(&resp.Items[i]))
+	var records []eventRecord
+	_, err := listInNamespaces(ctx, b.namespaces, b.client.CoreV1().Events, func(list *corev1.EventList) {
+		for i := range list.Items {
+			records = append(records, project(&list.Items[i]))
+		}
+	})
+	if err != nil {
+		return err
 	}
-	d.recentEvents = buildRecentEvents(records, meta)
+	data.recentEvents = buildRecentEvents(records, meta)
 	return nil
 }
 
@@ -911,17 +894,14 @@ func (b *ClusterOverviewBuilder) Build(ctx context.Context, scope string) (*refr
 		return nil, err
 	}
 	availability := b.clusterOverviewAvailability(ctx)
-	inputs, err := b.collectClusterOverviewListerInputs(ctx, availability)
-	if err != nil {
-		return nil, err
-	}
+	inputs := b.collectClusterOverviewListerInputs(ctx, availability)
 
 	// Nodes are cut to the ingest path: the per-node overview facts come from the projected
 	// node store, gated on the store having synced (an unsynced store contributes no nodes
 	// rather than a partial count; a permission-skipped store settles empty). Pods likewise come from the ingest
 	// store: the projected PodAggregate rows plus the store's revision as the pod version. A runtime-denied source is dropped even when its store still holds rows.
 	nodeFacts := b.clusterOverviewNodeFacts(availability.nodes)
-	podAggregates, podVersion := b.clusterOverviewPodInputs(availability.pods)
+	podAggregates, podVersion := b.clusterOverviewPodInputs(ctx, availability.pods)
 	inputs.extras.unavailableResources = clusterOverviewUnavailable(availability.nodes, availability.pods, availability.namespaces)
 	return buildClusterOverviewSnapshot(ctx, scope, clusterOverviewSnapshotInputs{
 		nodes: nodeFacts, podAggregates: podAggregates, podVersion: podVersion, namespaces: inputs.namespaces,
@@ -942,39 +922,18 @@ func (b *ClusterOverviewBuilder) clusterOverviewAvailability(ctx context.Context
 	}
 }
 
-func (b *ClusterOverviewBuilder) collectClusterOverviewListerInputs(ctx context.Context, availability clusterOverviewAvailability) (clusterOverviewListerInputs, error) {
-	inputs := clusterOverviewListerInputs{extras: clusterOverviewExtras{recentEvents: make([]RecentEvent, 0)}}
-	tasks := []func(context.Context) error{
-		func(context.Context) error {
-			inputs.namespaces = b.listClusterOverviewNamespaces(availability.namespaces)
-			return nil
-		},
-		func(context.Context) error {
-			inputs.extras.totalDeployments = b.workloadIngestCount(DeploymentGVR)
-			return nil
-		},
-		func(context.Context) error {
-			inputs.extras.totalStatefulSets = b.workloadIngestCount(StatefulSetGVR)
-			return nil
-		},
-		func(context.Context) error {
-			inputs.extras.totalDaemonSets = b.workloadIngestCount(DaemonSetGVR)
-			return nil
-		},
-		func(context.Context) error {
-			inputs.extras.totalCronJobs = b.workloadIngestCount(CronJobGVR)
-			return nil
-		},
-		func(context.Context) error {
-			var err error
-			inputs.extras.recentEvents, err = b.listClusterOverviewRecentEvents(ctx)
-			return err
+func (b *ClusterOverviewBuilder) collectClusterOverviewListerInputs(ctx context.Context, availability clusterOverviewAvailability) clusterOverviewListerInputs {
+	access := currentStoreAccess(ctx, clusterOverviewDomainName, nil)
+	return clusterOverviewListerInputs{
+		namespaces: b.listClusterOverviewNamespaces(availability.namespaces),
+		extras: clusterOverviewExtras{
+			totalDeployments:  b.workloadIngestCount(access, DeploymentGVR),
+			totalStatefulSets: b.workloadIngestCount(access, StatefulSetGVR),
+			totalDaemonSets:   b.workloadIngestCount(access, DaemonSetGVR),
+			totalCronJobs:     b.workloadIngestCount(access, CronJobGVR),
+			recentEvents:      b.listClusterOverviewRecentEvents(ctx, access),
 		},
 	}
-	if err := parallel.RunLimited(ctx, 4, tasks...); err != nil {
-		return clusterOverviewListerInputs{}, err
-	}
-	return inputs, nil
 }
 
 func (b *ClusterOverviewBuilder) listClusterOverviewNamespaces(allowed bool) []*corev1.Namespace {
@@ -984,12 +943,16 @@ func (b *ClusterOverviewBuilder) listClusterOverviewNamespaces(allowed bool) []*
 	return b.namespaces.Namespaces()
 }
 
-func (b *ClusterOverviewBuilder) listClusterOverviewRecentEvents(ctx context.Context) ([]RecentEvent, error) {
+func (b *ClusterOverviewBuilder) listClusterOverviewRecentEvents(ctx context.Context, access storeAccess) []RecentEvent {
 	if b.ingest == nil || !eventsStoreSynced(b.ingest) {
-		return []RecentEvent{}, nil
+		return []RecentEvent{}
 	}
-	keep := recentWarningEvent(time.Now())
-	return buildRecentEvents(storedEventRecords(b.ingest, keep), ClusterMetaFromContext(ctx)), nil
+	records := storedEventRecords(b.ingest, recentWarningEvent(time.Now()))
+	// Authorize the Event's namespace, including for cluster-scoped involved objects.
+	records = slices.DeleteFunc(records, func(record eventRecord) bool {
+		return access(EventGVR, record.summary.Ref.Namespace) != storeKnown
+	})
+	return buildRecentEvents(records, ClusterMetaFromContext(ctx))
 }
 
 func (b *ClusterOverviewBuilder) clusterOverviewNodeFacts(allowed bool) []nodeOverviewFact {
@@ -999,12 +962,16 @@ func (b *ClusterOverviewBuilder) clusterOverviewNodeFacts(allowed bool) []nodeOv
 	return nodeOverviewFactsFromIngest(b.ingest)
 }
 
-func (b *ClusterOverviewBuilder) clusterOverviewPodInputs(allowed bool) ([]streamrows.PodAggregate, uint64) {
-	if !allowed {
+func (b *ClusterOverviewBuilder) clusterOverviewPodInputs(ctx context.Context, allowed bool) ([]streamrows.PodAggregate, uint64) {
+	if !allowed || b.ingest == nil {
 		return nil, 0
 	}
 	version := ingestStoreRevision(b.ingest, PodGVR)
-	return podAggregatesFromIngest(b.ingest), version
+	sources := withTypedTableResourceReadiness(ctx, clusterOverviewDomainName, []typedTableResourceSource{podSource, replicaSetSource})
+	visible := tableVisibility(ctx, clusterOverviewDomainName, sources)
+	return aggregatePodBundles(b.ingest.Rows(PodGVR), visible, func(pod streamrows.PodAggregate) bool {
+		return visible(PodGVK.Kind, pod.Namespace)
+	}, nil), version
 }
 
 // recentWarningEvent keeps the Warning events observed within the Recent

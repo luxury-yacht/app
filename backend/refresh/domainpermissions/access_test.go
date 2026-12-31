@@ -135,13 +135,14 @@ func TestRuntimeAccessHelmPolicyFollowsTheNamespaceScope(t *testing.T) {
 func TestRuntimeAccessChecksNodePodsWithoutRequiringThem(t *testing.T) {
 	access := NewRuntimeAccess()
 	for _, tc := range []struct {
-		name     string
-		pods     func() (bool, error)
-		wantPods bool
+		name        string
+		pods        func() (bool, error)
+		wantPods    bool
+		unconfirmed bool
 	}{
 		{name: "pods readable", pods: func() (bool, error) { return true, nil }, wantPods: true},
 		{name: "pods denied", pods: func() (bool, error) { return false, nil }, wantPods: false},
-		{name: "pods check failed", pods: func() (bool, error) { return false, errors.New("review failed") }, wantPods: false},
+		{name: "pods check failed", pods: func() (bool, error) { return false, errors.New("review failed") }, unconfirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
@@ -154,10 +155,9 @@ func TestRuntimeAccessChecksNodePodsWithoutRequiringThem(t *testing.T) {
 			decision, err := access.Check(context.Background(), "nodes", checker)
 			require.NoError(t, err)
 			require.True(t, decision.Allowed)
-			require.Equal(t, AllowedResources{
-				permissions.ResourceKey("", "nodes"): true,
-				permissions.ResourceKey("", "pods"):  tc.wantPods,
-			}, decision.AllowedResources)
+			require.True(t, decision.AllowedResources.Allows("", "nodes"))
+			require.Equal(t, tc.wantPods, decision.AllowedResources.Allows("", "pods"))
+			require.Equal(t, tc.unconfirmed, decision.AllowedResources.UnconfirmedInNamespace("", "pods", ""))
 		})
 	}
 }
@@ -254,11 +254,13 @@ func TestBestPracticesUnconfirmedPartitionPreventsFalseDomainDenial(t *testing.T
 
 func TestRelationshipInputsRequireAGrantInTheSameNamespace(t *testing.T) {
 	for _, tt := range []struct{ domain, primary, group, related string }{
+		{"pods", "pods", "batch", "jobs"},
+		{"pods", "pods", "apps", "replicasets"},
 		{"namespace-network", "services", "discovery.k8s.io", "endpointslices"},
 		{"cluster-attention", "services", "discovery.k8s.io", "endpointslices"},
 		{"namespace-workloads", "deployments", "autoscaling", "horizontalpodautoscalers"},
 	} {
-		t.Run(tt.domain, func(t *testing.T) {
+		t.Run(tt.domain+"/"+tt.related, func(t *testing.T) {
 			checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
 				return resource == tt.primary || resource == tt.related && (ns == "dev" || verb == "list"), nil
 			})
@@ -272,6 +274,22 @@ func TestRelationshipInputsRequireAGrantInTheSameNamespace(t *testing.T) {
 	}
 }
 
+func TestPodGrantReviewFailureOnlyWithholdsTheUnconfirmedNamespace(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, ns string) (bool, error) {
+		if resource == "pods" && ns == "prod" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, _ string) bool { return true })
+	decision, err := NewRuntimeAccess().Check(t.Context(), "pods", checker)
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
+	require.True(t, decision.AllowedResources.AllowsInNamespace("", "pods", "dev"))
+	require.False(t, decision.AllowedResources.AllowsInNamespace("", "pods", "prod"))
+	require.True(t, decision.AllowedResources.UnconfirmedInNamespace("", "pods", "prod"))
+}
+
 func TestAutoscalerAccessAloneDoesNotOpenTheWorkloadsTable(t *testing.T) {
 	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
 		return resource == "horizontalpodautoscalers", nil
@@ -279,4 +297,25 @@ func TestAutoscalerAccessAloneDoesNotOpenTheWorkloadsTable(t *testing.T) {
 	decision, err := NewRuntimeAccess().Check(t.Context(), "namespace-workloads", checker)
 	require.NoError(t, err)
 	require.False(t, decision.Allowed)
+}
+
+func TestDirectListCacheSeparatesTheReadableNamespacesWithoutRequiringWatch(t *testing.T) {
+	access := NewRuntimeAccess()
+	read := func(permitted string) AllowedResources {
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+			return resource == "pods" && verb == "list" && ns == permitted, nil
+		})
+		checker.SetScope([]string{"east", "west"}, func(_, resource string) bool { return resource == "pods" })
+		direct, err := access.CheckDirectList(t.Context(), "cluster-overview", checker)
+		require.NoError(t, err)
+		require.True(t, direct.Allowed)
+		cached, err := access.Check(t.Context(), "cluster-overview", checker)
+		require.NoError(t, err)
+		require.False(t, cached.Allowed)
+		return direct.AllowedResources
+	}
+	east, west := read("east"), read("west")
+	require.NotEqual(t, AllowedResourcesFingerprint(east), AllowedResourcesFingerprint(west))
+	require.True(t, east.AllowsInNamespace("", "pods", "east"))
+	require.False(t, east.AllowsInNamespace("", "pods", "west"))
 }

@@ -40,13 +40,17 @@ type DomainConfig struct {
 	BuildSnapshot    func(ctx context.Context, scope string) (*Snapshot, error)
 	ManualRefresh    func(ctx context.Context, scope string) (*ManualRefreshResult, error)
 	PermissionDenied bool // Set when domain is registered as a permission-denied placeholder.
-	// RuntimePolicyExempt marks a domain whose data source needs no cluster
-	// permission in this configuration (the scoped namespaces domain serves
-	// synthesized names, docs/architecture/namespace-scope.md). The snapshot
-	// service's per-request policy gate skips exempt domains, exactly as the
-	// registration-time gate does — the gate must match the source.
-	RuntimePolicyExempt bool
+	RuntimePolicy    RuntimePolicy
 }
+
+// RuntimePolicy selects the permission checks that match the registered source.
+type RuntimePolicy uint8
+
+const (
+	RuntimePolicyDefault    RuntimePolicy = iota
+	RuntimePolicyDirectList               // API reads need LIST even when there is no WATCH.
+	RuntimePolicyExempt                   // Configured namespace names need neither.
+)
 
 // FeedHub exposes the feed's lifecycle hooks used by the refresh manager.
 type FeedHub interface {

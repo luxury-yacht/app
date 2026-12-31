@@ -58,6 +58,13 @@ type kubernetesAPIMetricsTransport struct {
 	now     func() time.Time
 }
 
+func (m *kubernetesAPIMetrics) setLimits(qps, burst int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.configuredQPS = qps
+	m.configuredBurst = burst
+}
+
 func (m *kubernetesAPIMetrics) snapshot(now time.Time) KubernetesAPIClientDiagnostics {
 	m.mu.Lock()
 	defer m.mu.Unlock()

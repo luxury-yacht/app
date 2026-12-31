@@ -38,7 +38,8 @@ type clusterClients struct {
 	// authManager provides per-cluster auth state tracking and recovery.
 	// Each cluster has its own auth manager so that auth failures in one
 	// cluster don't affect other clusters.
-	authManager *authstate.Manager
+	authManager   *authstate.Manager
+	authTransport *authstate.ClientTransport
 	// authFailedOnInit is true if the pre-flight credential check failed
 	// during client initialization. Used to skip subsystem creation.
 	authFailedOnInit bool

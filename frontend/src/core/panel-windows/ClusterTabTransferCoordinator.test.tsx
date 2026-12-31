@@ -271,6 +271,28 @@ it('restores the source navigation when the destination tab is new', async () =>
   expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
 });
 
+it('reveals a transferred tab hidden by Global and checkpoints it before acknowledgment', async () => {
+  await start({ openApi: false });
+  const peer = app.cluster({ name: 'dev', context: 'peer' });
+  app.namespaces(peer, ['default']);
+  app.startScreen(peer);
+  await act(async () => view.owners().kubeconfig.loadKubeconfigs(true));
+  await act(async () => view.owners().viewState?.navigateToGlobal());
+  await app.settle();
+  expect(view.owners().viewState?.viewType).toBe('global');
+  expect(view.owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
+  await insertTarget();
+  expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
+  expect(view.owners().viewState?.viewType).toBe('overview');
+  const routes = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .flatMap(([, edit]) => (edit.views ? [edit.views] : []));
+  expect(routes[routes.length - 1]).toMatchObject({
+    activeClusterId: production.clusterId,
+    workspace: 'cluster',
+  });
+});
+
 it('waits for membership before restoring a newly transferred table layout and checkpoints it before acknowledgment', async () => {
   await start({ openApi: false });
   // The backend stages the incoming cluster after this renderer hydrated.

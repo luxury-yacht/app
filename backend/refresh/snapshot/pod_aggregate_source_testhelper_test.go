@@ -25,6 +25,7 @@ import (
 // test drive the cluster-overview workload counts (len of catalog rows, gated on synced).
 type fakePodAggregateSource struct {
 	aggregates      []streamrows.PodAggregate
+	podBundles      []ingest.Bundle
 	quotaAggregates []streamrows.ResourceQuotaAggregate
 	quotaTracked    bool
 	quotaSynced     bool
@@ -84,6 +85,8 @@ func (s fakePodAggregateSource) StoreRevision(gvr schema.GroupVersionResource) u
 func (s fakePodAggregateSource) Rows(gvr schema.GroupVersionResource) []interface{} {
 	var bundles []ingest.Bundle
 	switch gvr {
+	case PodGVR:
+		bundles = s.podBundles
 	case NodeGVR:
 		bundles = s.nodeBundles
 	case EventGVR:
@@ -267,15 +270,17 @@ type PodOwnerSources struct {
 // builder exactly the rows ingest would supply for those pods. rsLister resolves the
 // metrics-bucketing WorkloadKind (pass nil for domains that never read it).
 func newFakePodAggregateSource(rsLister appslisters.ReplicaSetLister, pods ...*corev1.Pod) fakePodAggregateSource {
-	aggregates := make([]streamrows.PodAggregate, 0, len(pods))
+	var source fakePodAggregateSource
 	for _, pod := range pods {
 		if pod == nil {
 			continue
 		}
 		projection := podres.ProjectStream(ClusterMeta{}, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil)
-		aggregates = append(aggregates, projectPodAggregateFromProjection(pod, projection))
+		agg := projectPodAggregateFromProjection(pod, projection)
+		source.aggregates = append(source.aggregates, agg)
+		source.podBundles = append(source.podBundles, ingest.Bundle{Table: projection.Summary, Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: agg})})
 	}
-	return fakePodAggregateSource{aggregates: aggregates}
+	return source
 }
 
 // fakePodWorkloadsIngestSource is a test podWorkloadsIngestSource: it returns the pod

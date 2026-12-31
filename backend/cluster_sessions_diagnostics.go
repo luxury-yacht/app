@@ -1,29 +1,39 @@
 package backend
 
 import (
+	"context"
 	"sort"
 	"time"
 )
 
-func (r *clusterSessions) metricsFor(meta ClusterMeta, qps int, burst int) *kubernetesAPIMetrics {
-	if r == nil || meta.ID == "" {
+// Register before discovery sends its first request. Retirement may already
+// have cleared the connection while the builder was reading the kubeconfig.
+func (r *clusterSessions) metricsFor(ctx context.Context, meta ClusterMeta, qps int, burst int) *kubernetesAPIMetrics {
+	r.mu.Lock()
+	if r.closed || meta.ID == "" || clusterOperationCancelled(ctx) {
+		r.mu.Unlock()
 		return nil
 	}
-	r.mu.Lock()
 	session := r.byID[meta.ID]
 	metrics := session.metrics
 	if metrics == nil {
-		metrics = &kubernetesAPIMetrics{clusterID: meta.ID}
+		metrics = &kubernetesAPIMetrics{clusterID: meta.ID, clusterName: meta.Name}
 		session.metrics = metrics
 		r.putLocked(meta.ID, session)
 	}
 	r.mu.Unlock()
-	metrics.mu.Lock()
-	defer metrics.mu.Unlock()
-	metrics.clusterName = meta.Name
-	metrics.configuredQPS = qps
-	metrics.configuredBurst = burst
+	metrics.setLimits(qps, burst)
 	return metrics
+}
+
+func (r *clusterSessions) clientMetrics(client *clusterClients) *kubernetesAPIMetrics {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	session := r.byID[client.meta.ID]
+	if session.clients != client {
+		return nil
+	}
+	return session.metrics
 }
 
 func (r *clusterSessions) snapshotMetrics(now time.Time) []KubernetesAPIClientDiagnostics {

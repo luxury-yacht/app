@@ -332,7 +332,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 				require.Equal(t, clusterPermissionsChangedEventName, name)
 				require.Equal(t, []interface{}{ClusterPermissionsChangedEvent{ClusterID: clusterID}}, args)
 				require.Same(t, next, app.Refresh.getRefreshSubsystem(clusterID))
-				require.Same(t, newService, aggregate.snapshotConfig()[clusterID], "route before notifying consumers")
+				require.Same(t, next, aggregate.snapshotConfig()[clusterID], "route before notifying consumers")
 				require.Same(t, newClients, app.ClusterRuntime.clusterClientsForID(clusterID))
 				require.True(t, oldService.canceled, "retire the previous generation before announcing recovery")
 			}

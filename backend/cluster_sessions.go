@@ -79,6 +79,9 @@ func (s *clusterSessions) refreshSnapshot() map[string]*system.Subsystem {
 func (s *clusterSessions) setClientLocked(id string, clients *clusterClients) {
 	session := s.byID[id]
 	if session.clients != clients {
+		if prior := session.clients; prior != nil && prior.authTransport != nil {
+			prior.authTransport.Retire()
+		}
 		session.rules = nil
 		// Failures belong to the issuing client. The cooldown of a rebuild
 		// that actually ran belongs to the open tab, including its replacement.

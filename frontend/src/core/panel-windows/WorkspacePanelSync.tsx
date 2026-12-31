@@ -21,6 +21,7 @@ import type { TabGroupState } from '@/ui/dockable/tabGroupTypes';
 import { reportOperationalError } from '@/utils/errorHandler';
 import { ClusterPanelActivity } from './clusterPanelActivity';
 import { onPanelWorkspaceChanged, openPanelWorkspaceObject } from './index';
+import { NamedWorkspaceRestore } from './NamedWorkspaceRestore';
 import { PanelLayoutLifecycle } from './PanelLayoutLifecycle';
 import { nativePanelPublication, workspacePanelPublication } from './publicationQueue';
 import { useAdoptDockedPanels } from './useAdoptDockedPanels';
@@ -510,6 +511,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
   return (
     <PublicationContext.Provider value={sync}>
       <IncomingTransfersContext.Provider value={incomingTransfers}>
+        <NamedWorkspaceRestore clusterIds={selectedClusterIds} groups={groups} flush={sync.flush} />
         <PanelLayoutLifecycle />
         {children}
       </IncomingTransfersContext.Provider>

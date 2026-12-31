@@ -9,15 +9,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-func sortedAttentionWindow(rows []AttentionFinding) []AttentionFinding {
-	window := slices.Clone(rows)
+func sortAttentionWindow(window []AttentionFinding) {
 	sort.SliceStable(window, func(left, right int) bool {
 		if window[left].Ref.Name == window[right].Ref.Name {
 			return attentionRefKey(window[left].Ref) < attentionRefKey(window[right].Ref)
 		}
 		return strings.ToLower(window[left].Ref.Name) < strings.ToLower(window[right].Ref.Name)
 	})
-	return window
 }
 
 type unavailableSource func(schema.GroupResource, string) bool

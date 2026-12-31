@@ -16,6 +16,38 @@ import (
 	cgofake "k8s.io/client-go/kubernetes/fake"
 )
 
+func TestRetiredNamespaceReadCannotReadyReopenedCluster(t *testing.T) {
+	app := newRefreshCoordinatorTestFixture(t)
+	const id = "cluster-a"
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
+	t.Cleanup(app.ClusterRuntime.sessions.close)
+	ready := &refresh.Snapshot{Payload: snapshot.NamespaceSnapshot{WorkloadReadiness: snapshot.NamespaceWorkloadReady}}
+	current := &system.Subsystem{SnapshotService: stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		return ready, nil
+	}}}
+	old := &system.Subsystem{SnapshotService: stubSnapshotService{build: func(context.Context, string, string) (*refresh.Snapshot, error) {
+		// The same cluster ID can be opened again while an earlier read drains.
+		app.Refresh.takeRefreshSubsystem(id)
+		app.ClusterRuntime.retireClusterSession(id)
+		app.Refresh.setRefreshSubsystem(id, current)
+		app.ClusterRuntime.setClusterLifecycleState(id, ClusterStateLoading)
+		return ready, nil
+	}}}
+	app.Refresh.setRefreshSubsystem(id, old)
+	app.ClusterRuntime.setClusterLifecycleState(id, ClusterStateLoading)
+	_, routes, err := app.Refresh.buildRefreshMux(app.Refresh.snapshotRefreshSubsystems(), []string{id})
+	require.NoError(t, err)
+	scope := refresh.JoinClusterScope(id, "")
+	_, err = routes.snapshot.Build(t.Context(), "namespaces", scope)
+	require.NoError(t, err)
+	require.Equal(t, ClusterStateLoading, app.ClusterRuntime.clusterLifecycleState(id))
+
+	routes.snapshot.Update(app.Refresh.snapshotRefreshSubsystems())
+	_, err = routes.snapshot.Build(t.Context(), "namespaces", scope)
+	require.NoError(t, err)
+	require.Equal(t, ClusterStateReady, app.ClusterRuntime.clusterLifecycleState(id))
+}
+
 // Loading is the frontend's admission signal for namespace reads. Exercise the
 // real construction, publication, lifecycle emitter, and HTTP consumer together.
 func TestRefreshLoadingFollowsRoutePublication(t *testing.T) {

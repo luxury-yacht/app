@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/refresh/system"
 )
 
 // ClusterLifecycleState represents the current lifecycle phase of a cluster connection.
@@ -40,6 +42,17 @@ func newSessionLifecycle(sessions *clusterSessions, emitter func(string, Cluster
 func (cl *clusterLifecycle) SetState(clusterId string, state ClusterLifecycleState) {
 	if previous, changed := cl.sessions.transition(clusterId, state, cl.slowThreshold, cl.emitter); changed && cl.emitter != nil {
 		cl.emitter(clusterId, state, previous)
+	}
+}
+
+func (m *ClusterRuntimeManager) applyNamespaceReadiness(id string, source *system.Subsystem, readiness snapshot.NamespaceWorkloadReadiness) {
+	if m == nil || m.clusterLifecycle == nil {
+		return
+	}
+	cl := m.clusterLifecycle
+	previous, next := cl.sessions.settleNamespaces(id, source, readiness)
+	if previous != next && cl.emitter != nil {
+		cl.emitter(id, next, previous)
 	}
 }
 

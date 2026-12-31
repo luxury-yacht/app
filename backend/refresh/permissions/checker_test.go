@@ -490,7 +490,7 @@ func TestScopedListWatchWithholdsExpiredGrantsUntilConfirmed(t *testing.T) {
 	checker.now = func() time.Time { return now }
 	checker.SetScope([]string{"prod", "dev"}, scopeAppliesToPods)
 	read := func() (map[string]GrantDecision, error) {
-		return checker.ScopedListWatch(t.Context(), "", "pods")
+		return checker.ScopedRead(t.Context(), "", "pods", PartitionListWatch)
 	}
 	granted := GrantDecision{Allowed: true, Confirmed: true}
 	parts, err := read()

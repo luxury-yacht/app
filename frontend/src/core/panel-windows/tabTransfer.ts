@@ -79,3 +79,23 @@ export function samePanelTab(
     panelTargetId(panelTargetFromSnapshot(left)) === panelTargetId(panelTargetFromSnapshot(right))
   );
 }
+
+export function workspaceGroupsMounted(
+  expected: panelwindow.WorkspaceGroup[],
+  current: panelwindow.WorkspaceGroup[]
+): boolean {
+  return expected.every((group) => {
+    const mounted = current.find(
+      (candidate) => candidate.clusterId === group.clusterId && candidate.groupId === group.groupId
+    );
+    return (
+      !!mounted &&
+      (group.tabs ?? []).every((tab) =>
+        samePanelTab(
+          mounted.tabs?.find((candidate) => candidate.panelId === tab.panelId) ?? null,
+          tab
+        )
+      )
+    );
+  });
+}

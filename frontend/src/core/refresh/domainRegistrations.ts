@@ -24,7 +24,6 @@ const resourceStreamRegistration: OrchestratorRegistrationBuilder = (domain) => 
     start: (scope, correlationId) =>
       settleStreamOperation(() => resourceStreamManager.start(domain, scope, correlationId)),
     stop: (scope) => resourceStreamManager.stop(domain, scope),
-    refreshOnce: (scope) => resourceStreamManager.refreshOnce(domain, scope),
   };
 };
 

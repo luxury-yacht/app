@@ -50,6 +50,25 @@ func TestRemovedSelectionCannotInstallBeforeCancellationReachesClientBuilder(t *
 	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
 }
 
+func TestClosingDuringClientSetupCannotRestoreDiagnostics(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1:1"), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := runtime.createClusterClient(ctx, task, func(opCtx context.Context, reading kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
+		// Retirement can finish while a kubeconfig read is still in progress.
+		cancel()
+		runtime.retireClusterSession(meta.ID)
+		return runtime.buildClusterClientsWithContext(opCtx, reading, meta)
+	})
+	require.NoError(t, err)
+	diagnostics, err := runtime.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Empty(t, diagnostics)
+	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
+}
+
 func TestAuthFailureDuringGatewayDiscoveryUsesSelectedKubeconfigProbe(t *testing.T) {
 	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
 	settled := make(chan authstate.State, 1)
@@ -155,6 +174,47 @@ func TestBuildClusterClientsWithManagerWiresTransportToProvidedManager(t *testin
 	state, _ := mgr.State()
 	require.Equal(t, authstate.StateInvalid, state,
 		"transport must report the 401 to the provided manager")
+}
+
+func TestRetiredClientsCannotReportAuthFailureOnTheReplacement(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	manager := authstate.New(authstate.Config{MaxAttempts: 0})
+	defer manager.Shutdown()
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			close(started)
+			<-release
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	meta := clusterMetaForSelection(selection)
+	build := func() *clusterClients {
+		clients, err := runtime.buildClusterClientsWithManager(t.Context(), readKubeconfig(selection), meta, manager)
+		require.NoError(t, err)
+		return clients
+	}
+	old := build()
+	runtime.sessions.seedClient(meta.ID, old)
+	current := build()
+	result := make(chan error, 1)
+	go func() {
+		_, err := old.client.Discovery().RESTClient().Get().AbsPath("/slow").DoRaw(t.Context())
+		result <- err
+	}()
+	<-started
+	replaced := runtime.replaceClusterClient(meta.ID, old, current)
+	close(release)
+	require.True(t, replaced)
+	require.Error(t, <-result)
+	_, err := current.client.Discovery().RESTClient().Get().AbsPath("/version").DoRaw(t.Context())
+	require.NoError(t, err)
+	require.True(t, manager.IsValid())
 }
 
 // TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError pins the

@@ -561,7 +561,7 @@ describe('opening tabs', () => {
     expect((await backendWorkspace()).visibleClusterId).toBe(id('alpha'));
   });
 
-  it('reports a refused selection with the reason the backend gave', async () => {
+  it('reports a refused selection and discards its pending route before checkpointing', async () => {
     await start(['alpha']);
     // The backend's errorstatus.Status: the same wire shape, with generated enum types.
     const refusal = makeErrorStatus(
@@ -573,8 +573,13 @@ describe('opening tabs', () => {
       ...(command.updateSelectedKubeconfigs ? { error: refusal } : {}),
     }));
 
+    const refuse = app.backend.hold('ApplyClusterWorkspace');
     const opening = begin((owner) => owner.openKubeconfig(sel('gamma')));
+    await app.settle();
+    await act(async () => view.owners().viewState?.onNamespaceSelect('default'));
+    expect(view.owners().viewState?.viewType).toBe('namespace');
     await act(async () => {
+      refuse();
       await expect(opening).rejects.toThrow('kubeconfig selection missing path');
     });
     await app.settle();
@@ -582,6 +587,11 @@ describe('opening tabs', () => {
     const reports = app.errors.take((record) => record.context?.context === 'openKubeconfig');
     expect(reports.map(({ error }) => errorStatusOf(error)?.reason)).toEqual(['BadRequest']);
     expect(kube().selectedKubeconfigs).toEqual(sels('alpha'));
+    expect(view.owners().viewState?.viewType).toBe('overview');
+    const saved = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .flatMap(([, edit]) => edit.views?.clusters ?? []);
+    expect(saved.some((route) => route.clusterId === id('gamma'))).toBe(false);
   });
 });
 

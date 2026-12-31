@@ -148,9 +148,7 @@ func (m *ClusterRuntimeManager) stopAuthRecovery() {
 	m.execDiagnostics.close()
 }
 
-// Snapshot membership before calling client services. Auth callbacks hold the
-// auth-manager lock while looking up clients, so callers must release the
-// session lock before reading auth state, stopping recovery, or doing I/O.
+// Snapshot membership before reading auth state, stopping recovery or doing I/O.
 func (m *ClusterRuntimeManager) snapshotClusterClients() map[string]*clusterClients {
 	if m == nil {
 		return nil

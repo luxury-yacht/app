@@ -35,6 +35,22 @@ func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) b
 	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
 }
 
+// ScopedNamespaces includes failed reviews and denials. A cluster-wide
+// source has no namespace partitions.
+func (a AllowedResources) ScopedNamespaces(group, resource string) []string {
+	prefix := permissions.ResourceKey(group, resource) + "@"
+	if !a[prefix] {
+		return nil
+	}
+	var names []string
+	for key := range a {
+		if name, ok := strings.CutPrefix(key, prefix); ok && name != "" {
+			names = append(names, strings.TrimSuffix(name, "?"))
+		}
+	}
+	return names
+}
+
 // UnconfirmedInNamespace distinguishes a failed review from a denial at
 // the same scope as the grant. Missing and out-of-scope partitions stay denied.
 func (a AllowedResources) UnconfirmedInNamespace(group, resource, namespace string) bool {
@@ -175,8 +191,19 @@ func (a RuntimeAccess) RegistrationPlan(domainName string) (RegistrationAccessPl
 
 // Check evaluates whether the current identity has runtime access to a domain.
 func (a RuntimeAccess) Check(ctx context.Context, domainName string, checker *permissions.Checker) (AccessDecision, error) {
-	policy, ok := a.policies[domainName]
-	if !ok || checker == nil || len(policy.Runtime) == 0 {
+	return evaluatePolicy(ctx, a.policies[domainName], checker)
+}
+
+// CheckDirectList admits a readable primary source without requiring a
+// reflector. Kubernetes authorizes each namespace when the builder lists it.
+func (a RuntimeAccess) CheckDirectList(ctx context.Context, domainName string, checker *permissions.Checker) (AccessDecision, error) {
+	policy := a.policies[domainName]
+	policy.Partitions = permissions.PartitionList
+	return evaluatePolicy(ctx, policy, checker)
+}
+
+func evaluatePolicy(ctx context.Context, policy Policy, checker *permissions.Checker) (AccessDecision, error) {
+	if checker == nil || len(policy.Runtime) == 0 {
 		return AccessDecision{Allowed: true}, nil
 	}
 	allowedResources, allowed, err := runtimePolicyAllows(ctx, checker, policy)
@@ -198,10 +225,8 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 	var reviewErr error
 	anyAllowed, allAllowed := false, true
 	for _, req := range policy.Runtime {
-		allowed, err := allowedResources.check(ctx, checker, req, policy.TrackPartitions)
+		allowed, err := allowedResources.check(ctx, checker, req, policy.Partitions)
 		key := permissions.ResourceKey(req.Group, req.Resource)
-		// An unconfirmed partition cannot veto other readable partitions
-		// or catalog-owned findings when these sources are optional.
 		if err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
 			return nil, false, err
 		}
@@ -226,13 +251,18 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 	}
 }
 
-func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, trackPartitions bool) (bool, error) {
+func (a AllowedResources) check(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement, partitions permissions.PartitionAccess) (bool, error) {
 	var decision permissions.Decision
 	var err error
-	if trackPartitions {
-		parts, reviewErr := checker.ScopedListWatch(ctx, req.Group, req.Resource)
+	if partitions != permissions.Unpartitioned {
+		parts, reviewErr := checker.ScopedRead(ctx, req.Group, req.Resource, partitions)
 		if parts != nil {
-			return a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts), reviewErr
+			// A confirmed partition can serve its own rows even if a
+			// sibling's review failed. Keep the unconfirmed marker for it.
+			if a.recordPartitions(permissions.ResourceKey(req.Group, req.Resource), parts) {
+				return true, ctx.Err()
+			}
+			return false, reviewErr
 		}
 		// A cluster-wide store also needs a current grant before serving cached rows.
 		decision, err = checker.ConfirmInNamespace(ctx, req.Group, req.Resource, req.Verb, "")
@@ -266,13 +296,8 @@ func (a AllowedResources) recordPartitions(key string, parts map[string]permissi
 // not allowed, so the domain still loads and reports that source as missing.
 func recordOptionalResources(ctx context.Context, checker *permissions.Checker, policy Policy, allowedResources AllowedResources) {
 	for _, req := range policy.Optional {
-		if policy.TrackPartitions {
-			allowed, _ := allowedResources.check(ctx, checker, req, true)
-			allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
-			continue
-		}
-		decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
-		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = err == nil && decision.Allowed
+		allowed, _ := allowedResources.check(ctx, checker, req, policy.Partitions)
+		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
 	}
 }
 

@@ -36,8 +36,15 @@ func (s *session) applyQueryCommand(ctx context.Context, msg ClientMessage) erro
 		return errorstatus.BadRequest(errors.New("query target mismatch"))
 	}
 	switch msg.Type {
-	case MessageTypeCancel, MessageTypeRefresh:
-		return s.controlQuery(msg.QueryID, msg)
+	case MessageTypeCancel:
+		s.mu.Lock()
+		entry := s.subs[msg.QueryID]
+		delete(s.subs, msg.QueryID)
+		s.mu.Unlock()
+		if entry != nil {
+			entry.sub.Cancel()
+		}
+		return nil
 	case MessageTypeWatch:
 		return s.startQuery(ctx, msg)
 	default:
@@ -83,25 +90,6 @@ func (s *session) startQuery(ctx context.Context, msg ClientMessage) error {
 		entry.correlationID = msg.CorrelationID
 		s.enqueue(ServerMessage{Type: MessageTypeAck, QueryID: msg.QueryID, Domain: msg.Domain, Scope: msg.Scope, ClusterID: id, ClusterName: name})
 		go s.forwardSubscription(key, entry)
-	}
-	return nil
-}
-
-func (s *session) controlQuery(key string, msg ClientMessage) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entry := s.subs[key]
-	if entry == nil {
-		return nil
-	}
-	switch msg.Type {
-	case MessageTypeCancel:
-		delete(s.subs, key)
-		entry.sub.Cancel()
-	case MessageTypeRefresh:
-		if entry.sub.Refresh != nil {
-			entry.sub.Refresh()
-		}
 	}
 	return nil
 }

@@ -136,7 +136,9 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   `background` reads are dropped. The backend then returns its current state even without a transition,
   so a missed event cannot leave the tab stuck.
 - A typed permission denial is settled until a manual refresh, a namespace-scope or
-  permission change, or an auth recovery for that cluster.
+  permission change, or an auth recovery for that cluster. A typed table clears
+  the denied answer and paging controls while keeping the requested address
+  leased. Refresh Now can retry it without an automatic page-one request.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
 

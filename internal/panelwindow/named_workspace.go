@@ -37,8 +37,9 @@ type NamedWorkspaceWarningsEvent struct {
 }
 
 type NamedWorkspaceRestoreRequest struct {
-	WindowName string                  `json:"windowName"`
-	Window     NamedWorkspaceAppWindow `json:"window"`
+	WindowName   string                      `json:"windowName"`
+	ClusterIDs   []string                    `json:"clusterIds"`
+	DockedGroups []NamedWorkspaceDockedGroup `json:"dockedGroups,omitempty"`
 }
 
 // PlaceNamedWorkspaceGroup places a saved group for the window that is about

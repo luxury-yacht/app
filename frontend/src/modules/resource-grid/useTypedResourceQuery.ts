@@ -380,32 +380,34 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     setTotalIsExact(true);
     setFilterOptions({});
     setDynamic(null);
-    // A different cluster/resource: the jump intent belongs to the old context.
-    setAnchorIntent(null);
-    setAnchorArmed(false);
     setAnchorResult(null);
   }, []);
   if (appliedHardResetIdentity !== queryHardResetIdentity) {
     setAppliedHardResetIdentity(queryHardResetIdentity);
+    setAnchorIntent(null);
+    setAnchorArmed(false);
     discardPage();
     setError(null);
   }
 
-  const discardAccess = useCallback(() => {
-    sharedPageRef.current = null;
+  // A denial withdraws the answer but keeps the exact request leased for
+  // Refresh Now. A changed access boundary also retires the request address.
+  const discardAnswer = useCallback(
+    (keepPosition: boolean) => {
+      sharedPageRef.current = null;
+      discardPage();
+      resetPage(keepPosition);
+    },
+    [discardPage, resetPage]
+  );
+
+  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
+    discardAnswer(false);
     pendingNavigationRef.current = null;
-    discardPage();
-    resetPage();
+    setAnchorIntent(null);
+    setAnchorArmed(false);
     setRequestToken(null);
     setStartRankIntent(null);
-  }, [discardPage, resetPage]);
-
-  // Discarding a denied page resets the scope to page one. Suppress that
-  // reset read while allowing new navigation and live or permission changes.
-  const deniedQuery = useRef<string | null>(null);
-  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
-    deniedQuery.current = null;
-    discardAccess();
   });
 
   // A changed query restarts paging but leaves the applied rows visible
@@ -514,30 +516,22 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     }
   }, []);
 
-  const firstPage = !requestTokenForScope && !anchorForScope && startRankIntent === null;
   useEffect(() => {
-    if (deniedQuery.current !== null) {
-      if (firstPage && deniedQuery.current === queryIdentity) {
-        return;
-      }
-      // Once the error clears, there is no settled page to show until the
-      // new request succeeds.
-      setLoaded(false);
-      deniedQuery.current = null;
-    }
     if (!enabled || !scope) {
       return;
     }
     let cancelled = false;
-    const identityAtRequest = queryIdentityRef.current;
+    const identityAtRequest = queryIdentity;
 
     setLoading(true);
+    if (!sharedPageRef.current) {
+      setLoaded(false);
+    }
     setError(null);
 
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
-        deniedQuery.current = identityAtRequest;
-        discardAccess();
+        discardAnswer(true);
       } else {
         revertFailedNavigation();
       }
@@ -545,7 +539,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setLoaded(true);
     };
     const release = watchQueryPage(
-      { domain, scope, label, reason: 'user', preserveState: false },
+      { domain, scope, label, preserveState: false },
       {
         isCurrent: () =>
           !cancelled && queryIdentityRef.current === identityAtRequest && hasCurrentAccess(),
@@ -569,7 +563,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
             },
             onPayload: (responsePayload) => {
               setError(null);
-              deniedQuery.current = null;
               applyPayload(responsePayload, scope, anchorForScope);
             },
           }),
@@ -590,7 +583,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   }, [
     anchorForScope,
     applyPayload,
-    discardAccess,
+    discardAnswer,
     domain,
     enabled,
     label,
@@ -598,7 +591,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     resetPage,
     scope,
     queryIdentity,
-    firstPage,
     hasCurrentAccess,
   ]);
 

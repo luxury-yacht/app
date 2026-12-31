@@ -18,6 +18,46 @@ import { requireValue } from '@/test-utils/requireValue';
 const app = installAppStateHarness();
 const viewEdits = () => app.backend.calls('ApplyWorkspaceCommand').filter(([, edit]) => edit.views);
 
+it('keeps edits to an opening tab local until admission and then checkpoints its route and layout', async () => {
+  const alpha = app.cluster({ name: 'dev', context: 'alpha' });
+  const beta = app.cluster({ name: 'dev', context: 'beta', open: false });
+  app.namespaces(alpha, ['blue']);
+  app.namespaces(beta, ['green']);
+  const key = requireValue(
+    buildGridTableStorageKey({
+      clusterHash: await computeClusterHash(beta.clusterId),
+      viewId: 'namespace-pods',
+    }),
+    'table identity'
+  );
+  const view = await app.render(null);
+  const admit = app.backend.hold('ApplyClusterWorkspace');
+  act(() => {
+    void view.owners().kubeconfig.openKubeconfig(beta.selection);
+  });
+  await app.settle();
+  await act(async () => {
+    view.owners().viewState?.onNamespaceSelect('green');
+    savePersistedState(key, { version: 3, pageSize: 75 });
+  });
+  await app.settle();
+  const premature = viewEdits().filter(([, edit]) =>
+    edit.views?.clusters?.some((tab) => tab.clusterId === beta.clusterId)
+  );
+  await act(async () => admit());
+  await app.settle();
+  expect(premature).toHaveLength(0);
+  expect(viewEdits().pop()?.[1].views).toMatchObject({
+    activeClusterId: beta.clusterId,
+    clusters: [{ clusterId: beta.clusterId, namespace: 'green' }],
+  });
+  const table = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .flatMap(([, edit]) => edit.tables ?? [])
+    .find(({ clusterId }) => clusterId === beta.clusterId);
+  expect(JSON.parse(requireValue(table, 'admitted layout').entries)[key].pageSize).toBe(75);
+});
+
 it('reconstructs each tab and Global before the replacement renderer starts, then commits navigation to the same native window', async () => {
   const alpha = app.cluster({ name: 'dev', context: 'alpha' });
   const beta = app.cluster({ name: 'dev', context: 'beta' });

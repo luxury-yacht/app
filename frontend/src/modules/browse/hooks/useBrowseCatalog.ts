@@ -24,7 +24,6 @@ import {
   useCursorPageSession,
   useQuerySearch,
 } from '@modules/resource-grid/useCursorPageSession';
-import { QUERY_WARMUP_RETRY_MS, useLiveQueryRead } from '@modules/resource-grid/useLiveQueryRead';
 import { takeGridTableFilterRequest } from '@shared/components/tables/hooks/gridTableFilterRequest';
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
 import {
@@ -39,7 +38,7 @@ import { useStableSelectedValue } from '@shared/hooks/useStableSelectedValue';
 import { errorHandler } from '@utils/errorHandler';
 import type { MutableRefObject } from 'react';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { type DataRequestReason, requestRefreshDomainState } from '@/core/data-access';
+import { requestRefreshDomainState, useRefreshDomainHandle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import { useRefreshScopedDomain } from '@/core/refresh';
 import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
@@ -379,7 +378,6 @@ export function useBrowseCatalog({
   const lastStartedFocusRef = useRef<AnchorableFocusRequest | null>(null);
   const focusNamespace = pinnedNamespaces.length === 1 ? pinnedNamespaces[0] : undefined;
   const requestedQueryRef = useRef<string | null>(null);
-  const warmupRetryRef = useRef<number | null>(null);
 
   const queryFilters = useMemo<BrowseFilters>(
     () => ({
@@ -487,7 +485,7 @@ export function useBrowseCatalog({
   const catalogScopeRef = useRef(catalogScope);
   catalogScopeRef.current = catalogScope;
   // Reads the page the user is on: page one, or the current cursor page.
-  const reReadCurrentPageRef = useRef<(reason: DataRequestReason) => void>(() => undefined);
+  const reReadCurrentPageRef = useRef<(quiet?: boolean) => void>(() => undefined);
 
   const liveReady = enabled && Boolean(clusterId);
   const [pageScope, setPageScope] = useState('');
@@ -549,22 +547,22 @@ export function useBrowseCatalog({
       address: BrowsePageAddress,
       scopeIdentity: string,
       readFirstPage: () => void
-    ): 'landed' | 'warmup' => {
+    ): boolean => {
       const outcome = classifyPageResult(result);
       switch (outcome.kind) {
         case 'failed':
           applyFailure(outcome.failure);
-          return 'landed';
+          return false;
         case 'warmup':
         case 'rebuilding':
-          return 'warmup';
+          return false;
         case 'cursor-invalid':
           itemsRef.current = [];
           setItems([]);
           resetPage();
           currentPageTokenRef.current = null;
           readFirstPage();
-          return 'landed';
+          return false;
         case 'page':
           if (address.focus) {
             ownedFocusRef.current = settlePageFocus(address.focus, outcome.payload.anchor);
@@ -575,7 +573,7 @@ export function useBrowseCatalog({
             address.token ?? null,
             scopeIdentity
           );
-          return isCatalogLoading(outcome.payload) ? 'warmup' : 'landed';
+          return true;
       }
     },
     [applyPage, applyFailure, resetPage]
@@ -593,10 +591,6 @@ export function useBrowseCatalog({
   const cancelPage = useCallback(() => {
     releasePage.current?.();
     releasePage.current = null;
-    if (warmupRetryRef.current !== null) {
-      window.clearTimeout(warmupRetryRef.current);
-      warmupRetryRef.current = null;
-    }
   }, []);
 
   const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
@@ -609,36 +603,22 @@ export function useBrowseCatalog({
     discardAccess();
   });
 
-  const followPage = useCallback(
-    (seq: number, action: 'warmup' | 'cursor') => {
-      const reread = () => {
-        if (pageRequestSeqRef.current === seq) {
-          reReadCurrentPageRef.current(action === 'cursor' ? 'stream-signal' : 'user');
-        }
-      };
-      if (action === 'cursor') {
-        queueMicrotask(reread);
-      } else if (isPaused) {
-        // A paused foreground read has no continuous watch to finish a partial page.
-        warmupRetryRef.current = window.setTimeout(reread, QUERY_WARMUP_RETRY_MS);
+  const followPage = useCallback((seq: number, quiet = false) => {
+    queueMicrotask(() => {
+      if (pageRequestSeqRef.current === seq) {
+        reReadCurrentPageRef.current(quiet);
       }
-    },
-    [isPaused]
-  );
+    });
+  }, []);
 
   const requestPage = useCallback(
-    (
-      address: BrowsePageAddress,
-      direction: BrowsePageDirection,
-      reason: DataRequestReason = 'user'
-    ) => {
+    (address: BrowsePageAddress, direction: BrowsePageDirection, quiet = false) => {
       if (!hasBrowsePageAddress(direction, address)) {
         return;
       }
       const token = address.token ?? null;
       // Cursor handoff after landing an anchor stays quiet. A navigation
       // supersedes it and owns the footer until its own answer lands.
-      const quiet = reason === 'stream-signal';
       if (direction !== 'first' && userPageRequestInFlightRef.current) {
         return;
       }
@@ -673,25 +653,24 @@ export function useBrowseCatalog({
       // A replacement updates the cursor in place without moving again.
       let position = { direction, address };
       releasePage.current = watchQueryPage(
-        { domain: 'catalog', scope: normalizedScope, reason },
+        { domain: 'catalog', scope: normalizedScope },
         {
           isCurrent: () =>
             pageRequestSeqRef.current === seq && catalogScopeRef.current === queryAtRequest,
           acceptsError: () => catalogScopeRef.current === queryAtRequest,
           onResult: (result) => {
-            const outcome = applyPageResult(
+            const landed = applyPageResult(
               result,
               position.direction,
               position.address,
               plan.scopeIdentityKey,
-              () => reReadCurrentPageRef.current('user')
+              () => followPage(seq)
             );
-            if (outcome === 'warmup') {
-              followPage(seq, 'warmup');
+            if (!landed) {
               return;
             }
             if (position.direction !== 'current' && seek && currentPageTokenRef.current) {
-              followPage(seq, 'cursor');
+              followPage(seq, true);
             }
             position = { direction: 'current', address: { token: currentPageTokenRef.current } };
           },
@@ -724,17 +703,17 @@ export function useBrowseCatalog({
   );
 
   const reReadCurrentPage = useCallback(
-    (reason: DataRequestReason) => {
+    (quiet = false) => {
       const focus = pendingAnchorRequest(clusterId, focusViewId, focusNamespace);
       if (focus?.requiresAnchor && !queryPending) {
-        requestPage({ focus }, 'first', reason);
+        requestPage({ focus }, 'first', quiet);
         return;
       }
       const currentPageToken = currentPageTokenRef.current;
       if (currentPageToken) {
-        requestPage({ token: currentPageToken }, 'current', reason);
+        requestPage({ token: currentPageToken }, 'current', quiet);
       } else {
-        requestPage({}, 'first', reason);
+        requestPage({}, 'first', quiet);
       }
     },
     [clusterId, focusNamespace, focusViewId, queryPending, requestPage]
@@ -789,7 +768,8 @@ export function useBrowseCatalog({
     };
   }, [cancelPage, clusterId, focusNamespace, focusViewId]);
 
-  const metadata = useLiveQueryRead({
+  const metadata = useRefreshDomainHandle({
+    fetchOnEnable: 'foreground',
     domain: 'catalog',
     scope: metadataUsesActiveScope ? '' : metadataScope,
     enabled: liveReady && !metadataUsesActiveScope,
@@ -830,7 +810,7 @@ export function useBrowseCatalog({
       lastFilterOptionsRef.current = null;
     }
 
-    reReadCurrentPageRef.current('user');
+    reReadCurrentPageRef.current();
   }, [
     hasCurrentAccess,
     cancelPage,
@@ -871,7 +851,7 @@ export function useBrowseCatalog({
   );
 
   const refreshCurrentQuery = useCallback(() => {
-    reReadCurrentPage('user');
+    reReadCurrentPage();
   }, [reReadCurrentPage]);
 
   // Filter items by scope (cluster-scoped vs namespace-scoped)
@@ -893,7 +873,7 @@ export function useBrowseCatalog({
     : selectFilterOptionsPayload(
         metadataUsesActiveScope,
         activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null,
-        metadata.payload
+        metadata.data
       );
   // A saved filter may name a kind that a loading catalog does not list yet.
   const filterOptionsResolved = Boolean(

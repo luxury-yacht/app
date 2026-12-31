@@ -250,6 +250,27 @@ func TestHandleClusterAuthStateChange_InvalidWithoutCauseIsolatesBackgroundClust
 	reporter.mu.Unlock()
 }
 
+func TestAuthFailureObserverCanCloseAndReopenTheCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	runtime.sessions.seedClient(id, &clusterClients{})
+	runtime.setClusterLifecycleState(id, ClusterStateReady)
+	var observed ClusterLifecycleState
+	runtime.emitEvent = func(name string, _ ...interface{}) {
+		if name == clusterAuthFailedEventName {
+			observed = app.Workspace.GetClusterWorkspaceState().Clusters[id].Lifecycle
+			app.Workspace.cleanupRemovedClusterClients(runtime.removeUndesiredClusterClients(nil))
+			runtime.sessions.seedClient(id, &clusterClients{})
+			runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+		}
+	}
+	runtime.handleClusterAuthStateChange(id, nil, authstate.StateInvalid, authstate.FailureDiagnostic{})
+	require.Equal(t, ClusterStateConnecting, runtime.clusterLifecycleState(id))
+	require.Equal(t, ClusterStateAuthFailed, observed)
+}
+
 func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock(t *testing.T) {
 	const clusterID = "cluster-background"
 	app := newWorkspaceCoordinatorTestFixture(t)

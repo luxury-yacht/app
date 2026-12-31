@@ -30,7 +30,10 @@ import { clusterWorkspaceStore } from '@/core/cluster-workspace/clusterWorkspace
 import { eventBus } from '@/core/events';
 import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { rendererPage } from '@/core/panel-windows/useRendererReadiness';
-import { confirmWorkspaceMembership } from '@/core/panel-windows/workspaceCheckpoint';
+import {
+  confirmWorkspaceMembership,
+  trackWorkspaceAdmission,
+} from '@/core/panel-windows/workspaceCheckpoint';
 import { refreshOrchestrator } from '@/core/refresh';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
 import { getWindowIdentity } from '@/core/window-identity';
@@ -641,6 +644,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           () => undefined
         );
         selectionQueueRef.current = settled;
+        trackWorkspaceAdmission(settled);
         void settled.then(() => {
           if (selectionQueueRef.current === settled) {
             selectionQueueRef.current = null;

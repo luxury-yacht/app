@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requestContextRefresh } from '@/core/data-access';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import type { CatalogItem, CatalogSnapshotPayload } from '@/core/refresh/types';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
+import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/queryPageRequest';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import { requestGridTableFilters } from '@/shared/components/tables/hooks/gridTableFilterRequest';
 import { buildGridTableFocusRequest } from '@/shared/components/tables/hooks/gridTableFocusRequest';

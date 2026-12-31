@@ -352,23 +352,15 @@ describe('refresh domain contract', () => {
       streamed.map(({ domain, scope }) => streamKey(domain, scope)).sort(compareUtf16Strings)
     );
     expect(getScopedDomainState('container-logs', logs).data?.phase.status).not.toBe('stopping');
-    expect(
-      requireValue(registeredDomains().get('container-logs'), 'container-logs registration')
-        .streaming?.refreshOnce
-    ).toBeUndefined();
-
-    // A one-shot refresh of a resource-stream scope resynchronizes its subscription.
     const requestsBefore = app.streams.requests().length;
-    await refreshOrchestrator.refreshStreamingDomainOnce('catalog', streamed[0].scope);
+    await refreshOrchestrator.fetchScopedDomain('pods', streamed[3].scope, { intent: 'user' });
     await app.settle();
     expect(app.streams.requests().slice(requestsBefore)).toEqual([
-      expect.objectContaining({ type: 'REFRESH', domain: 'catalog', clusterId: 'route-a' }),
+      expect.objectContaining({ type: 'WATCH', domain: 'pods', clusterId: 'route-a', fresh: true }),
     ]);
-    // Container logs have no one-shot mode: the stream is their only source,
-    // so a one-shot refresh restarts it.
     const startStream = vi.spyOn(containerLogsStreamManager, 'startStream');
     try {
-      await refreshOrchestrator.refreshStreamingDomainOnce('container-logs', logs);
+      await refreshOrchestrator.restartStreamingDomain('container-logs', logs);
       await app.settle();
       expect(startStream.mock.calls).toEqual([[logs]]);
       expect(getScopedDomainState('container-logs', logs).data?.phase.status).not.toBe('stopping');

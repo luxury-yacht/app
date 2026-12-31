@@ -485,11 +485,8 @@ func (r *Recorder) SnapshotSummary() Summary {
 // StreamStatus captures health metrics for streaming transports (events/logs/resources).
 type StreamStatus struct {
 	Name string `json:"name"`
-	// Leaf attributes these counters to one child of the stream; empty for
-	// stream-level (socket) activity like sessions/connect. LeafKind says what
-	// the key means, because the three streams key their children by different
-	// things: resources by refresh domain, events by event scope, container
-	// logs by pod target. A consumer must never join two kinds as one.
+	// An empty leaf counts sockets. A resource domain counts its exact page
+	// watches, and a log target counts deliveries for a single log source.
 	Leaf     string         `json:"leaf,omitempty"`
 	LeafKind StreamLeafKind `json:"leafKind,omitempty"`
 	// ClusterID/ClusterName identify which cluster these stream counters belong
@@ -555,21 +552,36 @@ func (l StreamLeaf) isStreamLevel() bool {
 	return l.Kind == StreamLeafNone || l.Key == ""
 }
 
-// RecordStreamConnect increments the active session count for a stream.
-func (r *Recorder) RecordStreamConnect(name string) {
-	r.updateStream(name, func(status *StreamStatus) {
-		status.ActiveSessions++
-		status.LastConnect = time.Now().UnixMilli()
-	})
+// TrackResourceQuery counts exact page watches for a cluster's domain.
+// Several pages can share a selector and a transport can span clusters.
+func (r *Recorder) TrackResourceQuery(domain string) func() {
+	if r == nil {
+		return func() {}
+	}
+	leaf := DomainLeaf(domain)
+	r.updateStreamLeaf(StreamResources, leaf, streamOpened)
+	return func() { r.updateStreamLeaf(StreamResources, leaf, streamClosed) }
 }
 
-// RecordStreamDisconnect decrements the active session count for a stream.
+func streamOpened(status *StreamStatus) {
+	status.ActiveSessions++
+	status.LastConnect = time.Now().UnixMilli()
+}
+
+func streamClosed(status *StreamStatus) {
+	if status.ActiveSessions > 0 {
+		status.ActiveSessions--
+	}
+}
+
+// RecordStreamConnect increments the active socket count for a stream.
+func (r *Recorder) RecordStreamConnect(name string) {
+	r.updateStream(name, streamOpened)
+}
+
+// RecordStreamDisconnect decrements the active socket count for a stream.
 func (r *Recorder) RecordStreamDisconnect(name string) {
-	r.updateStream(name, func(status *StreamStatus) {
-		if status.ActiveSessions > 0 {
-			status.ActiveSessions--
-		}
-	})
+	r.updateStream(name, streamClosed)
 }
 
 // RecordStreamDelivery captures successful deliveries and throttled drops.
@@ -654,7 +666,7 @@ func (r *Recorder) updateStream(name string, fn func(*StreamStatus)) {
 }
 
 // updateStreamLeaf mutates the StreamStatus for a stream, optionally attributed
-// to one child. The zero leaf is stream-level (sessions/connect/socket
+// to one child. The zero leaf is stream-level (physical socket
 // activity); a keyed leaf gets its own entry so child counters don't fold
 // together. The map key carries the kind as well as the key, so an event scope
 // named "pods" can never collide with the "pods" refresh domain, and NUL

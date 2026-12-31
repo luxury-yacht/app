@@ -138,7 +138,7 @@ func (m *Manager) recordBroadcastResult(domain, scope string, result broadcastRe
 	backpressureEvents := result.backpressureResets + result.backpressureDrops
 	if m.telemetry != nil {
 		// Attribute deliveries/drops to the resource domain so diagnostics can
-		// show one Streams row per domain (sessions/connect stay stream-level).
+		// show signal traffic alongside the domain's page watches.
 		m.telemetry.RecordStreamDeliveryForLeaf(telemetry.StreamResources, telemetry.DomainLeaf(domain), result.delivered, backpressureEvents)
 		if backpressureEvents > 0 {
 			m.telemetry.RecordStreamErrorForLeaf(

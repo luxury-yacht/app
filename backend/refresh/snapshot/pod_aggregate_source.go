@@ -3,6 +3,7 @@
 package snapshot
 
 import (
+	"context"
 	"sort"
 
 	"github.com/luxury-yacht/app/backend/kind/observation"
@@ -27,11 +28,11 @@ type podAggregateIngestSource interface {
 // the same bundle guarantees a pod present in the aggregate slice is present in the
 // summary map — a separate FactRows/TableRows pair could desync across a
 // concurrent reflector mutation. A nil source yields empty results.
-func namespacePodRowsFromIngest(source podWorkloadsIngestSource, namespace string) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
+func namespacePodRowsFromIngest(source podWorkloadsIngestSource, namespace string, visible rowVisibility) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
 	if source == nil {
 		return nil, nil
 	}
-	return podRowsFromBundles(source.Rows(PodGVR), func(aggregate streamrows.PodAggregate) bool {
+	return podRowsFromBundles(source.Rows(PodGVR), visible, func(aggregate streamrows.PodAggregate) bool {
 		return aggregate.Namespace == namespace
 	})
 }
@@ -60,16 +61,22 @@ func workloadOwnerPodRowsFromIngest(source podWorkloadsIngestSource, ownRows []W
 	}
 	sort.Strings(ownerKeys)
 	bundles := source.RowsByIndex(PodGVR, podOwnerKeyIndexName, ownerKeys)
-	return podRowsFromBundles(bundles, func(aggregate streamrows.PodAggregate) bool {
+	return podRowsFromBundles(bundles, visible, func(aggregate streamrows.PodAggregate) bool {
 		_, included := owners[aggregate.OwnerKey]
 		return included
 	})
 }
 
 // podRowsFromBundles keeps the table and aggregate halves paired from one store read.
-func podRowsFromBundles(bundles []interface{}, include func(streamrows.PodAggregate) bool) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
-	aggregates := make([]streamrows.PodAggregate, 0, len(bundles))
+func podRowsFromBundles(bundles []interface{}, visible rowVisibility, include func(streamrows.PodAggregate) bool) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
 	summaries := make(map[string]streamrows.PodSummary, len(bundles))
+	return aggregatePodBundles(bundles, visible, include, summaries), summaries
+}
+
+// Overview needs the same controller decision as Workloads, without a
+// second collection of every Pod summary.
+func aggregatePodBundles(bundles []interface{}, visible rowVisibility, include func(streamrows.PodAggregate) bool, summaries map[string]streamrows.PodSummary) []streamrows.PodAggregate {
+	aggregates := make([]streamrows.PodAggregate, 0, len(bundles))
 	for _, raw := range bundles {
 		bundle, ok := raw.(ingest.Bundle)
 		if !ok {
@@ -80,25 +87,28 @@ func podRowsFromBundles(bundles []interface{}, include func(streamrows.PodAggreg
 		if !ok || !include(agg) {
 			continue
 		}
-		aggregates = append(aggregates, agg)
-		if summary, ok := bundle.Table.(streamrows.PodSummary); ok {
+		summary, hasSummary := bundle.Table.(streamrows.PodSummary)
+		if hasSummary && restrictPodOwner(&summary, visible) {
+			agg.OwnerKey, agg.WorkloadKind = podWorkloadOwner(summary)
+		}
+		if hasSummary && summaries != nil {
 			summaries[summary.Ref.Namespace+"/"+summary.Ref.Name] = summary
 		}
+		aggregates = append(aggregates, agg)
 	}
-	return aggregates, summaries
+	return aggregates
 }
 
-// podAggregatesFromIngest reads the pod kind's projected PodAggregate rows from the
-// ingest source. A nil source (a unit test with no ingest wired) yields no rows. Rows
-// of an unexpected type are skipped, mirroring the type guards the ingest sinks apply.
-func podAggregatesFromIngest(source podAggregateIngestSource) []streamrows.PodAggregate {
+// Nodes count Pods independently of owners and only need their facts.
+func nodePodAggregates(ctx context.Context, source podAggregateIngestSource) []streamrows.PodAggregate {
 	if source == nil {
 		return nil
 	}
+	visible := tableVisibility(ctx, nodeDomainName, withTypedTableResourceReadiness(ctx, nodeDomainName, []typedTableResourceSource{podSource}))
 	raw := source.FactRows(PodGVR)
 	out := make([]streamrows.PodAggregate, 0, len(raw))
 	for _, row := range raw {
-		if facts, ok := streamrows.PodObservation.Read(row); ok {
+		if facts, ok := streamrows.PodObservation.Read(row); ok && visible(PodGVK.Kind, facts.Namespace) {
 			out = append(out, facts.PodAggregate)
 		}
 	}

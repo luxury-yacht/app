@@ -404,6 +404,16 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 50, MemoryUsageBytes: 100 << 20}, usage.DaemonSets)
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 75, MemoryUsageBytes: 120 << 20}, usage.StatefulSets)
 	require.Equal(t, WorkloadTypeResourceUsage{CPUUsageMilli: 125, MemoryUsageBytes: 256 << 20}, usage.Jobs)
+
+	ctx := domainpermissions.WithAllowedResources(t.Context(), clusterOverviewDomainName, domainpermissions.AllowedResources{
+		"core/pods": true, "apps/replicasets": false,
+	})
+	restricted, err := builder.Build(ctx, "")
+	require.NoError(t, err)
+	after := restricted.Payload.(ClusterOverviewSnapshot).Overview
+	require.Equal(t, payload.Overview.TotalPods, after.TotalPods)
+	require.Zero(t, after.WorkloadResourceUsage.Deployments)
+	require.Equal(t, usage.Jobs, after.WorkloadResourceUsage.Jobs)
 }
 
 func TestClusterOverviewBuilderUsesCatalog(t *testing.T) {

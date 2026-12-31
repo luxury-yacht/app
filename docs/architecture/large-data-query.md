@@ -116,13 +116,16 @@ treats each published result as immutable.
   failed navigation. A cluster, domain or selector change clears the applied
   page before the next render. Permissions and namespace access changes
   invalidate in-flight work even when the query string stays the same.
-- `useLiveQueryRead` watches complete queries for Browse metadata and resource
+- `useRefreshDomainHandle` watches complete queries for Browse metadata and resource
   discovery. Export walks use finite reads and retain their own cursors.
 
 ### Guarantees
 
 - Each exact scope receives its own result, including a newly selected page
-  on a healthy connection. Applying a result never triggers a follow-up read.
+  on a healthy connection. The live watch finishes partial catalog pages.
+  A paused foreground read of a partial page has no such watch, so its lease
+  retries the same address until a final answer, release, or resume.
+  Partial and final deliveries advance the page position only once.
   Replacement results for an old subscription cannot overwrite a new page.
 - [Refresh leases and readiness](data-freshness.md#retention-and-leases)
   govern startup and reactivation. A foreground request while paused uses a

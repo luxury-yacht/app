@@ -5,10 +5,45 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAttentionPageCannotAdmitDeniedFindingArrivingDuringBuild(t *testing.T) {
+	meta := ClusterMeta{ClusterID: "cluster-a"}
+	index := newTestAttentionIndex(meta, time.Now)
+	t.Cleanup(index.stopForTest)
+	addPod := func(namespace string) {
+		index.UpsertSource("pods", attentionSourceRecord{
+			Ref: attentionTestRef("Pod", namespace, "restarting"), Source: attentionSourcePod,
+			Status: "Running", StatusPresentation: "ready", Restarts: 1,
+			AgeTimestamp: time.Now().Add(-time.Hour).UnixMilli(),
+		})
+	}
+	addPod("dev")
+	builder := &ClusterAttentionBuilder{
+		index:   index,
+		sources: []typedTableResourceSource{{Kind: "Pod", Resource: "pods"}},
+		// A reflector can publish a finding while the builder checks catalog health.
+		catalogService: func() *objectcatalog.Service {
+			addPod("prod")
+			return nil
+		},
+	}
+	ctx := domainpermissions.WithAllowedResources(WithClusterMeta(t.Context(), meta), clusterAttentionDomainName,
+		domainpermissions.AllowedResources{"core/pods": true, "core/pods@": true, "core/pods@dev": true, "core/pods@prod": false})
+	result, err := builder.Build(ctx, refresh.JoinClusterScope(meta.ClusterID, "?limit=10"))
+	require.NoError(t, err)
+	require.Len(t, index.Snapshot(), 2)
+	page := result.Payload.(ClusterAttentionSnapshot)
+	require.Len(t, page.Rows, 1)
+	require.Equal(t, "dev", page.Rows[0].Ref.Namespace)
+	require.Equal(t, []string{"dev"}, page.Namespaces)
+	require.Equal(t, 1, page.Total)
+	require.Equal(t, 1, page.UnfilteredTotal)
+}
 
 func TestClusterAttentionRuntimeRevocationFiltersRetainedRowsAndCounts(t *testing.T) {
 	for _, query := range []string{"", "?limit=10", "?limit=10&search=allowed"} {
@@ -29,7 +64,7 @@ func TestClusterAttentionRuntimeRevocationFiltersRetainedRowsAndCounts(t *testin
 				index.maintained.store.Upsert(row)
 			}
 
-			// Cold restoration must rebuild the authorization facet too.
+			// Cold restoration must apply the current grants to retained rows.
 			path := t.TempDir() + "/attention.spill"
 			require.NoError(t, index.SpillTo(path))
 			restored := newTestAttentionIndex(meta, time.Now)

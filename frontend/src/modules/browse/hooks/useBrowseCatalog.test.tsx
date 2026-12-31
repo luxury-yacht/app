@@ -20,11 +20,12 @@ import { failureMessage } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { CatalogItem, CatalogSnapshotPayload, ErrorStatus } from '@/core/refresh/types';
 import { backendQuerySource } from '@/modules/resource-grid/backendQuerySource';
-import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/useLiveQueryRead';
+import { QUERY_WARMUP_RETRY_MS } from '@/modules/resource-grid/queryPageRequest';
 import { useResourceInventoryTable } from '@/modules/resource-grid/useResourceInventoryTable';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse, statusResponse } from '@/test-utils/appState/transport';
@@ -249,7 +250,6 @@ const ringCatalog = async () => {
       'catalog',
       `catalog:${doorbell}`
     );
-    // Doorbells coalesce before the hook re-reads (resourceStreamManager.ts UPDATE_COALESCE_MS).
     await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
@@ -507,6 +507,45 @@ describe('useBrowseCatalog loading and scope switches', () => {
     await ringCatalog();
     expect(names()).toEqual([]);
     expect(catalogNow().loading).toBe(false);
+  });
+
+  it('finishes a partial manual result after the mounted page switches to paused refresh', async () => {
+    vi.useFakeTimers();
+    catalog.items = [item('old')];
+    await show();
+    await run(() => setAutoRefresh(false));
+    catalog.override = () => ({ items: [], total: 10, isFinal: false, loading: true });
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(names()).toEqual(['old']);
+    catalog.items = [item('fresh')];
+    catalog.override = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+    expect(names()).toEqual(['fresh']);
+    expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
+  });
+
+  it('counts a next-page landing only once across partial and complete catalog results', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['one', 'two', 'three', 'four'].map((name) => item(name));
+    await show({ pageLimit: 2 });
+    catalog.override = (query) =>
+      query.has('continue') ? { items: [item('three')], total: 4, loading: true } : undefined;
+    await run(() => catalogNow().handleLoadMore());
+    expect(names()).toEqual(['three']);
+    expect(catalogNow().pageIndex).toBe(2);
+    catalog.override = null;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(QUERY_WARMUP_RETRY_MS);
+    });
+    await app.settle();
+    expect(names()).toEqual(['three', 'four']);
+    expect(catalogNow().pageIndex).toBe(2);
   });
 
   it('keeps Cluster Browse loading while the catalog is still building', async () => {

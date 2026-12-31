@@ -41,9 +41,11 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 	run, cancel := context.WithCancel(ctx)
 	q := &queryWatch{builder: builder, changes: changes, timeout: time.Duration(max(1, policy.Timing.Timeout)) * time.Second,
 		target: Update{Type: streammux.MessageTypeResult, Domain: name, ClusterID: parsed.ClusterID, Scope: scope},
-		out:    make(chan Update, 1), manual: make(chan struct{}, 1)}
+		out:    make(chan Update, 1)}
 	drops := make(chan DropReason, 1)
+	releaseQuery := m.telemetry.TrackResourceQuery(name)
 	go func() {
+		defer releaseQuery()
 		defer cancel()
 		defer changes.Cancel()
 		defer close(q.out)
@@ -51,7 +53,7 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 		q.run(run)
 		drops <- DropReasonClosed
 	}()
-	return &Subscription{Domain: name, Scope: scope, Updates: q.out, Drops: drops, Cancel: cancel, Refresh: q.refresh}, nil
+	return &Subscription{Domain: name, Scope: scope, Updates: q.out, Drops: drops, Cancel: cancel}, nil
 }
 
 type queryWatch struct {
@@ -60,18 +62,10 @@ type queryWatch struct {
 	timeout  time.Duration
 	target   Update
 	out      chan Update
-	manual   chan struct{}
 	sequence uint64
 	delay    time.Duration
 	failed   bool
 	denied   bool
-}
-
-func (q *queryWatch) refresh() {
-	select {
-	case q.manual <- struct{}{}:
-	default:
-	}
 }
 
 type pageAnswer struct {
@@ -79,7 +73,7 @@ type pageAnswer struct {
 	err    error
 }
 
-func (q *queryWatch) read(ctx context.Context, manual bool) <-chan pageAnswer {
+func (q *queryWatch) read(ctx context.Context) <-chan pageAnswer {
 	if q.failed {
 		msg := q.target
 		msg.Type = streammux.MessageTypePending
@@ -92,9 +86,6 @@ func (q *queryWatch) read(ctx context.Context, manual bool) <-chan pageAnswer {
 	go func() {
 		request, cancel := context.WithTimeout(ctx, q.timeout)
 		defer cancel()
-		if manual {
-			request = refresh.WithCacheBypass(request)
-		}
 		result, err := q.builder.Build(request, q.target.Domain, q.target.Scope)
 		ch <- pageAnswer{result, err}
 	}()
@@ -103,7 +94,7 @@ func (q *queryWatch) read(ctx context.Context, manual bool) <-chan pageAnswer {
 
 func (q *queryWatch) run(ctx context.Context) {
 	var retry <-chan time.Time
-	answer := q.read(ctx, refresh.HasCacheBypass(ctx))
+	answer := q.read(ctx)
 	ctx = refresh.WithCachePolicy(ctx, false)
 	for {
 		select {
@@ -116,10 +107,7 @@ func (q *queryWatch) run(ctx context.Context) {
 			retry = q.publish(result)
 		case <-retry:
 			retry = nil
-			answer = q.read(ctx, false)
-		case <-whenIdle(q.manual, answer):
-			retry = nil
-			answer = q.read(ctx, true)
+			answer = q.read(ctx)
 		case _, ok := <-whenIdle(q.changes.Updates, answer):
 			if !ok {
 				return
@@ -130,7 +118,7 @@ func (q *queryWatch) run(ctx context.Context) {
 			// Source changes cannot restore access. A deliberate refresh or a
 			// new permission generation must admit this reader again.
 			if !q.denied {
-				answer = q.read(ctx, false)
+				answer = q.read(ctx)
 			}
 		}
 	}

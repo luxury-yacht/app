@@ -244,6 +244,8 @@ type PodMetricsInfo struct {
 
 const podDomainName = "pods"
 
+var podSource = typedTableResourceSource{Kind: PodGVK.Kind, Group: PodGVR.Group, Resource: PodGVR.Resource}
+
 // RegisterPodDomain registers the pods snapshot domain.
 //
 // The per-cluster maintained store of pod rows is fed by the owned pod reflector's
@@ -291,7 +293,12 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 		return nil, err
 	}
 
-	summaries, version, err := b.collectSummariesFromStore(baseScope)
+	sources := withTypedTableResourceReadiness(ctx, podDomainName, []typedTableResourceSource{
+		podSource,
+		replicaSetSource,
+		{Kind: JobGVK.Kind, Group: JobGVR.Group, Resource: JobGVR.Resource},
+	})
+	summaries, version, err := b.collectSummariesFromStore(baseScope, tableVisibility(ctx, podDomainName, sources))
 	if err != nil {
 		return nil, err
 	}
@@ -319,9 +326,6 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 	// Serve the query branch through the querypage engine (proven byte-equivalent to
 	// the bespoke typed-table executor in querypage_pods_test.go); the window branch
 	// and all envelope wiring are unchanged.
-	sources := withTypedTableResourceReadiness(ctx, podDomainName, []typedTableResourceSource{{
-		Kind: podres.Identity.Kind, Group: "", Resource: "pods", State: typedTableResourceAvailable,
-	}})
 	resolved := resolveTypedSnapshotPageViaStore(
 		podDomainName,
 		summaries,
@@ -333,9 +337,9 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 			config.SnapshotNamespacePodsEntryLimit,
 			"pods",
 			func(PodSummary) string { return podres.Identity.Kind },
-			typedTableQueryResourceIssues(ctx, podDomainName, query, sources),
+			typedTableQueryResourceIssues(ctx, podDomainName, query, []typedTableResourceSource{podSource}),
 		),
-		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)),
+		withPerBuildCache(b.perBuild, strconv.FormatUint(version, 10)+" "+tableAccessFingerprint(ctx, podDomainName)),
 	)
 
 	snapshot := &refresh.Snapshot{
@@ -374,10 +378,17 @@ func podHealthCounts(rows []PodSummary, adapter typedTableQueryAdapter[PodSummar
 // The store's version changes on intake updates, independently of metrics. It is
 // read before the rows: an update in between then shows as a newer version
 // instead of being missed.
-func (b *PodBuilder) collectSummariesFromStore(baseScope string) ([]PodSummary, uint64, error) {
+func (b *PodBuilder) collectSummariesFromStore(baseScope string, visible rowVisibility) ([]PodSummary, uint64, error) {
 	version := b.maintained.snapshotVersion()
-	all := b.maintained.rows("", map[string]bool{podres.Identity.Kind: true})
-	rows, err := filterPodRowsByScope(all, baseScope)
+	all := b.maintained.store.Snapshot()
+	allowed := all[:0]
+	for _, row := range all {
+		if visible(b.maintained.adapter.Kind(row), row.Ref.Namespace) {
+			restrictPodOwner(&row, visible)
+			allowed = append(allowed, row)
+		}
+	}
+	rows, err := filterPodRowsByScope(allowed, baseScope)
 	if err != nil {
 		return nil, 0, err
 	}

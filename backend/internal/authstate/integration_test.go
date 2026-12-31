@@ -62,7 +62,7 @@ func TestFullRecoveryFlow(t *testing.T) {
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// First request - server returns 401, should trigger recovery.
@@ -126,7 +126,7 @@ func TestBlockingDuringInvalidState(t *testing.T) {
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Make multiple requests - all should be blocked.
@@ -286,7 +286,7 @@ func TestConcurrentRequestsBlockedDuringRecovery(t *testing.T) {
 
 	// Create an HTTP client with auth-aware transport.
 	client := &http.Client{
-		Transport: manager.WrapTransport(http.DefaultTransport),
+		Transport: manager.NewClientTransport().Wrap(http.DefaultTransport),
 	}
 
 	// Launch concurrent requests.

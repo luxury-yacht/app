@@ -12,6 +12,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/streammux"
+	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,6 +20,40 @@ type watchBuilder func(context.Context, string, string) (*refresh.Snapshot, erro
 
 func (f watchBuilder) Build(ctx context.Context, d, s string) (*refresh.Snapshot, error) {
 	return f(ctx, d, s)
+}
+
+func TestDiagnosticsCountExactPagesAcrossSharedSelectorsUntilEachLeaseEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		recorder := telemetry.NewRecorder()
+		manager := NewManager(nil, recorder, snapshot.ClusterMeta{ClusterID: "c"}, nil)
+		defer manager.Stop()
+		watch := func(name, scope string) *Subscription {
+			sub, err := manager.WatchQuery(t.Context(), watchBuilder(func(ctx context.Context, d, s string) (*refresh.Snapshot, error) {
+				return &refresh.Snapshot{Domain: d, Scope: s}, nil
+			}), name, scope)
+			require.NoError(t, err)
+			return sub
+		}
+		active := func() map[string]int {
+			synctest.Wait()
+			counts := make(map[string]int)
+			for _, status := range recorder.SnapshotSummary().Streams {
+				if status.ActiveSessions > 0 && status.LeafKind == telemetry.StreamLeafDomain {
+					counts[status.Leaf] = status.ActiveSessions
+					require.Positive(t, status.LastConnect)
+				}
+			}
+			return counts
+		}
+		first := watch("catalog", "c|limit=1")
+		watch("catalog", "c|limit=50")
+		watch("cluster-events", "c|")
+		require.Equal(t, map[string]int{"catalog": 2, "cluster-events": 1}, active())
+		first.Cancel()
+		require.Equal(t, map[string]int{"catalog": 1, "cluster-events": 1}, active())
+		manager.Stop()
+		require.Empty(t, active())
+	})
 }
 
 func TestQueryDeliversCurrentPageEvenWhenChangeRacesFirstRead(t *testing.T) {
@@ -44,7 +79,7 @@ func TestQueryDeliversCurrentPageEvenWhenChangeRacesFirstRead(t *testing.T) {
 		require.Equal(t, scope, msg.Result.Scope)
 		require.Equal(t, 2, msg.Result.Payload)
 		require.Empty(t, sub.Updates)
-		sub.Refresh()
+		m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
 		synctest.Wait()
 		next := <-sub.Updates
 		require.NotEqual(t, msg.Sequence, next.Sequence)
@@ -80,7 +115,7 @@ func TestQueryRetriesBeforeReadinessAndCancelsBlockedPageOnRetirement(t *testing
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.Equal(t, "ready", (<-sub.Updates).Result.Payload)
-		sub.Refresh()
+		m.Ring(doorbell.Change{Domain: "namespaces", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
 		synctest.Wait()
 		m.Stop()
 		synctest.Wait()
@@ -114,7 +149,10 @@ func TestQueryDenialStaysSettledUntilAnExplicitRead(t *testing.T) {
 		changed()
 		require.Equal(t, 1, count, "ordinary source activity retried a permission denial")
 		require.Empty(t, sub.Updates)
-		sub.Refresh()
+		sub.Cancel()
+		sub, err = m.WatchQuery(refresh.WithCacheBypass(t.Context()), builder, "nodes", "c|")
+		require.NoError(t, err)
+		defer sub.Cancel()
 		synctest.Wait()
 		require.Equal(t, 2, (<-sub.Updates).Result.Payload)
 		changed()
