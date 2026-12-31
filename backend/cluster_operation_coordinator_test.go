@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -206,7 +207,7 @@ func TestQueuedClusterCallbackRunsAfterSupersessionAndHonorsParentCancellation(t
 			parent, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			slot, producer, _, endProducer := coord.begin(t.Context(), "cluster-a", clusterOperationSupersede)
-			slot.mu.Lock()
+			slot.running <- struct{}{}
 			ran := false
 			finished := make(chan error, 1)
 			go func() {
@@ -217,7 +218,7 @@ func TestQueuedClusterCallbackRunsAfterSupersessionAndHonorsParentCancellation(t
 			if cancelParent {
 				cancel()
 			}
-			slot.mu.Unlock()
+			<-slot.running
 			err := <-finished
 			coord.end("cluster-a", slot, producer, endProducer)
 			coord.end("cluster-a", slot, next, endNext)
@@ -229,5 +230,38 @@ func TestQueuedClusterCallbackRunsAfterSupersessionAndHonorsParentCancellation(t
 				require.True(t, ran)
 			}
 		})
+	}
+}
+
+// A login helper can go on after it was cancelled. Work that waits for it, and is no longer
+// wanted, must not go on waiting too.
+func TestCancelledClusterOperationStopsWaitingForTheRunningOne(t *testing.T) {
+	coord := newClusterOperationCoordinator()
+	started, login, loggedIn := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(loggedIn)
+		_ = coord.run(context.Background(), "cluster-a", func(context.Context) error { close(started); <-login; return nil })
+	}()
+	<-started
+	defer func() { close(login); <-loggedIn }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		finished <- coord.runWithAdmission(ctx, "cluster-a", func(context.Context) error { return errors.New("ran beside the login") }, clusterOperationWait)
+	}()
+	require.Eventually(t, func() bool {
+		coord.mu.Lock()
+		defer coord.mu.Unlock()
+		return len(coord.slots["cluster-a"].cancels) == 2
+	}, time.Second, time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-finished:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled work still waits for the login")
 	}
 }

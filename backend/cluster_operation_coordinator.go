@@ -16,7 +16,9 @@ type clusterOperationCoordinator struct {
 }
 
 type clusterOperationSlot struct {
-	mu      sync.Mutex
+	// running holds a value while an operation runs. It is a channel and not a mutex, so that
+	// an operation that is cancelled stops waiting for it.
+	running chan struct{}
 	cancels map[uint64]clusterOperationCancellation
 	token   uint64
 }
@@ -72,9 +74,14 @@ func (c *clusterOperationCoordinator) runWithAdmission(parent context.Context, c
 	}
 	defer c.end(clusterID, slot, token, cancel)
 
-	slot.mu.Lock()
-	defer slot.mu.Unlock()
+	select {
+	case slot.running <- struct{}{}:
+	case <-opCtx.Done():
+		return opCtx.Err()
+	}
+	defer func() { <-slot.running }()
 
+	// Both can be ready at once.
 	if opCtx.Err() != nil {
 		return opCtx.Err()
 	}
@@ -95,7 +102,7 @@ func (c *clusterOperationCoordinator) begin(
 	}
 	slot := c.slots[clusterID]
 	if slot == nil {
-		slot = &clusterOperationSlot{cancels: make(map[uint64]clusterOperationCancellation)}
+		slot = &clusterOperationSlot{running: make(chan struct{}, 1), cancels: make(map[uint64]clusterOperationCancellation)}
 		c.slots[clusterID] = slot
 	}
 
