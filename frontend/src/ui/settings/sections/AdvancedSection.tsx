@@ -1,12 +1,13 @@
 /**
  * frontend/src/ui/settings/sections/AdvancedSection.tsx
  *
- * Advanced tab content: refresh, background clusters, Kubernetes API, persistence, and
+ * Advanced tab content: refresh, live clusters, Kubernetes API, persistence, and
  * reset actions.
  */
 
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
 import ToggleSwitch from '@shared/components/ToggleSwitch';
+import Tooltip from '@shared/components/Tooltip';
 import { clearAllGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { clearAccentColor } from '@utils/accentColor';
 import { errorHandler } from '@utils/errorHandler';
@@ -28,18 +29,22 @@ import {
 import { usePreference } from '@/core/settings/usePreference';
 import { PreferenceNumberRow, type PreferenceNumberSetting, SettingRow } from './SettingsControls';
 
-const BACKGROUND_CLUSTER_SETTINGS: PreferenceNumberSetting[] = [
+/** How the two settings interact, shown from the Live clusters heading's help icon. */
+const LIVE_CLUSTERS_HELP =
+  'These settings work together to prevent the app from using too many system resources. Whichever threshold is reached first goes into effect, and will pause live updates to background clusters, starting with the least-recently-used cluster. Foreground clusters are never paused, so if you have many app windows open, usage may exceed these thresholds.';
+
+const LIVE_CLUSTER_SETTINGS: PreferenceNumberSetting[] = [
   {
-    title: 'Number of live clusters',
-    help: 'How many clusters stay live, across all windows. Clusters shown in a window count first and are never paused. The others are paused until you open them.',
+    title: 'Max live clusters',
+    help: 'The max number of clusters that can keep refreshing their data. This may prevent excessive CPU and network use that the memory threshold does not address.',
     prefKey: 'liveClusterLimit',
     persist: setLiveClusterLimit,
     step: 1,
     unit: 'clusters',
   },
   {
-    title: 'Live cluster memory threshold',
-    help: "When cluster data uses more than this share of your computer's memory, background clusters are paused one at a time, starting with the one you viewed longest ago.",
+    title: 'Max memory use',
+    help: "When cluster data uses more of your computer's memory than this, clusters are paused even if you're under the max live clusters threshold.",
     prefKey: 'backgroundClusterMemoryPercent',
     persist: setBackgroundClusterMemoryPercent,
     step: 5,
@@ -152,10 +157,17 @@ function AdvancedSection() {
         />
       </SettingRow>
 
-      <div className="settings-subgroup-label">Background clusters</div>
+      <div className="settings-subgroup-label settings-subgroup-label--with-help">
+        <span>Live clusters</span>
+        <Tooltip
+          content={LIVE_CLUSTERS_HELP}
+          triggerLabel="Live clusters information"
+          maxWidth={400}
+        />
+      </div>
       <hr className="settings-subgroup-divider" />
 
-      {BACKGROUND_CLUSTER_SETTINGS.map((setting) => (
+      {LIVE_CLUSTER_SETTINGS.map((setting) => (
         <PreferenceNumberRow
           key={setting.prefKey}
           setting={setting}

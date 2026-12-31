@@ -716,7 +716,7 @@ export const setLiveClusterLimit = (limit: number): void => {
 export const setBackgroundClusterMemoryPercent = (percent: number): void => {
   const normalized = repairPreferenceValue('backgroundClusterMemoryPercent', percent);
   commitPreferenceMutation(
-    'Failed to persist background cluster memory threshold:',
+    'Failed to persist live cluster max memory use:',
     singlePreferenceMutation('backgroundClusterMemoryPercent', normalized)
   );
 };
