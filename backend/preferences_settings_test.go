@@ -1367,8 +1367,8 @@ func TestBackgroundClusterSettingsFromFile(t *testing.T) {
 		preferences        string
 		keepLive, memoryPc float64
 	}{
-		"older file":            {`{}`, 3, 25},
-		"memory only":           {`{"backgroundClusters":{"memoryPercent":40}}`, 3, 40},
+		"older file":            {`{}`, 10, 25},
+		"memory only":           {`{"backgroundClusters":{"memoryPercent":40}}`, 10, 40},
 		"zero clusters":         {`{"backgroundClusters":{"totalLive":0}}`, 0, 25},
 		"below what can be":     {`{"backgroundClusters":{"totalLive":-3,"memoryPercent":1}}`, 0, 10},
 		"more than what can be": {`{"backgroundClusters":{"totalLive":5000,"memoryPercent":100}}`, 100, 75},

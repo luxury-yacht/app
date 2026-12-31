@@ -136,8 +136,8 @@ describe('AdvancedSection', () => {
         { label: 'Client burst allowance', typed: '20000', value: 10000 },
         { label: 'SSRR concurrency', typed: '12', value: 12 },
         // Zero is a choice here: it pauses every cluster that is not in view.
-        { label: 'Number of live clusters', typed: '0', value: 0 },
-        { label: 'Live cluster memory threshold', typed: '90', value: 75 },
+        { label: 'Max live clusters', typed: '0', value: 0 },
+        { label: 'Max memory use', typed: '90', value: 75 },
       ];
 
       for (const { label, typed } of edits) {

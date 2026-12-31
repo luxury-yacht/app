@@ -414,7 +414,7 @@
     {
       "key": "liveClusterLimit",
       "input": null,
-      "repaired": 3
+      "repaired": 10
     },
     {
       "key": "liveClusterLimit",
@@ -429,7 +429,7 @@
     {
       "key": "liveClusterLimit",
       "input": "x",
-      "repaired": 3
+      "repaired": 10
     },
     {
       "key": "liveClusterLimit",

@@ -1,23 +1,33 @@
 ### Added
 
-- Settings → Advanced now lets you choose how many clusters stay live, and how much of your computer's memory cluster data can use before background clusters are paused. Clusters shown in a window are never paused.
+- Control over paused clusters. To save memory and CPU, the app keeps a limited number of open clusters updating and pauses the rest until you switch to them.
+  - Settings → Advanced sets how many clusters stay live, and how much memory cluster data can use before more are paused. Clusters in view are never paused.
+  - Global → Clusters shows which clusters are paused and how old their data is. Global → Namespaces marks their namespaces.
 
 ### Changed
 
-- The memory limit for background clusters now depends on how much memory your computer has, instead of a fixed 1 GiB. Above it, clusters are paused one at a time, starting with the one you viewed longest ago.
-- With several windows open, all windows share one limit of three live clusters by default. While a window shows Global, its last cluster can be paused like any other, unless one of its panels is open. The command palette says so when it could not search that cluster's objects.
+- Default max memory use for cluster data is now 25% of your computer's memory instead of 1 GiB.
+- Up to 10 clusters now stay live by default, across all windows. Before, only the clusters in view and two others did.
+- Tables that are missing data say what is missing in a note below the table, instead of showing "Partial". They also say when some of a cluster's namespaces can't be read.
 
 ### Fixed
 
-- Large clusters where many objects are changing use far less CPU, both in view and in the background.
-- With two or more very large clusters open, the ones in the background no longer reload over and over.
-- Global → Clusters no longer calls a paused cluster Ready. It shows Paused, and a new Updated column shows how old each paused cluster's data is. Global → Namespaces marks the namespaces of paused clusters with a pause symbol.
-- Switching to a paused cluster no longer shows an "object catalog service unavailable" or "context canceled" error. The sidebar also no longer misses optional views, such as cert-manager, when their resource types were added or removed while the cluster was paused.
-- Diff Objects now works with paused clusters. Match could say "No match found" for an object that exists, and that cluster's lists stayed on "Loading...".
-- Match in Diff Objects shows an error when you aren't allowed to list that kind of object, or when it could not be read. It said "No match found".
-- The command palette no longer says that nothing was found while a cluster is still loading. It searches again on its own.
-- Browse no longer stays empty after you switch to a paused cluster while auto-refresh is off.
-- Browse no longer changes your saved Kinds filter while a paused cluster comes back.
-- Closing a cluster's tab lets a paused cluster come back right away, also when the tab was not in view.
-- With several windows open, a cluster that a window just left is no longer paused before clusters that were left earlier.
-- Panels in their own window keep updating while their cluster isn't in view in the main window. Lists such as a workload's Pods could stop updating.
+- Large clusters
+  - Clusters where many objects are changing use far less CPU, both in view and in the background.
+  - Very large clusters in the background no longer reload over and over.
+- Switching to a paused cluster
+  - It no longer shows "object catalog service unavailable" or "context canceled" errors.
+  - Browse no longer stays empty while auto-refresh is off, or changes your saved Kinds filter.
+  - The sidebar picks up optional views, such as cert-manager, that were added or removed while the cluster was paused.
+- Diff Objects
+  - Comparing with a paused cluster works: Match finds its objects, and its lists load.
+  - Match shows an error when it isn't allowed to look or the lookup fails, instead of "No match found".
+- The command palette says when a cluster's objects can't be searched yet, instead of finding nothing, and searches again by itself.
+- Windows and tabs
+  - Panels in their own window keep updating while the main window shows another cluster.
+  - Clusters are paused in the right order when you use several windows.
+  - Closing a cluster lets a paused one resume right away.
+- Edit YAML, debug containers, and Remove finalizer say clearly when you don't have permission.
+- Colors
+  - Text on a custom accent color is white or near-black, whichever is easier to read.
+  - In dark mode, warnings stay amber instead of taking on your accent color.

@@ -228,7 +228,7 @@ const (
 const (
 	// GovernorKeepLive is the default number of clusters that stay live, those in view
 	// included. Beyond it, clusters that are not in view go Cold.
-	GovernorKeepLive = 3
+	GovernorKeepLive = 10
 
 	// GovernorMemoryPercent is the default share of the computer's memory that HeapInuse
 	// may reach before non-visible clusters are cooled, one at a time. The governor
