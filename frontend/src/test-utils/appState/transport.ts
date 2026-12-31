@@ -13,10 +13,7 @@ import type * as BackendApi from '@/core/backend-api';
 import { getRefreshDomainDescriptor } from '@/core/refresh/domainRegistry';
 import { makeTelemetrySummary } from '@/core/refresh/refreshContractTestBuilders';
 import { encodeScopeSelector, parseRefreshScope } from '@/core/refresh/scopeSelector';
-import {
-  doorbellPollingContinues,
-  isSupportedDomain,
-} from '@/core/refresh/streaming/resourceStreamDomains';
+import { isSupportedDomain } from '@/core/refresh/streaming/resourceStreamDomains';
 import type {
   DomainPayloadMap,
   ErrorStatus,
@@ -242,11 +239,9 @@ class FakeStreamSocket {
     this.watches.set(queryId, watch);
     if (this.autoAcknowledge) {
       queueMicrotask(() => this.deliver({ ...frame, type: 'ACK' }));
-      if (doorbellPollingContinues(domain)) {
-        watch.timer = setInterval(
-          () => void this.read(watch),
-          getRefreshDomainDescriptor(domain).timing.interval
-        );
+      const { timing } = getRefreshDomainDescriptor(domain);
+      if (timing.periodic) {
+        watch.timer = setInterval(() => void this.read(watch), timing.interval);
       }
     }
     if (!frame.changesOnly) {

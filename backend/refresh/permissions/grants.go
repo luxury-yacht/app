@@ -83,11 +83,6 @@ func (g *Grants) CheckListWatchResource(ctx context.Context, group, resource str
 	return decision.Allowed, err
 }
 
-// CanListWatch implements the context-free ListWatchChecker used by runtime readers.
-func (g *Grants) CanListWatch(group, resource string) bool {
-	return g.CanListWatchWithContext(context.Background(), group, resource)
-}
-
 // CanListWatchWithContext reports whether the current identity can both list and watch the resource.
 // Returns false if either permission is denied or if checking fails.
 func (g *Grants) CanListWatchWithContext(ctx context.Context, group, resource string) bool {
@@ -109,6 +104,9 @@ func (g *Grants) checkListWatchInNamespace(ctx context.Context, group, resource,
 	})
 }
 
+// ReviewConcurrency limits simultaneous resource checks during warmup and runtime.
+const ReviewConcurrency = 16
+
 // Prime runs the requested checks concurrently, so later checks are served
 // from the checker's cache. Independent grants are kept even if another review
 // fails; caller cancellation stops the whole preflight.
@@ -124,7 +122,7 @@ func (g *Grants) Prime(ctx context.Context, requests []Request) error {
 		unique[req] = struct{}{}
 	}
 	group := new(errgroup.Group)
-	group.SetLimit(16)
+	group.SetLimit(ReviewConcurrency)
 	for req := range unique {
 		group.Go(func() error {
 			if err := ctx.Err(); err != nil {

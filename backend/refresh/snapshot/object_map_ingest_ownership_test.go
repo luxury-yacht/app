@@ -34,7 +34,7 @@ func TestObjectMapHPAEnrichmentDoesNotMutateRetainedIngestFacts(t *testing.T) {
 	require.True(t, *row.ActionFacts.HPAManaged)
 	require.Nil(t, stored.ActionFacts.HPAManaged, "a graph-specific join must not publish back into the shared intake row")
 	// Losing HPA visibility must restore unknown, without inheriting an earlier build.
-	builder.permissions = denyPermissions{denied: map[string]bool{"horizontalpodautoscalers": true}}
+	ctx = withoutMapResource(ctx, "horizontalpodautoscalers")
 	next, err := builder.Build(ctx, "default:apps/v1:Deployment:web")
 	require.NoError(t, err)
 	nextRow := nodeByKindName(t, next.Payload.(ObjectMapSnapshotPayload), "Deployment", "web")

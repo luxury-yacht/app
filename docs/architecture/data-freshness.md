@@ -53,7 +53,10 @@ Kubernetes API work. Mechanics and transport:
   kubeconfig reset, and a typed permission denial do clear it. A namespace-scope
   or permission change evicts the affected cluster's active and retained
   snapshots, validators, projected rows, cursors and filter metadata together.
-  This also applies while automatic refresh is paused.
+  This also applies while automatic refresh is paused. After cursor owners
+  release invalid pages, surviving snapshot leases get one foreground read.
+  Pausing during an active first load also lets the page finish with a finite
+  read. Neither case restarts passive subscriptions.
 - Live Logs keeps lines across ordinary pauses and reconnects. A change in
   cluster access discards both retained lines and resume points. A forbidden
   stream also drops its lines. A per-container denial removes that target's
@@ -142,6 +145,8 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   its position. A change to cluster access invalidates the address too.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
+- A newly opened page waiting on a disconnected stream shows the interruption
+  until its first answer. A disconnect preserves retained data and access errors.
 
 ## Change checklist
 

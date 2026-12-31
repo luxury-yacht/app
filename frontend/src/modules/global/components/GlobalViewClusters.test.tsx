@@ -100,8 +100,6 @@ const openGlobalClusters = async () => {
 const changeOverview = async (version: string) => {
   await act(async () => {
     app.streams.ring('cluster-overview', overviewScope(alpha), 'metric', version);
-    // Signals apply after the stream's coalescing window (resourceStreamManager.ts).
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };

@@ -672,7 +672,9 @@ func (r *Registry) WindowDescriptor(name string) (NativeWindowDescriptor, error)
 		return NativeWindowDescriptor{
 			SchemaVersion: NativeWindowDescriptorSchemaVersion,
 			Role:          NativeWindowRoleWorkspace,
-			Workspace:     &WorkspaceWindowDescriptor{WindowName: name, State: r.windowRevision(name)},
+			Workspace: &WorkspaceWindowDescriptor{
+				WindowName: name, State: r.windowRevision(name), NamedRestore: r.restoringWindow(name),
+			},
 		}, nil
 	}
 	if r != nil && r.panels != nil {

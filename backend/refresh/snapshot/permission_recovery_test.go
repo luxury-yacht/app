@@ -1,0 +1,126 @@
+package snapshot
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/doorbell"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestWorkloadsRetryAnUnansweredReviewWithoutServingRetainedRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := domain.New()
+		builder := hpaWorkloadsBuilder(t, nil)
+		builder.includePods = true
+		require.NoError(t, reg.Register(refresh.DomainConfig{Name: namespaceWorkloadsDomainName, BuildSnapshot: builder.Build}))
+		var failures atomic.Int32
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, verb, _ string) (bool, error) {
+			if resource == "deployments" && verb == "watch" && failures.Add(1) <= 2 {
+				return false, context.DeadlineExceeded
+			}
+			return true, nil
+		})
+		service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
+		const scope = "cluster-a|namespace:default?kinds=Deployment&limit=50"
+		key := (livequery.Request{Domain: namespaceWorkloadsDomainName, Scope: scope}).SelectorKey()
+		var generation doorbell.Generation
+		defer generation.Stop()
+		updates := make(chan livequery.Key, 4)
+		service.Queries.Observe(key, livequery.Delivery{
+			After:   generation.AfterFunc,
+			Publish: func(o *livequery.Observation) { updates <- o.Key },
+		})
+		defer service.Queries.Release(key)
+		read := func() NamespaceWorkloadsSnapshot {
+			page, err := service.Build(t.Context(), namespaceWorkloadsDomainName, scope)
+			require.NoError(t, err)
+			return page.Payload.(NamespaceWorkloadsSnapshot)
+		}
+		for _, delay := range []time.Duration{time.Second, 2 * time.Second} {
+			partial := read()
+			require.Empty(t, partial.Rows)
+			require.Contains(t, partial.Capabilities.KindVocabulary, "Deployment")
+			require.Len(t, partial.Issues, 1)
+			require.Contains(t, partial.Issues[0].Summary, "loading")
+			time.Sleep(delay)
+			synctest.Wait()
+			require.Len(t, updates, 1)
+			require.Equal(t, key, <-updates)
+		}
+		recovered := read()
+		require.Empty(t, recovered.Issues)
+		require.Len(t, recovered.Rows, 1)
+		require.Equal(t, "web", recovered.Rows[0].Ref.Name)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Empty(t, updates)
+	})
+}
+
+func TestNetworkDistinguishesADeniedNamespaceFromAnUnansweredOne(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, _, namespace string) (bool, error) {
+		if resource != "endpointslices" {
+			return true, nil
+		}
+		if namespace == "prod" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, _ string) bool { return true })
+	reg := domain.New()
+	builder := &NamespaceNetworkBuilder{includeServices: true, includeEndpointSlices: true}
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: namespaceNetworkDomainName, BuildSnapshot: builder.Build}))
+	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
+	for _, namespace := range []string{"prod", "dev"} {
+		page, err := service.Build(t.Context(), namespaceNetworkDomainName, "cluster-a|namespace:"+namespace+"?kinds=Service")
+		require.NoError(t, err)
+		payload := page.Payload.(NamespaceNetworkSnapshot)
+		require.Len(t, payload.Issues, 1)
+		require.Equal(t, "EndpointSlice", payload.Issues[0].Kind)
+		if namespace == "prod" {
+			require.Contains(t, payload.Issues[0].Summary, "loading")
+		} else {
+			require.NotContains(t, payload.Issues[0].Summary, "loading")
+		}
+	}
+}
+
+func TestObjectMapDoesNotExposeARevokedPartitionThroughTheCatalogOrIngest(t *testing.T) {
+	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(
+		podFixture("prod", "api", "prod-uid", "", nil),
+		podFixture("dev", "api", "dev-uid", "", nil),
+	))
+	reg := domain.New()
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: objectMapDomain, BuildSnapshot: builder.Build}))
+	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, verb, namespace string) (bool, error) {
+		if resource == "pods" && namespace == "prod" && verb == "watch" {
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, func(_, resource string) bool { return resource == "pods" })
+	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
+	read := func(scope string) ObjectMapSnapshotPayload {
+		page, err := service.Build(t.Context(), objectMapDomain, "cluster-a|"+scope)
+		require.NoError(t, err)
+		return page.Payload.(ObjectMapSnapshotPayload)
+	}
+	prod := read("namespace:prod")
+	require.Empty(t, prod.Nodes)
+	require.NotEmpty(t, prod.Warnings)
+	dev := read("namespace:dev")
+	require.Len(t, dev.Nodes, 1)
+	require.Equal(t, "dev-uid", dev.Nodes[0].Ref.UID)
+	_, err := service.Build(t.Context(), objectMapDomain, "cluster-a|prod:/v1:Pod:api")
+	require.Error(t, err)
+}

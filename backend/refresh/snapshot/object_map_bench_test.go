@@ -109,7 +109,6 @@ func newObjectMapBenchFixture(b testing.TB, pods int) *objectMapBenchFixture {
 	fixture.catalogRows = len(fixture.summaries)
 	catalog := fixture.catalog
 	fixture.builder = &objectMapBuilder{
-		permissions:    allowAllPermissions{},
 		ingest:         fixture.ingest,
 		catalogService: func() *objectcatalog.Service { return catalog },
 	}

@@ -27,7 +27,7 @@ func TestTransportBlocksWhenInvalid(t *testing.T) {
 	})
 
 	// Force the manager into Invalid state by reporting a failure
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Verify state is Invalid
 	state, reason := manager.State()
@@ -123,7 +123,7 @@ func TestTransportBlocksWhenRecovering(t *testing.T) {
 	defer close(done)
 
 	// Force the manager into Recovering state
-	manager.ReportFailure("token expired")
+	reportTestAuthFailure(manager, "token expired")
 
 	// Verify state is Recovering
 	state, _ := manager.State()
@@ -211,7 +211,7 @@ func TestResponseFromBeforeAuthFailureCannotResumeRequests(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Another request was rejected after this one was sent.
 		if r.URL.Path == "/slow" {
-			manager.ReportFailure("credentials expired")
+			reportTestAuthFailure(manager, "credentials expired")
 		}
 		w.WriteHeader(http.StatusOK)
 	}))

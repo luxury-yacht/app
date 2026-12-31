@@ -124,7 +124,7 @@ func (idx *objectMapIndex) findCollectedManifestObject(
 			return record, helmManifestObjectLive
 		}
 	}
-	if _, collected := idx.collectedResources[identity.GVR().GroupResource()]; !collected {
+	if _, collected := idx.collectedResources[identity.GVR().GroupResource()]; !collected || !idx.canRead(identity, ref.Namespace) {
 		// The build did not read this kind; collection reports permission and
 		// list failures.
 		return nil, helmManifestObjectUnchecked

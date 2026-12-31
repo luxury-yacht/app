@@ -27,6 +27,7 @@ import {
 } from '@shared/components/tables/hooks/gridTableFilterRequest';
 import { act, useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { panelwindow } from '@/core/backend-api/models';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -303,6 +304,52 @@ describe('useGridTablePersistence', () => {
       sort: { key: 'name', direction: 'asc' },
     });
     expect(savedTables.has(await storageKey('namespace-pods', 'team-c'))).toBe(false);
+  });
+
+  it('restores a reloaded window without replacing or deleting layouts saved by a peer', async () => {
+    const changed = await storageKey('cluster-nodes');
+    const cleared = await storageKey('cluster-rbac');
+    const namespaces = await storageKey('shared-namespace-filter');
+    const peerSort = { key: 'name', direction: 'asc' } as const;
+    await saveTable('cluster-nodes', undefined, { sort: peerSort });
+    await saveTable('cluster-rbac', undefined, { sort: peerSort });
+    await saveTable('shared-namespace-filter', undefined, { filters: requestedNamespaces });
+    const saved = new Map(savedTables);
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: {
+          revision: 2,
+          clusterIds: [dev.clusterId],
+          panels: [],
+          tables: [
+            {
+              clusterId: dev.clusterId,
+              entries: JSON.stringify({
+                [changed]: { version: 3, sort: { key: 'age', direction: 'desc' } },
+              }),
+            },
+          ],
+        },
+      },
+    }));
+    await start();
+    vi.useFakeTimers();
+    await view.show(
+      <Table viewId="cluster-nodes" isNamespaceScoped={false} shareNamespaceFilter />
+    );
+    await letSavesRun();
+    expect(table().sortConfig).toMatchObject({ key: 'age', direction: 'desc' });
+    await view.show(<Table key="cleared" viewId="cluster-rbac" isNamespaceScoped={false} />);
+    await letSavesRun();
+    expect(savedTables.get(cleared)).toEqual(saved.get(cleared));
+    expect(savedTables.get(changed)).toEqual(saved.get(changed));
+    expect(savedTables.get(namespaces)).toEqual(saved.get(namespaces));
+    await act(async () => table().setSortConfig({ key: 'age', direction: 'asc' }));
+    await letSavesRun();
+    expect(savedTables.get(cleared)).toMatchObject({ sort: { key: 'age', direction: 'asc' } });
   });
 
   it('saves the state a restored workspace gives a table, without another choice', async () => {

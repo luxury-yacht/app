@@ -9,7 +9,9 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 
 	"github.com/stretchr/testify/require"
@@ -38,12 +40,6 @@ import (
 	gatewayfake "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned/fake"
 	gatewayinformers "sigs.k8s.io/gateway-api/pkg/client/informers/externalversions"
 )
-
-// allowAllPermissions satisfies objectMapPermissionChecker for tests, where every
-// resource is listable.
-type allowAllPermissions struct{}
-
-func (allowAllPermissions) CanListWatch(string, string) bool { return true }
 
 // newObjectMapTestBuilder builds an objectMapBuilder fed by fake ingest rows. A
 // started+synced informer factory over the fake clientset is only the test's object
@@ -88,7 +84,6 @@ func newObjectMapTestBuilder(t *testing.T, client kubernetes.Interface) *objectM
 	defer cancel()
 	shared.WaitForCacheSync(syncCtx.Done())
 	builder := &objectMapBuilder{
-		permissions: allowAllPermissions{},
 		// Every kind's nodes are projected through the same registry collector +
 		// edges the production reflectors use, so the test stays byte-equivalent
 		// to real reflectors feeding the object map.
@@ -99,30 +94,24 @@ func newObjectMapTestBuilder(t *testing.T, client kubernetes.Interface) *objectM
 	// object map reads, so every collected record collides (by node id) with a
 	// catalog-seeded record that addCatalog adds first. Wiring it here means the whole
 	// object-map suite exercises that merge path — without it no test reproduced the
-	// production collision that once dropped `presented`/`ingestEdges` for cut kinds. The
-	// closure reads builder.permissions at Build time so a test that denies a resource
-	// (which production keeps out of the catalog too) sees it absent here as well.
+	// production collision that once dropped `presented`/`ingestEdges` for cut kinds.
 	builder.catalogService = func() *objectcatalog.Service {
-		return objectMapCatalogService(t, shared, builder.permissions)
+		return objectMapCatalogService(t, shared)
 	}
 	return builder
 }
 
 // objectMapCatalogService builds an object-catalog Service seeded with a Summary for
-// every object the object map collects from the started factory, skipping resources the
-// permission checker denies. It mirrors production, where the catalog is fed from the
+// every object the object map collects from the started factory. It mirrors production, where the catalog is fed from the
 // same permission-gated source the object map reads, so each Summary collides by node id
 // with the record the map collects for that object and the build exercises the
 // catalog-merge path. ClusterID and CreationTimestamp are left empty on purpose:
 // addRecord stamps the cluster id from the build meta (so the id collides whatever
 // cluster the test uses), and the merge keeps the collected record's creation timestamp.
-func objectMapCatalogService(t *testing.T, shared informers.SharedInformerFactory, permissions objectMapPermissionChecker) *objectcatalog.Service {
+func objectMapCatalogService(t *testing.T, shared informers.SharedInformerFactory) *objectcatalog.Service {
 	t.Helper()
 	var summaries []objectcatalog.Summary
 	for _, collector := range objectMapCollectors {
-		if permissions != nil && !permissions.CanListWatch(collector.Identity.Group, collector.Identity.Resource) {
-			continue
-		}
 		scope := objectcatalog.ScopeCluster
 		if collector.Identity.Namespaced {
 			scope = objectcatalog.ScopeNamespace
@@ -196,11 +185,14 @@ func (s *fakeObjectMapIngestSource) PartitionReadinessFor(gvr schema.GroupVersio
 	return []ingest.PartitionReadiness{{State: refresh.ResourceReadinessReady}}
 }
 
-// denyPermissions denies CanListWatch for the named resources, for tests that
-// exercise the permission-gated skip in collectTyped.
-type denyPermissions struct{ denied map[string]bool }
-
-func (d denyPermissions) CanListWatch(_ string, resource string) bool { return !d.denied[resource] }
+func withoutMapResource(ctx context.Context, resource string) context.Context {
+	grants := domainpermissions.AllowedResources{}
+	for _, collector := range objectMapCollectors {
+		id := collector.Identity
+		grants[permissions.ResourceKey(id.Group, id.Resource)] = id.Resource != resource
+	}
+	return domainpermissions.WithAllowedResources(ctx, objectMapDomain, grants)
+}
 
 // The HPA controller finds its target by group and kind, so the workload is managed
 // however the HPA spelled the version, including leaving it out.
@@ -431,13 +423,12 @@ func TestObjectMapEnforcesVersionedSeedScope(t *testing.T) {
 // Typed specs come from the feed, so object-map does not hard-fail on a
 // transient typed-list error — like every other feed-backed domain it serves
 // whatever the store holds. Resources the user
-// cannot list are skipped via the CanListWatch permission gate (below) rather
+// cannot list are skipped via the runtime permission gate (below) rather
 // than via a per-build list error.
 func TestObjectMapSkipsResourceWithoutPermission(t *testing.T) {
 	client := fake.NewSimpleClientset(objectMapFixtureObjects()...)
 	builder := newObjectMapTestBuilder(t, client)
-	builder.permissions = denyPermissions{denied: map[string]bool{"secrets": true}}
-	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})
+	ctx := withoutMapResource(WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"}), "secrets")
 
 	snap, err := builder.Build(ctx, "default:apps/v1:Deployment:web?maxNodes=100")
 	if err != nil {
@@ -1033,8 +1024,7 @@ func TestObjectMapSkipsGatewayKindWithoutPermission(t *testing.T) {
 	builder := newObjectMapTestBuilder(t, client)
 	addObjectMapGatewayObjects(t, builder, gatewayClient)
 	builder.allowedNamespaces = []string{"default"}
-	builder.permissions = denyPermissions{denied: map[string]bool{"gateways": true}}
-	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a", ClusterName: "Cluster A"})
+	ctx := withoutMapResource(WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a", ClusterName: "Cluster A"}), "gateways")
 
 	snap, err := builder.Build(ctx, "namespace:default?maxNodes=100")
 	require.NoError(t, err)

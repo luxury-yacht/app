@@ -128,7 +128,7 @@ func TestClusterWorkspaceStateCombinesClusterFacts(t *testing.T) {
 	app.ClusterWorkspace.incrementClusterScopeRevision("cluster-a")
 
 	authManager := authstate.New(authstate.Config{MaxAttempts: 0})
-	authManager.ReportFailure("token expired")
+	reportTestAuthFailure(authManager, "token expired")
 	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{
 		meta:        ClusterMeta{ID: "cluster-a", Name: "Production"},
 		authManager: authManager,
@@ -566,4 +566,27 @@ func TestApplyClusterWorkspaceReportsARejectedSelectionWithItsStatus(t *testing.
 	require.NotNil(t, result.Error)
 	require.Equal(t, errorstatus.ReasonBadRequest, result.Error.Reason)
 	require.Empty(t, result.State.SelectedKubeconfigs)
+}
+
+func TestSearchPathChangeNotifiesWindowsAfterPruningMembership(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	app.Workspace.kubeconfigsMu.Lock()
+	app.Workspace.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
+	app.Workspace.kubeconfigsMu.Unlock()
+	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-1")
+	app.Workspace.GetClusterWorkspaceStateForWindow("workspace-2")
+	var selections [][]string
+	app.Workspace.emitEventFn = func(name string, _ ...interface{}) {
+		if name == kubeconfigAvailableChangedEventName {
+			for _, window := range []string{"workspace-1", "workspace-2"} {
+				state := app.Workspace.GetClusterWorkspaceStateForWindow(window)
+				selections = append(selections, state.SelectedKubeconfigs)
+			}
+		}
+	}
+	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{t.TempDir()}))
+	require.Len(t, selections, 2)
+	require.Empty(t, selections[0])
+	require.Empty(t, selections[1])
 }

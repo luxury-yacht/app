@@ -82,13 +82,16 @@ diagnostics, and tests.
 The shared domain contract owns `timing`. A periodic selector has one
 generation timer. Each period advances the selector and wakes the backend
 queries that depend on it. The interval is in milliseconds and the read
-deadline is in seconds. Source notifications also wake readers. A dirty
-queue during a build triggers one subsequent read. Each observer can
-replace an unsent result with the newest complete answer.
+deadline is in seconds. Watch and finite query read budgets start after
+permission checks and initial feed sync. The caller can cancel throughout.
+The first source change starts a fixed 150 ms window. More changes in that
+window share one read. A change during a build schedules a follow-up.
+Initial reads, periodic ticks and retries bypass the batching delay.
 
 A transient observed build failure schedules one retry per selector,
 with exponential delay up to a minute. A failure before admission uses
-the watch's own delay. A partial catalog retries after one second.
+the watch's own delay. Partial results with unanswered access checks also
+use the selector retry. A partial catalog retries after one second.
 Retirement releases observers and cancels query contexts. The generation
 stop barrier cancels timers and joins running callbacks. No callback
 enters the stream hub while holding the query lock.
@@ -198,6 +201,9 @@ answer. See `orchestrator.streamingFlap.test.ts`, `resourceStreamManager.test.ts
 
 - A closed channel always produces COMPLETE, tied to its exact subscription.
   `StopProducers` (cooling) keeps subscriptions; `Stop` (retirement) closes them.
+- Each watch can have one unsent result in the shared queue. A replacement
+  retains the opening correlation ID. Retiring a watch drops its pending
+  result before the same query ID can be reused.
 - Overflow of the shared queue closes the session because a lost frame may
   belong to any query. Reconnection obtains fresh pages for all remaining leases.
 

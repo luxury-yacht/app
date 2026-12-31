@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,28 @@ import (
 
 func testClusterMeta() ClusterMeta {
 	return ClusterMeta{ClusterID: "cluster-a", ClusterName: "Cluster A"}
+}
+
+func TestColdOverviewBuildRetainsItsOwnLongerPreparationBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := domain.New()
+		require.NoError(t, registry.Register(refresh.DomainConfig{
+			Name: "cluster-overview",
+			BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(12 * time.Second):
+					return &refresh.Snapshot{Domain: "cluster-overview", Scope: scope}, nil
+				}
+			},
+		}))
+		service := NewServiceWithPermissions(registry, nil, testClusterMeta(), nil)
+		ctx, cancel := context.WithTimeout(t.Context(), config.RefreshSyncTimeout+5*time.Second)
+		defer cancel()
+		_, err := service.Build(refresh.WithCacheBypass(ctx), "cluster-overview", "cluster-a|")
+		require.NoError(t, err)
+	})
 }
 
 type fakeFeedHub struct {

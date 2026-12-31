@@ -115,7 +115,7 @@ func TestIsolation_AuthFailureDoesNotAffectOtherClusters(t *testing.T) {
 	require.True(t, authMgrB.IsValid(), "cluster B auth should start valid")
 
 	// Mark cluster A as auth failed via its auth manager
-	authMgrA.ReportFailure("token expired for cluster A")
+	reportTestAuthFailure(authMgrA, "token expired for cluster A")
 
 	// Verify cluster A is now invalid
 	require.False(t, authMgrA.IsValid(), "cluster A auth should be invalid after failure")
@@ -318,7 +318,7 @@ func TestIsolation_MultiClusterAuthStateRetrieval(t *testing.T) {
 	// Create auth managers with different states
 	authMgrValid := authstate.New(authstate.Config{MaxAttempts: 0})
 	authMgrInvalid := authstate.New(authstate.Config{MaxAttempts: 0})
-	authMgrInvalid.ReportFailure("expired token")
+	reportTestAuthFailure(authMgrInvalid, "expired token")
 
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-valid": {
@@ -338,24 +338,12 @@ func TestIsolation_MultiClusterAuthStateRetrieval(t *testing.T) {
 		},
 	})
 
-	// Test GetClusterAuthState for each cluster
-	stateValid, reasonValid := app.ClusterRuntime.GetClusterAuthState("cluster-valid")
-	require.Equal(t, "valid", stateValid)
-	require.Empty(t, reasonValid)
-
-	stateInvalid, reasonInvalid := app.ClusterRuntime.GetClusterAuthState("cluster-invalid")
-	require.Equal(t, "invalid", stateInvalid)
-	require.Contains(t, reasonInvalid, "expired")
-
-	stateNoAuth, _ := app.ClusterRuntime.GetClusterAuthState("cluster-no-auth")
-	require.Equal(t, "unknown", stateNoAuth)
-
-	stateNonExistent, _ := app.ClusterRuntime.GetClusterAuthState("non-existent")
-	require.Equal(t, "unknown", stateNonExistent)
-
 	allStates := app.Workspace.GetClusterWorkspaceState().Clusters
 	require.Len(t, allStates, 3)
 	require.Equal(t, "valid", allStates["cluster-valid"].Auth.State)
+	require.Empty(t, allStates["cluster-valid"].Auth.Reason)
+	require.Contains(t, allStates["cluster-invalid"].Auth.Reason, "expired")
+	require.NotContains(t, allStates, "non-existent")
 	require.Equal(t, "invalid", allStates["cluster-invalid"].Auth.State)
 	require.Equal(t, "unknown", allStates["cluster-no-auth"].Auth.State)
 }
@@ -371,8 +359,8 @@ func TestIsolation_RetryAuthPerCluster(t *testing.T) {
 	// Create auth managers - both in invalid state with MaxAttempts=0
 	authMgrA := authstate.New(authstate.Config{MaxAttempts: 0})
 	authMgrB := authstate.New(authstate.Config{MaxAttempts: 0})
-	authMgrA.ReportFailure("failure A")
-	authMgrB.ReportFailure("failure B")
+	reportTestAuthFailure(authMgrA, "failure A")
+	reportTestAuthFailure(authMgrB, "failure B")
 
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-a": {
@@ -427,7 +415,7 @@ func TestIsolation_HeartbeatSkipsInvalidAuthClusters(t *testing.T) {
 
 	// Create auth manager in invalid state
 	invalidAuthMgr := authstate.New(authstate.Config{MaxAttempts: 0})
-	invalidAuthMgr.ReportFailure("auth failure")
+	reportTestAuthFailure(invalidAuthMgr, "auth failure")
 
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-healthy": {

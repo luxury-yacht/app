@@ -35,3 +35,26 @@ it('adds a folder whose name ends in a space, next to one that differs only in t
 
   expect(saved).toEqual(['/kube/shared', '/kube/shared ']);
 });
+
+it('keeps a closed tab out of the workspace when Settings adds a search path', async () => {
+  const a = app.cluster({ name: 'dev', context: 'alpha' });
+  const b = app.cluster({ name: 'dev', context: 'beta' });
+  for (const cluster of [a, b]) {
+    app.namespaces(cluster, ['default']);
+    app.startScreen(cluster);
+  }
+  app.backend.answer('GetKubeconfigSearchPaths', () => ['/kube']);
+  app.backend.answer('SetKubeconfigSearchPaths', () => undefined);
+  app.backend.answer('OpenKubeconfigSearchPathDialog', () => '/second');
+  const view = await app.mountApp(<KubeconfigsSection />);
+  await act(async () => view.owners().kubeconfig.closeKubeconfig(a.selection));
+  await app.settle();
+  expect(view.owners().kubeconfig.managedClusterIds).toEqual([b.clusterId]);
+  const add = requireValue(
+    view.container.querySelector<HTMLButtonElement>('.kubeconfig-path-add'),
+    'add path'
+  );
+  await act(async () => add.click());
+  await app.settle();
+  expect(view.owners().kubeconfig.managedClusterIds).toEqual([b.clusterId]);
+});

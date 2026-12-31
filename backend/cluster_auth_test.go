@@ -176,7 +176,7 @@ func TestClusterClientsAuthInvalid(t *testing.T) {
 
 	manager := authstate.New(authstate.Config{MaxAttempts: 0})
 	t.Cleanup(manager.Shutdown)
-	manager.ReportFailure("expired")
+	reportTestAuthFailure(manager, "expired")
 	require.True(t, clusterClientsAuthInvalid(&clusterClients{authManager: manager}))
 }
 

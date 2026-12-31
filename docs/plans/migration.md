@@ -322,3 +322,82 @@ Go vet, staticcheck, the Go race suite, Biome, TypeScript, Vitest, Knip and
 Trivy. Both Vitest runs passed 6,241 tests in 581 files and skipped the
 opt-in Logs benchmark. Biome made no changes. Trivy reported zero high or
 critical findings in the two dependency manifests.
+
+## Follow-up on external review
+
+The starting revision was `099349fb`. Three reviewers traced query delivery,
+access and map construction, and renderer refresh behavior. The integration
+review covered search paths, closing, workspace persistence and route recovery.
+
+### Regression checks
+
+| Workflow | Result | Evidence |
+| --- | --- | --- |
+| Search paths and tab membership | Passed | The [Settings harness](../../frontend/src/ui/settings/sections/KubeconfigsSection.test.tsx) reproduced a closed tab returning. [Overlapping discoveries](../../frontend/src/modules/kubernetes/config/KubeconfigContext.test.tsx) also reproduced a stale tab after removal. The [Go test](../../backend/cluster_workspace_test.go) reads two windows when discovery emits its notification. Both have already dropped the removed tab. |
+| Tab close, window close and quit | Passed | [Lifecycle tests](../../frontend/src/core/panel-windows/WorkspacePanelLifecycle.test.tsx) reject tab-order edits at the desktop boundary. All three actions proceed. Unsaved panel edits and failed panel placement still block closing. Named capture and transfer require a successful flush. |
+| Reload and explicit restore | Passed | [Window descriptors](../../internal/appwindow/workspace_views_test.go) distinguish a named restore from a reload. [Table tests](../../frontend/src/shared/components/tables/persistence/useGridTablePersistence.test.tsx) load different shared and window values from fake storage and exercise the real persistence hook, including defaults, changed layouts and the next user edit. |
+| Recovery from a crashed route | Passed | A [throwing view](../../frontend/src/ui/errors/RouteErrorBoundary.test.tsx) exercises Go to Home. The real navigation store returns to Overview and checkpoints the recovery without resetting the peer cluster. |
+| Busy or slow queries | Passed | [Watch tests](../../backend/refresh/resourcestream/watch_test.go) control source changes and initial sync, including a trailing change during a build and cooling during a read. [Finite reads](../../backend/refresh/api/server_test.go) keep their deadlines. [Internal builds](../../backend/refresh/snapshot/service_test.go) retain their operation budgets. |
+| Slow or disconnected windows | Passed | A [blocked transport](../../backend/refresh/streammux/handler_test.go) covers unsent replacements, correlation and retirement. The [renderer](../../frontend/src/core/refresh/orchestrator.demand.test.ts) receives a simulated disconnect before a new view subscribes, then a fresh answer on reconnect. |
+| Partial access and permission recovery | Passed | [Workloads and Network](../../backend/refresh/snapshot/permission_recovery_test.go) use controlled reviews and time. The tests check that unanswered kinds show as pending, readable data remains available and the selector retries without a new object event. A failed evaluation cannot become a cached denial. |
+| Authentication after close | Passed | [Auth callback tests](../../backend/cluster_auth_event_test.go) retire or replace the issuing manager before delivering its verdict. A valid connecting manager can still report a preflight failure. |
+| Browse navigation | Passed | [Page tests](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) control cursor failures, follow-up results, metadata and pause during navigation. The visible page keeps receiving changes after a failed move. Page one starts without an old anchor. [Definition navigation](../../frontend/src/modules/browse/components/BrowseView.test.tsx) still lands on the intended object. |
+| Paused views | Passed | [Refresh tests](../../frontend/src/core/refresh/orchestrator.test.ts) and [typed tables](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) exercise invalidation and denial with the real refresh owner and simulated reads. [Extension discovery](../../frontend/src/core/navigation/useAvailableResourceViews.test.tsx) keeps each cluster's installed APIs across switches. |
+| Map work and availability | Passed | [Graph tests](../../frontend/src/modules/object-map/ObjectMap.test.tsx) verify layout reuse. The [permission fixtures](../../backend/refresh/snapshot/permission_recovery_test.go) cover revoked ingest and catalog partitions. [Namespace](../../frontend/src/modules/namespace/components/NsViewMap.test.tsx) and [panel](../../frontend/src/modules/object-panel/components/ObjectPanel/Map/MapTab.test.tsx) tests replace the graph renderer and verify a paused first open waits for a manual read. |
+
+Removed the unused refresh deadline exception, retry header, renderer stream
+helpers, test-only auth methods and obsolete renderer batching waits. Backend
+batching now has its own deterministic timing tests.
+
+### Native checks for the follow-up
+
+The MCP-enabled macOS app used an isolated home, three contexts on one
+temporary Kind server, and two empty cert-manager API definitions. The first
+run covered the changes above and exposed a misleading initial map loading
+state. The second build included the fix on both map surfaces.
+
+| Workflow | Result | Observation |
+| --- | --- | --- |
+| Membership and close | Passed | Opened alpha and beta, duplicated beta in a second window, closed alpha and added a search path through the desktop service. Both windows offered gamma. Alpha stayed closed. Opened gamma in each window and removed its path in Settings. Both showed only beta. Closing the peer, beta and the last window succeeded. |
+| Quit after a path edit | Passed | Repeated close, add, open and remove on the second build. The Wails runtime Quit command exited with status zero. The renderer tests separately inject a refused tab-order edit. |
+| Table isolation | Passed | Two windows on beta used different filters on the same namespace Browse table. Reloading the first restored its filter and left the second window's value in shared storage. Explicitly reopening a named workspace restored the saved Nodes filter and replaced a later no-match default. |
+| First page | Passed | With auto-refresh paused, Browse displayed 120 matching ConfigMaps. On page two, a new object sorted ahead of the first row. Previous showed that object first and a total of 121. |
+| Paused discovery and access | Passed | Cert Manager remained in Extensions across cluster switches. Narrowing the namespace scope preserved a readable YAML panel and a map with 130 objects and 11 links. Clearing the restriction repopulated Overview and Details. |
+| First map while paused | Passed | On the rebuilt app both map surfaces offered the paused-state guidance. Refresh current view loaded 130 objects and 11 links in the namespace and 12 objects and 19 links in a Pod panel. |
+| Cleanup | Passed | Both processes exited. Removed the disposable cluster, isolated profile, binary and new cache folders. The pre-launch inventory matched after cleanup. |
+
+MCP used synthetic window input and desktop commands. It did not exercise
+the macOS folder picker or physical menu input, OS focus, dragging, placement
+or other operating systems. The deterministic tests supply exact callback
+timing, a blocked writer, stream loss and failed access reviews.
+
+The synthetic 10,000-Pod `BenchmarkObjectMapBuild` measured 88.11 ms for an
+object and 91.48 ms for a namespace. It excludes API permission latency and
+renderer work.
+
+### Follow-up checks
+
+The initial coverage run found a Browse assertion that still expected a
+cursor on a return to page one. The test now verifies the actual first row
+and absence of a cursor. The initial prerelease run included the two new
+failing paused-map tests before the fix landed. Both focused reruns and
+the final coverage tasks passed.
+
+Coverage includes instrumented production files in each range, excluding
+generated files, bindings, test utilities and tests.
+
+| Scope | Go statements | Frontend statements |
+| --- | --- | --- |
+| Follow-up from `099349fb` | 3,610 / 4,110 (87.83%) | 2,627 / 2,810 (93.49%) |
+| Full migration from `bcffc024` | 16,239 / 18,942 (85.73%) | 6,740 / 7,156 (94.19%) |
+
+Local Go and TypeScript complexity checks found no changed production
+function above 12. Two unchanged functions scored 14, `waitForFeedSync` and
+`retryManualOperation`. GitHub reported no pull request for `rewrite`, so
+there was no remote PR Sonar analysis to inspect.
+
+The final `mise exec -- wails3 task qc:prerelease` passed. That included
+bindings, vet, staticcheck, the full Go race suite, Biome, TypeScript, Vitest,
+Knip and Trivy. Both the prerelease and coverage runs passed 6,259 frontend
+tests in 582 files. The opt-in Logs benchmark was skipped. Biome changed no
+files. Trivy found no high or critical issues in the dependency manifests.

@@ -37,6 +37,9 @@ relationships. The frontend owns visibility, layout, rendering, and interaction.
   the snapshot package.
 - Kinds register node projectors before reflectors start, or the first intake has no map
   data.
+- The builder uses the snapshot's bounded, concurrent access checks. Respect
+  each source's LIST and WATCH grants in the exact namespace, including
+  catalog lookups. Repeated identical graph payloads reuse the rendered layout.
 - Collected records are the only source of their fields. The catalog supplies only objects
   the map does not collect, looked up on demand. A build never copies the whole catalog.
 - Measure build changes with `BenchmarkObjectMapBuild` (`wails3 task qc:benchmark`). The

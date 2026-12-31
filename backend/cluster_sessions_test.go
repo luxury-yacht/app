@@ -214,7 +214,7 @@ func TestDelayedAuthFailureCannotTearDownReopenedCluster(t *testing.T) {
 		auth := m.createClusterAuthManager(ClusterMeta{ID: id})
 		t.Cleanup(auth.Shutdown)
 		auth.SetRecoveryTest(func() error { return context.DeadlineExceeded })
-		auth.ReportFailure("expired")
+		reportTestAuthFailure(auth, "expired")
 		pending := m.intents.Drain()
 		require.Len(t, pending, 1)
 		return &clusterClients{authManager: auth}, pending[0]

@@ -106,6 +106,9 @@ Beyond it:
   selection queue.
 - A tab is acknowledged once its membership is committed, before it connects.
 - Discovery and delayed snapshots never overwrite a newer selection or event.
+- A search-path edit refreshes discovery and prunes unavailable tabs before
+  notifying every window. Each window rereads its own membership. Only startup
+  can reuse the original workspace hydration.
 
 ### Close
 

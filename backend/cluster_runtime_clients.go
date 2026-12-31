@@ -364,6 +364,7 @@ func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *auth
 		},
 		OnSnapshotChange: m.projection.markClusterWorkspaceChanged,
 	})
+	m.sessions.beginAuthentication(meta.ID, manager)
 	return manager
 }
 

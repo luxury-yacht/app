@@ -36,6 +36,7 @@ func (a *WorkspaceCoordinator) refreshKubeconfigDiscoveryAfterSearchPathChange()
 	}
 	a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
 	a.pruneSelectionsAgainstDiscoveredKubeconfigs()
+	a.emitEvent(kubeconfigAvailableChangedEventName)
 }
 
 // GetSelectedKubeconfigs returns the active kubeconfig selections for multi-cluster support.

@@ -5,6 +5,7 @@ package livequery
 
 import (
 	"container/list"
+	"context"
 	"sync"
 	"time"
 
@@ -56,6 +57,24 @@ func New() *Engine {
 		results:   make(map[Request]*list.Element),
 		revisions: make(map[string]uint64),
 	}
+}
+
+type readTimeoutKey struct{}
+
+// WithReadTimeout carries the query budget through admission without starting
+// its clock. Internal builds for manual jobs, readiness and Cold preparation
+// keep their own operation deadlines.
+func WithReadTimeout(ctx context.Context, name string) context.Context {
+	policy, ok := domain.LookupPolicy(name)
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, readTimeoutKey{}, time.Duration(policy.Timing.Timeout)*time.Second)
+}
+
+func ReadTimeout(ctx context.Context) time.Duration {
+	timeout, _ := ctx.Value(readTimeoutKey{}).(time.Duration)
+	return timeout
 }
 
 // Overview's metric source can be absent and some object types have no

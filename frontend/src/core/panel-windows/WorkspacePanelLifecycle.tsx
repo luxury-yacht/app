@@ -28,7 +28,7 @@ export function WorkspacePanelLifecycle() {
       transactionId: string,
       status: string,
       clusterId?: string,
-      prepare = flush
+      prepare = () => flush('close')
     ) => {
       const panelIds = clusterIds.flatMap((id) => panelIdsForCluster(id));
       return preparePanelClose({

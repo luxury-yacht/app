@@ -27,6 +27,7 @@ import type { ObjectMapViewportControls } from './objectMapRendererTypes';
 const app = installAppStateHarness();
 let dev: TestCluster;
 let view: MountedApp | undefined;
+let renderedLayout: object | undefined;
 
 /** The production shell, mounted once per test. */
 const mountShell = async (): Promise<MountedApp> => {
@@ -104,6 +105,7 @@ vi.mock('./ObjectMapG6Renderer', () => {
     preserveViewportNodeId?: string | null;
     useShortResourceNames?: boolean;
   }) => {
+    renderedLayout = props.layout;
     const firstNode = props.layout.nodes[0];
 
     return (
@@ -565,6 +567,7 @@ const pointerEvent = (
 
 beforeEach(() => {
   view = undefined;
+  renderedLayout = undefined;
   dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['default']);
 });
@@ -574,6 +577,22 @@ afterEach(() => {
 });
 
 describe('ObjectMap', () => {
+  it('keeps the same layout on repeated graph deliveries and updates changed objects', async () => {
+    const { rerender, cleanup } = await renderObjectMap();
+    const first = requireValue(renderedLayout, 'initial layout');
+    await rerender(structuredClone(payload));
+    expect(renderedLayout).toBe(first);
+    const status = { state: 'Running', label: 'Running' };
+    await rerender({
+      ...payload,
+      nodes: (payload.nodes ?? []).map((node) => (node.id === 'pod' ? { ...node, status } : node)),
+    });
+    expect(renderedLayout).toMatchObject({
+      nodes: expect.arrayContaining([expect.objectContaining({ id: 'pod', status })]),
+    });
+    await cleanup();
+  });
+
   it('matches the seed cluster before accepting a shared UID', async () => {
     const node = requireValue(payload.nodes?.[0], 'deployment');
     const { container, cleanup } = await renderObjectMap({

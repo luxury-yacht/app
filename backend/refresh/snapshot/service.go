@@ -172,6 +172,14 @@ func (s *Service) Build(ctx context.Context, domainName, scope string) (*refresh
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Admission has its own permission and initial LIST deadlines. Start the
+	// domain's read budget here for both watches and finite requests, so a
+	// slow first sync cannot consume it. Each caller still owns cancellation.
+	if timeout := livequery.ReadTimeout(ctx); timeout > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, timeout)
+		defer stop()
+	}
 	return s.Queries.Read(ctx, plan.request, s.cacheTTL, func(work context.Context) (*refresh.Snapshot, error) {
 		return s.buildRequestSnapshot(work, plan)
 	}, s.shouldCacheSnapshot)
@@ -243,11 +251,15 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 	if s.registry != nil {
 		cfg, _ = s.registry.Get(domainName)
 	}
-	ctx, permissionCacheKey, err := s.ensurePermissions(ctx, domainName, scope, cfg)
+	ctx, grants, err := s.ensurePermissions(ctx, domainName, scope, cfg)
 	if err != nil {
 		return nil, snapshotBuildRequestPlan{}, err
 	}
-	request := livequery.Request{Domain: domainName, Scope: scope, Access: permissionCacheKey}
+	request := livequery.Request{
+		Domain: domainName, Scope: scope,
+		Access:        domainpermissions.AllowedResourcesFingerprint(grants),
+		PendingAccess: grants.HasUnconfirmed(),
+	}
 	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
 		// The builder obtains availability from the API calls themselves.
 		return ctx, snapshotBuildRequestPlan{request: request}, nil
@@ -391,12 +403,12 @@ func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.
 // ensurePermissions blocks snapshot builds when the current identity no longer has list access.
 // Permission-denied placeholder domains are skipped — their BuildSnapshot stub already
 // returns the correct PermissionDeniedError, so firing SSAR calls is redundant.
-func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string, cfg refresh.DomainConfig) (context.Context, string, error) {
+func (s *Service) ensurePermissions(ctx context.Context, domainName, scope string, cfg refresh.DomainConfig) (context.Context, domainpermissions.AllowedResources, error) {
 	if s == nil || s.permissionChecker == nil {
-		return ctx, "", nil
+		return ctx, nil, nil
 	}
 	if cfg.PermissionDenied || cfg.RuntimePolicy == refresh.RuntimePolicyExempt {
-		return ctx, "", nil
+		return ctx, nil, nil
 	}
 	check := s.runtimeAccess.Check
 	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
@@ -404,7 +416,6 @@ func (s *Service) ensurePermissions(ctx context.Context, domainName, scope strin
 	}
 	start := time.Now()
 	decision, err := check(ctx, domainName, s.permissionChecker)
-	permissionCacheKey := domainpermissions.AllowedResourcesFingerprint(decision.AllowedResources)
 	if len(decision.AllowedResources) > 0 {
 		ctx = domainpermissions.WithAllowedResources(ctx, domainName, decision.AllowedResources)
 	}
@@ -418,7 +429,7 @@ func (s *Service) ensurePermissions(ctx context.Context, domainName, scope strin
 			IsFinal: true, TimeToFirstBatchMs: duration.Milliseconds(),
 		})
 	}
-	return ctx, permissionCacheKey, err
+	return ctx, decision.AllowedResources, err
 }
 
 func (s *Service) recordTelemetry(record telemetry.SnapshotRecord) {

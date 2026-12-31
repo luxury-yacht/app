@@ -145,7 +145,7 @@ func TestHeadlessAuthEventCanReadTheWorkspace(t *testing.T) {
 	manager := runtime.createClusterAuthManager(meta)
 	manager.SetRecoveryTest(func() error { return context.DeadlineExceeded })
 	runtime.sessions.seedClient(meta.ID, &clusterClients{meta: meta, authManager: manager})
-	manager.ReportFailure("credentials expired")
+	reportTestAuthFailure(manager, "credentials expired")
 	select {
 	case state := <-observed:
 		require.Equal(t, "recovering", state)

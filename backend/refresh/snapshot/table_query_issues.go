@@ -26,6 +26,8 @@ type typedTableResourceState uint8
 const (
 	typedTableResourceAvailable typedTableResourceState = iota
 	typedTableResourceUnavailable
+	// An unanswered review preserves the kind filter, but never admits rows.
+	typedTableResourceUnconfirmed
 	typedTableResourceSyncing
 	typedTableResourceDegraded
 	// typedTableResourceNotServed is a kind discovery confirmed the cluster does
@@ -41,18 +43,19 @@ func typedTableSourceState(available bool) typedTableResourceState {
 }
 
 func (state typedTableResourceState) servesRows() bool {
-	return state != typedTableResourceUnavailable && state != typedTableResourceNotServed
+	return state != typedTableResourceUnavailable && state != typedTableResourceNotServed && state != typedTableResourceUnconfirmed
 }
 
 func withTypedTableResourceReadiness(ctx context.Context, domainName string, sources []typedTableResourceSource) []typedTableResourceSource {
+	grants, checked := domainpermissions.AllowedResourcesFromContext(ctx, domainName)
 	result := append([]typedTableResourceSource(nil), sources...)
 	for index := range result {
 		source := &result[index]
 		if source.State == typedTableResourceNotServed {
 			continue
 		}
-		if source.State == typedTableResourceUnavailable || !runtimeResourceAllowed(ctx, domainName, source.Group, source.Resource) {
-			source.State = typedTableResourceUnavailable
+		if source.State == typedTableResourceUnavailable || checked && !grants.Allows(source.Group, source.Resource) {
+			source.State = source.blockedState(grants)
 			continue
 		}
 		switch resourceReadinessFor(ctx, source.Group, source.Resource) {
@@ -67,6 +70,18 @@ func withTypedTableResourceReadiness(ctx context.Context, domainName string, sou
 		}
 	}
 	return result
+}
+
+func (source typedTableResourceSource) blockedState(grants domainpermissions.AllowedResources) typedTableResourceState {
+	if grants.UnconfirmedInNamespace(source.Group, source.Resource, "") {
+		return typedTableResourceUnconfirmed
+	}
+	for _, ns := range grants.ScopedNamespaces(source.Group, source.Resource) {
+		if grants.UnconfirmedInNamespace(source.Group, source.Resource, ns) {
+			return typedTableResourceUnconfirmed
+		}
+	}
+	return typedTableResourceUnavailable
 }
 
 // typedTableQueryResourceIssues reports the sources the current query needs
@@ -104,7 +119,7 @@ func (state typedTableResourceState) coverage() storeCoverage {
 	switch state {
 	case typedTableResourceUnavailable:
 		return storeCoverage{all: storeUnreadable}
-	case typedTableResourceSyncing, typedTableResourceDegraded:
+	case typedTableResourceSyncing, typedTableResourceDegraded, typedTableResourceUnconfirmed:
 		return storeCoverage{all: storePending}
 	default:
 		return storeCoverage{all: storeKnown}
@@ -115,7 +130,7 @@ func (state typedTableResourceState) coverage() storeCoverage {
 // serves rows while some namespaces can't be read, so its own state hides them.
 func typedTableSourceCoverage(ctx context.Context, domainName string, source typedTableResourceSource) storeCoverage {
 	readiness := namespaceReadinessFor(ctx, source.Group, source.Resource)
-	if !source.State.servesRows() {
+	if !source.State.servesRows() && source.State != typedTableResourceUnconfirmed {
 		return source.State.coverage()
 	}
 	coverage := storeCoverage{byNamespace: make(map[string]storeState, len(readiness))}
@@ -124,7 +139,7 @@ func typedTableSourceCoverage(ctx context.Context, domainName string, source typ
 	}
 	// A cooled hub no longer reports partition readiness. Its retained
 	// table still has to report which namespaces this request cannot read.
-	if len(readiness) == 0 {
+	if len(readiness) == 0 || source.State == typedTableResourceUnconfirmed {
 		grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, domainName)
 		for _, namespace := range grants.ScopedNamespaces(source.Group, source.Resource) {
 			coverage.byNamespace[namespace] = source.State.coverage().all
@@ -319,7 +334,7 @@ func capabilitiesWithAvailableKinds(capabilities ResourceQueryCapabilities, sour
 	}
 	unavailable := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if !source.State.servesRows() {
+		if source.State == typedTableResourceUnavailable || source.State == typedTableResourceNotServed {
 			unavailable[normalizeTypedTableKind(source.Kind)] = true
 		}
 	}

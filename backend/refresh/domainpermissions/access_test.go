@@ -335,3 +335,22 @@ func TestDirectListCacheSeparatesTheReadableNamespacesWithoutRequiringWatch(t *t
 	require.True(t, east.AllowsInNamespace("", "pods", "east"))
 	require.False(t, east.AllowsInNamespace("", "pods", "west"))
 }
+
+func TestObjectMapConfirmsIndependentStoresConcurrentlyWithinTheReadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(ctx context.Context, _, resource, verb, _ string) (bool, error) {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(time.Second):
+				return resource != "secrets" || verb != "watch", nil
+			}
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		decision, err := NewRuntimeAccess().Check(ctx, "object-map", checker)
+		require.NoError(t, err)
+		require.True(t, decision.AllowedResources.Allows("", "pods"))
+		require.False(t, decision.AllowedResources.Allows("", "secrets"))
+	})
+}

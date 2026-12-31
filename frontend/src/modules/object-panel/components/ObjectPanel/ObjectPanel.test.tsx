@@ -591,8 +591,6 @@ describe('metrics collection', () => {
         'metric',
         '2'
       );
-      // Signals apply after the stream's coalescing window.
-      await new Promise((resolve) => setTimeout(resolve, 200));
     });
     await app.settle();
 

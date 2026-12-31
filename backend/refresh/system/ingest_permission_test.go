@@ -141,22 +141,22 @@ func TestCustomResourceAdmissionIsNotHeldForRevalidation(t *testing.T) {
 	}
 }
 
-// Scoped reflector admission checks each partition without adding reviews to
-// revalidation beyond those already required by the domain's policy.
+// ResourceQuotas have no partition-aware consumer. Admitting their reflectors
+// must not add reviews beyond the table's LIST policy.
 func TestScopedReflectorAdmissionDoesNotAddRevalidationReviews(t *testing.T) {
 	namespaces := []string{"dev", "prod"}
 	onlyDev := func(_ context.Context, _, _, _, namespace string) (bool, error) { return namespace == "dev", nil }
 	checker := permissions.NewCheckerWithReview("test", time.Minute, onlyDev)
 	checker.SetScope(namespaces, scopedResourcePredicate())
 	grants := permissions.NewGrants(checker)
-	if err := grants.Prime(t.Context(), []permissions.Request{{Resource: "configmaps", Verb: "list"}}); err != nil {
+	if err := grants.Prime(t.Context(), []permissions.Request{{Resource: "resourcequotas", Verb: "list"}}); err != nil {
 		t.Fatal(err)
 	}
 	filter := ingestPermissionFilter(checker, grants)
-	if filter(t.Context(), "", "configmaps", "prod") != ingest.PartitionDenied {
+	if filter(t.Context(), "", "resourcequotas", "prod") != ingest.PartitionDenied {
 		t.Fatal("prod is denied: its reflector must be skipped")
 	}
-	if filter(t.Context(), "", "configmaps", "dev") != ingest.PartitionAllowed {
+	if filter(t.Context(), "", "resourcequotas", "dev") != ingest.PartitionAllowed {
 		t.Fatal("dev is allowed: its reflector must run")
 	}
 
@@ -186,6 +186,7 @@ func TestRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 	}
 	for _, source := range []struct{ group, resource string }{
 		{"", "services"},
+		{"", "configmaps"}, // Object maps read each namespace independently.
 		{"rbac.authorization.k8s.io", "rolebindings"},
 		{"autoscaling", "horizontalpodautoscalers"},
 	} {

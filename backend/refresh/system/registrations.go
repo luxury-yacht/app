@@ -600,14 +600,15 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 			return err
 		}),
 		"object-map": directRegistration("object-map", func() error {
-			return snapshot.RegisterObjectMapDomain(
-				deps.registry,
-				snapshot.ObjectMapDomainConfig{
-					Permissions:    deps.permissionGrants,
-					CatalogService: deps.cfg.ObjectCatalogService, IngestSource: deps.ingestManager,
-					AllowedNamespaces: deps.cfg.AllowedNamespaces, HelmManifests: helmProvider,
-				},
-			)
+			cfg := snapshot.ObjectMapDomainConfig{
+				CatalogService:    deps.cfg.ObjectCatalogService,
+				AllowedNamespaces: deps.cfg.AllowedNamespaces,
+				HelmManifests:     helmProvider,
+			}
+			if deps.ingestManager != nil {
+				cfg.IngestSource = deps.ingestManager
+			}
+			return snapshot.RegisterObjectMapDomain(deps.registry, cfg)
 		}),
 		"object-maintenance": feedIndependentRegistration("object-maintenance", func() error {
 			return snapshot.RegisterNodeMaintenanceDomain(deps.registry, deps.cfg.NodeMaintenanceStore)

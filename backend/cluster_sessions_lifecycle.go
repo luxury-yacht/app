@@ -3,6 +3,7 @@ package backend
 import (
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/authstate"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"k8s.io/utils/clock"
@@ -13,6 +14,8 @@ import (
 type clusterLifecycleEntry struct {
 	state     ClusterLifecycleState
 	slowTimer clock.Timer
+	// Preflight can reject credentials before the clients are installed.
+	connectingAuth *authstate.Manager
 }
 
 func (entry *clusterLifecycleEntry) stopTimer() {
@@ -27,6 +30,30 @@ func (s *clusterSessions) transition(id string, next ClusterLifecycleState, thre
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.transitionLocked(id, next, threshold, emit)
+}
+
+func (s *clusterSessions) beginAuthentication(id string, manager *authstate.Manager) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.byID[id].lifecycle; entry != nil && entry.state == ClusterStateConnecting {
+		entry.connectingAuth = manager
+	}
+}
+
+// A late verdict can arrive after this tab closed or the same ID reopened.
+// Check the issuing manager and commit the failure in the same transition.
+func (s *clusterSessions) failAuthentication(id string, manager *authstate.Manager) (ClusterLifecycleState, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	session := s.byID[id]
+	if session.clients != nil {
+		if session.clients.authManager != manager {
+			return "", false
+		}
+	} else if manager == nil || session.lifecycle == nil || session.lifecycle.connectingAuth != manager {
+		return "", false
+	}
+	return s.transitionLocked(id, ClusterStateAuthFailed, 0, nil)
 }
 
 // A namespaces read can finish after its tab closes and reopens under the same

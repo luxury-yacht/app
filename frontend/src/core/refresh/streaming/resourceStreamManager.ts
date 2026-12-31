@@ -13,7 +13,10 @@ export type ResourceStreamTelemetrySummary = {
 };
 
 export type QueryDelivery =
-  { snapshot: Snapshot<unknown> } | { error: unknown; correlationId?: string } | { pending: true };
+  | { snapshot: Snapshot<unknown> }
+  | { error: unknown; correlationId?: string }
+  | { pending: true }
+  | { disconnected: string };
 
 type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
 type InputListener = (source?: string, version?: string) => void;
@@ -75,6 +78,7 @@ export class ResourceStreamManager {
   private readonly watches = new Map<string, Watch>();
   private connection: ResourceStreamConnection | null = null;
   private connected = false;
+  private connectionFailure?: string;
   private nextID = 0;
   private readonly telemetry = new Map<string, ResourceStreamTelemetrySummary>();
   private receiver?: Receiver;
@@ -186,11 +190,11 @@ export class ResourceStreamManager {
   }
 
   private subscribe(watch: Watch) {
-    if (
-      !this.connected ||
-      watch.state.phase !== 'queued' ||
-      this.watches.get(watch.address) !== watch
-    ) {
+    if (watch.state.phase !== 'queued' || this.watches.get(watch.address) !== watch) {
+      return;
+    }
+    if (!this.connected) {
+      this.reportDisconnection(watch);
       return;
     }
     clearTimeout(watch.timer);
@@ -258,6 +262,7 @@ export class ResourceStreamManager {
 
   handleConnectionOpen() {
     this.connected = true;
+    this.connectionFailure = undefined;
     for (const watch of this.watches.values()) {
       this.subscribe(watch);
     }
@@ -265,14 +270,27 @@ export class ResourceStreamManager {
 
   handleConnectionError(message: string) {
     this.connected = false;
+    this.connectionFailure = message;
     for (const watch of this.watches.values()) {
       if (watch.state.phase === 'live' || watch.state.phase === 'queued') {
         clearTimeout(watch.timer);
         if (watch.state.phase === 'live') {
           watch.state = { phase: 'queued', reason: message };
         }
-        this.report(watch, 'unhealthy', message);
+        this.reportDisconnection(watch);
       }
+    }
+  }
+
+  private reportDisconnection(watch: Watch) {
+    const message = this.connectionFailure;
+    if (!message || watch.inputs) {
+      return;
+    }
+    this.report(watch, 'unhealthy', message);
+    // Keep the waiters and any manual rebuild intact for reconnection.
+    if (watch.lastDeliveryAt === undefined) {
+      this.receiver?.(watch.domain, watch.scope, { disconnected: message });
     }
   }
 
@@ -450,6 +468,7 @@ export class ResourceStreamManager {
     this.settle(watch);
     if (!this.watches.size) {
       this.connected = false;
+      this.connectionFailure = undefined;
       this.connection?.close();
       this.connection = null;
     }

@@ -16,11 +16,10 @@ diagnostics. Never use one in place of another.
 - Never authorize a cluster-scoped resource from namespace-only SSRR data.
 - Denied is data. Show it, keep the domain visible in diagnostics, and never present
   missing data as an empty success.
-- A check the cluster did not answer is not a denial. Two exceptions: an `Optional`
-  resource then counts as missing, and a cluster that rejects the review itself has
-  answered. Known gap: refresh and UI checks ignore a review's `evaluationError`, so a
-  "no" that carries one is recorded as a denial. Only mutation checks and the object
-  catalog's list checks treat it as failed.
+- A rejected review is an answer. An unanswered review leaves the source
+  unavailable until the next check. Refresh treats a negative result with
+  `evaluationError` as unanswered, as do mutations and catalog list checks.
+  The UI permission checker still treats it as a denial.
 - Changes to descriptor catalogs, action matrices, or backend checks need parity tests
   for allowed, denied, and failed checks.
 
@@ -32,6 +31,8 @@ handling of a denial:
 
 - A single-resource domain is all or nothing. A multi-resource domain degrades to
   partial data when that is useful, and its builder guards missing listers.
+  Tables keep readable kinds visible and show pending sources as loading.
+  An observed partial page retries unanswered checks even without a data change.
 - A resource a domain reads but does not need is `Optional`: it never denies the domain
   or joins its readiness. A builder must not check a resource its policy omits, because
   an unevaluated resource reads as denied.

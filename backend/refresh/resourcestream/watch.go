@@ -37,9 +37,8 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 	if err != nil {
 		return nil, err
 	}
-	policy, _ := domain.LookupPolicy(name)
-	run, cancel := context.WithCancel(ctx)
-	q := &queryWatch{builder: builder, changes: changes, timeout: time.Duration(max(1, policy.Timing.Timeout)) * time.Second,
+	run, cancel := context.WithCancel(livequery.WithReadTimeout(ctx, name))
+	q := &queryWatch{builder: builder, changes: changes,
 		target: Update{Type: streammux.MessageTypeResult, Domain: name, ClusterID: parsed.ClusterID, Scope: scope},
 		out:    make(chan Update, 1)}
 	drops := make(chan DropReason, 1)
@@ -59,7 +58,6 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 type queryWatch struct {
 	builder  refresh.SnapshotBuilder
 	changes  *Subscription
-	timeout  time.Duration
 	target   Update
 	out      chan Update
 	sequence uint64
@@ -84,16 +82,15 @@ func (q *queryWatch) read(ctx context.Context) <-chan pageAnswer {
 	}
 	ch := make(chan pageAnswer, 1)
 	go func() {
-		request, cancel := context.WithTimeout(ctx, q.timeout)
-		defer cancel()
-		result, err := q.builder.Build(request, q.target.Domain, q.target.Scope)
+		result, err := refresh.ReadAcrossClusterChange(ctx, func() (*refresh.Snapshot, error) {
+			return q.builder.Build(ctx, q.target.Domain, q.target.Scope)
+		})
 		ch <- pageAnswer{result, err}
 	}()
 	return ch
 }
 
 func (q *queryWatch) run(ctx context.Context) {
-	var retry <-chan time.Time
 	answer := q.read(ctx)
 	ctx = refresh.WithCachePolicy(ctx, false)
 	for {
@@ -103,34 +100,52 @@ func (q *queryWatch) run(ctx context.Context) {
 		case <-q.changes.Drops:
 			return
 		case result := <-answer:
-			answer = nil
-			retry = q.publish(result)
-		case <-retry:
-			retry = nil
-			answer = q.read(ctx)
-		case _, ok := <-whenIdle(q.changes.Updates, answer):
-			if !ok {
+			if ctx.Err() != nil {
 				return
 			}
-			retry = nil
-			// Each result replaces the entire page, so a burst costs one read.
-			q.drain()
-			// Source changes cannot restore access. A deliberate refresh or a
-			// new permission generation must admit this reader again.
-			if !q.denied {
-				answer = q.read(ctx)
+			retry := q.publish(result)
+			if !q.waitForRead(ctx, retry) {
+				return
 			}
 		}
+		// Drain before starting the read. Changes during it remain queued
+		// and trigger a trailing read even when the source then goes quiet.
+		q.drain()
+		answer = q.read(ctx)
 	}
 }
 
-// Leave signals queued during the read so one that overtakes the build
-// always triggers a follow-up. The manager turns overflow into a reset.
-func whenIdle[T any](input <-chan T, reading <-chan pageAnswer) <-chan T {
-	if reading != nil {
-		return nil
+// A fixed window from the first change limits rebuilds without starving a
+// busy page. Initial reads, periodic ticks and scheduled retries need no delay.
+const queryBatchWindow = 150 * time.Millisecond
+
+func (q *queryWatch) waitForRead(ctx context.Context, retry <-chan time.Time) bool {
+	var batch <-chan time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-q.changes.Drops:
+			return false
+		case <-retry:
+			return true
+		case <-batch:
+			return true
+		case change, ok := <-q.changes.Updates:
+			switch {
+			case !ok:
+				return false
+			case q.denied:
+				// Only an explicit refresh or a new access generation can
+				// admit this reader again.
+				continue
+			case change.Type == streammux.MessageTypePoll:
+				return true
+			case batch == nil:
+				batch = time.After(queryBatchWindow)
+			}
+		}
 	}
-	return input
 }
 
 func (q *queryWatch) drain() {

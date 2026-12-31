@@ -2,9 +2,13 @@ package domainpermissions
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 )
 
@@ -59,6 +63,17 @@ func (a AllowedResources) UnconfirmedInNamespace(group, resource, namespace stri
 		key += "@" + namespace
 	}
 	return a[key+"?"]
+}
+
+// HasUnconfirmed reports whether a partial result needs another review even
+// when its readable sources never change.
+func (a AllowedResources) HasUnconfirmed() bool {
+	for key, pending := range a {
+		if pending && strings.HasSuffix(key, "?") {
+			return true
+		}
+	}
+	return false
 }
 
 // WithAllowedResources stores the per-resource runtime permission decision for
@@ -220,22 +235,45 @@ func evaluatePolicy(ctx context.Context, policy Policy, checker *permissions.Che
 	}, nil
 }
 
+type resourceReview struct {
+	grants  AllowedResources
+	allowed bool
+	err     error
+}
+
+// Independent sources share the request deadline. Keep their outcomes separate
+// until all checks finish so one failed review never cancels a readable sibling.
+func reviewSources(ctx context.Context, checker *permissions.Checker, policy Policy) []resourceReview {
+	results := make([]resourceReview, len(policy.Runtime))
+	var group errgroup.Group
+	group.SetLimit(permissions.ReviewConcurrency)
+	for i, req := range policy.Runtime {
+		group.Go(func() error {
+			grants := make(AllowedResources)
+			allowed, err := grants.check(ctx, checker, req, policy.Partitions)
+			grants[permissions.ResourceKey(req.Group, req.Resource)] = allowed
+			results[i] = resourceReview{grants, allowed, err}
+			return nil
+		})
+	}
+	group.Wait()
+	return results
+}
+
 func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, bool, error) {
 	allowedResources := make(AllowedResources, len(policy.Runtime))
 	var reviewErr error
 	anyAllowed, allAllowed := false, true
-	for _, req := range policy.Runtime {
-		allowed, err := allowedResources.check(ctx, checker, req, policy.Partitions)
-		key := permissions.ResourceKey(req.Group, req.Resource)
-		if err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
-			return nil, false, err
+	for _, result := range reviewSources(ctx, checker, policy) {
+		if result.err != nil && (policy.Mode == ModeAll || ctx.Err() != nil) {
+			return nil, false, result.err
 		}
-		if err != nil {
-			reviewErr = err
+		if result.err != nil {
+			reviewErr = result.err
 		}
-		allowedResources[key] = allowed
-		anyAllowed = anyAllowed || allowed
-		allAllowed = allAllowed && allowed
+		maps.Copy(allowedResources, result.grants)
+		anyAllowed = anyAllowed || result.allowed
+		allAllowed = allAllowed && result.allowed
 	}
 	recordOptionalResources(ctx, checker, policy, allowedResources)
 	switch policy.Mode {
@@ -269,7 +307,7 @@ func (a AllowedResources) check(ctx context.Context, checker *permissions.Checke
 	} else {
 		decision, err = checker.Can(ctx, req.Group, req.Resource, req.Verb)
 	}
-	if err != nil {
+	if !errorstatus.ClusterAnswered(err) {
 		a[permissions.ResourceKey(req.Group, req.Resource)+"?"] = true
 		return false, err
 	}

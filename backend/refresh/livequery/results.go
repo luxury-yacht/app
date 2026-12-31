@@ -19,6 +19,7 @@ const maxResults = 128
 type Request struct {
 	Domain, Scope     string
 	Access, Readiness string
+	PendingAccess     bool
 }
 
 type version struct {
@@ -108,7 +109,7 @@ func (e *Engine) detach(plan flightKey) {
 func (e *Engine) Read(ctx context.Context, r Request, ttl time.Duration, build func(context.Context) (*refresh.Snapshot, error), admit func(*refresh.Snapshot) bool) (*refresh.Snapshot, error) {
 	plan := e.plan(ctx, r)
 	defer e.detach(plan)
-	if domain.BypassesSnapshotCache(r.Domain) {
+	if r.PendingAccess || domain.BypassesSnapshotCache(r.Domain) {
 		ttl = 0
 	}
 	if cached := e.cached(plan, ttl); cached != nil {

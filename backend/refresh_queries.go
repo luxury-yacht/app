@@ -7,6 +7,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/streammux"
 )
 
@@ -23,7 +24,7 @@ func (c *RefreshCoordinator) ReadSnapshot(ctx context.Context, name string, scop
 	if aggregates == nil || aggregates.snapshot == nil {
 		return nil, errorstatus.RefreshUnavailable(errors.New(refreshSubsystemUnavailableMessage))
 	}
-	return aggregates.snapshot.Build(ctx, name, scope.String())
+	return aggregates.snapshot.Build(livequery.WithReadTimeout(ctx, name), name, scope.String())
 }
 
 // WatchQuery delivers the first complete answer and every subsequent replacement.

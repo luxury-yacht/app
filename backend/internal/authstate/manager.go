@@ -177,26 +177,12 @@ func (m *Manager) IsValid() bool {
 	return m.state == StateValid
 }
 
-// ReportFailure reports an authentication failure described only by a reason
-// string. Callers with a classified credential error should use
-// ReportFailureDiagnostic to carry the typed fields.
-func (m *Manager) ReportFailure(reason string) {
-	m.ReportFailureDiagnostic(FailureDiagnostic{Reason: reason})
-}
-
-// ReportFailureDiagnostic reports an authentication failure with a typed
-// diagnostic. If already in StateInvalid or StateRecovering, this call is ignored
-// (idempotent). If MaxAttempts > 0, recovery is triggered automatically.
-func (m *Manager) ReportFailureDiagnostic(diag FailureDiagnostic) {
-	m.reportFailureDiagnostic(diag, nil)
-}
-
 func (m *Manager) reportFailureDiagnostic(diag FailureDiagnostic, source *ClientTransport) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	// Idempotent: ignore if not in valid state
-	if m.stopped || m.state != StateValid || (source != nil && source.retired.Load()) {
+	if m.stopped || m.state != StateValid || source.retired.Load() {
 		return
 	}
 
@@ -493,7 +479,7 @@ func (m *Manager) getBackoffDelay(attempt int) time.Duration {
 // testRecovery runs the recovery test function. The function pointer is
 // snapshotted under the lock because SetRecoveryTest can swap it concurrently,
 // then invoked outside the lock: the probe does network I/O and may re-enter the
-// manager via the auth-aware transport (ReportFailure takes m.mu),
+// manager via the auth-aware transport (reportFailureDiagnostic takes m.mu),
 // so holding the lock across the call would self-deadlock.
 func (m *Manager) testRecovery() error {
 	m.mu.RLock()

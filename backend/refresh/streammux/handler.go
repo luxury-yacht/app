@@ -133,7 +133,7 @@ type session struct {
 	deliveryMu sync.Mutex // Orders replacement ACKs after the old subscription's final delivery.
 	mu         sync.Mutex
 	subs       map[string]*sessionSubscription
-	outgoing   chan ServerMessage
+	outgoing   chan *ServerMessage
 	done       chan struct{}
 	closeOnce  sync.Once
 
@@ -146,6 +146,7 @@ type sessionSubscription struct {
 	sub           *Subscription
 	clusterID     string
 	clusterName   string
+	pending       *ServerMessage // Unsent page in the writer queue, protected by session.mu.
 }
 
 func newSession(conn Conn, cfg Config) *session {
@@ -153,7 +154,7 @@ func newSession(conn Conn, cfg Config) *session {
 		conn:     conn,
 		config:   cfg,
 		subs:     make(map[string]*sessionSubscription),
-		outgoing: make(chan ServerMessage, config.StreamMuxOutgoingBufferSize),
+		outgoing: make(chan *ServerMessage, config.StreamMuxOutgoingBufferSize),
 		done:     make(chan struct{}),
 	}
 }
@@ -190,7 +191,7 @@ func (s *session) invalidateClusterSubscriptions(clusterID string) {
 	retired := make(map[string]*sessionSubscription)
 	for key, entry := range s.subs {
 		if entry.clusterID == clusterID {
-			delete(s.subs, key)
+			s.detachLocked(key)
 			retired[key] = entry
 		}
 	}
@@ -236,7 +237,7 @@ func (s *session) storeSubscription(key string, sub *Subscription, clusterID, cl
 		sub.Cancel()
 		return nil
 	}
-	if existing := s.subs[key]; existing != nil {
+	if existing := s.detachLocked(key); existing != nil {
 		existing.sub.Cancel()
 	}
 	entry := &sessionSubscription{
@@ -245,6 +246,17 @@ func (s *session) storeSubscription(key string, sub *Subscription, clusterID, cl
 		clusterName: clusterName,
 	}
 	s.subs[key] = entry
+	return entry
+}
+
+func (s *session) detachLocked(key string) *sessionSubscription {
+	entry := s.subs[key]
+	delete(s.subs, key)
+	if entry != nil && entry.pending != nil {
+		// Release a queued snapshot even when the writer is blocked on a peer.
+		entry.pending.Result = nil
+		entry.pending = nil
+	}
 	return entry
 }
 
@@ -303,7 +315,7 @@ func (s *session) deliverSubscriptionMessage(key string, entry *sessionSubscript
 	s.mu.Lock()
 	current := s.subs[key] == entry
 	if current && terminal {
-		delete(s.subs, key)
+		s.detachLocked(key)
 	}
 	s.mu.Unlock()
 	if !current {
@@ -332,11 +344,55 @@ func (s *session) deliverSubscriptionMessage(key string, entry *sessionSubscript
 
 func (s *session) enqueue(msg ServerMessage) {
 	msg = s.prepareOutgoingMessage(msg)
+	if isPageUpdate(msg.Type) && s.replacePending(&msg) {
+		return
+	}
 	select {
-	case s.outgoing <- msg:
+	case s.outgoing <- &msg:
 	default:
 		s.handleBackpressure(msg)
 	}
+}
+
+func isPageUpdate(kind MessageType) bool {
+	return kind == MessageTypeResult || kind == MessageTypePending
+}
+
+// Reserve one queue position per watch. A complete page supersedes an unsent
+// page or recovery notice, keeping the opening request's correlation ID.
+func (s *session) replacePending(msg *ServerMessage) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.subs[msg.QueryID]
+	if entry == nil {
+		return true
+	}
+	if entry.pending == nil {
+		entry.pending = msg
+		return false
+	}
+	if msg.Type == MessageTypeResult {
+		if msg.CorrelationID == "" {
+			msg.CorrelationID = entry.pending.CorrelationID
+		}
+		*entry.pending = *msg
+	}
+	return true
+}
+
+// Copy the page under the lock before entering a potentially blocking send.
+// A reused query ID must never take a retired subscription's queue position.
+func (s *session) takeMessage(queued *ServerMessage) (ServerMessage, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if isPageUpdate(queued.Type) {
+		entry := s.subs[queued.QueryID]
+		if entry == nil || entry.pending != queued {
+			return ServerMessage{}, false
+		}
+		entry.pending = nil
+	}
+	return *queued, true
 }
 
 func (s *session) prepareOutgoingMessage(msg ServerMessage) ServerMessage {
@@ -375,7 +431,11 @@ func (s *session) writeLoop() {
 		select {
 		case <-s.done:
 			return
-		case msg := <-s.outgoing:
+		case queued := <-s.outgoing:
+			msg, ok := s.takeMessage(queued)
+			if !ok {
+				continue
+			}
 			if err := s.writeMessage(msg); err != nil {
 				return
 			}

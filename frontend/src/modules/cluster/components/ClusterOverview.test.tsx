@@ -20,7 +20,7 @@ import { describePricingIssue } from '@core/settings/costDisplay';
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { getTabbableElements } from '@shared/components/modals/getTabbableElements';
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { backend, objectcatalog } from '@/core/backend-api/models';
 import { makeClusterOverviewSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -223,10 +223,6 @@ const ranking = (name: string) => {
 
 beforeEach(() => {
   dev = openCluster('dev');
-});
-
-afterEach(() => {
-  vi.useRealTimers();
 });
 
 describe('ClusterOverview', () => {
@@ -880,7 +876,6 @@ describe('ClusterOverview', () => {
     });
 
     it('keeps the focused row through a refresh and recovers when rows disappear', async () => {
-      vi.useFakeTimers();
       serveOverview(dev, { recentEvents: ['first', 'last'].map(warning) });
       view = await app.mountApp();
       // New warnings arrive: the overview rings its metric clock and is read again.
@@ -888,8 +883,6 @@ describe('ClusterOverview', () => {
         serveOverview(dev, { recentEvents: ids.map(warning) });
         await act(async () => {
           app.streams.ring('cluster-overview', overviewScope(dev), 'metric', version);
-          // Signals apply after the stream's coalescing window (resourceStreamManager.ts).
-          await vi.advanceTimersByTimeAsync(200);
         });
         await app.settle();
       };
@@ -910,7 +903,6 @@ describe('ClusterOverview', () => {
     });
 
     it('leaves focus where the user moved it when the list refreshes', async () => {
-      vi.useFakeTimers();
       serveOverview(dev, { recentEvents: ['first', 'last'].map(warning) });
       view = await app.mountApp();
       await act(async () => rows()[0]?.focus());
@@ -921,7 +913,6 @@ describe('ClusterOverview', () => {
       serveOverview(dev, { recentEvents: [warning('last')] });
       await act(async () => {
         app.streams.ring('cluster-overview', overviewScope(dev), 'metric', 'v2');
-        await vi.advanceTimersByTimeAsync(200);
       });
       await app.settle();
 

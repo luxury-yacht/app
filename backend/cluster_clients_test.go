@@ -121,7 +121,7 @@ func TestAuthFailureDuringGatewayDiscoveryUsesSelectedKubeconfigProbe(t *testing
 	observed := make(chan authstate.State, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api" {
-			manager.ReportFailure("expired credentials")
+			reportTestAuthFailure(manager, "expired credentials")
 			select {
 			case verdict := <-settled:
 				observed <- verdict
@@ -274,7 +274,7 @@ func TestBuildClusterClientsWithManagerLeavesReusedManagerRunningOnError(t *test
 	// The manager's recovery machinery must still be alive: a failure must
 	// recover to valid via the always-succeeding RecoveryTest. A shut-down
 	// manager would stay stuck in recovering.
-	mgr.ReportFailure("test failure")
+	reportTestAuthFailure(mgr, "test failure")
 	require.Eventually(t, func() bool {
 		return mgr.IsValid()
 	}, time.Second, 5*time.Millisecond, "reused manager must not be shut down by a failed build")

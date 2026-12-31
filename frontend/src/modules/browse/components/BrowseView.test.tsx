@@ -725,7 +725,8 @@ describe('BrowseView', () => {
       expect(rowNames()).toContain('widgets.example.com');
 
       await clickLabelled('Previous page');
-      expect(lastPageQuery().get('continue')).toBe('0');
+      expect(lastPageQuery().has('continue')).toBe(false);
+      expect(rowNames()[0]).toBe('widgets.example.com.au25');
       expect(rowNames()).not.toContain('widgets.example.com');
     });
 

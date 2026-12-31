@@ -250,7 +250,6 @@ const ringCatalog = async () => {
       'catalog',
       `catalog:${doorbell}`
     );
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
@@ -508,6 +507,52 @@ describe('useBrowseCatalog queries', () => {
 });
 
 describe('useBrowseCatalog loading and scope switches', () => {
+  it('offers the retained filter choices immediately on return until metadata is refreshed', async () => {
+    catalog.items = [item('a'), item('b', { kind: 'Deployment' })];
+    await show({ kinds: ['Pod'] });
+    await view.show(null);
+    catalog.hold = () => true;
+    await show({ kinds: ['Pod'] });
+    expect(catalogNow().filterOptions.kinds).toEqual(['Deployment', 'Pod']);
+    catalog.items = [item('new')];
+    await releaseHeld();
+    expect(catalogNow().filterOptions.kinds).toEqual(['Pod']);
+  });
+
+  it('finishes the requested cursor page when pausing cancels its first delivery', async () => {
+    catalog.items = ['a', 'b', 'old'].map((name) => item(name));
+    await show();
+    catalog.asOfRequest = true;
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().isRequestingMore).toBe(true);
+    catalog.hold = null;
+    catalog.items[2] = item('new');
+    await run(() => setAutoRefresh(false));
+    expect(names()).toEqual(['new']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(catalogNow().isRequestingMore).toBe(false);
+    await releaseHeld();
+    expect(names()).toEqual(['new']);
+  });
+
+  it('recovers on the visible page after losing the connection during navigation', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    await run(() => app.streams.disconnect());
+    expect(catalogNow().error).toBeTruthy();
+    expect(catalogNow().isRequestingMore).toBe(false);
+    await releaseHeld();
+    catalog.items[0] = item('new');
+    await act(async () => vi.advanceTimersByTimeAsync(6_000));
+    await app.settle();
+    expect(names()).toEqual(['new', 'b']);
+    expect(catalogNow().error).toBeNull();
+  });
+
   it('stays quiet while refreshing after the first load, and only a final result empties the page', async () => {
     vi.useFakeTimers();
     catalog.items = [item('pod-a')];
@@ -791,6 +836,46 @@ describe('useBrowseCatalog doorbells', () => {
 });
 
 describe('useBrowseCatalog paging', () => {
+  it('keeps page one live at the start of the list after navigating back from page two', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    await run(() => catalogNow().handleLoadPrevious());
+    // A keyset cursor still starts at a, even after an earlier object arrives.
+    catalog.override = (query) =>
+      query.get('continue') === '0' ? { items: [item('a'), item('b')], total: 4 } : undefined;
+    catalog.items.unshift(item('0'));
+    await ringCatalog();
+    expect(names()).toEqual(['0', 'a']);
+    expect(catalogNow().pageIndex).toBe(1);
+  });
+
+  it.each(['next', 'previous'])(
+    'keeps the visible page live after a failed %s',
+    async (direction) => {
+      vi.useFakeTimers();
+      catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+      await show();
+      await run(() => catalogNow().handleLoadMore());
+      catalog.override = (query) =>
+        query.get('limit') !== '1' && query.get('continue') !== '2'
+          ? makeErrorStatus('InternalError')
+          : undefined;
+      await run(() =>
+        direction === 'next' ? catalogNow().handleLoadMore() : catalogNow().handleLoadPrevious()
+      );
+      expect(catalogNow().error).toBeTruthy();
+      app.errors.take(() => true);
+      catalog.override = null;
+      catalog.items[2] = item('updated');
+      await ringCatalog();
+      expect(catalogNow().pageIndex).toBe(2);
+      expect(names()).toEqual(['updated', 'd']);
+      expect(catalogNow().error).toBeNull();
+    }
+  );
+
   it('replaces the row window with each next and previous cursor page', async () => {
     catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
     await show();

@@ -106,7 +106,7 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	})
 	// Force auth manager into invalid state by reporting a failure.
 	// With MaxAttempts=0, this immediately transitions to StateInvalid.
-	authMgrA.ReportFailure("test auth failure")
+	reportTestAuthFailure(authMgrA, "test auth failure")
 
 	// Set up cluster A as having auth failure (no subsystem, auth manager in failed state).
 	// Set up cluster B as a healthy cluster that we're trying to add.

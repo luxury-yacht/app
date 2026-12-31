@@ -232,7 +232,7 @@ class WorkspaceClient {
     });
   }
 
-  async flush() {
+  async flush(purpose: WorkspaceFlush) {
     // A tab can open or a table can schedule another save while a previous
     // edit is in flight. Drain both before capturing the cursor.
     await untilSettled(() => this.admission);
@@ -242,7 +242,9 @@ class WorkspaceClient {
       return this.tail;
     };
     await untilSettled(publishPending);
-    if (this.failed) {
+    // A close discards this window's checkpoint. A failed metadata edit
+    // has already been reported and must not veto closing a tab or quitting.
+    if (this.failed && purpose === 'checkpoint') {
       await this.enqueue(() => this.metadata({}, []));
       await untilSettled(publishPending);
     }
@@ -261,11 +263,12 @@ export async function attachWorkspaceCheckpoint(
   page: number
 ) {
   const state = window.state;
+  const source = window.namedRestore ? 'named' : 'window';
   if (state?.globalTables) {
-    await restoreWorkspaceTableState(globals, JSON.parse(state.globalTables));
+    await restoreWorkspaceTableState(globals, JSON.parse(state.globalTables), source);
   }
   for (const item of state?.tables ?? []) {
-    await restoreSavedClusterTableState(item.clusterId, JSON.parse(item.entries));
+    await restoreSavedClusterTableState(item.clusterId, JSON.parse(item.entries), source);
   }
   workspaceViews.initialize(state?.views ? hydrate(state.views) : undefined);
   const attached = new WorkspaceClient(window.windowName, page, state);
@@ -293,8 +296,10 @@ export function captureWorkspaceCheckpoint() {
   return client.capture();
 }
 export const takeRestoredPanels = (clusterId: string) => client?.takePanels(clusterId);
-export async function flushWorkspace() {
-  await client?.flush();
+export type WorkspaceFlush = 'checkpoint' | 'close';
+
+export async function flushWorkspace(purpose: WorkspaceFlush = 'checkpoint') {
+  await client?.flush(purpose);
 }
 export function dockedPublication(windowName: string, groups: panelwindow.WorkspaceGroup[]) {
   const writer = client;

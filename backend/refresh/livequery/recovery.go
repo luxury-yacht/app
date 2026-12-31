@@ -10,7 +10,7 @@ import (
 )
 
 // Preserve the original status for permission handling, diagnostics and
-// errors.Is, while telling the API a live lease owns the next read.
+// errors.Is, while telling the watcher a live lease owns the next read.
 type scheduledError struct{ error }
 
 func (s scheduledError) Unwrap() error { return s.error }
@@ -42,18 +42,28 @@ func (e *Engine) settled(v version, err error) error {
 	if obs == nil || errors.Is(err, context.Canceled) {
 		return err
 	}
-	failed := err != nil && Recoverable(err)
+	// A partial page is publishable, but its unanswered reviews have no
+	// source signal of their own. Reuse the selector's retry and backoff.
+	retryNeeded := err == nil && v.PendingAccess || err != nil && Recoverable(err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.current(v) {
 		return err
 	}
-	if !failed {
+	if !retryNeeded {
 		if obs.retry != nil && obs.retry.timer == nil {
 			obs.retry = nil
 		}
 		return err
 	}
+	e.scheduleRetryLocked(obs)
+	if err != nil {
+		return scheduledError{err}
+	}
+	return nil
+}
+
+func (e *Engine) scheduleRetryLocked(obs *Observation) {
 	if obs.retry == nil {
 		obs.retry = &recovery{}
 	}
@@ -62,7 +72,6 @@ func (e *Engine) settled(v version, err error) error {
 		retry.delay = min(time.Minute, max(time.Second, retry.delay*2))
 		retry.timer = obs.delivery.After(retry.delay, func() { e.retryDue(obs, retry) })
 	}
-	return scheduledError{err}
 }
 
 func (obs *Observation) stopRetry() {

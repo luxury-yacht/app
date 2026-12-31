@@ -3,12 +3,14 @@ package resourcestream
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/streammux"
@@ -20,6 +22,119 @@ type watchBuilder func(context.Context, string, string) (*refresh.Snapshot, erro
 
 func (f watchBuilder) Build(ctx context.Context, d, s string) (*refresh.Snapshot, error) {
 	return f(ctx, d, s)
+}
+
+func TestQueryBatchesBusyTableChangesWithoutStarvingTheLastPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c"}, nil)
+		defer m.Stop()
+		var calls, version atomic.Int32
+		builder := watchBuilder(func(_ context.Context, d, s string) (*refresh.Snapshot, error) {
+			calls.Add(1)
+			return &refresh.Snapshot{Domain: d, Scope: s, Payload: version.Load()}, nil
+		})
+		sub, err := m.WatchQuery(t.Context(), builder, "nodes", "c|?limit=20")
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, int32(0), (<-sub.Updates).Result.Payload)
+		change := func() {
+			version.Add(1)
+			m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+			synctest.Wait()
+		}
+		for range 2 {
+			before := calls.Load()
+			for range 15 {
+				change()
+				require.Equal(t, before, calls.Load(), "each event rebuilt the full page")
+				time.Sleep(10 * time.Millisecond)
+			}
+			synctest.Wait()
+			require.Equal(t, before+1, calls.Load())
+			require.Equal(t, version.Load(), (<-sub.Updates).Result.Payload)
+		}
+		change()
+		sub.Cancel()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(3), calls.Load(), "released table rebuilt a pending batch")
+	})
+}
+
+type settlingFeed struct {
+	refresh.FeedHub
+	readyAt time.Time
+}
+
+func (f settlingFeed) HasSynced(context.Context) bool { return !time.Now().Before(f.readyAt) }
+
+func TestQueryWaitsForInitialSyncBeforeChargingTheReadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := domain.New()
+		var calls atomic.Int32
+		require.NoError(t, registry.Register(refresh.DomainConfig{
+			Name: "nodes",
+			BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+				if calls.Add(1) == 1 {
+					return &refresh.Snapshot{Domain: "nodes", Scope: scope, Payload: "ready"}, nil
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}))
+		meta := snapshot.ClusterMeta{ClusterID: "c"}
+		service := snapshot.NewServiceWithPermissions(registry, nil, meta, nil).
+			WithFeedHub(settlingFeed{readyAt: time.Now().Add(16 * time.Second)})
+		m := NewManager(nil, nil, meta, service.Queries)
+		defer m.Stop()
+		sub, err := m.WatchQuery(t.Context(), service, "nodes", "c|")
+		require.NoError(t, err)
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		require.Empty(t, sub.Updates, "timed out before the feed's sync gate settled")
+		require.Zero(t, calls.Load())
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		require.Equal(t, "ready", (<-sub.Updates).Result.Payload)
+		m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+		time.Sleep(10*time.Second + 150*time.Millisecond)
+		synctest.Wait()
+		require.Len(t, sub.Updates, 1, "a blocked build must still time out")
+		require.Equal(t, errorstatus.ReasonDeadlineExceeded, (<-sub.Updates).ErrorDetails.Reason)
+	})
+}
+
+func TestCoolingDuringAReadDeliversTheRetainedPageWithoutACancellationFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := domain.New()
+		calls := 0
+		require.NoError(t, registry.Register(refresh.DomainConfig{
+			Name: "nodes",
+			BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+				calls++
+				if calls == 1 {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return &refresh.Snapshot{Domain: "nodes", Scope: scope, Payload: "retained"}, nil
+			},
+		}))
+		meta := snapshot.ClusterMeta{ClusterID: "c"}
+		service := snapshot.NewServiceWithPermissions(registry, nil, meta, nil)
+		m := NewManager(nil, nil, meta, service.Queries)
+		defer m.Stop()
+		sub, err := m.WatchQuery(t.Context(), service, "nodes", "c|")
+		require.NoError(t, err)
+		synctest.Wait()
+		require.Equal(t, 1, calls)
+		service.CancelInFlight()
+		m.StopProducers()
+		synctest.Wait()
+		msg := <-sub.Updates
+		require.Nil(t, msg.ErrorDetails)
+		require.Equal(t, "1", msg.Sequence)
+		require.Equal(t, "retained", msg.Result.Payload)
+	})
 }
 
 func TestDiagnosticsCountExactPagesAcrossSharedSelectorsUntilEachLeaseEnds(t *testing.T) {
@@ -73,6 +188,7 @@ func TestQueryDeliversCurrentPageEvenWhenChangeRacesFirstRead(t *testing.T) {
 		require.Error(t, err)
 		sub, err := m.WatchQuery(t.Context(), builder, "nodes", scope)
 		require.NoError(t, err)
+		time.Sleep(queryBatchWindow)
 		synctest.Wait()
 		msg := <-sub.Updates
 		require.Equal(t, streammux.MessageTypeResult, msg.Type)
@@ -80,6 +196,7 @@ func TestQueryDeliversCurrentPageEvenWhenChangeRacesFirstRead(t *testing.T) {
 		require.Equal(t, 2, msg.Result.Payload)
 		require.Empty(t, sub.Updates)
 		m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+		time.Sleep(queryBatchWindow)
 		synctest.Wait()
 		next := <-sub.Updates
 		require.NotEqual(t, msg.Sequence, next.Sequence)
@@ -116,6 +233,7 @@ func TestQueryRetriesBeforeReadinessAndCancelsBlockedPageOnRetirement(t *testing
 		synctest.Wait()
 		require.Equal(t, "ready", (<-sub.Updates).Result.Payload)
 		m.Ring(doorbell.Change{Domain: "namespaces", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+		time.Sleep(queryBatchWindow)
 		synctest.Wait()
 		m.Stop()
 		synctest.Wait()
@@ -144,6 +262,7 @@ func TestQueryDenialStaysSettledUntilAnExplicitRead(t *testing.T) {
 		require.Equal(t, errorstatus.ReasonForbidden, (<-sub.Updates).ErrorDetails.Reason)
 		changed := func() {
 			m.Ring(doorbell.Change{Domain: "nodes", Target: doorbell.Subscribed(), Source: doorbell.SourceObject})
+			time.Sleep(queryBatchWindow)
 			synctest.Wait()
 		}
 		changed()

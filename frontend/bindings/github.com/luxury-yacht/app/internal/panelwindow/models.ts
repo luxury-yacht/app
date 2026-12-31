@@ -420,6 +420,7 @@ export interface WorkspaceCursor {
 }
 
 export interface WorkspaceDescriptor {
+    "namedRestore"?: boolean;
     "state"?: WorkspaceRevision | null;
     "windowName": string;
 }

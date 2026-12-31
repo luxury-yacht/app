@@ -71,7 +71,9 @@ Rules:
   selection queue ([multi-cluster](multi-cluster.md#open-and-selection-ordering)), and
   never cancel the client construction that produced them. Before teardown or
   recovery, auth callbacks check that the installed clients still use the
-  manager that issued the callback.
+  manager that issued the callback. Publishing an authentication failure
+  also checks the session under the same lock as the lifecycle update.
+  A late callback cannot recreate a closed session.
 - client-go drops a credential helper's stderr. The desktop's exec wrapper forwards it and
   hands back only a recognized diagnostic kind, never provider output or credentials,
   through a private per-cluster file. The file's identity stays the same for the process,

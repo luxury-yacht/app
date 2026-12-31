@@ -242,6 +242,35 @@ describe('switching tabs', () => {
     expect(clusterReadiness.isServiceable(id('beta'))).toBe(true);
   });
 
+  it('does not reintroduce a removed search path’s tab when an older discovery finishes last', async () => {
+    await start(['alpha', 'beta']);
+    let releaseEarlier!: () => void;
+    const older = new Promise<void>((resolve) => {
+      releaseEarlier = resolve;
+    });
+    let first = true;
+    app.backend.answer('GetClusterWorkspaceStateForWindow', async () => {
+      const delayed = first;
+      first = false;
+      if (delayed) {
+        await older;
+      }
+      return {
+        selectedKubeconfigs: delayed ? sels('alpha', 'beta') : sels('beta'),
+        visibleClusterId: id('beta'),
+        clusters: {},
+      };
+    });
+    const loading = begin((owner) => owner.loadKubeconfigs(true));
+    await app.settle();
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+    releaseEarlier();
+    await finish(loading);
+    expect(kube().managedClusterIds).toEqual([id('beta')]);
+  });
+
   it('keeps this window’s active tab when the available kubeconfigs change', async () => {
     await start(['alpha', 'beta']);
     switchTo('beta');

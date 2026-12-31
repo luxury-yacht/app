@@ -134,6 +134,8 @@ describe('query subscription lifetime', () => {
     const [old] = previous.watches(alpha);
     const pending = manager.wait(domain, alpha);
     previous.onclose?.();
+    expect(receive).toHaveBeenCalledWith(domain, alpha, { disconnected: expect.any(String) });
+    receive.mockClear();
     manager.stop(domain, beta);
     await vi.advanceTimersByTimeAsync(2000);
     expect(sockets).toHaveLength(2);

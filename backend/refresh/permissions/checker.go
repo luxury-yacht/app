@@ -16,14 +16,9 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/internal/k8sretry"
 )
-
-// ListWatchChecker gates reflector access based on RBAC permissions.
-// Implementations return true only when the identity can both list and watch the resource.
-type ListWatchChecker interface {
-	CanListWatch(group, resource string) bool
-}
 
 // AccessReviewFunc issues a SelfSubjectAccessReview for the specified resource
 // verb. namespace scopes the review to one namespace; empty means
@@ -117,6 +112,9 @@ func NewChecker(client kubernetes.Interface, clusterID string, ttl time.Duration
 		}
 		if resp == nil {
 			return false, fmt.Errorf("permission review returned no response")
+		}
+		if !resp.Status.Allowed && resp.Status.EvaluationError != "" {
+			return false, fmt.Errorf("permission review could not be evaluated")
 		}
 		return resp.Status.Allowed, nil
 	}
@@ -302,8 +300,9 @@ func (c *Checker) ScopedRead(ctx context.Context, group, resource string, access
 			decision, err := c.ConfirmRead(ctx, group, resource, ns, access)
 			mu.Lock()
 			defer mu.Unlock()
-			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: err == nil}
-			if err != nil && firstErr == nil {
+			confirmed := errorstatus.ClusterAnswered(err)
+			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: confirmed}
+			if !confirmed && firstErr == nil {
 				firstErr = err
 			}
 		})
@@ -428,17 +427,6 @@ func ensureContext(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.Background()
-}
-
-// CanListWatch reports whether the identity can both list and watch the resource.
-func (c *Checker) CanListWatch(group, resource string) bool {
-	if c == nil {
-		return false
-	}
-	decision, err := checkAnyNamespace(c.scopeFor(group, resource), func(namespace string) (Decision, error) {
-		return c.ConfirmRead(context.Background(), group, resource, namespace, PartitionListWatch)
-	})
-	return err == nil && decision.Allowed
 }
 
 func isTransientPermissionError(err error) bool {

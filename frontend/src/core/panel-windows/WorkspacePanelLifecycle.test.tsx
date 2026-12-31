@@ -13,6 +13,7 @@
 import { act, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { beforeEach, expect, it } from 'vitest';
+import { restoreWindowClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   installAppStateHarness,
@@ -397,3 +398,36 @@ it('ignores quit requests and settlements addressed to another window', async ()
 
   expect(editButton().textContent).toBe('0');
 });
+
+it.each(['tab', 'window', 'quit'] as const)(
+  'allows %s close after a tab-order checkpoint is rejected',
+  async (action) => {
+    const rejected = new Error('workspace membership changed');
+    app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+      if (edit.order?.includes(production.clusterId)) {
+        throw rejected;
+      }
+      return edit.sequence;
+    });
+    await act(async () => restoreWindowClusterTabOrder([staging.selection, production.selection]));
+    await app.settle();
+    expect(app.errors.take((record) => record.error === rejected).length).toBeGreaterThan(0);
+    if (action === 'tab') {
+      app.backend.answer('CloseClusterView', () => true);
+      await finish(closeProductionTab());
+      app.errors.take((record) => record.error === rejected);
+      expect(view.owners().kubeconfig.managedClusterIds).toEqual([staging.clusterId]);
+      expect(app.backend.calls('CloseClusterView')).toEqual([
+        [app.windowName, production.clusterId],
+      ]);
+    } else if (action === 'window') {
+      await emitToThisWindow('workspace-window:close-requested', { windowName: app.windowName });
+      expect(app.backend.calls('AcknowledgeWorkspaceWindowClose')).toEqual([[app.windowName]]);
+    } else {
+      await requestQuit();
+      expect(app.backend.calls('AcknowledgeApplicationQuitPreflight')).toEqual([
+        [app.windowName, 'quit-1', true],
+      ]);
+    }
+  }
+);

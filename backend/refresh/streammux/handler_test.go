@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
@@ -48,7 +49,7 @@ func (c *blockingConn) Close() error {
 
 func TestSessionBackpressureDisconnectsBeforeSilentlyLosingSignals(t *testing.T) {
 	s := newSession(stubConn{}, Config{Logger: applog.Noop, StreamName: "resources"})
-	s.outgoing = make(chan ServerMessage, 2)
+	s.outgoing = make(chan *ServerMessage, 2)
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "pods", Scope: "namespace:quiet", ClusterID: "cluster-a"})
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "nodes", Scope: "", ClusterID: "cluster-b"})
 	s.enqueue(ServerMessage{Type: MessageTypeModified, Domain: "nodes", Scope: "", ClusterID: "cluster-b"})
@@ -141,6 +142,70 @@ func (c *channelConn) SendJSON(value interface{}) error {
 func (c *channelConn) Close() error {
 	c.closeOnce.Do(func() { close(c.closed) })
 	return nil
+}
+
+func TestSlowWriterSendsOnlyTheLatestUnsentPagePerWatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := &channelConn{requests: make(chan ClientMessage), responses: make(chan ServerMessage), closed: make(chan struct{})}
+		updates := make(map[string]chan ServerMessage)
+		watch := func(_ context.Context, domain, scope string) (*Subscription, error) {
+			ch := make(chan ServerMessage)
+			updates[scope] = ch
+			return &Subscription{Domain: domain, Scope: scope, Updates: ch, Cancel: func() { close(ch) }}, nil
+		}
+		s := newSession(conn, Config{Logger: applog.Noop, WatchQuery: watch})
+		defer s.shutdown()
+		go s.run(t.Context())
+		open := func(id string) {
+			conn.requests <- ClientMessage{Type: MessageTypeWatch, Domain: "nodes", ClusterID: id, Scope: id + "|", QueryID: id, CorrelationID: "open-" + id}
+			synctest.Wait()
+		}
+		send := func(id, seq string) {
+			updates[id+"|"] <- ServerMessage{Type: MessageTypeResult, Sequence: seq, Result: &refresh.Snapshot{Payload: seq}}
+			synctest.Wait()
+		}
+		// Leave the writer blocked on the first ACK until all deliveries have arrived.
+		open("a")
+		open("b")
+		send("a", "1")
+		send("b", "1")
+		failed := errorstatus.Classify(context.DeadlineExceeded)
+		updates["a|"] <- ServerMessage{Type: MessageTypeResult, Sequence: "2", ErrorDetails: &failed}
+		updates["a|"] <- ServerMessage{Type: MessageTypePending}
+		send("a", "3")
+		for _, id := range []string{"a", "b"} {
+			ack := <-conn.responses
+			require.Equal(t, MessageTypeAck, ack.Type)
+			require.Equal(t, id, ack.QueryID)
+		}
+		for _, id := range []string{"a", "b"} {
+			msg := <-conn.responses
+			require.Equal(t, MessageTypeResult, msg.Type)
+			require.Equal(t, id, msg.QueryID)
+			require.Equal(t, "open-"+id, msg.CorrelationID)
+			require.Nil(t, msg.ErrorDetails)
+			require.Equal(t, map[string]string{"a": "3", "b": "1"}[id], msg.Result.Payload)
+		}
+		send("a", "4")
+		next := <-conn.responses
+		require.Equal(t, "4", next.Sequence)
+		require.Empty(t, next.CorrelationID)
+	})
+}
+
+func TestRetiringAClusterDiscardsItsPageAlreadyWaitingAtTheWriter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conn := &channelConn{responses: make(chan ServerMessage), closed: make(chan struct{})}
+		s := newSession(conn, Config{Logger: applog.Noop})
+		defer s.shutdown()
+		entry := s.storeSubscription("old", &Subscription{Domain: "nodes", Scope: "a|", Cancel: func() {}}, "a", "")
+		require.True(t, s.deliverSubscriptionMessage("old", entry, ServerMessage{Type: MessageTypeResult, Result: &refresh.Snapshot{Payload: "retired"}}, false))
+		s.invalidateClusterSubscriptions("a")
+		go s.writeLoop()
+		msg := <-conn.responses
+		require.Equal(t, MessageTypeComplete, msg.Type)
+		require.Equal(t, "old", msg.QueryID)
+	})
 }
 
 // A host can cancel its session while the peer is idle. In particular an
@@ -297,13 +362,12 @@ func TestInvalidCommandPreservesCorrelationAndCannotCreateAQuery(t *testing.T) {
 func TestWatchRequiresExactIdentityForOpeningAndCancelling(t *testing.T) {
 	const cluster = "prod,eu.yaml:ctx"
 	stopped := make(chan struct{})
+	updates := make(chan ServerMessage, 1)
 	watch := func(ctx context.Context, domain, scope string) (*Subscription, error) {
 		if domain != "nodes" {
 			return nil, errorstatus.NewPermissionDenied(domain, "core/pods")
 		}
-		updates := make(chan ServerMessage, 2)
 		updates <- ServerMessage{Type: MessageTypeResult, Sequence: "1", Result: &refresh.Snapshot{Domain: domain, Scope: scope}}
-		updates <- ServerMessage{Type: MessageTypeResult, Sequence: "2", Result: &refresh.Snapshot{Domain: domain, Scope: scope}}
 		return &Subscription{Domain: domain, Scope: scope, Updates: updates, Cancel: sync.OnceFunc(func() { close(stopped); close(updates) })}, nil
 	}
 	handler, err := NewHandler(Config{WatchQuery: watch, StreamName: "resources"})
@@ -339,6 +403,7 @@ func TestWatchRequiresExactIdentityForOpeningAndCancelling(t *testing.T) {
 		require.Equal(t, request.Scope, msg.Scope)
 		if msg.Sequence == "1" {
 			require.Equal(t, "first", msg.CorrelationID)
+			updates <- ServerMessage{Type: MessageTypeResult, Sequence: "2", Result: &refresh.Snapshot{Domain: request.Domain, Scope: request.Scope}}
 		} else {
 			require.Empty(t, msg.CorrelationID)
 		}

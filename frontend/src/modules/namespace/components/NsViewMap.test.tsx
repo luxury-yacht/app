@@ -16,10 +16,12 @@ import {
 } from '@modules/object-map/objectMapScope';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
 import type { ObjectMapReference, ObjectMapSnapshotPayload } from '@/core/refresh/types';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { type SnapshotRequest, snapshotResponse } from '@/test-utils/appState/transport';
@@ -120,6 +122,24 @@ afterEach(() => {
 });
 
 describe('NsViewMap', () => {
+  it('shows a paused map without reading until a manual refresh supplies its first graph', async () => {
+    app.startScreen(dev);
+    view = await app.mountApp();
+    await act(async () => setAutoRefresh(false));
+    await view.goTo({ namespace: 'team-a', view: 'map' });
+    expect(mapReads()).toEqual([]);
+    const paused = () => view.container.querySelector('[data-testid="namespace-map"] output');
+    expect(paused()).not.toBeNull();
+    app.snapshots.serve('object-map', mapScope(), mapPayload());
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(mapReads()).toContain(mapScope());
+    expect(paused()).toBeNull();
+    expect(view.container.querySelector('[data-testid="object-map"]')).not.toBeNull();
+  });
+
   it('shows loading, not the empty state, until the namespace’s first map arrives', async () => {
     const release = holdMapReads();
     await openMap();

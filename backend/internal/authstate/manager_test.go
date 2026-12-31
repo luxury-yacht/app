@@ -12,6 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func reportTestAuthFailure(m *Manager, reason string) {
+	m.NewClientTransport().ReportRequestFailure(errors.New(reason), FailureDiagnostic{Reason: reason})
+}
+
 func TestNewManagerStartsValid(t *testing.T) {
 	m := New(Config{})
 	defer m.Shutdown()
@@ -28,7 +32,7 @@ func TestManagerMarksWorkspaceSnapshotChanges(t *testing.T) {
 		},
 	})
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	require.Equal(t, 1, changes)
 }
@@ -53,7 +57,7 @@ func TestReportFailureTransitionsToInvalid(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	state, reason := m.State()
 	require.Equal(t, StateInvalid, state)
@@ -75,9 +79,9 @@ func TestReportFailureIsIdempotent(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("first")
-	m.ReportFailure("second")
-	m.ReportFailure("third")
+	reportTestAuthFailure(m, "first")
+	reportTestAuthFailure(m, "second")
+	reportTestAuthFailure(m, "third")
 
 	// Only first failure should trigger state change
 	require.Equal(t, int32(1), atomic.LoadInt32(&calls))
@@ -98,7 +102,7 @@ func TestRecoverySucceedsOnFirstAttempt(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	// Wait for recovery
 	time.Sleep(50 * time.Millisecond)
@@ -130,7 +134,7 @@ func TestRecoveryRetriesOnFailure(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	time.Sleep(50 * time.Millisecond)
 
@@ -174,7 +178,7 @@ func TestAuthFailuresSettleInvalidAndKeepProbing(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	require.Eventually(t, func() bool {
 		state, _ := m.State()
@@ -205,7 +209,7 @@ func TestRetryFromFailureNotificationPreservesRecoveryOrder(t *testing.T) {
 			},
 		})
 		defer manager.Shutdown()
-		manager.ReportFailure("credentials expired")
+		reportTestAuthFailure(manager, "credentials expired")
 		synctest.Wait()
 		require.Equal(t, []State{StateRecovering, StateValid}, delivered)
 		require.True(t, manager.IsValid())
@@ -230,7 +234,7 @@ func TestSupersededLoginCannotReplaceTheRetryVerdict(t *testing.T) {
 			ConnectivityRetryInterval: time.Hour,
 		})
 		defer manager.Shutdown()
-		manager.ReportFailure("credentials expired")
+		reportTestAuthFailure(manager, "credentials expired")
 		synctest.Wait()
 		manager.SetRecoveryTest(func() error { return context.DeadlineExceeded })
 		manager.TriggerRetry()
@@ -268,7 +272,7 @@ func TestTriggerRetryProbesImmediately(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 	require.Eventually(t, func() bool {
 		state, _ := m.State()
 		return state == StateInvalid
@@ -295,7 +299,7 @@ func TestShutdownCancelsRecovery(t *testing.T) {
 		},
 	})
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 	time.Sleep(10 * time.Millisecond) // Let recovery start
 
 	// Shutdown should complete quickly
@@ -331,7 +335,7 @@ func TestShutdownLeavesARunningProbeBehind(t *testing.T) {
 			return nil
 		},
 	})
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 	<-probing
 
 	stopped := make(chan struct{})
@@ -363,7 +367,7 @@ func TestFailureAfterShutdownIsIgnored(t *testing.T) {
 	})
 	m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 	m.TriggerRetry()
 
 	require.Zero(t, reports.Load())
@@ -373,7 +377,7 @@ func TestFailureAfterShutdownIsIgnored(t *testing.T) {
 func TestStateReturnsReason(t *testing.T) {
 	m := New(Config{MaxAttempts: 0})
 	defer m.Shutdown()
-	m.ReportFailure("SSO token expired")
+	reportTestAuthFailure(m, "SSO token expired")
 
 	state, reason := m.State()
 	require.Equal(t, StateInvalid, state)
@@ -397,7 +401,7 @@ func TestOnStateChangeCallback(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 	time.Sleep(50 * time.Millisecond)
 
 	mu.Lock()
@@ -423,7 +427,7 @@ func TestReportFailureDiagnosticStoresTypedFields(t *testing.T) {
 		Summary:     "The kubeconfig's credential helper could not be found.",
 		ExecCommand: "gke-gcloud-auth-plugin",
 	}
-	m.ReportFailureDiagnostic(diag)
+	m.NewClientTransport().ReportRequestFailure(errors.New(diag.Reason), diag)
 
 	state, reason := m.State()
 	require.Equal(t, StateRecovering, state)
@@ -450,7 +454,7 @@ func TestOnStateChangeReceivesDiagnostic(t *testing.T) {
 	defer m.Shutdown()
 
 	want := FailureDiagnostic{Reason: "boom", Class: "auth", ExecCommand: "aws"}
-	m.ReportFailureDiagnostic(want)
+	m.NewClientTransport().ReportRequestFailure(errors.New(want.Reason), want)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -512,7 +516,7 @@ func TestConnectivityErrorsDoNotConsumeRecoveryAttempts(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("401 Unauthorized")
+	reportTestAuthFailure(m, "401 Unauthorized")
 
 	require.Eventually(t, func() bool {
 		state, _ := m.State()
@@ -560,7 +564,7 @@ func TestAuthErrorsConsumeRecoveryAttemptsAcrossConnectivityGaps(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("401 Unauthorized")
+	reportTestAuthFailure(m, "401 Unauthorized")
 
 	require.Eventually(t, func() bool {
 		state, _ := m.State()
@@ -593,7 +597,7 @@ func TestRecoveryInfoReportsLastErrorClass(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("401 Unauthorized")
+	reportTestAuthFailure(m, "401 Unauthorized")
 
 	// Before any probe result, the verdict is unknown.
 	<-probeDone
@@ -635,7 +639,7 @@ func TestErrorClassIsStickyAcrossTriggerRetry(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("401 Unauthorized")
+	reportTestAuthFailure(m, "401 Unauthorized")
 	require.Eventually(t, func() bool {
 		state, _ := m.State()
 		return state == StateInvalid
@@ -667,7 +671,7 @@ func TestTriggerRetryWhileRecovering(t *testing.T) {
 	})
 	defer m.Shutdown()
 
-	m.ReportFailure("token expired")
+	reportTestAuthFailure(m, "token expired")
 
 	// Wait for recovery to start
 	<-recoveryStarted

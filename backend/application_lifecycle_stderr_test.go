@@ -15,7 +15,7 @@ import (
 func TestCapturedStderrIsLoggedWhileAnotherClusterAuthIsInvalid(t *testing.T) {
 	fixture := newClusterRuntimeTestFixture(t)
 	manager := authstate.New(authstate.Config{MaxAttempts: 0})
-	manager.ReportFailure("expired credentials")
+	reportTestAuthFailure(manager, "expired credentials")
 	fixture.ClusterRuntime.sessions.seedClient("broken", &clusterClients{
 		meta: ClusterMeta{ID: "broken", Name: "Broken"}, authManager: manager,
 	})

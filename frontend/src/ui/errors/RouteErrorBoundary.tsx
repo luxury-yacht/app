@@ -8,6 +8,7 @@
 import { ErrorBoundary } from '@shared/components/errors/ErrorBoundary';
 import type React from 'react';
 import type { ReactNode } from 'react';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 
 interface RouteErrorBoundaryProps {
   children: ReactNode;
@@ -28,7 +29,16 @@ export const RouteErrorBoundary: React.FC<RouteErrorBoundaryProps> = ({ children
           <button type="button" onClick={() => window.history.back()} className="btn-reload">
             Go Back
           </button>
-          <a href="/">Go to Home</a>
+          <a
+            href="/"
+            onClick={(event) => {
+              event.preventDefault();
+              workspaceViews.reset(workspaceViews.getSnapshot().activeClusterId);
+              reset();
+            }}
+          >
+            Go to Home
+          </a>
         </div>
       </div>
     )}

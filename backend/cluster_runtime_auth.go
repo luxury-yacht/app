@@ -20,12 +20,11 @@ func (m *ClusterRuntimeManager) handleClusterAuthStateChange(clusterID string, m
 	}
 
 	command, ok := newClusterAuthStateCommand(clusterID, m.clusterAuthDisplayName(clusterID), state, diag)
-	if !ok {
+	if !ok || !m.applyClusterAuthLifecycle(command, manager) {
 		return
 	}
 
 	m.reportClusterAuthState(command)
-	m.applyClusterAuthLifecycle(command)
 	if command.mutation != clusterAuthMutationNone {
 		m.intents.Publish(ClusterRuntimeIntent{
 			Kind:        ClusterRuntimeIntentAuthRebuild,
@@ -60,11 +59,16 @@ func (m *ClusterRuntimeManager) reportInvalidClusterAuthState(command clusterAut
 	m.logger.Warn(fmt.Sprintf("Cluster %s: auth failed - %s", command.clusterName, command.diagnostic.Reason), logsources.Auth, command.clusterID, command.clusterName)
 }
 
-func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand) {
+func (m *ClusterRuntimeManager) applyClusterAuthLifecycle(command clusterAuthStateCommand, manager *authstate.Manager) bool {
 	if command.state != authstate.StateInvalid || m.clusterLifecycle == nil {
-		return
+		return true
 	}
-	m.clusterLifecycle.SetState(command.clusterID, ClusterStateAuthFailed)
+	cl := m.clusterLifecycle
+	previous, changed := cl.sessions.failAuthentication(command.clusterID, manager)
+	if changed && cl.emitter != nil {
+		cl.emitter(command.clusterID, ClusterStateAuthFailed, previous)
+	}
+	return changed
 }
 
 // RetryClusterAuth triggers a manual authentication recovery attempt for a specific cluster.
@@ -80,21 +84,6 @@ func (m *ClusterRuntimeManager) RetryClusterAuth(clusterID string) {
 	}
 
 	clients.authManager.TriggerRetry()
-}
-
-// GetClusterAuthState returns the current auth state for a specific cluster.
-func (m *ClusterRuntimeManager) GetClusterAuthState(clusterID string) (string, string) {
-	if m == nil || clusterID == "" {
-		return "unknown", ""
-	}
-
-	clients := m.clusterClientsForID(clusterID)
-	if clients == nil || clients.authManager == nil {
-		return "unknown", ""
-	}
-
-	state, reason := clients.authManager.State()
-	return state.String(), reason
 }
 
 // handleClusterAuthRecoveryProgress handles recovery progress updates for a specific cluster.

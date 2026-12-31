@@ -1001,6 +1001,23 @@ describe('live results follow snapshot leases', () => {
     releaseRefreshDomainLease({ domain, scope });
   });
 
+  it('shows a connection failure for a newly opened page until reconnection supplies its answer', async () => {
+    const scope = await leaseHealthyEvents('gap');
+    const domain = 'object-yaml';
+    const lease = { domain, scope: yamlScope('gap') } as const;
+    const current = () => getScopedDomainState(domain, lease.scope);
+    app.streams.disconnect();
+    acquireRefreshDomainLease(lease);
+    await settle();
+    expect(current()).toMatchObject({ status: 'error', error: { kind: 'local' } });
+    expect(readsOf(domain, lease.scope)).toBe(0);
+    await advance(6_000);
+    expect(current()).toMatchObject({ status: 'ready', error: null });
+    expect(readsOf(domain, lease.scope)).toBe(1);
+    releaseRefreshDomainLease(lease);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope });
+  });
+
   it('recovers disconnected leases retained across a cluster selection change', async () => {
     const scope = await leaseHealthyEvents('selection-gap');
     eventBus.emit('kubeconfig:selection-changed');

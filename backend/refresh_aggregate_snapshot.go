@@ -42,13 +42,12 @@ func newAggregateSnapshotService(subsystems map[string]*system.Subsystem) *aggre
 func (s *aggregateSnapshotService) Build(ctx context.Context, domain, scope string) (*refresh.Snapshot, error) {
 	target, scopeValue := refresh.SplitClusterScope(scope)
 	scoped := refresh.JoinClusterScope(target, scopeValue)
-	snapshotData, source, err := s.buildOnCurrentService(ctx, domain, target, scoped)
-	if stoppedByClusterChange(ctx, err) {
-		snapshotData, source, err = s.buildOnCurrentService(ctx, domain, target, scoped)
-	}
-	if stoppedByClusterChange(ctx, err) {
-		return nil, errorstatus.ClusterNotReady(errors.New("the cluster is changing"))
-	}
+	var source *system.Subsystem
+	snapshotData, err := refresh.ReadAcrossClusterChange(ctx, func() (*refresh.Snapshot, error) {
+		data, current, err := s.buildOnCurrentService(ctx, domain, target, scoped)
+		source = current
+		return data, err
+	})
 	if err != nil {
 		// A permission-denied namespaces domain is a SETTLED answer to "is the
 		// cluster's data loaded" — there is no namespace list this user may
@@ -90,12 +89,6 @@ func (s *aggregateSnapshotService) buildOnCurrentService(
 	}
 	data, err := source.SnapshotService.Build(ctx, domain, scoped)
 	return data, source, err
-}
-
-// stoppedByClusterChange reports a read that was cancelled although its caller still
-// waits: pausing, resuming, or closing a cluster cancels the reads its service is running.
-func stoppedByClusterChange(ctx context.Context, err error) bool {
-	return errors.Is(err, context.Canceled) && ctx.Err() == nil
 }
 
 // namespaceSnapshotWorkloadReadiness reads the typed backend-only workload startup state. A

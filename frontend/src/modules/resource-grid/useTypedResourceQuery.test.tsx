@@ -513,6 +513,28 @@ describe('useTypedResourceQuery', () => {
     }
   );
 
+  it('shows the settled denial on a paused return visit until Refresh Now succeeds', async () => {
+    await start();
+    await run(() => setAutoRefresh(false));
+    app.snapshots.respond(({ domain }) =>
+      domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+    );
+    await view.show(<QueryProbe />);
+    takeReadFailures();
+    expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    const before = readsOf().length;
+    await view.show(null);
+    app.snapshots.respond(null);
+    answerPage = () => page(['allowed']);
+    await view.show(<QueryProbe />);
+    expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+    expect(current().loading).toBe(false);
+    expect(readsOf()).toHaveLength(before);
+    await run(() => requestContextRefresh({ reason: 'user', clusterId: dev.clusterId }));
+    expect(rowNames()).toEqual(['allowed']);
+    expect(current().error).toBeNull();
+  });
+
   it('lets Refresh Now retry the exact denied page without retaining its rows or paging controls', async () => {
     await start();
     answerPage = () => page(['private'], { continue: 'next', total: 200 });
@@ -587,6 +609,28 @@ describe('useTypedResourceQuery', () => {
     expect(current().payload).toBeNull();
     expect(current().totalCount).toBe(0);
     expect(current().continueToken).toBeNull();
+  });
+
+  it('rechecks a paused table once at page one without reusing its invalidated cursor', async () => {
+    await start();
+    await run(() => setAutoRefresh(false));
+    answerPage = ({ params }) =>
+      params.has('continue') ? page(['private']) : page(['first'], { continue: 'cursor-2' });
+    await view.show(<QueryProbe />);
+    const first = lastRead();
+    await run(() => current().loadMore());
+    expect(rowNames()).toEqual(['private']);
+    const before = readsOf().length;
+    answerPage = () => page(['public']);
+    await act(async () => {
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+      // Let the runtime reconcile its leases before React commits the new page.
+      await Promise.resolve();
+    });
+    await app.settle();
+    expect(readsOf().slice(before)).toEqual([first]);
+    expect(rowNames()).toEqual(['public']);
+    expect(current().pageIndex).toBe(1);
   });
 
   it('withholds the mounted page until the changed cluster access has been checked', async () => {

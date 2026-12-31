@@ -117,6 +117,19 @@ type SnapshotBuilder interface {
 	Build(ctx context.Context, domain, scope string) (*Snapshot, error)
 }
 
+// ReadAcrossClusterChange retries once if the cluster stopped a read while its
+// caller still waits. Finite reads resolve the current route on each attempt.
+// A watch stays on its own generation, which can still serve after cooling.
+func ReadAcrossClusterChange(ctx context.Context, read func() (*Snapshot, error)) (*Snapshot, error) {
+	for range 2 {
+		page, err := read()
+		if !errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return page, err
+		}
+	}
+	return nil, errorstatus.ClusterNotReady(errors.New("the cluster is changing"))
+}
+
 // MetricsPoller represents the periodic metrics polling component.
 type MetricsPoller interface {
 	Start(ctx context.Context) error

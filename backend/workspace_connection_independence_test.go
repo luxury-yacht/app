@@ -308,7 +308,7 @@ func TestReconnectWaitsForTheLogin(t *testing.T) {
 	t.Cleanup(f.clients("down").authManager.Shutdown)
 
 	server.answers.Store(false)
-	f.clients("down").authManager.ReportFailure("token expired")
+	reportTestAuthFailure(f.clients("down").authManager, "token expired")
 	f.settle()
 	attempt := f.reconnectAttempts()
 	attempt()

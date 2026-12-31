@@ -42,7 +42,6 @@ import {
 import { failureMessage, isPermissionDenied } from './refreshFailure';
 import { getRefreshState, getScopedDomainState, setScopedDomainState } from './store';
 import { containerLogsStreamManager } from './streaming/containerLogsStreamManager';
-import { observesSnapshotParameters } from './streaming/resourceStreamDomains';
 import { resourceStreamManager } from './streaming/resourceStreamManager';
 import { type DomainPayloadMap, REFRESH_DOMAINS, type RefreshDomain } from './types';
 
@@ -106,9 +105,6 @@ const heldRead = (signal: AbortSignal | null) => {
   });
   return { response, finish: (answer: Response) => finish(answer) };
 };
-
-/** Lets a rung doorbell through the stream's signal coalescing. */
-const afterSignal = () => advance(500);
 
 const failWith = (reason: Parameters<typeof makeErrorStatus>[0], message: string) => () =>
   statusResponse(makeErrorStatus(reason, message));
@@ -251,12 +247,11 @@ describe('cluster readiness', () => {
     });
   });
 
-  // Background polls are not replayed: the scheduler and the restarted
-  // streams reconcile the cluster once it serves. Streamed domains are left
-  // out because their restarted stream reads them by design.
   it('subscribes once after activation even when passive intent arrived during the hold', async () => {
     const clusterId = 'gate-passive';
-    const polledOnly = SNAPSHOT_REFRESH_DOMAINS.filter(observesSnapshotParameters);
+    const polledOnly = refreshDomainContract.domains
+      .filter(({ timing, sourceClocks }) => timing.periodic && !sourceClocks?.length)
+      .map(({ domain }) => domain);
     expect(polledOnly.length).toBeGreaterThan(0);
     markClusterReady(clusterId);
     clusterReadiness.beginForegroundActivation(clusterId);
@@ -373,7 +368,7 @@ describe('cluster readiness', () => {
     });
 
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(readsOf('cluster-config', scope)).toBe(1);
 
     clusterReadiness.beginForegroundActivation(clusterId);
@@ -693,16 +688,16 @@ describe('reads while another read is in flight', () => {
     });
 
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     app.streams.ring('cluster-config', scope, 'object', 'v2');
-    await afterSignal();
+    await settle();
     app.streams.ring('cluster-config', scope, 'object', 'v3');
-    await afterSignal();
+    await settle();
     expect(readsOf('cluster-config', scope)).toBe(1);
     expect((firstSignal as AbortSignal | null)?.aborted).toBe(false);
 
     finishFirst();
-    await afterSignal();
+    await settle();
 
     expect(readsOf('cluster-config', scope)).toBe(2);
     expect(getScopedDomainState('cluster-config', scope).version).toBe(102);
@@ -1409,7 +1404,7 @@ describe('auto-refresh pause and scope changes', () => {
     refreshOrchestrator.releaseScopedDomainLease(domain, scope);
   });
 
-  it('evicts previously authorized data even while reads are paused on access change', async () => {
+  it('evicts previously authorized data and rechecks only the affected paused leases', async () => {
     const clusterId = 'rechecked';
     const other = 'unchanged';
     markClusterReady(clusterId);
@@ -1421,9 +1416,19 @@ describe('auto-refresh pause and scope changes', () => {
     expect(data(clusterId)).toBeTruthy();
     const peer = data(other);
     expect(peer).toBeTruthy();
+    app.snapshots.clearReads();
+    const updated = yamlPayload(clusterId, 'kind: Service');
+    app.snapshots.respond(({ domain, scope }) =>
+      snapshotResponse({ domain, scope, version: 10, payload: updated })
+    );
     eventBus.emit('cluster:permissions-changed', { clusterId });
     expect(data(clusterId)).toBeNull();
     expect(data(other)).toBe(peer);
+    await settle();
+    expect(data(clusterId)).toEqual(updated);
+    expect(readsOf('object-yaml', yamlScope(clusterId))).toBe(1);
+    expect(readsOf('object-yaml', yamlScope(other))).toBe(0);
+    expect(app.streams.active()).toEqual([]);
     refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(clusterId));
     refreshOrchestrator.releaseScopedDomainLease('object-yaml', yamlScope(other));
   });
@@ -1907,7 +1912,7 @@ describe('cluster auth', () => {
     });
     app.streams.ring('cluster-config', failingScope, 'object', 'v1');
     app.streams.ring('cluster-config', healthyScope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(signals.size).toBe(2);
 
     eventBus.emit('cluster:auth:failed', { clusterId: failing });
@@ -1951,7 +1956,7 @@ describe('view reset', () => {
       return stalledRead(signal);
     });
     app.streams.ring('cluster-config', scope, 'object', 'v1');
-    await afterSignal();
+    await settle();
     expect(signals).toHaveLength(1);
 
     eventBus.emit('view:reset');

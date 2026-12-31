@@ -220,7 +220,7 @@ func TestPerClusterHeartbeatSkipsInvalidAuth(t *testing.T) {
 
 	// Create an auth manager in invalid state
 	invalidAuthMgr := authstate.New(authstate.Config{MaxAttempts: 0})
-	invalidAuthMgr.ReportFailure("token expired") // transitions to invalid since MaxAttempts=0
+	reportTestAuthFailure(invalidAuthMgr, "token expired") // transitions to invalid since MaxAttempts=0
 
 	// Set up cluster clients
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{

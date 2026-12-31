@@ -47,7 +47,7 @@ function KubeconfigsSection() {
     try {
       await SetKubeconfigSearchPaths(nextPaths);
       await loadKubeconfigPaths();
-      await loadKubeconfigs();
+      await loadKubeconfigs(true);
     } catch (error) {
       errorHandler.handle(error, { action });
       await loadKubeconfigPaths();

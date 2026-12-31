@@ -12,6 +12,7 @@ function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
       ? buildRefreshScope('catalog', { clusterId, selector: CLUSTER_SELECTOR, query: 'limit=1' })
       : '',
     enabled: Boolean(clusterId),
+    preserveState: true,
     // Passive: discovery pauses with auto-refresh, as the catalog stream does.
     fetchOnEnable: 'startup',
   });

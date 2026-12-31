@@ -38,8 +38,7 @@ func (s *session) applyQueryCommand(ctx context.Context, msg ClientMessage) erro
 	switch msg.Type {
 	case MessageTypeCancel:
 		s.mu.Lock()
-		entry := s.subs[msg.QueryID]
-		delete(s.subs, msg.QueryID)
+		entry := s.detachLocked(msg.QueryID)
 		s.mu.Unlock()
 		if entry != nil {
 			entry.sub.Cancel()

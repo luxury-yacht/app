@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,10 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
 )
+
+func reportTestAuthFailure(m *authstate.Manager, reason string) {
+	m.NewClientTransport().ReportRequestFailure(errors.New(reason), authstate.FailureDiagnostic{Reason: reason})
+}
 
 // TestHandleClusterAuthStateChange_InvalidEmitsAuthFailed verifies that calling
 // handleClusterAuthStateChange with StateInvalid causes a "cluster:auth:failed"
@@ -296,7 +301,7 @@ func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock
 
 	reported := make(chan struct{})
 	go func() {
-		manager.ReportFailure("credentials rejected")
+		reportTestAuthFailure(manager, "credentials rejected")
 		close(reported)
 	}()
 	select {
@@ -405,7 +410,7 @@ func TestHandleClusterAuthRecoveryProgress_CarriesExecCommand(t *testing.T) {
 
 	mgr := authstate.New(authstate.Config{MaxAttempts: 0})
 	defer mgr.Shutdown()
-	mgr.ReportFailureDiagnostic(authstate.FailureDiagnostic{
+	mgr.NewClientTransport().ReportRequestFailure(errors.New("exec plugin missing"), authstate.FailureDiagnostic{
 		Reason:      "exec: executable gke-gcloud-auth-plugin not found",
 		Kind:        "missing-helper",
 		ExecCommand: "gke-gcloud-auth-plugin",
@@ -446,7 +451,7 @@ func TestClusterWorkspaceStateIncludesExecCommand(t *testing.T) {
 
 	mgr := authstate.New(authstate.Config{MaxAttempts: 0})
 	defer mgr.Shutdown()
-	mgr.ReportFailureDiagnostic(authstate.FailureDiagnostic{
+	mgr.NewClientTransport().ReportRequestFailure(errors.New("exec plugin missing"), authstate.FailureDiagnostic{
 		Reason:      "exec: executable aws not found",
 		Kind:        "missing-helper",
 		ExecCommand: "aws",
@@ -499,7 +504,7 @@ func TestClusterWorkspaceStateIncludesErrorClass(t *testing.T) {
 		},
 	})
 
-	mgr.ReportFailure("401 Unauthorized")
+	reportTestAuthFailure(mgr, "401 Unauthorized")
 	<-probeStarted
 
 	require.Eventually(t, func() bool {
@@ -510,4 +515,57 @@ func TestClusterWorkspaceStateIncludesErrorClass(t *testing.T) {
 		return state.Auth.State == "recovering" && state.Auth.ErrorClass == "connectivity"
 	}, time.Second, 10*time.Millisecond,
 		"workspace state must expose the recovery verdict")
+}
+
+func TestRetiredAuthCallbackCannotRecreateOrFailAReopenedCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	old := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	runtime.sessions.seedClients(map[string]*clusterClients{
+		id:        {authManager: old},
+		"healthy": {meta: ClusterMeta{ID: "healthy"}},
+	})
+	runtime.setClusterLifecycleState(id, ClusterStateReady)
+	runtime.setClusterLifecycleState("healthy", ClusterStateReady)
+	app.Workspace.cleanupRemovedClusterClients(runtime.removeUndesiredClusterClients(map[string]kubeconfigSelection{"healthy": {}}))
+
+	var failed []string
+	runtime.emitEvent = func(name string, _ ...interface{}) {
+		if name == clusterAuthFailedEventName {
+			failed = append(failed, name)
+		}
+	}
+	late := func() {
+		runtime.handleClusterAuthStateChange(id, old, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "expired"})
+	}
+	late()
+	require.NotContains(t, app.Workspace.GetClusterWorkspaceState().Clusters, id)
+	next := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer next.Shutdown()
+	runtime.sessions.seedClient(id, &clusterClients{authManager: next})
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	late()
+	require.Equal(t, ClusterStateConnecting, runtime.clusterLifecycleState(id))
+	require.Equal(t, ClusterStateReady, runtime.clusterLifecycleState("healthy"))
+	require.Empty(t, failed)
+}
+
+func TestOnlyTheConnectingManagerCanFailATabDuringPreflight(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	runtime := app.ClusterRuntime
+	runtime.initializeClusterLifecycle()
+	const id = "alpha"
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	old := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer old.Shutdown()
+	runtime.retireClusterSession(id)
+	runtime.setClusterLifecycleState(id, ClusterStateConnecting)
+	current := runtime.createClusterAuthManager(ClusterMeta{ID: id})
+	defer current.Shutdown()
+	runtime.handleClusterAuthStateChange(id, old, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "expired"})
+	require.Equal(t, ClusterStateConnecting, runtime.clusterLifecycleState(id))
+	runtime.handleClusterAuthStateChange(id, current, authstate.StateInvalid, authstate.FailureDiagnostic{Reason: "expired"})
+	require.Equal(t, ClusterStateAuthFailed, runtime.clusterLifecycleState(id))
 }

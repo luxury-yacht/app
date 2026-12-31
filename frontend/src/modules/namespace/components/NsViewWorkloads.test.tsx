@@ -147,8 +147,6 @@ const ringWorkloads = async (version: string) => {
       'object',
       version
     );
-    // Signals apply after the stream's coalescing window (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(500);
   });
   await app.settle();
 };

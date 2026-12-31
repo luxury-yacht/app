@@ -156,7 +156,7 @@ func TestResourceGatewayResumesRequestsAfterAuthRecovery(t *testing.T) {
 		authManager: manager,
 	})
 
-	manager.ReportFailure("expired credentials")
+	reportTestAuthFailure(manager, "expired credentials")
 	ref := resourcemodel.ResourceRef{ClusterID: clusterID, Version: "v1", Kind: "Pod", Namespace: "default", Name: "web"}
 	_, err := fixture.Resources.GetPodContainers(ref)
 	close(resume)

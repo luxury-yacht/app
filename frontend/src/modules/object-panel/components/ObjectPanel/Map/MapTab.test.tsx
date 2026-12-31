@@ -13,6 +13,7 @@
 
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { requestContextRefresh } from '@/core/data-access';
 import type { ObjectMapReference, ObjectMapSnapshotPayload } from '@/core/refresh/types';
 import {
   installAppStateHarness,
@@ -139,6 +140,24 @@ describe('MapTab', () => {
       ).toEqual([['toast'], ['toast'], ['toast']]);
     }
   );
+
+  it('shows a paused map without reading until a manual refresh supplies its first graph', async () => {
+    startCluster();
+    app.preferences({ autoRefreshEnabled: false });
+    view = await app.render(null);
+    await showMapTab();
+    expect(mapReads()).toEqual([]);
+    const paused = () => view.container.querySelector('[data-testid="map-tab"] output');
+    expect(paused()).not.toBeNull();
+    app.snapshots.serve('object-map', mapScope(), mapPayload());
+    await act(async () => {
+      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(mapReads()).toContain(mapScope());
+    expect(paused()).toBeNull();
+    expect(view.container.querySelector('[data-testid="object-map"]')).not.toBeNull();
+  });
 
   it('shows loading, not the empty state, until the first map arrives', async () => {
     startCluster();

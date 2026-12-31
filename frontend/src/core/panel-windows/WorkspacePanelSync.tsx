@@ -29,10 +29,15 @@ import { settlePanelClose, useClosedPanelIntents } from './useClosedPanelIntents
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { useRendererReadiness } from './useRendererReadiness';
 import { useRestoreWorkspacePanels } from './useRestoreWorkspacePanels';
-import { dockedPublication, flushWorkspace, takeRestoredPanels } from './workspaceCheckpoint';
+import {
+  dockedPublication,
+  flushWorkspace,
+  takeRestoredPanels,
+  type WorkspaceFlush,
+} from './workspaceCheckpoint';
 
 interface WorkspaceSync {
-  flush: () => Promise<void>;
+  flush: (purpose?: WorkspaceFlush) => Promise<void>;
   groupsForCluster: (clusterId: string) => panelwindow.WorkspaceGroup[];
   readCluster: (clusterId: string) => Promise<panelwindow.WorkspaceSnapshot | null>;
   quiesceCluster: (clusterId: string) => Promise<(closed: boolean) => void>;
@@ -257,9 +262,9 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
   });
   const sync = useMemo<WorkspaceSync>(
     () => ({
-      flush: async () => {
+      flush: async (purpose) => {
         await queue.current.flush();
-        await flushWorkspace();
+        await flushWorkspace(purpose);
       },
       groupsForCluster: (clusterId) =>
         current.current.groups.filter((group) => group.clusterId === clusterId),
@@ -292,7 +297,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         const settle = (closed: boolean) => activity.settle(clusterId, closed);
         try {
           await Promise.all([activity.pause(clusterId), queue.current.flush()]);
-          await flushWorkspace();
+          await flushWorkspace('close');
           return settle;
         } catch (error) {
           settle(false);

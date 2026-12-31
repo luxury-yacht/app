@@ -312,12 +312,12 @@ func TestCheckerStaleGracePeriodExpired(t *testing.T) {
 	require.Equal(t, 2, callCount)
 }
 
-func TestCheckerCanListWatch(t *testing.T) {
+func TestGrantsCanListWatchWithContext(t *testing.T) {
 	t.Run("both allowed", func(t *testing.T) {
 		checker := NewCheckerWithReview("cluster-c", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
 			return true, nil
 		})
-		require.True(t, checker.CanListWatch("", "pods"))
+		require.True(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("list denied", func(t *testing.T) {
@@ -327,7 +327,7 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("watch denied", func(t *testing.T) {
@@ -337,7 +337,7 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("list error", func(t *testing.T) {
@@ -347,12 +347,12 @@ func TestCheckerCanListWatch(t *testing.T) {
 			}
 			return true, nil
 		})
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 
 	t.Run("nil checker", func(t *testing.T) {
 		var checker *Checker
-		require.False(t, checker.CanListWatch("", "pods"))
+		require.False(t, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	})
 }
 
@@ -388,8 +388,7 @@ func TestListWatchRequiresBothVerbsInOneNamespace(t *testing.T) {
 			return namespace == "dev" && (common || verb == "list") || namespace == "prod" && verb == "watch", nil
 		})
 		checker.SetScope([]string{"dev", "prod"}, scopeAppliesToPods)
-		require.Equal(t, common, checker.CanListWatch("", "pods"))
-		require.Equal(t, common, NewGrants(checker).CanListWatch("", "pods"))
+		require.Equal(t, common, NewGrants(checker).CanListWatchWithContext(t.Context(), "", "pods"))
 	}
 }
 
@@ -563,4 +562,21 @@ func TestRestoreCanStopWaitingForASharedPermissionReview(t *testing.T) {
 		close(release)
 		require.True(t, (<-original).Allowed)
 	})
+}
+
+func TestFailedEvaluationIsRetriedInsteadOfCachingADenial(t *testing.T) {
+	client := fake.NewClientset()
+	calls := 0
+	client.Fake.PrependReactor("create", "selfsubjectaccessreviews", func(action cgotesting.Action) (bool, runtime.Object, error) {
+		calls++
+		review := action.(cgotesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		review.Status = authorizationv1.SubjectAccessReviewStatus{Allowed: calls > 1, EvaluationError: "authorizer unavailable"}
+		return true, review, nil
+	})
+	checker := NewChecker(client, "cluster-a", time.Minute)
+	_, err := checker.ConfirmInNamespace(t.Context(), "", "services", "list", "prod")
+	require.Error(t, err)
+	decision, err := checker.ConfirmInNamespace(t.Context(), "", "services", "list", "prod")
+	require.NoError(t, err)
+	require.True(t, decision.Allowed)
 }

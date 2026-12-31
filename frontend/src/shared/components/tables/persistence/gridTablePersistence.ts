@@ -154,7 +154,8 @@ export const computeClusterHash = async (clusterIdentity: string): Promise<strin
 type GridTablePersistenceMap = Record<string, GridTablePersistedState>;
 
 let persistenceCache: GridTablePersistenceMap = {};
-// Entries a restore replaced in this window only, until their table saves them.
+// Only explicitly opening a named workspace adopts its layouts as new defaults.
+// Reloaded and transferred windows keep their local layouts until a user edit.
 const restoredKeys = new Set<string>();
 const layoutListeners = new Set<(key: string) => void>();
 export function subscribeTableLayouts(listener: (key: string) => void) {
@@ -708,40 +709,51 @@ export const restoreClusterTableState = async (
   if (Object.keys(normalized).length !== Object.keys(entries).length) {
     throw new Error('Invalid transferred table state');
   }
-  await installClusterTableState(prefix, normalized);
+  await installClusterTableState(prefix, normalized, 'window');
 };
 
-const installClusterTableState = async (prefix: string, normalized: GridTablePersistenceMap) => {
+type LayoutSource = 'named' | 'window';
+
+const installClusterTableState = async (
+  prefix: string,
+  normalized: GridTablePersistenceMap,
+  source: LayoutSource
+) => {
   await hydrateGridTablePersistence();
-  const remaining: GridTablePersistenceMap = {};
-  for (const [key, state] of Object.entries(persistenceCache)) {
+  const replaced = new Set(Object.keys(normalized));
+  for (const key of Object.keys(persistenceCache)) {
     if (key.startsWith(prefix)) {
-      restoredKeys.add(key);
-    } else {
-      remaining[key] = state;
+      replaced.add(key);
+      delete persistenceCache[key];
     }
   }
-  for (const key of Object.keys(normalized)) {
-    restoredKeys.add(key);
+  for (const key of replaced) {
+    if (source === 'named') {
+      restoredKeys.add(key);
+    } else {
+      restoredKeys.delete(key);
+    }
   }
-  persistenceCache = { ...remaining, ...structuredClone(normalized) };
+  Object.assign(persistenceCache, structuredClone(normalized));
   changedLayout(prefix);
 };
 
 export const restoreSavedClusterTableState = async (
   clusterId: string,
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  source: LayoutSource = 'named'
 ): Promise<void> => {
   const prefix = await tableOwnerPrefix(clusterId);
   const scoped = Object.fromEntries(
     Object.entries(entries).filter(([key]) => key.startsWith(prefix))
   );
-  await installClusterTableState(prefix, normalizePersistenceMap(scoped));
+  await installClusterTableState(prefix, normalizePersistenceMap(scoped), source);
 };
 
 export const restoreWorkspaceTableState = async (
   owners: readonly string[],
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  source: LayoutSource
 ): Promise<void> => {
-  await Promise.all(owners.map((id) => restoreSavedClusterTableState(id, entries)));
+  await Promise.all(owners.map((id) => restoreSavedClusterTableState(id, entries, source)));
 };

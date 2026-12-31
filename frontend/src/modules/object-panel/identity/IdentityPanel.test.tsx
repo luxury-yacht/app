@@ -257,9 +257,6 @@ describe('IdentityPanel', () => {
     bindings = [];
     await act(async () => {
       app.streams.ring('cluster-identities', identitiesScope(production), 'object', 'v2');
-      // Signals apply after the stream's 150 ms coalescing window
-      // (resourceStreamManager.ts UPDATE_COALESCE_MS).
-      await new Promise((resolve) => setTimeout(resolve, 200));
     });
     await app.settle();
 

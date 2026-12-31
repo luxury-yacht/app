@@ -498,8 +498,38 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection, clusterInView]
   );
 
+  const applyDiscovery = useCallback(
+    (
+      discovery: Awaited<ReturnType<typeof readKubeconfigs>>,
+      currentSelection: Awaited<ReturnType<typeof clusterWorkspaceStore.refresh>>,
+      requestId: number
+    ) => {
+      const configs = discovery.kubeconfigs || [];
+      knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
+        ...configs,
+        ...openKubeconfigs(currentSelection?.clusters),
+      ]);
+      setKnownKubeconfigs(knownKubeconfigsRef.current);
+      setKubeconfigs(configs);
+      setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
+      setKubeconfigSearchPaths(discovery.searchPaths || []);
+      if (
+        requestId !== latestSelectionRequestIdRef.current ||
+        selectionPendingRef.current ||
+        closingClustersRef.current.size > 0
+      ) {
+        setDiscoveryRefreshPending(true);
+        return;
+      }
+      hydrateSelection(currentSelection?.selectedKubeconfigs || []);
+    },
+    [hydrateSelection]
+  );
+
+  const discoverySequence = useRef(0);
   const loadKubeconfigs = useCallback(
-    async (refreshWorkspace = false) => {
+    async (refreshWorkspace = true) => {
+      const sequence = ++discoverySequence.current;
       const requestId = latestSelectionRequestIdRef.current;
       setKubeconfigsLoading(true);
       try {
@@ -512,25 +542,14 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           refreshWorkspace ? clusterWorkspaceStore.refresh() : clusterWorkspaceStore.hydrate(),
         ]);
 
-        const configs = discovery.kubeconfigs || [];
-        knownKubeconfigsRef.current = rememberKubeconfigs(knownKubeconfigsRef.current, [
-          ...configs,
-          ...openKubeconfigs(currentSelection?.clusters),
-        ]);
-        setKnownKubeconfigs(knownKubeconfigsRef.current);
-        setKubeconfigs(configs);
-        setKubeconfigDiscoveryState(resolveKubeconfigDiscoveryState(discovery.state, configs));
-        setKubeconfigSearchPaths(discovery.searchPaths || []);
-        if (
-          requestId !== latestSelectionRequestIdRef.current ||
-          selectionPendingRef.current ||
-          closingClustersRef.current.size > 0
-        ) {
-          setDiscoveryRefreshPending(true);
+        // Settings and another window's discovery notification can overlap.
+        if (sequence === discoverySequence.current) {
+          applyDiscovery(discovery, currentSelection, requestId);
+        }
+      } catch (error) {
+        if (sequence !== discoverySequence.current) {
           return;
         }
-        hydrateSelection(currentSelection?.selectedKubeconfigs || []);
-      } catch (error) {
         errorHandler.handle(
           error,
           {
@@ -540,10 +559,12 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         );
         setKubeconfigs([]);
       } finally {
-        setKubeconfigsLoading(false);
+        if (sequence === discoverySequence.current) {
+          setKubeconfigsLoading(false);
+        }
       }
     },
-    [hydrateSelection]
+    [applyDiscovery]
   );
 
   const selectionWorkPending = selectionPendingRef.current || closingSelections.size > 0;
@@ -882,7 +903,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
 
   // Load kubeconfigs on mount
   useEffect(() => {
-    loadKubeconfigs();
+    void loadKubeconfigs(false);
   }, [loadKubeconfigs]);
 
   // Listen for backend kubeconfig watcher refresh events.

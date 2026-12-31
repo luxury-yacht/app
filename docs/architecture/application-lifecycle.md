@@ -53,6 +53,10 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
   sequence. An invalid field rejects the whole edit. A cluster transfer
   validates both participants and commits panels, route, layout and source
   removal together. Events addressed to one window carry its name.
+- Tab, window and application close drain queued edits. A rejected navigation,
+  tab-order or table checkpoint is reported but cannot veto close. Panel
+  placement, close commands and unsaved-work guards still have to succeed.
+  Capture and transfer require a successful checkpoint.
 - Persist logical position, size, and maximized state, never screen IDs or
   physical pixels, and check them against current work areas on restore.
 - Windows and Linux windows are frameless with app-drawn chrome and menus; macOS

@@ -124,6 +124,7 @@ const classifyPageResult = (result: QueryPageRequestResult): PageReadOutcome => 
 
 // Page one of the current query, or a cursor page of it.
 type BrowsePageDirection = 'first' | CursorPageDirection;
+type PageFollowUp = 'handoff' | 'rollback';
 
 interface BrowsePageAddress {
   token?: string | null;
@@ -133,6 +134,14 @@ interface BrowsePageAddress {
 
 const hasBrowsePageAddress = (direction: BrowsePageDirection, address: BrowsePageAddress) =>
   direction === 'first' || Boolean(address.token) || typeof address.startRank === 'number';
+
+// A back cursor is anchored to the earlier first row. Page one must remain
+// open to insertions before that row.
+const requestedPageToken = (
+  direction: BrowsePageDirection,
+  pageIndex: number,
+  address: BrowsePageAddress
+) => (direction === 'previous' && pageIndex === 2 ? '' : (address.token ?? ''));
 
 const settlePageFocus = (
   request: AnchorableFocusRequest,
@@ -492,7 +501,7 @@ export function useBrowseCatalog({
   const catalogScopeRef = useRef(catalogScope);
   catalogScopeRef.current = catalogScope;
   // Reads the page the user is on: page one, or the current cursor page.
-  const reReadCurrentPageRef = useRef<(quiet?: boolean) => void>(() => undefined);
+  const reReadCurrentPageRef = useRef<(followUp?: PageFollowUp) => void>(() => undefined);
 
   const liveReady = enabled && Boolean(clusterId);
   const [pageScope, setPageScope] = useState('');
@@ -507,7 +516,6 @@ export function useBrowseCatalog({
     ) => {
       const next = applyCatalogBaseline(itemsRef.current, payload);
       itemsRef.current = next.items;
-      setQueryError(null);
       // A page only lands while its query is current (requestPage isCurrent).
       setActivePage({ scopeIdentity, query: catalogScopeRef.current, payload });
       setItems(next.items);
@@ -553,12 +561,13 @@ export function useBrowseCatalog({
       direction: BrowsePageDirection,
       address: BrowsePageAddress,
       scopeIdentity: string,
-      readFirstPage: () => void
+      readFirstPage: () => void,
+      onFailure: (failure: RefreshFailure) => void
     ): boolean => {
       const outcome = classifyPageResult(result);
       switch (outcome.kind) {
         case 'failed':
-          applyFailure(outcome.failure);
+          onFailure(outcome.failure);
           return false;
         case 'warmup':
         case 'rebuilding':
@@ -583,7 +592,7 @@ export function useBrowseCatalog({
           return true;
       }
     },
-    [applyPage, applyFailure, resetPage]
+    [applyPage, resetPage]
   );
 
   const settlePageRequest = useCallback((seq: number) => {
@@ -610,20 +619,19 @@ export function useBrowseCatalog({
     discardAnswer(false);
   });
 
-  const followPage = useCallback((seq: number, quiet = false) => {
+  const followPage = useCallback((seq: number, followUp?: PageFollowUp) => {
     queueMicrotask(() => {
       if (pageRequestSeqRef.current === seq) {
-        reReadCurrentPageRef.current(quiet);
+        reReadCurrentPageRef.current(followUp);
       }
     });
   }, []);
 
   const requestPage = useCallback(
-    (address: BrowsePageAddress, direction: BrowsePageDirection, quiet = false) => {
+    (address: BrowsePageAddress, direction: BrowsePageDirection, followUp?: PageFollowUp) => {
       if (!hasBrowsePageAddress(direction, address)) {
         return;
       }
-      const token = address.token ?? null;
       // Cursor handoff after landing an anchor stays quiet. A navigation
       // supersedes it and owns the footer until its own answer lands.
       if (direction !== 'first' && userPageRequestInFlightRef.current) {
@@ -634,10 +642,10 @@ export function useBrowseCatalog({
         ownedFocusRef.current = address.focus;
         lastStartedFocusRef.current = address.focus;
       }
-      userPageRequestInFlightRef.current = !quiet;
+      userPageRequestInFlightRef.current = !followUp;
       // Navigation shows the footer busy; a new query stays quiet (filtering
       // never dims or spins the view).
-      setIsRequestingMore(!quiet && direction !== 'first');
+      setIsRequestingMore(!followUp && direction !== 'first');
 
       const normalizedScope = buildBrowseCatalogPageScope(
         plan,
@@ -649,7 +657,7 @@ export function useBrowseCatalog({
           pinnedNamespaces,
           customOnly,
         },
-        token ?? '',
+        requestedPageToken(direction, pageIndex, address),
         address.startRank,
         address.focus && focusRequestAnchor(address.focus)
       );
@@ -659,6 +667,22 @@ export function useBrowseCatalog({
       const seek = address.startRank !== undefined || Boolean(address.focus);
       // A replacement updates the cursor in place without moving again.
       let position = { direction, address };
+      // The first successful answer after rollback restores the old page.
+      // Leave the navigation error visible until the next update.
+      let keepNavigationError = followUp === 'rollback';
+      const onFailure = (failure: RefreshFailure) => {
+        keepNavigationError = false;
+        applyFailure(failure);
+        // A failed navigation leaves the previous page on screen. Watch
+        // that page again so a later retry cannot move the user.
+        if (
+          position.direction !== 'first' &&
+          position.direction !== 'current' &&
+          !isPermissionDenied(failure)
+        ) {
+          followPage(seq, 'rollback');
+        }
+      };
       releasePage.current = watchQueryPage(
         { domain: 'catalog', scope: normalizedScope },
         {
@@ -671,13 +695,18 @@ export function useBrowseCatalog({
               position.direction,
               position.address,
               plan.scopeIdentityKey,
-              () => followPage(seq)
+              () => followPage(seq),
+              onFailure
             );
             if (!landed) {
               return;
             }
+            if (!keepNavigationError) {
+              setQueryError(null);
+            }
+            keepNavigationError = false;
             if (position.direction !== 'current' && seek && currentPageTokenRef.current) {
-              followPage(seq, true);
+              followPage(seq, 'handoff');
             }
             position = { direction: 'current', address: { token: currentPageTokenRef.current } };
           },
@@ -687,7 +716,7 @@ export function useBrowseCatalog({
               source: 'useBrowseCatalog',
               clusterId,
             });
-            applyFailure(refreshFailureOf(error));
+            onFailure(refreshFailureOf(error));
           },
           onSettled: () => settlePageRequest(seq),
         }
@@ -696,6 +725,7 @@ export function useBrowseCatalog({
     [
       applyPageResult,
       applyFailure,
+      pageIndex,
       pageLimit,
       queryFilters,
       sort,
@@ -710,17 +740,17 @@ export function useBrowseCatalog({
   );
 
   const reReadCurrentPage = useCallback(
-    (quiet = false) => {
+    (followUp?: PageFollowUp) => {
       const focus = pendingAnchorRequest(clusterId, focusViewId, focusNamespace);
       if (focus?.requiresAnchor && !queryPending) {
-        requestPage({ focus }, 'first', quiet);
+        requestPage({ focus }, 'first', followUp);
         return;
       }
       const currentPageToken = currentPageTokenRef.current;
       if (currentPageToken) {
-        requestPage({ token: currentPageToken }, 'current', quiet);
+        requestPage({ token: currentPageToken }, 'current', followUp);
       } else {
-        requestPage({}, 'first', quiet);
+        requestPage({}, 'first', followUp);
       }
     },
     [clusterId, focusNamespace, focusViewId, queryPending, requestPage]
@@ -777,6 +807,7 @@ export function useBrowseCatalog({
 
   const metadata = useRefreshDomainHandle({
     fetchOnEnable: 'foreground',
+    preserveState: true,
     domain: 'catalog',
     scope: metadataUsesActiveScope ? '' : metadataScope,
     enabled: liveReady && !metadataUsesActiveScope,

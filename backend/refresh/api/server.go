@@ -88,14 +88,11 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestContext := applog.ContextWithOperationID(r.Context(), correlationID)
-	ctx, cancel := context.WithCancel(requestContext)
+	ctx, cancel := context.WithCancel(livequery.WithReadTimeout(requestContext, domainName))
 	defer cancel()
 
 	snapshot, err := s.snapshots.Build(ctx, domainName, scope)
 	if err != nil {
-		if livequery.RetryScheduled(err) {
-			w.Header().Set("X-Refresh-Retry", "scheduled")
-		}
 		writeSnapshotBuildError(w, err, domainName, correlationID)
 		return
 	}

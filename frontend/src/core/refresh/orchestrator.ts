@@ -28,7 +28,7 @@ import {
 } from './metricsDemandState';
 import { isSnapshotPermissionDenied } from './permissionErrors';
 import { RefreshErrorNotifier } from './refreshErrorNotifier';
-import { refreshFailureOf } from './refreshFailure';
+import { localFailure, refreshFailureOf } from './refreshFailure';
 import { type RefreshIntent, runsWhilePaused, strongestIntent } from './refreshIntent';
 import type { DomainRegistration, StreamingRegistration } from './refreshRegistration';
 import {
@@ -69,16 +69,6 @@ type DomainFetchOptions = {
 type ReplayOptions = Pick<DomainFetchOptions, 'intent' | 'coalesce'>;
 
 const isUserIntent = (options: { intent: RefreshIntent }): boolean => options.intent === 'user';
-
-// A poll that outlives its contract timeout is a failed read, not a
-// cancellation: its abort carries this reason so failure handling can tell an
-// expired deadline from an owner cancelling the read.
-class RefreshDeadlineError extends Error {
-  constructor(domain: RefreshDomain, seconds: number) {
-    super(`${domain} refresh timed out after ${seconds} s`);
-    this.name = 'TimeoutError';
-  }
-}
 
 type ScopedFetchExecution<K extends RefreshDomain> = {
   runtime: ClusterRefreshRuntime;
@@ -146,6 +136,16 @@ class RefreshOrchestrator {
           status: prev.data ? 'updating' : 'initialising',
           error: null,
         }));
+        return;
+      }
+      if ('disconnected' in delivery) {
+        // One socket carries many views. Show the interruption inline while
+        // waiting for a first answer, without replacing data or denials.
+        setScopedDomainState(domain, scope, (prev) =>
+          prev.data || prev.error || prev.permissionDenied
+            ? prev
+            : { ...prev, status: 'error', error: localFailure(delivery.disconnected) }
+        );
         return;
       }
       if ('error' in delivery) {
@@ -574,7 +574,11 @@ class RefreshOrchestrator {
       return;
     }
     this.disableScopedDomain(domain, normalizedScope, {
-      preserveState: Boolean(options?.preserveState) && !resetOnRelease,
+      // The runtime still blocks automatic reads after release. Keep the
+      // corresponding denial visible until that decision can be revisited.
+      preserveState:
+        (Boolean(options?.preserveState) || runtime.isPermissionDenied(domain, normalizedScope)) &&
+        !resetOnRelease,
     });
     if (resetOnRelease) {
       this.resetScopedDomain(domain, normalizedScope);
@@ -1168,25 +1172,6 @@ class RefreshOrchestrator {
     return !execution.controller.signal.aborted && execution.contextVersion === this.contextVersion;
   }
 
-  // The failure a settled read records, or null to drop it. A read its owner
-  // cancelled (release, context change, activation) is dropped; a read whose
-  // deadline expired failed, while its scope is still current.
-  private recordableFailure<K extends RefreshDomain>(
-    domain: K,
-    execution: ScopedFetchExecution<K>,
-    error: unknown
-  ): { error: unknown } | null {
-    if (this.fetchCanCommit(execution)) {
-      return { error };
-    }
-    const { reason } = execution.controller.signal;
-    const deadlineExpired =
-      reason instanceof RefreshDeadlineError &&
-      execution.contextVersion === this.contextVersion &&
-      this.isScopedDomainEnabledInternal(domain, execution.scope);
-    return deadlineExpired ? { error: reason } : null;
-  }
-
   private applyFetchResult<K extends RefreshDomain>(
     domain: K,
     execution: ScopedFetchExecution<K>,
@@ -1214,20 +1199,6 @@ class RefreshOrchestrator {
     }
 
     this.applySnapshot(domain, result.snapshot, result.etag, isUserIntent(options), scope);
-  }
-
-  private handleFetchFailure<K extends RefreshDomain>(
-    domain: K,
-    execution: ScopedFetchExecution<K>,
-    options: DomainFetchOptions,
-    settledError: unknown
-  ): void {
-    const recordable = this.recordableFailure(domain, execution, settledError);
-    if (!recordable) {
-      return;
-    }
-
-    this.commitError(domain, execution, options, recordable.error);
   }
 
   private commitError(
@@ -1382,7 +1353,9 @@ class RefreshOrchestrator {
         this.applyFetchResult(domain, execution, options, result);
       }
     } catch (error) {
-      this.handleFetchFailure(domain, execution, options, error);
+      if (this.fetchCanCommit(execution)) {
+        this.commitError(domain, execution, options, error);
+      }
     } finally {
       const repeat = this.finishFetch(domain, execution, options);
       execution.complete();
@@ -1597,6 +1570,9 @@ class RefreshOrchestrator {
       this.errorNotifier.clear(domain, scope);
     });
     this.handleStreamingScopeChanges([runtime]);
+    // Let page owners release invalid cursors and start their own rechecks.
+    // A surviving lease at the same address still needs a new answer.
+    queueMicrotask(() => this.reconcilePausedReads(runtime, 'access'));
   };
 
   private readonly handleResetViews = () => {
@@ -1678,7 +1654,36 @@ class RefreshOrchestrator {
 
   private readonly handleAutoRefreshChanged = () => {
     this.handleStreamingScopeChanges();
+    this.forEachRuntime((runtime) => this.reconcilePausedReads(runtime, 'pause'));
   };
+
+  private reconcilePausedReads(runtime: ClusterRefreshRuntime, reason: 'pause' | 'access') {
+    if (getPreference('autoRefreshEnabled') || !this.isRuntimeCurrent(runtime)) {
+      return;
+    }
+    for (const { domain, scope } of runtime.getLeasedScopes()) {
+      if (domain === 'container-logs' || !runtime.hasScopedDemand(domain, scope, 'snapshot')) {
+        continue;
+      }
+      const needsRead =
+        reason === 'access'
+          ? getScopedDomainState(domain, scope).status === 'idle'
+          : this.pausedBeforeFirstAnswer(domain, scope);
+      if (needsRead) {
+        this.replayDeferredRequest(runtime.clusterId, { domain, scope, intents: ['foreground'] });
+      }
+    }
+  }
+
+  private pausedBeforeFirstAnswer(domain: RefreshDomain, scope: string) {
+    // Requests held for readiness keep their original intent. Only a read
+    // already admitted before the pause needs a finite replacement.
+    return (
+      this.isScopeClusterServiceable(scope) &&
+      (getScopedDomainState(domain, scope).status === 'initialising' ||
+        (domain === 'catalog' && getScopedDomainState('catalog', scope).data?.loading))
+    );
+  }
 
   private readonly handleDocumentHidden = () => {
     this.setDocumentHidden(true);

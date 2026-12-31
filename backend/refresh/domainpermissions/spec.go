@@ -531,9 +531,10 @@ var policySpecs = []policySpec{
 		Runtime: []Resource{fromIdentity(events.Identity)},
 	},
 	{
-		Domain:  "object-map",
-		Mode:    ModeAny,
-		Reason:  "object map resources",
-		Runtime: objectMapResources(),
+		Domain:     "object-map",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAny,
+		Reason:     "object map resources",
+		Runtime:    objectMapResources(),
 	},
 }

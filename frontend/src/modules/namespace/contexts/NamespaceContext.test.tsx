@@ -109,14 +109,9 @@ const selection = () => ({
   clusterId: ns().selectedNamespaceClusterId,
 });
 
-/**
- * The backend says the namespace list changed (the namespaces doorbell); the
- * stream coalesces signals briefly before the list is read again.
- */
 const ringNamespaces = async (cluster: TestCluster, version: string) => {
   await act(async () => {
     app.streams.ring('namespaces', scopeOf(cluster), 'object', version);
-    await vi.advanceTimersByTimeAsync(500);
   });
   await app.settle();
 };

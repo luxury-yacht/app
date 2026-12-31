@@ -21,6 +21,7 @@ import type { DomainPayloadMap } from '@/core/refresh/types';
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
@@ -125,13 +126,23 @@ const ringCatalog = async (cluster: TestCluster, version: string) => {
       'catalog',
       version
     );
-    // Doorbells coalesce before consumers re-read (resourceStreamManager.ts UPDATE_COALESCE_MS).
-    await vi.advanceTimersByTimeAsync(200);
   });
   await app.settle();
 };
 
 describe('discovered resource view availability', () => {
+  it('keeps each cluster’s discovered extensions available on a paused return visit', async () => {
+    serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
+    view = await app.mountApp();
+    const offered = await offeredExtensions();
+    expect(offered.cluster).toContain('cert-manager');
+    await view.selectCluster(beta);
+    expect((await offeredExtensions()).namespaced).toContain('argocd');
+    await act(async () => setAutoRefresh(false));
+    await view.selectCluster(alpha);
+    expect(await offeredExtensions()).toEqual(offered);
+  });
+
   it('offers a view a later discovery finds, once the catalog changes', async () => {
     vi.useFakeTimers();
     view = await app.mountApp();

@@ -86,3 +86,22 @@ func publishDockedForTest(r *Registry, name string, groups []panelwindow.Workspa
 	_, err := r.ApplyWorkspaceCommand(name, panelwindow.WorkspaceEdit{Page: 1, Sequence: int64(state.Revision) + 1, Docked: &groups})
 	return err
 }
+
+func TestOnlyNamedWorkspaceRestoreCanReplaceSharedTableDefaults(t *testing.T) {
+	lifecycle := newLifecycle()
+	name, peer := lifecycle.Add(), lifecycle.Add()
+	registry := &Registry{lifecycle: lifecycle, workspace: panelwindow.NewWorkspaceDirectory()}
+	restore := &namedWorkspaceRestore{}
+	restore.addTarget(namedWorkspaceTarget{name: name})
+	registry.activeRestore.Store(restore)
+	opened, err := registry.WindowDescriptor(name)
+	require.NoError(t, err)
+	require.True(t, opened.Workspace.NamedRestore)
+	other, err := registry.WindowDescriptor(peer)
+	require.NoError(t, err)
+	require.False(t, other.Workspace.NamedRestore)
+	registry.activeRestore.Store(nil)
+	reloaded, err := registry.WindowDescriptor(name)
+	require.NoError(t, err)
+	require.False(t, reloaded.Workspace.NamedRestore)
+}

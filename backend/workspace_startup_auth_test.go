@@ -39,7 +39,7 @@ func TestStartupPanelBookkeepingPreservesAuthenticationResults(t *testing.T) {
 						manager := authstate.New(authstate.Config{MaxAttempts: 0})
 						t.Cleanup(manager.Shutdown)
 						if selection.Context == "expired" {
-							manager.ReportFailure("SSO token has expired")
+							reportTestAuthFailure(manager, "SSO token has expired")
 						}
 						return &clusterClients{meta: meta, kubeconfigPath: selection.Path,
 							kubeconfigContext: selection.Context, client: createHealthyClient(), authManager: manager}, nil
