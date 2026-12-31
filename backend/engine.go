@@ -35,7 +35,10 @@ type engineComponents struct {
 
 // EngineOptions binds an engine to a private profile and explicit discovery
 // roots. Paths must be absolute. An empty search list discovers nothing.
-// EmitEvent can be called concurrently. Clock drives session time and defaults
+// EmitEvent runs on engine workers and can be called concurrently. To stop
+// the engine from a callback, cancel the OpenEngine context. Calling Close
+// there can wait for the worker delivering the event.
+// Clock drives session time and defaults
 // to wall time. Kubernetes request deadlines remain tied to their contexts.
 type EngineOptions struct {
 	ProfileDir      string

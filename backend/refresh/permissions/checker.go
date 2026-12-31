@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -186,9 +187,14 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	if c == nil {
 		return Decision{}, fmt.Errorf("permission checker not initialized")
 	}
-	scope := c.scopeFor(group, resource)
+	return checkAnyNamespace(c.scopeFor(group, resource), func(namespace string) (Decision, error) {
+		return c.canInNamespace(ctx, group, resource, verb, namespace, true)
+	})
+}
+
+func checkAnyNamespace(scope []string, check func(string) (Decision, error)) (Decision, error) {
 	if len(scope) == 0 {
-		return c.canInNamespace(ctx, group, resource, verb, "", true)
+		return check("")
 	}
 
 	type outcome struct {
@@ -198,35 +204,31 @@ func (c *Checker) Can(ctx context.Context, group, resource, verb string) (Decisi
 	outcomes := make([]outcome, len(scope))
 	var wg sync.WaitGroup
 	for i, namespace := range scope {
-		wg.Add(1)
-		go func(i int, namespace string) {
-			defer wg.Done()
-			decision, err := c.canInNamespace(ctx, group, resource, verb, namespace, true)
+		wg.Go(func() {
+			decision, err := check(namespace)
 			outcomes[i] = outcome{decision: decision, err: err}
-		}(i, namespace)
+		})
 	}
 	wg.Wait()
 
 	var firstErr error
 	denied := Decision{}
-	deniedSeen := false
 	for _, o := range outcomes {
 		if o.err != nil {
-			if firstErr == nil {
-				firstErr = o.err
-			}
+			firstErr = cmp.Or(firstErr, o.err)
 			continue
 		}
 		if o.decision.Allowed {
 			return o.decision, nil
 		}
 		denied = o.decision
-		deniedSeen = true
 	}
-	if deniedSeen {
-		return denied, nil
+	// A failed review could still admit the source. Only a denial from
+	// every namespace can settle an any-namespace check.
+	if firstErr != nil {
+		return Decision{}, firstErr
 	}
-	return Decision{}, firstErr
+	return denied, nil
 }
 
 // CanInNamespace checks a resource verb in one namespace (empty =
@@ -257,6 +259,31 @@ const (
 	PartitionListWatch
 )
 
+// ConfirmRead requires the same current verbs for a cluster-wide source
+// (namespace "") as for a single partition of a scoped source.
+func (c *Checker) ConfirmRead(ctx context.Context, group, resource, namespace string, access PartitionAccess) (Decision, error) {
+	return checkRead(access, func(verb string) (Decision, error) {
+		return c.ConfirmInNamespace(ctx, group, resource, verb, namespace)
+	})
+}
+
+// A denied verb settles the feed even when the other review failed.
+// A direct read needs only LIST.
+func checkRead(access PartitionAccess, check func(verb string) (Decision, error)) (Decision, error) {
+	list, listErr := check("list")
+	if access != PartitionListWatch || listErr == nil && !list.Allowed {
+		return list, listErr
+	}
+	watch, watchErr := check("watch")
+	if watchErr == nil && !watch.Allowed {
+		return watch, nil
+	}
+	if listErr != nil {
+		return Decision{}, listErr
+	}
+	return watch, watchErr
+}
+
 // ScopedRead checks the same namespaces and verbs as the source.
 // An expired grant cannot authorize a cached partition. A nil
 // map means the resource has a single cluster-wide source. On a partial
@@ -272,10 +299,7 @@ func (c *Checker) ScopedRead(ctx context.Context, group, resource string, access
 	var firstErr error
 	for _, ns := range scope {
 		wg.Go(func() {
-			decision, err := c.ConfirmInNamespace(ctx, group, resource, "list", ns)
-			if access == PartitionListWatch && err == nil && decision.Allowed {
-				decision, err = c.ConfirmInNamespace(ctx, group, resource, "watch", ns)
-			}
+			decision, err := c.ConfirmRead(ctx, group, resource, ns, access)
 			mu.Lock()
 			defer mu.Unlock()
 			parts[ns] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: err == nil}
@@ -411,15 +435,10 @@ func (c *Checker) CanListWatch(group, resource string) bool {
 	if c == nil {
 		return false
 	}
-	listDec, err := c.Can(context.Background(), group, resource, "list")
-	if err != nil || !listDec.Allowed {
-		return false
-	}
-	watchDec, err := c.Can(context.Background(), group, resource, "watch")
-	if err != nil || !watchDec.Allowed {
-		return false
-	}
-	return true
+	decision, err := checkAnyNamespace(c.scopeFor(group, resource), func(namespace string) (Decision, error) {
+		return c.ConfirmRead(context.Background(), group, resource, namespace, PartitionListWatch)
+	})
+	return err == nil && decision.Allowed
 }
 
 func isTransientPermissionError(err error) bool {

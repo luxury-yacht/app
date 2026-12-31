@@ -206,6 +206,26 @@ func TestRevalidateEachAdmittedOrSkippedNamespace(t *testing.T) {
 	}
 }
 
+func TestClusterWideEventsRevalidateWatchWhenOnlyListWasPrimed(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("test", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
+		return verb == "list", nil
+	})
+	grants := permissions.NewGrants(checker)
+	if err := grants.Prime(t.Context(), []permissions.Request{{Resource: "events", Verb: "list"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ingestPermissionFilter(checker, grants)(t.Context(), "", "events", "") != ingest.PartitionDenied {
+		t.Fatal("an Event reflector requires watch")
+	}
+	restored := permissions.NewCheckerWithReview("test", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+		return true, nil
+	})
+	subsystem := &Subsystem{RuntimePerms: restored, PermissionGrants: grants}
+	if !subsystem.permissionsChanged(t.Context()) {
+		t.Fatal("restoring watch access must restart the skipped Event source")
+	}
+}
+
 func TestIngestRejectsExpiredAccessForRestoration(t *testing.T) {
 	for _, resource := range []string{"configmaps", apiextensions.Identity.Resource} {
 		t.Run(resource, func(t *testing.T) {

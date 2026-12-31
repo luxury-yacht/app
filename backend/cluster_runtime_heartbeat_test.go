@@ -300,9 +300,10 @@ func TestPerClusterHeartbeatReportsToAuthManager(t *testing.T) {
 	// Set up cluster clients
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-auth-fail": {
-			meta:        ClusterMeta{ID: "cluster-auth-fail", Name: "Auth Failing Cluster"},
-			client:      authFailClient,
-			authManager: authMgr,
+			meta:          ClusterMeta{ID: "cluster-auth-fail", Name: "Auth Failing Cluster"},
+			client:        authFailClient,
+			authTransport: authMgr.NewClientTransport(),
+			authManager:   authMgr,
 		},
 	})
 
@@ -458,7 +459,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: healthyClient,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthOK {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthOK {
 			t.Errorf("expected healthOK, got %v", got)
 		}
 	})
@@ -480,7 +481,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: unhealthyClient,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthConnectivityFailure {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthConnectivityFailure {
 			t.Errorf("expected healthConnectivityFailure, got %v", got)
 		}
 	})
@@ -506,7 +507,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: authClient,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
 			t.Errorf("expected healthAuthFailure, got %v", got)
 		}
 	})
@@ -528,7 +529,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: execClient,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
 			t.Errorf("expected healthAuthFailure for exec credential failure, got %v", got)
 		}
 	})
@@ -554,7 +555,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: expiredClient,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthAuthFailure {
 			t.Errorf("expected healthAuthFailure for expired credential, got %v", got)
 		}
 	})
@@ -565,7 +566,7 @@ func TestCheckClusterHealth(t *testing.T) {
 			client: nil,
 		}
 
-		if got := app.ClusterRuntime.checkClusterHealth(cc); got != healthConnectivityFailure {
+		if got, _ := app.ClusterRuntime.checkClusterHealth(cc); got != healthConnectivityFailure {
 			t.Errorf("expected healthConnectivityFailure, got %v", got)
 		}
 	})
@@ -727,4 +728,61 @@ func TestHeartbeatCannotDegradeTheReopenedCluster(t *testing.T) {
 	manager.runClusterHeartbeat("cluster-a", latest)
 	health, _, _ = app.ClusterWorkspace.clusterWorkspaceRuntimeState()
 	require.Equal(t, ClusterHealthDegraded, health["cluster-a"])
+}
+
+func TestHeartbeatCannotInvalidateReplacementFromHealthObserver(t *testing.T) {
+	runtime := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	manager := authstate.New(authstate.Config{})
+	defer manager.Shutdown()
+	meta := ClusterMeta{ID: "alpha", Name: "alpha"}
+	previous := &clusterClients{
+		meta: meta, authManager: manager, authTransport: manager.NewClientTransport(),
+		client: heartbeatClient(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("token has expired")
+		}),
+	}
+	runtime.sessions.seedClient(meta.ID, previous)
+	replacement := &clusterClients{meta: meta, authManager: manager, authTransport: manager.NewClientTransport()}
+	runtime.emitEvent = func(name string, _ ...interface{}) {
+		if name == clusterHealthDegradedEventName {
+			require.True(t, runtime.replaceClusterClient(meta.ID, previous, replacement))
+		}
+	}
+	runtime.runClusterHeartbeat(meta.ID, previous)
+	require.Same(t, replacement, runtime.clusterClientsForID(meta.ID))
+	require.True(t, manager.IsValid())
+}
+
+func TestHeartbeatCannotReportTheTransportRejectionAgainAfterRecovery(t *testing.T) {
+	runtime := newWorkspaceCoordinatorTestFixture(t).ClusterRuntime
+	failures := make(chan struct{}, 2)
+	manager := authstate.New(authstate.Config{
+		MaxAttempts:  1,
+		RecoveryTest: func() error { return nil },
+		OnStateChange: func(state authstate.State, _ authstate.FailureDiagnostic) {
+			if state == authstate.StateRecovering {
+				failures <- struct{}{}
+			}
+		},
+	})
+	defer manager.Shutdown()
+	transport := manager.NewClientTransport()
+	rejection := restfake.CreateHTTPClient(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+	})
+	meta := ClusterMeta{ID: "alpha", Name: "alpha"}
+	clients := &clusterClients{
+		meta: meta, authManager: manager, authTransport: transport,
+		client: heartbeatClient(transport.Wrap(rejection.Transport).RoundTrip),
+	}
+	runtime.sessions.seedClient(meta.ID, clients)
+	// Let the probe finish before the heartbeat handles the original 401.
+	runtime.emitEvent = func(name string, _ ...interface{}) {
+		if name == clusterHealthDegradedEventName {
+			require.Eventually(t, manager.IsValid, time.Second, time.Millisecond)
+		}
+	}
+	runtime.runClusterHeartbeat(meta.ID, clients)
+	require.Len(t, failures, 1)
+	require.True(t, manager.IsValid())
 }

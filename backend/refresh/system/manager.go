@@ -638,7 +638,7 @@ func ingestVerbChecker(checker *permissions.Checker, grants *permissions.Grants)
 	tracked := domainpermissions.PartitionResources()
 	return func(ctx context.Context, group, resource, verb, namespace string) (bool, error) {
 		crd := namespace == "" && group == definitions.Group && resource == definitions.Resource
-		if crd || namespace != "" && tracked[permissions.ResourceKey(group, resource)] {
+		if crd || tracked[permissions.ResourceKey(group, resource)] {
 			return grants.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
 		}
 		decision, err := checker.ConfirmInNamespace(ctx, group, resource, verb, namespace)

@@ -257,3 +257,68 @@ Go race suite, bindings, static checks, TypeScript, Vitest, Knip and Trivy.
 Vitest and the separate frontend coverage run each passed 6,235 tests in
 581 files. The opt-in Logs benchmark was skipped. Biome made no changes.
 Trivy reported no high or critical findings in the dependency manifests.
+
+## Third independent review
+
+Three fresh reviewers traced cluster clients, access decisions and native
+workspace state. The integration review followed the query stream through
+cancellation and Browse through denied-page recovery. The starting revision
+was `1581c9ff`.
+
+### Regression checks
+
+| Contract | Result | Evidence |
+| --- | --- | --- |
+| A retired client cannot invalidate its replacement or restart a completed recovery | Passed | [Heartbeat tests](../../backend/cluster_runtime_heartbeat_test.go) replace the client from a health observer and finish a successful probe before a simulated 401 returns to the heartbeat. They use the real auth manager and stub the HTTP exchange and probe. |
+| Rate limits reach connecting clients and diagnostics | Passed | A [local version endpoint](../../backend/cluster_clients_test.go) changes the settings during preflight. A second update reaches the same limiter while a previously returned config stays unchanged. |
+| Retained data requires the current verbs at the same scope | Passed | [Review fixtures](../../backend/refresh/permissions/checker_test.go) distinguish denial, unanswered reviews and split grants. [Snapshot tests](../../backend/refresh/system/replicaset_reflector_test.go) remove WATCH from a resolved parent. [Event tests](../../backend/refresh/system/ingest_permission_test.go) track WATCH even when startup primed only LIST. |
+| A cached Attention message cannot disclose an indirectly resolved parent | Passed | [Pod IP failure fixtures](../../backend/refresh/snapshot/cluster_attention_pod_ip_test.go) check that the alert always uses the Pod's direct controller. Authorized tables can still show the Deployment or CronJob. |
+| Host cancellation releases an idle query | Passed | The [stream multiplexer](../../backend/refresh/streammux/handler_test.go) runs with a blocking channel transport and a counted input watch. Cancelling the context closes the connection and releases the watch without a peer message. |
+| Browse retries a denied later page at its original position | Passed | The [renderer harness](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) injects a live denial and a successful manual result. It checks withdrawal of the answer and recovery on page three. |
+| Capture includes the latest selection, membership and table edits | Passed | [Workspace tests](../../frontend/src/core/panel-windows/WorkspacePanelSync.test.tsx) hold a desktop write while selection, membership or page size changes. The captured cursor and view must agree. |
+| Transfer settlement wins over in-flight work | Passed | [Transfer tests](../../frontend/src/core/panel-windows/ClusterTabTransferCoordinator.test.tsx) delay renderer publication and replay cancelled requests through a simulated desktop bridge. [Queue tests](../../frontend/src/core/panel-windows/publicationQueue.test.ts) hold a close retry while a newer dock placement arrives. |
+
+### Native checks for the third review
+
+The MCP-enabled macOS build ran with an isolated home and three contexts on
+one temporary Kind server. The authentication check preceded the last change
+to paired permission reviews. The later checks used a fresh build including
+that change.
+
+| Workflow | Result | Observation |
+| --- | --- | --- |
+| Authentication and settings | Passed | The invalid token put one tab in recovery while two stayed ready. Diagnostics for all three changed from 200 QPS and 500 burst to 111 and 222. Repairing the scratch credential returned all three to ready with valid authentication. |
+| Owner visibility | Passed | With only ReplicaSet LIST, both sample Pods showed their ReplicaSet. Granting WATCH and rebuilding the scope showed the Deployment. After withdrawing WATCH and rebuilding, both showed the ReplicaSet again. |
+| Split grants | Passed | Kubernetes confirmed Pod LIST only in sample and WATCH only in default. Nodes showed 2/110 and identified one unreadable namespace. The live Pods table withdrew both rows. Granting WATCH in sample and selecting that scope restored both. |
+| Browse | Passed | An unmatched filter produced the empty state. Namespace Browse showed 120 matching ConfigMaps. Creating one more updated page three to 101–121 of 121. Previous returned to 51–100. |
+| Named workspace and transfer | Passed | After saving and selecting the other tab, reopening restored the saved selection, Browse filter and Pods route. Paging restarted at page one. A transfer to a new window and back retained the Pods route and rows. The bridge rejected a request with a mismatched sender before the destination submitted it. |
+| Cleanup | Passed | Both app runs exited successfully. The temporary cluster, profile, binary and two new cache folders were removed. The inventory matched its pre-launch snapshot. |
+
+MCP exercised the native windows and transfer commands. It did not simulate
+physical dragging, OS focus, multi-display placement or other platforms.
+The deterministic tests control the exact cancellation, denial and recovery
+timing. A headless host can cancel its engine context in an event callback.
+Synchronous worker shutdown from inside the callback was not exercised.
+
+### Third review checks
+
+The first Go coverage run overlapped a rebuild of the embedded frontend
+and two failing split-grant regressions. The completed build and corrected
+permission checks passed the full rerun. Both coverage tasks passed.
+These counts cover whole instrumented production files, excluding generated
+files, bindings and tests.
+
+| Scope | Go statements | Frontend statements |
+| --- | --- | --- |
+| Third review from `1581c9ff` | 1,442 / 1,699 (84.87%) | 647 / 691 (93.63%) |
+| Full migration from `bcffc024` | 15,737 / 18,395 (85.55%) | 6,427 / 6,822 (94.21%) |
+
+Local Go and TypeScript complexity checks found no changed function above 12.
+GitHub reported no pull request for `rewrite`, so there was no PR Sonar
+analysis to inspect.
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including bindings,
+Go vet, staticcheck, the Go race suite, Biome, TypeScript, Vitest, Knip and
+Trivy. Both Vitest runs passed 6,241 tests in 581 files and skipped the
+opt-in Logs benchmark. Biome made no changes. Trivy reported zero high or
+critical findings in the two dependency manifests.

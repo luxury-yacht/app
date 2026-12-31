@@ -299,6 +299,22 @@ func TestAutoscalerAccessAloneDoesNotOpenTheWorkloadsTable(t *testing.T) {
 	require.False(t, decision.Allowed)
 }
 
+func TestClusterWideListGrantAdmitsDirectReadsButNotRetainedRows(t *testing.T) {
+	access := NewRuntimeAccess()
+	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, _ string) (bool, error) {
+		return verb == "list", nil
+	})
+	for _, domain := range []string{"cluster-overview", "nodes"} {
+		direct, err := access.CheckDirectList(t.Context(), domain, checker)
+		require.NoError(t, err)
+		require.True(t, direct.Allowed)
+		require.True(t, direct.AllowedResources.Allows("", "pods"))
+		retained, err := access.Check(t.Context(), domain, checker)
+		require.NoError(t, err)
+		require.False(t, retained.Allowed)
+	}
+}
+
 func TestDirectListCacheSeparatesTheReadableNamespacesWithoutRequiringWatch(t *testing.T) {
 	access := NewRuntimeAccess()
 	read := func(permitted string) AllowedResources {

@@ -144,7 +144,9 @@ rolled back.
   and another switch are refused until cleanup finishes, because a new window takes
   the whole selection.
 - Save and switch need every window ready and no cluster view moving. Each
-  app window flushes before capture and replies with its page and sequence.
+  app window waits for tab admission and flushes queued edits and table saves.
+  The workspace writer supplies the confirmed tab order, current selection
+  and routes together with the page and sequence for that capture.
   A later edit in a window that already answered invalidates the capture.
   Check the directory revision again after assembling all windows.
 - Restore loads the saved tab order, routes, table layouts and panels into

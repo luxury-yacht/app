@@ -6,34 +6,34 @@ import (
 	"time"
 )
 
-// Register before discovery sends its first request. Retirement may already
-// have cleared the connection while the builder was reading the kubeconfig.
-func (r *clusterSessions) metricsFor(ctx context.Context, meta ClusterMeta, qps int, burst int) *kubernetesAPIMetrics {
+// Register the limiter and counters together before discovery. A settings
+// change during preflight then reaches both connecting and installed clients.
+func (r *clusterSessions) apiUsageFor(ctx context.Context, meta ClusterMeta) *clusterAPIUsage {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.closed || meta.ID == "" || clusterOperationCancelled(ctx) {
-		r.mu.Unlock()
 		return nil
 	}
 	session := r.byID[meta.ID]
-	metrics := session.metrics
-	if metrics == nil {
-		metrics = &kubernetesAPIMetrics{clusterID: meta.ID, clusterName: meta.Name}
-		session.metrics = metrics
+	if session.apiUsage == nil {
+		session.apiUsage = &clusterAPIUsage{
+			clusterID: meta.ID, clusterName: meta.Name,
+			limiter: newMutableKubernetesRateLimiter(r.qps, r.burst),
+		}
 		r.putLocked(meta.ID, session)
 	}
-	r.mu.Unlock()
-	metrics.setLimits(qps, burst)
-	return metrics
+	return session.apiUsage
 }
 
-func (r *clusterSessions) clientMetrics(client *clusterClients) *kubernetesAPIMetrics {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	session := r.byID[client.meta.ID]
-	if session.clients != client {
-		return nil
+func (r *clusterSessions) setRateLimits(qps, burst int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.qps, r.burst = qps, burst
+	for _, session := range r.byID {
+		if usage := session.apiUsage; usage != nil {
+			usage.limiter.Set(qps, burst)
+		}
 	}
-	return session.metrics
 }
 
 func (r *clusterSessions) snapshotMetrics(now time.Time) []KubernetesAPIClientDiagnostics {
@@ -41,10 +41,10 @@ func (r *clusterSessions) snapshotMetrics(now time.Time) []KubernetesAPIClientDi
 		return nil
 	}
 	r.mu.RLock()
-	active := make([]*kubernetesAPIMetrics, 0, len(r.byID))
+	active := make([]*clusterAPIUsage, 0, len(r.byID))
 	for _, session := range r.byID {
-		if session.metrics != nil {
-			active = append(active, session.metrics)
+		if session.apiUsage != nil {
+			active = append(active, session.apiUsage)
 		}
 	}
 	r.mu.RUnlock()

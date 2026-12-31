@@ -265,7 +265,7 @@ func (a AllowedResources) check(ctx context.Context, checker *permissions.Checke
 			return false, reviewErr
 		}
 		// A cluster-wide store also needs a current grant before serving cached rows.
-		decision, err = checker.ConfirmInNamespace(ctx, req.Group, req.Resource, req.Verb, "")
+		decision, err = checker.ConfirmRead(ctx, req.Group, req.Resource, "", partitions)
 	} else {
 		decision, err = checker.Can(ctx, req.Group, req.Resource, req.Verb)
 	}

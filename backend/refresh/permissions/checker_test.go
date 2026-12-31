@@ -382,6 +382,17 @@ func TestCheckerScopedAllowsWhenAnyNamespaceAllows(t *testing.T) {
 	require.False(t, seen[""], "no cluster-wide SSAR for a scoped resource")
 }
 
+func TestListWatchRequiresBothVerbsInOneNamespace(t *testing.T) {
+	for _, common := range []bool{false, true} {
+		checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, verb, namespace string) (bool, error) {
+			return namespace == "dev" && (common || verb == "list") || namespace == "prod" && verb == "watch", nil
+		})
+		checker.SetScope([]string{"dev", "prod"}, scopeAppliesToPods)
+		require.Equal(t, common, checker.CanListWatch("", "pods"))
+		require.Equal(t, common, NewGrants(checker).CanListWatch("", "pods"))
+	}
+}
+
 func TestCheckerScopedDeniesWhenAllNamespacesDeny(t *testing.T) {
 	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, _ string, _ string) (bool, error) {
 		return false, nil
@@ -391,6 +402,18 @@ func TestCheckerScopedDeniesWhenAllNamespacesDeny(t *testing.T) {
 	decision, err := checker.Can(context.Background(), "", "pods", "list")
 	require.NoError(t, err)
 	require.False(t, decision.Allowed)
+}
+
+func TestScopedDenialDoesNotSettleAnUnansweredSiblingReview(t *testing.T) {
+	checker := NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, _, namespace string) (bool, error) {
+		if namespace == "prod" {
+			return false, context.DeadlineExceeded
+		}
+		return false, nil
+	})
+	checker.SetScope([]string{"dev", "prod"}, scopeAppliesToPods)
+	_, err := checker.Can(t.Context(), "", "pods", "list")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestCheckerScopeOnlyAppliesToPredicateResources(t *testing.T) {

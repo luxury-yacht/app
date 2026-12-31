@@ -136,7 +136,7 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 	cfg := system.Config{
 		KubernetesClient:           clients.client,
 		MetricsClient:              clients.metrics(),
-		RestConfig:                 clients.restConfig,
+		RestConfig:                 clients.requestConfig(),
 		MetricsInterval:            a.resolveMetricsInterval(),
 		APIExtensionsClient:        clients.apiextensionsClient,
 		GatewayClient:              clients.gatewayClient,

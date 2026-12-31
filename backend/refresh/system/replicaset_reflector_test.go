@@ -116,6 +116,33 @@ func TestRetainedPodPagesRecheckOwnershipAndRowsPerNamespace(t *testing.T) {
 	}
 }
 
+func TestRetainedPodsRequireCurrentClusterWideWatchForTheirResolvedOwner(t *testing.T) {
+	h := newIngestHarness(t)
+	require.NoError(t, h.store(t, replicaSetGVR).Add(replicaSetOwnedByDeployment("web-1", "web")))
+	require.NoError(t, h.store(t, podGVR).Add(ownedPod("1", replicaSetOwner("web-1"))))
+	owner := func(watch bool, reviewErr error) string {
+		t.Helper()
+		checker := permissions.NewCheckerWithReview("c1", time.Minute, func(_ context.Context, _, resource, verb, _ string) (bool, error) {
+			if resource == "replicasets" && verb == "watch" {
+				return watch, reviewErr
+			}
+			return true, nil
+		})
+		service := snapshot.NewServiceWithPermissions(h.subsystem.Registry, nil, h.subsystem.ClusterMeta, checker)
+		service.SetFeedHub(NewCooledFeedHub())
+		defer service.Retire()
+		result, err := service.Build(t.Context(), "pods", "c1|namespace:all?limit=10")
+		require.NoError(t, err)
+		rows := result.Payload.(snapshot.PodSnapshot).Rows
+		require.Len(t, rows, 1)
+		return rows[0].OwnerKind
+	}
+	require.Equal(t, "Deployment", owner(true, nil))
+	require.Equal(t, "ReplicaSet", owner(false, nil))
+	require.Equal(t, "ReplicaSet", owner(false, context.DeadlineExceeded))
+	require.Equal(t, "Deployment", owner(true, nil))
+}
+
 func replicaSetOwnedByDeployment(name, deployment string) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
 		Namespace: "team-a", Name: name, UID: types.UID("rs-" + name),

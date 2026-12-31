@@ -65,6 +65,9 @@ export class PanelPublicationQueue {
   async flush(): Promise<void> {
     await this.#drain();
     await this.settleCommands();
+    // A close retry can overlap a newer arrangement. Let it supersede any
+    // failed snapshot before deciding which layout still needs a retry.
+    await this.#drain();
     if (this.#failure) {
       // Retry once at the close/transfer boundary, even if the layout has not
       // changed. A newer publication supersedes the failed snapshot.

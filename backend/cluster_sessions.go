@@ -23,7 +23,7 @@ type clusterSession struct {
 	catalog          *objectCatalogEntry
 	lifecycle        *clusterLifecycleEntry
 	work             *clusterOperationSlot
-	metrics          *kubernetesAPIMetrics
+	apiUsage         *clusterAPIUsage
 	workspace        clusterWorkspaceRuntime
 }
 
@@ -35,6 +35,7 @@ type clusterSessions struct {
 	mu                sync.RWMutex
 	byID              map[string]clusterSession
 	closed            bool
+	qps, burst        int
 }
 
 func (s *clusterSessions) putLocked(id string, session clusterSession) {
@@ -109,7 +110,7 @@ func (s *clusterSessions) retireConnection(id string) {
 	session.lifecycle.stopTimer()
 	session.lifecycle = nil
 	session.latest, session.required = nil, nil
-	session.rules, session.transport, session.metrics = nil, transportFailureState{}, nil
+	session.rules, session.transport, session.apiUsage = nil, transportFailureState{}, nil
 	session.workspace = clusterWorkspaceRuntime{}
 	s.putLocked(id, session)
 }

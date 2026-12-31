@@ -19,7 +19,8 @@ import (
 )
 
 // Conn is the transport-neutral JSON stream used by the multiplexer. Wails'
-// StreamConn implements this interface directly.
+// StreamConn implements this interface directly. Close must interrupt a
+// concurrent ReceiveJSON or SendJSON when the host cancels the session.
 type Conn interface {
 	ReceiveJSON(v interface{}) error
 	SendJSON(v interface{}) error
@@ -158,9 +159,13 @@ func newSession(conn Conn, cfg Config) *session {
 }
 
 func (s *session) run(ctx context.Context) {
-	go s.writeLoop(ctx)
+	// ReceiveJSON and SendJSON can both be waiting on an idle peer.
+	// Closing the transport wakes them even for a changes-only watch.
+	stop := context.AfterFunc(ctx, s.shutdown)
+	defer stop()
+	defer s.shutdown()
+	go s.writeLoop()
 	s.readLoop(ctx)
-	s.shutdown()
 }
 
 func (s *session) shutdown() {
@@ -206,6 +211,9 @@ func (s *session) readLoop(ctx context.Context) {
 			if s.doneError() == nil {
 				s.config.Logger.Debug(fmt.Sprintf("stream mux connection closed: %v", err), logsources.StreamMux)
 			}
+			return
+		}
+		if ctx.Err() != nil || s.doneError() != nil {
 			return
 		}
 		s.queryCommand(ctx, msg)
@@ -359,14 +367,12 @@ func (s *session) handleBackpressure(msg ServerMessage) {
 	s.shutdown()
 }
 
-func (s *session) writeLoop(ctx context.Context) {
+func (s *session) writeLoop() {
 	heartbeat := time.NewTicker(config.StreamHeartbeatInterval)
 	defer heartbeat.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
-			return
 		case <-s.done:
 			return
 		case msg := <-s.outgoing:

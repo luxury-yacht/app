@@ -9,7 +9,6 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/authstate"
 	appconfig "github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/resources/gatewayapi"
 	apiextensionsclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/dynamic"
@@ -171,44 +170,6 @@ func (a *ClusterRuntimeManager) clearClusterClientPool() []removedClusterClient 
 	return a.sessions.removeUnselected(nil)
 }
 
-func (m *ClusterRuntimeManager) applyKubernetesClientRateLimits(qps, burst int) {
-	if m == nil {
-		return
-	}
-	qps = repairIntPreference(preferenceschema.KeyKubernetesClientQPS, qps)
-	burst = repairIntPreference(preferenceschema.KeyKubernetesClientBurst, burst)
-	m.rateLimitMu.Lock()
-	m.kubernetesQPS = qps
-	m.kubernetesBurst = burst
-	m.rateLimitMu.Unlock()
-
-	clients := m.snapshotClusterClients()
-	for _, item := range clients {
-		if item == nil {
-			continue
-		}
-		if item.rateLimiter != nil {
-			item.rateLimiter.Set(qps, burst)
-		}
-		if metrics := m.sessions.clientMetrics(item); metrics != nil {
-			metrics.setLimits(qps, burst)
-		}
-		if item.restConfig != nil {
-			item.restConfig.QPS = float32(qps)
-			item.restConfig.Burst = burst
-		}
-	}
-}
-
-func (m *ClusterRuntimeManager) kubernetesClientRateLimits() (int, int) {
-	if m == nil {
-		return preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst
-	}
-	m.rateLimitMu.RLock()
-	defer m.rateLimitMu.RUnlock()
-	return m.kubernetesQPS, m.kubernetesBurst
-}
-
 // buildClusterClientsWithContext initializes client-go dependencies from a reading of a kubeconfig.
 // The preflight check is context-bound so superseding selection generations can preempt stale work.
 func (a *ClusterRuntimeManager) buildClusterClientsWithContext(
@@ -258,7 +219,7 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		return nil, err
 	}
 
-	authFailedOnInit := a.clusterAuthFailedOnPreflight(ctx, dependencies.client, config, clusterAuthMgr, meta)
+	authFailedOnInit := a.clusterAuthFailedOnPreflight(ctx, dependencies.client, config, authTransport, meta)
 
 	return &clusterClients{
 		meta:                meta,
@@ -271,7 +232,6 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		dynamicClient:       dependencies.dynamicClient,
 		metricsClient:       dependencies.metricsClient,
 		restConfig:          config,
-		rateLimiter:         config.RateLimiter.(*mutableKubernetesRateLimiter),
 		authManager:         clusterAuthMgr,
 		authTransport:       authTransport,
 		authFailedOnInit:    authFailedOnInit,
@@ -345,7 +305,7 @@ func (a *ClusterRuntimeManager) clusterAuthFailedOnPreflight(
 	ctx context.Context,
 	client kubernetes.Interface,
 	config *rest.Config,
-	manager *authstate.Manager,
+	authTransport *authstate.ClientTransport,
 	meta ClusterMeta,
 ) bool {
 	err := a.preflightClusterClientWithContext(ctx, client)
@@ -361,7 +321,7 @@ func (a *ClusterRuntimeManager) clusterAuthFailedOnPreflight(
 	}
 
 	a.logger.Warn(fmt.Sprintf("Detected credential error for cluster %s, reporting auth failure", meta.Name), logsources.Auth, meta.ID, meta.Name)
-	manager.ReportFailureDiagnostic(authstate.NewFailureDiagnostic(err, diagnostic))
+	authTransport.ReportRequestFailure(err, authstate.NewFailureDiagnostic(err, diagnostic))
 	return true
 }
 
@@ -419,21 +379,19 @@ func (a *ClusterRuntimeManager) buildRestConfig(ctx context.Context, reading kub
 		a.logger.Warn(fmt.Sprintf("Credential diagnostic capture unavailable: %v", err), logsources.Auth, meta.ID, meta.Name)
 	}
 
-	qps, burst := a.kubernetesClientRateLimits()
-	config.QPS = float32(qps)
-	config.Burst = burst
-	config.RateLimiter = newMutableKubernetesRateLimiter(qps, burst)
-
-	// Wrap transport once so diagnostics see real outbound Kubernetes requests,
-	// then preserve the auth-aware layer for per-cluster auth state management.
-	apiMetrics := a.sessions.metricsFor(ctx, meta, qps, burst)
-	if apiMetrics == nil {
+	usage := a.sessions.apiUsageFor(ctx, meta)
+	if usage == nil {
 		return nil, context.Canceled
 	}
+	qps, burst := usage.limiter.Limits()
+	config.QPS = float32(qps)
+	config.Burst = burst
+	config.RateLimiter = usage.limiter
+
 	// The kubeconfig's login stays outside them, where client-go puts its own.
 	login := config.WrapTransport
 	config.WrapTransport = transport.Wrappers(func(rt http.RoundTripper) http.RoundTripper {
-		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: apiMetrics, now: a.sessions.timeSource().Now}
+		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: usage, now: a.sessions.timeSource().Now}
 		if authTransport != nil {
 			rt = authTransport.Wrap(rt)
 		}

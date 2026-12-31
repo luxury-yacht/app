@@ -4,6 +4,7 @@ import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
 import { routeMap, type WorkspaceSnapshot, workspaceViews } from '@/core/navigation/workspaceViews';
 import {
   getClusterTabOrder,
+  mergeClusterTabOrder,
   restoreWindowClusterTabOrder,
   subscribeClusterTabOrder,
 } from '@/core/persistence/clusterTabOrder';
@@ -121,8 +122,17 @@ class WorkspaceClient {
     }
   }
 
-  cursor(): panelwindow.WorkspaceCursor {
-    return { page: this.page, sequence: this.sequence };
+  private orderedClusterIds() {
+    const order = mergeClusterTabOrder([...this.members.keys()], getClusterTabOrder());
+    return order.flatMap((selection) => this.members.get(selection) ?? []);
+  }
+
+  capture() {
+    return {
+      clusterIds: this.orderedClusterIds(),
+      cursor: { page: this.page, sequence: this.sequence },
+      snapshot: workspaceViews.getSnapshot(),
+    };
   }
 
   takePanels(id: string) {
@@ -199,11 +209,8 @@ class WorkspaceClient {
     if (next.views) {
       edit.views = currentRoutes();
     }
-    if (next.order) {
-      const ids = getClusterTabOrder().flatMap((selection) => this.members.get(selection) ?? []);
-      if (ids.length) {
-        edit.order = ids;
-      }
+    if (next.order && this.members.size) {
+      edit.order = this.orderedClusterIds();
     }
     this.failed = { change: next, keys: changed };
     await this.send({ ...edit, ...(await this.changedTables(changed)) });
@@ -226,13 +233,19 @@ class WorkspaceClient {
   }
 
   async flush() {
-    flushPendingGridTableSaves();
-    this.publish();
-    await this.enqueue(async () => {
-      if (this.failed) {
-        await this.metadata({}, []);
-      }
-    });
+    // A tab can open or a table can schedule another save while a previous
+    // edit is in flight. Drain both before capturing the cursor.
+    await untilSettled(() => this.admission);
+    const publishPending = () => {
+      flushPendingGridTableSaves();
+      this.publish();
+      return this.tail;
+    };
+    await untilSettled(publishPending);
+    if (this.failed) {
+      await this.enqueue(() => this.metadata({}, []));
+      await untilSettled(publishPending);
+    }
   }
 
   async arrange(groups: panelwindow.WorkspaceGroup[]) {
@@ -273,11 +286,11 @@ export function trackWorkspaceAdmission(settled: Promise<void>) {
     client.admission = settled;
   }
 }
-export function workspaceCursor() {
+export function captureWorkspaceCheckpoint() {
   if (!client) {
     throw new Error('Missing workspace writer');
   }
-  return client.cursor();
+  return client.capture();
 }
 export const takeRestoredPanels = (clusterId: string) => client?.takePanels(clusterId);
 export async function flushWorkspace() {

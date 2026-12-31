@@ -432,14 +432,21 @@ export function useBrowseCatalog({
     setAvailableNamespaces([]);
     setActivePage(null);
   }, []);
-  const discardAccess = useCallback(() => {
-    discardPage();
-    itemsRef.current = [];
-    hasLoadedOnceRef.current = false;
-    lastFilterOptionsRef.current = null;
-    currentPageTokenRef.current = null;
-    resetPage();
-  }, [discardPage, resetPage]);
+  // A denied page can be retried at its leased address. A change to
+  // cluster access invalidates the address as well as the answer.
+  const discardAnswer = useCallback(
+    (keepPosition: boolean) => {
+      discardPage();
+      itemsRef.current = [];
+      hasLoadedOnceRef.current = false;
+      lastFilterOptionsRef.current = null;
+      if (!keepPosition) {
+        currentPageTokenRef.current = null;
+      }
+      resetPage(keepPosition);
+    },
+    [discardPage, resetPage]
+  );
 
   // Like typed resource queries, reset structural scope changes before commit:
   // an effect would let the table cache the previous rows under the new view.
@@ -533,11 +540,11 @@ export function useBrowseCatalog({
     (failure: RefreshFailure) => {
       // Transient failures can keep stale rows. A denial revokes them.
       if (isPermissionDenied(failure)) {
-        discardAccess();
+        discardAnswer(true);
       }
       setQueryError(failure);
     },
-    [discardAccess]
+    [discardAnswer]
   );
 
   const applyPageResult = useCallback(
@@ -600,7 +607,7 @@ export function useBrowseCatalog({
     userPageRequestInFlightRef.current = false;
     setIsRequestingMore(false);
     setQueryError(null);
-    discardAccess();
+    discardAnswer(false);
   });
 
   const followPage = useCallback((seq: number, quiet = false) => {

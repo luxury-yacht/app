@@ -71,9 +71,16 @@ func (g *Grants) CanListResource(ctx context.Context, group, resource string) (b
 	return g.checkResourceVerb(ctx, group, resource, "list")
 }
 
-// CanWatchResource reports whether the current identity can watch the supplied resource.
-func (g *Grants) CanWatchResource(ctx context.Context, group, resource string) (bool, error) {
-	return g.checkResourceVerb(ctx, group, resource, "watch")
+// CheckListWatchResource checks both verbs on the same reflector. Track
+// each exact decision so revalidation can detect a changed partition.
+func (g *Grants) CheckListWatchResource(ctx context.Context, group, resource string) (bool, error) {
+	if g == nil || g.checker == nil {
+		return false, fmt.Errorf("permission checker not configured")
+	}
+	decision, err := checkAnyNamespace(g.checker.scopeFor(group, resource), func(namespace string) (Decision, error) {
+		return g.checkListWatchInNamespace(ctx, group, resource, namespace)
+	})
+	return decision.Allowed, err
 }
 
 // CanListWatch implements the context-free ListWatchChecker used by runtime readers.
@@ -84,23 +91,22 @@ func (g *Grants) CanListWatch(group, resource string) bool {
 // CanListWatchWithContext reports whether the current identity can both list and watch the resource.
 // Returns false if either permission is denied or if checking fails.
 func (g *Grants) CanListWatchWithContext(ctx context.Context, group, resource string) bool {
-	listAllowed, listErr := g.CanListResource(ctx, group, resource)
-	if listErr != nil || !listAllowed {
-		return false
-	}
-	watchAllowed, watchErr := g.CanWatchResource(ctx, group, resource)
-	return watchErr == nil && watchAllowed
+	allowed, err := g.CheckListWatchResource(ctx, group, resource)
+	return err == nil && allowed
 }
 
 // CanListWatchInNamespace reports whether the current identity can both list
 // and watch the resource in the exact namespace.
 func (g *Grants) CanListWatchInNamespace(ctx context.Context, group, resource, namespace string) bool {
-	listAllowed, listErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "list", namespace)
-	if listErr != nil || !listAllowed {
-		return false
-	}
-	watchAllowed, watchErr := g.CheckResourceVerbInNamespace(ctx, group, resource, "watch", namespace)
-	return watchErr == nil && watchAllowed
+	decision, err := g.checkListWatchInNamespace(ctx, group, resource, namespace)
+	return err == nil && decision.Allowed
+}
+
+func (g *Grants) checkListWatchInNamespace(ctx context.Context, group, resource, namespace string) (Decision, error) {
+	return checkRead(PartitionListWatch, func(verb string) (Decision, error) {
+		allowed, err := g.CheckResourceVerbInNamespace(ctx, group, resource, verb, namespace)
+		return Decision{Allowed: allowed}, err
+	})
 }
 
 // Prime runs the requested checks concurrently, so later checks are served

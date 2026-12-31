@@ -259,6 +259,33 @@ it('reuses existing destination navigation and acknowledges only after publicati
   expect(view.owners().namespace.selectedNamespace).not.toBe('payments');
 });
 
+it.each([
+  ['source', requestSource, sourceRequest],
+  ['target', () => insertTarget(), targetRequest],
+] as const)(
+  'does not resume a cancelled %s transfer when publication finishes',
+  async (_role, begin, request) => {
+    await start();
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
+    await rearrange();
+    await begin();
+    expect(windowFrozen()).toBe(true);
+    await emit('cluster-tab-transfer:failed', {
+      request: request(),
+      groups: [],
+      targetAlreadyOpen: true,
+    });
+    expect(windowFrozen()).toBe(false);
+    await act(async () => publish());
+    await app.settle();
+    await begin();
+    expect(windowFrozen()).toBe(false);
+    expect(app.backend.calls('AcceptClusterTabTransfer')).toHaveLength(0);
+    expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toHaveLength(0);
+    expect(app.backend.calls('FailClusterTabTransfer')).toHaveLength(0);
+  }
+);
+
 it('restores the source navigation when the destination tab is new', async () => {
   await start({ openApi: false });
 

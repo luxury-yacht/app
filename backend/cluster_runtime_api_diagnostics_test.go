@@ -9,7 +9,8 @@ import (
 
 func TestKubernetesAPIMetricsRegistryRecordsRequestRatesAndStatuses(t *testing.T) {
 	registry := &clusterSessions{}
-	metrics := registry.metricsFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
+	registry.setRateLimits(500, 1000)
+	metrics := registry.apiUsageFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Prod"})
 	now := time.Unix(1_700_000_000, 0)
 
 	metrics.record(http.StatusOK, now)
@@ -46,7 +47,7 @@ func TestKubernetesAPIMetricsRegistryRecordsRequestRatesAndStatuses(t *testing.T
 func TestKubernetesAPIMetricsRegistryRemovesCluster(t *testing.T) {
 	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
 	registry := runtime.sessions
-	registry.metricsFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
+	registry.apiUsageFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Prod"})
 	runtime.retireClusterSession("cluster-a")
 
 	rows := registry.snapshotMetrics(time.Now())

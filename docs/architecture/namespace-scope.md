@@ -62,7 +62,10 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   resumes a cluster-wide reflector ([data layer](data-layer.md)).
 - **Overview and Nodes** use the registered source to determine access and readiness.
   Retained rows require current grants for each partition, including the sources
-  of joined values. The direct LIST builders use `RuntimePolicyDirectList`.
+  of joined values. A live source needs LIST and WATCH in the same namespace,
+  or both cluster-wide for an unpartitioned reflector. Grants from different
+  namespaces cannot combine to displace the Nodes direct Pod count.
+  The direct LIST builders use `RuntimePolicyDirectList`.
   They check LIST in each configured namespace and use actual list responses
   for availability. An unavailable watch cannot block a direct list or add a
   warning to its result. Both policies include per-namespace decisions in the

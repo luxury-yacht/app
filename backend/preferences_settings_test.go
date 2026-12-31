@@ -18,7 +18,6 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/rest"
 )
 
 type settingsMetricsPoller struct {
@@ -716,33 +715,35 @@ func TestAppPreferenceFractionalIntegersTruncateTowardZero(t *testing.T) {
 	require.Equal(t, 500, settings.ObjectPanelDockedRightWidth)
 }
 
+func installRateLimitedTestClient(t *testing.T, runtime *ClusterRuntimeManager) *mutableKubernetesRateLimiter {
+	t.Helper()
+	meta := ClusterMeta{ID: "cluster-a", Name: "Cluster A"}
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1:1"), Context: "test-context"}
+	cfg, err := runtime.buildRestConfig(t.Context(), readKubeconfig(selection), meta, nil)
+	require.NoError(t, err)
+	runtime.sessions.seedClient(meta.ID, &clusterClients{meta: meta, restConfig: cfg})
+	return cfg.RateLimiter.(*mutableKubernetesRateLimiter)
+}
+
 func TestAppSetKubernetesClientRateLimitsUpdatesExistingClients(t *testing.T) {
 	setTestConfigEnv(t)
 
 	app := newSettingsEffectsTestFixture(t)
-	limiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: limiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	})
-	app.ClusterRuntime.sessions.metricsFor(t.Context(), ClusterMeta{ID: "cluster-a", Name: "Cluster A"}, preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
+	limiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyKubernetesClientQPS, 150))
 	qps, burst := limiter.Limits()
 	require.Equal(t, 150, qps)
 	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, burst)
-	require.Equal(t, float32(150), app.ClusterRuntime.snapshotClusterClients()["cluster-a"].restConfig.QPS)
-	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, app.ClusterRuntime.snapshotClusterClients()["cluster-a"].restConfig.Burst)
+	require.Equal(t, float32(150), app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().QPS)
+	require.Equal(t, preferenceschema.DefaultKubernetesClientBurst, app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().Burst)
 
 	require.NoError(t, updatePreference(app.Preferences, preferenceschema.KeyKubernetesClientBurst, 450))
 	qps, burst = limiter.Limits()
 	require.Equal(t, 150, qps)
 	require.Equal(t, 450, burst)
-	require.Equal(t, float32(150), app.ClusterRuntime.snapshotClusterClients()["cluster-a"].restConfig.QPS)
-	require.Equal(t, 450, app.ClusterRuntime.snapshotClusterClients()["cluster-a"].restConfig.Burst)
+	require.Equal(t, float32(150), app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().QPS)
+	require.Equal(t, 450, app.ClusterRuntime.clusterClientsForID("cluster-a").requestConfig().Burst)
 
 	rows := app.ClusterRuntime.sessions.snapshotMetrics(time.Now())
 	require.Len(t, rows, 1)
@@ -1213,14 +1214,7 @@ func TestEveryPreferenceSurvivesSaveAndReload(t *testing.T) {
 func TestAppUpdateAppPreferencesAppliesAtomicBatch(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newSettingsEffectsTestFixture(t)
-	limiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: limiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	})
+	limiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 
 	response, err := app.Preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{Changes: []AppPreferenceChange{
 		{Key: preferenceschema.KeyAppearanceMode, Value: "dark"},
@@ -1402,14 +1396,7 @@ func TestSettingsEffectDispatcherAppliesEveryRoute(t *testing.T) {
 	reporter := &recordingErrorReporter{}
 	app := newSettingsEffectsTestFixture(t)
 	app.ErrorReporting.reporter = reporter
-	rateLimiter := newMutableKubernetesRateLimiter(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
-	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
-		"cluster-a": {
-			meta:        ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
-			rateLimiter: rateLimiter,
-			restConfig:  &rest.Config{QPS: float32(preferenceschema.DefaultKubernetesClientQPS), Burst: preferenceschema.DefaultKubernetesClientBurst},
-		},
-	})
+	rateLimiter := installRateLimitedTestClient(t, app.ClusterRuntime)
 	metricsPoller := &settingsMetricsPoller{}
 	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{
 		"cluster-a": {Manager: refresh.NewManager(nil, nil, nil, metricsPoller, nil)},

@@ -51,7 +51,8 @@ func (e *HeadlessEngine) ReadSnapshot(ctx context.Context, name string, scope re
 }
 
 // ServeQueryStream runs the same query protocol as a desktop renderer on a
-// host-supplied stream. The caller owns transport and connection lifetime.
+// host-supplied stream. The caller owns the connection until admission. An
+// admitted session closes it on cancellation, shutdown or disconnect.
 func (e *HeadlessEngine) ServeQueryStream(ctx context.Context, conn streammux.Conn) error {
 	return e.core.Refresh.serveQueryStream(ctx, conn)
 }

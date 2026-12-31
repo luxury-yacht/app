@@ -143,6 +143,46 @@ func (c *channelConn) Close() error {
 	return nil
 }
 
+// A host can cancel its session while the peer is idle. In particular an
+// input watch has no page reader of its own to observe the cancellation.
+func TestHostCancellationClosesIdleQuerySessionAndReleasesInputWatch(t *testing.T) {
+	released := make(chan struct{})
+	watch := func(_ context.Context, domain, scope string) (*Subscription, error) {
+		return &Subscription{Domain: domain, Scope: scope, Updates: make(chan ServerMessage), Cancel: sync.OnceFunc(func() { close(released) })}, nil
+	}
+	handler, err := NewHandler(Config{WatchQuery: watch, WatchInputs: watch, StreamName: "resources"})
+	require.NoError(t, err)
+	t.Cleanup(handler.Stop)
+	conn := &channelConn{requests: make(chan ClientMessage, 1), responses: make(chan ServerMessage, 1), closed: make(chan struct{})}
+	conn.requests <- ClientMessage{Type: MessageTypeWatch, QueryID: "cost", Domain: "nodes", Scope: "alpha|", ClusterID: "alpha", ChangesOnly: true}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	returned := make(chan struct{})
+	go func() { defer close(returned); handler.Handle(conn, ctx) }()
+	select {
+	case reply := <-conn.responses:
+		require.Equal(t, MessageTypeAck, reply.Type)
+	case <-time.After(time.Second):
+		t.Fatal("missing input watch acknowledgement")
+	}
+	cancel()
+	select {
+	case <-returned:
+		select {
+		case <-conn.closed:
+		default:
+			t.Fatal("host returned without closing the connection")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("session still waiting for a peer message after host cancellation")
+	}
+	select {
+	case <-released:
+	default:
+		t.Fatal("input lease survived the host session")
+	}
+}
+
 func TestClosedSubscriptionAlwaysNotifiesClient(t *testing.T) {
 	missing := 0
 	for i := 0; i < 100; i++ {

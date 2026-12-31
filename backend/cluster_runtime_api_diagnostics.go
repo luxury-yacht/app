@@ -29,22 +29,21 @@ type KubernetesAPIClientDiagnostics struct {
 	LastRequestMs   int64   `json:"lastRequestMs,omitempty"`
 }
 
-type kubernetesAPIMetrics struct {
-	mu              sync.Mutex
-	clusterID       string
-	clusterName     string
-	configuredQPS   int
-	configuredBurst int
-	buckets         [kubernetesAPIMetricsWindowSeconds]kubernetesAPIMetricsBucket
-	peakQPS1s       int64
-	totalRequests   int64
-	status2xx       int64
-	status3xx       int64
-	status4xx       int64
-	status5xx       int64
-	status429       int64
-	errors          int64
-	lastRequestMs   int64
+type clusterAPIUsage struct {
+	mu            sync.Mutex
+	clusterID     string
+	clusterName   string
+	limiter       *mutableKubernetesRateLimiter
+	buckets       [kubernetesAPIMetricsWindowSeconds]kubernetesAPIMetricsBucket
+	peakQPS1s     int64
+	totalRequests int64
+	status2xx     int64
+	status3xx     int64
+	status4xx     int64
+	status5xx     int64
+	status429     int64
+	errors        int64
+	lastRequestMs int64
 }
 
 type kubernetesAPIMetricsBucket struct {
@@ -54,26 +53,20 @@ type kubernetesAPIMetricsBucket struct {
 
 type kubernetesAPIMetricsTransport struct {
 	base    http.RoundTripper
-	metrics *kubernetesAPIMetrics
+	metrics *clusterAPIUsage
 	now     func() time.Time
 }
 
-func (m *kubernetesAPIMetrics) setLimits(qps, burst int) {
+func (m *clusterAPIUsage) snapshot(now time.Time) KubernetesAPIClientDiagnostics {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.configuredQPS = qps
-	m.configuredBurst = burst
-}
-
-func (m *kubernetesAPIMetrics) snapshot(now time.Time) KubernetesAPIClientDiagnostics {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	qps, burst := m.limiter.Limits()
 	nowSecond := now.Unix()
 	return KubernetesAPIClientDiagnostics{
 		ClusterID:       m.clusterID,
 		ClusterName:     m.clusterName,
-		ConfiguredQPS:   m.configuredQPS,
-		ConfiguredBurst: m.configuredBurst,
+		ConfiguredQPS:   qps,
+		ConfiguredBurst: burst,
 		QPS1s:           float64(m.countWindowLocked(nowSecond, 1)),
 		QPS10s:          float64(m.countWindowLocked(nowSecond, 10)) / 10,
 		QPS60s:          float64(m.countWindowLocked(nowSecond, 60)) / 60,
@@ -89,7 +82,7 @@ func (m *kubernetesAPIMetrics) snapshot(now time.Time) KubernetesAPIClientDiagno
 	}
 }
 
-func (m *kubernetesAPIMetrics) countWindowLocked(nowSecond, seconds int64) int64 {
+func (m *clusterAPIUsage) countWindowLocked(nowSecond, seconds int64) int64 {
 	var total int64
 	oldest := nowSecond - seconds + 1
 	for _, bucket := range m.buckets {
@@ -100,7 +93,7 @@ func (m *kubernetesAPIMetrics) countWindowLocked(nowSecond, seconds int64) int64
 	return total
 }
 
-func (m *kubernetesAPIMetrics) record(statusCode int, requestTime time.Time) {
+func (m *clusterAPIUsage) record(statusCode int, requestTime time.Time) {
 	if m == nil {
 		return
 	}

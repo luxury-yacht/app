@@ -3,7 +3,6 @@ package system
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 
 	"k8s.io/klog/v2"
@@ -87,18 +86,6 @@ type listCheckResult struct {
 	err     error
 }
 
-type listWatchCheckResult struct {
-	check        listWatchCheck
-	listAllowed  bool
-	watchAllowed bool
-	listErr      error
-	watchErr     error
-}
-
-func (r listWatchCheckResult) err() error {
-	return errors.Join(r.listErr, r.watchErr)
-}
-
 func (g *permissionGate) runListChecks(ctx context.Context, checks []listCheck) []listCheckResult {
 	results := make([]listCheckResult, 0, len(checks))
 	for _, check := range checks {
@@ -112,18 +99,11 @@ func (g *permissionGate) runListChecks(ctx context.Context, checks []listCheck) 
 	return results
 }
 
-func (g *permissionGate) runListWatchChecks(ctx context.Context, checks []listWatchCheck) []listWatchCheckResult {
-	results := make([]listWatchCheckResult, 0, len(checks))
+func (g *permissionGate) runListWatchChecks(ctx context.Context, checks []listWatchCheck) []listCheckResult {
+	results := make([]listCheckResult, 0, len(checks))
 	for _, check := range checks {
-		listAllowed, listErr := g.grants.CanListResource(ctx, check.group, check.resource)
-		watchAllowed, watchErr := g.grants.CanWatchResource(ctx, check.group, check.resource)
-		results = append(results, listWatchCheckResult{
-			check:        check,
-			listAllowed:  listAllowed,
-			watchAllowed: watchAllowed,
-			listErr:      listErr,
-			watchErr:     watchErr,
-		})
+		allowed, err := g.grants.CheckListWatchResource(ctx, check.group, check.resource)
+		results = append(results, listCheckResult{check: listCheck(check), allowed: allowed, err: err})
 	}
 	return results
 }
@@ -147,25 +127,6 @@ func (g *permissionGate) listErrFor(results []listCheckResult, group, resource s
 	return nil
 }
 
-func (g *permissionGate) listWatchErrors(results []listWatchCheckResult) []error {
-	errs := make([]error, 0, len(results))
-	for _, result := range results {
-		if err := result.err(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errs
-}
-
-func listWatchResultFor(results []listWatchCheckResult, check listCheck) listWatchCheckResult {
-	for _, result := range results {
-		if result.check.group == check.group && result.check.resource == check.resource {
-			return result
-		}
-	}
-	return listWatchCheckResult{}
-}
-
 func (g *permissionGate) allListAllowed(results []listCheckResult) bool {
 	for _, result := range results {
 		if !result.allowed {
@@ -182,20 +143,6 @@ func (g *permissionGate) anyListAllowed(results []listCheckResult) bool {
 		}
 	}
 	return false
-}
-
-func (g *permissionGate) allListWatchAllowed(results []listWatchCheckResult) (bool, bool) {
-	listOK := true
-	watchOK := true
-	for _, result := range results {
-		if !result.listAllowed {
-			listOK = false
-		}
-		if !result.watchAllowed {
-			watchOK = false
-		}
-	}
-	return listOK, watchOK
 }
 
 func (g *permissionGate) listAllowedByKey(results []listCheckResult) domainpermissions.AllowedResources {
@@ -243,34 +190,15 @@ func listOutcomes(results []listCheckResult) []checkOutcome {
 	return outcomes
 }
 
-func listWatchOutcomes(results []listWatchCheckResult) []checkOutcome {
-	outcomes := make([]checkOutcome, 0, len(results))
-	for _, result := range results {
-		outcomes = append(outcomes, result.outcome())
-	}
-	return outcomes
-}
-
-// outcome combines the two checks of a resource that needs both.
-func (r listWatchCheckResult) outcome() checkOutcome {
-	return checkOutcome{
-		allowed: r.listAllowed && r.watchAllowed,
-		err: unansweredCheck(false, []checkOutcome{
-			{allowed: r.listAllowed, err: r.listErr},
-			{allowed: r.watchAllowed, err: r.watchErr},
-		}),
-	}
-}
-
 // fallbackOutcomes is each list fallback as its domain can use it. A resource
 // whose list and watch check failed is not known to need the fallback.
-func fallbackOutcomes(results []listWatchCheckResult, fallbackResults []listCheckResult) []checkOutcome {
+func (g *permissionGate) fallbackOutcomes(results, fallbackResults []listCheckResult) []checkOutcome {
 	outcomes := make([]checkOutcome, 0, len(fallbackResults))
 	for _, fallback := range fallbackResults {
-		listWatch := listWatchResultFor(results, fallback.check)
+		err := cmp.Or(fallback.err, g.listErrFor(results, fallback.check.group, fallback.check.resource))
 		outcomes = append(outcomes, checkOutcome{
-			allowed: fallback.allowed && fallback.err == nil && listWatch.err() == nil,
-			err:     cmp.Or(fallback.err, listWatch.outcome().err),
+			allowed: fallback.allowed && err == nil,
+			err:     err,
 		})
 	}
 	return outcomes
@@ -307,17 +235,16 @@ func unansweredCheck(anyAdmits bool, outcomes []checkOutcome) error {
 // registerListWatchDomain enforces list+watch permissions before registering a domain.
 func (g *permissionGate) registerListWatchDomain(ctx context.Context, cfg listWatchDomainConfig) error {
 	results := g.runListWatchChecks(ctx, cfg.checks)
-	errs := g.listWatchErrors(results)
+	errs := g.listErrors(results)
 	g.appendIssue(cfg.name, cfg.issueResource, errs...)
 
-	listOK, watchOK := g.allListWatchAllowed(results)
-	if len(errs) == 0 && listOK && watchOK {
+	if len(errs) == 0 && g.allListAllowed(results) {
 		return cfg.registerListWatch()
 	}
 
-	unanswered := unansweredCheck(false, listWatchOutcomes(results))
+	unanswered := unansweredCheck(false, listOutcomes(results))
 	if cfg.registerFallback != nil && len(cfg.fallbackChecks) > 0 {
-		outcomes := fallbackOutcomes(results, g.runListChecks(ctx, cfg.fallbackChecks))
+		outcomes := g.fallbackOutcomes(results, g.runListChecks(ctx, cfg.fallbackChecks))
 		unanswered = cmp.Or(unanswered, unansweredCheck(cfg.fallbackAllowAny, outcomes))
 		if fallbackEligible(cfg.fallbackAllowAny, outcomes) {
 			if cfg.fallbackLog != "" {

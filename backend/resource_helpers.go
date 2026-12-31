@@ -54,7 +54,7 @@ func (m *ClusterRuntimeManager) resourceDependenciesForSelection(selection kubec
 	deps.GatewayAPIPresence = clients.gatewayAPIPresence
 	deps.DynamicClient = clients.dynamicClient
 	deps.APIExtensionsClient = clients.apiextensionsClient
-	deps.RestConfig = clients.restConfig
+	deps.RestConfig = clients.requestConfig()
 	deps.EnsureClient = func(resourceKind string) error {
 		if deps.KubernetesClient == nil {
 			applog.Error(deps.Logger, fmt.Sprintf("Kubernetes client not initialized for %s fetch", resourceKind), logsources.ResourceLoader)

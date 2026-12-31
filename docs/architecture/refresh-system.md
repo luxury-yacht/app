@@ -73,6 +73,9 @@ diagnostics, and tests.
   enters through `core/data-access`. Headless callers use
   `HeadlessEngine.WatchQuery` or `ReadSnapshot`. A caller owns cancellation
   and must reacquire after its generation closes.
+- `HeadlessEngine.ServeQueryStream` takes ownership of an admitted connection.
+  Cancelling the host context closes the connection and releases its watches
+  even when the peer is idle. The transport must unblock reads and writes on close.
 
 ### Scheduling and recovery
 

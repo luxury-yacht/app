@@ -59,8 +59,10 @@ func podIPAllocationFailureMessage(row PodSummary, pod streamrows.PodAggregate) 
 		return ""
 	}
 	message := "CNI failed to assign an IP address on " + row.Node
-	if row.OwnerName != "" && row.OwnerName != "None" {
-		message += fmt.Sprintf(" (%s %s)", row.OwnerKind, row.OwnerName)
+	// The finding outlives the grant that resolved a ReplicaSet or Job.
+	// Only the direct controller is part of the Pod itself.
+	if row.DirectOwnerName != "" {
+		message += fmt.Sprintf(" (%s %s)", row.DirectOwnerKind, row.DirectOwnerName)
 	}
 	return message
 }

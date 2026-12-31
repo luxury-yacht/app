@@ -174,6 +174,17 @@ func TestRegisterListDomainKeepsCatalogBackedDomainWhenOptionalSourcesAreDenied(
 	require.False(t, registry.IsPermissionDenied("catalog-backed"))
 }
 
+func TestDeniedWatchSettlesARequiredFeedEvenWhenListReviewFails(t *testing.T) {
+	gate, registry := permissionGateFixture(t, nil, map[string]bool{"namespaces/list": true})
+	err := gate.registerListWatchDomain(t.Context(), listWatchDomainConfig{
+		name: "namespaces", checks: []listWatchCheck{{resource: "namespaces"}},
+		registerListWatch: func() error { return errors.New("unexpected feed registration") },
+		deniedReason:      "core/namespaces",
+	})
+	require.NoError(t, err)
+	require.True(t, registry.IsPermissionDenied("namespaces"))
+}
+
 // The default (all-of) fallback semantics are unchanged: a partially allowed
 // fallback set stays denied without fallbackAllowAny.
 func TestRegisterListWatchDomainFallbackDefaultStillRequiresAllResources(t *testing.T) {
@@ -264,4 +275,32 @@ func TestScopedListFallbacksRespectNamespaceBoundaries(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNodesListPodsWhenNoNamespaceAllowsBothListAndWatch(t *testing.T) {
+	h := newIngestHarnessReviewing(t, func(attrs authorizationv1.ResourceAttributes) bool {
+		if attrs.Resource == "nodes" {
+			return true
+		}
+		return attrs.Resource == "pods" && (attrs.Namespace == "east" && attrs.Verb == "list" ||
+			attrs.Namespace == "west" && attrs.Verb == "watch")
+	}, "east", "west")
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}
+	require.NoError(t, h.kube.Tracker().Add(node))
+	require.NoError(t, h.store(t, nodeGVR).Add(node))
+	require.NoError(t, h.kube.Tracker().Add(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "east"}, Spec: corev1.PodSpec{NodeName: node.Name},
+	}))
+	h.kube.PrependReactor("list", "pods", func(a cgotesting.Action) (bool, runtime.Object, error) {
+		if a.GetNamespace() != "east" {
+			return true, nil, apierrors.NewForbidden(a.GetResource().GroupResource(), "", nil)
+		}
+		return false, nil, nil
+	})
+	page, err := h.subsystem.SnapshotService.Build(t.Context(), "nodes", "c1|")
+	require.NoError(t, err)
+	nodes := page.Payload.(snapshot.NodeSnapshot)
+	require.Len(t, nodes.Rows, 1)
+	require.Equal(t, "1", nodes.Rows[0].Pods)
+	require.Len(t, nodes.Issues, 1)
 }

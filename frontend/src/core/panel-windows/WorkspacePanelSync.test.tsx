@@ -143,14 +143,18 @@ it('captures a pending table change using the revision that contains it', async 
     }),
     'table identity'
   );
-  const unregister = registerPendingGridTableSave(key, () =>
-    savePersistedState(key, { version: 3, pageSize: 75 })
-  );
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
+  const changePageSize = (pageSize: number) =>
+    registerPendingGridTableSave(key, () => savePersistedState(key, { version: 3, pageSize }));
+  let unregister = changePageSize(50);
   try {
     app.backend.answer('SubmitNamedWorkspaceCapture', () => undefined);
     await act(async () => {
       app.events.emit('named-workspace:capture', { id: 'now', windowName: app.windowName });
     });
+    await app.settle();
+    unregister = changePageSize(75);
+    await act(async () => publish());
     await app.settle();
     const [, , captured, failure, cursor] = app.backend.calls('SubmitNamedWorkspaceCapture')[0];
     expect(failure).toBe('');
@@ -158,12 +162,43 @@ it('captures a pending table change using the revision that contains it', async 
       tables: { [key]: { pageSize: 75 } },
     });
     const edits = app.backend.calls('ApplyWorkspaceCommand').map(([, edit]) => edit);
-    expect(edits.find((edit) => edit.sequence === cursor.sequence)?.tables?.[0].clusterId).toBe(
-      production.clusterId
-    );
+    const tables = edits.find((edit) => edit.sequence === cursor.sequence)?.tables?.[0];
+    expect(tables?.clusterId).toBe(production.clusterId);
+    expect(JSON.parse(requireValue(tables, 'checkpoint').entries)[key].pageSize).toBe(75);
   } finally {
     unregister();
   }
+});
+
+it('captures the tab selected while a previous workspace edit is still landing', async () => {
+  production = app.cluster({ name: 'dev', context: 'production' });
+  const staging = app.cluster({ name: 'dev', context: 'staging' });
+  serveCluster(production);
+  serveCluster(staging);
+  view = await app.mountApp(<Probe />);
+  app.backend.answer('SubmitNamedWorkspaceCapture', () => undefined);
+  const first = app.backend.hold('ApplyWorkspaceCommand');
+  await view.selectCluster(staging);
+  await act(async () => {
+    app.events.emit('named-workspace:capture', { id: 'current', windowName: app.windowName });
+  });
+  await app.settle();
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => edit.sequence);
+  const second = app.backend.hold('ApplyWorkspaceCommand');
+  await view.selectCluster(production);
+  await act(async () => first());
+  await app.settle();
+  const premature = app.backend.calls('SubmitNamedWorkspaceCapture').length;
+  await act(async () => second());
+  await app.settle();
+  const [, , captured, failure, cursor] = app.backend.calls('SubmitNamedWorkspaceCapture')[0];
+  expect(failure).toBe('');
+  expect(captured.selectedClusterId).toBe(production.clusterId);
+  expect(premature).toBe(0);
+  const edits = app.backend.calls('ApplyWorkspaceCommand').map(([, edit]) => edit);
+  expect(edits.find((edit) => edit.sequence === cursor.sequence)?.views?.activeClusterId).toBe(
+    production.clusterId
+  );
 });
 
 it('answers a capture it cannot complete with the reason, so the save fails at once', async () => {
@@ -423,6 +458,29 @@ const takeReports = (action: string) =>
   app.errors.take((record) => record.context?.action === action);
 
 describe('in the workspace window', () => {
+  it('saves the confirmed tab set when another tab opens during capture', async () => {
+    await start({ open: [] });
+    const staging = await discoverStaging();
+    app.backend.answer('SubmitNamedWorkspaceCapture', () => undefined);
+    const admit = app.backend.hold('ApplyClusterWorkspace');
+    act(() => {
+      void view.owners().kubeconfig.openKubeconfig(staging.selection);
+      app.events.emit('named-workspace:capture', { id: 'current', windowName: app.windowName });
+    });
+    await app.settle();
+    const premature = app.backend.calls('SubmitNamedWorkspaceCapture').length;
+    await act(async () => admit());
+    await app.settle();
+    expect(premature).toBe(0);
+    const [, , captured, failure] = app.backend.calls('SubmitNamedWorkspaceCapture')[0];
+    expect(failure).toBe('');
+    expect(captured.selectedClusterId).toBe(staging.clusterId);
+    expect(captured.clusterTabs?.map((tab) => tab.clusterId)).toEqual([
+      production.clusterId,
+      staging.clusterId,
+    ]);
+  });
+
   it('waits for confirmed tab membership before panel reads and opens, then resumes on admission', async () => {
     await start({ open: [] });
     const staging = await discoverStaging();

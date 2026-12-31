@@ -59,11 +59,16 @@ Beyond it:
   transport health, lifecycle timer, work slot, API metrics, permission rules,
   replayable workspace values, refresh generation and catalog. A disconnected
   tab can have a session before client construction succeeds.
+- The session owns one Kubernetes rate limiter from discovery onward.
+  Preference changes reach connecting clients, installed clients and diagnostics
+  through the same limiter. Published REST configs retain their initial values.
 - Only `clusterSessions` mutates directory entries. Its transitions check the
   expected client, work slot, lifecycle entry or refresh generation and commit
   visible changes with their workspace revision. Auth recovery can reuse a
   manager across client generations. A stale rebuild, heartbeat, metrics
-  discovery or slow timer must never update its replacement.
+  discovery or slow timer must never update its replacement. Preflight and
+  heartbeat report credential failures through the issuing transport and skip
+  errors it already reported, even if recovery has since completed.
 - Session transitions release the lock before waiting, doing I/O, delivering
   events or stopping services. `ClusterWorkspaceProjection` exposes replayable
   health, pause and revision values. The refresh topology lock still orders

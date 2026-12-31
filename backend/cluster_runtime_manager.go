@@ -33,9 +33,6 @@ type ClusterRuntimeManager struct {
 	clusterOps       *clusterOperationCoordinator
 	clusterLifecycle *clusterLifecycle
 	execDiagnostics  *execDiagnosticStore
-	rateLimitMu      sync.RWMutex
-	kubernetesQPS    int
-	kubernetesBurst  int
 
 	intents          *clusterRuntimeIntentQueue
 	intentGeneration atomic.Uint64
@@ -114,12 +111,12 @@ func newClusterRuntimeManager(dependencies ClusterRuntimeManagerDependencies) *C
 		emitEvent:           dependencies.EmitEvent,
 		context:             contextProvider,
 		clusterOps:          &clusterOperationCoordinator{sessions: sessions},
-		kubernetesQPS:       preferenceschema.DefaultKubernetesClientQPS,
-		kubernetesBurst:     preferenceschema.DefaultKubernetesClientBurst,
 		intents:             newClusterRuntimeIntentQueue(),
 	}
 	if dependencies.RateLimitsBridge != nil {
 		dependencies.RateLimitsBridge.bind(manager)
+	} else {
+		manager.SetKubernetesClientRateLimits(preferenceschema.DefaultKubernetesClientQPS, preferenceschema.DefaultKubernetesClientBurst)
 	}
 	return manager
 }

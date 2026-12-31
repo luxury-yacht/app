@@ -1,6 +1,7 @@
 package authstate
 
 import (
+	"errors"
 	"net/http"
 	"sync/atomic"
 
@@ -20,6 +21,15 @@ func (m *Manager) NewClientTransport() *ClientTransport {
 
 func (c *ClientTransport) Retire() {
 	c.retired.Store(true)
+}
+
+// ReportRequestFailure handles credential errors detected above RoundTrip,
+// such as a 403 or an exec plugin failure. An AuthInvalidError has already
+// gone through the manager, which may even have recovered in the meantime.
+func (c *ClientTransport) ReportRequestFailure(err error, diagnostic FailureDiagnostic) {
+	if !errors.Is(err, &AuthInvalidError{}) {
+		c.manager.reportFailureDiagnostic(diagnostic, c)
+	}
 }
 
 type authAwareTransport struct {

@@ -114,4 +114,35 @@ describe('PanelPublicationQueue', () => {
     await queue.flush();
     expect(obsolete).toHaveBeenCalledOnce();
   });
+
+  it('keeps the newer dock placement queued during a failed close retry before transfer', async () => {
+    const queue = new PanelPublicationQueue();
+    const docked: string[] = [];
+    let attempts = 0;
+    queue.publish(async () => {
+      if (++attempts === 1) {
+        throw new Error('offline');
+      }
+      docked.push('right');
+    });
+    let finish!: () => void;
+    queue.command(
+      vi
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockImplementationOnce(async () => {
+          queue.publish(async () => {
+            await new Promise<void>((resolve) => {
+              finish = resolve;
+            });
+            docked.push('bottom');
+          });
+        })
+    );
+    const transfer = queue.flush();
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    finish();
+    await transfer;
+    expect(docked).toEqual(['bottom']);
+  });
 });

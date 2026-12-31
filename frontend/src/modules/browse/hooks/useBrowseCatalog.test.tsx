@@ -428,6 +428,29 @@ describe('useBrowseCatalog queries', () => {
     app.errors.take(() => true);
   });
 
+  it('recovers the same Browse page and footer on Refresh Now after a live denial', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().handleLoadMore());
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().pageIndex).toBe(3);
+
+    catalog.override = () => makeErrorStatus('Forbidden');
+    await ringCatalog();
+    expect(names()).toEqual([]);
+    expect(catalogNow().totalCount).toBe(0);
+    app.errors.take(() => true);
+
+    catalog.override = null;
+    await run(() => requestContextRefresh({ reason: 'user', clusterId: dev.clusterId }));
+    expect(names()).toEqual(['e']);
+    expect(catalogNow().pageIndex).toBe(3);
+    await run(() => catalogNow().pagination.onRequestPrevious());
+    expect(names()).toEqual(['c', 'd']);
+    expect(catalogNow().pageIndex).toBe(2);
+  });
+
   it('keeps the rows marked stale when the new query fails', async () => {
     catalog.items = [item('api'), item('web', { kind: 'Deployment' })];
     await show();

@@ -34,7 +34,6 @@ type clusterClients struct {
 	dynamicClient       dynamic.Interface
 	metricsClient       *metricsclient.Clientset
 	restConfig          *rest.Config
-	rateLimiter         *mutableKubernetesRateLimiter
 	// authManager provides per-cluster auth state tracking and recovery.
 	// Each cluster has its own auth manager so that auth failures in one
 	// cluster don't affect other clusters.
@@ -54,6 +53,26 @@ type clusterClients struct {
 	// available. It avoids rebuilding the built-in identity seed on every
 	// cold-start lookup.
 	fallbackResourceResolver common.ResourceResolver
+}
+
+// Clients and operations can retain a config while preferences change. Only
+// the limiter is live. Give new consumers a snapshot of its current settings.
+func (c *clusterClients) requestConfig() *rest.Config {
+	cfg := c.restConfig
+	if cfg == nil {
+		return nil
+	}
+	limiter, ok := cfg.RateLimiter.(*mutableKubernetesRateLimiter)
+	if !ok {
+		return cfg
+	}
+	qps, burst := limiter.Limits()
+	if cfg.QPS == float32(qps) && cfg.Burst == burst {
+		return cfg
+	}
+	snapshot := *cfg
+	snapshot.QPS, snapshot.Burst = float32(qps), burst
+	return &snapshot
 }
 
 // A late metrics callback belongs solely to its original client generation.

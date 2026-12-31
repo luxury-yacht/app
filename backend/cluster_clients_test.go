@@ -69,6 +69,39 @@ func TestClosingDuringClientSetupCannotRestoreDiagnostics(t *testing.T) {
 	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
 }
 
+func TestRateLimitsChangedDuringPreflightReachTheConnectingClient(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/version" {
+			runtime.SetKubernetesClientRateLimits(111, 333)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"major":"1","minor":"30"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	require.NoError(t, runtime.createClusterClient(t.Context(), task, runtime.buildClusterClientsWithContext))
+	defer runtime.stopAuthRecovery()
+
+	deps, ok := runtime.resourceDependenciesForClusterID(task.meta.ID)
+	require.True(t, ok)
+	require.Equal(t, float32(111), deps.RestConfig.RateLimiter.QPS())
+	rows, err := runtime.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 111, rows[0].ConfiguredQPS)
+	require.Equal(t, 333, rows[0].ConfiguredBurst)
+
+	// A consumer can still be copying the config as a preference changes.
+	runtime.SetKubernetesClientRateLimits(222, 444)
+	require.Equal(t, float32(111), deps.RestConfig.QPS)
+	require.Equal(t, 333, deps.RestConfig.Burst)
+	require.Equal(t, float32(222), deps.RestConfig.RateLimiter.QPS())
+}
+
 func TestAuthFailureDuringGatewayDiscoveryUsesSelectedKubeconfigProbe(t *testing.T) {
 	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
 	settled := make(chan authstate.State, 1)
