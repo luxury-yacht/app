@@ -117,10 +117,10 @@ func TestNewWorkloadIngestProjectorBundleMatchesLivePaths(t *testing.T) {
 			t.Fatalf("Catalog half mismatch for %s/%s:\n got=%#v\nwant=%#v", tc.obj.GetNamespace(), tc.obj.GetName(), gotCatalog, wantCatalog)
 		}
 
-		// ObjectMap half.
-		gotNode, ok := bundle.ObjectMap.(objectmapnode.Node)
+		// relationship node.
+		gotNode, ok := bundle.Relationships, bundle.Relationships != nil
 		if !ok {
-			t.Fatalf("ObjectMap half is %T, want objectmapnode.Node", bundle.ObjectMap)
+			t.Fatalf("relationship node is %T, want objectmapnode.Node", bundle.Relationships)
 		}
 		if gotNode.Namespace != tc.obj.GetNamespace() || gotNode.Name != tc.obj.GetName() || gotNode.UID != string(tc.obj.GetUID()) {
 			t.Fatalf("ObjectMap node metadata mismatch for %s/%s: got=%#v", tc.obj.GetNamespace(), tc.obj.GetName(), gotNode)

@@ -72,11 +72,11 @@ func TestHeartbeatDoesNotWaitForAnUnreachableCluster(t *testing.T) {
 	healthy := func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("ok"))}, nil
 	}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{}
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{})
 	for id, answer := range map[string]func(*http.Request) (*http.Response, error){
 		"unreachable-a": unanswered, "unreachable-b": unanswered, "healthy": healthy,
 	} {
-		app.ClusterRuntime.clusterClients[id] = &clusterClients{meta: ClusterMeta{ID: id, Name: id}, client: heartbeatClient(answer)}
+		app.ClusterRuntime.sessions.seedClient(id, &clusterClients{meta: ClusterMeta{ID: id, Name: id}, client: heartbeatClient(answer)})
 	}
 
 	finished := make(chan struct{})
@@ -138,8 +138,7 @@ func TestPerClusterHeartbeat(t *testing.T) {
 	unhealthyClient := &heartbeatClientSet{Clientset: cgofake.NewClientset(), disco: unhealthyDisco}
 
 	// Set up cluster clients
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-healthy": {
 			meta:   ClusterMeta{ID: "cluster-healthy", Name: "Healthy Cluster"},
 			client: healthyClient,
@@ -148,8 +147,7 @@ func TestPerClusterHeartbeat(t *testing.T) {
 			meta:   ClusterMeta{ID: "cluster-unhealthy", Name: "Unhealthy Cluster"},
 			client: unhealthyClient,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run the heartbeat iteration
 	app.ClusterRuntime.runHeartbeatIteration()
@@ -225,8 +223,7 @@ func TestPerClusterHeartbeatSkipsInvalidAuth(t *testing.T) {
 	invalidAuthMgr.ReportFailure("token expired") // transitions to invalid since MaxAttempts=0
 
 	// Set up cluster clients
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-healthy": {
 			meta:   ClusterMeta{ID: "cluster-healthy", Name: "Healthy Cluster"},
 			client: healthyClient,
@@ -236,8 +233,7 @@ func TestPerClusterHeartbeatSkipsInvalidAuth(t *testing.T) {
 			client:      healthyClient, // Has a working client, but auth is invalid
 			authManager: invalidAuthMgr,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run the heartbeat iteration
 	app.ClusterRuntime.runHeartbeatIteration()
@@ -302,15 +298,13 @@ func TestPerClusterHeartbeatReportsToAuthManager(t *testing.T) {
 	}
 
 	// Set up cluster clients
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-auth-fail": {
 			meta:        ClusterMeta{ID: "cluster-auth-fail", Name: "Auth Failing Cluster"},
 			client:      authFailClient,
 			authManager: authMgr,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run the heartbeat iteration
 	app.ClusterRuntime.runHeartbeatIteration()
@@ -358,15 +352,13 @@ func TestPerClusterHeartbeatConnectivityDoesNotAffectAuth(t *testing.T) {
 		t.Fatal("auth manager should start as valid")
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-conn-fail": {
 			meta:        ClusterMeta{ID: "cluster-conn-fail", Name: "Connectivity Failing Cluster"},
 			client:      connFailClient,
 			authManager: authMgr,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	app.ClusterRuntime.runHeartbeatIteration()
 
@@ -413,15 +405,13 @@ func TestPerClusterHeartbeatEmitsDegradedEvent(t *testing.T) {
 	unhealthyClient := &heartbeatClientSet{Clientset: cgofake.NewClientset(), disco: unhealthyDisco}
 
 	// Set up cluster clients (no authManager so no indirect status update)
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-failing": {
 			meta:   ClusterMeta{ID: "cluster-failing", Name: "Failing Cluster"},
 			client: unhealthyClient,
 			// No authManager - so ReportFailure won't trigger OnStateChange callback
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Run the heartbeat iteration
 	app.ClusterRuntime.runHeartbeatIteration()
@@ -633,7 +623,7 @@ func TestStartHeartbeatLoopStopsOnContextCancel(t *testing.T) {
 	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
 
 	// Empty cluster clients — runHeartbeatIteration will be a no-op.
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{}
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{})
 
 	loopCtx, loopCancel := context.WithCancel(context.Background())
 
@@ -688,14 +678,12 @@ func TestStartHeartbeatLoopRunsImmediately(t *testing.T) {
 	}
 	healthyClient := &heartbeatClientSet{Clientset: cgofake.NewClientset(), disco: healthyDisco}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"test-cluster": {
 			meta:   ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 			client: healthyClient,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	loopCtx, loopCancel := context.WithCancel(context.Background())
 
@@ -719,4 +707,24 @@ func TestStartHeartbeatLoopRunsImmediately(t *testing.T) {
 	if count < 1 {
 		t.Fatalf("expected at least 1 immediate iteration, got %d", count)
 	}
+}
+
+func TestHeartbeatCannotDegradeTheReopenedCluster(t *testing.T) {
+	app := newWorkspaceCoordinatorTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, t.Context())
+	manager := app.ClusterRuntime
+	latest := &clusterClients{meta: ClusterMeta{ID: "cluster-a"}}
+	previous := &clusterClients{meta: latest.meta, client: heartbeatClient(func(*http.Request) (*http.Response, error) {
+		manager.sessions.seedClient("cluster-a", latest)
+		return nil, errors.New("older cluster offline")
+	})}
+	manager.sessions.seedClient("cluster-a", previous)
+	app.ClusterWorkspace.setClusterHealth("cluster-a", ClusterHealthHealthy)
+	manager.runClusterHeartbeat("cluster-a", previous)
+	health, _, _ := app.ClusterWorkspace.clusterWorkspaceRuntimeState()
+	require.Same(t, latest, manager.clusterClientsForID("cluster-a"))
+	require.Equal(t, ClusterHealthHealthy, health["cluster-a"])
+	manager.runClusterHeartbeat("cluster-a", latest)
+	health, _, _ = app.ClusterWorkspace.clusterWorkspaceRuntimeState()
+	require.Equal(t, ClusterHealthDegraded, health["cluster-a"])
 }

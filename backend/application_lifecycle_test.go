@@ -163,7 +163,7 @@ func TestConnectedClusterPassesItsClientsToItsDataServices(t *testing.T) {
 	}}
 	app.Workspace.selectedKubeconfigs = []string{"/tmp/config:selection"}
 	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: "/tmp/config", Context: "selection"}).ID
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "selection"},
 			kubeconfigPath:      "/tmp/config",
@@ -174,7 +174,7 @@ func TestConnectedClusterPassesItsClientsToItsDataServices(t *testing.T) {
 			dynamicClient:       dynamicClient,
 			apiextensionsClient: apiExtensionsClient,
 		},
-	}
+	})
 	manager := refresh.NewManager(nil, nil, nil, nil, nil)
 
 	var capturedCfg system.Config
@@ -303,7 +303,7 @@ users:
 	}}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":test"}
 	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "test"}).ID
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:                ClusterMeta{ID: clusterID, Name: "test"},
 			kubeconfigPath:      configPath,
@@ -314,7 +314,7 @@ users:
 			dynamicClient:       dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 			apiextensionsClient: &apiextensionsclientset.Clientset{},
 		},
-	}
+	})
 
 	original := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(_ context.Context, cfg system.Config) (*system.Subsystem, error) {

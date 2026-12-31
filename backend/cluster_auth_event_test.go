@@ -46,14 +46,12 @@ func TestHandleClusterAuthStateChange_InvalidEmitsAuthFailed(t *testing.T) {
 	}
 
 	// Set up a cluster so the handler can look up the cluster name.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"test-cluster": {
 			meta:   ClusterMeta{ID: "test-cluster", Name: "Test Cluster"},
 			client: createHealthyClient(),
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Trigger the StateInvalid handler with a typed diagnostic (missing exec helper).
 	app.ClusterRuntime.handleClusterAuthStateChange("test-cluster", authstate.StateInvalid, authstate.FailureDiagnostic{
@@ -119,14 +117,12 @@ func TestHandleClusterAuthStateChange_RecoveringEmitsEvent(t *testing.T) {
 		}{name: name, data: data})
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-r": {
 			meta:   ClusterMeta{ID: "cluster-r", Name: "Recovering Cluster"},
 			client: createHealthyClient(),
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	app.ClusterRuntime.handleClusterAuthStateChange("cluster-r", authstate.StateRecovering, authstate.FailureDiagnostic{
 		Reason:      "401 unauthorized",
@@ -179,14 +175,12 @@ func TestHandleClusterAuthStateChange_ValidEmitsRecoveredEvent(t *testing.T) {
 		}{name: name, data: data})
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-v": {
 			meta:   ClusterMeta{ID: "cluster-v", Name: "Valid Cluster"},
 			client: createHealthyClient(),
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	app.ClusterRuntime.handleClusterAuthStateChange("cluster-v", authstate.StateValid, authstate.FailureDiagnostic{})
 
@@ -212,13 +206,13 @@ func TestHandleClusterAuthStateChange_InvalidWithoutCauseIsolatesBackgroundClust
 	app.ClusterRuntime.logger = app.AppLogs.Logger()
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	app.Refresh.governorVisible = "cluster-foreground"
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-foreground", ClusterStateReady)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-background", ClusterStateReady)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-foreground": {meta: ClusterMeta{ID: "cluster-foreground", Name: "Foreground"}},
 		"cluster-background": {meta: ClusterMeta{ID: "cluster-background", Name: "Background"}},
-	}
+	})
 
 	var failedPayload ClusterAuthEvent
 	app.ClusterRuntime.emitEvent = func(name string, args ...interface{}) {
@@ -400,11 +394,9 @@ func TestHandleClusterAuthRecoveryProgress_CarriesExecCommand(t *testing.T) {
 		ExecCommand: "gke-gcloud-auth-plugin",
 	})
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-p": {meta: ClusterMeta{ID: "cluster-p", Name: "P"}, authManager: mgr},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	var progressEvents []ClusterAuthProgressEvent
 	var mu sync.Mutex
@@ -443,11 +435,9 @@ func TestClusterWorkspaceStateIncludesExecCommand(t *testing.T) {
 		ExecCommand: "aws",
 	})
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-x": {meta: ClusterMeta{ID: "cluster-x", Name: "X"}, authManager: mgr},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	state := app.Workspace.GetClusterWorkspaceState().Clusters["cluster-x"].Auth
 	require.Equal(t, "invalid", state.State)
@@ -485,14 +475,12 @@ func TestClusterWorkspaceStateIncludesErrorClass(t *testing.T) {
 	defer mgr.Shutdown()
 	defer close(gate)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-s": {
 			meta:        ClusterMeta{ID: "cluster-s", Name: "Stuck Cluster"},
 			authManager: mgr,
 		},
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	mgr.ReportFailure("401 Unauthorized")
 	<-probeStarted

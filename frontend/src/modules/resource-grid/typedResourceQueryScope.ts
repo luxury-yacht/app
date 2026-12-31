@@ -78,7 +78,6 @@ export interface TypedResourceQueryLifecycleDescriptor extends TypedResourceQuer
   enabled: boolean;
   clusterId?: string | null;
   domain: RefreshDomain;
-  liveDataVersion?: string | null;
 }
 
 const stableTypedQueryList = (values: string[]) =>
@@ -134,13 +133,11 @@ export const typedResourceQueryLifecycleIdentity = ({
   filters,
   sortConfig,
   predicates,
-  liveDataVersion,
 }: TypedResourceQueryLifecycleDescriptor) =>
   JSON.stringify({
     enabled,
     clusterId: clusterId?.trim() ?? '',
     domain,
-    liveDataVersion: liveDataVersion ?? '',
     pageLimit,
     baseSelector,
     query: typedResourceQueryIdentity({ filters, sortConfig, predicates }),

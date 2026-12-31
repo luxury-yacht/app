@@ -19,6 +19,8 @@ import (
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
+var newRefreshSubsystemWithServices = system.NewSubsystemWithServices
+
 func (r *RefreshCoordinator) resolveMetricsInterval() time.Duration {
 	if r == nil {
 		return time.Duration(preferenceschema.DefaultMetricsRefreshIntervalMs) * time.Millisecond
@@ -134,7 +136,7 @@ func (a *RefreshCoordinator) buildRefreshSubsystemForSelection(
 ) (*system.Subsystem, error) {
 	cfg := system.Config{
 		KubernetesClient:           clients.client,
-		MetricsClient:              clients.metricsClient,
+		MetricsClient:              clients.metrics(),
 		RestConfig:                 clients.restConfig,
 		MetricsInterval:            a.resolveMetricsInterval(),
 		APIExtensionsClient:        clients.apiextensionsClient,

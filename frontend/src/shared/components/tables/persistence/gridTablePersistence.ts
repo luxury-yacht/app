@@ -156,6 +156,18 @@ type GridTablePersistenceMap = Record<string, GridTablePersistedState>;
 let persistenceCache: GridTablePersistenceMap = {};
 // Entries a restore replaced in this window only, until their table saves them.
 const restoredKeys = new Set<string>();
+const layoutListeners = new Set<(key: string) => void>();
+export function subscribeTableLayouts(listener: (key: string) => void) {
+  layoutListeners.add(listener);
+  return () => {
+    layoutListeners.delete(listener);
+  };
+}
+function changedLayout(key: string) {
+  for (const listener of layoutListeners) {
+    listener(key);
+  }
+}
 const pendingTableSaves = new Map<string, () => void>();
 
 export function registerPendingGridTableSave(key: string, save: () => void): () => void {
@@ -165,6 +177,17 @@ export function registerPendingGridTableSave(key: string, save: () => void): () 
       pendingTableSaves.delete(key);
     }
   };
+}
+
+// A window capture must drain debounced changes before taking the cursor
+// that identifies all the layouts in the snapshot.
+export function flushPendingGridTableSaves(prefix = '') {
+  for (const [key, save] of pendingTableSaves) {
+    if (key.startsWith(prefix)) {
+      pendingTableSaves.delete(key);
+      save();
+    }
+  }
 }
 
 let hydrated = false;
@@ -307,6 +330,7 @@ export const savePersistedState = (
 
   persistenceCache[key] = state;
   restoredKeys.delete(key);
+  changedLayout(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
@@ -323,6 +347,7 @@ export const clearPersistedState = (key: string | null): void => {
 
   delete persistenceCache[key];
   restoredKeys.delete(key);
+  changedLayout(key);
 
   if (!desktopRuntimeAvailable()) {
     return;
@@ -339,6 +364,7 @@ export const deletePersistedStates = (keys: string[]): void => {
   keys.forEach((key) => {
     delete persistenceCache[key];
     restoredKeys.delete(key);
+    changedLayout(key);
   });
 
   if (!desktopRuntimeAvailable()) {
@@ -353,6 +379,7 @@ export const clearAllPersistedStates = async (): Promise<number> => {
   const removed = Object.keys(persistenceCache).length;
   persistenceCache = {};
   restoredKeys.clear();
+  changedLayout('');
 
   if (!desktopRuntimeAvailable()) {
     return removed;
@@ -653,19 +680,18 @@ export const saveSharedNamespaceFilter = (
   }
 };
 
+export const tableOwnerPrefix = async (owner: string) =>
+  `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(owner)}:`;
+export const tableLayoutsForPrefix = (prefix: string) =>
+  Object.fromEntries(Object.entries(persistenceCache).filter(([key]) => key.startsWith(prefix)));
+
 export const captureClusterTableState = async (
   clusterId: string
 ): Promise<GridTablePersistenceMap> => {
   await hydrateGridTablePersistence();
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
-  for (const [key, save] of pendingTableSaves) {
-    if (key.startsWith(prefix)) {
-      save();
-    }
-  }
-  return structuredClone(
-    Object.fromEntries(Object.entries(persistenceCache).filter(([key]) => key.startsWith(prefix)))
-  );
+  const prefix = await tableOwnerPrefix(clusterId);
+  flushPendingGridTableSaves(prefix);
+  return structuredClone(tableLayoutsForPrefix(prefix));
 };
 
 // A moved view restores only its renderer's cache. Persistence remains owned by
@@ -674,7 +700,7 @@ export const restoreClusterTableState = async (
   clusterId: string,
   entries: Record<string, unknown>
 ): Promise<void> => {
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
+  const prefix = await tableOwnerPrefix(clusterId);
   if (Object.keys(entries).some((key) => !key.startsWith(prefix))) {
     throw new Error('Table state belongs to another cluster');
   }
@@ -699,13 +725,14 @@ const installClusterTableState = async (prefix: string, normalized: GridTablePer
     restoredKeys.add(key);
   }
   persistenceCache = { ...remaining, ...structuredClone(normalized) };
+  changedLayout(prefix);
 };
 
 export const restoreSavedClusterTableState = async (
   clusterId: string,
   entries: Record<string, unknown>
 ): Promise<void> => {
-  const prefix = `${STORAGE_PREFIX}:v${STORAGE_KEY_VERSION}:${await computeClusterHash(clusterId)}:`;
+  const prefix = await tableOwnerPrefix(clusterId);
   const scoped = Object.fromEntries(
     Object.entries(entries).filter(([key]) => key.startsWith(prefix))
   );

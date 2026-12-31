@@ -20,6 +20,7 @@ import (
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
@@ -31,8 +32,8 @@ func TestProjectionForIncludesDescriptorAggregate(t *testing.T) {
 		StreamRow: func(_ streamrows.ClusterMeta, obj metav1.Object) any {
 			return tableRow{NS: obj.GetNamespace(), Name: obj.GetName()}
 		},
-		AggregateRow: func(obj metav1.Object) any {
-			return aggregateRow{Key: obj.GetNamespace() + "/" + obj.GetName()}
+		ProjectFacts: func(obj metav1.Object) observation.Value {
+			return testAggregate.Store(aggregateRow{Key: obj.GetNamespace() + "/" + obj.GetName()})
 		},
 	}
 	project := projectionFor(streamrows.ClusterMeta{ClusterID: "cluster-a"}, &entry{desc: descriptor})
@@ -40,7 +41,7 @@ func TestProjectionForIncludesDescriptorAggregate(t *testing.T) {
 	raw, err := project(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "quota", Namespace: "team-a"}})
 	require.NoError(t, err)
 	bundle := raw.(Bundle)
-	require.Equal(t, aggregateRow{Key: "team-a/quota"}, bundle.Aggregate)
+	require.Equal(t, testAggregate.Store(aggregateRow{Key: "team-a/quota"}), bundle.Facts)
 }
 
 // The manager builds reflectors only for kinds in kindregistry.StreamDescriptors().

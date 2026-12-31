@@ -573,13 +573,13 @@ func TestStartShellSessionValidation(t *testing.T) {
 	app := fixture.runtime
 	operations := fixture.coordinator
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
 			kubeconfigContext: "ctx",
 		},
-	}
+	})
 
 	// missing client should fail fast
 	if _, err := operations.StartShellSession(ShellSessionRequest{}); err == nil {
@@ -589,7 +589,7 @@ func TestStartShellSessionValidation(t *testing.T) {
 	// Per-cluster clients are stored in clusterClients, not in global fields.
 	fakeClient := fake.NewClientset()
 	restConfig := &rest.Config{}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -597,7 +597,7 @@ func TestStartShellSessionValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	if _, err := operations.StartShellSession(ShellSessionRequest{}); err == nil {
 		t.Fatal("expected namespace validation error")
@@ -621,7 +621,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 		Spec:       corev1.PodSpec{}, // no containers
 	}
 	fakeClient := fake.NewClientset(pod)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -629,7 +629,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "pod-1")})
 	if err == nil {
@@ -638,7 +638,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 
 	pod.Spec.Containers = []corev1.Container{{Name: "main"}}
 	fakeClient = fake.NewClientset(pod)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -646,7 +646,7 @@ func TestStartShellSessionPodValidation(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	if _, err := operations.StartShellSession(ShellSessionRequest{Target: shellPodTarget("default", "pod-1"), Container: "missing"}); err == nil {
 		t.Fatal("expected error for missing container")
@@ -668,7 +668,7 @@ func TestStartShellSessionRequiresExecPermission(t *testing.T) {
 	fakeClient := fake.NewClientset(pod)
 	denySelfSubjectAccessReviews(fakeClient, "exec denied")
 
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -676,7 +676,7 @@ func TestStartShellSessionRequiresExecPermission(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 
 	_, err := operations.StartShellSession(ShellSessionRequest{
 		Target:    shellPodTarget("default", "pod-1"),
@@ -733,7 +733,7 @@ func TestStartShellSessionPublishesCompletePodTarget(t *testing.T) {
 	}
 	fakeClient := fake.NewClientset(pod)
 	allowSelfSubjectAccessReviews(fakeClient)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -741,7 +741,7 @@ func TestStartShellSessionPublishesCompletePodTarget(t *testing.T) {
 			client:            execURLClientset{Clientset: fakeClient},
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 	operations.websocketExec = func(*rest.Config, string, string) (remotecommand.Executor, error) {
 		return blockingShellExecutor{}, nil
 	}

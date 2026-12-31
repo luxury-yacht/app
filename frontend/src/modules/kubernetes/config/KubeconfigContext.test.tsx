@@ -150,6 +150,7 @@ describe('startup and discovery', () => {
     expect(kube().selectedClusterId).toBe(id('alpha'));
     expect(kube().kubeconfigsLoading).toBe(false);
     expect(lastOf(workspaceCommands())).toEqual({
+      page: app.backend.calls('WithdrawRendererReady')[0][1],
       windowId: app.windowName,
       selectedKubeconfigs: [],
       updateSelectedKubeconfigs: false,

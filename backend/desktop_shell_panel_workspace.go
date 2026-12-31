@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -55,11 +57,11 @@ func (s *DesktopShell) RequestPanelView(windowName, clusterID, panelID string, r
 	return s.panelWorkspace.RequestPanelView(windowName, clusterID, panelID, request)
 }
 
-func (s *DesktopShell) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
+func (s *DesktopShell) ApplyWorkspaceCommand(windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
 	if s.panelWorkspace == nil {
-		return fmt.Errorf("panel workspace registry is not available")
+		return 0, fmt.Errorf("panel workspace registry is not available")
 	}
-	return s.panelWorkspace.PublishDockedPanels(windowName, groups)
+	return s.panelWorkspace.ApplyWorkspaceCommand(windowName, edit)
 }
 
 func (s *DesktopShell) RequestClusterTabTransfer(windowName string, request panelwindow.ClusterTabTransferRequest) error {

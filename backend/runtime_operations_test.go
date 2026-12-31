@@ -75,9 +75,9 @@ func TestShutdownCleansRuntimeOperationsForActiveClusters(t *testing.T) {
 	operations := fixture.coordinator
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	clusterID := fmt.Sprintf("shutdown-%s", t.Name())
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {meta: ClusterMeta{ID: clusterID, Name: "Cluster"}},
-	}
+	})
 	operations.shellSessions = map[string]*shellSession{
 		"shell-a": {id: "shell-a", clusterID: clusterID},
 	}
@@ -125,13 +125,13 @@ func TestCloseClusterCleansRuntimeOperationsAndUpdatesSelection(t *testing.T) {
 	}}
 	clusterID := clusterMetaForSelection(selection).ID
 	app.Workspace.selectedKubeconfigs = []string{selection.String()}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:              ClusterMeta{ID: clusterID, Name: "ctx"},
 			kubeconfigPath:    selection.Path,
 			kubeconfigContext: selection.Context,
 		},
-	}
+	})
 	operations.shellSessions = map[string]*shellSession{
 		"shell-a": {id: "shell-a", clusterID: clusterID},
 	}

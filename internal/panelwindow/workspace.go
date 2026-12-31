@@ -55,7 +55,7 @@ type SharedWorkspaceCommands interface {
 	OpenPanelWorkspaceObject(string, TabSnapshot) (PanelOpenResult, error)
 	ClosePanelWorkspaceObject(string, string, string) error
 	RequestPanelView(string, string, string, PanelViewRequest) error
-	PublishDockedPanels(string, []WorkspaceGroup) error
+	ApplyWorkspaceCommand(string, WorkspaceEdit) (uint64, error)
 	AcknowledgePanelWorkspaceReady(string, int64) error
 	WithdrawRendererReady(string, int64) error
 }
@@ -123,9 +123,12 @@ func (r *panelRemoval) report() {
 // WorkspaceDirectory holds the application-wide panel collection independently
 // of the lifetime of any app-window renderer.
 type WorkspaceDirectory struct {
-	mu       sync.Mutex
-	revision uint64
-	panels   map[workspacePanelKey]WorkspacePanel
+	mu           sync.Mutex
+	revision     uint64
+	viewRevision uint64
+	windows      map[string]*workspaceWindow
+	viewMoves    map[string]viewMove
+	panels       map[workspacePanelKey]WorkspacePanel
 	// setAside holds the panels a workspace switch took out until it either
 	// closes them or puts them back. They still follow their windows and
 	// clusters: a window or cluster that goes takes its set-aside panels too.
@@ -213,6 +216,10 @@ func (d *WorkspaceDirectory) RetainWindow(windowName string) {
 func (d *WorkspaceDirectory) RetainWindowCluster(windowName, clusterID string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.retainWindowClusterLocked(windowName, clusterID)
+}
+
+func (d *WorkspaceDirectory) retainWindowClusterLocked(windowName, clusterID string) {
 	for key, panel := range d.panels {
 		if panel.Location.WindowName != windowName || panel.Location.Kind != PanelLocationDocked {
 			continue
@@ -354,6 +361,12 @@ func (d *WorkspaceDirectory) PublishWindow(windowName string, kind PanelLocation
 	if err := d.validateReservationsLocked(reservations); err != nil {
 		return err
 	}
+	d.arrangeLocked(windowName, kind, next)
+	d.revision++
+	return nil
+}
+
+func (d *WorkspaceDirectory) arrangeLocked(windowName string, kind PanelLocationKind, next map[workspacePanelKey]WorkspacePanel) {
 	for key, arranged := range next {
 		current, exists := d.panels[key]
 		if !exists || current.Location.WindowName != windowName || current.Location.Kind != kind ||
@@ -363,8 +376,6 @@ func (d *WorkspaceDirectory) PublishWindow(windowName string, kind PanelLocation
 		current.Tab, current.Location = arranged.Tab, arranged.Location
 		d.panels[key] = current
 	}
-	d.revision++
-	return nil
 }
 
 func (d *WorkspaceDirectory) Snapshot(clusterID string) WorkspaceSnapshot {
@@ -384,7 +395,7 @@ func (d *WorkspaceDirectory) snapshot(clusterID string, previous bool) Workspace
 	if previous && d.setAside != nil {
 		panels = d.setAside
 	}
-	snapshot := WorkspaceSnapshot{Revision: d.revision, Panels: []WorkspacePanel{}}
+	snapshot := WorkspaceSnapshot{Revision: d.currentRevisionLocked(), Panels: []WorkspacePanel{}}
 	for key, panel := range panels {
 		if key.clusterID == clusterID {
 			snapshot.Panels = append(snapshot.Panels, panel)

@@ -165,7 +165,7 @@ func assertPodIPAllocationFailure(t *testing.T, index *clusterAttentionIndex, ac
 
 func podIPAllocationPodBundle(t *testing.T, meta ClusterMeta, pod *corev1.Pod) ingest.Bundle {
 	t.Helper()
-	raw, err := NewPodIngestProjector(meta, PodOwnerSources{})(pod)
+	raw, err := NewPodIngestProjector(meta)(pod)
 	require.NoError(t, err)
 	return raw.(ingest.Bundle)
 }

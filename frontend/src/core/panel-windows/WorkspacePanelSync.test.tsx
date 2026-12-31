@@ -20,6 +20,12 @@ import { buildRefreshScope } from '@/core/refresh/scopeSelector';
 import { useObjectPanelState } from '@/modules/object-panel/contexts/ObjectPanelStateContext';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
+  buildGridTableStorageKey,
+  computeClusterHash,
+  registerPendingGridTableSave,
+  savePersistedState,
+} from '@/shared/components/tables/persistence/gridTablePersistence';
+import {
   installAppStateHarness,
   type MountedApp,
   type TestCluster,
@@ -110,7 +116,11 @@ it('captures the addressed app window and its docked panel through the native re
   await app.settle();
   const calls = app.backend.calls('SubmitNamedWorkspaceCapture');
   expect(calls).toHaveLength(1);
-  const [window, id, captured, failure] = calls[0];
+  const [window, id, captured, failure, cursor] = calls[0];
+  const edits = app.backend.calls('ApplyWorkspaceCommand');
+  const lastEdit = edits[edits.length - 1]?.[1];
+  expect(lastEdit).toBeDefined();
+  expect(cursor).toEqual({ page: lastEdit?.page, sequence: lastEdit?.sequence });
   expect(window).toBe(app.windowName);
   expect(id).toBe('current');
   expect(captured).toMatchObject({
@@ -123,8 +133,43 @@ it('captures the addressed app window and its docked panel through the native re
   expect(failure).toBe('');
 });
 
+it('captures a pending table change using the revision that contains it', async () => {
+  await start({ open: [] });
+  const key = requireValue(
+    buildGridTableStorageKey({
+      clusterHash: await computeClusterHash(production.clusterId),
+      viewId: 'namespace-pods',
+    }),
+    'table identity'
+  );
+  const unregister = registerPendingGridTableSave(key, () =>
+    savePersistedState(key, { version: 3, pageSize: 75 })
+  );
+  try {
+    app.backend.answer('SubmitNamedWorkspaceCapture', () => undefined);
+    await act(async () => {
+      app.events.emit('named-workspace:capture', { id: 'now', windowName: app.windowName });
+    });
+    await app.settle();
+    const [, , captured, failure, cursor] = app.backend.calls('SubmitNamedWorkspaceCapture')[0];
+    expect(failure).toBe('');
+    expect(captured.clusterTabs?.[0].viewState).toMatchObject({
+      tables: { [key]: { pageSize: 75 } },
+    });
+    const edits = app.backend.calls('ApplyWorkspaceCommand').map(([, edit]) => edit);
+    expect(edits.find((edit) => edit.sequence === cursor.sequence)?.tables?.[0].clusterId).toBe(
+      production.clusterId
+    );
+  } finally {
+    unregister();
+  }
+});
+
 it('answers a capture it cannot complete with the reason, so the save fails at once', async () => {
-  app.backend.answer('PublishDockedPanels', () => {
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+    if (!edit.docked) {
+      return edit.sequence;
+    }
     throw new Error('publication failed');
   });
   await start();
@@ -259,7 +304,10 @@ const ringDirectory = async () => {
 
 const readsOf = (cluster: TestCluster) =>
   app.backend.calls('GetPanelWorkspace').filter(([, clusterId]) => clusterId === cluster.clusterId);
-const publishedGroups = () => app.backend.calls('PublishDockedPanels').map(([, groups]) => groups);
+const publishedGroups = () =>
+  app.backend
+    .calls('ApplyWorkspaceCommand')
+    .flatMap(([, edit]) => (edit.docked ? [edit.docked] : []));
 const last = <T,>(items: readonly T[]): T | undefined => items[items.length - 1];
 const lastPublication = () => last(publishedGroups());
 
@@ -394,7 +442,10 @@ describe('in the workspace window', () => {
   );
 
   it('resumes synchronization after a failed publication prevents cluster closure', async () => {
-    app.backend.answer('PublishDockedPanels', () => {
+    app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+      if (!edit.docked) {
+        return edit.sequence;
+      }
       throw new Error('publication failed');
     });
     await start();
@@ -404,7 +455,7 @@ describe('in the workspace window', () => {
         'publication failed'
       );
     });
-    app.backend.answer('PublishDockedPanels', () => undefined);
+    app.backend.answer('ApplyWorkspaceCommand', (_, edit) => edit.sequence);
     await app.settle();
 
     expect(await workspace().readCluster(production.clusterId)).toEqual(
@@ -567,13 +618,16 @@ describe('in the workspace window', () => {
     const reload = app.backend.hold('GetKubeconfigs');
     await act(async () => app.events.emit('kubeconfig:available-changed'));
     await app.settle();
-    expect(app.backend.calls('WithdrawRendererReady')).toEqual([]);
+    expect(app.backend.calls('WithdrawRendererReady')).toEqual([
+      [app.windowName, expect.any(Number)],
+    ]);
     await act(async () => reload());
     await app.settle();
 
     view.unmount();
     expect(app.backend.calls('WithdrawRendererReady')).toEqual([
-      [app.windowName, expect.any(Number)],
+      [app.windowName, expect.any(Number)], // page bootstrap
+      [app.windowName, expect.any(Number)], // app tree unmount
     ]);
   });
 
@@ -585,22 +639,27 @@ describe('in the workspace window', () => {
 
     view.unmount();
     await app.settle();
-    expect(app.backend.calls('WithdrawRendererReady')).toEqual([]);
+    expect(app.backend.calls('WithdrawRendererReady')).toEqual([
+      [app.windowName, expect.any(Number)],
+    ]);
     await act(async () => announce());
     await app.settle();
 
     expect(app.backend.calls('WithdrawRendererReady')).toEqual([
-      [app.windowName, expect.any(Number)],
+      [app.windowName, expect.any(Number)], // page bootstrap
+      [app.windowName, expect.any(Number)], // app tree unmount
     ]);
   });
 
   it('recovers an unchanged docked snapshot when close preparation flushes again', async () => {
     let refusals = 1;
-    app.backend.answer('PublishDockedPanels', (_windowName, groups) => {
+    app.backend.answer('ApplyWorkspaceCommand', (_windowName, edit) => {
+      const groups = edit.docked;
       if ((groups ?? []).length > 0 && refusals > 0) {
         refusals -= 1;
         throw new Error('temporary failure');
       }
+      return edit.sequence;
     });
     await start();
     const published = publishedGroups().length;
@@ -671,6 +730,35 @@ describe('docked panels this renderer never mounted', () => {
     view = await app.mountApp(<Probe />);
     await app.settle();
   };
+
+  it('keeps the panels from the native descriptor until a newer directory read arrives', async () => {
+    production = app.cluster({ name: 'dev', context: 'production' });
+    serveCluster(production);
+    const panels = [
+      {
+        tab: tabOf('api'),
+        location: location(
+          panelwindow.PanelLocationKind.PanelLocationDocked,
+          app.windowName,
+          'bottom'
+        ),
+      },
+    ];
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: { revision: 11, clusterIds: [production.clusterId], panels },
+      },
+    }));
+    app.backend.answer('GetPanelWorkspace', () => ({ revision: 10, panels: [] }));
+    view = await app.mountApp(<Probe />);
+    await app.settle();
+    expect(dockedIn('bottom')).toEqual([panelIdOf('api')]);
+    await directorySays(12, []);
+    expect(isOpenHere('api')).toBe(false);
+  });
 
   it('come back where they were after the page reloads', async () => {
     await start({ open: ['api', 'worker'] });

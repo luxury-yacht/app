@@ -79,7 +79,7 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 	}
 	client := fake.NewClientset(pod)
 	allowSelfSubjectAccessReviews(client)
-	base.runtime.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	base.runtime.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		shellClusterID: {
 			meta:              ClusterMeta{ID: shellClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -87,7 +87,7 @@ func newFileTransferFixture(t *testing.T, handler containerExecHandler) *fileTra
 			client:            execURLClientset{Clientset: client},
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 	fixture := &fileTransferFixture{
 		operations: base.coordinator,
 		client:     client,

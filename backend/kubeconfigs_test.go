@@ -502,18 +502,18 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	metaA := clusterMetaForSelection(kubeconfigSelection{Path: configA, Context: "ctx-a"})
 	metaB := clusterMetaForSelection(kubeconfigSelection{Path: configB, Context: "ctx-b"})
 
-	app.ClusterRuntime.clusterClients[metaA.ID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(metaA.ID, &clusterClients{
 		meta:              metaA,
 		kubeconfigPath:    configA,
 		kubeconfigContext: "ctx-a",
-	}
-	app.ClusterRuntime.clusterClients[metaB.ID] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(metaB.ID, &clusterClients{
 		meta:              metaB,
 		kubeconfigPath:    configB,
 		kubeconfigContext: "ctx-b",
-	}
-	app.Refresh.refreshSubsystems[metaA.ID] = &system.Subsystem{}
-	app.Refresh.refreshSubsystems[metaB.ID] = &system.Subsystem{}
+	})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(metaA.ID, &system.Subsystem{})
+	app.Refresh.resourceProjection.sessions.replaceRefresh(metaB.ID, &system.Subsystem{})
 
 	require.NoError(t, app.Workspace.SetKubeconfigSearchPaths([]string{dirA}))
 
@@ -521,9 +521,9 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	require.NotNil(t, app.Preferences.appSettings)
 	assert.Equal(t, []string{selectionA}, app.Preferences.appSettings.SelectedKubeconfigs)
 
-	_, kept := app.ClusterRuntime.clusterClients[metaA.ID]
+	_, kept := app.ClusterRuntime.snapshotClusterClients()[metaA.ID]
 	assert.True(t, kept)
-	_, removed := app.ClusterRuntime.clusterClients[metaB.ID]
+	_, removed := app.ClusterRuntime.snapshotClusterClients()[metaB.ID]
 	assert.False(t, removed)
 
 	settings, err := app.Preferences.loadSettingsFile()

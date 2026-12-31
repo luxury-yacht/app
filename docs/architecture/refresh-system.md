@@ -8,7 +8,7 @@ jobs, retained frontend state, and diagnostics. Timing and visibility:
 ## Domain contract
 
 `backend/refresh/domain/refresh-domain-contract.json` is the join key for backend
-and DTO registration, stream routing, source clocks, frontend scheduling,
+and DTO registration, stream routing, source clocks, query timing,
 diagnostics, and tests.
 
 - `go generate ./backend` writes `policy_generated.go` and `types.generated.ts`.
@@ -17,9 +17,13 @@ diagnostics, and tests.
 
 ## Transport boundary
 
-- Snapshots, manual refresh, telemetry, and metrics activation use the same-origin
-  route `/api/v2` (`backend/refresh/api/`). Doorbells and container logs use the
-  Wails streams `refresh-resources` and `refresh-container-logs`.
+- Mounted pages, details, metadata and aggregates use the Wails named stream
+  `refresh-resources`. They receive complete results for the exact query.
+  Container logs use `refresh-container-logs`.
+- The same-origin `/api/v2` routes serve finite reads, manual rebuild jobs,
+  telemetry and metrics activation. Finite reads include exports and requests
+  while subscriptions are paused. They use the same snapshot service.
+
 - Publish or replace a handler only once its owner is ready. Until then requests get
   `RefreshUnavailable`, or `ClusterNotReady` for one cluster.
 - Every failure carries the typed error status
@@ -37,6 +41,9 @@ diagnostics, and tests.
   codec (`scopeSelector.ts`, `scope_selector.go`), never by hand.
 - Only canonical encodings decode, and anything else is a `BadRequest`. Object names
   escape only `%` and `?`, because RBAC names may contain `?`.
+- Typed host queries must preserve cluster, selector and query when encoded
+  and decoded with the domain grammar. Reject a caller's mismatched selector
+  before routing, including a namespace selector on a catalog query.
 
 ## Ownership
 
@@ -47,9 +54,39 @@ diagnostics, and tests.
 - `backend/refresh/system` registers domains and gates. `backend/refresh/snapshot`
   builds the list and table payloads.
   `backend/refresh/resourcestream` is the doorbell hub.
-- In the frontend, `orchestrator.ts` owns leases, polls, stream starts, and fetches,
-  and `refreshRuntime.ts` holds per-cluster state. Request policy lives in
-  `core/data-access`.
+- One `backend/refresh/livequery.Engine` belongs to each cluster generation.
+  The snapshot service and resource stream share it. The stream observes a
+  selector on first subscription and releases it when its last reader leaves.
+  Table and Browse pages follow the base selector. A parameterized periodic
+  snapshot such as a map observes its complete scope.
+- The snapshot service checks cluster identity, permissions and feed readiness
+  before asking the engine to read. The exact page, access decision and
+  readiness fingerprint partition results. An in-flight build belongs to its
+  observation, generation, source revision and period. Release, replacement
+  and invalidation fence late results. Cancelling one waiter leaves peers
+  running. Results use the domain cache policy and TTL, with an additional
+  limit of 128 entries per generation.
+- `orchestrator.ts` translates renderer demand into leases and reads.
+  `refreshRuntime.ts` holds window-local state per cluster. Request intent
+  enters through `core/data-access`. Headless callers use
+  `HeadlessEngine.WatchQuery` or `ReadSnapshot`. A caller owns cancellation
+  and must reacquire after its generation closes.
+
+### Scheduling and recovery
+
+The shared domain contract owns `timing`. A periodic selector has one
+generation timer. Each period advances the selector and wakes the backend
+queries that depend on it. The interval is in milliseconds and the read
+deadline is in seconds. Source notifications also wake readers. A dirty
+queue during a build triggers one subsequent read. Each observer can
+replace an unsent result with the newest complete answer.
+
+A transient observed build failure schedules one retry per selector,
+with exponential delay up to a minute. A failure before admission uses
+the watch's own delay. A partial catalog retries after one second.
+Retirement releases observers and cancels query contexts. The generation
+stop barrier cancels timers and joins running callbacks. No callback
+enters the stream hub while holding the query lock.
 
 ### Construction, publication, and teardown
 
@@ -70,41 +107,41 @@ diagnostics, and tests.
 ## Frontend runtime state
 
 `ClusterRefreshRuntime` owns one record per `(clusterId, domain, scope)`. It is the
-only source of truth for demand, polls, permission epochs, requests, and stream
-state.
+window-local owner of demand, permission epochs, finite requests and stream state.
 
-- Add no parallel maps or sets. Add an event to the state machine and keep I/O in
-  the orchestrator. An event from a replaced owner does nothing.
-- Leases are the only demand signal. Streams follow leases and never start from a
-  fetch.
-- A stored `permissionDenied` is presentation. The permission epoch is the retry
-  gate.
-- `setConnectedClusters` only prunes closed clusters; it creates no demand.
-- Resetting a streaming scope that nobody leases also resets its stream owner, so a
-  closed panel's data is released.
-- A failed snapshot keeps its scope pending even when the stream is healthy.
+- The first snapshot lease starts an exact watch. The last release cancels it
+  immediately, even if the view keeps the last result for its next visit.
+  A finite reader can lease the same state without creating another watch.
+  Closing a cluster prunes its runtime and the associated scoped store.
+- `ResourceStreamManager` owns socket lifetime, query identities, server
+  acknowledgements and retry on disconnect. The orchestrator applies accepted
+  results only to an active lease. The runtime rejects events from retired
+  owners. Each viewer reads the current answer on attachment.
+- A manual job retires the old delivery identity before asking the backend
+  to rebuild. Only the current job can renew its watch. Resource tables can
+  request a fresh page directly. A permission denial is a settled answer.
 
 ### Resource-stream protocol
 
-- The reducer (`resourceStreamProtocol.ts`) performs no I/O. `ResourceStreamManager`
-  runs its effects.
-- Healthy means connected and confirmed by the server, not recently active. Marking
-  health on send can stop polling for a domain the server rejected.
-- A first RESET without a token completes the handshake. A later RESET or COMPLETE
-  subscribes again.
-- Permission denial and stopping are terminal for a subscription. Other errors retry
-  at most once per resync cooldown.
-- Recovery from a gap, error, overflow, or reconnect drops health until the next
-  acknowledgement, so polling covers it.
+- `WATCH` identifies one cluster, domain, canonical scope and connection-local
+  query ID. The server subscribes before building. `ACK` confirms admission.
+  It never triggers a second read. `RESULT` carries an increasing sequence
+  and either a snapshot or a typed failure. `PENDING` indicates an attempt
+  to recover a previously failed page.
+- `CANCEL` and `REFRESH` target the same identity. `COMPLETE` retires it.
+  A new connection opens fresh watches only for current demand. A late
+  result from a different query ID or an older sequence is ignored.
+- The Cost report has a changes-only watch on its node inputs. That observer
+  receives clock notifications without building or sending a node table.
 
 ## Behavior classes
 
-- Snapshot domains replace one payload. Table domains refetch pages on a signal.
-  Only container logs keep their own reducer.
+- Each table page is an independent subscription. Filter, sort, cursor and
+  anchor are part of the page address. After a seek, the landed self cursor
+  keeps replacements on that page. Container logs retain their own reducer.
 - A served row matches its kind's `Build*Summary` projection.
-  `backend/refresh/snapshot/parity_test.go` checks this, and lists the domains it leaves
-  out with the reason. Streams only signal; they carry no rows.
-- A new list domain needs a declared push source, or a stated reason to only poll.
+  `backend/refresh/snapshot/parity_test.go` checks this and documents exclusions.
+- A new list domain needs a declared change source or a reason for periodic reads.
 
 ## Permission and readiness
 
@@ -133,22 +170,18 @@ state.
 
 ## Streaming start lifecycle
 
-A view can enable, disable, and re-enable its lease while mounting. A cancelled start
-must restart if the scope is enabled again, teardown has one owner, and a stream that
-becomes healthy with no retained data fetches once when snapshot demand exists.
-
-This has regressed when first paint takes about one fallback interval, retained data
-survives a RESET, or a replacement manager has no subscribers. Harnesses:
-`orchestrator.streamingFlap.test.ts`, `resourceStreamManager.test.ts`, and
-`backend/refresh_aggregate_resourcestream_test.go`.
+Mounting can enable, disable and re-enable a lease before its first
+read. Cleanup cancels a speculative start. A new lease gets its own
+answer. See `orchestrator.streamingFlap.test.ts`, `resourceStreamManager.test.ts`,
+`headlessScenario.test.ts` and `backend/refresh_aggregate_resourcestream_test.go`.
 
 ## Backend subscription lifetime
 
 - A closed channel always produces COMPLETE, tied to its exact subscription.
   `StopProducers` (cooling) keeps subscriptions; `Stop` (retirement) closes them.
-- A replay that does not fit the queue sends ACK then RESET for that scope. An
-  overflow of the shared queue closes the session, because the lost frame may belong
-  to any scope.
+- Overflow of the shared queue closes the session because a lost frame may
+  belong to any query. Reconnection obtains fresh pages for all remaining leases.
+
 - When a cluster's stream manager is replaced, route to the new one first, then
   complete only that cluster's subscriptions.
 
@@ -160,8 +193,12 @@ survives a RESET, or a replacement manager has no subscribers. Harnesses:
 - Telemetry is keyed by the complete `(cluster, domain, scope)`. Never copy a domain
   total onto scope rows, and join leaves only within one kind and cluster.
 - A failure of one domain goes on that domain's leaf, not on the socket row.
-- The orchestrator counts a stream fallback only when a scope polls because its
-  stream is not delivering.
+- List each subscribed result at its exact scope, including table page and
+  Browse metadata parameters. Selector demand alone has no result stream.
+  Show the server cadence only for a leased periodic result. A disconnected
+  stream recovers by resubscribing. A quiet result never arms a fallback poll.
+- Pending results count live subscriptions awaiting the first answer for
+  the selected cluster. Resync totals belong to the cluster and domain.
 
 ## Custom-resource delivery
 

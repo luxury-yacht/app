@@ -200,7 +200,7 @@ func TestBestPracticesWaitForServicesUnlessTheyCantBeListed(t *testing.T) {
 }
 
 // Findings survive a restart from spill, the join checks included: the
-// Service store spills the selector on its Practices half and the restored
+// Service store spills the selector on its selection facts and the restored
 // stores seed the index.
 func TestBestPracticesSurviveSpillRestore(t *testing.T) {
 	server := newReflectorAPIServer(t)

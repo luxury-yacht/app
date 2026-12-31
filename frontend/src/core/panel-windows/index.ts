@@ -19,7 +19,6 @@ import {
   GetNativeWindowDescriptor,
   OpenClusterWindow,
   OpenPanelWorkspaceObject,
-  PublishDockedPanels,
   PublishPanelWindowGroup,
   RequestClusterTabTransfer,
   RequestPanelTabClose,
@@ -49,9 +48,6 @@ export const requestPanelView = (
   panelId: string,
   request: panelwindow.PanelViewRequest
 ): Promise<void> => RequestPanelView(windowName, clusterId, panelId, request);
-
-export const publishDockedPanels = (windowName: string, groups: panelwindow.WorkspaceGroup[]) =>
-  PublishDockedPanels(windowName, groups);
 
 export const onPanelWorkspaceChanged = (
   handler: (event: panelwindow.WorkspaceChangedEvent) => void

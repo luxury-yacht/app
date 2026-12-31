@@ -92,23 +92,17 @@ type PodAggregate struct {
 	// (e.g. "ready"/"warning"/"error"/"terminating"), derived once from the Pod.
 	StatusPresentation string
 
-	// OwnerKey is the namespace-workloads owner grouping key with the
-	// ReplicaSet->Deployment string-suffix collapse applied; empty when the pod
-	// has no controlling owner.
+	// OwnerKey groups reservations by workload. ReplicaSets resolve by
+	// controller reference while Jobs keep their own usage.
 	OwnerKey string
 
-	// WorkloadKind is the cluster-overview metrics-bucketing workload kind for
-	// this pod: the controlling owner's kind (Deployment/DaemonSet/StatefulSet/
-	// Job), with a ReplicaSet owner resolved to Deployment via the ACTUAL
-	// ReplicaSet's owner reference (not the string-suffix collapse OwnerKey uses).
-	// Empty when the pod has no controlling owner, the owner is an unbucketed
-	// kind, or a ReplicaSet owner could not be resolved to a Deployment. This is
-	// the field cluster-overview's buildWorkloadResourceUsage buckets metrics by.
+	// WorkloadKind selects a cluster-overview metrics bucket. It is empty
+	// for standalone Pods, unresolved ReplicaSets and unbucketed kinds.
 	WorkloadKind string
 }
 
 // EndpointSliceServiceFact is a projected per-EndpointSlice join fact: the small reduced
-// row the namespace-network domain reads (the bundle Aggregate half) to re-join endpoint
+// row the namespace-network domain reads (the retained fact) to re-join endpoint
 // counts onto Service rows without the typed EndpointSlice. It carries the owning Service's
 // name (from the kubernetes.io/service-name label) and this slice's ready endpoint-address
 // count, computed by the SAME aggregation service.BuildFacts uses. Summing ReadyEndpointCount

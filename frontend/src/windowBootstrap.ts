@@ -10,8 +10,14 @@
 import { initializeScrollbarActivityTracking } from '@shared/scrollbars/scrollbarActivity';
 import React from 'react';
 import * as ReactDOM from 'react-dom/client';
-import { initializeWindowIdentity, onBroadcastEvent } from '@/core/desktop-runtime';
+import {
+  desktopRuntimeAvailable,
+  initializeWindowIdentity,
+  onBroadcastEvent,
+} from '@/core/desktop-runtime';
 import { type NativeWindowDescriptor, resolveNativeWindowDescriptor } from '@/core/panel-windows';
+import { rendererPage, startRendererPage } from '@/core/panel-windows/useRendererReadiness';
+import { attachWorkspaceCheckpoint } from '@/core/panel-windows/workspaceCheckpoint';
 import { hydrateAppPreferences, subscribePreference } from '@/core/settings/appPreferences';
 import { notifyThemeLibraryChanged } from '@/core/settings/windowTheme';
 import {
@@ -60,7 +66,14 @@ export const prepareWindow = async (
     (listener) => subscribePreference('errorReportingEnabled', listener)
   );
   const windowName = await initializeWindowIdentity();
+  // Fence the previous page before reading its last committed routes.
+  if (desktopRuntimeAvailable()) {
+    await startRendererPage(windowName);
+  }
   const descriptor = await resolveNativeWindowDescriptor(windowName);
+  if (descriptor.workspace) {
+    preparation.disposers.push(await attachWorkspaceCheckpoint(descriptor.workspace, rendererPage));
+  }
   if (descriptor.role === 'panel' && descriptor.panel?.state === 'opening') {
     preparation.openingPanel = {
       windowName: descriptor.panel.windowName,

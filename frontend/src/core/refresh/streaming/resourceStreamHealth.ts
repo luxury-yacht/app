@@ -11,14 +11,6 @@ import { type DoorbellDomain, isSupportedDomain } from './resourceStreamDomains'
 
 export type ResourceStreamHealthStatus = AppEvents['refresh:resource-stream-health']['status'];
 export type ResourceStreamHealthPayload = AppEvents['refresh:resource-stream-health'];
-export type ResourceStreamConnectionStatus = ResourceStreamHealthPayload['connectionStatus'];
-
-export const STREAM_HEALTH_STATUS_ORDER: Record<ResourceStreamHealthStatus, number> = {
-  healthy: 0,
-  degraded: 1,
-  unhealthy: 2,
-};
-
 export class ResourceStreamHealthStore {
   private readonly snapshots = new Map<string, ResourceStreamHealthPayload>();
 

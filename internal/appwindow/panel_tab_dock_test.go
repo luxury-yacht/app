@@ -39,7 +39,7 @@ func TestPanelTabMenuDockResolvesClusterTargetAndWaitsForRenderer(t *testing.T) 
 	require.NotContains(t, eventNames(events), target+":"+panelwindow.TabTransferInsertRequestedEventName, "a ready target reads the directory instead")
 	// The resolved app view appends the tab to its bottom dock.
 	require.Equal(t, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: target, GroupID: "bottom", Active: true}, directoryPanel(t, registry, resolved).Transfer.Target)
-	require.NoError(t, registry.PublishDockedPanels(target, []panelwindow.WorkspaceGroup{{ClusterID: source.ClusterID, GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{request.Tab}, ActivePanelID: request.Tab.PanelID}}))
+	require.NoError(t, publishDockedForTest(registry, target, []panelwindow.WorkspaceGroup{{ClusterID: source.ClusterID, GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{request.Tab}, ActivePanelID: request.Tab.PanelID}}))
 	require.NoError(t, registry.AcknowledgePanelTransfer(target, request.TransferID, true))
 	require.Contains(t, events, capturedPanelWindowEvent{target: source.WindowName, name: panelwindow.TabTransferCommittedEventName, payload: panelwindow.TabTransferCommittedEvent{Request: resolved}})
 	snapshot.Tabs = []panelwindow.TabSnapshot{sibling}

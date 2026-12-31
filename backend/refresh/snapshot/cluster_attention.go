@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/kind/observation"
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -303,7 +305,7 @@ type clusterAttentionIndex struct {
 	meta             ClusterMeta
 	maintained       *typedMaintainedStore[AttentionFinding]
 	now              func() time.Time
-	serviceEndpoints attentionEndpointState
+	serviceEndpoints *ingest.CountView
 
 	mu                   sync.Mutex
 	sources              map[string]attentionSourceState
@@ -1296,6 +1298,7 @@ type ClusterAttentionPermissions struct {
 }
 
 type ClusterAttentionOptions struct {
+	ServiceEndpoints    *ingest.CountView
 	IgnoreRules         AttentionIgnoreRules
 	IgnoredObjectPruner func(resourcemodel.ResourceRef)
 	CatalogService      func() *objectcatalog.Service
@@ -1334,8 +1337,9 @@ func RegisterClusterAttentionDomain(
 		{EventGVR, attentionSourceEvent, permissions.IncludeEvents},
 		{ServiceGVR, attentionSourceService, includeServiceHealth},
 	})
-	if includeServiceHealth && ingestManager != nil {
-		ingestManager.AddBundleSink(EndpointSliceGVR, attentionEndpointSink{index: index})
+	if includeServiceHealth && options.ServiceEndpoints != nil {
+		index.serviceEndpoints = options.ServiceEndpoints
+		index.serviceEndpoints.Observe(index.serviceCountsChanged)
 	}
 	reg.RegisterMaintainedStore(clusterAttentionDomainName, index)
 	if err := reg.Register(refresh.DomainConfig{
@@ -1449,7 +1453,7 @@ func (s attentionBundleSink) SeedBundles(bundles []ingest.Bundle) {
 // or every other source's Table row.
 func attentionBundleCarriesSource(source attentionSource, bundle ingest.Bundle) bool {
 	if source == attentionSourceEvent || source == attentionSourceService {
-		return bundle.Aggregate != nil
+		return bundle.Facts != nil
 	}
 	return bundle.Table != nil
 }
@@ -1472,8 +1476,8 @@ var (
 // fillEventAttentionRecord fills an Event's attention fields from its slim fact
 // and its catalog Summary's lifecycle. The finding's display namespace is the
 // involved object's; Ref stays the Event's own identity.
-func fillEventAttentionRecord(record *attentionSourceRecord, catalog objectcatalog.Summary, aggregate interface{}) bool {
-	fact, typed := aggregate.(*EventFact)
+func fillEventAttentionRecord(record *attentionSourceRecord, catalog objectcatalog.Summary, aggregate observation.Value) bool {
+	fact, typed := eventObservation.Read(aggregate)
 	if !typed || fact == nil {
 		return false
 	}
@@ -1532,9 +1536,10 @@ func attentionRecordFromBundle(source attentionSource, bundle ingest.Bundle) (at
 		record.Ready = row.Ready
 		record.Restarts = row.Restarts
 		record.AgeTimestamp = row.AgeTimestamp
-		record.podIPAllocationMessage = podIPAllocationFailureMessage(row, bundle.Aggregate)
-		record.awaitingVolumeSetup = podVolumeSetupPending(bundle.Aggregate)
-		record.conditionCauses = podAttentionConditionCauses(bundle.Aggregate)
+		facts, _ := streamrows.PodObservation.Read(bundle.Facts)
+		record.podIPAllocationMessage = podIPAllocationFailureMessage(row, facts.PodAggregate)
+		record.awaitingVolumeSetup = facts.AwaitingVolumeSetup
+		record.conditionCauses = podAttentionConditionCauses(facts.PodAggregate)
 	case attentionSourceWorkload:
 		row, typed := bundle.Table.(WorkloadSummary)
 		if !typed {
@@ -1556,13 +1561,13 @@ func attentionRecordFromBundle(source attentionSource, bundle ingest.Bundle) (at
 		record.StatusReason = row.StatusReason
 		record.Restarts = row.Restarts
 		record.AgeTimestamp = row.AgeTimestamp
-		record.conditionCauses = nodeAttentionConditionCauses(bundle.Aggregate)
+		record.conditionCauses = nodeAttentionConditionCauses(bundle.Facts)
 	case attentionSourceEvent:
-		if !fillEventAttentionRecord(&record, catalog, bundle.Aggregate) {
+		if !fillEventAttentionRecord(&record, catalog, bundle.Facts) {
 			return attentionSourceRecord{}, false
 		}
 	case attentionSourceService:
-		if !fillServiceAttentionRecord(&record, catalog, bundle.Aggregate) {
+		if !fillServiceAttentionRecord(&record, catalog, bundle.Facts) {
 			return attentionSourceRecord{}, false
 		}
 	default:

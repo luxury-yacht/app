@@ -13,10 +13,7 @@ import type { GridTableFilterRequest } from '@shared/components/tables/hooks/gri
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
 import type { ClusterLifecycleState } from '@/core/contexts/clusterLifecycleState';
 
-import type {
-  DoorbellDomain as DoorbellStreamDomain,
-  ResourceDomain as ResourceStreamDomain,
-} from '@/core/refresh/streaming/resourceStreamDomains';
+import type { DoorbellDomain as DoorbellStreamDomain } from '@/core/refresh/streaming/resourceStreamDomains';
 
 type ResourceStreamHealthStatus = 'healthy' | 'degraded' | 'unhealthy';
 type ResourceStreamConnectionStatus = 'connected' | 'disconnected';
@@ -87,27 +84,6 @@ export interface AppEvents {
   /** A manual refresh of `clusterId` began. */
   'refresh:start': { name: string; isManual: boolean; clusterId: string };
   'refresh:complete': { name: string; isManual: boolean; success: boolean; error?: unknown };
-  /** A stream scope got a permission-denied error frame: streaming for it is
-   *  blocked (settled) until scope change / auth recovery clears the block. */
-  'refresh:resource-stream-permission-denied': {
-    domain: DoorbellStreamDomain;
-    scope: string;
-    reason: string;
-  };
-  'refresh:resource-stream-drift': {
-    domain: ResourceStreamDomain;
-    scope: string;
-    reason: string;
-    streamCount: number;
-    snapshotCount: number;
-    missingKeys: number;
-    extraKeys: number;
-  };
-  // A doorbell advanced a declared signal clock for one stored scope.
-  'refresh:stream-signal': {
-    domain: DoorbellStreamDomain;
-    scope: string;
-  };
   'refresh:resource-stream-health': {
     domain: DoorbellStreamDomain;
     scope: string;

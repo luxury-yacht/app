@@ -88,3 +88,13 @@ func TestWorkspaceRejectsStaleClusterRuntimeIntentByKindAndCluster(t *testing.T)
 		Kind: ClusterRuntimeIntentAuthRebuild, ClusterID: "cluster-b", Generation: 1,
 	}))
 }
+
+func TestDelayedTransportIntentCannotDisplaceTheReplacementRecovery(t *testing.T) {
+	q := newClusterRuntimeIntentQueue()
+	for _, generation := range []uint64{2, 1} {
+		q.Publish(ClusterRuntimeIntent{Kind: ClusterRuntimeIntentTransportRebuild, ClusterID: "c", Generation: generation})
+	}
+	intents := q.Drain()
+	require.Len(t, intents, 1)
+	require.Equal(t, uint64(2), intents[0].Generation)
+}

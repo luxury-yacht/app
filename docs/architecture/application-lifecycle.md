@@ -38,8 +38,20 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
 - Workspace windows are peers named `workspace-N`; none is privileged.
   `appwindow.Registry` owns creation, focus order, readiness, and close
   accounting. Focus only updates recency; it never refreshes or selects.
-- Cluster workspace commands carry the window name. Events reach every window, so
-  targeted ones carry the sender and the others ignore them.
+- `panelwindow.WorkspaceDirectory` holds each window's ordered cluster IDs,
+  [navigation](../frontend/navigation.md#window-navigation), table layouts and
+  panel placements under one lock. A descriptor reads one revision. Reload
+  keeps it in process memory. Native close drops the window and releases its
+  cluster views. Keep credentials, rows, drafts and session content out of it.
+- A replacement page withdraws readiness and retires the previous writer
+  before reading its descriptor. A renderer may select clusters during
+  bootstrap. The selection coordinator rechecks the page after queueing and
+  commits membership in the directory. A renderer cannot add members with a
+  navigation edit or a panel arrangement.
+- `ApplyWorkspaceCommand` checks the Wails caller, admitted page and increasing
+  sequence. An invalid field rejects the whole edit. A cluster transfer
+  validates both participants and commits panels, route, layout and source
+  removal together. Events addressed to one window carry its name.
 - Persist logical position, size, and maximized state, never screen IDs or
   physical pixels, and check them against current work areas on restore.
 - Windows and Linux windows are frameless with app-drawn chrome and menus; macOS
@@ -105,15 +117,17 @@ plugins enforce both.
   without being asked, and losing readiness after being asked ends the request.
 - Geometry is saved before the last app window is destroyed, and the persistence
   flush runs once.
-- Shutdown order in `ServiceShutdown` matters: updates, the cluster-runtime
-  intent consumer, auth recovery, runtime operations, the kubeconfig watcher,
-  then refresh and catalog. Consumers stop before the producers that feed them.
+- `ServiceShutdown` stops updates and enters the same teardown as the
+  [headless host](backend-services.md#running-without-a-desktop). Stop the
+  intent consumer, auth recovery, runtime operations and the kubeconfig watcher
+  in that order. Retire refresh and catalog generations before sealing sessions
+  and cancelling remaining work and slow-loading timers.
 
 ## Named Workspaces
 
 Opening a saved workspace closes the current windows and then loads the saved
-ones (`internal/appwindow/named_workspace_restore.go`). There is deliberately no
-staging and no rollback of closed windows.
+ones (`internal/appwindow/named_workspace_restore.go`). Closed windows cannot be
+rolled back.
 
 - Everything that can refuse runs before the current windows close: a workspace
   with nothing left to restore, a denied close guard, a window that opened
@@ -128,8 +142,14 @@ staging and no rollback of closed windows.
   presented windows. Until then cluster closes and tab moves are refused. New windows
   and another switch are refused until cleanup finishes, because a new window takes
   the whole selection.
-- Save and switch need every window ready and no cluster view moving. Replace,
-  rename, delete, and open name the saved revision, so a stale dialog is refused.
+- Save and switch need every window ready and no cluster view moving. Each
+  app window flushes before capture and replies with its page and sequence.
+  A later edit in a window that already answered invalidates the capture.
+  Check the directory revision again after assembling all windows.
+- Restore loads the saved tab order, routes and table layouts into the
+  directory before creating the native windows. A renderer acknowledges
+  mounted groups and dock sizing. Replace, rename, delete and open name the
+  saved revision, so a stale dialog is refused.
 
 ## Factory Reset
 

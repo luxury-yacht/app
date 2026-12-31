@@ -83,17 +83,16 @@ func connectClientsWith(w *WorkspaceCoordinator, ctx context.Context, selections
 
 // TestSyncClusterClientPool_CreatesClientsForNewSelections verifies that calling
 // connectClusters with selections causes the corresponding entries
-// to appear in a.clusterClients.
+// to appear in the session directory.
 //
 // Because buildClusterClientsWithContext tries to load a real kubeconfig from disk,
-// we pre-populate a.clusterClients before the sync call to simulate the "already
+// we pre-populate the session directory before the sync call to simulate the "already
 // built" path. The sync function skips building for IDs that already exist, so this
 // test verifies the bookkeeping around the desired-vs-existing set comparison.
 func TestSyncClusterClientPool_CreatesClientsForNewSelections(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
@@ -115,27 +114,23 @@ func TestSyncClusterClientPool_CreatesClientsForNewSelections(t *testing.T) {
 	require.NotEmpty(t, idB)
 
 	// Pre-populate the client map so sync does not attempt real kubeconfig IO.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients[idA] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(idA, &clusterClients{
 		meta:   ClusterMeta{ID: idA, Name: "cluster-a"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClients[idB] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(idB, &clusterClients{
 		meta:   ClusterMeta{ID: idB, Name: "cluster-b"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Call sync — both IDs already exist, so no build should happen.
 	err := connectClientsOnly(app.Workspace, context.Background(), selections)
 	require.NoError(t, err)
 
 	// Both entries should still be present.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 2)
-	require.NotNil(t, app.ClusterRuntime.clusterClients[idA])
-	require.NotNil(t, app.ClusterRuntime.clusterClients[idB])
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 2)
+	require.NotNil(t, app.ClusterRuntime.snapshotClusterClients()[idA])
+	require.NotNil(t, app.ClusterRuntime.snapshotClusterClients()[idB])
 }
 
 // TestSyncClusterClientPool_RemovesStaleClients verifies that clients for clusters
@@ -143,8 +138,7 @@ func TestSyncClusterClientPool_CreatesClientsForNewSelections(t *testing.T) {
 func TestSyncClusterClientPool_RemovesStaleClients(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
@@ -161,27 +155,23 @@ func TestSyncClusterClientPool_RemovesStaleClients(t *testing.T) {
 	authMgrB := authstate.New(authstate.Config{MaxAttempts: 0})
 
 	// Pre-populate both clusters.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients[idA] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(idA, &clusterClients{
 		meta:   ClusterMeta{ID: idA, Name: "cluster-a"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClients[idB] = &clusterClients{
+	})
+	app.ClusterRuntime.sessions.seedClient(idB, &clusterClients{
 		meta:        ClusterMeta{ID: idB, Name: "cluster-b"},
 		client:      createHealthyClient(),
 		authManager: authMgrB,
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Sync with only cluster-a — cluster-b should be removed.
 	err := connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{selA})
 	require.NoError(t, err)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 1)
-	require.NotNil(t, app.ClusterRuntime.clusterClients[idA], "cluster-a should remain")
-	require.Nil(t, app.ClusterRuntime.clusterClients[idB], "cluster-b should be removed")
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 1)
+	require.NotNil(t, app.ClusterRuntime.snapshotClusterClients()[idA], "cluster-a should remain")
+	require.Nil(t, app.ClusterRuntime.snapshotClusterClients()[idB], "cluster-b should be removed")
 }
 
 // TestSyncClusterClientPool_IdempotentForExistingClients verifies that calling sync
@@ -189,8 +179,7 @@ func TestSyncClusterClientPool_RemovesStaleClients(t *testing.T) {
 func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
@@ -207,26 +196,20 @@ func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 		client: createHealthyClient(),
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients[id] = original
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	app.ClusterRuntime.sessions.seedClient(id, original)
 
 	// First sync — should be a no-op for the existing entry.
 	err := connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{sel})
 	require.NoError(t, err)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	after1 := app.ClusterRuntime.clusterClients[id]
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	after1 := app.ClusterRuntime.snapshotClusterClients()[id]
 	require.Same(t, original, after1, "client pointer should be identical after first sync")
 
 	// Second sync — still the same pointer.
 	err = connectClientsOnly(app.Workspace, context.Background(), []kubeconfigSelection{sel})
 	require.NoError(t, err)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	after2 := app.ClusterRuntime.clusterClients[id]
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	after2 := app.ClusterRuntime.snapshotClusterClients()[id]
 	require.Same(t, original, after2, "client pointer should be identical after second sync")
 }
 
@@ -235,25 +218,20 @@ func TestSyncClusterClientPool_IdempotentForExistingClients(t *testing.T) {
 func TestSyncClusterClientPool_EmptySelections(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	// Pre-populate a client to verify it gets cleaned up.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients["stale-cluster"] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient("stale-cluster", &clusterClients{
 		meta:   ClusterMeta{ID: "stale-cluster", Name: "Stale"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	err := connectClientsOnly(app.Workspace, context.Background(), nil)
 	require.NoError(t, err)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 0, "all clients should be removed with empty selections")
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 0, "all clients should be removed with empty selections")
 }
 
 // TestSyncClusterClientPool_CancelledContextSkipsCreation verifies that a
@@ -264,8 +242,7 @@ func TestSyncClusterClientPool_EmptySelections(t *testing.T) {
 func TestSyncClusterClientPool_CancelledContextSkipsCreation(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
@@ -283,9 +260,7 @@ func TestSyncClusterClientPool_CancelledContextSkipsCreation(t *testing.T) {
 	err := connectClientsOnly(app.Workspace, ctx, []kubeconfigSelection{sel})
 	require.NoError(t, err, "cancelled context is treated as clean abort, not error")
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 0, "no clients should be created when context is cancelled")
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 0, "no clients should be created when context is cancelled")
 }
 
 // TestSyncClusterClientPool_RemovalCleansUpShellAndPortForward verifies that
@@ -294,18 +269,15 @@ func TestSyncClusterClientPool_CancelledContextSkipsCreation(t *testing.T) {
 func TestSyncClusterClientPool_RemovalCleansUpShellAndPortForward(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	clusterID := "removal-test-cluster"
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:   ClusterMeta{ID: clusterID, Name: "Removal Test"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Add a port-forward session for this cluster.
 	app.Operations.portForwardSessionsMu.Lock()
@@ -333,28 +305,23 @@ func TestSyncClusterClientPool_RemovalCleansUpShellAndPortForward(t *testing.T) 
 func TestSyncClusterClientPool_RemovalShutsDownAuthManager(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	authMgr := authstate.New(authstate.Config{MaxAttempts: 0})
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients["auth-test"] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient("auth-test", &clusterClients{
 		meta:        ClusterMeta{ID: "auth-test", Name: "Auth Test"},
 		client:      createHealthyClient(),
 		authManager: authMgr,
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	// Sync with empty to remove — auth manager Shutdown will be called.
 	err := connectClientsOnly(app.Workspace, context.Background(), nil)
 	require.NoError(t, err)
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 0)
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 0)
 }
 
 // TestSyncClusterClientPool_ConcurrentAccess verifies that sync is safe to call
@@ -362,8 +329,7 @@ func TestSyncClusterClientPool_RemovalShutsDownAuthManager(t *testing.T) {
 func TestSyncClusterClientPool_ConcurrentAccess(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Operations.shellSessions = make(map[string]*shellSession)
 	app.Operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
@@ -375,12 +341,10 @@ func TestSyncClusterClientPool_ConcurrentAccess(t *testing.T) {
 	id := clusterMetaForSelection(sel).ID
 
 	// Pre-populate so build is not attempted.
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	app.ClusterRuntime.clusterClients[id] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(id, &clusterClients{
 		meta:   ClusterMeta{ID: id, Name: "ctx-1"},
 		client: createHealthyClient(),
-	}
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	})
 
 	var wg sync.WaitGroup
 	for i := 0; i < 10; i++ {
@@ -392,17 +356,14 @@ func TestSyncClusterClientPool_ConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	defer app.ClusterRuntime.clusterClientsMu.Unlock()
-	require.Len(t, app.ClusterRuntime.clusterClients, 1)
-	require.NotNil(t, app.ClusterRuntime.clusterClients[id])
+	require.Len(t, app.ClusterRuntime.snapshotClusterClients(), 1)
+	require.NotNil(t, app.ClusterRuntime.snapshotClusterClients()[id])
 }
 
 func TestSyncClusterClientPoolPublishesEachBuiltClientWithoutWaitingForSiblingBuilds(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 
 	selA := kubeconfigSelection{Path: "/tmp/config-a", Context: "ctx-a"}
 	selB := kubeconfigSelection{Path: "/tmp/config-b", Context: "ctx-b"}
@@ -460,8 +421,7 @@ func TestSyncClusterClientPoolValidatesBuilderAndSetsLifecycle(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	require.ErrorContains(t, connectClientsWith(app.Workspace, context.Background(), nil, nil), "builder is nil")
 
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	selection := kubeconfigSelection{Path: "/tmp/config", Context: "ctx"}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: selection.Path, Context: selection.Context}}
 	meta := clusterMetaForSelection(selection)
@@ -515,8 +475,8 @@ func TestBuildAndInstallClusterClientFailurePaths(t *testing.T) {
 
 	t.Run("already installed", func(t *testing.T) {
 		app := newWorkspaceCoordinatorTestFixture(t)
-		app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-		app.ClusterRuntime.clusterClients[task.meta.ID] = &clusterClients{meta: task.meta}
+		app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+		app.ClusterRuntime.sessions.seedClient(task.meta.ID, &clusterClients{meta: task.meta})
 		called := false
 		err := app.ClusterRuntime.buildAndInstallClusterClient(context.Background(), task, func(context.Context, kubeconfigReading, ClusterMeta) (*clusterClients, error) {
 			called = true

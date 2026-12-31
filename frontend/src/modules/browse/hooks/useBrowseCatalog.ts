@@ -8,9 +8,9 @@
 
 import { walkQueryCursorPages } from '@modules/resource-grid/cursorPageWalk';
 import {
-  executeQueryPageRequest,
   failureOfState,
   type QueryPageRequestResult,
+  watchQueryPage,
 } from '@modules/resource-grid/queryPageRequest';
 import {
   type AnchorableFocusRequest,
@@ -24,12 +24,7 @@ import {
   useCursorPageSession,
   useQuerySearch,
 } from '@modules/resource-grid/useCursorPageSession';
-import {
-  QUERY_WARMUP_RETRY_MS,
-  type QueryReadPhase,
-  useLiveQueryRead,
-  useLiveScope,
-} from '@modules/resource-grid/useLiveQueryRead';
+import { QUERY_WARMUP_RETRY_MS, useLiveQueryRead } from '@modules/resource-grid/useLiveQueryRead';
 import { takeGridTableFilterRequest } from '@shared/components/tables/hooks/gridTableFilterRequest';
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
 import {
@@ -46,11 +41,11 @@ import type { MutableRefObject } from 'react';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { type DataRequestReason, requestRefreshDomainState } from '@/core/data-access';
 import { eventBus } from '@/core/events';
+import { useRefreshScopedDomain } from '@/core/refresh';
 import { useCatalogDiagnostics } from '@/core/refresh/diagnostics/useCatalogDiagnostics';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import { type RefreshFailure, refreshFailureOf } from '@/core/refresh/refreshFailure';
-import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type {
   CatalogItem,
   CatalogSnapshotPayload,
@@ -168,12 +163,6 @@ const currentCatalogPageToken = (
   }
   return pageIndex > 1 ? requestToken : null;
 };
-
-const shouldBlockPageRequest = (
-  quiet: boolean,
-  anyRequestInFlight: boolean,
-  userRequestInFlight: boolean
-): boolean => (quiet ? anyRequestInFlight : userRequestInFlight);
 
 const markCatalogLoaded = (
   payload: CatalogSnapshotPayload,
@@ -378,24 +367,13 @@ export function useBrowseCatalog({
   const itemsRef = useRef<CatalogItem[]>([]);
   const hasLoadedOnceRef = useRef(false);
   const currentPageTokenRef = useRef<string | null>(null);
-  // Page-request coordination (see requestPage): a SYNC in-flight gate (state
-  // is async and can double-fire), a user-only gate (quiet doorbell refetches
-  // must not block user clicks), and a sequence so a user request supersedes
-  // an in-flight quiet refetch — the superseded response neither applies nor
-  // clears its successor's flags.
-  const pageRequestInFlightRef = useRef(false);
   const userPageRequestInFlightRef = useRef(false);
   const pageRequestSeqRef = useRef(0);
+  const releasePage = useRef<(() => void) | null>(null);
   const ownedFocusRef = useRef<GridTableFocusRequest | null>(null);
   const lastStartedFocusRef = useRef<AnchorableFocusRequest | null>(null);
   const focusNamespace = pinnedNamespaces.length === 1 ? pinnedNamespaces[0] : undefined;
-  // A change signalled while a page read was in flight; the current page is
-  // read again once that read settles.
-  const signalDuringReadRef = useRef(false);
-  // The query whose first page has been requested, and that read's phase
-  // (useLiveQueryRead QueryReadPhase).
   const requestedQueryRef = useRef<string | null>(null);
-  const queryPhaseRef = useRef<QueryReadPhase>('reading');
   const warmupRetryRef = useRef<number | null>(null);
 
   const queryFilters = useMemo<BrowseFilters>(
@@ -493,25 +471,9 @@ export function useBrowseCatalog({
   // Reads the page the user is on: page one, or the current cursor page.
   const reReadCurrentPageRef = useRef<(reason: DataRequestReason) => void>(() => undefined);
 
-  // Like typed tables, Browse leases the cluster's catalog base scope, whose
-  // stream signals changes, and reads every query page (page one included) as
-  // a one-shot read that never joins the stream.
-  const handleLiveSignal = useCallback(() => {
-    // Before the query's first read is requested, that read covers the
-    // change; once it is out, the change is read after it (requestPage
-    // latches a signal that arrives mid-read).
-    if (requestedQueryRef.current === catalogScopeRef.current) {
-      reReadCurrentPageRef.current('stream-signal');
-    }
-  }, []);
-  const live = useLiveScope({
-    domain: 'catalog',
-    scope: clusterId ? buildClusterRefreshScope('catalog', clusterId) : '',
-    enabled,
-    onSignal: handleLiveSignal,
-  });
-  useCatalogDiagnostics(live.state, diagnosticLabel);
-  const liveReady = live.ready;
+  const liveReady = enabled && Boolean(clusterId);
+  const [pageScope, setPageScope] = useState('');
+  useCatalogDiagnostics(useRefreshScopedDomain('catalog', pageScope), diagnosticLabel);
 
   const applyPage = useCallback(
     (
@@ -592,35 +554,40 @@ export function useBrowseCatalog({
     [applyPage, resetPage]
   );
 
-  // A first page that came back empty or partial (the cluster is not serviceable
-  // yet, its catalog is still loading, or reads are paused) is read again by the
-  // next signal or after a pause. No signals arrive while auto-refresh is off.
-  const warmUp = useCallback(() => {
-    if (queryPhaseRef.current === 'landed') {
-      return;
-    }
-    queryPhaseRef.current = 'warmup';
-    warmupRetryRef.current ??= window.setTimeout(() => {
-      warmupRetryRef.current = null;
-      if (queryPhaseRef.current === 'warmup') {
-        reReadCurrentPageRef.current('user');
-      }
-    }, QUERY_WARMUP_RETRY_MS);
-  }, []);
-
   const settlePageRequest = useCallback((seq: number) => {
     // A superseded request must not clear its successor's gates.
     if (pageRequestSeqRef.current !== seq) {
       return;
     }
-    pageRequestInFlightRef.current = false;
     userPageRequestInFlightRef.current = false;
     setIsRequestingMore(false);
-    if (signalDuringReadRef.current) {
-      signalDuringReadRef.current = false;
-      reReadCurrentPageRef.current('stream-signal');
+  }, []);
+
+  const cancelPage = useCallback(() => {
+    releasePage.current?.();
+    releasePage.current = null;
+    if (warmupRetryRef.current !== null) {
+      window.clearTimeout(warmupRetryRef.current);
+      warmupRetryRef.current = null;
     }
   }, []);
+
+  const followPage = useCallback(
+    (seq: number, action: 'warmup' | 'cursor') => {
+      const reread = () => {
+        if (pageRequestSeqRef.current === seq) {
+          reReadCurrentPageRef.current(action === 'cursor' ? 'stream-signal' : 'user');
+        }
+      };
+      if (action === 'cursor') {
+        queueMicrotask(reread);
+      } else if (isPaused) {
+        // A paused foreground read has no continuous watch to finish a partial page.
+        warmupRetryRef.current = window.setTimeout(reread, QUERY_WARMUP_RETRY_MS);
+      }
+    },
+    [isPaused]
+  );
 
   const requestPage = useCallback(
     (
@@ -632,24 +599,10 @@ export function useBrowseCatalog({
         return;
       }
       const token = address.token ?? null;
-      // Doorbell-driven re-reads are QUIET: they must not flip the user-facing
-      // busy flag (which disables prev/next and spins the footer) — on a
-      // churning cluster doorbells ring continuously, and a busy window per
-      // ring means a permanently dead footer. A quiet read waits behind any
-      // read in flight and runs once it settles; navigation waits only on
-      // other navigation; a new query's first page supersedes every read in
-      // flight. The sequence guard drops superseded responses.
+      // Cursor handoff after landing an anchor stays quiet. A navigation
+      // supersedes it and owns the footer until its own answer lands.
       const quiet = reason === 'stream-signal';
-      const supersedes = direction === 'first' && !quiet;
-      if (
-        !supersedes &&
-        shouldBlockPageRequest(
-          quiet,
-          pageRequestInFlightRef.current,
-          userPageRequestInFlightRef.current
-        )
-      ) {
-        signalDuringReadRef.current ||= quiet;
+      if (direction !== 'first' && userPageRequestInFlightRef.current) {
         return;
       }
       const seq = ++pageRequestSeqRef.current;
@@ -657,7 +610,6 @@ export function useBrowseCatalog({
         ownedFocusRef.current = address.focus;
         lastStartedFocusRef.current = address.focus;
       }
-      pageRequestInFlightRef.current = true;
       userPageRequestInFlightRef.current = !quiet;
       // Navigation shows the footer busy; a new query stays quiet (filtering
       // never dims or spins the view).
@@ -678,24 +630,35 @@ export function useBrowseCatalog({
         address.focus && focusRequestAnchor(address.focus)
       );
       const queryAtRequest = catalogScopeRef.current;
-      void executeQueryPageRequest(
+      cancelPage();
+      setPageScope(normalizedScope);
+      const seek = address.startRank !== undefined || Boolean(address.focus);
+      // A replacement updates the cursor in place without moving again.
+      let position = { direction, address };
+      releasePage.current = watchQueryPage(
         { domain: 'catalog', scope: normalizedScope, reason },
         {
           isCurrent: () =>
             pageRequestSeqRef.current === seq && catalogScopeRef.current === queryAtRequest,
           acceptsError: () => catalogScopeRef.current === queryAtRequest,
           onResult: (result) => {
-            const outcome = applyPageResult(result, direction, address, plan.scopeIdentityKey, () =>
-              reReadCurrentPageRef.current('user')
+            const outcome = applyPageResult(
+              result,
+              position.direction,
+              position.address,
+              plan.scopeIdentityKey,
+              () => reReadCurrentPageRef.current('user')
             );
-            if (outcome === 'landed') {
-              queryPhaseRef.current = 'landed';
-            } else {
-              warmUp();
+            if (outcome === 'warmup') {
+              followPage(seq, 'warmup');
+              return;
             }
+            if (position.direction !== 'current' && seek && currentPageTokenRef.current) {
+              followPage(seq, 'cursor');
+            }
+            position = { direction: 'current', address: { token: currentPageTokenRef.current } };
           },
           onError: (error) => {
-            queryPhaseRef.current = 'landed';
             errorHandler.handleInline(error, {
               action: 'loadBrowseCatalogPage',
               source: 'useBrowseCatalog',
@@ -717,7 +680,8 @@ export function useBrowseCatalog({
       clusterId,
       customOnly,
       settlePageRequest,
-      warmUp,
+      cancelPage,
+      followPage,
     ]
   );
 
@@ -769,9 +733,8 @@ export function useBrowseCatalog({
       unsubscribeFilters();
       unsubscribeFocus();
       pageRequestSeqRef.current++;
-      pageRequestInFlightRef.current = false;
+      cancelPage();
       userPageRequestInFlightRef.current = false;
-      signalDuringReadRef.current = false;
       requestedQueryRef.current = null;
       lastStartedFocusRef.current = null;
       const focus = ownedFocusRef.current;
@@ -785,26 +748,21 @@ export function useBrowseCatalog({
           }
         });
       }
-      if (warmupRetryRef.current !== null) {
-        window.clearTimeout(warmupRetryRef.current);
-        warmupRetryRef.current = null;
-      }
     };
-  }, [clusterId, focusNamespace, focusViewId]);
+  }, [cancelPage, clusterId, focusNamespace, focusViewId]);
 
   const metadata = useLiveQueryRead({
     domain: 'catalog',
     scope: metadataUsesActiveScope ? '' : metadataScope,
     enabled: liveReady && !metadataUsesActiveScope,
-    liveDataVersion: live.liveDataVersion,
-    label: diagnosticLabel,
-    isPartial: isCatalogLoading,
   });
 
   // Read page one of each new query once the live scope is ready.
   const previousScopeIdentityRef = useRef(plan.scopeIdentityKey);
   useEffect(() => {
     if (!enabled) {
+      cancelPage();
+      pageRequestSeqRef.current++;
       requestedQueryRef.current = null;
       return;
     }
@@ -812,7 +770,6 @@ export function useBrowseCatalog({
       return;
     }
     requestedQueryRef.current = catalogScope;
-    queryPhaseRef.current = 'reading';
 
     const scopeIdentityChanged = previousScopeIdentityRef.current !== plan.scopeIdentityKey;
     previousScopeIdentityRef.current = plan.scopeIdentityKey;
@@ -836,7 +793,7 @@ export function useBrowseCatalog({
     }
 
     reReadCurrentPageRef.current('user');
-  }, [catalogScope, enabled, liveReady, plan.scopeIdentityKey, resetPage]);
+  }, [cancelPage, catalogScope, enabled, liveReady, plan.scopeIdentityKey, resetPage]);
 
   // Returning to the same search while debounce was pending need not load
   // a first page, but it may have delayed an exact focus request.

@@ -22,10 +22,10 @@ Code: `frontend/src/ui/dockable` (docked groups), `frontend/src/core/panel-windo
 - A kind panel (API Resources) is identified by cluster, group, and plural resource,
   and names no version. An identity panel keeps the exact User or Group name.
 - One native window holds one group of one cluster.
-- **The directory is the only writer of which window and group hold a panel.** Each
-  renderer writes only the order, activation, edge, and view of its own panels.
-  Rejected: an arrangement owned by the directory. It needs a `DockablePanelProvider`
-  rewrite and a round trip on every reorder.
+- **The directory determines which window and group hold a panel.** A renderer
+  updates its dock immediately. It publishes the order, activation, edge and
+  view of its own panels through the [window writer](navigation.md#window-navigation).
+  The directory checks ownership before it accepts an arrangement.
 - Descriptors and reports hold only serializable identity and view state: no fetched
   data, credentials, drafts, or terminal buffers.
 - Workspace status, favorites, and the command palette never render in a panel window.
@@ -76,8 +76,9 @@ Code: `frontend/src/ui/dockable` (docked groups), `frontend/src/core/panel-windo
   target. The source of a Float, dock-back, or single-tab move does not flush.
 - An object's queued close lands before that object opens again, so a late retry never
   closes the reopened panel.
-- After a reload or crash, a window adopts the panels the directory still docks in it
-  (`useAdoptDockedPanels`).
+- After a reload or crash, a window adopts its docked panels from the native
+  descriptor, then reconciles against the live directory. Ignore older
+  snapshots and preserve outstanding close intents across remounts.
 - Known limits: until a failed close lands, other views still show the panel. A
   dock-back that fails to begin can leave behind the app window it created.
 

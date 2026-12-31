@@ -31,22 +31,16 @@ var (
 	}
 )
 
-// setupEnvironment merges PATH from a login shell (when available) with a few
+// setupCredentialEnvironment merges PATH from a login shell (when available) with a few
 // known helper locations. The login shell probe runs with a short timeout so
 // bundled builds are never blocked by interactive shell configuration.
-func (a *ApplicationLifecycle) setupEnvironment() {
-	if a == nil {
-		return
-	}
-	if a.logger == nil {
-		a.logger = NewLogger(1000)
-	}
+func setupCredentialEnvironment(logger *Logger) {
 	envSetupOnce.Do(func() {
 		current := os.Getenv("PATH")
 
 		loginPath, err := readLoginShellPath(envSetupTimeout)
 		if err != nil {
-			a.logger.Warn("Login shell PATH probe failed", logsources.Auth)
+			logger.Warn("Login shell PATH probe failed", logsources.Auth)
 		}
 
 		merged := mergePathLists(loginPath, current)

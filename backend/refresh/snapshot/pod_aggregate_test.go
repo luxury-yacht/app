@@ -49,7 +49,7 @@ func TestProjectPodAggregateMatchesCurrentComputations(t *testing.T) {
 					Namespace: "team-a",
 					Name:      "web-7d9c8b6f5-abcde",
 					OwnerReferences: []metav1.OwnerReference{
-						{Kind: "ReplicaSet", Name: "web-7d9c8b6f5", Controller: ptrBool(true)},
+						{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-7d9c8b6f5", Controller: ptrBool(true)},
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -112,7 +112,7 @@ func TestProjectPodAggregateMatchesCurrentComputations(t *testing.T) {
 					Namespace: "kube-system",
 					Name:      "agent-zzz",
 					OwnerReferences: []metav1.OwnerReference{
-						{Kind: "DaemonSet", Name: "agent", Controller: ptrBool(true)},
+						{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "agent", Controller: ptrBool(true)},
 					},
 				},
 				Spec: corev1.PodSpec{
@@ -155,7 +155,7 @@ func TestProjectPodAggregateWorkloadKindMatchesOverviewResolution(t *testing.T) 
 			Namespace: "team-a",
 			Name:      "web-7d9c8b6f5",
 			OwnerReferences: []metav1.OwnerReference{
-				{Kind: "Deployment", Name: "web", Controller: ptrBool(true)},
+				{APIVersion: "apps/v1", Kind: "Deployment", Name: "web", Controller: ptrBool(true)},
 			},
 		},
 	}
@@ -179,13 +179,13 @@ func TestProjectPodAggregateWorkloadKindMatchesOverviewResolution(t *testing.T) 
 		}
 	}
 	cases := []*corev1.Pod{
-		pod("team-a", "deploy-rs-pod", metav1.OwnerReference{Kind: "ReplicaSet", Name: "web-7d9c8b6f5", Controller: ptrBool(true)}),
-		pod("team-a", "orphan-rs-pod", metav1.OwnerReference{Kind: "ReplicaSet", Name: "orphan-rs", Controller: ptrBool(true)}),
-		pod("kube-system", "ds-pod", metav1.OwnerReference{Kind: "DaemonSet", Name: "agent", Controller: ptrBool(true)}),
-		pod("db", "sts-pod", metav1.OwnerReference{Kind: "StatefulSet", Name: "pg", Controller: ptrBool(true)}),
-		pod("batch", "job-pod", metav1.OwnerReference{Kind: "Job", Name: "etl", Controller: ptrBool(true)}),
+		pod("team-a", "deploy-rs-pod", metav1.OwnerReference{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-7d9c8b6f5", Controller: ptrBool(true)}),
+		pod("team-a", "orphan-rs-pod", metav1.OwnerReference{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "orphan-rs", Controller: ptrBool(true)}),
+		pod("kube-system", "ds-pod", metav1.OwnerReference{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "agent", Controller: ptrBool(true)}),
+		pod("db", "sts-pod", metav1.OwnerReference{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "pg", Controller: ptrBool(true)}),
+		pod("batch", "job-pod", metav1.OwnerReference{APIVersion: "batch/v1", Kind: "Job", Name: "etl", Controller: ptrBool(true)}),
 		{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "standalone"}},
-		pod("team-a", "noncontroller", metav1.OwnerReference{Kind: "Deployment", Name: "web"}),
+		pod("team-a", "noncontroller", metav1.OwnerReference{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"}),
 	}
 	for _, p := range cases {
 		want := oracleClusterOverviewWorkloadKind(p, rsMap)
@@ -206,11 +206,13 @@ func oraclePodAggregate(pod *corev1.Pod, rsLister appslisters.ReplicaSetLister) 
 		Phase:              string(pod.Status.Phase),
 		ContainerCount:     len(pod.Spec.Containers),
 		InitContainerCount: len(pod.Spec.InitContainers),
-		OwnerKey:           ownerKeyForPod(pod),
 		WorkloadKind:       oracleWorkloadKind(pod, rsLister),
 		StatusPresentation: podres.BuildResourceModel("", pod).Status.Presentation,
 	}
 
+	if owner := metav1.GetControllerOf(pod); owner != nil {
+		agg.OwnerKey = workloadOwnerKey(owner.Kind, pod.Namespace, owner.Name)
+	}
 	if !podres.Finished(pod) {
 		cpuRequest, cpuLimit, memRequest, memLimit := podres.CalculatePodResources(*pod)
 		agg.CPURequestMilli, agg.CPULimitMilli = cpuRequest.MilliValue(), cpuLimit.MilliValue()

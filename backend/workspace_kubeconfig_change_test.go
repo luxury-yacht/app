@@ -457,7 +457,7 @@ func TestWindowsLearnWhenAClusterIsPausedAndLiveAgain(t *testing.T) {
 // rebuildWork is work that can be the first to read a changed kubeconfig.
 var rebuildWork = map[string]func(*kubeconfigRecoveryFixture, string){
 	"transport rebuild": func(f *kubeconfigRecoveryFixture, id string) {
-		assert.NoError(f.t, f.Workspace.rebuildClusterTransport(id, "timeout", nil))
+		assert.NoError(f.t, f.Workspace.rebuildClusterTransport(f.ClusterRuntime.seedTransportIntent(id)))
 	},
 	"permission change": func(f *kubeconfigRecoveryFixture, id string) {
 		f.Refresh.replaceOutdatedGeneration(f.t.Context(), id, f.Refresh.getRefreshSubsystem(id), &clusterRebuildFailures{})
@@ -853,7 +853,7 @@ func TestKubeconfigEntriesOfACluster(t *testing.T) {
 			require.NoError(t, os.WriteFile(certificate, []byte("old"), 0o600))
 			require.NoError(t, os.WriteFile(clientCertificate, []byte("old"), 0o600))
 			require.NoError(t, clientcmd.WriteToFile(original, path))
-			runtime := &ClusterRuntimeManager{}
+			runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
 			runtime.readKubeconfigForClients(selection)
 			require.False(t, runtime.compareKubeconfig(selection).edited)
 			changed := original.DeepCopy()
@@ -1229,7 +1229,7 @@ func TestEditedCredentialsAnnounceTheirPermissions(t *testing.T) {
 	// The sidebar starts over on this event, so it must not follow every rebuild.
 	t.Run("but not when nothing was edited", func(t *testing.T) {
 		f, _, count := open(t)
-		require.NoError(t, f.Workspace.rebuildClusterTransport(clusterIDOf(f.tab("edited")), "timeout", nil))
+		require.NoError(t, f.Workspace.rebuildClusterTransport(f.ClusterRuntime.seedTransportIntent(clusterIDOf(f.tab("edited")))))
 		f.requireServed("edited")
 		require.Zero(t, count.Load())
 	})

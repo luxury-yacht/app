@@ -11,12 +11,8 @@ var Descriptor = kindspec.Descriptor{
 	ListDomain:      "pods",
 	Display:         kindspec.Display{ShortName: "pod", SearchAliases: []string{"po"}},
 	DetailCacheable: true,
-	// A bespoke pod reflector (snapshot.NewPodIngestProjector, wired via
-	// IngestManager.RegisterReflector) projects each Pod at intake into a four-half
-	// Bundle that every pod consumer reads (the catalog, the object map, the
-	// response-cache invalidator, the pods maintained store). Pods has no Stream
-	// descriptor, so the generic ingest loop does not build it; the system wires the
-	// bespoke reflector explicitly.
+	// The Pod reflector projects shared observations and registers
+	// controller dependencies before the initial LIST.
 	Collector:   &ObjectMapNode,
 	Edges:       ObjectMapEdges,
 	PortForward: &kindspec.PortForwardTarget{ResolvePod: ForwardPodName},

@@ -16,6 +16,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
 
@@ -92,6 +93,9 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 
 	snapshot, err := s.snapshots.Build(ctx, domainName, scope)
 	if err != nil {
+		if livequery.RetryScheduled(err) {
+			w.Header().Set("X-Refresh-Retry", "scheduled")
+		}
 		writeSnapshotBuildError(w, err, domainName, correlationID)
 		return
 	}

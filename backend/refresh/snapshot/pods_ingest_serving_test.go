@@ -14,7 +14,7 @@ import (
 
 func TestPodBuilderReusesIngestedRowsAcrossBuildsAndPublishesUpdates(t *testing.T) {
 	meta := ClusterMeta{ClusterID: "cluster-a"}
-	project := NewPodIngestProjector(meta, PodOwnerSources{})
+	project := NewPodIngestProjector(meta)
 	projections := 0
 	source := ingest.NewProjectingStore(func(obj interface{}) (interface{}, error) {
 		projections++

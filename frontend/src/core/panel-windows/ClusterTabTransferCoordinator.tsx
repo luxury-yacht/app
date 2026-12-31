@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { panelwindow } from '@/core/backend-api/models';
-import { useSidebarState } from '@/core/contexts/SidebarStateContext';
-import { useViewState } from '@/core/contexts/ViewStateContext';
 import { getWindowIdentity } from '@/core/desktop-runtime';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { getClusterTabOrder, setClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
-import { useNamespace } from '@/modules/namespace/contexts/NamespaceContext';
 import { restoreClusterTableState } from '@/shared/components/tables/persistence/gridTablePersistence';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { reportOperationalError } from '@/utils/errorHandler';
+import { captureClusterViewState } from './captureClusterViewState';
 import { type ClusterViewState, decodeClusterViewState } from './clusterViewState';
 import {
   acceptClusterTabTransfer,
@@ -21,7 +20,6 @@ import {
 } from './index';
 import { usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { samePanelTab } from './tabTransfer';
-import { useCaptureClusterViewState } from './useCaptureClusterViewState';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
@@ -47,10 +45,6 @@ export function ClusterTabTransferCoordinator() {
     setActiveKubeconfig,
     loadKubeconfigs,
   } = useKubeconfig();
-  const { restoreClusterNavigationState } = useViewState();
-  const captureCluster = useCaptureClusterViewState();
-  const { setSidebarSelectionForCluster } = useSidebarState();
-  const { setSelectedNamespace } = useNamespace();
   const { tabGroups } = useDockablePanelContext();
   const removeWorkspacePanels = useRemoveWorkspacePanels();
   const focusPanelBlocker = useFocusPanelBlocker();
@@ -97,7 +91,7 @@ export function ClusterTabTransferCoordinator() {
           // Close intents queue with publications; land them before the
           // directory decides which docked panels travel with the view.
           await sync.flush();
-          const viewState = await captureCluster(request.clusterId);
+          const viewState = await captureClusterViewState(request.clusterId);
           await acceptClusterTabTransfer(windowName, request.transferId, {
             schemaVersion: 1,
             viewState: JSON.stringify(viewState),
@@ -105,7 +99,7 @@ export function ClusterTabTransferCoordinator() {
         };
         void accept().catch((error) => fail(request.transferId, error));
       }),
-    [windowName, sync, guards, selectedClusterIds, captureCluster, fail, focusPanelBlocker]
+    [windowName, sync, guards, selectedClusterIds, fail, focusPanelBlocker]
   );
 
   useEffect(
@@ -146,11 +140,7 @@ export function ClusterTabTransferCoordinator() {
   const restoreTargetView = useCallback(
     (target: PendingTarget) => {
       const { request } = target.event;
-      restoreClusterNavigationState(request.clusterId, target.state.navigation);
-      setSidebarSelectionForCluster(request.clusterId, target.state.sidebar);
-      if (target.state.namespace !== undefined) {
-        setSelectedNamespace(target.state.namespace, request.clusterId);
-      }
+      workspaceViews.restoreTab(target.state);
       const selection = selectedKubeconfigs.find(
         (value) => getClusterMeta(value).id === request.clusterId
       );
@@ -160,13 +150,7 @@ export function ClusterTabTransferCoordinator() {
         setClusterTabOrder(order);
       }
     },
-    [
-      restoreClusterNavigationState,
-      setSidebarSelectionForCluster,
-      setSelectedNamespace,
-      selectedKubeconfigs,
-      getClusterMeta,
-    ]
+    [selectedKubeconfigs, getClusterMeta]
   );
 
   const mountTarget = useCallback(

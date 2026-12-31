@@ -28,6 +28,7 @@ import type { CanonicalResourceRef, PodSnapshotPayload, RefreshDomain } from '@/
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse, statusResponse } from '@/test-utils/appState/transport';
@@ -54,7 +55,6 @@ interface ProbeProps {
   filters?: GridTableFilterState;
   sortConfig?: SortConfig | null;
   pageLimit?: number;
-  liveDataVersion?: string;
   enabled?: boolean;
 }
 
@@ -64,7 +64,6 @@ function QueryProbe({
   filters = DEFAULT_GRID_TABLE_FILTER_STATE,
   sortConfig = NAME_ASC,
   pageLimit,
-  liveDataVersion,
   enabled = true,
 }: Readonly<ProbeProps>) {
   const cluster = clusterId ?? dev.clusterId;
@@ -77,7 +76,6 @@ function QueryProbe({
     filters,
     sortConfig,
     pageLimit,
-    liveDataVersion,
     selectRows: selectPayloadRows,
   });
   query = result;
@@ -199,29 +197,36 @@ const run = async (action: () => void) => {
   await app.settle();
 };
 
+const replacePage = (domain: 'pods' | 'namespace-config' = 'pods') =>
+  run(() =>
+    app.streams.ring(domain, lastRead(domain), 'object', String(readsOf(domain).length + 1))
+  );
+
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe('useTypedResourceQuery', () => {
-  it('refetches the current page on a live-data change, keeping its rows until the new page lands', async () => {
+  it('keeps the current page visible until its live replacement lands', async () => {
     await start();
     let names = ['pod-a'];
     answerPage = () => page(names);
-    await view.show(<QueryProbe liveDataVersion="version-1" />);
+    await view.show(<QueryProbe />);
     expect(rowNames()).toEqual(['pod-a']);
     expect(current().loading).toBe(false);
 
     const release = holdReads();
     names = ['pod-b'];
-    await view.show(<QueryProbe liveDataVersion="version-2" />);
+    await replacePage();
     expect(rowNames()).toEqual(['pod-a']);
-    expect(current().loading).toBe(true);
+    expect(current().loaded).toBe(true);
+    expect(current().loading).toBe(false);
 
     await release();
     expect(rowNames()).toEqual(['pod-b']);
     expect(current().loading).toBe(false);
-    // Every read, the refetch included, is the visible page of the cluster's query.
+    expect(app.streams.requests().filter(({ domain }) => domain === 'pods')).toHaveLength(1);
+    expect(readsOf()).toHaveLength(2);
     expect(new Set(readsOf())).toEqual(
       new Set([`${dev.clusterId}|namespace:all?limit=50&sort=name&sortDirection=asc`])
     );
@@ -255,16 +260,20 @@ describe('useTypedResourceQuery', () => {
             ],
           })
         : undefined;
-    await view.show(<QueryProbe domain="namespace-config" liveDataVersion="v1" />);
+    await view.show(<QueryProbe domain="namespace-config" />);
     const first = requireValue(current().rows[0], 'first config row');
 
-    await view.show(<QueryProbe domain="namespace-config" liveDataVersion="v2" />);
+    await replacePage('namespace-config');
     const unchanged = requireValue(current().rows[0], 'unchanged config row');
     expect(unchanged).toBe(first);
     expect(unchanged.ref).toBe(first.ref);
+    // Row sharing is local to a viewer. Keep the published payload immutable.
+    const published = getScopedDomainState('namespace-config', lastRead('namespace-config'));
+    expect(published.data?.rows?.[0]).toEqual(first);
+    expect(published.data?.rows?.[0]).not.toBe(first);
 
     data = 3;
-    await view.show(<QueryProbe domain="namespace-config" liveDataVersion="v3" />);
+    await replacePage('namespace-config');
     const changed = requireValue(current().rows[0], 'changed config row');
     expect(changed).not.toBe(first);
     expect(changed.ref).toBe(first.ref);
@@ -413,35 +422,37 @@ describe('useTypedResourceQuery', () => {
     expect(current().kindVocabulary).toEqual(['Pod', 'Deployment', 'StatefulSet']);
   });
 
-  // An empty domain's live-data identity never changes, so only the hook's own
-  // retry can settle a first read made while its cluster was still starting.
-  it('stays loading through a cluster warm-up and settles on its own once the cluster serves', async () => {
-    await start(backend.ClusterLifecycleState.ClusterStateConnecting);
-    vi.useFakeTimers();
-    answerPage = () => page([]);
-    await view.show(<QueryProbe liveDataVersion="0::" />);
+  it.each([true, false])(
+    'loads an empty first page on readiness with auto-refresh %s',
+    async (auto) => {
+      await start(backend.ClusterLifecycleState.ClusterStateConnecting);
+      setAutoRefresh(auto);
+      vi.useFakeTimers();
+      answerPage = () => page([]);
+      await view.show(<QueryProbe />);
 
-    expect(current().loaded).toBe(false);
-    expect(current().error).toBeNull();
-    expect(readsOf()).toEqual([]);
+      expect(current().loaded).toBe(false);
+      expect(current().error).toBeNull();
+      expect(readsOf()).toEqual([]);
 
-    await act(async () => {
-      app.events.emit('cluster:lifecycle', { clusterId: dev.clusterId, state: 'ready' });
-      await vi.advanceTimersByTimeAsync(1_000);
-    });
-    await app.settle();
-
-    expect(readsOf()).not.toEqual([]);
-    expect(current().loaded).toBe(true);
-    expect(current().rows).toEqual([]);
-    expect(current().error).toBeNull();
-  });
+      await run(() =>
+        app.events.emit('cluster:lifecycle', { clusterId: dev.clusterId, state: 'ready' })
+      );
+      expect(readsOf()).toHaveLength(1);
+      expect(current().loaded).toBe(true);
+      expect(current().rows).toEqual([]);
+      expect(current().error).toBeNull();
+      expect(app.streams.requests().filter(({ domain }) => domain === 'pods')).toHaveLength(
+        auto ? 1 : 0
+      );
+    }
+  );
 
   it('stops retrying once the query has loaded', async () => {
     await start();
     vi.useFakeTimers();
     answerPage = () => page(['pvc-a']);
-    await view.show(<QueryProbe liveDataVersion="v1" />);
+    await view.show(<QueryProbe />);
     expect(current().loaded).toBe(true);
     const readsAfterLoad = readsOf().length;
 
@@ -508,14 +519,14 @@ describe('useTypedResourceQuery', () => {
       app.snapshots.respond(({ domain }) =>
         domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
       );
-      await view.show(<QueryProbe liveDataVersion="v1" />);
+      await view.show(<QueryProbe />);
       takeReadFailures();
       expect(current().error).toBeTruthy();
       app.snapshots.respond(null);
       answerPage = () => page(['allowed']);
       const release = holdReads();
       if (trigger === 'signal') {
-        await view.show(<QueryProbe liveDataVersion="v2" />);
+        await replacePage();
       } else {
         await run(() =>
           current().anchorTo({
@@ -537,10 +548,10 @@ describe('useTypedResourceQuery', () => {
   it('discards all previously visible page data when a live refetch is forbidden', async () => {
     await start();
     answerPage = () => page(['private'], { continue: 'next' });
-    await view.show(<QueryProbe liveDataVersion="v1" />);
+    await view.show(<QueryProbe />);
     expect(rowNames()).toEqual(['private']);
     app.snapshots.respond(() => statusResponse(makeErrorStatus('Forbidden', 'access revoked')));
-    await view.show(<QueryProbe liveDataVersion="v2" />);
+    await replacePage();
     takeReadFailures();
     expect(current().error).toBeTruthy();
     expect(rowNames()).toEqual([]);
@@ -585,13 +596,13 @@ describe('useTypedResourceQuery', () => {
       ...DEFAULT_GRID_TABLE_FILTER_STATE,
       queryFacets: { reasons: { mode: 'some', values: reasons } },
     });
-    await view.show(<QueryProbe liveDataVersion="v1" />);
+    await view.show(<QueryProbe />);
     expect(rowNames()).toEqual(['pod-a']);
 
     // The new page is in flight: the table neither dims nor swaps to a spinner.
     let release = holdReads();
     names = [];
-    await view.show(<QueryProbe liveDataVersion="v1" filters={withReasons(['BackOff'])} />);
+    await view.show(<QueryProbe filters={withReasons(['BackOff'])} />);
     expect(rowNames()).toEqual(['pod-a']);
     expect(current().loaded).toBe(true);
 
@@ -602,9 +613,7 @@ describe('useTypedResourceQuery', () => {
     expect(current().loaded).toBe(true);
 
     release = holdReads();
-    await view.show(
-      <QueryProbe liveDataVersion="v1" filters={withReasons(['BackOff', 'FailedScheduling'])} />
-    );
+    await view.show(<QueryProbe filters={withReasons(['BackOff', 'FailedScheduling'])} />);
     expect(current().loaded).toBe(true);
     await release();
     expect(paramsOf('pods', lastRead()).getAll('facet.reasons')).toEqual([
@@ -630,11 +639,11 @@ describe('useTypedResourceQuery', () => {
     it('holds from a filter change until that query’s page lands', async () => {
       await start();
       answerPage = () => page(['pod-a']);
-      await view.show(<QueryProbe liveDataVersion="v1" />);
+      await view.show(<QueryProbe />);
       expect(current().pageStale).toBe(false);
 
       const release = holdReads();
-      await view.show(<QueryProbe liveDataVersion="v1" filters={withReason('BackOff')} />);
+      await view.show(<QueryProbe filters={withReason('BackOff')} />);
       expect(rowNames()).toEqual(['pod-a']);
       expect(current().pageStale).toBe(true);
 
@@ -645,10 +654,10 @@ describe('useTypedResourceQuery', () => {
     it('stays set when the new query fails, because the rows are still the old query’s', async () => {
       await start();
       answerPage = () => page(['pod-a']);
-      await view.show(<QueryProbe liveDataVersion="v1" />);
+      await view.show(<QueryProbe />);
 
       failReads((params) => params.has('facet.reasons'));
-      await view.show(<QueryProbe liveDataVersion="v1" filters={withReason('BackOff')} />);
+      await view.show(<QueryProbe filters={withReason('BackOff')} />);
       await app.settle();
 
       expect(takeReadFailures().length).toBeGreaterThan(0);
@@ -659,10 +668,10 @@ describe('useTypedResourceQuery', () => {
     it('stays clear through a live refetch of the page already on screen', async () => {
       await start();
       answerPage = () => page(['pod-a']);
-      await view.show(<QueryProbe liveDataVersion="v1" />);
+      await view.show(<QueryProbe />);
 
       const release = holdReads();
-      await view.show(<QueryProbe liveDataVersion="v2" />);
+      await replacePage();
       expect(current().pageStale).toBe(false);
 
       await release();
@@ -721,13 +730,28 @@ describe('useTypedResourceQuery', () => {
     expect(new Set(searched)).toEqual(new Set(['ap']));
   });
 
-  it('leaves no retained state or stream behind for the query scope', async () => {
+  it('keeps a shared page live until the last viewer leaves and then releases the data', async () => {
     await start();
     answerPage = () => page(['pod-a']);
-    await view.show(<QueryProbe />);
+    await view.show(<QueryProbe key="one" />);
     expect(rowNames()).toEqual(['pod-a']);
 
-    expect(getScopedDomainState('pods', lastRead()).data).toBeFalsy();
+    const scope = lastRead();
+    const count = readsOf().length;
+    await view.show(
+      <>
+        <QueryProbe key="one" />
+        <QueryProbe key="two" />
+      </>
+    );
+    expect(rowNames()).toEqual(['pod-a']);
+    await view.show(<QueryProbe key="two" />);
+    expect(getScopedDomainState('pods', scope).data).toBeTruthy();
+    expect(app.streams.active()).toContain(`pods ${scope}`);
+    expect(readsOf().length).toBe(count);
+    view.clear();
+    await app.settle();
+    expect(getScopedDomainState('pods', scope).data).toBeFalsy();
     expect(app.streams.active().filter((stream) => stream.startsWith('pods '))).toEqual([]);
   });
 
@@ -795,12 +819,12 @@ describe('useTypedResourceQuery', () => {
       }
       return page(['pod-a', 'pod-b'], { total: 4, continue: 'cursor-page-2' });
     };
-    await view.show(<QueryProbe pageLimit={2} liveDataVersion="version-1" />);
+    await view.show(<QueryProbe pageLimit={2} />);
     await run(() => current().loadMore());
     expect(rowNames()).toEqual(['pod-c', 'pod-d']);
 
     fresh = true;
-    await view.show(<QueryProbe pageLimit={2} liveDataVersion="version-2" />);
+    await replacePage();
 
     expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-2');
     expect(current().pageIndex).toBe(2);

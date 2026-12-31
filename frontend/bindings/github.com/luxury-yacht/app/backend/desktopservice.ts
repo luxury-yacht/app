@@ -108,6 +108,10 @@ export function ApplyObjectYaml(clusterID: string, request: $models.ObjectYAMLMu
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyObjectYaml", clusterID, request);
 }
 
+export function ApplyWorkspaceCommand(windowName: string, edit: panelwindow$0.WorkspaceEdit): $CancellablePromise<number> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ApplyWorkspaceCommand", windowName, edit);
+}
+
 export function BeginPanelWindowDock(windowName: string, targetPosition: string, snapshot: panelwindow$0.GroupSnapshot): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.BeginPanelWindowDock", windowName, targetPosition, snapshot);
 }
@@ -452,10 +456,6 @@ export function OpenPanelWorkspaceObject(windowName: string, tab: panelwindow$0.
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.OpenPanelWorkspaceObject", windowName, tab);
 }
 
-export function PublishDockedPanels(windowName: string, groups: panelwindow$0.WorkspaceGroup[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.PublishDockedPanels", windowName, groups);
-}
-
 /**
  * PublishPanelWindowGroup reports a native window's arrangement of its group.
  */
@@ -611,8 +611,8 @@ export function StopPortForward(sessionID: string): $CancellablePromise<void> {
  * SubmitNamedWorkspaceCapture is a window's reply to a capture request: its view,
  * or the reason it could not report one.
  */
-export function SubmitNamedWorkspaceCapture(window: string, id: string, view: panelwindow$0.NamedWorkspaceAppView, failure: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SubmitNamedWorkspaceCapture", window, id, view, failure);
+export function SubmitNamedWorkspaceCapture(window: string, id: string, view: panelwindow$0.NamedWorkspaceAppView, failure: string, cursor: panelwindow$0.WorkspaceCursor): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SubmitNamedWorkspaceCapture", window, id, view, failure, cursor);
 }
 
 export function UpdateAppPreferences(request: $models.UpdateAppPreferencesRequest): $CancellablePromise<$models.UpdateAppPreferencesResponse | null> {

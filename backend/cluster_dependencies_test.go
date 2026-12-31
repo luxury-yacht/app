@@ -11,13 +11,13 @@ import (
 func TestAppResourceResolverReusesColdStartResolver(t *testing.T) {
 	app := newRefreshCoordinatorTestFixture(t)
 	clusterID := "config:ctx"
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:              ClusterMeta{ID: clusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
 			kubeconfigContext: "ctx",
 		},
-	}
+	})
 
 	resolver := clusterRuntimeResourceResolver{
 		runtime: app.ClusterRuntime, clusterID: clusterID,
@@ -33,9 +33,7 @@ func TestAppResourceResolverReusesColdStartResolver(t *testing.T) {
 		t.Fatalf("unexpected first resolution: ok=%v resolved=%+v", ok, firstResolved)
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	firstFallback := app.ClusterRuntime.clusterClients[clusterID].fallbackResourceResolver
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	firstFallback := app.ClusterRuntime.snapshotClusterClients()[clusterID].fallbackResourceResolver
 	if firstFallback == nil {
 		t.Fatal("expected cold-start fallback resolver to be cached")
 	}
@@ -48,9 +46,7 @@ func TestAppResourceResolverReusesColdStartResolver(t *testing.T) {
 		t.Fatalf("unexpected second resolution: ok=%v resolved=%+v", ok, secondResolved)
 	}
 
-	app.ClusterRuntime.clusterClientsMu.Lock()
-	secondFallback := app.ClusterRuntime.clusterClients[clusterID].fallbackResourceResolver
-	app.ClusterRuntime.clusterClientsMu.Unlock()
+	secondFallback := app.ClusterRuntime.snapshotClusterClients()[clusterID].fallbackResourceResolver
 	if firstFallback != secondFallback {
 		t.Fatal("expected cold-start fallback resolver to be reused")
 	}

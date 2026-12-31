@@ -13,26 +13,14 @@ func (a *WorkspaceCoordinator) PanelWorkspaceDirectory() *panelwindow.WorkspaceD
 	return a.panelWorkspace
 }
 
-func (a *WorkspaceCoordinator) retainRemovedClusterViewsLocked(windowID string, selections []string) {
-	remaining := make(map[string]struct{}, len(selections))
-	for _, selection := range selections {
-		remaining[selection] = struct{}{}
-	}
-	for _, previous := range a.workspaceSelections[windowID] {
-		if _, keep := remaining[previous]; keep {
-			continue
-		}
-		parsed, err := parseKubeconfigSelection(previous)
-		if err == nil {
-			a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, clusterMetaForSelection(parsed).ID)
-		}
-	}
-}
-
 func (a *WorkspaceCoordinator) WindowClusterIDs(windowID string) []string {
 	a.workspaceSelectionsMu.RLock()
 	selections := append([]string(nil), a.workspaceSelections[windowID]...)
 	a.workspaceSelectionsMu.RUnlock()
+	return workspaceClusterIDs(selections)
+}
+
+func workspaceClusterIDs(selections []string) []string {
 	ids := make([]string, 0, len(selections))
 	for _, selection := range selections {
 		parsed, err := parseKubeconfigSelection(selection)

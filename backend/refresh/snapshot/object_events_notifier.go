@@ -62,7 +62,7 @@ func (n *ObjectEventsChangeNotifier) UpsertBundle(bundle ingest.Bundle) { n.even
 func (n *ObjectEventsChangeNotifier) DeleteBundle(bundle ingest.Bundle) { n.eventChanged(bundle) }
 
 func (n *ObjectEventsChangeNotifier) eventChanged(bundle ingest.Bundle) {
-	fact, ok := bundle.Aggregate.(*EventFact)
+	fact, ok := eventObservation.Read(bundle.Facts)
 	if n == nil || !ok || fact == nil {
 		return
 	}

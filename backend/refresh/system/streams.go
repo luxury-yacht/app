@@ -4,6 +4,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/applog"
 	"github.com/luxury-yacht/app/backend/kind/kindregistry"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
@@ -14,8 +15,7 @@ type streamDeps struct {
 	cfg         Config
 	telemetry   *telemetry.Recorder
 	clusterMeta snapshot.ClusterMeta
-	// invalidator evicts a domain's cached snapshots before each doorbell.
-	invalidator func(domain string)
+	queries     *livequery.Engine
 }
 
 // registerStreamHandlers constructs the per-cluster producers consumed by the
@@ -34,6 +34,6 @@ func registerStreamHandlers(deps streamDeps) (*containerlogsstream.Handler, *res
 		return nil, nil, err
 	}
 
-	resourceManager := resourcestream.NewManager(logger, deps.telemetry, deps.clusterMeta, deps.invalidator)
+	resourceManager := resourcestream.NewManager(logger, deps.telemetry, deps.clusterMeta, deps.queries)
 	return logHandler, resourceManager, nil
 }

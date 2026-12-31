@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/luxury-yacht/app/internal/panelwindow"
 )
 
 func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
@@ -16,11 +18,7 @@ func (a *WorkspaceCoordinator) removeClusterWorkspaceState(clusterID string) {
 	delete(a.closedClusters, clusterID)
 	a.kubeconfigsMu.Unlock()
 	a.PanelWorkspaceDirectory().RemoveCluster(clusterID)
-	a.clusterWorkspace.removeClusterWorkspaceRuntimeState(clusterID)
-	// Diagnostics begin during client construction, so retirement cannot depend
-	// on the cluster having reached the installed client pool.
-	a.clusterRuntime.ensureKubernetesAPIMetricsRegistry().remove(clusterID)
-	a.clusterRuntime.removeClusterLifecycleState(clusterID)
+	a.clusterRuntime.retireClusterSession(clusterID)
 }
 
 // GetClusterWorkspaceState returns one revision-consistent snapshot of the
@@ -122,8 +120,7 @@ func (a *WorkspaceCoordinator) ensureWorkspaceSelectionsLocked(windowID string) 
 	if _, exists := a.workspaceSelections[windowID]; exists {
 		return
 	}
-	a.workspaceSelections[windowID] = a.GetSelectedKubeconfigs()
-	a.clusterWorkspace.markClusterWorkspaceChanged()
+	a.setWorkspaceSelectionsLocked(windowID, a.GetSelectedKubeconfigs())
 }
 
 // selectedKubeconfigsForWorkspaceLocked projects the process union for legacy
@@ -140,6 +137,11 @@ func (a *WorkspaceCoordinator) selectedKubeconfigsForWorkspaceLocked(windowID st
 }
 
 func (a *WorkspaceCoordinator) setWorkspaceSelectionsLocked(windowID string, selections []string) {
+	a.PanelWorkspaceDirectory().SetWindowClusters(windowID, workspaceClusterIDs(selections))
+	a.recordWorkspaceSelectionsLocked(windowID, selections)
+}
+
+func (a *WorkspaceCoordinator) recordWorkspaceSelectionsLocked(windowID string, selections []string) {
 	if a.workspaceSelections == nil {
 		a.workspaceSelections = make(map[string][]string)
 	}
@@ -225,7 +227,7 @@ func (a *WorkspaceCoordinator) applyWorkspaceSelections(
 	windowID string,
 	selections []string,
 ) error {
-	intent, err := a.commitWorkspaceSelections(mutation, windowID, selections)
+	intent, err := a.commitWorkspaceSelections(mutation, windowID, selections, 0)
 	if err != nil || intent == nil {
 		return err
 	}
@@ -235,7 +237,7 @@ func (a *WorkspaceCoordinator) applyWorkspaceSelections(
 func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 	mutation *selectionMutation,
 	windowID string,
-	selections []string,
+	selections []string, page int64,
 ) (*selectionChangeIntent, error) {
 	var normalized []string
 	if len(selections) > 0 {
@@ -246,8 +248,15 @@ func (a *WorkspaceCoordinator) commitWorkspaceSelections(
 		normalized = normalizedSelections
 	}
 	a.workspaceSelectionsMu.Lock()
-	a.retainRemovedClusterViewsLocked(windowID, normalized)
-	a.setWorkspaceSelectionsLocked(windowID, normalized)
+	if page != 0 {
+		if err := a.PanelWorkspaceDirectory().SelectOnPage(windowID, page, workspaceClusterIDs(normalized)); err != nil {
+			a.workspaceSelectionsMu.Unlock()
+			return nil, err
+		}
+		a.recordWorkspaceSelectionsLocked(windowID, normalized)
+	} else {
+		a.setWorkspaceSelectionsLocked(windowID, normalized)
+	}
 	union := a.aggregateWorkspaceSelectionsLocked()
 	a.workspaceSelectionsMu.Unlock()
 	if selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
@@ -275,7 +284,7 @@ func (a *WorkspaceCoordinator) ReleaseWorkspaceWindow(windowID string) {
 		}
 		delete(a.workspaceSelections, windowID)
 		mutation.preserveRestartSelection = len(a.workspaceSelections) == 0
-		a.PanelWorkspaceDirectory().RetainWindow(windowID)
+		a.PanelWorkspaceDirectory().CloseWorkspaceWindow(windowID)
 		a.clusterWorkspace.markClusterWorkspaceChanged()
 		union := a.aggregateWorkspaceSelectionsLocked()
 		a.workspaceSelectionsMu.Unlock()
@@ -296,6 +305,9 @@ func (a *WorkspaceCoordinator) ReleaseWorkspaceWindow(windowID string) {
 // writable while a selected cluster is still connecting.
 func (a *WorkspaceCoordinator) ApplyClusterWorkspace(command ClusterWorkspaceCommand) ClusterWorkspaceResult {
 	windowID := strings.TrimSpace(command.WindowID)
+	if command.Page != 0 && !a.PanelWorkspaceDirectory().IsWorkspacePage(windowID, command.Page) {
+		return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), panelwindow.ErrStaleWorkspaceEdit)
+	}
 	if !command.UpdateSelectedKubeconfigs {
 		if windowID != "" {
 			a.ensureWorkspaceSelections(windowID)

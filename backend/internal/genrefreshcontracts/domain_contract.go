@@ -40,20 +40,22 @@ type authoredBackendPolicy struct {
 	BypassSingleflight bool   `json:"bypassSingleflight,omitempty"`
 }
 
-type authoredFrontendTiming struct {
-	Interval int `json:"interval"`
-	Timeout  int `json:"timeout"`
+type authoredQueryTiming struct {
+	Periodic bool `json:"periodic"`
+	Interval int  `json:"interval"`
+	Timeout  int  `json:"timeout"`
 }
 
 type authoredFrontendPolicy struct {
-	Orchestrator      string                 `json:"orchestrator"`
-	DiagnosticsStream json.RawMessage        `json:"diagnosticsStream"`
-	Timing            authoredFrontendTiming `json:"timing"`
-	Priority          *int                   `json:"priority,omitempty"`
-	RegistrationOrder *int                   `json:"registrationOrder"`
+	Orchestrator      string          `json:"orchestrator"`
+	DiagnosticsStream json.RawMessage `json:"diagnosticsStream"`
+
+	Priority          *int `json:"priority,omitempty"`
+	RegistrationOrder *int `json:"registrationOrder"`
 }
 
 type authoredDomainRegistration struct {
+	Timing       authoredQueryTiming    `json:"timing"`
 	Domain       string                 `json:"domain"`
 	Category     string                 `json:"category"`
 	SourceClocks []string               `json:"sourceClocks,omitempty"`
@@ -209,6 +211,12 @@ func validateDomainPolicies(
 	if err := validateKnownValue(registration.Domain, "backend.permission", registration.Backend.Permission, knownBackendPermissions); err != nil {
 		return err
 	}
+	if registration.Timing.Interval <= 0 || registration.Timing.Timeout <= 0 {
+		return fmt.Errorf("refresh domain %q has non-positive query timing", registration.Domain)
+	}
+	if registration.Frontend.Orchestrator == "snapshot" && !registration.Timing.Periodic {
+		return fmt.Errorf("refresh domain %q snapshot requires periodic delivery", registration.Domain)
+	}
 	return validateKnownValue(registration.Domain, "frontend.orchestrator", registration.Frontend.Orchestrator, knownFrontendOrchestrators)
 }
 
@@ -217,9 +225,6 @@ func parseFrontendDomainPolicy(
 	inventorySize int,
 	seenFrontendOrder map[int]string,
 ) (parsedFrontendDomainPolicy, error) {
-	if registration.Frontend.Timing.Interval <= 0 || registration.Frontend.Timing.Timeout <= 0 {
-		return parsedFrontendDomainPolicy{}, fmt.Errorf("refresh domain %q has non-positive frontend timing", registration.Domain)
-	}
 	if registration.Frontend.Priority != nil && *registration.Frontend.Priority < 0 {
 		return parsedFrontendDomainPolicy{}, fmt.Errorf("refresh domain %q has a negative frontend priority", registration.Domain)
 	}
@@ -325,8 +330,9 @@ func contractDomainSpec(
 		backendBypassSingleflight: registration.Backend.BypassSingleflight,
 		frontendOrchestrator:      registration.Frontend.Orchestrator,
 		frontendDiagnosticsStream: frontend.diagnosticsStream,
-		frontendTimingInterval:    registration.Frontend.Timing.Interval,
-		frontendTimingTimeout:     registration.Frontend.Timing.Timeout,
+		periodic:                  registration.Timing.Periodic,
+		queryTimingInterval:       registration.Timing.Interval,
+		queryTimingTimeout:        registration.Timing.Timeout,
 		frontendPriority:          frontend.priority,
 		frontendHasPriority:       frontend.hasPriority,
 		frontendRegistrationOrder: frontend.registrationOrder,

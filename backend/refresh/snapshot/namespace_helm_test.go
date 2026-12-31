@@ -102,8 +102,8 @@ func helmSecretBundle(secret *corev1.Secret) ingest.Bundle {
 		secret.ResourceVersion = "1"
 	}
 	return ingest.Bundle{
-		Catalog:   objectcatalog.SummaryProjector("", secretpkg.Identity)(secret),
-		Aggregate: secretpkg.StreamDescriptor.AggregateRow(secret),
+		Catalog: objectcatalog.SummaryProjector("", secretpkg.Identity)(secret),
+		Facts:   secretpkg.StreamDescriptor.ProjectFacts(secret),
 	}
 }
 

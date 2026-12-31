@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/common"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -34,10 +35,19 @@ const appsAPIVersion = "apps/v1"
 // supplied ReplicaSet lister and Job lookup. The row carries no usage; the snapshot
 // joins the current metrics sample onto served copies.
 func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwnerLookup JobControllerOwnerLookup) streamrows.PodSummary {
-	if pod == nil {
-		return streamrows.PodSummary{}
-	}
-	return buildPodRow(meta, pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwnerLookup)
+	return ProjectStream(meta, pod, rsOwners, jobOwnerLookup).Summary
+}
+
+// StreamProjection makes the same Pod observation available to its row,
+// relationship and aggregate projectors. Only their reduced outputs are retained.
+type StreamProjection struct {
+	Summary streamrows.PodSummary
+	Facts   Facts
+	Model   resourcemodel.ResourceModel
+}
+
+func ProjectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwnerLookup JobControllerOwnerLookup) StreamProjection {
+	return projectStream(meta, pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwnerLookup)
 }
 
 // ReplicaSetOwnerLookup returns a ReplicaSet's controlling owner reference, and
@@ -62,18 +72,18 @@ func CostWorkloadOwner(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwner
 // BuildStreamSummaryFromRSMap builds the pod row with a pre-built ReplicaSet->
 // Deployment owner map (the full-snapshot path shares one map across all pods).
 func BuildStreamSummaryFromRSMap(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]string) streamrows.PodSummary {
-	if pod == nil {
-		return streamrows.PodSummary{}
-	}
-	return buildPodRow(meta, pod, rsMap, nil)
+	return projectStream(meta, pod, rsMap, nil).Summary
 }
 
-func buildPodRow(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup JobControllerOwnerLookup) streamrows.PodSummary {
-	model := BuildResourceModel(meta.ClusterID, pod)
+func projectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup JobControllerOwnerLookup) StreamProjection {
+	if pod == nil {
+		return StreamProjection{}
+	}
 	podFacts := BuildFacts(pod)
+	model := resourceModelFromFacts(meta.ClusterID, pod, podFacts)
 	owner := resolvePodOwner(pod, rsMap, jobOwnerLookup)
 	cpuReq, cpuLim, memReq, memLim := CalculatePodResources(*pod)
-	return streamrows.PodSummary{
+	row := streamrows.PodSummary{
 		Ref:                   model.Ref,
 		Metadata:              streamrows.NewResourceMetadata(pod),
 		Node:                  pod.Spec.NodeName,
@@ -97,6 +107,7 @@ func buildPodRow(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]
 		MemoryRequestBytes:    memReq.Value(),
 		MemoryLimitBytes:      memLim.Value(),
 	}
+	return StreamProjection{Summary: row, Facts: podFacts, Model: model}
 }
 
 // podOwner carries both owner identities a pod row stores: the direct
@@ -138,10 +149,10 @@ func resolvePodOwner(pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup Jo
 }
 
 func buildReplicaSetDeploymentMapForPod(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup) map[string]string {
-	result := make(map[string]string)
 	if pod == nil || rsOwners == nil {
-		return result
+		return nil
 	}
+	result := make(map[string]string)
 	for _, owner := range pod.OwnerReferences {
 		if !isControllerKind(owner, appsAPIVersion, "ReplicaSet") {
 			continue

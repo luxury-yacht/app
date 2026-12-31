@@ -27,7 +27,7 @@ func (w *namedWorkspaceTestWindows) CaptureNamedWorkspace(context.Context, strin
 	return w.state, w.captureErr
 }
 
-func (w *namedWorkspaceTestWindows) SubmitNamedWorkspaceCapture(_, _ string, view panelwindow.NamedWorkspaceAppView, failure string) error {
+func (w *namedWorkspaceTestWindows) SubmitNamedWorkspaceCapture(_, _ string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
 	w.reply, w.failure = view, failure
 	return nil
 }
@@ -90,8 +90,8 @@ func TestDesktopNamedWorkspaceSaveKeepsPreviousSnapshotOnCaptureFailure(t *testi
 	require.Equal(t, windows.state.AppWindows, saved.AppWindows)
 
 	view := panelwindow.NamedWorkspaceAppView{SelectedClusterID: clusterIDOf("/tmp/config:prod")}
-	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, ""))
-	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable"))
+	require.Error(t, service.SubmitNamedWorkspaceCapture(ctx, "another-window", "request", view, "", panelwindow.WorkspaceCursor{}))
+	require.NoError(t, service.SubmitNamedWorkspaceCapture(ctx, "workspace-1", "request", view, "tables unavailable", panelwindow.WorkspaceCursor{}))
 	require.Equal(t, clusterIDOf("/tmp/config:prod"), windows.reply.SelectedClusterID)
 	require.Equal(t, "tables unavailable", windows.failure)
 

@@ -24,7 +24,7 @@ func TestStartPortForward_InvalidCluster(t *testing.T) {
 	operations := fixture.coordinator
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 
 	// Test with empty cluster ID.
 	_, err := operations.startPortForwardAction(objectActionTarget("", "", "", "", "", ""), ObjectActionPortForwardOptions{})
@@ -47,14 +47,14 @@ func TestStartPortForward_MissingClient(t *testing.T) {
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	// Create a cluster entry WITHOUT a client to test the error path.
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		portForwardClusterID: {
 			meta:              ClusterMeta{ID: portForwardClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
 			kubeconfigContext: "ctx",
 			// client is nil
 		},
-	}
+	})
 
 	_, err := operations.startPortForwardAction(
 		objectActionTarget(portForwardClusterID, "", "v1", "Pod", "default", "test-pod"),
@@ -73,7 +73,7 @@ func TestStartPortForward_MissingRestConfig(t *testing.T) {
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	fakeClient := fake.NewClientset()
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		portForwardClusterID: {
 			meta:              ClusterMeta{ID: portForwardClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -81,7 +81,7 @@ func TestStartPortForward_MissingRestConfig(t *testing.T) {
 			client:            fakeClient,
 			// restConfig is nil
 		},
-	}
+	})
 
 	_, err := operations.startPortForwardAction(
 		objectActionTarget(portForwardClusterID, "", "v1", "Pod", "default", "test-pod"),
@@ -101,7 +101,7 @@ func TestStartPortForward_ValidationErrors(t *testing.T) {
 
 	fakeClient := fake.NewClientset()
 	restConfig := &rest.Config{}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		portForwardClusterID: {
 			meta:              ClusterMeta{ID: portForwardClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -109,7 +109,7 @@ func TestStartPortForward_ValidationErrors(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        restConfig,
 		},
-	}
+	})
 
 	// Missing namespace.
 	_, err := operations.startPortForwardAction(
@@ -161,7 +161,7 @@ func TestStartPortForwardRequiresPortForwardPermission(t *testing.T) {
 	}
 	fakeClient := fake.NewClientset(pod)
 	denySelfSubjectAccessReviews(fakeClient, "portforward denied")
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		portForwardClusterID: {
 			meta:              ClusterMeta{ID: portForwardClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -169,7 +169,7 @@ func TestStartPortForwardRequiresPortForwardPermission(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 
 	_, err := operations.startPortForwardAction(
 		objectActionTarget(portForwardClusterID, "", "v1", "Pod", "default", "pod-1"),
@@ -200,7 +200,7 @@ func TestStartPortForwardPublishesCompleteTarget(t *testing.T) {
 	}
 	fakeClient := fake.NewClientset(pod)
 	allowSelfSubjectAccessReviews(fakeClient)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		portForwardClusterID: {
 			meta:              ClusterMeta{ID: portForwardClusterID, Name: "ctx"},
 			kubeconfigPath:    "/path",
@@ -208,7 +208,7 @@ func TestStartPortForwardPublishesCompleteTarget(t *testing.T) {
 			client:            fakeClient,
 			restConfig:        &rest.Config{},
 		},
-	}
+	})
 
 	var listed []PortForwardSession
 	var operationsListed []RuntimeOperation
@@ -220,7 +220,7 @@ func TestStartPortForwardPublishesCompleteTarget(t *testing.T) {
 		// drop the cluster so the forwarder fails without dialing an API server.
 		listed = operations.ListPortForwards()
 		operationsListed = operations.ListRuntimeOperations()
-		delete(app.ClusterRuntime.clusterClients, portForwardClusterID)
+		app.ClusterRuntime.sessions.seedClient(portForwardClusterID, nil)
 	}
 
 	_, _ = operations.startPortForwardAction(
@@ -492,7 +492,7 @@ func TestRunPortForwarderUnregistersRuntimeOperationOnTerminalError(t *testing.T
 			operations := fixture.coordinator
 			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
 			operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
-			app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
+			app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var statuses []PortForwardStatus
@@ -550,7 +550,7 @@ func TestPortForwardReconnectUsesOriginalClusterTarget(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	ready := true
 	for _, clusterID := range []string{"cluster-a", "cluster-b"} {
 		client := fake.NewClientset(
@@ -567,10 +567,10 @@ func TestPortForwardReconnectUsesOriginalClusterTarget(t *testing.T) {
 				Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 			},
 		)
-		app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+		app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 			meta:   ClusterMeta{ID: clusterID, Name: clusterID},
 			client: client, restConfig: &rest.Config{},
-		}
+		})
 	}
 	session := &portForwardSessionInternal{
 		PortForwardSession: PortForwardSession{
@@ -583,11 +583,11 @@ func TestPortForwardReconnectUsesOriginalClusterTarget(t *testing.T) {
 	if session.PodName != "cluster-b-replacement" {
 		t.Fatalf("reconnect selected another cluster's pod: %q", session.PodName)
 	}
-	if actions := app.ClusterRuntime.clusterClients["cluster-a"].client.(*fake.Clientset).Actions(); len(actions) != 0 {
+	if actions := app.ClusterRuntime.snapshotClusterClients()["cluster-a"].client.(*fake.Clientset).Actions(); len(actions) != 0 {
 		t.Fatalf("reconnect read another cluster: %v", actions)
 	}
 	// Re-resolution must retain the last destination when the target disappears.
-	client := app.ClusterRuntime.clusterClients["cluster-b"].client
+	client := app.ClusterRuntime.snapshotClusterClients()["cluster-b"].client
 	if err := client.DiscoveryV1().EndpointSlices("team").Delete(context.Background(), "web-endpoints", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}

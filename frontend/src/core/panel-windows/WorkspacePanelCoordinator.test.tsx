@@ -810,7 +810,7 @@ describe("answering the registry's tab-transfer requests", () => {
 describe('moves the directory targets at this view', () => {
   it('mounts a dock-back group and acknowledges once it is visible and published', async () => {
     await start();
-    const publish = app.backend.hold('PublishDockedPanels');
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
 
     await directoryListsMove('worker');
 
@@ -878,7 +878,7 @@ describe('moves the directory targets at this view', () => {
   it('refuses an incoming move while another transaction freezes this view', async () => {
     await start();
     app.backend.answer('AcknowledgeWorkspaceWindowClose', () => undefined);
-    const publish = app.backend.hold('PublishDockedPanels');
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
     await act(async () => {
       workspaceDock().requestGroupMove?.('right', 'bottom');
     });

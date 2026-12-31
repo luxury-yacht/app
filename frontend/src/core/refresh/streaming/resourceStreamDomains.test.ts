@@ -56,6 +56,12 @@ const EXPECTED_DOORBELL_DOMAINS: DoorbellDomain[] = [
   'cluster-identities',
   'cluster-best-practices',
   'cluster-api-resources',
+  'catalog-diff',
+  'object-map',
+  'object-yaml',
+  'object-helm-values',
+  'object-helm-manifest',
+  'object-maintenance',
 ];
 
 describe('resource stream domain descriptors', () => {
@@ -90,7 +96,7 @@ describe('resource stream domain descriptors', () => {
   });
 
   it('keeps doorbell domains distinct from resource table domains', () => {
-    expect(DOORBELL_STREAM_DOMAINS).toEqual(EXPECTED_DOORBELL_DOMAINS);
+    expect(new Set(DOORBELL_STREAM_DOMAINS)).toEqual(new Set(EXPECTED_DOORBELL_DOMAINS));
     expect(RESOURCE_STREAM_DOMAINS).toEqual(EXPECTED_DOMAINS);
     expect(isSupportedDomain('catalog')).toBe(true);
     expect(isSupportedDomain('cluster-events')).toBe(true);

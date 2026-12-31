@@ -1,4 +1,3 @@
-import type { AppEvents } from '@/core/events';
 import type { RefreshIntent } from './refreshIntent';
 import type { RefreshDomain } from './types';
 
@@ -13,52 +12,7 @@ export type InFlightRequest = {
   completion?: Promise<void>;
   contextVersion: number;
   domain: RefreshDomain;
-  scope?: string;
-};
-
-export type ScopedFetchState =
-  | { status: 'idle' }
-  | {
-      status: 'fetching';
-      request: InFlightRequest;
-      // A stream signal proves the active response predates a change. Any
-      // number of signals coalesce into one trailing fetch after this request.
-      trailingStreamSignal: boolean;
-    };
-
-export type ScopedFetchEvent =
-  | { type: 'fetch-started'; request: InFlightRequest }
-  | { type: 'stream-signal-received' }
-  | { type: 'fetch-settled'; requestId: number }
-  | { type: 'fetch-cancelled'; requestId: number };
-
-export type TrackedInFlightRequest = InFlightRequest & {
-  trailingStreamSignal: boolean;
-};
-
-export const transitionScopedFetchState = (
-  state: ScopedFetchState,
-  event: ScopedFetchEvent
-): ScopedFetchState => {
-  switch (event.type) {
-    case 'fetch-started':
-      return {
-        status: 'fetching',
-        request: event.request,
-        trailingStreamSignal: false,
-      };
-    case 'stream-signal-received':
-      if (state.status === 'idle' || state.trailingStreamSignal) {
-        return state;
-      }
-      return { ...state, trailingStreamSignal: true };
-    case 'fetch-settled':
-    case 'fetch-cancelled':
-      if (state.status === 'idle' || state.request.requestId !== event.requestId) {
-        return state;
-      }
-      return { status: 'idle' };
-  }
+  scope: string;
 };
 
 export type RefreshDemand = 'query' | 'snapshot';
@@ -154,7 +108,6 @@ export type PendingClusterReadinessRequest = {
   domain: RefreshDomain;
   scope: string;
   intents: readonly RefreshIntent[];
-  queryReconcile: boolean;
 };
 
 export type ScopedReadinessState =
@@ -178,7 +131,6 @@ export const transitionScopedReadinessState = (
           ...state.request,
           ...(state.request.coalesce || event.request.coalesce ? { coalesce: true } : {}),
           intents: Array.from(new Set([...state.request.intents, ...event.request.intents])),
-          queryReconcile: state.request.queryReconcile || event.request.queryReconcile,
         },
       };
     case 'cluster-ready':
@@ -228,8 +180,6 @@ type StreamConnectionState =
   | { status: 'inactive' }
   | { status: 'starting'; task: StreamStartTask; cancellationRequested: boolean }
   | { status: 'active'; cancellationRequested: boolean };
-type StreamHealthState =
-  { status: 'unknown' } | { status: 'known'; payload: AppEvents['refresh:resource-stream-health'] };
 // A failed start waits for its backed-off retry here. `failures` counts
 // consecutive failed starts, so each retry waits longer; a start that
 // succeeds, or a stop, resets it. The orchestrator owns the timer.
@@ -238,16 +188,12 @@ type StreamStartRetryState =
   | { status: 'scheduled'; failures: number; timer: ReturnType<typeof setTimeout> };
 
 export type ScopedStreamState = {
-  policy: 'allowed' | 'blocked';
   initialization: StreamInitializationState;
   connection: StreamConnectionState;
-  health: StreamHealthState;
   startRetry: StreamStartRetryState;
 };
 
 export type ScopedStreamEvent =
-  | { type: 'stream-blocked' }
-  | { type: 'stream-block-cleared' }
   | { type: 'initialization-scheduled'; task: Promise<void> }
   | { type: 'initialization-cleared'; task?: Promise<void> }
   | { type: 'start-began'; task: StreamStartTask }
@@ -256,34 +202,17 @@ export type ScopedStreamEvent =
   | { type: 'start-finished'; task: StreamStartTask }
   | { type: 'start-failed'; task: StreamStartTask }
   | { type: 'stream-stopped' }
-  | { type: 'health-received'; payload: AppEvents['refresh:resource-stream-health'] }
-  | { type: 'health-cleared' }
   | { type: 'async-cleared' }
   | { type: 'all-cleared'; reset: boolean }
-  | { type: 'transient-reset' }
   | { type: 'start-retry-scheduled'; timer: ReturnType<typeof setTimeout> }
   | { type: 'start-retry-taken' }
   | { type: 'start-retry-reset' };
 
 const inactiveStreamState = (): ScopedStreamState => ({
-  policy: 'allowed',
   initialization: { status: 'idle' },
   connection: { status: 'inactive' },
-  health: { status: 'unknown' },
   startRetry: { status: 'idle', failures: 0 },
 });
-
-const blockStream = (state: ScopedStreamState): ScopedStreamState =>
-  state.policy === 'blocked' && state.initialization.status === 'idle'
-    ? state
-    : {
-        ...state,
-        policy: 'blocked',
-        initialization: { status: 'idle' },
-      };
-
-const clearStreamBlock = (state: ScopedStreamState): ScopedStreamState =>
-  state.policy === 'allowed' ? state : { ...state, policy: 'allowed' };
 
 const scheduleStreamInitialization = (
   state: ScopedStreamState,
@@ -310,9 +239,6 @@ const beginStreamStart = (
   state: ScopedStreamState,
   event: Extract<ScopedStreamEvent, { type: 'start-began' }>
 ): ScopedStreamState => {
-  if (state.policy === 'blocked') {
-    return state;
-  }
   return {
     ...state,
     connection: {
@@ -373,17 +299,6 @@ const failStreamStart = (
 const stopActiveStream = (state: ScopedStreamState): ScopedStreamState =>
   state.connection.status === 'active' ? { ...state, connection: { status: 'inactive' } } : state;
 
-const receiveStreamHealth = (
-  state: ScopedStreamState,
-  event: Extract<ScopedStreamEvent, { type: 'health-received' }>
-): ScopedStreamState => ({
-  ...state,
-  health: { status: 'known', payload: event.payload },
-});
-
-const clearStreamHealth = (state: ScopedStreamState): ScopedStreamState =>
-  state.health.status === 'unknown' ? state : { ...state, health: { status: 'unknown' } };
-
 const clearAsyncConnection = (connection: StreamConnectionState): StreamConnectionState => {
   if (connection.status === 'starting') {
     return { status: 'inactive' };
@@ -409,17 +324,6 @@ const clearAllStreamState = (
   connection: { status: 'inactive' },
 });
 
-const resetTransientStreamState = (state: ScopedStreamState): ScopedStreamState => ({
-  policy: 'allowed',
-  initialization: { status: 'idle' },
-  connection:
-    state.connection.status === 'active'
-      ? { ...state.connection, cancellationRequested: false }
-      : { status: 'inactive' },
-  health: { status: 'unknown' },
-  startRetry: state.startRetry,
-});
-
 const scheduleStartRetry = (
   state: ScopedStreamState,
   event: Extract<ScopedStreamEvent, { type: 'start-retry-scheduled' }>
@@ -443,10 +347,6 @@ export const transitionScopedStreamState = (
   event: ScopedStreamEvent
 ): ScopedStreamState => {
   switch (event.type) {
-    case 'stream-blocked':
-      return blockStream(state);
-    case 'stream-block-cleared':
-      return clearStreamBlock(state);
     case 'initialization-scheduled':
       return scheduleStreamInitialization(state, event);
     case 'initialization-cleared':
@@ -463,16 +363,10 @@ export const transitionScopedStreamState = (
       return failStreamStart(state, event);
     case 'stream-stopped':
       return stopActiveStream(state);
-    case 'health-received':
-      return receiveStreamHealth(state, event);
-    case 'health-cleared':
-      return clearStreamHealth(state);
     case 'async-cleared':
       return clearAsyncStreamState(state);
     case 'all-cleared':
       return clearAllStreamState(state, event);
-    case 'transient-reset':
-      return resetTransientStreamState(state);
     case 'start-retry-scheduled':
       return scheduleStartRetry(state, event);
     case 'start-retry-taken':
@@ -482,51 +376,14 @@ export const transitionScopedStreamState = (
   }
 };
 
-// The scope's next scheduled poll. The orchestrator owns the timer; the record
-// holds its handle so release, pause, and teardown can cancel it.
-export type ScopedPollingState =
-  { status: 'idle' } | { status: 'scheduled'; timer: ReturnType<typeof setTimeout> };
-
 type ScopedRefreshState = {
   domain: RefreshDomain;
-  scope?: string;
-  reconciliation: { status: 'clean' } | { status: 'pending'; failures: number; retryAt: number };
+  scope: string;
   activation: ScopedActivationState;
-  polling: ScopedPollingState;
-  fetch: ScopedFetchState;
+  fetch?: InFlightRequest;
   readiness: ScopedReadinessState;
   permission: ScopedPermissionState;
   stream: ScopedStreamState;
-};
-
-type StreamingFetchMode = 'snapshot' | 'skip';
-
-export type StreamingFetchDecision = {
-  mode: StreamingFetchMode;
-  // True only when this fetch runs BECAUSE the stream that should have kept the
-  // scope fresh is not delivering. That is the stream-down fallback, and it is
-  // the one branch worth counting: every other snapshot has its own reason
-  // (manual, no stream, first page, or a doorbell asking for the fetch).
-  fallback: boolean;
-};
-
-type StreamingFetchDecisionInput = {
-  domain: RefreshDomain;
-  scope: string;
-  shouldStream: boolean;
-  isManual: boolean;
-  // A fetch triggered BY a stream signal (doorbell). It must never be skipped
-  // for stream health — the signal is the stream announcing changed data.
-  streamSignal?: boolean;
-  streamingHealthy: boolean;
-  /**
-   * Whether the scope already holds an applied snapshot. A scope with no data yet
-   * (a brand-new filter/page/scope) must fetch its first page regardless of stream
-   * health: the notify-only stream carries change signals, not the new query's
-   * initial snapshot. Skipping is only safe once the scope has data the stream keeps
-   * fresh.
-   */
-  hasData: boolean;
 };
 
 export const makeInFlightKey = (domain: RefreshDomain, scope?: string) =>
@@ -545,15 +402,12 @@ export class ClusterRefreshRuntime {
     this.clusterId = clusterId;
   }
 
-  private getScopeState(domain: RefreshDomain, scope?: string): ScopedRefreshState {
+  private getScopeState(domain: RefreshDomain, scope: string): ScopedRefreshState {
     return (
       this.scopedStates.get(makeInFlightKey(domain, scope)) ?? {
         domain,
         scope,
-        reconciliation: { status: 'clean' },
         activation: { status: 'untracked' },
-        polling: { status: 'idle' },
-        fetch: { status: 'idle' },
         readiness: { status: 'ready' },
         permission: { status: 'unknown' },
         stream: inactiveStreamState(),
@@ -564,16 +418,14 @@ export class ClusterRefreshRuntime {
   private storeScopeState(state: ScopedRefreshState): void {
     const key = makeInFlightKey(state.domain, state.scope);
     if (
-      state.reconciliation.status === 'clean' &&
       state.activation.status === 'untracked' &&
-      state.polling.status === 'idle' &&
-      state.fetch.status === 'idle' &&
+      !state.fetch &&
       state.readiness.status === 'ready' &&
       state.permission.status === 'unknown' &&
-      state.stream.policy === 'allowed' &&
       state.stream.initialization.status === 'idle' &&
       state.stream.connection.status === 'inactive' &&
-      state.stream.health.status === 'unknown'
+      state.stream.startRetry.status === 'idle' &&
+      state.stream.startRetry.failures === 0
     ) {
       this.scopedStates.delete(key);
       return;
@@ -604,24 +456,14 @@ export class ClusterRefreshRuntime {
 
   getKnownScopes(domain: RefreshDomain): string[] {
     return Array.from(this.scopedStates.values())
-      .filter(
-        (state) =>
-          state.domain === domain &&
-          state.scope !== undefined &&
-          state.activation.status !== 'untracked'
-      )
-      .map((state) => state.scope as string);
+      .filter((state) => state.domain === domain && state.activation.status !== 'untracked')
+      .map((state) => state.scope);
   }
 
   getEnabledScopes(domain: RefreshDomain): string[] {
     return Array.from(this.scopedStates.values())
-      .filter(
-        (state) =>
-          state.domain === domain &&
-          state.scope !== undefined &&
-          state.activation.status === 'enabled'
-      )
-      .map((state) => state.scope as string);
+      .filter((state) => state.domain === domain && state.activation.status === 'enabled')
+      .map((state) => state.scope);
   }
 
   hasEnabledScopedSources(domain: RefreshDomain): boolean {
@@ -716,41 +558,10 @@ export class ClusterRefreshRuntime {
   // Scopes some consumer leases right now, across domains.
   getLeasedScopes(): Array<{ domain: RefreshDomain; scope: string }> {
     return Array.from(this.scopedStates.values()).flatMap((state) =>
-      state.scope !== undefined && totalDemand(demandsFor(state.activation)) > 0
+      totalDemand(demandsFor(state.activation)) > 0
         ? [{ domain: state.domain, scope: state.scope }]
         : []
     );
-  }
-
-  setPollTimer(domain: RefreshDomain, scope: string, timer: ReturnType<typeof setTimeout>): void {
-    const state = this.getScopeState(domain, scope);
-    this.storeScopeState({ ...state, polling: { status: 'scheduled', timer } });
-  }
-
-  // Forgets the scope's scheduled poll and hands back its timer to cancel.
-  takePollTimer(domain: RefreshDomain, scope: string): ReturnType<typeof setTimeout> | undefined {
-    const state = this.getScopeState(domain, scope);
-    if (state.polling.status !== 'scheduled') {
-      return undefined;
-    }
-    this.storeScopeState({ ...state, polling: { status: 'idle' } });
-    return state.polling.timer;
-  }
-
-  isPollScheduled(domain: RefreshDomain, scope: string): boolean {
-    return this.getScopeState(domain, scope).polling.status === 'scheduled';
-  }
-
-  // Forgets every scheduled poll and hands back the timers to cancel.
-  takeAllPollTimers(): Array<ReturnType<typeof setTimeout>> {
-    const timers: Array<ReturnType<typeof setTimeout>> = [];
-    Array.from(this.scopedStates.values()).forEach((state) => {
-      if (state.polling.status === 'scheduled' && state.scope !== undefined) {
-        timers.push(state.polling.timer);
-        this.storeScopeState({ ...state, polling: { status: 'idle' } });
-      }
-    });
-    return timers;
   }
 
   forEachEnabledScope(domain: RefreshDomain, callback: (scope: string) => void): void {
@@ -759,7 +570,7 @@ export class ClusterRefreshRuntime {
 
   forEachScopedDomain(callback: (domain: RefreshDomain, scope: string) => void): void {
     this.scopedStates.forEach((state) => {
-      if (state.scope !== undefined && state.activation.status !== 'untracked') {
+      if (state.activation.status !== 'untracked') {
         callback(state.domain, state.scope);
       }
     });
@@ -789,50 +600,6 @@ export class ClusterRefreshRuntime {
     return requests;
   }
 
-  getDeferredReadinessRequests(): PendingClusterReadinessRequest[] {
-    return Array.from(this.scopedStates.values()).flatMap((state) =>
-      state.readiness.status === 'waiting' ? [state.readiness.request] : []
-    );
-  }
-
-  needsReconciliation(domain: RefreshDomain, scope: string): boolean {
-    return this.getScopeState(domain, scope).reconciliation.status === 'pending';
-  }
-
-  canRetryReconciliation(domain: RefreshDomain, scope: string, now = Date.now()): boolean {
-    const pending = this.getScopeState(domain, scope).reconciliation;
-    return pending.status === 'clean' || pending.retryAt <= now;
-  }
-
-  markReconciliationFailed(domain: RefreshDomain, scope: string): void {
-    const state = this.getScopeState(domain, scope);
-    const failures =
-      state.reconciliation.status === 'pending' ? state.reconciliation.failures + 1 : 1;
-    const delay = failures === 1 ? 0 : Math.min(60_000, 1000 * 2 ** Math.min(failures - 2, 6));
-    this.storeScopeState({
-      ...state,
-      reconciliation: { status: 'pending', failures, retryAt: Date.now() + delay },
-    });
-  }
-
-  // A signal held back while auto-refresh was off, or a read its cluster was not
-  // ready for: the next allowed read reconciles the scope, with no failure backoff.
-  markReconciliationPending(domain: RefreshDomain, scope: string): void {
-    const state = this.getScopeState(domain, scope);
-    if (state.reconciliation.status === 'pending') {
-      return;
-    }
-    this.storeScopeState({
-      ...state,
-      reconciliation: { status: 'pending', failures: 0, retryAt: Date.now() },
-    });
-  }
-
-  markReconciled(domain: RefreshDomain, scope: string): void {
-    const state = this.getScopeState(domain, scope);
-    this.storeScopeState({ ...state, reconciliation: { status: 'clean' } });
-  }
-
   isPermissionDenied(domain: RefreshDomain, scope: string): boolean {
     return this.getScopeState(domain, scope).permission.status === 'denied';
   }
@@ -848,7 +615,7 @@ export class ClusterRefreshRuntime {
   resetPermissionEpoch(): Array<{ domain: RefreshDomain; scope: string }> {
     const reset: Array<{ domain: RefreshDomain; scope: string }> = [];
     Array.from(this.scopedStates.values()).forEach((state) => {
-      if (state.scope === undefined || state.permission.status === 'unknown') {
+      if (state.permission.status === 'unknown') {
         return;
       }
       reset.push({ domain: state.domain, scope: state.scope });
@@ -895,117 +662,52 @@ export class ClusterRefreshRuntime {
     return true;
   }
 
-  private getFetchState(domain: RefreshDomain, scope?: string): ScopedFetchState {
-    return this.getScopeState(domain, scope).fetch;
-  }
-
-  private applyFetchEvent(
-    domain: RefreshDomain,
-    scope: string | undefined,
-    event: ScopedFetchEvent
-  ): ScopedFetchState {
-    const state = this.getScopeState(domain, scope);
-    const next = transitionScopedFetchState(state.fetch, event);
-    if (next !== state.fetch) {
-      this.storeScopeState({ ...state, fetch: next });
-    }
-    return next;
-  }
-
-  private trackedRequest(state: ScopedFetchState): TrackedInFlightRequest | undefined {
-    if (state.status === 'idle') {
-      return undefined;
-    }
-    return {
-      ...state.request,
-      trailingStreamSignal: state.trailingStreamSignal,
-    };
-  }
-
-  getInFlight(domain: RefreshDomain, scope?: string): TrackedInFlightRequest | undefined {
-    return this.trackedRequest(this.getFetchState(domain, scope));
+  getInFlight(domain: RefreshDomain, scope?: string): InFlightRequest | undefined {
+    return this.scopedStates.get(makeInFlightKey(domain, scope))?.fetch;
   }
 
   setInFlight(request: InFlightRequest): string {
-    const key = makeInFlightKey(request.domain, request.scope);
-    this.applyFetchEvent(request.domain, request.scope, { type: 'fetch-started', request });
-    return key;
+    const state = this.getScopeState(request.domain, request.scope);
+    this.storeScopeState({ ...state, fetch: request });
+    return makeInFlightKey(request.domain, request.scope);
   }
 
-  latchTrailingStreamSignal(domain: RefreshDomain, scope?: string): void {
-    this.applyFetchEvent(domain, scope, { type: 'stream-signal-received' });
+  // A late completion or cancellation can only retire its own request.
+  private takeInFlight(key: string, requestId: number): InFlightRequest | undefined {
+    const state = this.scopedStates.get(key);
+    if (state?.fetch?.requestId !== requestId) {
+      return undefined;
+    }
+    this.storeScopeState({ ...state, fetch: undefined });
+    return state.fetch;
   }
 
   settleInFlight(
     domain: RefreshDomain,
-    scope: string | undefined,
+    scope: string,
     requestId: number
-  ): TrackedInFlightRequest | undefined {
-    const previous = this.getFetchState(domain, scope);
-    const tracked = this.trackedRequest(previous);
-    const next = this.applyFetchEvent(domain, scope, { type: 'fetch-settled', requestId });
-    return next === previous ? undefined : tracked;
+  ): InFlightRequest | undefined {
+    return this.takeInFlight(makeInFlightKey(domain, scope), requestId);
   }
 
   teardownInFlight(
     key: string,
     request: Pick<InFlightRequest, 'requestId'>
-  ): TrackedInFlightRequest | undefined {
-    const state = this.scopedStates.get(key);
-    if (!state) {
-      return undefined;
+  ): InFlightRequest | undefined {
+    const current = this.takeInFlight(key, request.requestId);
+    if (current) {
+      current.controller.abort();
+      current.cleanup?.();
     }
-    const previous = state.fetch;
-    const tracked = this.trackedRequest(previous);
-    const next = this.applyFetchEvent(state.domain, state.scope, {
-      type: 'fetch-cancelled',
-      requestId: request.requestId,
-    });
-    if (next === previous || !tracked) {
-      return undefined;
-    }
-    tracked.controller.abort();
-    tracked.cleanup?.();
-    return tracked;
+    return current;
   }
 
-  forEachInFlight(callback: (request: TrackedInFlightRequest, key: string) => void): void {
+  forEachInFlight(callback: (request: InFlightRequest, key: string) => void): void {
     Array.from(this.scopedStates.entries()).forEach(([key, state]) => {
-      const request = this.trackedRequest(state.fetch);
-      if (request) {
-        callback(request, key);
+      if (state.fetch) {
+        callback(state.fetch, key);
       }
     });
-  }
-
-  isStreamingBlocked(domain: RefreshDomain, scope: string): boolean {
-    return this.getScopeState(domain, scope).stream.policy === 'blocked';
-  }
-
-  blockStreaming(domain: RefreshDomain, scope: string): boolean {
-    const state = this.getScopeState(domain, scope);
-    if (state.stream.policy === 'blocked') {
-      return false;
-    }
-    this.storeScopeState({
-      ...state,
-      stream: transitionScopedStreamState(state.stream, { type: 'stream-blocked' }),
-    });
-    return true;
-  }
-
-  clearBlockedStreaming(): void {
-    this.forEachStreamState((state) => {
-      this.applyStreamEvent(state.domain, state.scope, { type: 'stream-block-cleared' });
-    });
-  }
-
-  isStreamingActive(domain: RefreshDomain, scope: string): boolean {
-    return this.getScopeState(domain, scope).stream.connection.status === 'active';
-  }
-
-  hasPendingStreaming(domain: RefreshDomain, scope: string): boolean {
-    return this.getScopeState(domain, scope).stream.connection.status === 'starting';
   }
 
   isStreamingStartingOrActive(domain: RefreshDomain, scope: string): boolean {
@@ -1014,7 +716,7 @@ export class ClusterRefreshRuntime {
 
   getStreamingScopes(): Array<{ domain: RefreshDomain; scope: string }> {
     return Array.from(this.scopedStates.values()).flatMap((state) =>
-      state.stream.connection.status === 'inactive' || state.scope === undefined
+      state.stream.connection.status === 'inactive'
         ? []
         : [{ domain: state.domain, scope: state.scope }]
     );
@@ -1082,42 +784,14 @@ export class ClusterRefreshRuntime {
     this.applyStreamEvent(domain, scope, { type: 'stream-stopped' });
   }
 
-  clearStreamHealth(domain: RefreshDomain, scope: string): void {
-    this.applyStreamEvent(domain, scope, { type: 'health-cleared' });
-  }
-
-  setStreamHealth(
-    domain: RefreshDomain,
-    scope: string,
-    payload: AppEvents['refresh:resource-stream-health']
-  ): AppEvents['refresh:resource-stream-health'] | undefined {
-    const previous = this.getScopeState(domain, scope).stream.health;
-    this.applyStreamEvent(domain, scope, { type: 'health-received', payload });
-    return previous.status === 'known' ? previous.payload : undefined;
-  }
-
-  getStreamHealth(
-    domain: RefreshDomain,
-    scope: string
-  ): AppEvents['refresh:resource-stream-health'] | undefined {
-    const health = this.getScopeState(domain, scope).stream.health;
-    return health.status === 'known' ? health.payload : undefined;
-  }
-
-  clearAllStreamHealth(): void {
-    this.forEachStreamState((state) => {
-      this.applyStreamEvent(state.domain, state.scope, { type: 'health-cleared' });
-    });
-  }
-
   clearAsyncStreamingBookkeeping(): void {
-    this.forEachStreamState((state) => {
+    Array.from(this.scopedStates.values()).forEach((state) => {
       this.applyStreamEvent(state.domain, state.scope, { type: 'async-cleared' });
     });
   }
 
   clearAllStreaming(reset: boolean): void {
-    this.forEachStreamState((state) => {
+    Array.from(this.scopedStates.values()).forEach((state) => {
       this.applyStreamEvent(state.domain, state.scope, { type: 'all-cleared', reset });
     });
   }
@@ -1159,23 +833,13 @@ export class ClusterRefreshRuntime {
   // Clears every scope's failure count and pending retry, handing back the timers.
   resetAllStreamStartRetries(): Array<ReturnType<typeof setTimeout>> {
     const timers: Array<ReturnType<typeof setTimeout>> = [];
-    this.forEachStreamState((state) => {
+    Array.from(this.scopedStates.values()).forEach((state) => {
       const timer = this.resetStreamStartRetry(state.domain, state.scope);
       if (timer !== undefined) {
         timers.push(timer);
       }
     });
     return timers;
-  }
-
-  private forEachStreamState(
-    callback: (state: ScopedRefreshState & { scope: string }) => void
-  ): void {
-    Array.from(this.scopedStates.values()).forEach((state) => {
-      if (state.scope !== undefined) {
-        callback(state as ScopedRefreshState & { scope: string });
-      }
-    });
   }
 
   private applyStreamEvent(
@@ -1189,38 +853,6 @@ export class ClusterRefreshRuntime {
       this.storeScopeState({ ...state, stream });
     }
     return stream;
-  }
-
-  resolveStreamingFetchMode(input: StreamingFetchDecisionInput): StreamingFetchDecision {
-    if (input.isManual || !input.shouldStream) {
-      return { mode: 'snapshot', fallback: false };
-    }
-
-    // A scope with no applied data yet must load its first page even when the stream
-    // is healthy — the notify-only stream signals changes, it does not deliver a new
-    // query's initial snapshot. Without this, a filter/scope change never fetches.
-    if (!input.hasData) {
-      return { mode: 'snapshot', fallback: false };
-    }
-
-    // A doorbell-triggered fetch IS the stream refresh: skipping it for a
-    // "healthy stream" swallows the very signal the stream sent.
-    if (input.streamSignal) {
-      return { mode: 'snapshot', fallback: false };
-    }
-
-    // While the stream is healthy, streaming IS the refresh: change signals
-    // (object clock) and doorbells (metric/event/catalog clocks) drive refetch;
-    // the poll runs only as the stream-down fallback.
-    return input.streamingHealthy
-      ? { mode: 'skip', fallback: false }
-      : { mode: 'snapshot', fallback: true };
-  }
-
-  resetTransientState(): void {
-    this.forEachStreamState((state) => {
-      this.applyStreamEvent(state.domain, state.scope, { type: 'transient-reset' });
-    });
   }
 
   resetAllState(): void {

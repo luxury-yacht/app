@@ -73,8 +73,10 @@ func newClusterRuntimeTestFixture(t testing.TB, reporters ...sentryreporting.Rep
 		),
 		base.AppLogs.Logger(), base.searchPaths, installationTelemetry,
 	)
-	projection := newClusterWorkspaceProjection()
+	sessions := &clusterSessions{}
+	projection := newClusterWorkspaceProjection(sessions)
 	clusterRuntime := newClusterRuntimeManager(ClusterRuntimeManagerDependencies{
+		sessions:            sessions,
 		DiscoveryRepository: preferences, Logger: base.AppLogs.Logger(),
 		ContainerLogsPolicy: containerLogsPolicy, Projection: projection,
 		EmitEvent: base.signals.emitEvent, Context: base.signals.CtxOrBackground,
@@ -111,7 +113,7 @@ func newRefreshCoordinatorTestFixture(t testing.TB, reporters ...sentryreporting
 	t.Helper()
 	cluster := newClusterRuntimeTestFixture(t, reporters...)
 	attention := NewClusterAttentionService(cluster.Preferences, cluster.AppLogs.Logger(), cluster.ClusterRuntime.clusterNameForID)
-	resourceProjection := newRefreshResourceProjection()
+	resourceProjection := newRefreshResourceProjection(cluster.ClusterRuntime.sessions)
 	nodeMaintenanceStore := nodemaintenance.NewStore(5)
 	operations := newApplicationOperationsCoordinator(
 		cluster.ClusterRuntime,

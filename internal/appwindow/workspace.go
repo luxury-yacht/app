@@ -246,10 +246,19 @@ func (r *Registry) emitWorkspaceChanged(clusterID string) {
 	}
 }
 
-func (r *Registry) PublishDockedPanels(windowName string, groups []panelwindow.WorkspaceGroup) error {
+// ApplyWorkspaceCommand accepts an edit only from the current page. Panel
+// retention may wait on selection, so never hold workspaceMu through it.
+func (r *Registry) ApplyWorkspaceCommand(windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
+	if r.lifecycle == nil || !r.lifecycle.Contains(windowName) || r.workspace == nil {
+		return 0, fmt.Errorf("app window %q is not live", windowName)
+	}
+	if edit.Docked == nil {
+		return r.workspace.ApplyWorkspaceCommand(windowName, edit)
+	}
+	groups := *edit.Docked
 	clusterIDs, err := r.validateDockedPublication(windowName, groups)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	reservations := make([]*panelwindow.WorkspaceReservation, 0, len(groups))
 	defer func() {
@@ -263,30 +272,26 @@ func (r *Registry) PublishDockedPanels(windowName string, groups []panelwindow.W
 	for _, group := range groups {
 		reservations = append(reservations, r.workspace.ReserveCluster(group.ClusterID))
 		if err := r.retainPanelWorkspace(group.ClusterID); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return r.commitDockedPublication(windowName, groups, clusterIDs, reservations)
+	return r.commitWorkspaceCommand(windowName, edit, clusterIDs, reservations)
 }
 
-func (r *Registry) commitDockedPublication(windowName string, groups []panelwindow.WorkspaceGroup, clusterIDs []string, reservations []*panelwindow.WorkspaceReservation) error {
+func (r *Registry) commitWorkspaceCommand(name string, edit panelwindow.WorkspaceEdit, clusterIDs []string, reservations []*panelwindow.WorkspaceReservation) (uint64, error) {
 	r.workspaceMu.Lock()
 	defer r.workspaceMu.Unlock()
-	if _, err := r.validateDockedPublication(windowName, groups); err != nil {
-		return err
+	if _, err := r.validateDockedPublication(name, *edit.Docked); err != nil {
+		return 0, err
 	}
-	for _, reservation := range reservations {
-		if !reservation.Live() {
-			return fmt.Errorf("panel publication cluster was removed")
-		}
-	}
-	if err := r.workspace.PublishWindow(windowName, panelwindow.PanelLocationDocked, groups, reservations...); err != nil {
-		return err
+	revision, err := r.workspace.ApplyWorkspaceCommand(name, edit, reservations...)
+	if err != nil {
+		return 0, err
 	}
 	for _, clusterID := range clusterIDs {
 		r.emitWorkspaceChanged(clusterID)
 	}
-	return nil
+	return revision, nil
 }
 
 func (r *Registry) validateDockedPublication(windowName string, groups []panelwindow.WorkspaceGroup) ([]string, error) {

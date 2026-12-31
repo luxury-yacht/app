@@ -11,10 +11,8 @@
  * streaming view): mount enabled the scope and began its stream start; a
  * transient disable cancelled the start in flight; the immediate re-enable
  * found that start still pending and did not start its own; the cancelled
- * start then died silently, leaving the view 'initialising' until a fallback
- * poll, or forever. A start that completes cancelled while its scope is
- * enabled again restarts the stream and runs the initial reconciliation read;
- * one that completes while the scope stays released stays torn down.
+ * start then died silently, leaving the view 'initialising'. Reacquiring
+ * a scope must replace the cancelled watch and deliver its first result.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,8 +87,6 @@ describe('streaming start under the mount-time lease flap', () => {
       // The cancelled start was replaced by a fresh one that stayed subscribed.
       expect(start).toHaveBeenCalledTimes(2);
       expect(app.streams.active()).toContain(streamKey(DOMAIN, scope));
-      // The initial reconciliation read ran, so the scope left 'initialising'
-      // now rather than at a fallback poll.
       expect(readsOf(scope)).toBe(1);
       expect(getScopedDomainState(DOMAIN, scope).status).toBe('ready');
       refreshOrchestrator.releaseScopedDomainLease(DOMAIN, scope);
@@ -121,52 +117,59 @@ describe('streaming start under the mount-time lease flap', () => {
 });
 
 describe('query-only demand', () => {
-  it('starts one live source without reading a bounded snapshot', async () => {
+  it('leaves an unmounted table idle until an exact page is selected', async () => {
     markClusterReady('query-a');
     const scope = scopeFor('query-a');
-
     refreshOrchestrator.acquireScopedDomainLease(DOMAIN, scope, { demand: 'query' });
     await settle();
 
-    expect(app.streams.active()).toEqual([streamKey(DOMAIN, scope)]);
+    expect(app.streams.active()).toEqual([]);
+    expect(subscriptionRequests(scope)).toHaveLength(0);
     expect(readsOf(scope)).toBe(0);
     refreshOrchestrator.releaseScopedDomainLease(DOMAIN, scope, { demand: 'query' });
   });
 
-  it('reads the bounded snapshot once snapshot demand joins the live source', async () => {
+  it('stops the watch when snapshot demand leaves even if a table stays mounted', async () => {
     markClusterReady('query-b');
     const scope = scopeFor('query-b');
     refreshOrchestrator.acquireScopedDomainLease(DOMAIN, scope, { demand: 'query' });
     await settle();
     expect(readsOf(scope)).toBe(0);
-    const subscribed = subscriptionRequests(scope).length;
 
     refreshOrchestrator.acquireScopedDomainLease(DOMAIN, scope, { demand: 'snapshot' });
     await settle();
-
     expect(readsOf(scope)).toBe(1);
-    // The new demand shares the running subscription.
-    expect(subscriptionRequests(scope)).toHaveLength(subscribed);
+    expect(subscriptionRequests(scope)).toHaveLength(1);
+    expect(app.streams.active()).toEqual([streamKey(DOMAIN, scope)]);
+
     refreshOrchestrator.releaseScopedDomainLease(DOMAIN, scope, { demand: 'snapshot' });
+    await settle();
+    expect(app.streams.active()).toEqual([]);
     refreshOrchestrator.releaseScopedDomainLease(DOMAIN, scope, { demand: 'query' });
   });
 
-  // Query consumers refetch their page when the acknowledged-stream version
-  // moves; it moves on the transition to healthy, not on every delivery.
-  it('advances the acknowledged-stream version once per healthy transition', async () => {
+  it('routes the initial answer and later replacements only to the selected page', async () => {
     markClusterReady('query-c');
     const scope = scopeFor('query-c');
+    const page = testScope('query-c', 'namespace:flap-ns?limit=20');
     refreshOrchestrator.acquireScopedDomainLease(DOMAIN, scope, { demand: 'query' });
+    refreshOrchestrator.acquireScopedDomainLease(DOMAIN, page, { demand: 'snapshot' });
     await settle();
-    expect(getScopedDomainState(DOMAIN, scope).streamAcknowledgedVersion).toBeUndefined();
 
+    expect(app.streams.active()).toEqual([streamKey(DOMAIN, page)]);
+    expect(getScopedDomainState(DOMAIN, page)).toMatchObject({ status: 'ready', version: 1 });
     app.streams.acknowledge(DOMAIN, scope);
     await settle();
-    expect(getScopedDomainState(DOMAIN, scope).streamAcknowledgedVersion).toBe(1);
+    expect(readsOf(page)).toBe(1);
 
     app.streams.ring(DOMAIN, scope, 'object', 'v2');
     await settle();
-    expect(getScopedDomainState(DOMAIN, scope).streamAcknowledgedVersion).toBe(1);
+    expect(getScopedDomainState(DOMAIN, page)).toMatchObject({ status: 'ready', version: 2 });
+    expect(readsOf(page)).toBe(2);
+    expect(subscriptionRequests(scope)).toHaveLength(1);
+    expect(readsOf(scope)).toBe(0);
+    expect(getScopedDomainState(DOMAIN, scope).data).toBeNull();
+    refreshOrchestrator.releaseScopedDomainLease(DOMAIN, page, { demand: 'snapshot' });
     refreshOrchestrator.releaseScopedDomainLease(DOMAIN, scope, { demand: 'query' });
   });
 });

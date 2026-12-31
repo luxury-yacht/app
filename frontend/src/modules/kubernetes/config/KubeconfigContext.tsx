@@ -28,6 +28,9 @@ import { readKubeconfigs, requestAppState } from '@/core/app-state-access';
 import { ApplyClusterWorkspace } from '@/core/backend-api';
 import { clusterWorkspaceStore } from '@/core/cluster-workspace/clusterWorkspaceStore';
 import { eventBus } from '@/core/events';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
+import { rendererPage } from '@/core/panel-windows/useRendererReadiness';
+import { confirmWorkspaceMembership } from '@/core/panel-windows/workspaceCheckpoint';
 import { refreshOrchestrator } from '@/core/refresh';
 import { clusterReadiness } from '@/core/refresh/clusterReadiness';
 import { getWindowIdentity } from '@/core/window-identity';
@@ -337,6 +340,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         return clusterWorkspaceStore.reconcileCommand(
           () =>
             ApplyClusterWorkspace({
+              page: rendererPage,
               windowId: getWindowIdentity(),
               selectedKubeconfigs: [],
               updateSelectedKubeconfigs: false,
@@ -435,6 +439,20 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     committedSelectionsRef.current = selections;
     committedActiveRef.current = activeSelection;
     setCommittedSelectedKubeconfigs(selections);
+    // Only confirmed membership can retire a route. A discovery failure and a
+    // tab hidden for a pending close leave the recovered navigation intact.
+    confirmWorkspaceMembership(
+      new Map(
+        selections.map((selection) => [
+          selection,
+          resolveClusterMeta(selection, knownKubeconfigsRef.current).id,
+        ])
+      )
+    );
+    workspaceViews.reconcileSelection(
+      selectedClusterIdsFor(selections, knownKubeconfigsRef.current),
+      resolveClusterMeta(activeSelection, knownKubeconfigsRef.current).id
+    );
   }, []);
 
   const activateSelection = useCallback(
@@ -446,6 +464,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       setSelectedKubeconfigState(config);
       if (!config || committedSelectionsRef.current.includes(config)) {
         committedActiveRef.current = config;
+        workspaceViews.selectCluster(resolveClusterMeta(config, knownKubeconfigsRef.current).id);
         reportClusterInView(config, clusterWorkspaceStore.getSnapshot().visibleClusterId);
       }
     },
@@ -455,7 +474,17 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
   const hydrateSelection = useCallback(
     (selections: string[]) => {
       const normalized = normalizeSelections(selections);
-      const active = retainedActiveSelection(normalized, selectedKubeconfigRef.current);
+      // The last active tab can be hidden behind Global, where the native
+      // visible cluster is intentionally empty. Match only a confirmed ID.
+      const { activeClusterId } = workspaceViews.getSnapshot();
+      const preferred =
+        selectedKubeconfigRef.current ||
+        (activeClusterId &&
+          normalized.find(
+            (selection) =>
+              resolveClusterMeta(selection, knownKubeconfigsRef.current).id === activeClusterId
+          ));
+      const active = retainedActiveSelection(normalized, preferred ?? '');
       applyVisibleSelection(normalized, active);
       applyCommittedSelection(normalized, active);
       const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
@@ -598,6 +627,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
           clusterWorkspaceStore.reconcileCommand(
             () =>
               ApplyClusterWorkspace({
+                page: rendererPage,
                 windowId: getWindowIdentity(),
                 selectedKubeconfigs: plan.normalizedSelections,
                 updateSelectedKubeconfigs: true,

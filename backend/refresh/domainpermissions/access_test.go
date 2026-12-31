@@ -234,3 +234,31 @@ func TestBestPracticesUnconfirmedPartitionPreventsFalseDomainDenial(t *testing.T
 	_, err := NewRuntimeAccess().Check(t.Context(), "cluster-best-practices", checker)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
+
+func TestRelationshipInputsRequireAGrantInTheSameNamespace(t *testing.T) {
+	for _, tt := range []struct{ domain, primary, group, related string }{
+		{"namespace-network", "services", "discovery.k8s.io", "endpointslices"},
+		{"namespace-workloads", "deployments", "autoscaling", "horizontalpodautoscalers"},
+	} {
+		t.Run(tt.domain, func(t *testing.T) {
+			checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+				return resource == tt.primary || resource == tt.related && (ns == "dev" || verb == "list"), nil
+			})
+			checker.SetScope([]string{"dev", "prod"}, func(_, _ string) bool { return true })
+			access, err := NewRuntimeAccess().Check(t.Context(), tt.domain, checker)
+			require.NoError(t, err)
+			require.True(t, access.Allowed)
+			require.True(t, access.AllowedResources.AllowsInNamespace(tt.group, tt.related, "dev"))
+			require.False(t, access.AllowedResources.AllowsInNamespace(tt.group, tt.related, "prod"))
+		})
+	}
+}
+
+func TestAutoscalerAccessAloneDoesNotOpenTheWorkloadsTable(t *testing.T) {
+	checker := permissions.NewCheckerWithReview("cluster-a", 0, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+		return resource == "horizontalpodautoscalers", nil
+	})
+	decision, err := NewRuntimeAccess().Check(t.Context(), "namespace-workloads", checker)
+	require.NoError(t, err)
+	require.False(t, decision.Allowed)
+}

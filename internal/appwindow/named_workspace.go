@@ -22,6 +22,7 @@ type namedWorkspaceCapture struct {
 type namedWorkspaceCaptureReply struct {
 	window string
 	view   panelwindow.NamedWorkspaceAppView
+	cursor panelwindow.WorkspaceCursor
 	err    error
 }
 
@@ -38,7 +39,7 @@ func (r *Registry) CaptureNamedWorkspace(ctx context.Context, source string) (pa
 	if !slices.Equal(participants, r.readyWorkspaceNames()) || r.clusterViewMoving() {
 		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("wait for all windows to finish opening or moving before saving")
 	}
-	if _, err := r.workspace.WorkspaceCaptureRevision(); err != nil {
+	if _, err := r.workspace.LogicalCaptureRevision(); err != nil {
 		return panelwindow.NamedWorkspace{}, err
 	}
 	capture, err := r.beginNamedWorkspaceCapture(participants)
@@ -79,21 +80,21 @@ func (r *Registry) endNamedWorkspaceCapture() {
 	r.workspaceCapture = nil
 }
 
-func (r *Registry) requestNamedWorkspaceCapture(ctx context.Context, capture *namedWorkspaceCapture, windows []string) (map[string]panelwindow.NamedWorkspaceAppView, error) {
+func (r *Registry) requestNamedWorkspaceCapture(ctx context.Context, capture *namedWorkspaceCapture, windows []string) (map[string]namedWorkspaceCaptureReply, error) {
 	for _, window := range windows {
 		request := panelwindow.NamedWorkspaceCaptureRequest{ID: capture.id, WindowName: window}
 		if !r.emitWindowEvent(window, panelwindow.NamedWorkspaceCaptureRequested, request) {
 			return nil, fmt.Errorf("could not capture window %q", window)
 		}
 	}
-	views := make(map[string]panelwindow.NamedWorkspaceAppView, len(windows))
+	views := make(map[string]namedWorkspaceCaptureReply, len(windows))
 	for range windows {
 		select {
 		case reply := <-capture.replies:
 			if reply.err != nil {
 				return nil, fmt.Errorf("capture window %q: %w", reply.window, reply.err)
 			}
-			views[reply.window] = reply.view
+			views[reply.window] = reply
 		case <-ctx.Done():
 			return nil, fmt.Errorf("waiting for windows to capture workspace: %w", ctx.Err())
 		}
@@ -129,7 +130,7 @@ func (r *Registry) failCaptureOfClosedWindow(name string) {
 
 // SubmitNamedWorkspaceCapture is a window's one reply to a capture request: its
 // view, or the reason it could not report one.
-func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwindow.NamedWorkspaceAppView, failure string) error {
+func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwindow.NamedWorkspaceAppView, failure string, cursor panelwindow.WorkspaceCursor) error {
 	r.workspaceCaptureMu.Lock()
 	defer r.workspaceCaptureMu.Unlock()
 	capture := r.workspaceCapture
@@ -137,7 +138,7 @@ func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwind
 		return fmt.Errorf("window %q has no matching capture request", window)
 	}
 	delete(capture.waiting, window)
-	reply := namedWorkspaceCaptureReply{window: window, view: view}
+	reply := namedWorkspaceCaptureReply{window: window, view: view, cursor: cursor}
 	if failure != "" {
 		reply.err = errors.New(failure)
 	}
@@ -145,8 +146,8 @@ func (r *Registry) SubmitNamedWorkspaceCapture(window, id string, view panelwind
 	return nil
 }
 
-func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[string]panelwindow.NamedWorkspaceAppView) (panelwindow.NamedWorkspace, error) {
-	revision, err := r.workspace.WorkspaceCaptureRevision()
+func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[string]namedWorkspaceCaptureReply) (panelwindow.NamedWorkspace, error) {
+	revision, err := r.workspace.LogicalCaptureRevision()
 	if err != nil {
 		return panelwindow.NamedWorkspace{}, err
 	}
@@ -157,12 +158,12 @@ func (r *Registry) assembleNamedWorkspace(apps, panels []string, views map[strin
 	if !slices.Equal(apps, r.lifecycle.Names()) || !slices.Equal(panels, r.panels.Names("")) {
 		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("windows changed during workspace capture")
 	}
-	finalRevision, err := r.workspace.WorkspaceCaptureRevision()
+	finalRevision, err := r.workspace.LogicalCaptureRevision()
 	if err != nil {
 		return panelwindow.NamedWorkspace{}, err
 	}
 	if revision != finalRevision {
-		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("panels changed during workspace capture")
+		return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict("workspace changed during capture")
 	}
 	workspace.ClusterLabels = r.savedClusterLabels(workspace)
 	return workspace, nil
@@ -181,17 +182,21 @@ func (r *Registry) savedClusterLabels(workspace panelwindow.NamedWorkspace) map[
 	return labels
 }
 
-func (r *Registry) readNamedWorkspaceWindows(apps, panels []string, views map[string]panelwindow.NamedWorkspaceAppView) (panelwindow.NamedWorkspace, error) {
+func (r *Registry) readNamedWorkspaceWindows(apps, panels []string, views map[string]namedWorkspaceCaptureReply) (panelwindow.NamedWorkspace, error) {
 	workspace := panelwindow.NamedWorkspace{SchemaVersion: panelwindow.NamedWorkspaceSchemaVersion}
 	for _, name := range apps {
 		geometry, err := r.namedWorkspaceGeometry(name, appWindowMinWidth, appWindowMinHeight)
 		if err != nil {
 			return panelwindow.NamedWorkspace{}, err
 		}
-		if err := r.checkNamedWorkspaceAppView(name, views[name]); err != nil {
+		reply := views[name]
+		if reply.cursor != r.workspace.WorkspaceCursor(name) {
+			return panelwindow.NamedWorkspace{}, panelwindow.WorkspaceConflict(fmt.Sprintf("view changed in window %q during capture", name))
+		}
+		if err := r.checkNamedWorkspaceAppView(name, reply.view); err != nil {
 			return panelwindow.NamedWorkspace{}, err
 		}
-		workspace.AppWindows = append(workspace.AppWindows, panelwindow.NamedWorkspaceAppWindow{Geometry: geometry, NamedWorkspaceAppView: views[name]})
+		workspace.AppWindows = append(workspace.AppWindows, panelwindow.NamedWorkspaceAppWindow{Geometry: geometry, NamedWorkspaceAppView: reply.view})
 	}
 	for _, name := range panels {
 		window, err := r.captureNamedPanelWindow(name)

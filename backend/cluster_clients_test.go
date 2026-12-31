@@ -12,11 +12,80 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/authstate"
+	"github.com/luxury-yacht/app/backend/internal/lifecycle"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 )
+
+// A selection's signal closes before Go necessarily gets to run the goroutine
+// that propagates its cancellation to a child operation.
+type heldSelectionCancellation struct {
+	context.Context
+	release <-chan struct{}
+}
+
+func (c heldSelectionCancellation) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(c.Context, func() {
+		<-c.release
+		f()
+	})
+}
+
+func TestRemovedSelectionCannotInstallBeforeCancellationReachesClientBuilder(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, "http://127.0.0.1"), Context: "test-context"}
+	task := clusterClientCreateTask{selection: selection, meta: clusterMetaForSelection(selection)}
+	done, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	parent := heldSelectionCancellation{Context: lifecycle.Context(done), release: release}
+	err := runtime.createClusterClient(parent, task, func(opCtx context.Context, _ kubeconfigReading, meta ClusterMeta) (*clusterClients, error) {
+		close(done)
+		require.ErrorIs(t, parent.Err(), context.Canceled)
+		require.NoError(t, opCtx.Err())
+		return &clusterClients{meta: meta}, nil
+	})
+	require.NoError(t, err)
+	require.Nil(t, runtime.clusterClientsForID(task.meta.ID))
+}
+
+func TestAuthFailureDuringGatewayDiscoveryUsesSelectedKubeconfigProbe(t *testing.T) {
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	settled := make(chan authstate.State, 1)
+	manager := authstate.New(authstate.Config{
+		MaxAttempts:     1,
+		BackoffSchedule: []time.Duration{0},
+		OnStateChange: func(state authstate.State, _ authstate.FailureDiagnostic) {
+			if state == authstate.StateInvalid || state == authstate.StateValid {
+				settled <- state
+			}
+		},
+	})
+	defer manager.Shutdown()
+
+	// A concurrent request can fail while the replacement clients are still
+	// discovering resources. Hold discovery open until the first probe settles.
+	observed := make(chan authstate.State, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api" {
+			manager.ReportFailure("expired credentials")
+			select {
+			case verdict := <-settled:
+				observed <- verdict
+			case <-time.After(2 * time.Second):
+				t.Error("recovery did not settle during discovery")
+			}
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	selection := kubeconfigSelection{Path: writeTestKubeconfig(t, server.URL), Context: "test-context"}
+	_, err := runtime.buildClusterClientsWithManager(context.Background(), readKubeconfig(selection), clusterMetaForSelection(selection), manager)
+	require.NoError(t, err)
+	require.Len(t, observed, 1)
+	require.Equal(t, authstate.StateInvalid, <-observed)
+}
 
 // writeTestKubeconfig writes a kubeconfig pointing at the given server URL and
 // returns its path. The context is named "test-context".

@@ -85,7 +85,8 @@ describe('reconcileByUID', () => {
     const result = reconcileByUID(current, incoming);
 
     expect(result.changed).toBe(true);
-    expect(result.nextItems[0]).toBe(incoming[0]);
+    expect(result.nextItems[0]).toEqual(incoming[0]);
+    expect(incoming[0].ref).not.toBe(current[0].ref);
     expect(result.nextItems[0].ref).toBe(current[0].ref);
   });
 

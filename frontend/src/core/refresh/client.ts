@@ -108,7 +108,7 @@ const pollManualRefreshJob = async (
   );
 };
 
-const waitForManualRefresh = async (
+export const waitForManualRefresh = async (
   domain: RefreshDomain,
   scope: string,
   signal?: AbortSignal,

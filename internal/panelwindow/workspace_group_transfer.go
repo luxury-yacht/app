@@ -103,6 +103,10 @@ func (d *WorkspaceDirectory) BeginViewTransfer(transferID, source, target, clust
 		keys = append(keys, key)
 	}
 	d.recordTransferLocked(transferID, keys)
+	if d.viewMoves == nil {
+		d.viewMoves = make(map[string]viewMove)
+	}
+	d.viewMoves[transferID] = viewMove{source, target, clusterID}
 	d.revision++
 	return viewGroups(clusterID, moving), nil
 }
@@ -236,11 +240,15 @@ func (d *WorkspaceDirectory) validateGroupTransferSourceLocked(source string, ne
 func (d *WorkspaceDirectory) CommitGroupTransfer(transferID string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.commitGroupTransferLocked(transferID)
+}
+func (d *WorkspaceDirectory) commitGroupTransferLocked(transferID string) error {
 	keys, pending := d.transfers[transferID]
 	if !pending {
 		return fmt.Errorf("panel group transfer %q is no longer pending", transferID)
 	}
 	delete(d.transfers, transferID)
+	delete(d.viewMoves, transferID)
 	next := make(map[workspacePanelKey]WorkspacePanel, len(keys))
 	for _, key := range keys {
 		panel := d.panels[key]
@@ -298,6 +306,7 @@ func (d *WorkspaceDirectory) CancelGroupTransfer(transferID string) bool {
 		return false
 	}
 	delete(d.transfers, transferID)
+	delete(d.viewMoves, transferID)
 	for _, key := range keys {
 		panel := d.panels[key]
 		panel.Transfer = PanelTransfer{}
@@ -321,6 +330,7 @@ func (d *WorkspaceDirectory) leaveTransferLocked(key workspacePanelKey) {
 	}
 	if len(remaining) == 0 {
 		delete(d.transfers, transferID)
+		delete(d.viewMoves, transferID)
 		return
 	}
 	d.transfers[transferID] = remaining

@@ -265,7 +265,8 @@ const (
 )
 
 type WorkspaceDescriptor struct {
-	WindowName string `json:"windowName"`
+	State      *WorkspaceRevision `json:"state,omitempty"`
+	WindowName string             `json:"windowName"`
 }
 
 type NativeDescriptor struct {

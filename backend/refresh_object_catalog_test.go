@@ -112,15 +112,15 @@ func catalogLifecycleTestApp(t *testing.T, tier system.ResourceTier, cooled bool
 		return true, nil
 	})
 	grants := refreshpermissions.NewGrants(checker)
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:                ClusterMeta{ID: clusterID, Name: "Cluster A"},
 		kubeconfigPath:      "/p/a",
 		kubeconfigContext:   "context-a",
 		client:              kubeClient,
 		apiextensionsClient: apiExtensionsClient,
 		dynamicClient:       fake.NewSimpleDynamicClient(runtime.NewScheme()),
-	}
+	})
 	subsystem := &system.Subsystem{
 		PermissionGrants: grants,
 		IngestManager: ingest.NewIngestManager(
@@ -521,27 +521,16 @@ func TestMergeCatalogHealthFillsOnlyMissingTelemetry(t *testing.T) {
 	require.Equal(t, 4, diag.FailedResources)
 }
 
-func TestSnapshotObjectCatalogEntriesSortsByClusterID(t *testing.T) {
+func TestSnapshotObjectCatalogEntriesSortsLiveCatalogsByClusterID(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	entryA := &objectCatalogEntry{meta: ClusterMeta{ID: "cluster-a"}}
 	entryB := &objectCatalogEntry{meta: ClusterMeta{ID: "cluster-b"}}
 
-	app.Refresh.objectCatalogEntries = map[string]*objectCatalogEntry{
-		"b":   entryB,
-		"a":   entryA,
-		"nil": nil,
-	}
-
-	entries := app.Refresh.snapshotObjectCatalogEntries()
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 entries, got %d", len(entries))
-	}
-	if entries[0] != entryA || entries[1] != entryB {
-		t.Fatalf("expected sorted entries, got %#v", entries)
-	}
-	if entries[2] != nil {
-		t.Fatalf("expected nil entry at the end")
-	}
+	app.Refresh.storeObjectCatalogEntry(entryB.meta.ID, entryB)
+	app.Refresh.storeObjectCatalogEntry(entryA.meta.ID, entryA)
+	// A connecting cluster has no catalog to list.
+	app.ClusterRuntime.sessions.seedClient("connecting", &clusterClients{})
+	require.Equal(t, []*objectCatalogEntry{entryA, entryB}, app.Refresh.snapshotObjectCatalogEntries())
 }
 
 func TestCatalogNamespaceGroupsFiltersAndMapsNamespaces(t *testing.T) {
@@ -550,7 +539,7 @@ func TestCatalogNamespaceGroupsFiltersAndMapsNamespaces(t *testing.T) {
 	withNamespaces := objectcatalog.NewService(objectcatalog.Dependencies{}, nil)
 	setCatalogServiceNamespaces(t, withNamespaces, []string{"default", "kube-system"})
 
-	app.Refresh.objectCatalogEntries = map[string]*objectCatalogEntry{
+	app.Refresh.resourceProjection.sessions.seedCatalogs(map[string]*objectCatalogEntry{
 		"cluster-a": {
 			service: withNamespaces,
 			meta: ClusterMeta{
@@ -573,7 +562,7 @@ func TestCatalogNamespaceGroupsFiltersAndMapsNamespaces(t *testing.T) {
 			},
 		},
 		"cluster-d": nil,
-	}
+	})
 
 	groups := app.Refresh.catalogNamespaceGroups()
 	if len(groups) != 1 {
@@ -775,10 +764,10 @@ func TestHydrateCatalogCustomRowsFetchesOnlyCurrentPageRows(t *testing.T) {
 	gvrObject.SetAnnotations(map[string]string{"owner": "platform"})
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:          ClusterMeta{ID: clusterID, Name: "Cluster B"},
 		dynamicClient: fake.NewSimpleDynamicClient(runtime.NewScheme(), gvrObject),
-	}
+	})
 
 	rows, err := app.Resources.HydrateCatalogCustomRows(clusterID, []snapshot.ResourceQueryRow{
 		{
@@ -818,10 +807,10 @@ func TestHydrateCatalogCustomRowsFetchesOnlyCurrentPageRows(t *testing.T) {
 func TestHydrateCatalogCustomRowsReportsCanceledContext(t *testing.T) {
 	clusterID := "cluster-b"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:          ClusterMeta{ID: clusterID, Name: "Cluster B"},
 		dynamicClient: fake.NewSimpleDynamicClient(runtime.NewScheme()),
-	}
+	})
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	setTestAppRuntimeReady(t, app.Lifecycle, canceled)
@@ -871,10 +860,10 @@ func TestHydrateCatalogCustomRowsKeepsPageOnRowFailure(t *testing.T) {
 
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients[clusterID] = &clusterClients{
+	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:          ClusterMeta{ID: clusterID, Name: "Cluster B"},
 		dynamicClient: dynamicClient,
-	}
+	})
 
 	rows, err := app.Resources.HydrateCatalogCustomRows(clusterID, []snapshot.ResourceQueryRow{
 		{
@@ -942,12 +931,12 @@ func TestCatalogNamespaceGroupsServesConfiguredScope(t *testing.T) {
 		t.Fatalf("set scope: %v", err)
 	}
 
-	app.Refresh.objectCatalogEntries = map[string]*objectCatalogEntry{
+	app.Refresh.resourceProjection.sessions.seedCatalogs(map[string]*objectCatalogEntry{
 		"cluster-a": {
 			service: objectcatalog.NewService(objectcatalog.Dependencies{}, nil),
 			meta:    ClusterMeta{ID: "cluster-a", Name: "Cluster A"},
 		},
-	}
+	})
 
 	groups := app.Refresh.catalogNamespaceGroups()
 	if len(groups) != 1 {

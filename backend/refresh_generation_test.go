@@ -27,9 +27,9 @@ func TestPermissionReplacementReportsRepeatedBuildFailureOnce(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	reporter := &recordingErrorReporter{}
 	app.Refresh.logger = NewLogger(100, reporter)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		"cluster-a": {meta: ClusterMeta{ID: "cluster-a"}, kubeconfigPath: "/missing/config"},
-	}
+	})
 	runtime := &failingPermissionRebuildRuntime{refreshClusterRuntime: app.ClusterRuntime, err: errors.New("client construction failed")}
 	app.Refresh.clusterRuntime = runtime
 	previous := &system.Subsystem{}
@@ -44,7 +44,7 @@ func TestPermissionReplacementReportsRepeatedBuildFailureOnce(t *testing.T) {
 	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-a", previous, failures)
 	require.Len(t, app.Refresh.logger.GetEntries(), 2, "changed failures must remain visible")
 
-	app.ClusterRuntime.clusterClients["cluster-b"] = &clusterClients{meta: ClusterMeta{ID: "cluster-b"}, kubeconfigPath: "/missing/config"}
+	app.ClusterRuntime.sessions.seedClient("cluster-b", &clusterClients{meta: ClusterMeta{ID: "cluster-b"}, kubeconfigPath: "/missing/config"})
 	other := &system.Subsystem{}
 	app.Refresh.setRefreshSubsystem("cluster-b", other)
 	app.Refresh.replaceOutdatedGeneration(context.Background(), "cluster-b", other, &clusterRebuildFailures{})
@@ -307,7 +307,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 			app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
 			oldClients := &clusterClients{meta: ClusterMeta{ID: clusterID}, kubeconfigPath: "/test/config"}
 			newClients := &clusterClients{meta: oldClients.meta, kubeconfigPath: oldClients.kubeconfigPath}
-			app.ClusterRuntime.clusterClients = map[string]*clusterClients{clusterID: oldClients}
+			app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{clusterID: oldClients})
 			app.Refresh.clusterRuntime = &failingPermissionRebuildRuntime{refreshClusterRuntime: app.ClusterRuntime, clients: newClients}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

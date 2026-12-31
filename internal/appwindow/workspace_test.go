@@ -144,12 +144,12 @@ func TestPanelTabMovesBetweenTwoAppViewsAfterTargetAcknowledgement(t *testing.T)
 	require.NoError(t, registry.AcceptPanelTabTransfer(source, request.TransferID))
 	require.Contains(t, events, target+":"+panelwindow.WorkspaceChangedEventName)
 	require.Equal(t, source, registry.workspace.Snapshot("cluster-1").Panels[0].Location.WindowName)
-	require.NoError(t, registry.PublishDockedPanels(target, []panelwindow.WorkspaceGroup{{ClusterID: "cluster-1", GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}))
+	require.NoError(t, publishDockedForTest(registry, target, []panelwindow.WorkspaceGroup{{ClusterID: "cluster-1", GroupID: "bottom", Tabs: []panelwindow.TabSnapshot{tab}, ActivePanelID: tab.PanelID}}))
 	require.Equal(t, source, registry.workspace.Snapshot("cluster-1").Panels[0].Location.WindowName, "publication alone does not move it")
 	require.NoError(t, registry.AcknowledgePanelTransfer(target, request.TransferID, true))
 	require.Equal(t, target, registry.workspace.Snapshot("cluster-1").Panels[0].Location.WindowName)
 	require.Contains(t, events, source+":"+panelwindow.TabTransferCommittedEventName)
-	require.NoError(t, registry.PublishDockedPanels(source, nil))
+	require.NoError(t, publishDockedForTest(registry, source, nil))
 	require.Len(t, registry.workspace.Snapshot("cluster-1").Panels, 1)
 }
 
@@ -168,7 +168,7 @@ func TestWholePanelDockKeepsSourceUntilAcknowledgementAfterTargetPublication(t *
 	snapshot.TransferID = "dock-after-publish"
 	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(target, 0))
 	require.NoError(t, registry.BeginPanelWindowDock(native.WindowName, "right", snapshot))
-	require.NoError(t, registry.PublishDockedPanels(target, []panelwindow.WorkspaceGroup{{ClusterID: snapshot.ClusterID, GroupID: "right", Tabs: snapshot.Tabs, ActivePanelID: snapshot.ActivePanelID}}))
+	require.NoError(t, publishDockedForTest(registry, target, []panelwindow.WorkspaceGroup{{ClusterID: snapshot.ClusterID, GroupID: "right", Tabs: snapshot.Tabs, ActivePanelID: snapshot.ActivePanelID}}))
 	require.Equal(t, native.WindowName, registry.workspace.Snapshot(snapshot.ClusterID).Panels[0].Location.WindowName)
 	require.NoError(t, registry.AcknowledgePanelTransfer(target, snapshot.TransferID, true))
 	require.Equal(t, target, registry.workspace.Snapshot(snapshot.ClusterID).Panels[0].Location.WindowName)

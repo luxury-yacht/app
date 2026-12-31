@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	eventres "github.com/luxury-yacht/app/backend/resources/events"
@@ -24,6 +25,8 @@ var (
 	EventGVR = eventres.Identity.GVR()
 	EventGVK = schema.GroupVersionKind{Group: eventres.Identity.Group, Version: eventres.Identity.Version, Kind: eventres.Identity.Kind}
 )
+
+var eventObservation = observation.Declare[*EventFact]()
 
 // EventFact is the slim part of a stored Event: what its readers show that
 // the catalog Summary does not carry. The involved object, Reason, and Message
@@ -87,9 +90,8 @@ func (f *EventFact) involvedObject() corev1.ObjectReference {
 	}
 }
 
-// NewEventIngestProjector returns the ProjectFunc for the owned events
-// reflector: the Events table row as the Table half, the catalog Summary, and
-// the slim fact as the Aggregate half.
+// NewEventIngestProjector reduces Events to the table row, catalog
+// summary and the compact EventFact shared by cross-object views.
 func NewEventIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 	record := newEventRecordProjector(meta.ClusterID)
 	return func(obj interface{}) (interface{}, error) {
@@ -98,7 +100,7 @@ func NewEventIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 			return nil, workloadProjectionError("ingest: event projector received a non-Event object")
 		}
 		projected := record(event)
-		return ingest.Bundle{Table: projectEventRow(meta, event), Catalog: projected.summary, Aggregate: projected.fact}, nil
+		return ingest.Bundle{Table: projectEventRow(meta, event), Catalog: projected.summary, Facts: eventObservation.Store(projected.fact)}, nil
 	}
 }
 
@@ -140,7 +142,7 @@ func visitStoredEvents(events eventStore, visit func(bundle ingest.Bundle, fact 
 		if !ok {
 			continue
 		}
-		if fact, ok := bundle.Aggregate.(*EventFact); ok && fact != nil {
+		if fact, ok := eventObservation.Read(bundle.Facts); ok && fact != nil {
 			visit(bundle, fact)
 		}
 	}

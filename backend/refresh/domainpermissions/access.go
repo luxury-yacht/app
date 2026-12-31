@@ -210,7 +210,7 @@ func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, poli
 		anyAllowed = anyAllowed || allowed
 		allAllowed = allAllowed && allowed
 	}
-	recordOptionalResources(ctx, checker, policy.Optional, allowedResources)
+	recordOptionalResources(ctx, checker, policy, allowedResources)
 	switch policy.Mode {
 	case ModeOptional:
 		return allowedResources, true, nil
@@ -262,8 +262,13 @@ func (a AllowedResources) recordPartitions(key string, parts map[string]permissi
 // recordOptionalResources adds each optional resource's decision without
 // letting it deny the domain: a check the cluster could not evaluate counts as
 // not allowed, so the domain still loads and reports that source as missing.
-func recordOptionalResources(ctx context.Context, checker *permissions.Checker, optional []permissions.ResourceRequirement, allowedResources AllowedResources) {
-	for _, req := range optional {
+func recordOptionalResources(ctx context.Context, checker *permissions.Checker, policy Policy, allowedResources AllowedResources) {
+	for _, req := range policy.Optional {
+		if policy.TrackPartitions {
+			allowed, _ := allowedResources.check(ctx, checker, req, true)
+			allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = allowed
+			continue
+		}
 		decision, err := checker.Can(ctx, req.Group, req.Resource, req.Verb)
 		allowedResources[permissions.ResourceKey(req.Group, req.Resource)] = err == nil && decision.Allowed
 	}

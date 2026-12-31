@@ -2,6 +2,7 @@ package streammux
 
 import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
 
@@ -9,10 +10,14 @@ import (
 type MessageType string
 
 const (
-	MessageTypeRequest   MessageType = "REQUEST"
+	MessageTypeWatch     MessageType = "WATCH"
+	MessageTypePending   MessageType = "PENDING"
+	MessageTypeResult    MessageType = "RESULT"
+	MessageTypeRefresh   MessageType = "REFRESH"
 	MessageTypeCancel    MessageType = "CANCEL"
 	MessageTypeAck       MessageType = "ACK"
 	MessageTypeError     MessageType = "ERROR"
+	MessageTypePoll      MessageType = "POLL"
 	MessageTypeHeartbeat MessageType = "HEARTBEAT"
 	MessageTypeReset     MessageType = "RESET"
 	MessageTypeComplete  MessageType = "COMPLETE"
@@ -46,7 +51,7 @@ const (
 
 // Signal is the public outcome a doorbell frame carries, formalizing the
 // internal MessageType: "changed" means refetch if this source affects the
-// query, "reset" means the resume position was lost so re-snapshot, and "error"
+// query, "reset" means the subscriber missed a change, and "error"
 // feeds the terminal-error/diagnostics path.
 type Signal string
 
@@ -58,25 +63,23 @@ const (
 
 // ClientMessage is the request envelope sent from named-stream clients.
 type ClientMessage struct {
-	Type            MessageType `json:"type"`
-	ClusterID       string      `json:"clusterId,omitempty"`
-	Domain          string      `json:"domain,omitempty"`
-	Scope           string      `json:"scope,omitempty"`
-	ResourceVersion string      `json:"resourceVersion,omitempty"`
-	ResumeToken     string      `json:"resumeToken,omitempty"`
+	Type          MessageType `json:"type"`
+	QueryID       string      `json:"queryId"`
+	ClusterID     string      `json:"clusterId"`
+	Domain        string      `json:"domain"`
+	Scope         string      `json:"scope"`
+	CorrelationID string      `json:"correlationId,omitempty"`
+	ChangesOnly   bool        `json:"changesOnly,omitempty"`
+	Fresh         bool        `json:"fresh,omitempty"`
 }
 
 // ServerMessage is the envelope sent back to named-stream clients.
 //
-// The envelope carries only a change SIGNAL, never a projected row: every
-// streamed table is query-backed, so the visible page is fetched over HTTP and
-// the subscription exists only to learn WHEN to refetch. A changed object's
-// identity travels through Ref (the previous top-level identity fields —
-// UID/Name/Namespace/Kind/APIGroup/APIVersion — were removed; consumers must
-// read identity from Ref). ClusterID and ClusterName stay on the envelope as
-// routing metadata that applies to every message type (including control
-// messages without a Ref).
+// A result replaces the entire subscribed page. Internal changes carry no data.
 type ServerMessage struct {
+	CorrelationID   string                     `json:"correlationId,omitempty"`
+	QueryID         string                     `json:"queryId,omitempty"`
+	Result          *refresh.Snapshot          `json:"result,omitempty"`
 	Type            MessageType                `json:"type"`
 	ClusterID       string                     `json:"clusterId,omitempty"`
 	ClusterName     string                     `json:"clusterName,omitempty"`
@@ -98,5 +101,6 @@ type Subscription struct {
 	Scope   string
 	Updates <-chan ServerMessage
 	Drops   <-chan DropReason
+	Refresh func()
 	Cancel  func()
 }

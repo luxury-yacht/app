@@ -16,11 +16,9 @@ func TestCapturedStderrIsLoggedWhileAnotherClusterAuthIsInvalid(t *testing.T) {
 	fixture := newClusterRuntimeTestFixture(t)
 	manager := authstate.New(authstate.Config{MaxAttempts: 0})
 	manager.ReportFailure("expired credentials")
-	fixture.ClusterRuntime.clusterClientsMu.Lock()
-	fixture.ClusterRuntime.setClusterClientLocked("broken", &clusterClients{
+	fixture.ClusterRuntime.sessions.seedClient("broken", &clusterClients{
 		meta: ClusterMeta{ID: "broken", Name: "Broken"}, authManager: manager,
 	})
-	fixture.ClusterRuntime.clusterClientsMu.Unlock()
 
 	const line = `E1011 10:00:00.000001 1 reflector.go:569] "Failed to watch" err="secrets \"ci-token\" timed out"`
 	fixture.Lifecycle.logCapturedStderr("error", line)

@@ -3,6 +3,7 @@ package hpa
 import (
 	"strings"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 )
 
@@ -14,6 +15,8 @@ type ScaleTarget struct {
 	Kind       string
 	Name       string
 }
+
+var TargetObservation = observation.Declare[ScaleTarget]()
 
 // BuildScaleTarget projects an HPA's scale target.
 func BuildScaleTarget(h *autoscalingv2.HorizontalPodAutoscaler) ScaleTarget {

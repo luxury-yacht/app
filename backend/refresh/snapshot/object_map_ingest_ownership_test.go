@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ func TestObjectMapHPAEnrichmentDoesNotMutateRetainedIngestFacts(t *testing.T) {
 	builder := newObjectMapTestBuilder(t, fake.NewSimpleClientset(deployment, hpa))
 	// The graph may see an intake row before the independently published catalog.
 	builder.catalogService = nil
-	stored := builder.ingest.(*fakeObjectMapIngestSource).rows[DeploymentGVR][0].(objectmapnode.Node)
+	stored := builder.ingest.(*fakeObjectMapIngestSource).rows[DeploymentGVR][0]
 	require.NotNil(t, stored.ActionFacts)
 	require.Nil(t, stored.ActionFacts.HPAManaged)
 	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})

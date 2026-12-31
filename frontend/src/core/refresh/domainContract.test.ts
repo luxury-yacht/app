@@ -45,13 +45,10 @@ type ContractDomain = {
   backend: {
     resourceStream: boolean;
   };
+  timing: { interval: number; timeout: number; periodic: boolean };
   frontend: {
     orchestrator: OrchestratorKind;
     diagnosticsStream: DiagnosticsStream | null;
-    timing: {
-      interval: number;
-      timeout: number;
-    };
     priority?: number;
     registrationOrder: number;
   };
@@ -215,8 +212,8 @@ describe('refresh domain contract', () => {
       if (entry.frontend.diagnosticsStream !== null) {
         expect(diagnosticsStreams.has(entry.frontend.diagnosticsStream)).toBe(true);
       }
-      expect(entry.frontend.timing.interval).toBeGreaterThan(0);
-      expect(entry.frontend.timing.timeout).toBeGreaterThan(0);
+      expect(entry.timing.interval).toBeGreaterThan(0);
+      expect(entry.timing.timeout).toBeGreaterThan(0);
     }
   });
 
@@ -261,19 +258,18 @@ describe('refresh domain contract', () => {
       const registration = registered.get(entry.domain);
       expect(registration).toBeDefined();
       // The orchestrator singleton carries the same streaming wiring.
-      expect(refreshOrchestrator.isStreamingDomain(entry.domain)).toBe(
-        entry.frontend.orchestrator !== 'snapshot'
-      );
+      expect(refreshOrchestrator.isStreamingDomain(entry.domain)).toBe(true);
       expect(descriptor.category).toBe(entry.category);
       expect(registration?.category).toBe(entry.category);
       expect(DOMAIN_STREAM_MAP[entry.domain]).toBe(entry.frontend.diagnosticsStream ?? undefined);
       expect(descriptor.diagnosticsStream).toBe(entry.frontend.diagnosticsStream ?? undefined);
-      expect(descriptor.timing).toEqual(entry.frontend.timing);
+      expect(descriptor.timing).toEqual(entry.timing);
       expect(descriptor.priority).toBe(entry.frontend.priority);
 
       switch (entry.frontend.orchestrator) {
         case 'snapshot':
-          expect(registration?.streaming).toBeUndefined();
+          expect(entry.frontend.diagnosticsStream).toBe('resources');
+          expect(registration?.streaming).toBeDefined();
           expect(resourceStreamDomains.has(entry.domain)).toBe(false);
           break;
         case 'doorbell-snapshot':
@@ -366,7 +362,7 @@ describe('refresh domain contract', () => {
     await refreshOrchestrator.refreshStreamingDomainOnce('catalog', streamed[0].scope);
     await app.settle();
     expect(app.streams.requests().slice(requestsBefore)).toEqual([
-      expect.objectContaining({ type: 'REQUEST', domain: 'catalog', clusterId: 'route-a' }),
+      expect.objectContaining({ type: 'REFRESH', domain: 'catalog', clusterId: 'route-a' }),
     ]);
     // Container logs have no one-shot mode: the stream is their only source,
     // so a one-shot refresh restarts it.
@@ -509,7 +505,7 @@ describe('refresh domain contract', () => {
           if (inventory.behaviorClass === 'catalog-snapshot') {
             expect(entry.domain).toBe('catalog-diff');
             expect(entry.frontend.orchestrator).toBe('snapshot');
-            expect(entry.frontend.diagnosticsStream).toBeNull();
+            expect(entry.frontend.diagnosticsStream).toBe('resources');
             expect(inventory.payloadOwner).toBe('backend/objectcatalog.Service');
             expect(inventory.cachePolicy).toBe('external-catalog-cache-with-merge');
             expect(inventory.streamSemantics).toEqual(['snapshot-replace']);
@@ -518,7 +514,7 @@ describe('refresh domain contract', () => {
           if (inventory.behaviorClass === 'event-snapshot') {
             expect(entry.domain).toBe('object-events');
             expect(entry.frontend.orchestrator).toBe('snapshot');
-            expect(entry.frontend.diagnosticsStream).toBeNull();
+            expect(entry.frontend.diagnosticsStream).toBe('resources');
             expect(inventory.payloadOwner).toBe('backend/refresh/snapshot.ObjectEventsBuilder');
             expect(inventory.cachePolicy).toBe('snapshot-cache');
             expect(inventory.streamSemantics).toEqual(['snapshot-replace']);

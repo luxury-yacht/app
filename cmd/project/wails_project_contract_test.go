@@ -44,11 +44,16 @@ func TestWailsBindingsUseInterfaces(t *testing.T) {
 
 func TestResourceBoundaryIsOwnedByResourceGateway(t *testing.T) {
 	runtimeSource := readTestFile(t, repositoryPath("backend", "app.go"))
+	engineSource := readTestFile(t, repositoryPath("backend", "engine.go"))
 	gatewaySource := readTestFile(t, repositoryPath("backend", "resource_gateway.go"))
 	mainSource := readDesktopStartupSource(t)
 
 	require.Contains(t, gatewaySource, "type ResourceGateway struct {")
-	require.Contains(t, runtimeSource, "Resources             *ResourceGateway")
+	require.Regexp(t, `Resources\s+\*ResourceGateway`, engineSource)
+	require.Regexp(t, `Resources:\s+resources`, engineSource)
+	require.NotRegexp(t, `Resources\s+\*ResourceGateway`, runtimeSource)
+	require.NotContains(t, runtimeSource, "newResourceGateway(")
+	require.Regexp(t, `type ApplicationRuntime struct \{\s+\*engineComponents\s`, runtimeSource)
 	require.Regexp(t, `Resources:\s+backendRuntime\.Resources`, mainSource)
 }
 
@@ -335,19 +340,35 @@ func TestOperationsCoordinatorOwnsLiveOperationState(t *testing.T) {
 
 func TestApplicationRuntimeComposesLeafOwners(t *testing.T) {
 	runtimeSource := strings.Join(strings.Fields(readTestFile(t, repositoryPath("backend", "app.go"))), " ")
+	engineSource := strings.Join(strings.Fields(readTestFile(t, repositoryPath("backend", "engine.go"))), " ")
+	require.Contains(t, runtimeSource, "engine := newEngine(")
+	require.Contains(t, runtimeSource, "engineComponents: engine,")
+	require.Contains(t, engineSource, "func OpenEngine(")
+	require.NotContains(t, engineSource, "github.com/wailsapp/")
+	for _, owner := range []string{
+		"Preferences *PreferencesService",
+		"Attention *ClusterAttentionService",
+		"NodeMaintenance *nodemaintenance.Store",
+		"ClusterRuntime *ClusterRuntimeManager",
+		"ClusterWorkspace *ClusterWorkspaceProjection",
+		"Refresh *RefreshCoordinator",
+		"Workspace *WorkspaceCoordinator",
+		"Operations *OperationsCoordinator",
+	} {
+		require.Contains(t, engineSource, owner)
+		require.NotContains(t, runtimeSource, owner)
+	}
 	for _, owner := range []string{
 		"DesktopShell *DesktopShell",
-		"Preferences *PreferencesService",
 		"Favorites *FavoritesService",
 		"UIState *UIStateStore",
 		"AppLogs *AppLogService",
 		"ErrorReporting *ErrorReportingService",
-		"Attention *ClusterAttentionService",
 		"Updates *UpdateCoordinator",
-		"NodeMaintenance *nodemaintenance.Store",
 		"DataManagement *DataManagementCoordinator",
 	} {
 		require.Contains(t, runtimeSource, owner)
+		require.NotContains(t, engineSource, owner)
 	}
 
 	mainSource := readDesktopStartupSource(t)

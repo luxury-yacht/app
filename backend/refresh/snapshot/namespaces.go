@@ -18,6 +18,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -164,8 +165,8 @@ type namespacePodIngestSource interface {
 	PermissionSkippedFor(gvr schema.GroupVersionResource) bool
 	partitionReadinessReporter
 	CatalogRows(gvr schema.GroupVersionResource) []interface{}
-	AggregateRows(gvr schema.GroupVersionResource) []interface{}
-	ObjectMapRows(gvr schema.GroupVersionResource) []interface{}
+	FactRows(gvr schema.GroupVersionResource) []observation.Value
+	RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node
 }
 
 // NamespaceSnapshot payload returned to clients.
@@ -654,8 +655,8 @@ func namespaceQuotaRollupsFromIngest(source namespacePodIngestSource) (map[strin
 	if state != NamespaceSignalAvailable {
 		return rollups, state
 	}
-	for _, row := range source.AggregateRows(ResourceQuotaGVR) {
-		aggregate, ok := row.(streamrows.ResourceQuotaAggregate)
+	for _, row := range source.FactRows(ResourceQuotaGVR) {
+		aggregate, ok := streamrows.QuotaObservation.Read(row)
 		if !ok || aggregate.Namespace == "" {
 			continue
 		}
@@ -826,7 +827,7 @@ func namespaceWorkloadRollupsFromIngest(ingest namespacePodIngestSource) namespa
 	} {
 		addNamespaceWorkloadObjectRollups(&rollups, ingest, gvr)
 	}
-	addNamespacePodRollups(&rollups, ingest.AggregateRows(PodGVR))
+	addNamespacePodRollups(&rollups, ingest.FactRows(PodGVR))
 	return rollups
 }
 
@@ -836,9 +837,8 @@ func addNamespaceWorkloadObjectRollups(rollups *namespaceWorkloadRollups, ingest
 			rollups.namespaces[summary.Ref.Namespace] = struct{}{}
 		}
 	}
-	for _, row := range ingest.ObjectMapRows(gvr) {
-		node, ok := row.(objectmapnode.Node)
-		if !ok || node.Namespace == "" || node.Status == nil {
+	for _, node := range ingest.RelationshipRows(gvr) {
+		if node == nil || node.Namespace == "" || node.Status == nil {
 			continue
 		}
 		if isUnhealthyStatusPresentation(node.Status.Presentation) {
@@ -847,9 +847,10 @@ func addNamespaceWorkloadObjectRollups(rollups *namespaceWorkloadRollups, ingest
 	}
 }
 
-func addNamespacePodRollups(rollups *namespaceWorkloadRollups, rows []interface{}) {
+func addNamespacePodRollups(rollups *namespaceWorkloadRollups, rows []observation.Value) {
 	for _, row := range rows {
-		agg, ok := row.(streamrows.PodAggregate)
+		facts, ok := streamrows.PodObservation.Read(row)
+		agg := facts.PodAggregate
 		if !ok || agg.Namespace == "" {
 			continue
 		}

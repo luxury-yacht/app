@@ -21,6 +21,7 @@ const coreNamespacesPermissionResource = "core/namespaces"
 
 // registrationDeps bundles dependencies needed to register refresh domains.
 type registrationDeps struct {
+	views            snapshot.RelationshipViews
 	registry         *domain.Registry      // Domain registry for managing domain lifecycles
 	permissionGrants *permissions.Grants   // List/watch checks the generation records
 	runtimePerms     *permissions.Checker  // The checker serve-time permission checks use
@@ -474,6 +475,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 					},
 					clusterMeta,
 					deps.ingestManager,
+					deps.views.ScaleTargets,
 					deps.bell,
 				)
 			},
@@ -519,6 +521,7 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 					allowed,
 					clusterMeta,
 					deps.ingestManager,
+					deps.views.ServiceEndpoints,
 					deps.bell,
 				)
 			},
@@ -670,6 +673,7 @@ func clusterAttentionRegistration(deps registrationDeps, access domainpermission
 				snapshot.ClusterMeta{ClusterID: deps.cfg.ClusterID, ClusterName: deps.cfg.ClusterName},
 				deps.ingestManager,
 				snapshot.ClusterAttentionOptions{
+					ServiceEndpoints:    deps.views.ServiceEndpoints,
 					IgnoreRules:         deps.cfg.AttentionIgnoreRules,
 					IgnoredObjectPruner: deps.cfg.AttentionIgnoredObjectPruner,
 					CatalogService:      deps.cfg.ObjectCatalogService,

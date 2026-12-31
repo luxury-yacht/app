@@ -112,7 +112,7 @@ type objectMapPermissionChecker interface {
 // partitions' availability. *ingest.IngestManager satisfies it.
 type objectMapRowsProvider interface {
 	partitionReadinessReporter
-	ObjectMapRows(gvr schema.GroupVersionResource) []interface{}
+	RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node
 }
 
 type objectMapBuilder struct {
@@ -356,13 +356,12 @@ func (idx *objectMapIndex) collectIngestNodes(identity resourcekind.Identity, so
 	if source == nil {
 		return
 	}
-	for _, raw := range source.ObjectMapRows(identity.GVR()) {
-		node, ok := raw.(objectmapnode.Node)
-		if !ok {
+	for _, node := range source.RelationshipRows(identity.GVR()) {
+		if node == nil {
 			continue
 		}
 		idx.addRecord(&objectMapRecord{
-			ref:               objectMapRefFromIngestNode(identity, node),
+			ref:               objectMapRefFromIngestNode(identity, *node),
 			creationTimestamp: node.CreationTimestamp,
 			status:            node.Status,
 			actionFacts:       node.ActionFacts,

@@ -15,9 +15,9 @@ export type DomainCategory = GeneratedRefreshDomainCategory;
 
 export type StreamTelemetryName = GeneratedRefreshDiagnosticsStream;
 
-// A domain's poll cadence: one read every `interval` ms after the last one
-// settles, each read bounded by `timeout` seconds.
+// Shared lease cadence in milliseconds and request deadline in seconds.
 export interface RefreshTiming {
+  periodic: boolean;
   interval: number;
   timeout: number;
 }
@@ -94,10 +94,10 @@ export interface RefreshDomainContractEntry<D extends RefreshDomain = RefreshDom
     permission: 'runtime' | 'exempt' | 'stream-specific';
     resourceStream: boolean;
   };
+  timing: RefreshTiming;
   frontend: {
     orchestrator: RefreshOrchestratorKind;
     diagnosticsStream: StreamTelemetryName | null;
-    timing: RefreshTiming;
     priority?: number;
     registrationOrder: number;
   };
@@ -156,7 +156,7 @@ export const REFRESH_DOMAIN_DESCRIPTORS = Object.fromEntries(
     const descriptor: RefreshDomainDescriptor = {
       domain: policy.domain,
       category: policy.category,
-      timing: { ...policy.frontend.timing },
+      timing: { ...policy.timing },
     };
     if (policy.frontend.diagnosticsStream) {
       descriptor.diagnosticsStream = policy.frontend.diagnosticsStream;

@@ -10,10 +10,13 @@ ordering in [application-lifecycle.md](application-lifecycle.md).
   `backend.NewApplicationRuntime` with updater and peer-window dependencies in
   `ApplicationRuntimeOptions`, builds `DesktopService` from the returned owners,
   and registers only that service.
-- `ApplicationRuntime` is a reference-only result: owner pointers for bootstrap
-  wiring, no behavior or mutable state; no owner may retain it.
-- `NewApplicationRuntime` creates each stateful owner once, complete: never an empty
-  owner filled afterward, or a later `Configure`/`Bind`. `RefreshCoordinator` and
+- `newEngine` constructs the cluster runtime, refresh, workspace, operations,
+  resource gateway, attention, node services and per-engine policies. Both hosts
+  use this private composition. `ApplicationRuntime` embeds `engineComponents`
+  and adds native owners. `HeadlessEngine` exposes commands and reads without
+  exporting the underlying services. No domain owner may retain a composition root.
+- `NewApplicationRuntime` creates each stateful owner once. Constructors receive
+  their complete dependencies before returning. `RefreshCoordinator` and
   `WorkspaceCoordinator` reject an incomplete dependency graph rather than build
   substitutes. Tests use the shared owner fixtures
   instead of weakening constructors.
@@ -21,6 +24,46 @@ ordering in [application-lifecycle.md](application-lifecycle.md).
   `/api/v2` entry point, and lifecycle delegation, but no behavior. Owners are not
   Wails-bound, so they need no `//wails:ignore`. Transport rules:
   [data-access.md](data-access.md#wails-command-boundary).
+
+### Running without a desktop
+
+`backend.OpenEngine(ctx, options)` takes an absolute `EngineOptions.ProfileDir`
+for settings and cache storage and an explicit list of absolute
+`KubeconfigPaths`. An empty list discovers no contexts. Each engine owns its
+search paths independently of the environment and saved desktop settings.
+The host may supply a logger, a concurrency-safe event callback and a clock
+for lifecycle timers, heartbeat and diagnostics. Kubernetes request deadlines
+remain tied to their contexts.
+
+Use `GetKubeconfigs` for discovery. Opening a profile never reconnects its
+saved selection. Select an explicit path and context with `SelectCluster`, or
+apply a complete window selection with `ApplyClusterWorkspace`. Membership
+can commit before Kubernetes clients are ready. Read projected status with
+`GetClusterWorkspaceStateForWindow` and access the authoritative window
+revision through `WorkspaceDirectory`.
+
+`WatchQuery` subscribes to an exact cluster-scoped query, including its page
+parameters. Consume the first result and subsequent complete replacements
+from `Updates`. Reacquire after generation retirement and call `Cancel` when
+done. `ReadSnapshot` is a finite read. Treat shared results as immutable.
+Hosts supplying their own connection can run the desktop query protocol
+through `ServeQueryStream`. The engine opens no listener. Cancelling the
+host context starts teardown and `Close` waits for it.
+
+The `headless` build tag excludes Wails adapters, event registration, native
+window services and the updater. The read-only command below runs with a fresh
+temporary profile. Use an isolated Kind kubeconfig and supply its exact context.
+
+```sh
+mise exec -- go run -tags=headless ./cmd/engine-check -kubeconfig "$KUBECONFIG" -context "$KIND_CONTEXT"
+```
+
+With `-await-namespace NAME`, create that namespace on the disposable cluster
+after the command reports its initial count. It checks that a replacement
+result includes the new namespace and verifies stream retirement. The command
+does not create or delete Kubernetes resources.
+
+### Composition ports
 
 Five bind-once ports resolve construction-order edges:
 
@@ -55,7 +98,8 @@ not general back-pointers or a license for later rewiring.
 | `AppLogService` | Process log buffer and log commands |
 | `UpdateCoordinator` | Update checks, download, staging, reconciliation, skip state, restart |
 | `ClusterAttentionService` | Attention and Best Practices ignore rules, persistence transactions, live targets, its lock |
-| `ClusterWorkspaceProjection` | Replayable health, namespace-scope revisions, aggregate workspace revision |
+| `clusterSessions` | Owns per-engine transitions for cluster clients, config barriers, work slots, lifecycle, transport health, API diagnostics, workspace projection values, permission rules and current refresh/catalog generations |
+| `ClusterWorkspaceProjection` | Replayable health, pause times, namespace-scope revisions and aggregate workspace revision |
 | `ClusterRuntimeManager` | Kubeconfig discovery and watching, clients, lifecycle state, heartbeats, auth/recovery, transport health, API metrics, client rate limits |
 | `RefreshCoordinator` | Per-cluster refresh/catalog lifecycles, HTTP/streams, publication, governor/spill state, global log limiter |
 | `WorkspaceCoordinator` | Peer selections, serialized selection mutations, search-path changes, namespace-scope rebuilds, foreground demand, workspace assembly |
@@ -82,9 +126,10 @@ Dependencies point toward capabilities, never back to the composition root:
   owns the response-cache eviction handlers, which invoke `ResourceGateway`
   cache invalidators and then ring the `object-details` doorbell. Resource
   requests never call Refresh or take refresh/subsystem locks.
-- Refresh publishes catalog and retry-telemetry state into leaf projections that
-  `ResourceGateway` and `OperationsCoordinator` read instead of depending on
-  Refresh.
+- `ResourceGateway` and `OperationsCoordinator` read the session's published
+  catalog through a leaf projection. Retry telemetry remains engine-wide.
+  Refresh owns generation and catalog publication. The session directory holds
+  the only current catalog reference.
 - `OperationsCoordinator` uses narrow cluster, permission, event, logging, and
   projection collaborators and owns all operation cleanup.
 - One `nodemaintenance.Store` is a shared leaf keyed by `clusterId` that owns its

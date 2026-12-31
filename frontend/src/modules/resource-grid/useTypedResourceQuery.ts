@@ -27,11 +27,7 @@ import type {
   ResourceQueryDynamicRef,
 } from '@/core/refresh/types';
 import { walkQueryCursorPages } from './cursorPageWalk';
-import {
-  executeQueryPageRequest,
-  failureOfState,
-  type QueryPageRequestResult,
-} from './queryPageRequest';
+import { failureOfState, type QueryPageRequestResult, watchQueryPage } from './queryPageRequest';
 import {
   buildTypedResourceQueryScope,
   filterOptionsFromTypedPayload,
@@ -53,7 +49,6 @@ export interface UseTypedResourceQueryParams<TPayload extends TypedQueryPayload,
   sortConfig: SortConfig | null;
   pageLimit?: number;
   predicates?: Record<string, string | null | undefined>;
-  liveDataVersion?: string | null;
   selectRows: (payload: TPayload) => TRow[];
 }
 
@@ -121,13 +116,6 @@ export interface UseTypedResourceQueryResult<TRow, TPayload = unknown> {
 
 // Each export page requests the backend's max page size to minimise round-trips.
 const EXPORT_PAGE_LIMIT = 1000;
-// A warm-up (the backend executed but its caches were not ready, so the scoped
-// state carried no payload yet) is transient. The identity-driven retry only
-// fires when `liveDataVersion` changes — which it never does for an EMPTY domain
-// (no rows ⇒ a constant data identity), so a first-view warm-up would otherwise
-// spin forever. This timer re-attempts the warm-up on its own and stops the
-// instant a payload applies (or the query errors / is disabled).
-const WARMUP_RETRY_MS = 1000;
 
 const REF_ONLY_SHARING_DOMAINS = new Set<RefreshDomain>([
   'cluster-events',
@@ -179,15 +167,11 @@ const resolveAppliedRows = <TRow>(
   if (!canShare) {
     return incomingRows;
   }
-  const sharedRows = structuralShareResourceRows(
+  return structuralShareResourceRows(
     previousPage.rows as unknown as CanonicalQueryRow[],
     incomingRows as unknown as CanonicalQueryRow[],
     queryRowSharingMode(domain)
   ) as TRow[];
-  if (sharedRows !== incomingRows) {
-    incomingRows.splice(0, incomingRows.length, ...sharedRows);
-  }
-  return sharedRows;
 };
 
 interface TypedQueryRequestCallbacks<TPayload> {
@@ -289,7 +273,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   sortConfig,
   pageLimit = DEFAULT_TABLE_PAGE_SIZE,
   predicates,
-  liveDataVersion,
   selectRows,
 }: UseTypedResourceQueryParams<TPayload, TRow>): UseTypedResourceQueryResult<TRow, TPayload> {
   const [debouncedSearch] = useQuerySearch(filters.search ?? '', enabled);
@@ -328,10 +311,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [filterOptions, setFilterOptions] = useState<Partial<GridTableFilterOptions>>({});
   const [dynamic, setDynamic] = useState<ResourceQueryDynamicRef | null>(null);
-  // Bumped by the warm-up retry timer to re-run the fetch effect when no other
-  // identity input (filters, sort, liveDataVersion) has changed.
-  const [warmupAttempt, setWarmupAttempt] = useState(0);
-  const warmupTimerRef = useRef<number | null>(null);
   const pendingNavigationRef = useRef<PendingNavigation | null>(null);
   // Hold selectRows in a ref so applyPayload (and therefore the fetch effect)
   // stays stable even if a caller passes an unmemoized selector. Without this an
@@ -340,31 +319,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   selectRowsRef.current = selectRows;
   const sharedPageRef = useRef<{ identity: string; rows: TRow[] } | null>(null);
   const queryIdentity = useMemo(
-    () =>
-      typedResourceQueryLifecycleIdentity({
-        enabled,
-        clusterId,
-        domain,
-        baseSelector,
-        filters: effectiveFilters,
-        sortConfig,
-        pageLimit,
-        predicates,
-        liveDataVersion,
-      }),
-    [
-      baseSelector,
-      clusterId,
-      domain,
-      enabled,
-      effectiveFilters,
-      liveDataVersion,
-      pageLimit,
-      predicates,
-      sortConfig,
-    ]
-  );
-  const queryResetIdentity = useMemo(
     () =>
       typedResourceQueryLifecycleIdentity({
         enabled,
@@ -399,11 +353,11 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     [baseSelector, clusterId, domain, enabled, predicates]
   );
   const queryIdentityRef = useRef(queryIdentity);
-  const queryResetIdentityRef = useRef(queryResetIdentity);
+  const committedQueryIdentity = useRef(queryIdentity);
   queryIdentityRef.current = queryIdentity;
 
   const requestTokenForScope =
-    queryResetIdentityRef.current === queryResetIdentity ? requestToken : null;
+    committedQueryIdentity.current === queryIdentity ? requestToken : null;
 
   // Hard reset — cluster, domain, base scope, predicates, or enabled changed, so
   // the applied page now belongs to a DIFFERENT cluster/resource. Clear it DURING
@@ -449,6 +403,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   // Invalidate in-flight reads immediately, including a read whose scope
   // remains identical after a permission or namespace change.
   const accessEpoch = useRef(0);
+  const [accessRevision, setAccessRevision] = useState(0);
   // Discarding a denied page resets the scope to page one. Suppress that
   // reset read while allowing new navigation and live or permission changes.
   const deniedQuery = useRef<string | null>(null);
@@ -460,7 +415,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       accessEpoch.current++;
       deniedQuery.current = null;
       discardAccess();
-      setWarmupAttempt((attempt) => attempt + 1);
+      setAccessRevision(accessEpoch.current);
     };
     const offPermissions = eventBus.on('cluster:permissions-changed', invalidate);
     const offScope = eventBus.on('cluster:scope-changed', invalidate);
@@ -470,16 +425,10 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     };
   }, [clusterId, discardAccess]);
 
-  // Soft reset — filters, sort, or page size changed within the SAME
-  // cluster/resource. (Live-data identity is deliberately NOT part of this
-  // identity: a live refetch reuses the current page token so churn never
-  // bounces the user off their page — the quiet-refetch contract.) Drop the
-  // pagination cursors, but keep the visible rows (quiet filtering — safe
-  // after paint: no row change, no flash). A held anchor intent re-arms
-  // instead: the jump survives re-sorts and re-filters by re-anchoring under
-  // the new order.
+  // A changed query restarts paging but leaves the applied rows visible
+  // while its new first page loads. Re-anchor a pending jump in the new order.
   useEffect(() => {
-    queryResetIdentityRef.current = queryResetIdentity;
+    committedQueryIdentity.current = queryIdentity;
     setRequestToken(null);
     resetPage(Boolean(anchorIntentRef.current));
     pendingNavigationRef.current = null;
@@ -487,7 +436,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     if (anchorIntentRef.current) {
       setAnchorArmed(true);
     }
-  }, [queryResetIdentity, resetPage]);
+  }, [queryIdentity, resetPage]);
 
   const anchorForScope = anchorArmed ? anchorIntent : null;
   const scope = useMemo(() => {
@@ -582,23 +531,8 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     }
   }, []);
 
-  // Re-attempt a transient warm-up on a timer so it self-heals without needing a
-  // live-data identity change (which never comes for an empty domain). Only ever
-  // scheduled from a warm-up branch and cleared the moment the fetch effect
-  // re-runs or unmounts, so a settled (loaded) query schedules nothing.
-  const scheduleWarmupRetry = useCallback(() => {
-    if (warmupTimerRef.current !== null) {
-      return;
-    }
-    warmupTimerRef.current = window.setTimeout(() => {
-      warmupTimerRef.current = null;
-      setWarmupAttempt((attempt) => attempt + 1);
-    }, WARMUP_RETRY_MS);
-  }, []);
-
   const firstPage = !requestTokenForScope && !anchorForScope && startRankIntent === null;
   useEffect(() => {
-    void warmupAttempt;
     if (deniedQuery.current !== null) {
       if (firstPage && deniedQuery.current === queryIdentity) {
         return;
@@ -613,7 +547,6 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     }
     let cancelled = false;
     const identityAtRequest = queryIdentityRef.current;
-    const accessAtRequest = accessEpoch.current;
 
     setLoading(true);
     setError(null);
@@ -628,19 +561,21 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
       setError(failure);
       setLoaded(true);
     };
-    void executeQueryPageRequest(
+    const release = watchQueryPage(
       { domain, scope, label, reason: 'user', preserveState: false },
       {
         isCurrent: () =>
           !cancelled &&
           queryIdentityRef.current === identityAtRequest &&
-          accessEpoch.current === accessAtRequest,
+          accessEpoch.current === accessRevision,
+        onPending: () => {
+          setLoading(true);
+          setError(null);
+          setLoaded(false);
+        },
         onResult: (result) =>
           dispatchTypedQueryResult<TPayload>(result, {
-            onWarmup: () => {
-              revertFailedNavigation();
-              scheduleWarmupRetry();
-            },
+            onWarmup: revertFailedNavigation,
             onFailure: handleFailure,
             onCursorInvalid: () => {
               setRequestToken(null);
@@ -652,6 +587,8 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
               }
             },
             onPayload: (responsePayload) => {
+              setError(null);
+              deniedQuery.current = null;
               applyPayload(responsePayload, scope, anchorForScope);
             },
           }),
@@ -667,10 +604,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
     return () => {
       cancelled = true;
-      if (warmupTimerRef.current !== null) {
-        window.clearTimeout(warmupTimerRef.current);
-        warmupTimerRef.current = null;
-      }
+      release();
     };
   }, [
     anchorForScope,
@@ -681,11 +615,10 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     label,
     revertFailedNavigation,
     resetPage,
-    scheduleWarmupRetry,
     scope,
     queryIdentity,
     firstPage,
-    warmupAttempt,
+    accessRevision,
   ]);
 
   const loadMore = useCallback(() => {

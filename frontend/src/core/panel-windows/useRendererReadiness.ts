@@ -24,7 +24,7 @@ const takeRendererPage = (): number => {
   return page;
 };
 
-const rendererPage = takeRendererPage();
+export const rendererPage = takeRendererPage();
 
 // The readiness call still on its way to the backend, if any. Each webview is
 // its own JS realm, so one chain serves the one window.
@@ -33,7 +33,7 @@ let inFlight: Promise<void> | null = null;
 // Sends a window's readiness calls in the order they were made, so a remount's
 // announcement cannot land before the withdrawal that preceded it. With nothing
 // in flight the call goes out at once.
-const sendInOrder = (action: string, call: () => Promise<void>): void => {
+const sendInOrder = (action: string, call: () => Promise<void>): Promise<void> => {
   const sent = (inFlight ? inFlight.then(call) : call()).catch((error: unknown) => {
     reportOperationalError(error, { source: 'RendererReadiness', action });
   });
@@ -43,6 +43,7 @@ const sendInOrder = (action: string, call: () => Promise<void>): void => {
       inFlight = null;
     }
   });
+  return sent;
 };
 
 /**
@@ -50,7 +51,7 @@ const sendInOrder = (action: string, call: () => Promise<void>): void => {
  * rendered. Whatever the page before a reload announced no longer holds: its
  * handlers are gone, and this page's are not subscribed yet.
  */
-export const startRendererPage = (windowName: string): void =>
+export const startRendererPage = (windowName: string): Promise<void> =>
   sendInOrder('start-page', () => withdrawRendererReady(windowName, rendererPage));
 
 /** Test helper: forgets a call a test left unanswered. */
@@ -77,6 +78,8 @@ export function useRendererReadiness(windowName: string, ready: boolean): void {
       return;
     }
     sendInOrder('announce', () => acknowledgePanelWorkspaceReady(windowName, rendererPage));
-    return () => sendInOrder('withdraw', () => withdrawRendererReady(windowName, rendererPage));
+    return () => {
+      void sendInOrder('withdraw', () => withdrawRendererReady(windowName, rendererPage));
+    };
   }, [windowName, reached]);
 }

@@ -17,13 +17,11 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
-	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
-	"github.com/luxury-yacht/app/backend/refresh/ingest"
-	"github.com/luxury-yacht/app/backend/refresh/permissions"
-	"github.com/luxury-yacht/app/backend/refresh/ringbuffer"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
+
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
@@ -58,11 +56,6 @@ const (
 	// no projected rows — an event for a panel's object tells the frontend to
 	// refetch that object's events snapshot.
 	domainObjectEvents = "object-events"
-	// domainObjectDetails is the per-object details doorbell domain:
-	// signal-only, no projected rows — rung after Refresh evicts an object's
-	// cached details, so an open panel refetches them. Its polls stay on as the
-	// backstop for kinds no eviction covers.
-	domainObjectDetails = "object-details"
 	// domainClusterOverview is the overview's metric doorbell domain:
 	// signal-only, no projected rows — a successful metrics collection tells
 	// the frontend to refetch the overview snapshot so live usage appears
@@ -73,12 +66,6 @@ const (
 	domainClusterOverview   = "cluster-overview"
 	domainClusterAttention  = "cluster-attention"
 	domainClusterIdentities = "cluster-identities"
-	// domainClusterBestPractices is rung by its index when served findings change.
-	domainClusterBestPractices = "cluster-best-practices"
-	// domainClusterAPIResources is the API Resources doorbell domain:
-	// signal-only, no projected rows — rung when the catalog publishes a
-	// changed API surface, so the table refetches its page.
-	domainClusterAPIResources = "cluster-api-resources"
 )
 
 type subscription struct {
@@ -87,23 +74,6 @@ type subscription struct {
 	created    time.Time
 	deliveryMu sync.Mutex
 	closed     bool
-	// resyncing is set when backpressure triggers a RESET for this subscriber.
-	resyncing uint32
-}
-
-// bufferedUpdate tags an update with a sequence for resume tokens.
-type bufferedUpdate struct {
-	sequence uint64
-	update   Update
-}
-
-// updateBuffer is the per-domain/scope resume buffer; the ring + replay logic is
-// shared via ringbuffer.Buffer.
-type updateBuffer = ringbuffer.Buffer[bufferedUpdate]
-
-// newUpdateBuffer allocates a resume buffer capped at the requested size.
-func newUpdateBuffer(capacity int) *updateBuffer {
-	return ringbuffer.New(capacity, func(u bufferedUpdate) uint64 { return u.sequence })
 }
 
 func (s *subscription) close(reason DropReason) {
@@ -126,26 +96,11 @@ func (s *subscription) close(reason DropReason) {
 	close(s.ch)
 }
 
-func (s *subscription) isResyncing() bool {
-	return s != nil && atomic.LoadUint32(&s.resyncing) == 1
-}
-
-func (s *subscription) markResyncing() bool {
-	if s == nil {
-		return false
-	}
-	return atomic.CompareAndSwapUint32(&s.resyncing, 0, 1)
-}
-
 // Manager fans out feed updates to named-stream subscribers.
 type Manager struct {
 	clusterMeta snapshot.ClusterMeta
 	logger      containerlogsstream.Logger
 	telemetry   *telemetry.Recorder
-	permissions permissions.ListWatchChecker
-
-	podIngest podBundleRewriter
-
 	// Stop is terminal for this generation and rejects new subscriptions.
 	stopped atomic.Bool
 	// loggedRejections holds the subscribe rejection reasons already logged.
@@ -153,64 +108,42 @@ type Manager struct {
 	loggedRejections sync.Map
 	// generation joins every ring and producer callback; StopProducers waits
 	// for the running ones.
-	generation doorbell.Generation
-	// snapshotDomainInvalidator evicts query snapshots before a change signal is
-	// delivered. A healthy stream suppresses polling, so serving the pre-change
-	// snapshot from cache after this one-shot signal would leave the query stale.
-	snapshotDomainInvalidator func(domain string)
-
-	mu          sync.RWMutex
-	subscribers map[string]map[string]map[uint64]*subscription
-	nextID      uint64
-	buffers     map[string]*updateBuffer
-	sequences   map[string]uint64
-
-	jobPodOwnerHealSink        *ingest.AsyncBundleSink
-	replicaSetPodOwnerHealSink *ingest.AsyncBundleSink
+	generation   doorbell.Generation
+	queries      livequery.Observations
+	observations map[livequery.Key]*livequery.Observation
+	mu           sync.RWMutex
+	subscribers  map[string]map[string]map[uint64]*subscription
+	nextID       uint64
+	sequences    map[livequery.Key]uint64
 }
 
 // NewManager returns a cluster generation's resource stream: the doorbell every
-// producer rings and the hub the named stream subscribes to. invalidator evicts
-// a domain's cached snapshots; every ring calls it first. It is complete when
+// producer rings and the hub the named stream subscribes to. The query engine evicts
+// a domain's cached snapshots. Every ring calls it first. It is complete when
 // it returns, so producers can receive it at construction.
 func NewManager(
 	logger containerlogsstream.Logger,
 	recorder *telemetry.Recorder,
 	meta snapshot.ClusterMeta,
-	invalidator func(domain string),
+	queries livequery.Observations,
 ) *Manager {
 	if logger == nil {
 		logger = applog.Noop
 	}
-	return &Manager{
-		clusterMeta:               meta,
-		logger:                    logger,
-		telemetry:                 recorder,
-		snapshotDomainInvalidator: invalidator,
-		subscribers:               make(map[string]map[string]map[uint64]*subscription),
-		buffers:                   make(map[string]*updateBuffer),
-		sequences:                 make(map[string]uint64),
+	m := &Manager{
+		clusterMeta: meta,
+		logger:      logger,
+		telemetry:   recorder,
+		queries:     queries,
+		subscribers: make(map[string]map[string]map[uint64]*subscription),
+		sequences:   make(map[livequery.Key]uint64),
 	}
-}
-
-// RegisterSources attaches the stream's owner heals to the cluster's sources.
-// It runs during subsystem construction, after the permission preflight has
-// primed the checks it makes and before the sources start. Table changes ring
-// from their own stores, not from here.
-func (m *Manager) RegisterSources(permissionChecker permissions.ListWatchChecker, ingestManager *ingest.IngestManager) {
-	if m == nil || permissionChecker == nil {
-		return
-	}
-	m.permissions = permissionChecker
-	if ingestManager != nil {
-		m.podIngest = ingestManager
-	}
-	m.registerOwnerHeals(ingestManager)
+	m.initQueries()
+	return m
 }
 
 // StopProducers ends the generation's doorbell: it rejects new rings and
-// producer callbacks, waits for the running ones, and stops owned delivery
-// workers. Subscriptions stay open and new ones are still confirmed, because a
+// producer callbacks and waits for the running ones. Subscriptions stay open and new ones are still confirmed, because a
 // cooled generation keeps serving its frozen snapshots, which no ring can
 // change. It must not be called from a ring or producer callback.
 func (m *Manager) StopProducers() {
@@ -218,11 +151,6 @@ func (m *Manager) StopProducers() {
 		return
 	}
 	m.generation.Stop()
-	for _, sink := range []*ingest.AsyncBundleSink{m.jobPodOwnerHealSink, m.replicaSetPodOwnerHealSink} {
-		if sink != nil {
-			sink.Stop()
-		}
-	}
 }
 
 // Stop retires the generation: it stops producers, then closes subscriptions
@@ -269,8 +197,8 @@ func (m *Manager) logDebug(message string) {
 }
 
 func (m *Manager) invalidateSnapshotDomain(domain string) {
-	if m != nil && m.snapshotDomainInvalidator != nil {
-		m.snapshotDomainInvalidator(domain)
+	if m != nil && m.queries != nil {
+		m.queries.Invalidate(domain)
 	}
 }
 
@@ -383,84 +311,62 @@ func (m *Manager) subscribedScopes(domain string) []string {
 	return scopes
 }
 
-func (m *Manager) prepareBroadcast(domain, scope string, update Update) (Update, []struct {
+type recipient struct {
 	id  uint64
 	sub *subscription
-}) {
+}
+
+func (m *Manager) prepareBroadcast(domain, scope string, update Update, observation *livequery.Observation) (Update, []recipient) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if observation != nil && m.observations[observation.Key] != observation {
+		return update, nil
+	}
+	update.Scope = scope
+	readers := m.subscribers[domain][scope]
+	// Only committed changes advance a source.
+	if observation == nil && len(readers) > 0 {
+		update = m.recordChangeLocked(update)
+	}
+	recipients := make([]recipient, 0, len(readers))
+	for id, sub := range readers {
+		recipients = append(recipients, recipient{id: id, sub: sub})
+	}
+	return update, recipients
+}
 
-	scopedUpdate := update
-	scopedUpdate.Scope = scope
-
-	var scopeSubs map[uint64]*subscription
-	if domainSubs, ok := m.subscribers[domain]; ok {
-		scopeSubs = domainSubs[scope]
+func (m *Manager) recordChangeLocked(update Update) Update {
+	sequence := m.nextSequenceLocked(update.Domain, update.Scope)
+	update.Sequence = strconv.FormatUint(sequence, 10)
+	if update.Source == "" {
+		update.Source = SourceObject
 	}
-	key := bufferKey(domain, scope)
-	_, bufferExists := m.buffers[key]
-	if len(scopeSubs) > 0 || bufferExists {
-		// Buffer updates only when there are active or recent subscribers for this scope.
-		sequence := m.nextSequenceLocked(domain, scope)
-		sequenceToken := strconv.FormatUint(sequence, 10)
-		scopedUpdate.Sequence = sequenceToken
-		if scopedUpdate.Source == "" {
-			scopedUpdate.Source = SourceObject
-		}
-		if scopedUpdate.Signal == "" {
-			scopedUpdate.Signal = SignalChanged
-		}
-		if strings.TrimSpace(scopedUpdate.Version) == "" {
-			scopedUpdate.Version = sequenceToken
-		}
-		buffer := m.bufferLocked(domain, scope)
-		buffer.Add(bufferedUpdate{sequence: sequence, update: scopedUpdate})
+	if update.Signal == "" {
+		update.Signal = SignalChanged
 	}
-	if len(scopeSubs) == 0 {
-		return scopedUpdate, nil
+	if strings.TrimSpace(update.Version) == "" {
+		update.Version = update.Sequence
 	}
-	items := make([]struct {
-		id  uint64
-		sub *subscription
-	}, 0, len(scopeSubs))
-	for id, sub := range scopeSubs {
-		items = append(items, struct {
-			id  uint64
-			sub *subscription
-		}{id: id, sub: sub})
-	}
-	return scopedUpdate, items
+	return update
 }
 
 func (m *Manager) nextSequenceLocked(domain, scope string) uint64 {
-	key := bufferKey(domain, scope)
+	key := livequery.Key{Domain: domain, Scope: scope}
 	if m.sequences == nil {
-		m.sequences = make(map[string]uint64)
+		m.sequences = make(map[livequery.Key]uint64)
 	}
 	next := m.sequences[key] + 1
 	m.sequences[key] = next
 	return next
 }
 
-func (m *Manager) bufferLocked(domain, scope string) *updateBuffer {
-	key := bufferKey(domain, scope)
-	if m.buffers == nil {
-		m.buffers = make(map[string]*updateBuffer)
-	}
-	buffer := m.buffers[key]
-	if buffer == nil {
-		buffer = newUpdateBuffer(config.ResourceStreamResumeBufferSize)
-		m.buffers[key] = buffer
-	}
-	return buffer
-}
-
-// clearScopeStateLocked removes resume state for scopes without subscribers.
 func (m *Manager) clearScopeStateLocked(domain, scope string) {
-	key := bufferKey(domain, scope)
-	if m.buffers != nil {
-		delete(m.buffers, key)
+	if m.queries != nil {
+		identity := livequery.Key{Domain: domain, Scope: scope}
+		m.queries.Release(identity)
+		delete(m.observations, identity)
 	}
+	key := livequery.Key{Domain: domain, Scope: scope}
 	if m.sequences != nil {
 		delete(m.sequences, key)
 	}
@@ -528,7 +434,7 @@ func (m *Manager) triggerResync(sub *subscription, update Update) bool {
 	}
 	select {
 	case sub.ch <- reset:
-		return sub.markResyncing()
+		return true
 	default:
 		return false
 	}
@@ -546,8 +452,4 @@ func uniqueScopes(scopes []string) []string {
 		uniq = append(uniq, key)
 	}
 	return uniq
-}
-
-func bufferKey(domain, scope string) string {
-	return strings.TrimSpace(domain) + "|" + strings.TrimSpace(scope)
 }

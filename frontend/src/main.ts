@@ -36,7 +36,6 @@ if (appElement) {
         sentryRuntimeConfig,
         preparation
       );
-      startRendererPage(getWindowIdentity());
       const rootElement = await loadWindowRoot(descriptor);
       renderWindowRoot(
         appElement,
@@ -46,7 +45,7 @@ if (appElement) {
     } catch (error) {
       // A page that failed to start cannot answer either, and a workspace
       // switch that is waiting for this window to load should stop waiting.
-      startRendererPage(getWindowIdentity());
+      void startRendererPage(getWindowIdentity());
       void AcknowledgeNamedWorkspaceRestore(
         getWindowIdentity(),
         'The window could not start.'

@@ -58,14 +58,14 @@ and, for signals,
 
 | Concern | Code landmarks (under `frontend/src/core/refresh`) |
 | --- | --- |
-| Timing | the contract's `frontend.timing`, read through `domainRegistry.ts` |
+| Timing | the contract's `timing`, read through `domainRegistry.ts` |
 | Domain registration and orchestration | `domainRegistrations.ts`, `orchestrator.ts` |
-| Leases, polls, signal refetch, manual refresh | `orchestrator.ts`, per-scope state in `refreshRuntime.ts` |
-| Streams (keep each concern in its module) | `streaming/resourceStreamDomains.ts`; connection lifecycle `resourceStreamConnection.ts`; subscription state `resourceStreamSubscriptions.ts`; wire reducer `resourceStreamProtocol.ts`; resync and effects `resourceStreamManager.ts` |
+| Leases, delivery, manual refresh | `orchestrator.ts`, per-scope state in `refreshRuntime.ts` |
+| Result delivery | `streaming/resourceStreamDomains.ts` for descriptors, `resourceStreamConnection.ts` for the socket and `resourceStreamManager.ts` for subscription identity and recovery |
 | Diagnostics config | `components/diagnostics/diagnosticsPanelConfig.ts` |
 
-- Snapshot leases refetch on their doorbell in the orchestrator; consumers add
-  no signal hook. Query-backed consumers, Browse included, reread their page on
-  `useQueryStreamSignal`. Contexts do not copy domain rows; query-backed tables own
-  their data and base-scope lease.
+- A mounted table or Browse page watches its exact query. The engine
+  observes its selector before the first read and publishes complete
+  replacements. Keep shared results immutable. Each consumer releases
+  its lease when its address changes or it unmounts.
 - Validate the changed domain's state in the Diagnostics panel.

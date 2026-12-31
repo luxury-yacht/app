@@ -77,8 +77,8 @@ func TestClusterViewTransferMovesTheDirectorysPanelsAfterAcknowledgement(t *test
 
 	require.Len(t, inserted.Groups, 1, "the directory, not the source, names the moving panels")
 	require.ElementsMatch(t, []string{tab.PanelID, opened.PanelID}, []string{inserted.Groups[0].Tabs[0].PanelID, inserted.Groups[0].Tabs[1].PanelID})
-	require.NoError(t, registry.PublishDockedPanels(target, inserted.Groups))
-	require.NoError(t, registry.PublishDockedPanels(source, nil))
+	require.NoError(t, publishDockedForTest(registry, target, inserted.Groups))
+	require.NoError(t, publishDockedForTest(registry, source, nil))
 	require.Equal(t, map[string]string{tab.PanelID: source, opened.PanelID: source}, clusterPanelWindows(registry))
 
 	require.NoError(t, registry.AcknowledgeClusterTabTransfer(target, request.TransferID))
@@ -232,7 +232,7 @@ func TestClusterTabTransferClosesOnlyEmptySourceAfterAcknowledgement(t *testing.
 			require.NoError(t, registry.AcceptClusterTabTransfer(source, request.TransferID, panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}))
 			target = registry.clusterTransfers.get(request.TransferID).event.Request.TargetWindowName
 			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(target, 0))
-			require.NoError(t, registry.PublishDockedPanels(target, groups))
+			require.NoError(t, publishDockedForTest(registry, target, groups))
 			require.Empty(t, closed, "source must survive destination reconstruction")
 			require.True(t, registry.lifecycle.Contains(source))
 			require.Contains(t, backend.WindowClusterIDs(source), "cluster-1")

@@ -100,7 +100,7 @@ describe('refresh-domain leases', () => {
 
       acquireRefreshDomainLease(lease);
       await settle();
-      expect(app.streams.active()).toContain(streamKey('pods', scope));
+      expect(app.streams.active().includes(streamKey('pods', scope))).toBe(demand === 'snapshot');
       // Only snapshot demand loads the bounded base snapshot; query consumers
       // read their own pages.
       expect(readsOf('pods', scope)).toBe(demand === 'snapshot' ? 1 : 0);
@@ -109,9 +109,7 @@ describe('refresh-domain leases', () => {
 
       releaseRefreshDomainLease(lease);
       await settle();
-      // A preserved scope's stream lingers briefly for a remount and keeps its
-      // rows; a reset scope stops at once and drops them.
-      expect(app.streams.active().includes(streamKey('pods', scope))).toBe(preserveState);
+      expect(app.streams.active()).not.toContain(streamKey('pods', scope));
       expect(getScopedDomainState('pods', scope).data).toBe(preserveState ? loaded : null);
 
       await advance(1_000);

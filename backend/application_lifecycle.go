@@ -1,3 +1,5 @@
+//go:build !headless
+
 /*
  * backend/application_lifecycle.go
  *
@@ -21,7 +23,6 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorcapture"
 	"github.com/luxury-yacht/app/backend/internal/logclassify"
 	"github.com/luxury-yacht/app/backend/internal/logsources"
-	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -37,8 +38,6 @@ type expiredBetaPrompt struct {
 	OnDownload    func()
 	OnQuit        func()
 }
-
-var newRefreshSubsystemWithServices = system.NewSubsystemWithServices
 
 const beforeCloseSelectionFlushTimeout = 2 * time.Second
 
@@ -84,22 +83,6 @@ type installationMetricRegistrationScheduler interface {
 	scheduleInstallationMetricRegistration(context.Context)
 }
 
-type lifecycleClusterRuntime interface {
-	GetKubeconfigs() (KubeconfigDiscoveryResult, error)
-	clusterLabelForID(string) string
-	consumeIntents(context.Context, func(ClusterRuntimeIntent))
-	discoverKubeconfigs() error
-	initializeClusterLifecycle()
-	startKubeconfigWatcher() error
-	stopAuthRecovery()
-	stopIntentConsumption()
-	stopKubeconfigWatcher()
-}
-
-type refreshSubsystemTeardowner interface {
-	teardownRefreshSubsystem()
-}
-
 type lifecycleWorkspace interface {
 	PersistRestartSelection()
 	HoldRestartSelection()
@@ -116,10 +99,6 @@ type lifecycleWorkspace interface {
 	consumeClusterRuntimeIntent(ClusterRuntimeIntent)
 	initializeSelectedClustersAtStartup() (int, context.Context, error)
 	waitForSelectionMutationIdle(time.Duration) bool
-}
-
-type operationsShutdowner interface {
-	Shutdown()
 }
 
 type lifecycleUpdates interface {
@@ -177,9 +156,7 @@ func (a *ApplicationLifecycle) ServiceStartup(ctx context.Context, _ application
 	errorcapture.Init()
 	errorcapture.InstallUnhandledErrorDedup()
 	a.cleanupStaleAppStateWrites()
-	a.setApplicationContext(ctx)
-	go a.clusterRuntime.consumeIntents(ctx, a.workspace.consumeClusterRuntimeIntent)
-	a.clusterRuntime.initializeClusterLifecycle()
+	startEngine(ctx, a.signalState(), a.clusterRuntime, a.workspace.consumeClusterRuntimeIntent)
 	a.logger.Info("Application startup initiated", logsources.App)
 	a.startDiagnosticDumpHandler(ctx)
 	a.configureStartupErrorCapture()
@@ -397,20 +374,7 @@ func (a *ApplicationLifecycle) ServiceShutdown() error {
 		a.updates.Stop()
 	}
 
-	// Stop cross-owner intent consumption before auth callbacks and watcher
-	// producers are shut down.
-	a.clusterRuntime.stopIntentConsumption()
-	a.clusterRuntime.stopAuthRecovery()
-
-	if a.operations != nil {
-		a.operations.Shutdown()
-	}
-
-	// Stop the kubeconfig directory watcher before tearing down cluster state.
-	a.clusterRuntime.stopKubeconfigWatcher()
-
-	a.refresh.teardownRefreshSubsystem()
-
+	stopEngine(a.clusterRuntime, a.operations, a.refresh)
 	a.logger.Info("Application shutdown completed", logsources.App)
 	a.clearApplicationContext()
 	return nil
@@ -505,4 +469,14 @@ func (a *ApplicationLifecycle) ResolveNamedWorkspaceGeometry(geometry panelwindo
 	saved := WindowSettings{X: geometry.X, Y: geometry.Y, Width: geometry.Width, Height: geometry.Height, Maximized: geometry.Maximized}
 	bounds, positioned := resolveWindowRestore(saved, a.desktopShell.WindowWorkAreas())
 	return panelwindow.WindowBounds{X: bounds.X, Y: bounds.Y, Width: bounds.Width, Height: bounds.Height}, positioned
+}
+
+func (a *ApplicationLifecycle) setupEnvironment() {
+	if a == nil {
+		return
+	}
+	if a.logger == nil {
+		a.logger = NewLogger(1000)
+	}
+	setupCredentialEnvironment(a.logger)
 }

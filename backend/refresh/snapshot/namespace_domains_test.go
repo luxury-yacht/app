@@ -503,11 +503,10 @@ func TestNamespaceNetworkBuilder(t *testing.T) {
 		networkpolicy: emptyIndexer,
 	})
 	builder := &NamespaceNetworkBuilder{
-		networkIngest:          newFakeNetworkIngestSource(ClusterMeta{}, svc, slice, ing, policy),
-		includeServices:        true,
-		includeEndpointSlices:  true,
-		includeIngresses:       true,
-		includeNetworkPolicies: true,
+		networkIngest:         newFakeNetworkIngestSource(ClusterMeta{}, svc, slice, ing, policy),
+		includeServices:       true,
+		includeEndpointSlices: true,
+
 		// Cut kinds resolve availability via the sentinel indexer; rows come from ingest.
 		available: availableFromIndexers(indexers),
 	}
@@ -613,12 +612,11 @@ func TestNamespaceNetworkBuilderAllNamespaces(t *testing.T) {
 		networkpolicy: emptyIndexer,
 	})
 	builder := &NamespaceNetworkBuilder{
-		networkIngest:          newFakeNetworkIngestSource(ClusterMeta{}, svcDefault, svcOther, sliceDefault, sliceOther, ingDefault, policyOther),
-		includeServices:        true,
-		includeEndpointSlices:  true,
-		includeIngresses:       true,
-		includeNetworkPolicies: true,
-		available:              availableFromIndexers(indexers),
+		networkIngest:         newFakeNetworkIngestSource(ClusterMeta{}, svcDefault, svcOther, sliceDefault, sliceOther, ingDefault, policyOther),
+		includeServices:       true,
+		includeEndpointSlices: true,
+
+		available: availableFromIndexers(indexers),
 	}
 	seedNetworkMaintained(builder, ClusterMeta{}, indexers)
 
@@ -1546,18 +1544,13 @@ func TestNamespaceWorkloadsBuilderAllNamespacesOverlayAggregatesPodMetrics(t *te
 			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}},
 		},
 	}
-	replicaSetOwner := true
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "api-7d9c8b6f5-abcde",
 			Namespace:         "team-b",
 			ResourceVersion:   "20",
 			CreationTimestamp: metav1.NewTime(now.Add(-30 * time.Minute)),
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "api-7d9c8b6f5",
-				Controller: &replicaSetOwner,
-			}},
+			OwnerReferences:   []metav1.OwnerReference{ownerRef("apps/v1", "ReplicaSet", "api-7d9c8b6f5", "rs-api-7d9c8b6f5")},
 		},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
@@ -1571,7 +1564,7 @@ func TestNamespaceWorkloadsBuilderAllNamespacesOverlayAggregatesPodMetrics(t *te
 		metadata: metrics.Metadata{CollectedAt: now},
 	}
 	builder := &NamespaceWorkloadsBuilder{
-		podIngest:           newFakePodWorkloadsIngestSource(ClusterMeta{}, nil, pod),
+		podIngest:           newFakePodWorkloadsIngestSource(ClusterMeta{}, testsupport.NewReplicaSetLister(t, replicaSetFixture("team-b", "api-7d9c8b6f5", "rs-api-7d9c8b6f5", "api", "dep-api")), pod),
 		includePods:         true,
 		workloadIngest:      newFakeWorkloadIngestSource(ClusterMeta{}, deployment),
 		includeDeployments:  true,
@@ -1665,18 +1658,13 @@ func TestNamespaceWorkloadsBuilderAllNamespaces(t *testing.T) {
 		},
 	}
 
-	replicaSetOwner := true
 	webPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "web-123",
 			Namespace:         "default",
 			ResourceVersion:   "201",
 			CreationTimestamp: metav1.NewTime(now.Add(-50 * time.Minute)),
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "web-123",
-				Controller: &replicaSetOwner,
-			}},
+			OwnerReferences:   []metav1.OwnerReference{ownerRef("apps/v1", "ReplicaSet", "web-123", "rs-web-123")},
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
@@ -1709,11 +1697,7 @@ func TestNamespaceWorkloadsBuilderAllNamespaces(t *testing.T) {
 			Namespace:         "staging",
 			ResourceVersion:   "202",
 			CreationTimestamp: metav1.NewTime(now.Add(-20 * time.Minute)),
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "api-789",
-				Controller: &replicaSetOwner,
-			}},
+			OwnerReferences:   []metav1.OwnerReference{ownerRef("apps/v1", "ReplicaSet", "api-789", "rs-api-789")},
 		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
@@ -1741,7 +1725,10 @@ func TestNamespaceWorkloadsBuilderAllNamespaces(t *testing.T) {
 	}
 
 	builder := &NamespaceWorkloadsBuilder{
-		podIngest:           newFakePodWorkloadsIngestSource(ClusterMeta{}, nil, webPod, apiPod),
+		podIngest: newFakePodWorkloadsIngestSource(ClusterMeta{}, testsupport.NewReplicaSetLister(t,
+			replicaSetFixture("default", "web-123", "rs-web-123", "web", "dep-web"),
+			replicaSetFixture("staging", "api-789", "rs-api-789", "api", "dep-api"),
+		), webPod, apiPod),
 		includePods:         true,
 		workloadIngest:      newFakeWorkloadIngestSource(ClusterMeta{}, webDeployment, apiDeployment),
 		includeDeployments:  true,

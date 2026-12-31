@@ -127,18 +127,24 @@ describe('object-details change signal', () => {
     expect(detailReads(scope)).toBe(before.first + 1);
     expect(detailReads(otherScope)).toBe(before.other);
 
-    // A healthy stream does not stop the 10 s backstop, and nothing polls sooner.
+    // The server's 10 s backstop still runs for both independent leases.
     app.snapshots.clearReads();
     await advance(9_000);
     expect(detailReads(scope)).toBe(0);
     expect(detailReads(otherScope)).toBe(0);
     await advance(1_500);
+    app.streams.poll('object-details', scope);
+    app.streams.poll('object-details', otherScope);
+    await settle();
     expect(detailReads(scope)).toBe(1);
     expect(detailReads(otherScope)).toBe(1);
 
     await renderPanels(<DetailsHarness detailScope={otherScope} />);
     app.snapshots.clearReads();
     await advance(10_500);
+    app.streams.poll('object-details', scope);
+    app.streams.poll('object-details', otherScope);
+    await settle();
     expect(detailReads(scope)).toBe(0);
     expect(detailReads(otherScope)).toBe(1);
   });

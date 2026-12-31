@@ -35,6 +35,8 @@ import {
 import { queryNamespacePermissions } from '@/core/capabilities';
 import { requestRefreshDomain, useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
+import { useClusterView } from '@/core/navigation/useWorkspaceViews';
+import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { useRefreshScopedDomain, useRefreshScopedDomainStates } from '@/core/refresh';
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
@@ -246,8 +248,7 @@ const NamespacesScopeLease = ({ scope }: { scope: string }) => {
 };
 
 export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }) => {
-  const { selectedKubeconfig, selectedClusterId, selectedClusterIds, managedClusterIds } =
-    useKubeconfig();
+  const { selectedKubeconfig, selectedClusterId, selectedClusterIds } = useKubeconfig();
   const { getClusterState } = useClusterLifecycle();
   const activeClusterId = selectedClusterId?.trim() || '';
   const activeClusterRefreshAvailable = activeClusterId
@@ -280,12 +281,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   const namespaceMetricsDomain = useRefreshScopedDomain('namespace-metrics', namespacesScope);
   const namespaceMetricsBanner = useMetricsBannerInfo(namespaceMetricsDomain.data?.metrics ?? null);
   const { suppressPassiveLoading } = useAutoRefreshLoadingState();
-  // Track namespace selection per cluster tab to avoid cross-tab selection bleed.
-  const [namespaceSelections, setNamespaceSelections] = useState<
-    Record<string, string | undefined>
-  >({});
-  const clusterKey = selectedClusterId || '__default__';
-  const selectedNamespace = namespaceSelections[clusterKey];
+  const { namespace: selectedNamespace } = useClusterView(activeClusterId);
   const selectedNamespaceClusterId =
     selectedNamespace && selectedClusterId ? selectedClusterId : undefined;
 
@@ -298,14 +294,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   const previousForegroundNamespacesScopeRef = useRef(namespacesRefreshScope);
   const namespaceMetricsScopeRef = useRef('');
 
-  // Keep a ref to the latest namespace selections map for stable callback access.
-  const namespaceSelectionsRef = useRef(namespaceSelections);
-  namespaceSelectionsRef.current = namespaceSelections;
-
-  // Lookup a specific cluster's selected namespace (for background refresh).
-  const getClusterNamespace = useCallback((clusterId: string): string | undefined => {
-    return namespaceSelectionsRef.current[clusterId];
-  }, []);
+  const getClusterNamespace = workspaceViews.getNamespace;
 
   const [namespaceList, setNamespaceList] = useState<{
     clusterId: string;
@@ -408,38 +397,17 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     );
   }, [namespaceScopes]);
 
-  const applySelection = useCallback(
-    (namespace?: string | null, targetKey?: string) => {
-      const nextNamespace = (namespace ?? '').trim();
-      const normalizedNamespace = nextNamespace.length > 0 ? nextNamespace : undefined;
-      const key = targetKey ?? clusterKey;
-
-      setNamespaceSelections((prev) => {
-        if (prev[key] === normalizedNamespace) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [key]: normalizedNamespace,
-        };
-      });
-    },
-    [clusterKey]
-  );
-
   const handleSetSelectedNamespace = useCallback(
     (namespace: string, clusterId?: string) => {
-      // Explicit cluster targets come from cross-cluster navigation and must not
-      // be rewritten to the currently active tab.
-      const targetKey = clusterId || selectedClusterId || '__default__';
-      applySelection(namespace, targetKey);
+      workspaceViews.setNamespace(clusterId ?? activeClusterId, namespace);
     },
-    [applySelection, selectedClusterId]
+    [activeClusterId]
   );
 
-  const clearSelection = useCallback(() => {
-    applySelection(undefined, clusterKey);
-  }, [applySelection, clusterKey]);
+  const clearSelection = useCallback(
+    () => workspaceViews.setNamespace(activeClusterId),
+    [activeClusterId]
+  );
 
   useEffect(() => {
     const enabled = Boolean(selectedKubeconfig);
@@ -559,22 +527,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
   }, [selectedNamespace, selectedClusterId, selectedNamespaceClusterId]);
 
   useEffect(() => {
-    setNamespaceSelections((prev) => {
-      if (managedClusterIds.length === 0) {
-        return prev.__default__ ? { __default__: prev.__default__ } : {};
-      }
-      const allowed = new Set(managedClusterIds);
-      const next: Record<string, string | undefined> = {};
-      Object.entries(prev).forEach(([key, value]) => {
-        if (key === '__default__' || allowed.has(key)) {
-          next[key] = value;
-        }
-      });
-      return next;
-    });
-  }, [managedClusterIds]);
-
-  useEffect(() => {
     const handleResetViews = () => {
       clearSelection();
       updateNamespaces([]);
@@ -664,7 +616,6 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       namespacesPermissionDenied,
       handleSetSelectedNamespace,
       loadNamespaces,
-      getClusterNamespace,
     ]
   );
 

@@ -22,7 +22,11 @@ import (
 // BuildResourceModel builds the Pod resource model. Facts are owned by this package
 // (pods.Facts); callers needing facts use BuildFacts.
 func BuildResourceModel(clusterID string, pod *corev1.Pod) resourcemodel.ResourceModel {
-	status := statusPresentation(pod)
+	return resourceModelFromFacts(clusterID, pod, BuildFacts(pod))
+}
+
+func resourceModelFromFacts(clusterID string, pod *corev1.Pod, facts Facts) resourcemodel.ResourceModel {
+	status := statusPresentation(pod, facts)
 	return resourcemodel.KubernetesResourceModel(clusterID, Identity, pod.ObjectMeta, status)
 }
 
@@ -51,8 +55,7 @@ func BuildFacts(pod *corev1.Pod) Facts {
 	}
 }
 
-func statusPresentation(pod *corev1.Pod) resourcemodel.ResourceStatusPresentation {
-	facts := BuildFacts(pod)
+func statusPresentation(pod *corev1.Pod, facts Facts) resourcemodel.ResourceStatusPresentation {
 	lifecycle := resourcemodel.ObjectLifecycle(pod.ObjectMeta)
 	state := phaseState(pod)
 	signals := statusSignals(pod, facts)

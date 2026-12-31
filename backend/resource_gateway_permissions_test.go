@@ -75,9 +75,9 @@ func TestQueryPermissions_FetchesNamespaceSSRRsConcurrently(t *testing.T) {
 	}
 
 	gateway := newPermissionResourceFixture(clusterID, "Concurrent", client, nil).gateway
-	gateway.ssrrCaches = map[string]clusterRules{
+	gateway.refreshProjection.sessions.seedRules(map[string]clusterRules{
 		clusterID: {client: client, cache: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil)},
-	}
+	})
 
 	queries := make([]capabilities.PermissionQuery, 0, namespaceCount)
 	for i := range namespaceCount {
@@ -137,9 +137,9 @@ func TestQueryPermissions_UsesConfiguredSSRRFetchConcurrency(t *testing.T) {
 
 	gateway := newPermissionResourceFixture(clusterID, "Serial", client, nil).gateway
 	gateway.permissionFetchPolicy.SetPermissionFetchConcurrency(1)
-	gateway.ssrrCaches = map[string]clusterRules{
+	gateway.refreshProjection.sessions.seedRules(map[string]clusterRules{
 		clusterID: {client: client, cache: capabilities.NewSSRRCache(clusterID, time.Minute, 0, fetchRules, nil)},
-	}
+	})
 
 	queries := make([]capabilities.PermissionQuery, 0, namespaceCount)
 	for i := range namespaceCount {

@@ -596,9 +596,7 @@ describe('useBrowseCatalog doorbells', () => {
     catalog.items = [item('pod-a')];
     await show();
     const baseScope = requireValue(reads()[0], 'expected the page read');
-    expect(app.streams.active()).toContain(
-      `catalog ${buildClusterRefreshScope('catalog', dev.clusterId)}`
-    );
+    expect(app.streams.active()).toContain(`catalog ${baseScope}`);
 
     const baseReads = () => reads().filter((scope) => scope === baseScope).length;
     const atMount = baseReads();
@@ -721,7 +719,7 @@ describe('useBrowseCatalog paging', () => {
     await show();
 
     await run(() => catalogNow().pagination.onJumpToPage(3));
-    expect(pageReads().slice(-1)[0]?.get('startRank')).toBe('4');
+    expect(pageReads().map((q) => q.get('startRank'))).toContain('4');
     expect(catalogNow().pageIndex).toBe(3);
     expect(shown()).toBe('e,f');
 

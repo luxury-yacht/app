@@ -54,9 +54,8 @@ func startupFailureSignal(fact *EventFact) (attentionSignal, string) {
 	return "", ""
 }
 
-func podIPAllocationFailureMessage(row PodSummary, aggregate any) string {
-	pod, ok := aggregate.(streamrows.PodAggregate)
-	if !ok || !pod.AwaitingIPAllocation {
+func podIPAllocationFailureMessage(row PodSummary, pod streamrows.PodAggregate) string {
+	if !pod.AwaitingIPAllocation {
 		return ""
 	}
 	message := "CNI failed to assign an IP address on " + row.Node
@@ -76,11 +75,6 @@ func podAwaitingVolumeSetup(pod *corev1.Pod) bool {
 		}
 	}
 	return true
-}
-
-func podVolumeSetupPending(aggregate any) bool {
-	pod, ok := aggregate.(streamrows.PodAggregate)
-	return ok && pod.AwaitingVolumeSetup
 }
 
 func startupFailureTargetKey(failure *attentionStartupFailure) string {

@@ -49,9 +49,29 @@ Owners and which may call which: [backend-services](backend-services.md#owner-ma
 Beyond it:
 
 - Watcher, auth, and transport producers publish `ClusterRuntimeIntent` values
-  without blocking. Workspace drops those of a stale generation.
-- `ClusterWorkspaceProjection` holds only replayable health and revisions, never
-  clients, selections, or refresh.
+  without blocking. The queue retains the newest generation per cluster
+  and kind even if publications arrive out of order. Workspace drops stale
+  work. Transport outcomes name the issuing Kubernetes client. Only the
+  pending rebuild for the current connection can consume its cooldown or
+  reset its failure history.
+- One `clusterSessions` directory per engine indexes the current session by
+  opaque cluster ID. The session holds clients, config and action barriers,
+  transport health, lifecycle timer, work slot, API metrics, permission rules,
+  replayable workspace values, refresh generation and catalog. A disconnected
+  tab can have a session before client construction succeeds.
+- Only `clusterSessions` mutates directory entries. Its transitions check the
+  expected client, work slot, lifecycle entry or refresh generation and commit
+  visible changes with their workspace revision. Auth recovery can reuse a
+  manager across client generations. A stale rebuild, heartbeat, metrics
+  discovery or slow timer must never update its replacement.
+- Session transitions release the lock before waiting, doing I/O, delivering
+  events or stopping services. `ClusterWorkspaceProjection` exposes replayable
+  health, pause and revision values. The refresh topology lock still orders
+  aggregate route changes.
+- Retirement clears connection state even when client construction failed.
+  A cancelled slot or a routed generation can drain after retirement. A
+  replacement catalog can only be removed by its own generation. Empty sessions
+  leave the directory. Shutdown seals it against late producers.
 
 ## Cluster Workspace State Plane
 

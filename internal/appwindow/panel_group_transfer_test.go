@@ -35,7 +35,7 @@ func newGroupTransferFixture(t *testing.T) *groupTransferFixture {
 	require.NoError(t, fixture.registry.AcknowledgePanelWorkspaceReady(fixture.owner, 0))
 	// Mounted and published, so only transfer state (not an unmounted claim)
 	// can protect the panel from a later snapshot.
-	require.NoError(t, fixture.registry.PublishDockedPanels(fixture.owner, fixture.docked(t)))
+	require.NoError(t, publishDockedForTest(fixture.registry, fixture.owner, fixture.docked(t)))
 	fixture.registry.showWindow = func(string) bool { return true }
 	fixture.registry.closeWindow = func(name string) bool { fixture.closed = append(fixture.closed, name); return true }
 	fixture.registry.emitWindowEvent = func(target, name string, _ any) bool {
@@ -109,7 +109,7 @@ func TestFloatKeepsSourceUntilReadyAndSurvivesStaleSourcePublications(t *testing
 	require.Equal(t, fixture.owner, pending.Location.WindowName)
 	require.Equal(t, descriptor.WindowName, pending.Transfer.Target.WindowName)
 	// A source snapshot queued before the intent lands while the group moves.
-	require.NoError(t, fixture.registry.PublishDockedPanels(fixture.owner, nil))
+	require.NoError(t, publishDockedForTest(fixture.registry, fixture.owner, nil))
 	require.Equal(t, fixture.owner, fixture.panel(t).Location.WindowName)
 
 	_, err := fixture.registry.AcknowledgePanelWindowReady(descriptor.WindowName, fixture.snapshot.TransferID)
@@ -120,7 +120,7 @@ func TestFloatKeepsSourceUntilReadyAndSurvivesStaleSourcePublications(t *testing
 	require.Zero(t, committed.Transfer)
 
 	// The same stale snapshot arriving after commit cannot pull the tab back.
-	require.NoError(t, fixture.registry.PublishDockedPanels(fixture.owner, fixture.docked(t)))
+	require.NoError(t, publishDockedForTest(fixture.registry, fixture.owner, fixture.docked(t)))
 	require.Equal(t, descriptor.WindowName, fixture.panel(t).Location.WindowName)
 }
 
@@ -163,7 +163,7 @@ func TestDockBackTargetLearnsFromTheDirectoryAndCommitsAfterTheSourceCloses(t *t
 	require.Equal(t, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: fixture.owner, GroupID: "bottom", Active: true}, pending.Transfer.Target)
 	// The target mounts its provisional copy and publishes before acknowledging.
 	provisional := []panelwindow.WorkspaceGroup{{ClusterID: dock.ClusterID, GroupID: "bottom", Tabs: dock.Tabs, ActivePanelID: dock.ActivePanelID}}
-	require.NoError(t, fixture.registry.PublishDockedPanels(fixture.owner, provisional))
+	require.NoError(t, publishDockedForTest(fixture.registry, fixture.owner, provisional))
 	require.Equal(t, native.WindowName, fixture.panel(t).Location.WindowName)
 
 	require.NoError(t, fixture.registry.AcknowledgePanelTransfer(fixture.owner, dock.TransferID, true))

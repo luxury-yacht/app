@@ -22,12 +22,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-func identityTestProjection(d kindspec.Descriptor, obj metav1.Object) objectmapnode.Node {
-	return objectmapnode.NewNodeProjector(d.Collector.Status, d.Collector.ActionFacts, d.Edges)("cluster-a", obj)
+func identityTestProjection(d kindspec.Descriptor, obj metav1.Object) *objectmapnode.Node {
+	return new(objectmapnode.NewNodeProjector(d.Collector.Status, d.Collector.ActionFacts, d.Edges)("cluster-a", obj))
 }
 
-func identityTestBuilder(namespaces ...string) (*ClusterIdentitiesBuilder, map[schema.GroupVersionResource][]interface{}) {
-	rows := map[schema.GroupVersionResource][]interface{}{}
+func identityTestBuilder(namespaces ...string) (*ClusterIdentitiesBuilder, map[schema.GroupVersionResource][]*objectmapnode.Node) {
+	rows := map[schema.GroupVersionResource][]*objectmapnode.Node{}
 	allowed := domainpermissions.AllowedResources{
 		"core/serviceaccounts":                          true,
 		"rbac.authorization.k8s.io/rolebindings":        true,
@@ -35,7 +35,7 @@ func identityTestBuilder(namespaces ...string) (*ClusterIdentitiesBuilder, map[s
 	}
 	return &ClusterIdentitiesBuilder{
 		allowed:       allowed,
-		projectedRows: func(gvr schema.GroupVersionResource) []interface{} { return rows[gvr] },
+		projectedRows: func(gvr schema.GroupVersionResource) []*objectmapnode.Node { return rows[gvr] },
 		partitions: func(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
 			if gvr != rolebinding.Identity.GVR() || len(namespaces) == 0 {
 				return []ingest.PartitionReadiness{{State: refresh.ResourceReadinessReady}}
@@ -62,7 +62,7 @@ func TestClusterIdentitiesDerivesSubjectsAndBindingProvenance(t *testing.T) {
 		rows[serviceaccount.Identity.GVR()] = append(rows[serviceaccount.Identity.GVR()], identityTestProjection(serviceaccount.Descriptor,
 			&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "builder", Namespace: ns}}))
 	}
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "view"},
 		Subjects: []rbacv1.Subject{
@@ -75,7 +75,7 @@ func TestClusterIdentitiesDerivesSubjectsAndBindingProvenance(t *testing.T) {
 			{Kind: "ServiceAccount", Name: "missing", Namespace: "team-a"},
 		},
 	})}
-	rows[clusterrolebinding.Identity.GVR()] = []interface{}{identityTestProjection(clusterrolebinding.Descriptor, &rbacv1.ClusterRoleBinding{
+	rows[clusterrolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(clusterrolebinding.Descriptor, &rbacv1.ClusterRoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "auditors"},
 		Subjects:   []rbacv1.Subject{{Kind: "User", APIGroup: rbacv1.GroupName, Name: "alice"}},
 	})}
@@ -151,7 +151,7 @@ func TestClusterIdentitiesExportDetectsCoverageChangeWithoutRowChanges(t *testin
 
 func TestClusterIdentitiesCoverageDoesNotDependOnServiceAccounts(t *testing.T) {
 	b, rows := identityTestBuilder()
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor,
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor,
 		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"}, Subjects: []rbacv1.Subject{{Kind: "User", Name: "alice"}}})}
 	for _, state := range []refresh.ResourceReadiness{refresh.ResourceReadinessUnavailable, refresh.ResourceReadinessPending} {
 		ctx := withResourceReadiness(context.Background(), map[string]refresh.ResourceReadiness{"core/serviceaccounts": state})
@@ -165,7 +165,7 @@ func TestClusterIdentitiesCoverageDoesNotDependOnServiceAccounts(t *testing.T) {
 
 func TestIdentityPanelQueryPreservesExactSubjectAndBindingRole(t *testing.T) {
 	b, rows := identityTestBuilder()
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"},
 		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "reader"},
 		Subjects:   []rbacv1.Subject{{Kind: "User", Name: " alice "}, {Kind: "Group", Name: " alice "}, {Kind: "User", Name: "alice"}},
@@ -186,7 +186,7 @@ func TestIdentityPanelQueryPreservesExactSubjectAndBindingRole(t *testing.T) {
 func TestIdentityPanelQueryMatchesEquivalentJSONSubjectNames(t *testing.T) {
 	b, rows := identityTestBuilder()
 	name := "R&D <ops>"
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"},
 		Subjects: []rbacv1.Subject{
 			{Kind: "Group", Name: name},
@@ -211,7 +211,7 @@ func TestIdentityPanelQueryMatchesEquivalentJSONSubjectNames(t *testing.T) {
 
 func TestIdentityPanelQueryRejectsIncompleteOrDifferentSubjectKeys(t *testing.T) {
 	b, rows := identityTestBuilder()
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, &rbacv1.RoleBinding{
 		ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"},
 		Subjects:   []rbacv1.Subject{{Kind: "Group", Name: "R&D <ops>"}},
 	})}
@@ -237,7 +237,7 @@ func TestClusterIdentitiesQueriesAllSubjectsAndTracksSourceRemoval(t *testing.T)
 	for i := 0; i < 130; i++ {
 		subjects = append(subjects, rbacv1.Subject{Kind: "User", APIGroup: rbacv1.GroupName, Name: fmt.Sprintf("user-%03d", i)})
 	}
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor,
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor,
 		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "many", Namespace: "team-a"}, Subjects: subjects})}
 	payload := identityTestBuild(t, b, context.Background(), "?limit=10&sort=name&sortDirection=desc&kinds=User")
 	require.Equal(t, 130, payload.Total)
@@ -268,7 +268,7 @@ func TestClusterIdentitiesSortByGrantScope(t *testing.T) {
 
 func TestClusterIdentitiesPermissionAndReadinessStayPartial(t *testing.T) {
 	b, rows := identityTestBuilder()
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor,
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor,
 		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"}, Subjects: []rbacv1.Subject{{Kind: "User", Name: "alice", APIGroup: rbacv1.GroupName}}})}
 	ctx := domainpermissions.WithAllowedResources(context.Background(), "cluster-identities", domainpermissions.AllowedResources{
 		"core/serviceaccounts": true, "rbac.authorization.k8s.io/rolebindings": false, "rbac.authorization.k8s.io/clusterrolebindings": false,
@@ -294,7 +294,7 @@ func TestClusterIdentitiesSourceVersionSpansPagesAndChangesWithBindings(t *testi
 	b, rows := identityTestBuilder()
 	binding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "readers", Namespace: "team-a"},
 		Subjects: []rbacv1.Subject{{Kind: "User", Name: "alice"}, {Kind: "Group", Name: "developers"}}}
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, binding)}
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, binding)}
 	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})
 	first, err := b.Build(ctx, "cluster-a|?limit=1&sort=name")
 	require.NoError(t, err)
@@ -305,7 +305,7 @@ func TestClusterIdentitiesSourceVersionSpansPagesAndChangesWithBindings(t *testi
 	require.Equal(t, first.SourceVersions["object"], second.SourceVersions["object"], "pagination must keep the same raw source clock")
 	require.NotEqual(t, first.Payload.(ClusterIdentitiesSnapshot).Rows[0].Name, second.Payload.(ClusterIdentitiesSnapshot).Rows[0].Name)
 	binding.Subjects[0].Name = "bob"
-	rows[rolebinding.Identity.GVR()] = []interface{}{identityTestProjection(rolebinding.Descriptor, binding)}
+	rows[rolebinding.Identity.GVR()] = []*objectmapnode.Node{identityTestProjection(rolebinding.Descriptor, binding)}
 	changed, err := b.Build(ctx, "cluster-a|?limit=1&sort=name")
 	require.NoError(t, err)
 	require.NotEqual(t, first.SourceVersions["object"], changed.SourceVersions["object"], "an export must detect source changes between pages")

@@ -13,20 +13,16 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// TestRegisterPodReflectorIndexesPodsByOwnerKey proves the pod store the system
-// registers serves the owner-key index the all-namespaces workload view and the
-// owner heals read: a Deployment's pod is reachable by the Deployment's owner key,
-// and a standalone pod is reachable by none.
+// A Deployment joins its Pods by workload key. Standalone Pods have no key.
 func TestRegisterPodReflectorIndexesPodsByOwnerKey(t *testing.T) {
 	meta := snapshot.ClusterMeta{ClusterID: "cluster-a"}
 	mgr := ingest.NewIngestManager(streamrows.ClusterMeta{ClusterID: "cluster-a"}, kubernetesfake.NewClientset(), nil, nil)
-	rsOwner := func(_, name string) (metav1.OwnerReference, bool) {
-		if name != "web-7d9c8b6f5" {
-			return metav1.OwnerReference{}, false
-		}
-		return metav1.OwnerReference{APIVersion: "apps/v1", Kind: "Deployment", Name: "web", Controller: ptr.To(true)}, true
-	}
-	registerPodReflector(mgr, meta, rsOwner, nil)
+	t.Cleanup(mgr.Stop)
+	registerPodReflector(mgr, meta)
+	require.NoError(t, registerReplicaSetReflector(mgr, meta))
+	require.NoError(t, registerWorkloadReflectors(mgr, meta))
+	require.NoError(t, snapshot.RegisterPodControllerView(mgr))
+	require.NoError(t, mgr.StoreFor(snapshot.ReplicaSetGVR).Add(replicaSetOwnedByDeployment("web-7d9c8b6f5", "web")))
 	store := mgr.StoreFor(snapshot.PodGVR)
 	require.NotNil(t, store)
 

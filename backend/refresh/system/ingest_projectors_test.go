@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/luxury-yacht/app/backend/kind/kindspec"
-	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+
 	"github.com/luxury-yacht/app/backend/resources/role"
 	"github.com/luxury-yacht/app/backend/resources/rolebinding"
 	"github.com/stretchr/testify/require"
@@ -28,7 +28,7 @@ func TestIngestObjectMapProjectorNamespacedRBAC(t *testing.T) {
 		t.Run(tc.descriptor.Identity.Kind, func(t *testing.T) {
 			project := ingestObjectMapProjector("cluster-b", tc.descriptor)
 			require.NotNil(t, project)
-			node := project(tc.object).(objectmapnode.Node)
+			node := project(tc.object)
 			require.Equal(t, "team-a", node.Namespace)
 			require.Equal(t, tc.object.GetName(), node.Name)
 			require.NotNil(t, node.Status)

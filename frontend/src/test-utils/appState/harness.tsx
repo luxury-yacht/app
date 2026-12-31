@@ -833,7 +833,7 @@ const answerBootRpcs = (session: Session): void => {
   rpc.answer('SetGridTablePersistence', () => undefined);
   rpc.answer('SetClusterTabOrder', () => undefined);
   rpc.answer('GetClusterAllowedNamespaces', () => []);
-  rpc.answer('PublishDockedPanels', () => undefined);
+  rpc.answer('ApplyWorkspaceCommand', (_, edit) => edit.sequence);
   rpc.answer('AcknowledgePanelWorkspaceReady', () => undefined);
   rpc.answer('WithdrawRendererReady', () => undefined);
   rpc.answer('AcknowledgeNamedWorkspaceRestore', () => undefined);
@@ -1287,6 +1287,8 @@ export const installAppStateHarness = (
         ),
       unmount() {
         act(() => mountedRoot.unmount());
+        // A subsequent mount prepares another renderer in this same test realm.
+        disposeWindowPreparation(preparation);
       },
     } satisfies MountedApp;
   };

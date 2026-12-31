@@ -46,11 +46,11 @@ Shared rules and table modes live in [large data](large-data.md).
   `backend/refresh/snapshot/typed_table_query.go`).
 - Typed builders serve a query page when the scope carries a query
   (`query.Enabled`), otherwise a bounded window. The window is the canonical
-  snapshot for object panels, counts, and other snapshot consumers. Rejected:
-  deleting it as a "path consolidation" — it is not redundant. A query-backed
-  table holds `query` demand (base live scope plus current page); a consumer
-  needing the window holds separate `snapshot` demand. Both share one live
-  source and its readiness/permission/source clocks.
+  snapshot for object panels, counts, and other bounded consumers. A
+  `query` lease is a placeholder for a table. It opens no subscription.
+  A `snapshot` lease requests the exact page or bounded window its owner
+  consumes. The two answers have distinct scopes, even when the backend
+  shares one underlying source observation.
 - Single-namespace tables are query-backed too (`baseScope =
   namespace:<name>`), so paging semantics match every scope.
 - Every issue has a `summary` (the few words the table's footer shows, and the same for issues
@@ -100,39 +100,37 @@ A request addresses its page exactly one way (validated server-side):
 
 ## Liveness Contract for Query-Backed Tables
 
-Query pages are one-shot; liveness comes from refetching, never from mutating
-displayed rows in place.
+Each mounted page declares a complete cluster-scoped query. The server sends
+the initial answer and replaces the page when its inputs change. The renderer
+treats each published result as immutable.
 
 ### Shared frontend mechanics
 
-- `useCursorPageSession` owns cursors and footer position for typed and Browse queries, and
-  its `useQuerySearch` owns the search debounce.
-- `executeQueryPageRequest` delivers results only to the current request owner;
-  data access still owns acquisition, fetch, read, and release. Adapter policies
-  stay out of it: typed queries own declarative scopes, warm-up retry,
-  anchors, and failed-navigation rollback; Browse owns imperative cursor
-  requests, quiet-request coalescing with one trailing re-read, and its warm-up and error
-  policies.
-- Every query scope is one-shot for every domain (`hasOneShotQuery`); only base
-  scopes stream.
-- `useLiveScope` (`modules/resource-grid/useLiveQueryRead.ts`) is a reader's live lease:
-  query demand on the domain's base scope. `useLiveQueryRead` reads one whole query (Browse
-  facets, resource discovery) once per scope and again per live signal.
-- `useQueryStreamSignal` (core refresh hooks) owns query signal identity. Snapshot leases
-  need no hook: the orchestrator refetches each scope with snapshot demand once per
-  declared clock advance, however many consumers hold it.
+- `useCursorPageSession` owns cursors and footer position for typed and Browse
+  queries. `useQuerySearch` owns the search debounce.
+- `watchQueryPage` leases a page through data access and follows its scoped
+  store entry. A second viewer receives the existing result. Releasing one
+  viewer keeps the query alive until its last consumer leaves.
+- Typed queries reset paging on a changed filter, sort or page size. They
+  retain a held anchor for the new order and restore the previous cursor on
+  failed navigation. A cluster, domain or selector change clears the applied
+  page before the next render. Permissions and namespace access changes
+  invalidate in-flight work even when the query string stays the same.
+- `useLiveQueryRead` watches complete queries for Browse metadata and resource
+  discovery. Export walks use finite reads and retain their own cursors.
 
 ### Guarantees
 
-- Typed queries refetch when a declared `signalVersions` source clock or stream
-  acknowledgement identity changes, never on payload applies or refresh timestamps, so
-  responses cannot echo into queries. Older in-flight responses are rejected.
-- When a query lease reads, and what a fallback poll does, is in
-  [data freshness](data-freshness.md#retention-and-leases). A fallback reread asks for the
-  current cursor page, which keeps the position and the one-page retention bound.
-- Update latency is one stream coalescing window (`UPDATE_COALESCE_MS`) plus one query
-  round-trip (tens of milliseconds at 100k rows), or the poll cadence plus the
-  round-trip for poll-backed domains.
+- Each exact scope receives its own result, including a newly selected page
+  on a healthy connection. Applying a result never triggers a follow-up read.
+  Replacement results for an old subscription cannot overwrite a new page.
+- [Refresh leases and readiness](data-freshness.md#retention-and-leases)
+  govern startup and reactivation. A foreground request while paused uses a
+  finite read. The orchestrator holds it through cluster warm-up while the
+  lease is active. Automatic replacements resume with a fresh watch.
+- The backend owns coalescing, periodic builds and recovery. A stream
+  acknowledgement, quiet connection or failed live read cannot start a
+  client polling loop.
 - Value-based keyset cursors (sort value + row key) survive concurrent inserts
   and deletes without skips or duplicates, and metric sorts tolerate
   metrics-revision advances. A cursor whose anchor context disappears reports
@@ -141,4 +139,4 @@ displayed rows in place.
   ([quiet refresh](../frontend/gridtable-resource-tables.md#quiet-refresh)).
 - Unchanged rows and refs are reused between refetches of the same query page. Metric-bearing
   and event-churn families share refs only, because their projected values normally
-  change ([measurements](large-data-measurements.md#resource-row-efficiency-measurements)).
+  change. Sharing stays local to the consumer ([measurements](large-data-measurements.md#resource-row-efficiency-measurements)).

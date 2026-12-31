@@ -42,14 +42,14 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 	t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 	selections := []kubeconfigSelection{{Path: "/config/a", Context: "a"}, {Path: "/config/b", Context: "b"}}
 	ids := make([]string, len(selections))
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	for i, selection := range selections {
 		meta := clusterMetaForSelection(selection)
 		ids[i] = meta.ID
-		app.ClusterRuntime.clusterClients[meta.ID] = &clusterClients{
+		app.ClusterRuntime.sessions.seedClient(meta.ID, &clusterClients{
 			meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context,
 			client: cgofake.NewClientset(),
-		}
+		})
 	}
 	service := stubSnapshotService{build: func(_ context.Context, domain, scope string) (*refresh.Snapshot, error) {
 		return &refresh.Snapshot{Domain: domain, Scope: scope, Payload: snapshot.NamespaceSnapshot{
@@ -67,16 +67,12 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 	t.Cleanup(func() { newRefreshSubsystemWithServices = originalBuilder })
 
 	responses := make(chan *httptest.ResponseRecorder, 8)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(func(id string, state, _ ClusterLifecycleState) {
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, func(id string, state, _ ClusterLifecycleState) {
 		if state == ClusterStateLoading && fetchOnLoading {
 			responses <- namespacePublicationResponse(app.Refresh, id)
 		}
 	})
-	t.Cleanup(func() {
-		for id := range app.ClusterRuntime.clusterLifecycle.GetAllStates() {
-			app.ClusterRuntime.clusterLifecycle.Remove(id)
-		}
-	})
+	t.Cleanup(app.ClusterRuntime.clusterLifecycle.sessions.close)
 	for _, id := range ids {
 		app.ClusterRuntime.setClusterLifecycleState(id, ClusterStateConnected)
 	}
@@ -151,10 +147,10 @@ func TestFailedRefreshPublicationDoesNotAdvertiseLoading(t *testing.T) {
 				meta: meta, kubeconfigPath: selection.Path, kubeconfigContext: selection.Context,
 				client: cgofake.NewClientset(), authFailedOnInit: failure == "authentication",
 			}
-			app.ClusterRuntime.clusterClients = map[string]*clusterClients{meta.ID: clients}
-			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+			app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{meta.ID: clients})
+			app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 			app.ClusterRuntime.setClusterLifecycleState(meta.ID, ClusterStateAuthFailed)
-			t.Cleanup(func() { app.ClusterRuntime.clusterLifecycle.Remove(meta.ID) })
+			t.Cleanup(app.ClusterRuntime.clusterLifecycle.sessions.close)
 			originalBuilder := newRefreshSubsystemWithServices
 			newRefreshSubsystemWithServices = func(context.Context, system.Config) (*system.Subsystem, error) {
 				if failure == "construction" {

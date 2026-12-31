@@ -1,0 +1,280 @@
+import { ApplyWorkspaceCommand } from '@/core/backend-api';
+import type { panelwindow } from '@/core/backend-api/models';
+import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
+import { routeMap, type WorkspaceSnapshot, workspaceViews } from '@/core/navigation/workspaceViews';
+import {
+  restoreWindowClusterTabOrder,
+  subscribeClusterTabOrder,
+} from '@/core/persistence/clusterTabOrder';
+import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
+import { panelTargetFromSnapshot } from '@/modules/object-panel/panelTarget';
+import {
+  flushPendingGridTableSaves,
+  restoreSavedClusterTableState,
+  restoreWorkspaceTableState,
+  subscribeTableLayouts,
+  tableLayoutsForPrefix,
+  tableOwnerPrefix,
+} from '@/shared/components/tables/persistence/gridTablePersistence';
+import { parseGlobalViewType } from '@/types/navigation/views';
+import { reportOperationalError } from '@/utils/errorHandler';
+import { readSavedClusterViewState } from './clusterViewState';
+
+function hydrate(views: panelwindow.WorkspaceViews): WorkspaceSnapshot {
+  if (views.schemaVersion !== 1 || !Number.isSafeInteger(views.revision) || views.revision < 1) {
+    throw new Error('Unsupported workspace checkpoint');
+  }
+  return {
+    revision: views.revision,
+    activeClusterId: views.activeClusterId ?? '',
+    workspace: views.workspace === 'global' ? 'global' : 'cluster',
+    activeGlobalView: parseGlobalViewType(views.activeGlobalView) ?? 'fleet',
+    clusters: routeMap(
+      (views.clusters ?? []).map((view) => readSavedClusterViewState(view, view.clusterId))
+    ),
+  };
+}
+
+const globals: string[] = Object.values(GLOBAL_TABLE_OWNERS).map(({ identity }) => identity);
+
+function currentRoutes(): panelwindow.WorkspaceViews {
+  const { workspace, revision, activeGlobalView, activeClusterId, clusters } =
+    workspaceViews.getSnapshot();
+  return {
+    schemaVersion: 1,
+    revision,
+    workspace,
+    activeGlobalView,
+    activeClusterId,
+    clusters: Array.from(clusters, ([clusterId, view]) => ({ clusterId, ...view })),
+  };
+}
+
+type Change = Omit<panelwindow.WorkspaceEdit, 'page' | 'sequence'>;
+
+// One writer per native page, independent of the React root. Commands are
+// serialized, so an arrangement cannot overtake a route or table edit.
+// Replaced pages retire their pending work even if transport calls are slow.
+class WorkspaceClient {
+  private members = new Map<string, string>();
+  private order?: string[];
+  private readonly panels = new Map<string, panelwindow.WorkspaceSnapshot>();
+  private readonly prefixes = new Map<string, Promise<string>>();
+  private sequence = 0;
+  private tail = Promise.resolve();
+  private pending?: Change;
+  private readonly dirty = new Set<string>();
+  private failed?: { change: Change; keys: string[] };
+  private disposed = false;
+  private readonly unsubscribe: Array<() => void> = [];
+
+  readonly name: string;
+  private readonly page: number;
+  constructor(name: string, page: number, state?: panelwindow.WorkspaceRevision | null) {
+    this.name = name;
+    this.page = page;
+    if (state?.views || state?.tables || state?.globalTables) {
+      this.order = state.clusterIds ?? undefined;
+    }
+    for (const id of state?.clusterIds ?? []) {
+      this.panels.set(id, { revision: state?.revision ?? 0, panels: [] });
+    }
+    for (const panel of state?.panels ?? []) {
+      this.panels.get(panelTargetFromSnapshot(panel.tab).clusterId)?.panels?.push(panel);
+    }
+    this.unsubscribe.push(workspaceViews.subscribe(() => this.stage({ views: currentRoutes() })));
+    this.unsubscribe.push(
+      subscribeClusterTabOrder((order) => {
+        const ids = order.flatMap((selection) => this.members.get(selection) ?? []);
+        if (ids.length) {
+          this.stage({ order: ids });
+        }
+      })
+    );
+    this.unsubscribe.push(
+      subscribeTableLayouts((key) => {
+        this.dirty.add(key);
+        this.stage({});
+      })
+    );
+  }
+
+  dispose() {
+    this.disposed = true;
+    for (const release of this.unsubscribe) {
+      release();
+    }
+  }
+
+  confirm(members: Map<string, string>) {
+    this.members = members;
+    if (!this.order) {
+      return;
+    }
+    const byID = new Map([...members].map(([selection, id]) => [id, selection]));
+    const ordered = this.order.flatMap((id) => byID.get(id) ?? []);
+    this.order = undefined;
+    if (ordered.length) {
+      restoreWindowClusterTabOrder(ordered);
+    }
+  }
+
+  cursor(): panelwindow.WorkspaceCursor {
+    return { page: this.page, sequence: this.sequence };
+  }
+
+  takePanels(id: string) {
+    const state = this.panels.get(id);
+    this.panels.delete(id);
+    return state;
+  }
+
+  private stage(change: Change) {
+    if (!this.pending) {
+      queueMicrotask(() => this.publish());
+    }
+    this.pending = { ...this.pending, ...change };
+  }
+
+  private async changedTables(keys: string[]): Promise<Change> {
+    if (!keys.length) {
+      return {};
+    }
+    const owners = [...this.members.values(), ...globals];
+    const scoped = await Promise.all(
+      owners.map(async (id) => {
+        const prefix = this.prefixes.get(id) ?? tableOwnerPrefix(id);
+        this.prefixes.set(id, prefix);
+        return { id, prefix: await prefix };
+      })
+    );
+    const changed = ({ prefix }: { prefix: string }) =>
+      keys.some((key) => !key || key.startsWith(prefix));
+    const result: Change = {};
+    const tables = scoped.filter((item) => changed(item) && !globals.includes(item.id));
+    if (tables.length) {
+      result.tables = tables.map(({ id, prefix }) => ({
+        clusterId: id,
+        entries: JSON.stringify(tableLayoutsForPrefix(prefix)),
+      }));
+    }
+    const global = scoped.filter((item) => globals.includes(item.id));
+    if (global.some(changed)) {
+      result.globalTables = JSON.stringify(
+        Object.assign({}, ...global.map(({ prefix }) => tableLayoutsForPrefix(prefix)))
+      );
+    }
+    return result;
+  }
+
+  private enqueue(action: () => Promise<void>) {
+    const next = this.tail.then(async () => {
+      if (!this.disposed && desktopRuntimeAvailable()) {
+        await action();
+      }
+    });
+    // The caller observes failures. Keep later edits from inheriting a rejection.
+    this.tail = next.catch(() => undefined);
+    return next;
+  }
+
+  private async send(edit: Change) {
+    if (this.disposed || !Object.keys(edit).length) {
+      return;
+    }
+    await ApplyWorkspaceCommand(this.name, { ...edit, page: this.page, sequence: ++this.sequence });
+  }
+
+  // A failed metadata edit is retried from current state, never from the
+  // stale table contents or membership the first attempt tried to publish.
+  private async metadata(change: Change, keys: string[]) {
+    const next = { ...this.failed?.change, ...change };
+    const changed = [...new Set([...(this.failed?.keys ?? []), ...keys])];
+    if (next.views) {
+      next.views = currentRoutes();
+    }
+    if (next.order) {
+      next.order = next.order.filter((id) => [...this.members.values()].includes(id));
+    }
+    this.failed = { change: next, keys: changed };
+    await this.send({ ...next, ...(await this.changedTables(changed)) });
+    this.failed = undefined;
+  }
+
+  private publish() {
+    if (!this.pending) {
+      return;
+    }
+    const change = this.pending;
+    this.pending = undefined;
+    const keys = [...this.dirty];
+    this.dirty.clear();
+    void this.enqueue(() => this.metadata(change, keys)).catch((error: unknown) => {
+      if (!this.disposed) {
+        reportOperationalError(error, { source: 'WorkspaceViews', action: 'commit' });
+      }
+    });
+  }
+
+  async flush() {
+    flushPendingGridTableSaves();
+    this.publish();
+    await this.enqueue(async () => {
+      if (this.failed) {
+        await this.metadata({}, []);
+      }
+    });
+  }
+
+  async arrange(groups: panelwindow.WorkspaceGroup[]) {
+    this.publish();
+    await this.enqueue(() => this.send({ docked: groups }));
+  }
+}
+
+let client: WorkspaceClient | undefined;
+
+export async function attachWorkspaceCheckpoint(
+  window: panelwindow.WorkspaceDescriptor,
+  page: number
+) {
+  const state = window.state;
+  if (state?.globalTables) {
+    await restoreWorkspaceTableState(globals, JSON.parse(state.globalTables));
+  }
+  for (const item of state?.tables ?? []) {
+    await restoreSavedClusterTableState(item.clusterId, JSON.parse(item.entries));
+  }
+  workspaceViews.initialize(state?.views ? hydrate(state.views) : undefined);
+  const attached = new WorkspaceClient(window.windowName, page, state);
+  client = attached;
+  return () => {
+    attached.dispose();
+    if (client === attached) {
+      client = undefined;
+      workspaceViews.initialize();
+    }
+  };
+}
+
+export const confirmWorkspaceMembership = (members: Map<string, string>) =>
+  client?.confirm(members);
+export function workspaceCursor() {
+  if (!client) {
+    throw new Error('Missing workspace writer');
+  }
+  return client.cursor();
+}
+export const takeRestoredPanels = (clusterId: string) => client?.takePanels(clusterId);
+export async function flushWorkspace() {
+  await client?.flush();
+}
+export function dockedPublication(windowName: string, groups: panelwindow.WorkspaceGroup[]) {
+  const writer = client;
+  return async () => {
+    if (!writer || writer.name !== windowName) {
+      throw new Error('Missing workspace writer');
+    }
+    await writer.arrange(groups);
+  };
+}

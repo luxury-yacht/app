@@ -653,11 +653,11 @@
       "category": "system",
       "sourceClocks": ["object"],
       "backend": { "registration": "listWatch", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 2000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 0,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 2000, "timeout": 10 },
         "priority": 0
       }
     },
@@ -666,11 +666,11 @@
       "category": "system",
       "sourceClocks": ["metric"],
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 1,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 },
         "priority": 0
       }
     },
@@ -679,11 +679,11 @@
       "category": "system",
       "sourceClocks": ["metric"],
       "backend": { "registration": "listWatch", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 3,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 },
         "priority": 3
       }
     },
@@ -698,14 +698,11 @@
         "permission": "runtime",
         "resourceStream": false
       },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 29,
-        "diagnosticsStream": "resources",
-        "timing": {
-          "interval": 10000,
-          "timeout": 10
-        }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -719,14 +716,11 @@
         "permission": "exempt",
         "resourceStream": false
       },
+      "timing": { "interval": 15000, "timeout": 15, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 30,
-        "diagnosticsStream": "resources",
-        "timing": {
-          "interval": 15000,
-          "timeout": 15
-        }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -734,11 +728,11 @@
       "category": "cluster",
       "sourceClocks": ["attention"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 4,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 },
         "priority": 1
       }
     },
@@ -747,11 +741,11 @@
       "category": "cluster",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 31,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -759,11 +753,11 @@
       "category": "cluster",
       "sourceClocks": ["catalog"],
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 15000, "timeout": 30, "periodic": false },
       "frontend": {
         "orchestrator": "catalog-stream",
         "registrationOrder": 13,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 15000, "timeout": 30 },
         "priority": 4
       }
     },
@@ -771,11 +765,11 @@
       "domain": "catalog-diff",
       "category": "cluster",
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 15000, "timeout": 30, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 14,
-        "diagnosticsStream": null,
-        "timing": { "interval": 15000, "timeout": 30 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -783,11 +777,11 @@
       "category": "cluster",
       "sourceClocks": ["object", "metric"],
       "backend": { "registration": "listWatch", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 16,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 },
         "priority": 1
       }
     },
@@ -796,11 +790,11 @@
       "category": "cluster",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 19,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -808,11 +802,11 @@
       "category": "cluster",
       "sourceClocks": ["event"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 3000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 15,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 3000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -820,11 +814,11 @@
       "category": "cluster",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 17,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -832,11 +826,11 @@
       "category": "cluster",
       "sourceClocks": ["object"],
       "backend": { "registration": "listWatch", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 18,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -844,11 +838,11 @@
       "category": "namespace",
       "sourceClocks": ["object", "metric"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 21,
         "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 },
         "priority": 5
       }
     },
@@ -857,11 +851,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 26,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -869,11 +863,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 22,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -881,11 +875,11 @@
       "category": "namespace",
       "sourceClocks": ["event"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 3000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 20,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 3000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -893,11 +887,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 28,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -905,11 +899,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 23,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -917,11 +911,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 27,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -929,11 +923,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "list", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 24,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -941,11 +935,11 @@
       "category": "namespace",
       "sourceClocks": ["object"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 25,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -953,11 +947,11 @@
       "category": "system",
       "sourceClocks": ["object", "metric"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": true },
+      "timing": { "interval": 5000, "timeout": 30, "periodic": false },
       "frontend": {
         "orchestrator": "resource-stream",
         "registrationOrder": 12,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 5000, "timeout": 30 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -965,44 +959,44 @@
       "category": "system",
       "sourceClocks": ["object"],
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 10000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 6,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 10000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
       "domain": "object-yaml",
       "category": "system",
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 8,
-        "diagnosticsStream": null,
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
       "domain": "object-helm-manifest",
       "category": "system",
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 9,
-        "diagnosticsStream": null,
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
       "domain": "object-helm-values",
       "category": "system",
       "backend": { "registration": "direct", "permission": "exempt", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 10,
-        "diagnosticsStream": null,
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -1010,22 +1004,22 @@
       "category": "system",
       "sourceClocks": ["event"],
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 3000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "doorbell-snapshot",
         "registrationOrder": 2,
-        "diagnosticsStream": "resources",
-        "timing": { "interval": 3000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
       "domain": "object-map",
       "category": "system",
       "backend": { "registration": "direct", "permission": "runtime", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 7,
-        "diagnosticsStream": null,
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "resources"
       }
     },
     {
@@ -1037,11 +1031,11 @@
         "resourceStream": false,
         "bypassSingleflight": true
       },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": true },
       "frontend": {
         "orchestrator": "snapshot",
         "registrationOrder": 5,
-        "diagnosticsStream": null,
-        "timing": { "interval": 5000, "timeout": 10 },
+        "diagnosticsStream": "resources",
         "priority": 2
       }
     },
@@ -1049,11 +1043,11 @@
       "domain": "container-logs",
       "category": "system",
       "backend": { "registration": "streamOnly", "permission": "stream-specific", "resourceStream": false },
+      "timing": { "interval": 5000, "timeout": 10, "periodic": false },
       "frontend": {
         "orchestrator": "container-logs-stream",
         "registrationOrder": 11,
-        "diagnosticsStream": "container-logs",
-        "timing": { "interval": 5000, "timeout": 10 }
+        "diagnosticsStream": "container-logs"
       }
     }
   ]

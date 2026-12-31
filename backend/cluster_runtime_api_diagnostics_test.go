@@ -8,8 +8,8 @@ import (
 )
 
 func TestKubernetesAPIMetricsRegistryRecordsRequestRatesAndStatuses(t *testing.T) {
-	registry := newKubernetesAPIMetricsRegistry()
-	metrics := registry.getOrCreate(ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
+	registry := &clusterSessions{}
+	metrics := registry.metricsFor(ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
 	now := time.Unix(1_700_000_000, 0)
 
 	metrics.record(http.StatusOK, now)
@@ -18,7 +18,7 @@ func TestKubernetesAPIMetricsRegistryRecordsRequestRatesAndStatuses(t *testing.T
 	metrics.record(http.StatusInternalServerError, now.Add(2*time.Second))
 	metrics.record(0, now.Add(2*time.Second))
 
-	rows := registry.snapshot(now.Add(2 * time.Second))
+	rows := registry.snapshotMetrics(now.Add(2 * time.Second))
 	if len(rows) != 1 {
 		t.Fatalf("expected 1 diagnostics row, got %d", len(rows))
 	}
@@ -44,11 +44,12 @@ func TestKubernetesAPIMetricsRegistryRecordsRequestRatesAndStatuses(t *testing.T
 }
 
 func TestKubernetesAPIMetricsRegistryRemovesCluster(t *testing.T) {
-	registry := newKubernetesAPIMetricsRegistry()
-	registry.getOrCreate(ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
-	registry.remove("cluster-a")
+	runtime := newClusterRuntimeTestFixture(t).ClusterRuntime
+	registry := runtime.sessions
+	registry.metricsFor(ClusterMeta{ID: "cluster-a", Name: "Prod"}, 500, 1000)
+	runtime.retireClusterSession("cluster-a")
 
-	rows := registry.snapshot(time.Now())
+	rows := registry.snapshotMetrics(time.Now())
 	if len(rows) != 0 {
 		t.Fatalf("expected removed cluster to be absent, got %#v", rows)
 	}

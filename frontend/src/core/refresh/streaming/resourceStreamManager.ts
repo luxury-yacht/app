@@ -1,734 +1,464 @@
-/**
- * frontend/src/core/refresh/streaming/resourceStreamManager.ts
- *
- * Coordinates resource stream subscriptions and resyncs for refresh domains
- * that receive live change signals. Every streamed table is query-backed, so a
- * delta (or a resync) advances the domain source token to trigger a refetch
- * rather than delivering rows over the bridge.
- */
-
+import { statusError } from '@utils/errorStatus';
 import { eventBus } from '@/core/events';
-import {
-  APP_LOG_SOURCES,
-  type AppLogsClusterMeta,
-  logAppLogsDebug,
-  logAppLogsInfo,
-} from '@/core/logging/appLogsClient';
-import { reportOperationalError } from '@/utils/errorHandler';
-import { localFailure } from '../refreshFailure';
-import { getScopedDomainState, setScopedDomainState } from '../store';
+import { parseRefreshSnapshotValue, type Snapshot } from '../client';
+import { parseRefreshScope } from '../scopeSelector';
 import type { ResourceStreamServerMessage } from '../types';
 import { ResourceStreamConnection } from './resourceStreamConnection';
-import {
-  type DoorbellDomain,
-  domainSupportsSourceClock,
-  doorbellSourceClocks,
-  isCompleteResyncStreamDomain,
-  type ResourceStreamSourceClock,
-} from './resourceStreamDomains';
-import {
-  type ResourceStreamConnectionStatus,
-  type ResourceStreamHealthPayload,
-  type ResourceStreamHealthStatus,
-  ResourceStreamHealthStore,
-  STREAM_HEALTH_STATUS_ORDER,
-} from './resourceStreamHealth';
-import {
-  computeResourceStreamProtocolHealth,
-  type NormalizedResourceStreamProtocolMessage,
-  normalizeResourceStreamProtocolMessage,
-  type ResourceStreamProtocolEffect,
-  type ResourceStreamProtocolEvent,
-  type ResourceStreamProtocolTransition,
-  transitionResourceStreamProtocol,
-} from './resourceStreamProtocol';
-import {
-  ResourceStreamSubscriptionStore,
-  resourceStreamSubscriptionKey,
-  type StreamSubscription,
-} from './resourceStreamSubscriptions';
-import { StreamErrorNotifier } from './streamErrorNotifier';
-import { StreamVisibilityController } from './streamVisibilityController';
-
-const UPDATE_COALESCE_MS = 150;
-const RESYNC_COOLDOWN_MS = 1000;
-// Shown while a stream resynchronizes; the frontend raised it, so it is local.
-const RESYNC_FAILURE = localFailure('Stream resyncing');
-// Linger stream stops briefly to avoid rapid subscribe/unsubscribe churn.
-const STREAM_UNSUBSCRIBE_DEBOUNCE_MS = 500;
-// Cap queued updates to avoid unbounded memory growth under bursty streams.
-const MAX_UPDATE_QUEUE = 1000;
-
-const logInfo = (message: string, cluster?: AppLogsClusterMeta): void => {
-  logAppLogsInfo(message, APP_LOG_SOURCES.ResourceStream, cluster);
-};
-
-const logDebug = (message: string, cluster?: AppLogsClusterMeta): void => {
-  logAppLogsDebug(message, APP_LOG_SOURCES.ResourceStream, cluster);
-};
-
-type ServerMessage = Partial<ResourceStreamServerMessage>;
-
-type ResolvedSubscriptionMessage = {
-  normalized: NormalizedResourceStreamProtocolMessage;
-  subscription: StreamSubscription;
-};
+import { DOORBELL_STREAM_DOMAINS, type DoorbellDomain } from './resourceStreamDomains';
+import { type ResourceStreamHealthStatus, ResourceStreamHealthStore } from './resourceStreamHealth';
 
 export type ResourceStreamTelemetrySummary = {
   resyncCount: number;
-  fallbackCount: number;
   lastResyncAt?: number;
   lastResyncReason?: string;
-  lastFallbackAt?: number;
-  lastFallbackReason?: string;
 };
 
-type StreamTelemetry = {
-  // Cluster + resource domain this subscription's resync/fallback counters belong
-  // to, so the diagnostics Streams view can report them per cluster and per domain.
-  clusterId: string;
-  domain: string;
-  resyncCount: number;
-  fallbackCount: number;
-  lastResyncAt?: number;
-  lastResyncReason?: string;
-  lastFallbackAt?: number;
-  lastFallbackReason?: string;
+export type QueryDelivery =
+  { snapshot: Snapshot<unknown> } | { error: unknown; correlationId?: string } | { pending: true };
+
+type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
+type InputListener = (source?: string, version?: string) => void;
+type LiveQuery = { phase: 'live'; queryId: string; sequence: bigint };
+type QueryState =
+  LiveQuery | { phase: 'queued'; reason?: string } | { phase: 'fenced' } | { phase: 'rejected' };
+
+// One logical lease may own several successive backend subscriptions. Only
+// the current subscription can publish or settle this lease's pending readers.
+type Watch = {
+  readonly address: string;
+  readonly clusterId: string;
+  readonly domain: DoorbellDomain;
+  readonly scope: string;
+  readonly inputs?: Set<InputListener>;
+  readonly waiters: Set<() => void>;
+  state: QueryState;
+  fresh: boolean;
+  correlationId?: string;
+  timer?: number;
+  lastDeliveryAt?: number;
 };
 
-// accumulateStreamTelemetry folds one subscription's stats into a running summary
-// (shared by the global and per-cluster summaries).
-const accumulateStreamTelemetry = (
-  summary: ResourceStreamTelemetrySummary,
-  stats: StreamTelemetry
-): void => {
-  summary.resyncCount += stats.resyncCount;
-  summary.fallbackCount += stats.fallbackCount;
-  if (stats.lastResyncAt && stats.lastResyncAt > (summary.lastResyncAt ?? 0)) {
-    summary.lastResyncAt = stats.lastResyncAt;
-    summary.lastResyncReason = stats.lastResyncReason;
+const ACK_TIMEOUT_MS = 10_000;
+const RETRY_MS = 1000;
+const key = (domain: string, scope: string, inputs = false) =>
+  `${inputs ? 'inputs' : 'page'} ${domain} ${scope}`;
+const freshStats = (): ResourceStreamTelemetrySummary => ({ resyncCount: 0 });
+
+const parseMessage = (data: unknown): ResourceStreamServerMessage | undefined => {
+  let raw: unknown;
+  try {
+    raw = typeof data === 'string' ? JSON.parse(data) : data;
+  } catch {
+    return;
   }
-  if (stats.lastFallbackAt && stats.lastFallbackAt > (summary.lastFallbackAt ?? 0)) {
-    summary.lastFallbackAt = stats.lastFallbackAt;
-    summary.lastFallbackReason = stats.lastFallbackReason;
+  if (!raw || typeof raw !== 'object') {
+    return;
   }
+  const message = raw as ResourceStreamServerMessage;
+  if (typeof message.domain !== 'string' || typeof message.scope !== 'string' || !message.queryId) {
+    return;
+  }
+  return message;
 };
-
-// Whether a doorbell moved one of the domain's declared signal clocks. A
-// resync flushes an empty advance that moves none, and must not refetch.
-const advancesDeclaredClock = (
-  domain: DoorbellDomain,
-  previous: Partial<Record<ResourceStreamSourceClock, string>> | undefined,
-  next: Partial<Record<ResourceStreamSourceClock, string>>
-): boolean =>
-  doorbellSourceClocks(domain).some(
-    (clock) => next[clock] !== undefined && next[clock] !== previous?.[clock]
-  );
 
 export class ResourceStreamManager {
-  private readonly subscriptions = new ResourceStreamSubscriptionStore(
-    STREAM_UNSUBSCRIBE_DEBOUNCE_MS,
-    logInfo
-  );
-  // Single socket used to multiplex subscriptions across clusters.
+  private readonly watches = new Map<string, Watch>();
   private connection: ResourceStreamConnection | null = null;
-  private connectionStatus: ResourceStreamConnectionStatus = 'disconnected';
-  private connectionEpoch = 0;
-  private lastConnectionError = '';
-  private readonly streamHealth = new ResourceStreamHealthStore();
-  private readonly errorNotifier = new StreamErrorNotifier();
-  private legacyResyncVersionCounter = 0;
-  private readonly visibility = new StreamVisibilityController<StreamSubscription>({
-    captureActive: () => Array.from(this.subscriptions.values()),
-    suspendActive: () => {
-      this.markConnectionError('visibility hidden');
-      this.connection?.pause();
-    },
-    resumeItems: () => Array.from(this.subscriptions.values()),
-    resumeItem: (subscription) => {
-      this.resyncSubscription(subscription, 'visibility resume');
-    },
-  });
-  private readonly streamTelemetry = new Map<string, StreamTelemetry>();
+  private connected = false;
+  private nextID = 0;
+  private readonly health = new ResourceStreamHealthStore();
+  private readonly telemetry = new Map<string, ResourceStreamTelemetrySummary>();
+  private receiver?: Receiver;
 
   constructor() {
-    eventBus.on('kubeconfig:changing', () => this.stopAll(true));
-    eventBus.on('refresh:cluster-pruned', ({ clusterId }) => this.stopCluster(clusterId));
-    eventBus.on('view:reset', () => this.stopAll(false));
-    eventBus.on('app:visibility-hidden', () => this.suspendForVisibility());
-    eventBus.on('app:visibility-visible', () => this.resumeFromVisibility());
+    eventBus.on('refresh:cluster-pruned', ({ clusterId }) => this.clear(clusterId));
+    eventBus.on('kubeconfig:changing', () => this.clear());
+    eventBus.on('view:reset', () => this.clear());
   }
 
-  // Aggregate stream telemetry so diagnostics can display resync/fallback activity.
-  getTelemetrySummary(): ResourceStreamTelemetrySummary {
-    const summary: ResourceStreamTelemetrySummary = {
-      resyncCount: 0,
-      fallbackCount: 0,
-    };
-    this.streamTelemetry.forEach((stats) => {
-      accumulateStreamTelemetry(summary, stats);
-    });
-    return summary;
+  onResult(receive: Receiver) {
+    this.receiver = receive;
   }
 
-  // Per-(cluster, domain) resync/fallback summaries for the per-domain Streams
-  // rows. Keyed `${clusterId}::${domain}` (scopes of a domain are summed).
-  getTelemetrySummaryByClusterDomain(): Record<string, ResourceStreamTelemetrySummary> {
-    const byClusterDomain: Record<string, ResourceStreamTelemetrySummary> = {};
-    this.streamTelemetry.forEach((stats) => {
-      const key = `${stats.clusterId}::${stats.domain}`;
-      byClusterDomain[key] ??= { resyncCount: 0, fallbackCount: 0 };
-      const summary = byClusterDomain[key];
-      accumulateStreamTelemetry(summary, stats);
-    });
-    return byClusterDomain;
+  getTelemetrySummaryByClusterDomain() {
+    return Object.fromEntries(this.telemetry);
   }
 
-  // Expose per-scope health so refresh gating can decide when polling fallback is required.
-  getHealthStatus(domain: DoorbellDomain, scope: string): ResourceStreamHealthStatus {
-    return this.streamHealth.status(domain, scope);
+  pendingResults(clusterId: string): number {
+    let pending = 0;
+    for (const watch of this.watches.values()) {
+      if (
+        watch.clusterId === clusterId &&
+        !watch.inputs &&
+        watch.state.phase === 'live' &&
+        watch.state.sequence === 0n
+      ) {
+        pending++;
+      }
+    }
+    return pending;
   }
 
-  getHealthSnapshot(domain: string, scope: string): ResourceStreamHealthPayload | null {
-    return this.streamHealth.snapshot(domain, scope);
+  getHealthSnapshot(domain: string, scope: string) {
+    return this.health.snapshot(domain, scope);
   }
 
-  isHealthy(domain: DoorbellDomain, scope: string): boolean {
+  getHealthStatus(domain: DoorbellDomain, scope: string) {
+    return this.health.status(domain, scope);
+  }
+
+  isHealthy(domain: DoorbellDomain, scope: string) {
     return this.getHealthStatus(domain, scope) === 'healthy';
   }
 
-  start(domain: DoorbellDomain, scope: string): void {
-    if (typeof window === 'undefined') {
+  private report(watch: Watch, status: ResourceStreamHealthStatus, reason: string) {
+    if (watch.inputs) {
       return;
     }
-    this.resyncSubscription(this.ensureSubscription(domain, scope), 'initial');
-  }
-
-  stop(domain: DoorbellDomain, scope: string, reset = false): void {
-    const subscription = this.subscriptions.release(domain, scope);
-    if (subscription) {
-      this.scheduleUnsubscribe(subscription, reset);
-    }
-  }
-
-  refreshOnce(domain: DoorbellDomain, scope: string): void {
-    if (typeof window === 'undefined') {
-      return;
-    }
-    this.resyncSubscription(this.ensureSubscription(domain, scope), 'manual refresh', true);
-  }
-
-  private parseMessage(raw: unknown): ServerMessage | null {
-    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
-      return raw as ServerMessage;
-    }
-    if (typeof raw === 'string') {
-      try {
-        return JSON.parse(raw) as ServerMessage;
-      } catch (error) {
-        reportOperationalError(error, {
-          source: 'ResourceStreamManager',
-          action: 'parseResourceStreamPayload',
-        });
-        return null;
-      }
-    }
-    reportOperationalError(new Error('Invalid resource stream payload structure'), {
-      source: 'ResourceStreamManager',
-      action: 'parseResourceStreamPayload',
-    });
-    return null;
-  }
-
-  private resolveSubscriptionMessage(parsed: ServerMessage): ResolvedSubscriptionMessage | null {
-    const normalized = normalizeResourceStreamProtocolMessage(parsed);
-    if (!normalized) {
-      return null;
-    }
-    const subscription = this.subscriptions.get(
-      resourceStreamSubscriptionKey(normalized.clusterId, normalized.domain, normalized.scope)
-    );
-    return subscription ? { normalized, subscription } : null;
-  }
-
-  private captureSubscriptionClusterName(
-    subscription: StreamSubscription,
-    normalized: NormalizedResourceStreamProtocolMessage
-  ): void {
-    // Server frames carry the cluster DISPLAY NAME (the subscribe ACK always
-    // does); capture it so subscription-labeled logging shows the same name
-    // as the backend's per-cluster log lines instead of falling back to the
-    // raw composite cluster ID.
-    const messageClusterName = normalized.clusterName;
-    if (messageClusterName && subscription.clusterName !== messageClusterName) {
-      subscription.clusterName = messageClusterName;
-    }
-  }
-
-  handleMessage(raw: unknown): void {
-    const parsed = this.parseMessage(raw);
-    if (!parsed) {
-      return;
-    }
-    const resolved = this.resolveSubscriptionMessage(parsed);
-    if (!resolved) {
-      return;
-    }
-
-    const { subscription, normalized } = resolved;
-    this.captureSubscriptionClusterName(subscription, normalized);
-    this.applyProtocolEvent(subscription, {
-      type: 'message-received',
-      message: normalized.message,
-      now: Date.now(),
-      connectionEpoch: this.connectionEpoch,
-      hasRetainedData: this.hasRetainedData(subscription),
-      completeResync: isCompleteResyncStreamDomain(subscription.domain),
-      maxPendingChanges: MAX_UPDATE_QUEUE,
-    });
-  }
-
-  private applyProtocolEvent(
-    subscription: StreamSubscription,
-    event: ResourceStreamProtocolEvent
-  ): ResourceStreamProtocolTransition {
-    const result = transitionResourceStreamProtocol(subscription.protocol, event);
-    subscription.protocol = result.state;
-    result.effects.forEach((effect) => {
-      this.runProtocolEffect(subscription, effect);
-    });
-    this.updateHealthForSubscription(subscription);
-    return result;
-  }
-
-  private runProtocolEffect(
-    subscription: StreamSubscription,
-    effect: ResourceStreamProtocolEffect
-  ): void {
-    switch (effect.type) {
-      case 'schedule-flush': {
-        const timer = window.setTimeout(() => {
-          this.applyProtocolEvent(subscription, { type: 'flush-fired', timer });
-        }, UPDATE_COALESCE_MS);
-        this.applyProtocolEvent(subscription, { type: 'flush-timer-attached', timer });
-        return;
-      }
-      case 'cancel-flush':
-      case 'cancel-trailing-resync':
-        window.clearTimeout(effect.timer);
-        return;
-      case 'advance-source':
-        this.bumpSourceVersionOnly(subscription, Date.now(), effect.sourceVersions, effect.latest);
-        return;
-      case 'advance-legacy-reset':
-        this.bumpLegacyResyncSourceVersion(subscription);
-        return;
-      case 'request-resync':
-        this.resyncSubscription(subscription, effect.reason, effect.force, effect.errorReason);
-        return;
-      case 'schedule-trailing-resync': {
-        const timer = window.setTimeout(() => {
-          this.applyProtocolEvent(subscription, { type: 'trailing-resync-fired', timer });
-        }, effect.delayMs);
-        this.applyProtocolEvent(subscription, { type: 'trailing-resync-timer-attached', timer });
-        return;
-      }
-      case 'permission-denied':
-        eventBus.emit('refresh:resource-stream-permission-denied', {
-          domain: subscription.domain,
-          scope: subscription.storeScope,
-          reason: effect.reason,
-        });
-        return;
-      case 'mark-resyncing':
-        this.markResyncing(subscription);
-        return;
-      case 'mark-resync-complete':
-        this.markResyncComplete(subscription);
-        return;
-      case 'send-subscribe':
-        this.subscribe(subscription);
-        return;
-    }
-  }
-
-  handleConnectionOpen(): void {
-    logInfo('[resource-stream] connection open clusterId=all');
-    this.markConnectionOpen();
-    this.clearAllStreamErrors();
-    this.subscriptions.forEach((subscription) => {
-      this.applyProtocolEvent(subscription, {
-        type: 'connection-opened',
-        epoch: this.connectionEpoch,
-      });
-    });
-  }
-
-  handleConnectionError(message: string): void {
-    this.markConnectionError(message);
-    this.subscriptions.forEach((subscription) => {
-      this.applyProtocolEvent(subscription, { type: 'connection-lost', reason: message });
-    });
-  }
-
-  private suspendForVisibility(): void {
-    this.visibility.suspend();
-  }
-
-  private resumeFromVisibility(): void {
-    this.connection?.resume();
-    this.visibility.resume();
-  }
-
-  private ensureSubscription(domain: DoorbellDomain, scope: string): StreamSubscription {
-    const subscription = this.subscriptions.ensure(domain, scope);
-    this.updateHealthForSubscription(subscription);
-    return subscription;
-  }
-
-  private getConnection(): ResourceStreamConnection {
-    if (this.connection) {
-      return this.connection;
-    }
-    const connection = new ResourceStreamConnection(this);
-    this.connection = connection;
-    connection.connect();
-    return connection;
-  }
-
-  private subscribe(subscription: StreamSubscription): void {
-    // Avoid re-subscribing while a debounced stop is pending.
-    if (this.subscriptions.hasPendingUnsubscribe(subscription)) {
-      return;
-    }
-    const connection = this.getConnection();
-    const request = this.subscriptions.buildRequestMessage(subscription);
-    connection.send(request);
-    this.applyProtocolEvent(subscription, {
-      type: 'subscribe-sent',
-      expectsReset: request.resumeToken === undefined,
-    });
-  }
-
-  private unsubscribe(subscription: StreamSubscription, reset: boolean): void {
-    this.subscriptions.cancelPendingUnsubscribe(subscription);
-    this.applyProtocolEvent(subscription, { type: 'stopping' });
-    const connection = this.connection;
-    if (connection) {
-      connection.send(this.subscriptions.buildCancelMessage(subscription));
-    }
-
-    this.subscriptions.delete(subscription);
-    this.updateHealthForSubscription(subscription);
-
-    if (reset) {
-      this.clearStreamError(subscription.clusterId);
-    }
-
-    if (this.subscriptions.size === 0 && connection) {
-      connection.close();
-      this.connection = null;
-      this.markConnectionError('stream stopped');
-    }
-  }
-
-  private scheduleUnsubscribe(subscription: StreamSubscription, reset: boolean): void {
-    this.subscriptions.scheduleUnsubscribe(subscription, reset, (target, shouldReset) =>
-      this.unsubscribe(target, shouldReset)
-    );
-  }
-
-  private computeSubscriptionHealth(subscription: StreamSubscription): {
-    status: ResourceStreamHealthStatus;
-    reason: string;
-  } {
-    return computeResourceStreamProtocolHealth(
-      subscription.protocol,
-      this.connectionStatus,
-      this.lastConnectionError
-    );
-  }
-
-  private aggregateHealth(domain: DoorbellDomain, scope: string): ResourceStreamHealthPayload {
-    const subscriptions = Array.from(this.subscriptions.values()).filter(
-      (subscription) =>
-        subscription.domain === domain && subscription.leased && subscription.storeScope === scope
-    );
-    if (subscriptions.length === 0) {
-      return {
-        domain,
-        scope,
-        status: 'unhealthy',
-        reason: 'inactive',
-        connectionStatus: this.connectionStatus,
-      };
-    }
-
-    let status: ResourceStreamHealthStatus = 'healthy';
-    let reason = 'delivering';
-    let lastMessageAt = 0;
-    let lastDeliveryAt = 0;
-
-    subscriptions.forEach((subscription) => {
-      const health = this.computeSubscriptionHealth(subscription);
-      if (STREAM_HEALTH_STATUS_ORDER[health.status] > STREAM_HEALTH_STATUS_ORDER[status]) {
-        status = health.status;
-        reason = health.reason;
-      }
-      lastMessageAt = Math.max(lastMessageAt, subscription.protocol.activity.lastMessageAt ?? 0);
-      lastDeliveryAt = Math.max(lastDeliveryAt, subscription.protocol.activity.lastDeliveryAt ?? 0);
-    });
-
-    const payload: ResourceStreamHealthPayload = {
+    const { domain, scope, lastDeliveryAt } = watch;
+    this.health.set({
       domain,
       scope,
       status,
       reason,
-      connectionStatus: this.connectionStatus,
-    };
-    if (lastMessageAt) {
-      payload.lastMessageAt = lastMessageAt;
-    }
-    if (lastDeliveryAt) {
-      payload.lastDeliveryAt = lastDeliveryAt;
-    }
-    return payload;
-  }
-
-  private updateHealthForScope(domain: DoorbellDomain, scope: string): void {
-    const next = this.aggregateHealth(domain, scope);
-    this.streamHealth.set(next);
-  }
-
-  private updateHealthForSubscription(subscription: StreamSubscription): void {
-    this.updateHealthForScope(subscription.domain, subscription.storeScope);
-  }
-
-  private updateAllHealth(): void {
-    this.subscriptions.forEach((subscription) => {
-      this.updateHealthForSubscription(subscription);
+      lastDeliveryAt,
+      lastMessageAt: Date.now(),
+      connectionStatus: this.connected ? 'connected' : 'disconnected',
     });
   }
 
-  private markConnectionOpen(): void {
-    this.connectionStatus = 'connected';
-    this.connectionEpoch += 1;
-    this.lastConnectionError = '';
-    this.updateAllHealth();
+  observeInputs(domain: DoorbellDomain, scope: string, invalidated: InputListener) {
+    const watch = this.open(domain, scope, undefined, true);
+    watch.inputs?.add(invalidated);
+    return () => {
+      if (watch.inputs?.delete(invalidated) && !watch.inputs.size) {
+        this.release(watch);
+      }
+    };
   }
 
-  private markConnectionError(message: string): void {
-    this.connectionStatus = 'disconnected';
-    this.lastConnectionError = message;
-    this.updateAllHealth();
+  start(domain: DoorbellDomain, scope: string, correlationId?: string) {
+    this.open(domain, scope, correlationId);
   }
 
-  private bumpLegacyResyncSourceVersion(subscription: StreamSubscription): void {
-    const source = this.legacyResyncSource(subscription.domain);
-    if (!source) {
-      return;
-    }
-    const version = `${source}:resync:${++this.legacyResyncVersionCounter}`;
-    this.bumpSourceVersionOnly(subscription, Date.now(), { [source]: version }, version);
-  }
-
-  private legacyResyncSource(domain: DoorbellDomain): ResourceStreamSourceClock | null {
-    if (domainSupportsSourceClock(domain, 'object')) {
-      return 'object';
-    }
-    return doorbellSourceClocks(domain)[0] ?? null;
-  }
-
-  private hasRetainedData(subscription: StreamSubscription): boolean {
-    const data = getScopedDomainState(subscription.domain, subscription.storeScope).data;
-    return data !== null && data !== undefined;
-  }
-
-  private bumpSourceVersionOnly(
-    subscription: StreamSubscription,
-    now: number,
-    sourceVersions: Partial<Record<ResourceStreamSourceClock, string>>,
-    latest?: string
-  ): void {
-    if (subscription.domain === 'namespaces' && sourceVersions.object) {
-      // Rare by design (namespace changes/presence flips); the matching backend
-      // line is "namespaces doorbell <version>: <reason> — signaling ...".
-      // Together they localize a dead doorbell to the backend, the wire, or the
-      // consumer — so both halves carry the per-cluster label.
-      logDebug(
-        `namespaces doorbell ${sourceVersions.object} received: advancing the object clock so NamespaceContext refetches the namespace list`,
-        { clusterId: subscription.clusterId, clusterName: subscription.clusterName }
-      );
-    }
-    const scope = subscription.storeScope;
-    const advanced = advancesDeclaredClock(
-      subscription.domain,
-      getScopedDomainState(subscription.domain, scope).signalVersions,
-      sourceVersions
-    );
-    setScopedDomainState(subscription.domain, scope, (previous) => ({
-      ...previous,
-      status: 'ready',
-      sourceVersion: latest ?? previous.sourceVersion,
-      // Doorbell clocks live in signalVersions, which payload applies never
-      // touch — the structural guarantee that signal-refetch keys move only
-      // when a doorbell delivers them. sourceVersions stays payload-owned
-      // (the backend back-fills an object clock into every snapshot, so it
-      // churns on every fetch and cannot carry signals).
-      signalVersions: {
-        ...previous.signalVersions,
-        ...sourceVersions,
-      },
-      streamRevision: (previous.streamRevision ?? 0) + 1,
-      lastUpdated: now,
-      lastAutoRefresh: now,
-      error: null,
-      isManual: false,
-      scope,
-    }));
-    if (advanced) {
-      eventBus.emit('refresh:stream-signal', { domain: subscription.domain, scope });
-    }
-    this.clearStreamError(subscription.clusterId);
-  }
-
-  // recordStreamFallback counts a poll that ran because this scope's stream was
-  // not delivering. The refresh orchestrator owns that decision, so it reports
-  // the fallback here rather than the manager inferring one.
-  recordStreamFallback(domain: DoorbellDomain, scope: string, reason: string): void {
-    const now = Date.now();
-    // getForScope resolves without creating: a fallback is evidence about an
-    // existing subscription, never a reason to open one.
-    const subscription = this.subscriptions.getForScope(domain, scope);
-    if (!subscription) {
-      return;
-    }
-    const stats = this.ensureStreamTelemetry(subscription);
-    stats.fallbackCount += 1;
-    stats.lastFallbackAt = now;
-    stats.lastFallbackReason = reason;
-  }
-
-  // Track resync activity so diagnostics can surface stream health.
-  private recordResync(subscription: StreamSubscription, reason: string): void {
-    if (!this.shouldTrackResync(reason)) {
-      return;
-    }
-    const stats = this.ensureStreamTelemetry(subscription);
-    stats.resyncCount += 1;
-    stats.lastResyncAt = Date.now();
-    stats.lastResyncReason = reason;
-  }
-
-  private shouldTrackResync(reason: string): boolean {
-    return reason !== 'initial' && reason !== 'manual refresh';
-  }
-
-  private ensureStreamTelemetry(subscription: StreamSubscription): StreamTelemetry {
-    const existing = this.streamTelemetry.get(subscription.key);
+  private open(domain: DoorbellDomain, scope: string, correlationId?: string, inputs = false) {
+    const { clusterId } = parseRefreshScope(domain, scope);
+    const address = key(domain, scope, inputs);
+    const existing = this.watches.get(address);
     if (existing) {
       return existing;
     }
-    const stats: StreamTelemetry = {
-      clusterId: subscription.clusterId,
-      domain: subscription.domain,
-      resyncCount: 0,
-      fallbackCount: 0,
+    const watch: Watch = {
+      address,
+      clusterId,
+      domain,
+      scope,
+      inputs: inputs ? new Set() : undefined,
+      waiters: new Set(),
+      state: { phase: 'queued' },
+      fresh: false,
+      correlationId,
     };
-    this.streamTelemetry.set(subscription.key, stats);
-    return stats;
+    this.watches.set(address, watch);
+    if (!this.connection) {
+      this.connection = new ResourceStreamConnection(this);
+      this.connection.connect();
+    }
+    this.subscribe(watch);
+    return watch;
   }
 
-  // Resync clears queued updates and refreshes the snapshot after stream gaps.
-  private resyncSubscription(
-    subscription: StreamSubscription,
-    reason: string,
-    force = false,
-    errorReason?: string
-  ): void {
-    // Skip resync work for subscriptions that are already scheduled to stop.
-    if (this.subscriptions.hasPendingUnsubscribe(subscription)) {
+  private subscribe(watch: Watch) {
+    if (
+      !this.connected ||
+      watch.state.phase !== 'queued' ||
+      this.watches.get(watch.address) !== watch
+    ) {
       return;
     }
-    const now = Date.now();
-    const previous = subscription.protocol;
-    const started = this.applyProtocolEvent(subscription, {
-      type: 'resync-requested',
-      reason,
-      now,
-      force,
-      cooldownMs: RESYNC_COOLDOWN_MS,
-      ...(errorReason ? { errorReason } : {}),
+    clearTimeout(watch.timer);
+    const { reason } = watch.state;
+    const queryId = String(++this.nextID);
+    watch.state = { phase: 'live', queryId, sequence: 0n };
+    watch.timer = window.setTimeout(
+      () => this.retry(watch, 'subscription timeout'),
+      ACK_TIMEOUT_MS
+    );
+    const { domain, scope, clusterId, correlationId } = watch;
+    this.connection?.send({
+      type: 'WATCH',
+      domain,
+      scope,
+      clusterId,
+      queryId,
+      ...(watch.fresh ? { fresh: true } : {}),
+      ...(watch.inputs ? { changesOnly: true } : {}),
+      ...(correlationId ? { correlationId } : {}),
     });
-    if (started.state === previous || started.state.phase.status !== 'resyncing') {
+    if (this.connected) {
+      if (reason && !watch.inputs) {
+        this.recordResync(watch, reason);
+      }
+      this.report(watch, 'degraded', 'awaiting acknowledgement');
+    }
+  }
+
+  private retire(watch: Watch, next: QueryState) {
+    clearTimeout(watch.timer);
+    const { state, domain, scope, clusterId } = watch;
+    watch.state = next;
+    if (this.connected && state.phase === 'live') {
+      this.connection?.send({ type: 'CANCEL', domain, scope, clusterId, queryId: state.queryId });
+    }
+  }
+
+  private retry(watch: Watch, reason: string) {
+    if (watch.state.phase !== 'live') {
       return;
     }
-    this.recordResync(subscription, reason);
-    // Recovery resyncs must be confirmed by the server before health reports
-    // synchronized. Initial/manual lifecycle resubscriptions retain health that
-    // this connection already confirmed while they wait for the next ACK.
-    this.applyProtocolEvent(subscription, { type: 'resync-completed' });
+    this.retire(watch, { phase: 'queued', reason });
+    if (this.connected) {
+      watch.timer = window.setTimeout(() => this.subscribe(watch), RETRY_MS);
+      this.report(watch, 'unhealthy', reason);
+    }
   }
 
-  private markResyncComplete(subscription: StreamSubscription): void {
-    const now = Date.now();
-    const scope = subscription.storeScope;
-    setScopedDomainState(subscription.domain, scope, (previous) => ({
-      ...previous,
-      status: previous.data ? 'ready' : 'idle',
-      error: null,
-      lastUpdated: previous.lastUpdated ?? now,
-      lastAutoRefresh: now,
-      scope,
-    }));
-    this.clearStreamError(subscription.clusterId);
-  }
-
-  private markResyncing(subscription: StreamSubscription): void {
-    const scope = subscription.storeScope;
-    setScopedDomainState(subscription.domain, scope, (previous) => ({
-      ...previous,
-      status: previous.data ? 'updating' : 'initialising',
-      error: RESYNC_FAILURE,
-      scope,
-    }));
-  }
-
-  private clearStreamError(clusterId: string): void {
-    this.errorNotifier.clear('resource-stream', clusterId);
-  }
-
-  private clearAllStreamErrors(): void {
-    this.errorNotifier.clearAll();
-  }
-
-  // A closed cluster's streams end now, including those still waiting out the
-  // unsubscribe debounce after their view left. Otherwise reopening the cluster
-  // reclaims a stream its old runtime owned, and no new subscribe or ACK ever
-  // reaches the reset refresh state.
-  private stopCluster(clusterId: string): void {
-    const id = clusterId.trim();
-    Array.from(this.subscriptions.values())
-      .filter((subscription) => subscription.clusterId === id)
-      .forEach((subscription) => {
-        this.unsubscribe(subscription, true);
-      });
-  }
-
-  private stopAll(reset: boolean): void {
-    const subscriptions = Array.from(this.subscriptions.values());
-    subscriptions.forEach((subscription) => {
-      this.unsubscribe(subscription, reset);
+  private recordResync(watch: Watch, reason: string) {
+    const id = `${watch.clusterId}::${watch.domain}`;
+    const stats = this.telemetry.get(id) ?? freshStats();
+    this.telemetry.set(id, {
+      ...stats,
+      resyncCount: stats.resyncCount + 1,
+      lastResyncAt: Date.now(),
+      lastResyncReason: reason,
     });
-    this.subscriptions.clear();
-    this.connection?.close();
-    this.connection = null;
-    this.connectionStatus = 'disconnected';
-    this.connectionEpoch = 0;
-    this.lastConnectionError = '';
-    this.streamHealth.clear();
-    this.errorNotifier.clearAll();
-    this.streamTelemetry.clear();
+  }
+
+  handleConnectionOpen() {
+    this.connected = true;
+    for (const watch of this.watches.values()) {
+      this.subscribe(watch);
+    }
+  }
+
+  handleConnectionError(message: string) {
+    this.connected = false;
+    for (const watch of this.watches.values()) {
+      if (watch.state.phase === 'live' || watch.state.phase === 'queued') {
+        clearTimeout(watch.timer);
+        if (watch.state.phase === 'live') {
+          watch.state = { phase: 'queued', reason: message };
+        }
+        this.report(watch, 'unhealthy', message);
+      }
+    }
+  }
+
+  handleMessage(raw: unknown) {
+    const message = parseMessage(raw);
+    if (!message?.domain || !message.scope) {
+      return;
+    }
+    for (const inputs of [false, true]) {
+      const watch = this.watches.get(key(message.domain, message.scope, inputs));
+      if (watch?.state.phase !== 'live' || watch.state.queryId !== message.queryId) {
+        continue;
+      }
+      if (watch.clusterId === message.clusterId) {
+        this.accept(watch, watch.state, message);
+      }
+      return;
+    }
+  }
+
+  private accept(watch: Watch, query: LiveQuery, message: ResourceStreamServerMessage) {
+    switch (message.type) {
+      case 'ACK':
+        clearTimeout(watch.timer);
+        this.report(watch, 'healthy', 'confirmed');
+        return;
+      case 'COMPLETE':
+        this.retry(watch, 'generation retired');
+        return;
+      case 'ERROR':
+        this.reject(watch, message);
+        return;
+    }
+    if (watch.inputs) {
+      if (message.signal === 'changed' || message.type === 'RESET') {
+        for (const notify of watch.inputs) {
+          notify(message.source, message.version);
+        }
+      }
+      return;
+    }
+    switch (message.type) {
+      case 'PENDING':
+        this.receiver?.(watch.domain, watch.scope, { pending: true });
+        return;
+      case 'RESULT':
+        this.result(watch, query, message);
+        return;
+      default:
+        this.retry(watch, 'unexpected response');
+    }
+  }
+
+  private reject(watch: Watch, message: ResourceStreamServerMessage) {
+    const reason = message.errorDetails?.reason;
+    if (reason === 'Forbidden' || reason === 'BadRequest') {
+      clearTimeout(watch.timer);
+      watch.state = { phase: 'rejected' };
+      this.report(watch, 'unhealthy', 'subscription rejected');
+    } else {
+      this.retry(watch, 'subscription rejected');
+    }
+    this.deliver(watch, {
+      error: statusError(message.errorDetails, message.error),
+      correlationId: message.correlationId,
+    });
+  }
+
+  private result(watch: Watch, query: LiveQuery, message: ResourceStreamServerMessage) {
+    const { sequence, correlationId, errorDetails } = message;
+    if (typeof sequence !== 'string' || !/^[1-9]\d{0,19}$/.test(sequence)) {
+      return;
+    }
+    const next = BigInt(sequence);
+    if (next <= query.sequence || next > 0xffffffffffffffffn) {
+      return;
+    }
+    clearTimeout(watch.timer);
+    query.sequence = next;
+    watch.lastDeliveryAt = Date.now();
+    if (errorDetails) {
+      this.deliver(watch, { error: statusError(errorDetails, message.error), correlationId });
+      return;
+    }
+    let snapshot: Snapshot<unknown>;
+    try {
+      snapshot = parseRefreshSnapshotValue(message.result, watch.domain);
+      if (snapshot.scope !== watch.scope) {
+        throw new Error('Query received a different scope');
+      }
+    } catch (error) {
+      this.retry(watch, 'invalid query result');
+      this.deliver(watch, { error, correlationId });
+      return;
+    }
+    this.report(watch, 'healthy', 'delivering');
+    this.deliver(watch, { snapshot });
+  }
+
+  private deliver(watch: Watch, answer: QueryDelivery) {
+    watch.correlationId = undefined;
+    watch.fresh = false;
+    if (!watch.inputs && this.watches.get(watch.address) === watch) {
+      this.receiver?.(watch.domain, watch.scope, answer);
+      this.settle(watch);
+    }
+  }
+
+  private settle(watch: Watch) {
+    for (const done of watch.waiters) {
+      done();
+    }
+  }
+
+  // Readers can leave independently. Only releasing the lease cancels the query.
+  wait(domain: DoorbellDomain, scope: string, force: boolean, signal?: AbortSignal) {
+    const watch = this.watches.get(key(domain, scope));
+    if (!watch || signal?.aborted || watch.state.phase === 'rejected') {
+      return Promise.resolve();
+    }
+    if (!force && watch.state.phase === 'live' && watch.state.sequence > 0n) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        watch.waiters.delete(done);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      watch.waiters.add(done);
+      signal?.addEventListener('abort', done, { once: true });
+      if (force) {
+        watch.fresh = true;
+        if (watch.state.phase === 'live') {
+          this.connection?.send({
+            type: 'REFRESH',
+            domain,
+            scope,
+            clusterId: watch.clusterId,
+            queryId: watch.state.queryId,
+          });
+        }
+      }
+    });
+  }
+
+  // Invalidate pending answers synchronously, before the manual job can run.
+  // Each job may renew only its own fence, including while disconnected.
+  fence(domain: DoorbellDomain, scope: string, correlationId?: string) {
+    const watch = this.watches.get(key(domain, scope));
+    if (!watch) {
+      return undefined;
+    }
+    const fence = { phase: 'fenced' } as const;
+    this.retire(watch, fence);
+    return () => {
+      if (this.watches.get(watch.address) !== watch || watch.state !== fence) {
+        return false;
+      }
+      watch.state = { phase: 'queued' };
+      watch.fresh = true;
+      watch.correlationId = correlationId;
+      this.subscribe(watch);
+      return true;
+    };
+  }
+
+  async refreshOnce(domain: DoorbellDomain, scope: string) {
+    parseRefreshScope(domain, scope);
+    await this.wait(domain, scope, true);
+  }
+
+  stop(domain: DoorbellDomain, scope: string) {
+    const watch = this.watches.get(key(domain, scope));
+    if (watch) {
+      this.release(watch);
+    }
+  }
+
+  private release(watch: Watch) {
+    if (this.watches.get(watch.address) !== watch) {
+      return;
+    }
+    this.watches.delete(watch.address);
+    this.retire(watch, { phase: 'queued' });
+    this.settle(watch);
+    this.report(watch, 'unhealthy', 'inactive');
+    if (!this.watches.size) {
+      this.connected = false;
+      this.connection?.close();
+      this.connection = null;
+      this.health.clear();
+    }
+  }
+
+  private clear(clusterId?: string) {
+    for (const watch of this.watches.values()) {
+      if (clusterId === undefined || watch.clusterId === clusterId) {
+        this.release(watch);
+      }
+    }
+    if (clusterId === undefined) {
+      this.telemetry.clear();
+      return;
+    }
+    for (const domain of DOORBELL_STREAM_DOMAINS) {
+      this.telemetry.delete(`${clusterId}::${domain}`);
+    }
   }
 }
 

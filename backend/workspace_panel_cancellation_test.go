@@ -13,7 +13,7 @@ func TestEmptyPanelWorkspaceReleaseAllowsPendingTabClose(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	w := app.Workspace
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: "/tmp/config", Context: "slow"}}
 	runtime := &pendingTabRuntime{workspaceClusterRuntime: w.clusterRuntime, started: make(chan struct{})}
 	w.clusterRuntime = runtime

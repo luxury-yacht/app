@@ -139,14 +139,14 @@ func objectMapCatalogService(t *testing.T, shared informers.SharedInformerFactor
 // (same collector Status/ActionFacts + same ObjectMapEdges). It lets the object-map
 // tests exercise the cut path without standing up a real reflector.
 type fakeObjectMapIngestSource struct {
-	rows map[schema.GroupVersionResource][]interface{}
+	rows map[schema.GroupVersionResource][]*objectmapnode.Node
 	// readiness overrides a kind's partition states; every other kind is Ready.
 	readiness map[schema.GroupVersionResource][]ingest.PartitionReadiness
 }
 
 func newFakeObjectMapIngestSource(t *testing.T, shared informers.SharedInformerFactory) *fakeObjectMapIngestSource {
 	t.Helper()
-	src := &fakeObjectMapIngestSource{rows: map[schema.GroupVersionResource][]interface{}{}}
+	src := &fakeObjectMapIngestSource{rows: map[schema.GroupVersionResource][]*objectmapnode.Node{}}
 	for _, collector := range objectMapCollectors {
 		gvr := collector.Identity.GVR()
 		items := fakeIngestCollectorItems(t, shared, gvr)
@@ -155,9 +155,9 @@ func newFakeObjectMapIngestSource(t *testing.T, shared informers.SharedInformerF
 			collector.ActionFacts,
 			objectMapEdgeBuilders[collector.Identity.Kind],
 		)
-		nodes := make([]interface{}, 0, len(items))
+		nodes := make([]*objectmapnode.Node, 0, len(items))
 		for _, obj := range items {
-			nodes = append(nodes, projector("cluster-a", obj))
+			nodes = append(nodes, new(projector("cluster-a", obj)))
 		}
 		src.rows[gvr] = nodes
 	}
@@ -185,7 +185,7 @@ func fakeIngestCollectorItems(t *testing.T, shared informers.SharedInformerFacto
 	return items
 }
 
-func (s *fakeObjectMapIngestSource) ObjectMapRows(gvr schema.GroupVersionResource) []interface{} {
+func (s *fakeObjectMapIngestSource) RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node {
 	return s.rows[gvr]
 }
 
@@ -1540,7 +1540,7 @@ func addObjectMapGatewayObjects(t *testing.T, builder *objectMapBuilder, client 
 		require.NoError(t, err)
 		projector := objectmapnode.NewNodeProjector(collector.Status, collector.ActionFacts, objectMapEdgeBuilders[collector.Identity.Kind])
 		for _, raw := range listed {
-			source.rows[collector.Identity.GVR()] = append(source.rows[collector.Identity.GVR()], projector("cluster-a", raw.(metav1.Object)))
+			source.rows[collector.Identity.GVR()] = append(source.rows[collector.Identity.GVR()], new(projector("cluster-a", raw.(metav1.Object))))
 		}
 	}
 }

@@ -17,6 +17,12 @@ import { panelwindow } from '@/core/backend-api/models';
 import { makeNamespaceWorkloadSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
+  buildGridTableStorageKey,
+  computeClusterHash,
+  registerPendingGridTableSave,
+  savePersistedState,
+} from '@/shared/components/tables/persistence/gridTablePersistence';
+import {
   installAppStateHarness,
   type MountedApp,
   type TestCluster,
@@ -152,7 +158,7 @@ const start = async ({ openApi = true, extra = null as React.ReactNode } = {}) =
 
 it('freezes and flushes the source before handing off its local view state', async () => {
   await start();
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
 
   await requestSource();
@@ -171,6 +177,32 @@ it('freezes and flushes the source before handing off its local view state', asy
   expect(handoff).not.toHaveProperty('groups');
   expect(view.owners().objectPanels.openPanels.has(apiPanelId())).toBe(true);
   expect(windowFrozen()).toBe(true);
+});
+
+it('waits for the source window’s debounced layout before handing the cluster to its peer', async () => {
+  await start();
+  const key = requireValue(
+    buildGridTableStorageKey({
+      clusterHash: await computeClusterHash(production.clusterId),
+      viewId: 'namespace-pods',
+    }),
+    'table identity'
+  );
+  const unregister = registerPendingGridTableSave(key, () =>
+    savePersistedState(key, { version: 3, pageSize: 75 })
+  );
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
+  try {
+    await requestSource();
+    const early = app.backend.calls('AcceptClusterTabTransfer').length;
+    await act(async () => publish());
+    await app.settle();
+    expect(early).toBe(0);
+    const [[, , handoff]] = app.backend.calls('AcceptClusterTabTransfer');
+    expect(JSON.parse(handoff.viewState).tables[key].pageSize).toBe(75);
+  } finally {
+    unregister();
+  }
 });
 
 it('refuses a dirty source without staging the destination', async () => {
@@ -192,7 +224,7 @@ it.each([
   ['insert', () => insertTarget()],
 ] as const)('rejects a %s transfer while the renderer is closing', async (role, transfer) => {
   await start();
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
   await emit('workspace-window:close-requested', { windowName: app.windowName });
 
@@ -212,7 +244,7 @@ it.each([
 it('reuses existing destination navigation and acknowledges only after publication', async () => {
   await start();
   const before = view.owners().viewState?.getClusterNavigationState(production.clusterId);
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
 
   await insertTarget({ targetAlreadyOpen: true });

@@ -200,7 +200,7 @@ describe('DiagnosticsPanel', () => {
   // no polling and no scan of every resource stream on each render.
   it('polls and scans the streams only while open', async () => {
     vi.useFakeTimers();
-    const scans = vi.spyOn(resourceStreamManager, 'getTelemetrySummary');
+    const scans = vi.spyOn(resourceStreamManager, 'pendingResults');
     try {
       await start();
       await act(async () => {

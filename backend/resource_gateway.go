@@ -29,48 +29,23 @@ type resourceRetryTelemetry interface {
 // it; resource requests never call back into RefreshCoordinator.
 type refreshResourceProjection struct {
 	mu        sync.RWMutex
-	entries   map[string]*objectCatalogEntry
+	sessions  *clusterSessions
 	telemetry *telemetry.Recorder
 }
 
-func newRefreshResourceProjection() *refreshResourceProjection {
-	return &refreshResourceProjection{entries: make(map[string]*objectCatalogEntry)}
+func newRefreshResourceProjection(sessions *clusterSessions) *refreshResourceProjection {
+	return &refreshResourceProjection{sessions: sessions}
 }
 
-func (p *refreshResourceProjection) publishCatalogEntry(clusterID string, entry *objectCatalogEntry) {
-	if p == nil || clusterID == "" || entry == nil {
-		return
-	}
-	p.mu.Lock()
-	p.entries[clusterID] = entry
-	p.mu.Unlock()
-}
-
-func (p *refreshResourceProjection) removeCatalogEntry(clusterID string) {
-	if p == nil || clusterID == "" {
-		return
-	}
-	p.mu.Lock()
-	delete(p.entries, clusterID)
-	p.mu.Unlock()
-}
-
-func (p *refreshResourceProjection) clearCatalogEntries() {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	p.entries = make(map[string]*objectCatalogEntry)
-	p.mu.Unlock()
+func (p *refreshResourceProjection) publishCatalogEntry(clusterID string, entry *objectCatalogEntry) *objectCatalogEntry {
+	return p.sessions.replaceCatalog(clusterID, nil, entry)
 }
 
 func (p *refreshResourceProjection) objectCatalogServiceForCluster(clusterID string) *objectcatalog.Service {
 	if p == nil || clusterID == "" {
 		return nil
 	}
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	entry := p.entries[clusterID]
+	entry := p.sessions.currentCatalog(clusterID)
 	if entry == nil {
 		return nil
 	}
@@ -81,12 +56,7 @@ func (p *refreshResourceProjection) snapshotObjectCatalogEntries() []*objectCata
 	if p == nil {
 		return nil
 	}
-	p.mu.RLock()
-	entries := make([]*objectCatalogEntry, 0, len(p.entries))
-	for _, entry := range p.entries {
-		entries = append(entries, entry)
-	}
-	p.mu.RUnlock()
+	entries := p.sessions.catalogs(false)
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i] == nil || entries[j] == nil {
 			return entries[i] != nil
@@ -156,8 +126,6 @@ type ResourceGateway struct {
 	operations                         resourceGatewayOperations
 
 	responseCache *responseCache
-	ssrrCachesMu  sync.Mutex
-	ssrrCaches    map[string]clusterRules
 
 	// openAPIClientFn returns a cluster's OpenAPI v3 client; tests replace it.
 	openAPIClientFn func(common.Dependencies) (openapi.Client, error)
@@ -178,7 +146,7 @@ func newResourceGateway(dependencies resourceGatewayDependencies) *ResourceGatew
 	}
 	refreshProjection := dependencies.refreshProjection
 	if refreshProjection == nil {
-		refreshProjection = newRefreshResourceProjection()
+		refreshProjection = newRefreshResourceProjection(&clusterSessions{})
 	}
 	explainDocuments := apiresources.NewDocumentCache(explainDocumentCacheSize)
 	return &ResourceGateway{
@@ -197,7 +165,6 @@ func newResourceGateway(dependencies resourceGatewayDependencies) *ResourceGatew
 		openAPIClientFn: func(deps common.Dependencies) (openapi.Client, error) {
 			return clusterOpenAPIClient(deps, explainDocuments)
 		},
-		ssrrCaches: make(map[string]clusterRules),
 	}
 }
 

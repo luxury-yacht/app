@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"sync"
-	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/credentialerrors"
@@ -58,6 +57,13 @@ func (m *ClusterRuntimeManager) runClusterHeartbeat(clusterID string, cc *cluste
 
 	// Check health and distinguish failure type
 	status := m.checkClusterHealth(cc)
+	health := ClusterHealthDegraded
+	if status == healthOK {
+		health = ClusterHealthHealthy
+	}
+	if !m.sessions.acceptHealth(clusterID, cc, health) {
+		return
+	}
 
 	// Build event data with cluster info
 	eventData := ClusterHealthEvent{
@@ -67,13 +73,11 @@ func (m *ClusterRuntimeManager) runClusterHeartbeat(clusterID string, cc *cluste
 
 	switch status {
 	case healthOK:
-		m.projection.setClusterHealth(clusterID, ClusterHealthHealthy)
 		m.emitEvent(clusterHealthHealthyEventName, eventData)
 
 		m.logger.Debug("Heartbeat healthy for cluster "+cc.meta.Name, logsources.Heartbeat, clusterID, cc.meta.Name)
 
 	case healthAuthFailure:
-		m.projection.setClusterHealth(clusterID, ClusterHealthDegraded)
 		eventData.Reason = "auth"
 		m.emitEvent(clusterHealthDegradedEventName, eventData)
 
@@ -85,7 +89,6 @@ func (m *ClusterRuntimeManager) runClusterHeartbeat(clusterID string, cc *cluste
 		}
 
 	case healthConnectivityFailure:
-		m.projection.setClusterHealth(clusterID, ClusterHealthDegraded)
 		eventData.Reason = "connectivity"
 		m.emitEvent(clusterHealthDegradedEventName, eventData)
 
@@ -140,14 +143,14 @@ func (m *ClusterRuntimeManager) startHeartbeatLoop(ctx context.Context) {
 	// Run immediately so the frontend has status before the first tick.
 	m.runHeartbeatIteration()
 
-	ticker := time.NewTicker(config.ClusterHealthHeartbeatInterval)
+	ticker := m.sessions.timeSource().NewTicker(config.ClusterHealthHeartbeatInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticker.C():
 			m.runHeartbeatIteration()
 		}
 	}

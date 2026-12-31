@@ -44,7 +44,7 @@ func TestAsyncBundleSinkBreaksTwoStoreLockCycle(t *testing.T) {
 	jobStore = NewProjectingStore(func(obj interface{}) (interface{}, error) {
 		close(jobProjecting)
 		<-podProjecting
-		return Bundle{Aggregate: "nightly"}, nil
+		return Bundle{Facts: testString.Store("nightly")}, nil
 	})
 
 	healSink := NewAsyncBundleSink(bundleSinkFuncs{upsert: func(Bundle) {

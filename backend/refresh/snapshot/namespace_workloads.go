@@ -8,11 +8,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-
-	replicasetpkg "github.com/luxury-yacht/app/backend/resources/replicaset"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -21,6 +20,7 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
@@ -94,9 +94,9 @@ type NamespaceWorkloadsBuilder struct {
 }
 
 // podWorkloadsIngestSource supplies the cut pod kind's projected rows the workloads
-// domain reads. Rows returns the per-object bundles (Table + Aggregate halves) in ONE
+// domain reads. Rows returns the per-object bundles (Table + facts) in ONE
 // consistent store read, so the standalone row's PodSummary and its PodAggregate always
-// belong to the same pod (a separate AggregateRows/TableRows pair could desync across a
+// belong to the same pod (a separate FactRows/TableRows pair could desync across a
 // concurrent reflector mutation). StoreRevision counts the pod store's changes for the
 // version. *ingest.IngestManager satisfies it.
 type podWorkloadsIngestSource interface {
@@ -106,11 +106,9 @@ type podWorkloadsIngestSource interface {
 
 // hpaTargetSource supplies the HPA store's projected scale targets, its
 // partitions' availability, and its revision for the version.
-// *ingest.IngestManager satisfies it.
 type hpaTargetSource interface {
 	partitionReadinessReporter
-	AggregateRows(gvr schema.GroupVersionResource) []interface{}
-	StoreRevision(gvr schema.GroupVersionResource) uint64
+	countSource
 }
 
 // NamespaceWorkloadsSnapshot is returned to the frontend. Rows carry live usage joined
@@ -192,6 +190,7 @@ func RegisterNamespaceWorkloadsDomain(
 	perms NamespaceWorkloadsPermissions,
 	clusterMeta ClusterMeta,
 	ingestManager *ingest.IngestManager,
+	scaleTargets *ingest.CountView,
 	bell doorbell.Bell,
 ) error {
 	maintained := newTypedMaintainedStore(clusterMeta, workloadsQuerypageSchema(), workloadTableQueryAdapter())
@@ -205,7 +204,7 @@ func RegisterNamespaceWorkloadsDomain(
 		perBuild:            &perBuildStoreCache[WorkloadSummary]{},
 	}
 	if ingestManager != nil {
-		builder.hpaSource = ingestManager
+		builder.hpaSource = indexedSource{ingestManager, scaleTargets}
 	}
 	if perms.IncludePods {
 		// Pods is cut to the ingest path: the per-owner aggregation and standalone-pod
@@ -232,7 +231,7 @@ func RegisterNamespaceWorkloadsDomain(
 // Build assembles workload summaries for the requested namespace scope. The workload OWN-rows
 // come from the Sink-fed maintained store (scope-filtered to the request's namespace + permitted
 // kinds); the per-owner pod aggregation, HPA, and synthesized standalone-pod rows are re-joined at
-// serve from the pod ingest source + HPA lister. The all-namespaces overview joins pods by the
+// serve from the Pod owner index and maintained HPA counts. The all-namespaces overview joins pods by the
 // emitted workload OWN-row owner keys so resource reservations and status can be computed without
 // synthesizing standalone pod rows across every namespace.
 func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot, error) {
@@ -251,43 +250,59 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 	issues := b.queryIssues(ctx, query)
 	version := b.storeRevisions()
 
-	// The workload OWN-rows come from the Sink-fed maintained store, scope-filtered to the
-	// namespace ("" = all namespaces) and the kinds this request is permitted to read — the
-	// SAME per-kind runtime gate the typed path applied.
-	allowedKinds := b.allowedWorkloadKinds(ctx)
-	ownRows := b.workloadOwnRows(namespace, allowedKinds)
-
-	var (
-		podAggregates []streamrows.PodAggregate
-		podSummaries  map[string]streamrows.PodSummary
-	)
-	joinsPods := b.includePods && b.podIngest != nil && runtimeResourceAllowed(ctx, namespaceWorkloadsDomainName, "", "pods")
-	if joinsPods {
-		if parsedScope.AllNamespaces {
-			podAggregates, podSummaries = workloadOwnerPodRowsFromIngest(b.podIngest, ownRows)
-		} else {
-			podAggregates, podSummaries = namespacePodRowsFromIngest(b.podIngest, namespace)
-		}
-	}
-
-	// Mark workloads an HPA manages only when the HPA data covering this
-	// namespace is complete; otherwise ownership stays unknown, not false.
-	hpaKnown := ingestRowsComplete(b.hpaSource, HPAGVR, namespace)
+	sources := withTypedTableResourceReadiness(ctx, namespaceWorkloadsDomainName, b.resourceSources())
+	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, sources)
+	ownRows := b.workloadOwnRows(namespace, visible)
+	podAggregates, podSummaries := b.joinedPods(namespace, ownRows, visible)
+	targets, hpaKnown := b.autoscalers(ctx, namespace)
+	grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, namespaceWorkloadsDomainName)
+	states, _ := ctx.Value(resourceReadinessContextKey{}).(map[string]refresh.ResourceReadiness)
+	access := domainpermissions.AllowedResourcesFingerprint(grants) + " " + resourceReadinessFingerprint(states)
 
 	return b.buildSnapshot(meta, refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed)), namespaceWorkloadSnapshotInputs{
-		version: version, access: fmt.Sprintf("kinds=%v pods=%t", allowedKinds, joinsPods), query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
-		hpaTargets: b.hpaTargets(namespace, hpaKnown), hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
+		version: version, access: access, query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
+		hpaTargets: targets, hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
 	})
 }
 
-// workloadOwnRows returns the workload OWN-rows from the Sink-fed maintained store for the request
-// namespace ("" = all namespaces), restricted to the kinds this request is permitted to read. A
-// nil store (a unit test with no store wired) yields no rows.
-func (b *NamespaceWorkloadsBuilder) workloadOwnRows(namespace string, allowedKinds map[string]bool) []WorkloadSummary {
+func (b *NamespaceWorkloadsBuilder) workloadOwnRows(namespace string, visible rowVisibility) []WorkloadSummary {
 	if b.workloadsMaintained == nil {
 		return nil
 	}
-	return b.workloadsMaintained.rows(namespace, allowedKinds)
+	return slices.DeleteFunc(b.workloadsMaintained.rowsInNamespace(namespace), func(row WorkloadSummary) bool {
+		return !visible(row.Ref.Kind, row.Ref.Namespace)
+	})
+}
+
+func (b *NamespaceWorkloadsBuilder) joinedPods(namespace string, rows []WorkloadSummary, visible rowVisibility) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
+	if !b.includePods || b.podIngest == nil {
+		return nil, nil
+	}
+	if namespace != "" {
+		if !visible(podres.Identity.Kind, namespace) {
+			return nil, nil
+		}
+		return namespacePodRowsFromIngest(b.podIngest, namespace)
+	}
+	return workloadOwnerPodRowsFromIngest(b.podIngest, rows, visible)
+}
+
+// Unknown ownership keeps the scale guard in place. No HPA proves a workload
+// unmanaged only when all partitions in the request are ready and readable.
+func (b *NamespaceWorkloadsBuilder) autoscalers(ctx context.Context, namespace string) (ingest.Counts, bool) {
+	if b.hpaSource == nil {
+		return nil, false
+	}
+	access := currentStoreAccess(ctx, namespaceWorkloadsDomainName, nil)
+	coverage := coverageOf(b.hpaSource.PartitionReadinessFor(HPAGVR)).restrict(HPAGVR, access)
+	if namespace == "" {
+		if _, complete := coverage.namespacesIn(storeKnown); !complete {
+			return nil, false
+		}
+	} else if coverage.in(namespace) != storeKnown {
+		return nil, false
+	}
+	return b.hpaSource.Snapshot(namespace), true
 }
 
 type namespaceWorkloadSnapshotInputs struct {
@@ -298,7 +313,7 @@ type namespaceWorkloadSnapshotInputs struct {
 	podAggregates   []streamrows.PodAggregate
 	podSummaries    map[string]streamrows.PodSummary
 	ownRows         []WorkloadSummary
-	hpaTargets      []hpapkg.ScaleTarget
+	hpaTargets      ingest.Counts
 	hpaKnown        bool
 	podUsage        map[string]metrics.PodUsage
 	metricsMetadata metrics.Metadata
@@ -358,14 +373,14 @@ type workloadRowInputs struct {
 	podAggregates []streamrows.PodAggregate
 	podSummaries  map[string]streamrows.PodSummary
 	ownRows       []WorkloadSummary
-	hpaTargets    []hpapkg.ScaleTarget
+	hpaTargets    ingest.Counts
 	hpaKnown      bool
 	podUsage      map[string]metrics.PodUsage
 }
 
 func assembleWorkloadRows(inputs workloadRowInputs) []WorkloadSummary {
 	assembler := workloadRowAssembler{
-		hpaTargets:   buildHPATargetSet(inputs.hpaTargets),
+		hpaTargets:   inputs.hpaTargets,
 		hpaKnown:     inputs.hpaKnown,
 		podUsage:     inputs.podUsage,
 		podSummaries: inputs.podSummaries,
@@ -379,7 +394,7 @@ func assembleWorkloadRows(inputs workloadRowInputs) []WorkloadSummary {
 }
 
 type workloadRowAssembler struct {
-	hpaTargets   map[string]struct{}
+	hpaTargets   ingest.Counts
 	hpaKnown     bool
 	podUsage     map[string]metrics.PodUsage
 	podSummaries map[string]streamrows.PodSummary
@@ -398,9 +413,9 @@ func groupPodAggregatesByOwner(aggregates []streamrows.PodAggregate) map[string]
 }
 
 func (a *workloadRowAssembler) append(summary WorkloadSummary) {
-	// Mark as HPA-managed only when the HPA target carries the same full GVK.
+	// Preserve unknown ownership if the requested HPA partitions are incomplete.
 	if a.hpaKnown {
-		_, managed := a.hpaTargets[workloadHPATargetKey(summary)]
+		managed := a.hpaTargets[summary.Ref.Namespace][workloadHPATargetKey(summary)] > 0
 		summary.HPAManaged = &managed
 	}
 	a.items = append(a.items, summary)
@@ -426,19 +441,6 @@ func (a *workloadRowAssembler) appendStandalonePods(aggregates []streamrows.PodA
 func standaloneWorkloadPod(aggregate streamrows.PodAggregate) bool {
 	terminal := aggregate.Phase == string(corev1.PodSucceeded) || aggregate.Phase == string(corev1.PodFailed)
 	return !terminal && aggregate.OwnerKey == ""
-}
-
-// allowedWorkloadKinds is the set of kinds the request may see — each domain kind gated on
-// its registration include flag AND the per-request runtime permission, mirroring the list
-// path's per-kind gating so the maintained Build shows the same kinds.
-func (b *NamespaceWorkloadsBuilder) allowedWorkloadKinds(ctx context.Context) map[string]bool {
-	allowed := map[string]bool{}
-	for _, source := range b.resourceSources() {
-		if source.State.servesRows() && runtimeResourceAllowed(ctx, namespaceWorkloadsDomainName, source.Group, source.Resource) {
-			allowed[source.Kind] = true
-		}
-	}
-	return allowed
 }
 
 func sortWorkloadSummaries(items []WorkloadSummary) {
@@ -663,37 +665,6 @@ func workloadOwnerKey(kind, namespace, name string) string {
 	return fmt.Sprintf("%s/%s/%s", namespace, kind, name)
 }
 
-func ownerKeyForPod(pod *corev1.Pod) string {
-	if pod == nil {
-		return ""
-	}
-	for _, owner := range pod.OwnerReferences {
-		if owner.Controller != nil && *owner.Controller {
-			kind := owner.Kind
-			name := owner.Name
-			if owner.Kind == replicasetpkg.Identity.Kind {
-				if base := deploymentNameFromReplicaSet(owner.Name); base != "" {
-					kind = deployment.Identity.Kind
-					name = base
-				}
-			}
-			return workloadOwnerKey(kind, pod.Namespace, name)
-		}
-	}
-	return ""
-}
-
-func deploymentNameFromReplicaSet(name string) string {
-	if name == "" {
-		return ""
-	}
-	idx := strings.LastIndex(name, "-")
-	if idx <= 0 {
-		return ""
-	}
-	return name[:idx]
-}
-
 func workloadPodReadyStatus(pods []streamrows.PodAggregate, fallbackReady, fallbackTotal int32) string {
 	readyPods := int32(0)
 	totalPods := int32(0)
@@ -712,42 +683,12 @@ func workloadPodReadyStatus(pods []streamrows.PodAggregate, fallbackReady, fallb
 	return fmt.Sprintf("%d/%d", readyPods, totalPods)
 }
 
-// hpaTargets returns the HPA scale targets in namespace ("" = all namespaces),
-// or nil when the HPA data is incomplete and ownership must stay unknown.
-func (b *NamespaceWorkloadsBuilder) hpaTargets(namespace string, known bool) []hpapkg.ScaleTarget {
-	if !known {
-		return nil
-	}
-	var targets []hpapkg.ScaleTarget
-	for _, raw := range b.hpaSource.AggregateRows(HPAGVR) {
-		target, ok := raw.(hpapkg.ScaleTarget)
-		if ok && (namespace == "" || target.Namespace == namespace) {
-			targets = append(targets, target)
-		}
-	}
-	return targets
-}
-
 // storeRevisions is the snapshot version: a change to any store the rows join
 // (the workloads, their pods, the HPAs that scale them) moves it.
 func (b *NamespaceWorkloadsBuilder) storeRevisions() uint64 {
 	return ingestStoreRevision(b.workloadIngest, DeploymentGVR, StatefulSetGVR, DaemonSetGVR, JobGVR, CronJobGVR) +
 		ingestStoreRevision(b.podIngest, PodGVR) +
 		ingestStoreRevision(b.hpaSource, HPAGVR)
-}
-
-// buildHPATargetSet returns the keys of the workloads targeted by a
-// HorizontalPodAutoscaler.
-func buildHPATargetSet(targets []hpapkg.ScaleTarget) map[string]struct{} {
-	set := make(map[string]struct{}, len(targets))
-	for _, target := range targets {
-		gvk := schema.FromAPIVersionAndKind(target.APIVersion, target.Kind)
-		if gvk.Empty() || strings.TrimSpace(target.Name) == "" {
-			continue
-		}
-		set[hpapkg.TargetKey(target.Namespace, gvk.Group, gvk.Kind, target.Name)] = struct{}{}
-	}
-	return set
 }
 
 func workloadHPATargetKey(summary WorkloadSummary) string {

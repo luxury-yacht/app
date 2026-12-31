@@ -10,19 +10,14 @@ import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { SetSidebarVisible } from '@/core/backend-api';
 import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
-
-export type SidebarSelectionType =
-  | { type: 'cluster'; value: 'cluster' }
-  | { type: 'namespace'; value: string }
-  | { type: 'overview'; value: 'overview' }
-  | null;
+import { useClusterView } from '@/core/navigation/useWorkspaceViews';
+import { type SidebarSelectionType, workspaceViews } from '@/core/navigation/workspaceViews';
 
 interface SidebarStateContextType {
   isSidebarVisible: boolean;
   sidebarWidth: number;
   isResizing: boolean;
   sidebarSelection: SidebarSelectionType;
-  getClusterSidebarSelection: (clusterId: string) => SidebarSelectionType;
 
   toggleSidebar: () => void;
   setSidebarWidth: (width: number) => void;
@@ -47,24 +42,12 @@ interface SidebarStateProviderProps {
   children: React.ReactNode;
 }
 
-const DEFAULT_SIDEBAR_SELECTION: SidebarSelectionType = {
-  type: 'overview',
-  value: 'overview',
-};
-
 export const SidebarStateProvider: React.FC<SidebarStateProviderProps> = ({ children }) => {
-  const { selectedClusterId, managedClusterIds } = useKubeconfig();
+  const { selectedClusterId } = useKubeconfig();
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(250);
   const [isResizing, setIsResizing] = useState(false);
-  const [sidebarSelections, setSidebarSelections] = useState<Record<string, SidebarSelectionType>>(
-    {}
-  );
-  const clusterKey = selectedClusterId || '__default__';
-  const sidebarSelection = useMemo(
-    () => sidebarSelections[clusterKey] ?? DEFAULT_SIDEBAR_SELECTION,
-    [sidebarSelections, clusterKey]
-  );
+  const { sidebar: sidebarSelection } = useClusterView(selectedClusterId ?? '');
 
   // Sync sidebar state with backend on mount and changes
   useEffect(() => {
@@ -78,49 +61,11 @@ export const SidebarStateProvider: React.FC<SidebarStateProviderProps> = ({ chil
     setIsSidebarVisible((prev) => !prev);
   }, []);
 
-  useEffect(() => {
-    setSidebarSelections((prev) => {
-      if (managedClusterIds.length === 0) {
-        return prev.__default__ ? { __default__: prev.__default__ } : {};
-      }
-      const allowed = new Set(managedClusterIds);
-      const next: Record<string, SidebarSelectionType> = {};
-      Object.entries(prev).forEach(([key, storedValue]) => {
-        if (key === '__default__' || allowed.has(key)) {
-          next[key] = storedValue;
-        }
-      });
-      return next;
-    });
-  }, [managedClusterIds]);
-
-  const setSidebarSelectionForCluster = useCallback(
-    (clusterId: string, selection: SidebarSelectionType) => {
-      const targetClusterId = clusterId.trim();
-      if (!targetClusterId) {
-        return;
-      }
-      setSidebarSelections((prev) => ({
-        ...prev,
-        [targetClusterId]: selection,
-      }));
-    },
-    []
-  );
-
   const setSidebarSelection = useCallback(
     (selection: SidebarSelectionType) => {
-      setSidebarSelections((prev) => ({
-        ...prev,
-        [clusterKey]: selection,
-      }));
+      workspaceViews.setSidebar(selectedClusterId ?? '', selection);
     },
-    [clusterKey]
-  );
-
-  const getClusterSidebarSelection = useCallback(
-    (clusterId: string) => sidebarSelections[clusterId] ?? DEFAULT_SIDEBAR_SELECTION,
-    [sidebarSelections]
+    [selectedClusterId]
   );
 
   const value = useMemo(
@@ -129,22 +74,19 @@ export const SidebarStateProvider: React.FC<SidebarStateProviderProps> = ({ chil
       sidebarWidth,
       isResizing,
       sidebarSelection,
-      getClusterSidebarSelection,
       toggleSidebar,
       setSidebarWidth,
       setIsResizing,
       setSidebarSelection,
-      setSidebarSelectionForCluster,
+      setSidebarSelectionForCluster: workspaceViews.setSidebar,
     }),
     [
       isSidebarVisible,
       sidebarWidth,
       isResizing,
       sidebarSelection,
-      getClusterSidebarSelection,
       toggleSidebar,
       setSidebarSelection,
-      setSidebarSelectionForCluster,
     ]
   );
 

@@ -7,6 +7,7 @@
 package resourcequota
 
 import (
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/kind/streamspec"
 	corev1 "k8s.io/api/core/v1"
@@ -23,7 +24,7 @@ var StreamDescriptor = streamspec.Descriptor{
 	StreamRow: func(meta streamrows.ClusterMeta, obj metav1.Object) any {
 		return BuildStreamSummary(meta, obj.(*corev1.ResourceQuota))
 	},
-	AggregateRow: func(obj metav1.Object) any {
-		return BuildAggregate(obj.(*corev1.ResourceQuota))
+	ProjectFacts: func(obj metav1.Object) observation.Value {
+		return streamrows.QuotaObservation.Store(BuildAggregate(obj.(*corev1.ResourceQuota)))
 	},
 }

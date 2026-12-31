@@ -90,3 +90,17 @@ func creationTimestamp(obj metav1.Object) string {
 // rfc3339 is time.RFC3339; declared here so this leaf needs no time import beyond
 // the format string the object-map uses for node creation timestamps.
 const rfc3339 = "2006-01-02T15:04:05Z07:00"
+
+// Controller returns the direct controlling owner recorded at intake. A missing
+// relationship is represented by a zero reference.
+func (n *Node) Controller() metav1.OwnerReference {
+	if n == nil {
+		return metav1.OwnerReference{}
+	}
+	for _, owner := range n.Owners {
+		if owner.Controller != nil && *owner.Controller {
+			return owner
+		}
+	}
+	return metav1.OwnerReference{}
+}

@@ -105,7 +105,7 @@ func TestPanelCommandsReleaseWorkspaceLockBeforeBackendMutation(t *testing.T) {
 			case "open":
 				_, err = registry.OpenPanelWorkspaceObject(source.Name(), snapshot.Tabs[0])
 			case "publish":
-				err = registry.PublishDockedPanels(source.Name(), []panelwindow.WorkspaceGroup{{ClusterID: snapshot.ClusterID, GroupID: "right", Tabs: snapshot.Tabs, ActivePanelID: snapshot.ActivePanelID}})
+				err = publishDockedForTest(registry, source.Name(), []panelwindow.WorkspaceGroup{{ClusterID: snapshot.ClusterID, GroupID: "right", Tabs: snapshot.Tabs, ActivePanelID: snapshot.ActivePanelID}})
 			case "float":
 				_, err = registry.BeginPanelWindowOpen(snapshot)
 			case "close-shared":

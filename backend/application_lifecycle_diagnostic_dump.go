@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !headless && !windows
 
 /*
  * backend/application_lifecycle_diagnostic_dump.go

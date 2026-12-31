@@ -1,0 +1,213 @@
+package backend
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/ingest/ingesttest"
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
+	"github.com/luxury-yacht/app/backend/refresh/streammux"
+	"github.com/luxury-yacht/app/backend/resourcemodel"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+func TestHeadlessEngineOpensOnlyRequestedClustersAndRetiresTheirClients(t *testing.T) {
+	setTestConfigEnv(t)
+	t.Setenv("KUBECONFIG", "")
+	config, api := engineKubeconfig(t)
+	selection := kubeconfigSelection{Path: config, Context: "test-context"}
+	id := clusterMetaForSelection(selection).ID
+	target := resourcemodel.ResourceRef{ClusterID: id, Group: "", Version: "v1", Kind: "Pod", Namespace: "default", Name: "web"}
+	options := EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{config}}
+	engine, err := OpenEngine(t.Context(), options)
+	require.NoError(t, err)
+	t.Cleanup(engine.Close)
+	_, err = engine.GetPodContainers(target)
+	require.Error(t, err)
+	_, err = engine.SelectCluster(config, "missing")
+	require.Error(t, err)
+	selected, err := engine.SelectCluster(config, selection.Context)
+	require.NoError(t, err)
+	require.Equal(t, id, selected)
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		containers, err := engine.GetPodContainers(target)
+		require.NoError(c, err)
+		require.Len(c, containers, 1)
+		require.Equal(c, "app", containers[0].Name)
+	}, 8*time.Second, 20*time.Millisecond)
+	scope := refresh.Scope{ClusterID: id, Selector: refresh.ClusterSelector()}
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		snap, err := engine.ReadSnapshot(t.Context(), "namespaces", scope)
+		require.NoError(c, err)
+		list := snap.Payload.(snapshot.NamespaceSnapshot)
+		require.Len(c, list.Namespaces, 1)
+		require.Equal(c, id, list.Namespaces[0].Ref.ClusterID)
+		require.Equal(c, "default", list.Namespaces[0].Ref.Name)
+	}, 8*time.Second, 100*time.Millisecond)
+	sub, err := engine.WatchQuery(t.Context(), "namespaces", scope)
+	require.NoError(t, err)
+	defer sub.Cancel()
+	awaitList := func(size int) snapshot.NamespaceSnapshot {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case msg, ok := <-sub.Updates:
+				require.True(t, ok)
+				require.Equal(t, "namespaces", msg.Domain)
+				require.Equal(t, id, msg.ClusterID)
+				require.Nil(t, msg.ErrorDetails)
+				require.NotNil(t, msg.Result)
+				result := msg.Result.Payload.(snapshot.NamespaceSnapshot)
+				if len(result.Namespaces) == size {
+					return result
+				}
+			case <-deadline:
+				t.Fatal("namespace watch did not deliver the updated list")
+			}
+		}
+	}
+	require.Equal(t, "default", awaitList(1).Namespaces[0].Ref.Name)
+	api.Create(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "created"}})
+	names := []string{}
+	for _, ns := range awaitList(2).Namespaces {
+		require.Equal(t, id, ns.Ref.ClusterID)
+		names = append(names, ns.Ref.Name)
+	}
+	require.ElementsMatch(t, []string{"default", "created"}, names)
+	diagnostics, err := engine.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Len(t, diagnostics, 1)
+	require.Equal(t, id, diagnostics[0].ClusterID)
+	engine.Close()
+	select {
+	case reason := <-sub.Drops:
+		require.Equal(t, streammux.DropReasonClosed, reason)
+	case <-time.After(time.Second):
+		t.Fatal("engine closed without retiring the subscription")
+	}
+	_, err = engine.SelectCluster(config, selection.Context)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = engine.ReadSnapshot(t.Context(), "namespaces", scope)
+	require.Error(t, err)
+	_, err = engine.WatchQuery(t.Context(), "namespaces", scope)
+	require.Error(t, err)
+	diagnostics, err = engine.GetKubernetesAPIClientDiagnostics()
+	require.NoError(t, err)
+	require.Empty(t, diagnostics)
+	require.Empty(t, engine.GetClusterWorkspaceState().Clusters[id].Lifecycle)
+	_, err = engine.GetPodContainers(target)
+	require.Error(t, err)
+	reopened, err := OpenEngine(t.Context(), options)
+	require.NoError(t, err)
+	defer reopened.Close()
+	require.Empty(t, reopened.GetClusterWorkspaceState().SelectedKubeconfigs)
+	_, err = reopened.GetPodContainers(target)
+	require.Error(t, err)
+}
+
+func TestHeadlessEngineRejectsCanceledStartup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	engine, err := OpenEngine(ctx, EngineOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, engine)
+}
+
+func TestEngineDiscoveryAndStorageAreBoundToTheHost(t *testing.T) {
+	setTestConfigEnv(t)
+	ctx := t.Context()
+	_, err := OpenEngine(ctx, EngineOptions{})
+	require.ErrorIs(t, err, os.ErrInvalid)
+	_, err = OpenEngine(ctx, EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{"~/.kube"}})
+	require.ErrorIs(t, err, os.ErrInvalid)
+
+	path := writeTestKubeconfig(t, "https://127.0.0.1:1")
+	t.Setenv("KUBECONFIG", path)
+	// Neither a process default nor a previous host's search path may expand discovery.
+	profile := t.TempDir()
+	old := filepath.Join(profile, "settings.json")
+	require.NoError(t, os.WriteFile(old, []byte(`{"kubeconfig":{"searchPaths":["`+filepath.ToSlash(path)+`"]}}`), 0600))
+	a, err := OpenEngine(ctx, EngineOptions{ProfileDir: profile})
+	require.NoError(t, err)
+	defer a.Close()
+	b, err := OpenEngine(ctx, EngineOptions{ProfileDir: t.TempDir(), KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	defer b.Close()
+	_, err = a.SelectCluster(path, "test-context")
+	require.Error(t, err)
+	inventory, err := a.GetKubeconfigs()
+	require.NoError(t, err)
+	require.Empty(t, inventory.Kubeconfigs)
+	discovered, err := b.GetKubeconfigs()
+	require.NoError(t, err)
+	require.Len(t, discovered.Kubeconfigs, 1)
+	require.Equal(t, path, discovered.Kubeconfigs[0].Path)
+	require.NotSame(t, a.WorkspaceDirectory(), b.WorkspaceDirectory())
+}
+
+// The source is a local Kubernetes API tracker. Client construction, permission
+// requests, reflectors, service routing and subscriptions use application code.
+func engineKubeconfig(t *testing.T) (string, *ingesttest.APIServer) {
+	t.Helper()
+	api := ingesttest.NewAPIServer(t, corev1.SchemeGroupVersion.WithKind("Namespace"), corev1.SchemeGroupVersion.WithKind("Pod"))
+	api.Create(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default"}})
+	api.Create(t, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" {
+			// The production client sends protobuf reviews. The tracker fixture
+			// reads JSON request bodies, so answer reviews at this boundary.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","status":{"allowed":true}}`))
+			return
+		}
+		if r.URL.Path == "/version" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"major":"1","minor":"30","gitVersion":"v1.30.0"}`))
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	config := writeTestKubeconfig(t, server.URL)
+	return config, api
+}
+
+func TestHeadlessQueriesRejectLossyScopeBeforeLookingUpACluster(t *testing.T) {
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: t.TempDir()})
+	require.NoError(t, err)
+	defer engine.Close()
+	for _, scope := range []refresh.Scope{
+		{ClusterID: "alpha", Selector: refresh.NamespaceSelector("private"), QueryMode: refresh.ScopeQueryCatalog, Query: "limit=1"},
+		{ClusterID: "alpha", Selector: refresh.ScopeSelector{Kind: "unknown"}},
+		{Selector: refresh.ClusterSelector()},
+	} {
+		_, readErr := engine.ReadSnapshot(t.Context(), "catalog", scope)
+		_, watchErr := engine.WatchQuery(t.Context(), "catalog", scope)
+		for _, err := range []error{readErr, watchErr} {
+			require.Error(t, err)
+			assert.Equal(t, errorstatus.ReasonBadRequest, errorstatus.Classify(err).Reason, "%+v", scope.Selector)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	scope := refresh.Scope{ClusterID: "alpha", Selector: refresh.ClusterSelector()}
+	_, err = engine.ReadSnapshot(ctx, "catalog", scope)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = engine.WatchQuery(ctx, "catalog", scope)
+	require.ErrorIs(t, err, context.Canceled)
+}

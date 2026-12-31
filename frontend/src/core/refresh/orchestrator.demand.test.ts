@@ -16,6 +16,7 @@ import {
   releaseRefreshDomainLease,
   requestContextRefresh,
   requestRefreshDomain,
+  requestRefreshDomainState,
   resetRefreshDomain,
 } from '@/core/data-access/dataAccess';
 import { eventBus } from '@/core/events';
@@ -82,6 +83,13 @@ const reads = (domain?: RefreshDomain): string[] =>
 const readsOf = (domain: RefreshDomain, scope: string): number =>
   reads(domain).filter((entry) => entry === `${domain} ${scope}`).length;
 
+const resultVersion = (result: { version?: number }): number => {
+  if (result.version === undefined) {
+    throw new Error('Expected an initial versioned query result');
+  }
+  return result.version;
+};
+
 const advance = async (ms: number) => {
   await vi.advanceTimersByTimeAsync(ms);
   await flushRefreshWork();
@@ -104,115 +112,106 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-describe('scheduled polling follows leases', () => {
-  it('polls a leased snapshot scope at its contract interval and stops on release', async () => {
-    markClusterReady('poll-a');
-    const scope = yamlScope('poll-a');
-    acquireRefreshDomainLease({ domain: 'object-yaml', scope });
+describe('live YAML leases', () => {
+  it('accepts an initial result and server replacements without scheduling client reads', async () => {
+    markClusterReady('yaml-a');
+    const scope = yamlScope('yaml-a');
+    const domain = 'object-yaml';
+    acquireRefreshDomainLease({ domain, scope });
     await settle();
-    app.snapshots.clearReads();
+    app.streams.acknowledge(domain, scope);
+    await advance(60_000);
 
-    await advance(10_000);
-    expect(readsOf('object-yaml', scope)).toBe(2);
+    expect(readsOf(domain, scope)).toBe(1);
+    const initial = getScopedDomainState(domain, scope);
+    expect(initial.status).toBe('ready');
 
-    releaseRefreshDomainLease({ domain: 'object-yaml', scope });
-    app.snapshots.clearReads();
-    await advance(20_000);
-    expect(readsOf('object-yaml', scope)).toBe(0);
+    app.streams.poll(domain, scope);
+    await settle();
+    expect(getScopedDomainState(domain, scope).version).toBeGreaterThan(resultVersion(initial));
+    expect(readsOf(domain, scope)).toBe(2);
+    expect(app.streams.requests()).toHaveLength(1);
+    releaseRefreshDomainLease({ domain, scope });
+    await settle();
+    expect(app.streams.active()).toEqual([]);
   });
 
-  it('polls the same domain in two clusters independently', async () => {
-    markClusterReady('poll-b1');
-    markClusterReady('poll-b2');
-    const first = yamlScope('poll-b1');
-    const second = yamlScope('poll-b2');
-    acquireRefreshDomainLease({ domain: 'object-yaml', scope: first });
-    acquireRefreshDomainLease({ domain: 'object-yaml', scope: second });
+  it('keeps the other cluster live when the same object closes in one cluster', async () => {
+    markClusterReady('yaml-b1');
+    markClusterReady('yaml-b2');
+    const first = yamlScope('yaml-b1');
+    const second = yamlScope('yaml-b2');
+    const domain = 'object-yaml';
+    acquireRefreshDomainLease({ domain, scope: first });
+    acquireRefreshDomainLease({ domain, scope: second });
+    await settle();
+    const initial = getScopedDomainState(domain, second);
+    releaseRefreshDomainLease({ domain, scope: first });
+    await settle();
+    app.snapshots.clearReads();
+
+    app.streams.poll(domain, first);
+    app.streams.poll(domain, second);
     await settle();
 
-    releaseRefreshDomainLease({ domain: 'object-yaml', scope: first });
-    app.snapshots.clearReads();
-    await advance(10_000);
-
-    expect(readsOf('object-yaml', first)).toBe(0);
-    expect(readsOf('object-yaml', second)).toBe(2);
-    releaseRefreshDomainLease({ domain: 'object-yaml', scope: second });
+    expect(reads(domain)).toEqual([streamKey(domain, second)]);
+    expect(getScopedDomainState(domain, second).version).toBeGreaterThan(resultVersion(initial));
+    releaseRefreshDomainLease({ domain, scope: second });
   });
 
-  it('backs a failing poll off to a 60 s cap, waits while paused, and stops on release', async () => {
-    markClusterReady('poll-fail');
-    const scope = yamlScope('poll-fail');
-    const readTimes: number[] = [];
-    app.snapshots.clearReads();
-    app.snapshots.respond(() => {
-      readTimes.push(Date.now());
-      return statusResponse(makeErrorStatus('InternalError'));
-    });
-    acquireRefreshDomainLease({ domain: 'object-yaml', scope });
+  it('waits for the server to recover an initial failure and closes a paused watch', async () => {
+    markClusterReady('yaml-fail');
+    const scope = yamlScope('yaml-fail');
+    const domain = 'object-yaml';
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('InternalError')));
+    acquireRefreshDomainLease({ domain, scope });
     await settle();
-    await advance(400_000);
+    app.streams.acknowledge(domain, scope);
+    await advance(130_000);
+    expect(getScopedDomainState(domain, scope).status).toBe('error');
+    expect(readsOf(domain, scope)).toBe(1);
 
-    const gaps = readTimes.slice(1).map((time, index) => time - readTimes[index]);
-    gaps.slice(1).forEach((gap, index) => {
-      expect(gap).toBeGreaterThanOrEqual(gaps[index]);
-    });
-    // Polls land on the 5 s interval, so a capped retry waits at most one extra interval.
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(65_000);
-    expect(gaps[gaps.length - 1]).toBeGreaterThanOrEqual(60_000);
-
+    answerReads();
+    app.streams.poll(domain, scope);
+    await settle();
+    expect(getScopedDomainState(domain, scope)).toMatchObject({ status: 'ready', error: null });
     setAutoRefresh(false);
-    readTimes.length = 0;
     await advance(130_000);
-    expect(readTimes).toHaveLength(0);
+    expect(app.streams.active()).toEqual([]);
+    expect(readsOf(domain, scope)).toBe(2);
+
     setAutoRefresh(true);
-    await advance(5_000);
-    expect(readTimes).toHaveLength(1);
-
-    releaseRefreshDomainLease({ domain: 'object-yaml', scope });
-    readTimes.length = 0;
-    await advance(130_000);
-    expect(readTimes).toHaveLength(0);
-
-    // The user is told about the failing poll once, not on every retry.
+    await settle();
+    expect(readsOf(domain, scope)).toBe(3);
+    releaseRefreshDomainLease({ domain, scope });
     expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
   });
 });
 
-describe('poll deadlines', () => {
-  // A hung backend read: it settles only when its signal aborts.
-  const stallReads = (readTimes: number[] = []) => {
-    app.snapshots.clearReads();
-    app.snapshots.respond(({ signal }) => {
-      readTimes.push(Date.now());
-      return stalledRead(signal);
-    });
-    return readTimes;
+describe('waiting for the first query result', () => {
+  const stallReads = () => {
+    app.snapshots.respond(({ signal }) => stalledRead(signal));
   };
 
-  it('records a poll that outlives its deadline as a failure and backs it off', async () => {
+  it('leaves one acknowledged watch pending without a competing client timeout', async () => {
     markClusterReady('stall-a');
     const scope = yamlScope('stall-a');
-    const readTimes = stallReads();
+    stallReads();
     acquireRefreshDomainLease({ domain: 'object-yaml', scope });
     await settle();
+    app.streams.acknowledge('object-yaml', scope);
+    await advance(90_000);
 
-    // The first poll starts at 5 s; its 10 s deadline expires at 15 s.
-    await advance(15_000);
     expect(getScopedDomainState('object-yaml', scope)).toMatchObject({
-      status: 'error',
-      error: { kind: 'local', errorName: 'TimeoutError' },
+      status: 'initialising',
+      error: null,
     });
-
-    await advance(400_000);
-    const gaps = readTimes.slice(1).map((time, index) => time - readTimes[index]);
-    expect(gaps[gaps.length - 1]).toBeGreaterThanOrEqual(60_000);
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(app.streams.active()).toEqual([streamKey('object-yaml', scope)]);
     releaseRefreshDomainLease({ domain: 'object-yaml', scope });
-
-    // The user is told about the timed-out poll once, not on every retry.
-    expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
   });
 
-  it('records nothing when a release cancels a stalled poll', async () => {
+  it('records nothing when a release cancels a stalled watch', async () => {
     markClusterReady('stall-b');
     const scope = yamlScope('stall-b');
     stallReads();
@@ -228,7 +227,7 @@ describe('poll deadlines', () => {
 
   // Activation cancels in-flight reads while their scopes stay leased; that is
   // the backend being re-warmed, not the read failing.
-  it('records nothing when foreground activation cancels a stalled poll', async () => {
+  it('records nothing when foreground activation cancels a stalled watch', async () => {
     markClusterReady('stall-c');
     const scope = yamlScope('stall-c');
     stallReads();
@@ -285,8 +284,8 @@ describe('resetting a leased scope', () => {
   });
 });
 
-describe('streams replace polling while healthy', () => {
-  it('polls a doorbell scope until its stream acknowledges, then stops polling', async () => {
+describe('quiet live queries', () => {
+  it('keeps the initial events result when a quiet stream acknowledges', async () => {
     markClusterReady('stream-a');
     const scope = eventsScope('stream-a');
     acquireRefreshDomainLease({ domain: 'cluster-events', scope });
@@ -303,7 +302,7 @@ describe('streams replace polling while healthy', () => {
     releaseRefreshDomainLease({ domain: 'cluster-events', scope });
   });
 
-  it('keeps polling cluster-overview while its stream is healthy', async () => {
+  it('uses the shared backend cadence for overview while connected and ignores late ticks', async () => {
     markClusterReady('overview-poll');
     const scope = overviewScope('overview-poll');
     acquireRefreshDomainLease({ domain: 'cluster-overview', scope });
@@ -313,13 +312,19 @@ describe('streams replace polling while healthy', () => {
 
     app.snapshots.clearReads();
     await advance(20_000);
-    expect(readsOf('cluster-overview', scope)).toBeGreaterThanOrEqual(2);
+    expect(readsOf('cluster-overview', scope)).toBe(0);
+    app.streams.poll('cluster-overview', scope);
+    await settle();
+    expect(readsOf('cluster-overview', scope)).toBe(1);
     releaseRefreshDomainLease({ domain: 'cluster-overview', scope });
+    app.streams.poll('cluster-overview', scope);
+    await settle();
+    expect(readsOf('cluster-overview', scope)).toBe(1);
   });
 });
 
 describe('auto-refresh pause', () => {
-  it('stops streams and polls but still serves foreground and user reads', async () => {
+  it('stops live queries but still serves foreground and user reads', async () => {
     markClusterReady('pause-a');
     const scope = eventsScope('pause-a');
     acquireRefreshDomainLease({ domain: 'cluster-events', scope });
@@ -399,7 +404,7 @@ describe('cluster readiness', () => {
 });
 
 describe('closing a cluster', () => {
-  it('prunes the closed cluster’s leases, streams, polls, and retained data, and nothing else', async () => {
+  it('prunes the closed cluster’s leases, streams, and retained data, and nothing else', async () => {
     markClusterReady('close-a');
     markClusterReady('close-b');
     const closed = eventsScope('close-a');
@@ -466,35 +471,59 @@ describe('closing every cluster', () => {
   });
 });
 
-describe('failed reads under a healthy stream', () => {
-  it('retries a failed signal read even though the stream stays healthy and quiet', async () => {
+describe('errors during a live query', () => {
+  it('keeps the last result on failure and applies a later server retry without a client read', async () => {
     markClusterReady('retry-a');
     const scope = eventsScope('retry-a');
-    acquireRefreshDomainLease({ domain: 'cluster-events', scope });
+    const domain = 'cluster-events';
+    acquireRefreshDomainLease({ domain, scope });
     await settle();
-    app.streams.acknowledge('cluster-events', scope);
+    app.streams.acknowledge(domain, scope);
     await settle();
-    expect(getScopedDomainState('cluster-events', scope).data).toBeTruthy();
+    const initial = getScopedDomainState(domain, scope);
+    expect(initial.status).toBe('ready');
 
-    let failNext = true;
     app.snapshots.clearReads();
-    app.snapshots.respond((request) => {
-      if (failNext) {
-        failNext = false;
-        return statusResponse(makeErrorStatus('InternalError'));
-      }
-      return answerRead(request);
-    });
-    await requestRefreshDomain({ domain: 'cluster-events', scope, reason: 'stream-signal' });
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('InternalError')));
+    app.streams.ring(domain, scope, 'event', 'e1');
+    await advance(60_000);
+    expect(readsOf(domain, scope)).toBe(1);
+    expect(getScopedDomainState(domain, scope).data).toEqual(initial.data);
+    expect(getScopedDomainState(domain, scope).error).toBeTruthy();
+
+    answerReads();
+    app.streams.poll(domain, scope);
     await settle();
-    expect(readsOf('cluster-events', scope)).toBe(1);
+    expect(readsOf(domain, scope)).toBe(2);
+    expect(getScopedDomainState(domain, scope)).toMatchObject({ status: 'ready', error: null });
+    expect(getScopedDomainState(domain, scope).version).toBeGreaterThan(resultVersion(initial));
+    releaseRefreshDomainLease({ domain, scope });
+    expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
+  });
 
-    await advance(3_000);
-    expect(readsOf('cluster-events', scope)).toBe(2);
-    expect(getScopedDomainState('cluster-events', scope).error).toBeNull();
-    releaseRefreshDomainLease({ domain: 'cluster-events', scope });
+  it('stops a failing query on release and leaves the next visit free to start again', async () => {
+    markClusterReady('retry-b');
+    const scope = eventsScope('retry-b');
+    const domain = 'cluster-events';
+    acquireRefreshDomainLease({ domain, scope });
+    await settle();
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('InternalError')));
+    app.streams.poll(domain, scope);
+    await settle();
+    expect(getScopedDomainState(domain, scope).error).toBeTruthy();
 
-    // The user is told about the failed signal read once, not on every retry.
+    releaseRefreshDomainLease({ domain, scope });
+    app.snapshots.clearReads();
+    await advance(60_000);
+    expect(app.streams.active()).toEqual([]);
+    expect(readsOf(domain, scope)).toBe(0);
+
+    answerReads();
+    acquireRefreshDomainLease({ domain, scope });
+    await settle();
+    expect(readsOf(domain, scope)).toBe(1);
+    expect(getScopedDomainState(domain, scope)).toMatchObject({ status: 'ready', error: null });
+    releaseRefreshDomainLease({ domain, scope });
     expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
   });
 });
@@ -565,7 +594,7 @@ describe('Overview cluster switch', () => {
 });
 
 describe('hidden document', () => {
-  it('stops passive polls while hidden and resumes them when shown', async () => {
+  it('stops passive work while hidden and opens one fresh query when shown', async () => {
     markClusterReady('hidden-a');
     const scope = yamlScope('hidden-a');
     acquireRefreshDomainLease({ domain: 'object-yaml', scope });
@@ -580,26 +609,31 @@ describe('hidden document', () => {
     await settle();
     expect(readsOf('object-yaml', scope)).toBe(1);
 
-    eventBus.emit('app:visibility-visible');
     app.snapshots.clearReads();
-    await advance(10_000);
-    expect(readsOf('object-yaml', scope)).toBe(2);
+    eventBus.emit('app:visibility-visible');
+    await settle();
+    app.streams.acknowledge('object-yaml', scope);
+    await advance(30_000);
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(app.streams.active()).toEqual([streamKey('object-yaml', scope)]);
     releaseRefreshDomainLease({ domain: 'object-yaml', scope });
   });
 
-  // A window root publishes its visibility when it mounts, so a repeat of the
-  // current state must not restart a poll that is already counting down.
-  it('keeps a pending poll on schedule when told the visible window is visible', async () => {
+  it('keeps a query live across a repeated window-visible event', async () => {
     markClusterReady('hidden-b');
     const scope = yamlScope('hidden-b');
     acquireRefreshDomainLease({ domain: 'object-yaml', scope });
     await settle();
     app.snapshots.clearReads();
 
-    await advance(4_000);
+    app.streams.acknowledge('object-yaml', scope);
     eventBus.emit('app:visibility-visible');
-    await advance(1_000);
+    await advance(20_000);
+    expect(readsOf('object-yaml', scope)).toBe(0);
+    expect(app.streams.requests()).toHaveLength(1);
 
+    app.streams.poll('object-yaml', scope);
+    await settle();
     expect(readsOf('object-yaml', scope)).toBe(1);
     releaseRefreshDomainLease({ domain: 'object-yaml', scope });
   });
@@ -707,11 +741,11 @@ describe('request intent survives deferral', () => {
     releaseRefreshDomainLease({ domain: 'object-yaml', scope: passiveScope });
   });
 
-  it('replays in-flight user reads after foreground activation and drops background polls', async () => {
+  it('reopens interrupted watches once after foreground activation', async () => {
     markClusterReady('activate-a');
-    const polled = yamlScope('activate-a');
+    const passive = yamlScope('activate-a');
     const asked = testScope('activate-a', 'default:apps/v1:Deployment:asked');
-    acquireRefreshDomainLease({ domain: 'object-yaml', scope: polled });
+    acquireRefreshDomainLease({ domain: 'object-yaml', scope: passive });
     acquireRefreshDomainLease({ domain: 'object-yaml', scope: asked });
     await settle();
 
@@ -720,10 +754,10 @@ describe('request intent survives deferral', () => {
       hung.add(scope);
       return stalledRead(signal);
     });
-    await advance(5_000);
+    app.streams.poll('object-yaml', passive);
     void requestRefreshDomain({ domain: 'object-yaml', scope: asked, reason: 'user' });
     await settle();
-    expect(hung).toEqual(new Set([polled, asked]));
+    expect(hung).toEqual(new Set([passive, asked]));
 
     clusterReadiness.beginForegroundActivation('activate-a');
     await settle();
@@ -733,8 +767,8 @@ describe('request intent survives deferral', () => {
     await settle();
 
     expect(readsOf('object-yaml', asked)).toBe(1);
-    expect(readsOf('object-yaml', polled)).toBe(0);
-    releaseRefreshDomainLease({ domain: 'object-yaml', scope: polled });
+    expect(readsOf('object-yaml', passive)).toBe(1);
+    releaseRefreshDomainLease({ domain: 'object-yaml', scope: passive });
     releaseRefreshDomainLease({ domain: 'object-yaml', scope: asked });
   });
 });
@@ -752,35 +786,38 @@ describe('leases own streaming', () => {
     releaseRefreshDomainLease({ domain: 'namespace-config', scope });
   });
 
-  it.each(['snapshot', 'query'] as const)(
-    'keeps the stream until the last %s lease is released',
-    async (demand) => {
-      markClusterReady(`own-b-${demand}`);
-      const scope = namespaceScope(`own-b-${demand}`);
-      acquireRefreshDomainLease({ domain: 'namespace-config', scope, demand });
-      acquireRefreshDomainLease({ domain: 'namespace-config', scope, demand });
-      await settle();
+  it('keeps the watch until the last snapshot lease is released', async () => {
+    markClusterReady('own-b');
+    const scope = namespaceScope('own-b');
+    const domain = 'namespace-config';
+    acquireRefreshDomainLease({ domain, scope });
+    acquireRefreshDomainLease({ domain, scope });
+    await settle();
+    expect(readsOf(domain, scope)).toBe(1);
 
-      releaseRefreshDomainLease({ domain: 'namespace-config', scope, demand });
-      await advance(1_000);
-      expect(app.streams.active()).toContain(streamKey('namespace-config', scope));
+    releaseRefreshDomainLease({ domain, scope });
+    await settle();
+    expect(app.streams.active()).toContain(streamKey(domain, scope));
 
-      releaseRefreshDomainLease({ domain: 'namespace-config', scope, demand });
-      await advance(1_000);
-      expect(app.streams.active()).not.toContain(streamKey('namespace-config', scope));
-    }
-  );
+    releaseRefreshDomainLease({ domain, scope });
+    await settle();
+    expect(app.streams.active()).not.toContain(streamKey(domain, scope));
+  });
 
   it('never starts a stream for a read of an unleased scope', async () => {
     markClusterReady('own-c');
     const scope = eventsScope('own-c');
     await requestRefreshDomain({ domain: 'cluster-events', scope, reason: 'startup' });
-    await refreshOrchestrator.fetchScopedDomain('cluster-events', scope, {
-      intent: 'stream-signal',
-    });
     await settle();
+    expect(readsOf('cluster-events', scope)).toBe(0);
+    const result = await requestRefreshDomainState({
+      domain: 'cluster-events',
+      scope,
+      reason: 'user',
+    });
+    expect(result).toMatchObject({ status: 'executed', data: { status: 'ready' } });
 
-    expect(readsOf('cluster-events', scope)).toBeGreaterThan(0);
+    expect(readsOf('cluster-events', scope)).toBe(1);
     expect(app.streams.active()).not.toContain(streamKey('cluster-events', scope));
   });
 
@@ -892,31 +929,6 @@ describe('leases own streaming', () => {
     expect(readsOf('namespace-workloads', scope)).toBe(0);
     releaseRefreshDomainLease({ domain: 'namespace-workloads', scope, preserveState: true });
   });
-
-  it('restarts a drift-blocked stream as soon as a selection change clears the block', async () => {
-    markClusterReady('own-h');
-    const scope = namespaceScope('own-h');
-    acquireRefreshDomainLease({ domain: 'namespace-config', scope });
-    await settle();
-    expect(app.streams.active()).toContain(streamKey('namespace-config', scope));
-
-    eventBus.emit('refresh:resource-stream-drift', {
-      domain: 'namespace-config',
-      scope,
-      reason: 'test drift',
-      streamCount: 1,
-      snapshotCount: 2,
-      missingKeys: 1,
-      extraKeys: 0,
-    });
-    await advance(1_000);
-    expect(app.streams.active()).not.toContain(streamKey('namespace-config', scope));
-
-    eventBus.emit('kubeconfig:selection-changed');
-    await settle();
-    expect(app.streams.active()).toContain(streamKey('namespace-config', scope));
-    releaseRefreshDomainLease({ domain: 'namespace-config', scope });
-  });
 });
 
 describe('leaving the namespace view', () => {
@@ -939,14 +951,14 @@ describe('leaving the namespace view', () => {
 });
 
 describe('object events cadence', () => {
-  it('polls an open Events tab every 3 s only while its doorbell is down', async () => {
+  it('does not poll while an open Events tab waits for acknowledgement', async () => {
     markClusterReady('events-cadence');
     const scope = testScope('events-cadence', 'team-a:apps/v1:Deployment:web');
     acquireRefreshDomainLease({ domain: 'object-events', scope, preserveState: true });
     await settle();
     app.snapshots.clearReads();
     await advance(6_500);
-    expect(readsOf('object-events', scope)).toBe(2);
+    expect(readsOf('object-events', scope)).toBe(0);
 
     app.streams.acknowledge('object-events', scope);
     await settle();
@@ -957,15 +969,11 @@ describe('object events cadence', () => {
   });
 });
 
-// Doorbells refetch snapshot leases in the orchestrator; no consumer hook.
-describe('signal refetch follows snapshot leases', () => {
-  const leaseHealthyEvents = async (
-    clusterId: string,
-    demand: 'snapshot' | 'query' = 'snapshot'
-  ) => {
+describe('live results follow snapshot leases', () => {
+  const leaseHealthyEvents = async (clusterId: string) => {
     markClusterReady(clusterId);
     const scope = eventsScope(clusterId);
-    acquireRefreshDomainLease({ domain: 'cluster-events', scope, demand });
+    acquireRefreshDomainLease({ domain: 'cluster-events', scope });
     await settle();
     app.streams.acknowledge('cluster-events', scope);
     await settle();
@@ -973,18 +981,47 @@ describe('signal refetch follows snapshot leases', () => {
     return scope;
   };
 
-  it('refetches a leased snapshot scope once per declared clock advance', async () => {
+  it('updates both a filtered page and a leased base snapshot on shared recovery', async () => {
+    const scope = await leaseHealthyEvents('mixed-retry');
+    const domain = 'cluster-events';
+    const page = testScope('mixed-retry', '?limit=50&sort=age');
+    acquireRefreshDomainLease({ domain, scope: page });
+    await settle();
+    expect(reads(domain)).toEqual([streamKey(domain, page)]);
+    const pageInitial = getScopedDomainState(domain, page);
+    const baseInitial = getScopedDomainState(domain, scope);
+    app.snapshots.clearReads();
+    app.streams.poll(domain, scope);
+    await settle();
+    expect(readsOf(domain, scope)).toBe(1);
+    expect(readsOf(domain, page)).toBe(1);
+    expect(getScopedDomainState(domain, page).version).toBeGreaterThan(resultVersion(pageInitial));
+    expect(getScopedDomainState(domain, scope).version).toBeGreaterThan(resultVersion(baseInitial));
+    releaseRefreshDomainLease({ domain, scope: page });
+    releaseRefreshDomainLease({ domain, scope });
+  });
+
+  it('recovers disconnected leases retained across a cluster selection change', async () => {
+    const scope = await leaseHealthyEvents('selection-gap');
+    eventBus.emit('kubeconfig:selection-changed');
+    await settle();
+    app.snapshots.clearReads();
+    app.streams.disconnect();
+    await advance(6_000);
+    expect(readsOf('cluster-events', scope)).toBeGreaterThan(0);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope });
+  });
+
+  it('applies a replacement without an echo read or re-subscription', async () => {
     const scope = await leaseHealthyEvents('signal-a');
-
+    const initial = getScopedDomainState('cluster-events', scope);
     app.streams.ring('cluster-events', scope, 'event', 'e1');
-    await advance(500);
+    await advance(60_000);
+    expect(getScopedDomainState('cluster-events', scope).version).toBeGreaterThan(
+      resultVersion(initial)
+    );
     expect(readsOf('cluster-events', scope)).toBe(1);
-
-    // Applying that read's payload is not a signal, and neither is a repeat
-    // of a clock value the scope already holds.
-    app.streams.ring('cluster-events', scope, 'event', 'e1');
-    await advance(10_000);
-    expect(readsOf('cluster-events', scope)).toBe(1);
+    expect(app.streams.requests()).toHaveLength(1);
     releaseRefreshDomainLease({ domain: 'cluster-events', scope });
   });
 
@@ -1029,16 +1066,18 @@ describe('signal refetch follows snapshot leases', () => {
   });
 
   it('never reads the base snapshot for a query-only lease', async () => {
-    const scope = await leaseHealthyEvents('signal-d', 'query');
-
-    app.streams.ring('cluster-events', scope, 'event', 'e1');
-    await advance(500);
+    markClusterReady('signal-d');
+    const scope = eventsScope('signal-d');
+    acquireRefreshDomainLease({ domain: 'cluster-events', scope, demand: 'query' });
+    await advance(60_000);
+    expect(app.streams.requests()).toHaveLength(0);
     expect(readsOf('cluster-events', scope)).toBe(0);
     releaseRefreshDomainLease({ domain: 'cluster-events', scope, demand: 'query' });
   });
 
-  it('holds a signal latched before a pause and reconciles it once after resume', async () => {
+  it('drops interrupted results while paused and gets a fresh result once on resume', async () => {
     const scope = await leaseHealthyEvents('signal-e');
+    const initial = getScopedDomainState('cluster-events', scope);
     let finishFirst: () => void = () => undefined;
     const first = new Promise<void>((resolve) => {
       finishFirst = resolve;
@@ -1062,13 +1101,15 @@ describe('signal refetch follows snapshot leases', () => {
     await advance(10_000);
     expect(readsOf('cluster-events', scope)).toBe(1);
 
+    expect(getScopedDomainState('cluster-events', scope).version).toBe(initial.version);
+    app.snapshots.clearReads();
     setAutoRefresh(true);
     await settle();
     app.streams.acknowledge('cluster-events', scope);
     await settle();
-    app.snapshots.clearReads();
-    await advance(3_500);
-    expect(readsOf('cluster-events', scope)).toBe(1);
+    expect(getScopedDomainState('cluster-events', scope).version).toBeGreaterThan(
+      resultVersion(initial)
+    );
     await advance(10_000);
     expect(readsOf('cluster-events', scope)).toBe(1);
     releaseRefreshDomainLease({ domain: 'cluster-events', scope });

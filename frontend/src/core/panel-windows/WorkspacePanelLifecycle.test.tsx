@@ -178,7 +178,7 @@ it('closes a cluster without a full-window overlay or blocking unrelated input',
     unrelatedClicks += 1;
   });
   view.container.append(unrelated);
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
 
   const closing = closeProductionTab();
   await app.settle();
@@ -192,7 +192,7 @@ it('closes a cluster without a full-window overlay or blocking unrelated input',
 });
 
 it('blocks edits during publication and releases input when cluster close is denied', async () => {
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
 
   const closing = closeProductionTab();
   await app.settle();
@@ -235,7 +235,10 @@ it('keeps the affected cluster guarded through native approval until the tab clo
 
 it('releases input when publication fails without requesting native closure', async () => {
   await rearrange();
-  app.backend.answer('PublishDockedPanels', () => {
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+    if (!edit.docked) {
+      return edit.sequence;
+    }
     throw new Error('publication failed');
   });
   await rearrange();
@@ -264,7 +267,7 @@ it.each([
 ] as const)(
   'blocks edits and holds the answer while %s waits for publication',
   async (_request, request, answer) => {
-    const publish = app.backend.hold('PublishDockedPanels');
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
     await rearrange();
 
     await request();
@@ -282,7 +285,10 @@ it.each([
 
 it('denies quit and keeps the window open when publication fails', async () => {
   await rearrange();
-  app.backend.answer('PublishDockedPanels', () => {
+  app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+    if (!edit.docked) {
+      return edit.sequence;
+    }
     throw new Error('publication failed');
   });
   await rearrange();
@@ -318,11 +324,15 @@ it('keeps quit approval frozen until the backend settles all renderers', async (
 
 it('keeps existing unsaved edits open without publishing or closing', async () => {
   await click(editButton());
-  const publishedBefore = app.backend.calls('PublishDockedPanels').length;
+  const publishedBefore = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .filter(([, edit]) => edit.docked).length;
 
   await finish(closeProductionTab());
 
-  expect(app.backend.calls('PublishDockedPanels')).toHaveLength(publishedBefore);
+  expect(app.backend.calls('ApplyWorkspaceCommand').filter(([, edit]) => edit.docked)).toHaveLength(
+    publishedBefore
+  );
   expect(app.backend.calls('CloseClusterView')).toEqual([]);
   expect(view.owners().kubeconfig.managedClusterIds).toContain(production.clusterId);
   expect(editButton().textContent).toBe('1');
@@ -350,17 +360,21 @@ it('releases input after a rejected quit acknowledgement', async () => {
 });
 
 it('ignores a delayed quit request that already settled', async () => {
-  const publishedBefore = app.backend.calls('PublishDockedPanels').length;
+  const publishedBefore = app.backend
+    .calls('ApplyWorkspaceCommand')
+    .filter(([, edit]) => edit.docked).length;
 
   await settleQuit();
   await requestQuit();
 
   expect(app.backend.calls('AcknowledgeApplicationQuitPreflight')).toEqual([]);
-  expect(app.backend.calls('PublishDockedPanels')).toHaveLength(publishedBefore);
+  expect(app.backend.calls('ApplyWorkspaceCommand').filter(([, edit]) => edit.docked)).toHaveLength(
+    publishedBefore
+  );
 });
 
 it('settles a quit during publication without sending a stale approval', async () => {
-  const publish = app.backend.hold('PublishDockedPanels');
+  const publish = app.backend.hold('ApplyWorkspaceCommand');
   await rearrange();
 
   await requestQuit();

@@ -52,6 +52,13 @@ export interface ClusterTabTransferRequest {
     "dropPosition"?: WindowPoint | null;
 }
 
+export interface ClusterView {
+    "clusterId": string;
+    "namespace"?: string;
+    "navigation": TabNavigation;
+    "sidebar": ViewSelection | null;
+}
+
 /**
  * ClusterViewSnapshot is the source view's navigation state. Its docked panels
  * are not part of it: the directory moves the panels it places in that view.
@@ -280,6 +287,13 @@ export enum TabKind {
     TabKindAPIResource = "api-resource",
 };
 
+export interface TabNavigation {
+    "viewType": string;
+    "previousView": string;
+    "activeNamespaceView": string;
+    "activeClusterView": string | null;
+}
+
 export interface TabSnapshot {
     "kind": TabKind;
     "panelId": string;
@@ -330,6 +344,11 @@ export enum TabTransferTarget {
     TabTransferTargetPanelWindow = "panel-window",
     TabTransferTargetNewWindow = "new-window",
 };
+
+export interface ViewSelection {
+    "type": string;
+    "value": string;
+}
 
 export interface WindowBounds {
     "x": number;
@@ -413,8 +432,32 @@ export interface WorkspaceCloseRequestedEvent {
     "windowName": string;
 }
 
+/**
+ * A capture is valid until the same window changes page or publishes a later edit.
+ * A flush in a different window must not invalidate this window's reply.
+ */
+export interface WorkspaceCursor {
+    "page": number;
+    "sequence": number;
+}
+
 export interface WorkspaceDescriptor {
+    "state"?: WorkspaceRevision | null;
     "windowName": string;
+}
+
+/**
+ * A workspace edit is the complete change from one gesture. Absent fields
+ * leave other owners' state alone. Page and sequence fence a replaced writer.
+ */
+export interface WorkspaceEdit {
+    "globalTables"?: string;
+    "page": number;
+    "sequence": number;
+    "views"?: WorkspaceViews | null;
+    "docked"?: WorkspaceGroup[] | null;
+    "order"?: string[] | null;
+    "tables"?: WorkspaceTables[] | null;
 }
 
 export interface WorkspaceFocusRequestedEvent {
@@ -436,7 +479,39 @@ export interface WorkspacePanel {
     "transfer"?: PanelTransfer;
 }
 
+export interface WorkspaceRevision {
+    "globalTables"?: string;
+    "revision": number;
+    "clusterIds": string[] | null;
+    "views"?: WorkspaceViews | null;
+    "panels": WorkspacePanel[] | null;
+    "tables"?: WorkspaceTables[] | null;
+}
+
 export interface WorkspaceSnapshot {
     "revision": number;
     "panels": WorkspacePanel[] | null;
+}
+
+export interface WorkspaceTables {
+    "clusterId": string;
+
+    /**
+     * The table codec validates the versioned, cluster-hashed keys on restore.
+     */
+    "entries": string;
+}
+
+/**
+ * WorkspaceViews is the route projection of a window. Its local revision tracks
+ * navigation changes. The directory assigns the revision of the whole window,
+ * including membership, layouts and panel placements.
+ */
+export interface WorkspaceViews {
+    "schemaVersion": number;
+    "revision": number;
+    "workspace": string;
+    "activeClusterId"?: string;
+    "activeGlobalView": string;
+    "clusters": ClusterView[] | null;
 }

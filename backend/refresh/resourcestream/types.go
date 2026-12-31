@@ -6,7 +6,9 @@ import "github.com/luxury-yacht/app/backend/refresh/streammux"
 type MessageType = streammux.MessageType
 
 const (
-	MessageTypeRequest   = streammux.MessageTypeRequest
+	MessageTypeWatch     = streammux.MessageTypeWatch
+	MessageTypeResult    = streammux.MessageTypeResult
+	MessageTypeRefresh   = streammux.MessageTypeRefresh
 	MessageTypeCancel    = streammux.MessageTypeCancel
 	MessageTypeAck       = streammux.MessageTypeAck
 	MessageTypeError     = streammux.MessageTypeError

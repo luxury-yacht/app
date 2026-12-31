@@ -32,11 +32,11 @@ type workspaceClusterRuntime interface {
 	endClusterOperations(string)
 	holdActions(kubeconfigSelection)
 	compareKubeconfig(kubeconfigSelection) kubeconfigChange
-	ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry
-	getTransportState(string) *transportFailureState
+	ownsTransportRebuild(ClusterRuntimeIntent) bool
+	finishTransportRebuild(ClusterRuntimeIntent, bool)
 	resolveKubeconfigSelection(string) (kubeconfigSelection, error)
 	refreshKubeconfigDiscoveryAndWatch() error
-	removeClusterLifecycleState(string)
+	retireClusterSession(string)
 	removeUndesiredClusterClients(map[string]kubeconfigSelection) []removedClusterClient
 	replaceClusterClient(clusterID string, previous, clients *clusterClients) bool
 	replayClusterLifecycle(string)
@@ -54,9 +54,7 @@ type workspaceClusterProjection interface {
 	clusterWorkspaceRuntimeState() (map[string]ClusterHealthState, map[string]uint64, map[string]int64)
 	incrementClusterScopeRevision(string)
 	markClusterWorkspaceChanged()
-	removeClusterWorkspaceRuntimeState(string)
 	revision() uint64
-	setClusterHealth(string, ClusterHealthState)
 }
 
 type workspaceRefresh interface {

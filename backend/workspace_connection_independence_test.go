@@ -535,20 +535,35 @@ func TestOpeningATabLeavesWorkOnOtherClustersAlone(t *testing.T) {
 			require.Eventually(t, func() bool { return f.state("busy") == state }, 5*time.Second, 5*time.Millisecond)
 			f.settle()
 
+			// The readiness event can precede release of the connection's work
+			// slot. Wait for that handoff so the operation is actually running
+			// and can be cancelled if the new tab interferes with this cluster.
 			working, finish, result := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			release := sync.OnceFunc(func() { close(finish) })
+			defer release()
 			go func() {
-				_ = f.ClusterRuntime.runBackgroundClusterOperation(context.Background(), clusterIDOf(f.tab("busy")), func(ctx context.Context) error {
+				err := f.ClusterRuntime.runWaitingClusterOperation(t.Context(), clusterIDOf(f.tab("busy")), func(ctx context.Context) error {
 					close(working)
 					<-finish
 					result <- ctx.Err()
 					return nil
 				})
+				if err != nil {
+					result <- err
+				}
+				close(result)
 			}()
-			<-working
+			select {
+			case <-working:
+			case err := <-result:
+				t.Fatalf("work ended before it acquired the cluster slot: %v", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("work did not acquire the cluster slot")
+			}
 			require.Nil(t, f.open("busy", "new"))
 			f.settle()
 			f.requireServed("new")
-			close(finish)
+			release()
 			require.NoError(t, <-result)
 		})
 	}
@@ -571,7 +586,7 @@ func requirePrompt(t *testing.T, name string, command func()) {
 func TestTabsOpenAndCloseWhileAnotherClusterIsRebuilt(t *testing.T) {
 	for name, rebuild := range map[string]func(*kubeconfigRecoveryFixture){
 		"its connections are renewed": func(f *kubeconfigRecoveryFixture) {
-			f.Workspace.runClusterTransportRebuild(clusterIDOf(f.tab("silent")), "test", nil)
+			f.Workspace.runClusterTransportRebuild(f.ClusterRuntime.seedTransportIntent(clusterIDOf(f.tab("silent"))))
 		},
 		"its namespace scope changes": func(f *kubeconfigRecoveryFixture) {
 			f.Workspace.requestClusterScopeRebuild(clusterIDOf(f.tab("silent")))
@@ -727,10 +742,8 @@ func TestTransportRebuildLeavesAConnectingTabAlone(t *testing.T) {
 	require.Nil(t, f.open("flaky"))
 	require.Equal(t, "flaky", <-f.runtime.started)
 	id := clusterIDOf(f.tab("flaky"))
-	transport := f.ClusterRuntime.getTransportState(id)
-	transport.lastRebuild = time.Now()
-	require.NoError(t, f.Workspace.rebuildClusterTransport(id, "timeout", nil))
-	require.Zero(t, transport.lastRebuild, "the next failures must not wait for a rebuild that never ran")
+	require.NoError(t, f.Workspace.rebuildClusterTransport(f.ClusterRuntime.seedTransportIntent(id)))
+	require.Zero(t, f.ClusterRuntime.transportSnapshot(id).lastRebuild, "the next failures must not wait for a rebuild that never ran")
 	close(answer)
 	f.requireServed("flaky")
 }

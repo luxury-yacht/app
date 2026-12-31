@@ -6,49 +6,13 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import {
-  getScopedFeaturesForView,
-  PAUSE_POLLING_WHEN_STREAMING_DOMAINS,
-  STREAM_ONLY_DOMAINS,
-} from './diagnosticsPanelConfig';
+import { getScopedFeaturesForView, STREAM_ONLY_DOMAINS } from './diagnosticsPanelConfig';
 
 const sortedDomains = (domains: Set<string>) => Array.from(domains).sort();
 
 describe('diagnosticsPanelConfig domain behavior sets', () => {
   test('pins stream-only domains derived from the contract', () => {
     expect(sortedDomains(STREAM_ONLY_DOMAINS)).toEqual(['container-logs']);
-  });
-
-  test('pins domains that pause polling while streaming', () => {
-    // pods/nodes/namespace-workloads pause polling while streaming like every
-    // other stream-covered domain: their metric cadence is push-driven (the
-    // backend poller fans a metric doorbell over the stream), so no
-    // client-side metrics polling remains.
-    expect(sortedDomains(PAUSE_POLLING_WHEN_STREAMING_DOMAINS)).toEqual([
-      'catalog',
-      'cluster-api-resources',
-      'cluster-attention',
-      'cluster-best-practices',
-      'cluster-config',
-      'cluster-events',
-      'cluster-identities',
-      'cluster-rbac',
-      'cluster-storage',
-      'namespace-autoscaling',
-      'namespace-config',
-      'namespace-events',
-      'namespace-helm',
-      'namespace-metrics',
-      'namespace-network',
-      'namespace-quotas',
-      'namespace-rbac',
-      'namespace-storage',
-      'namespace-workloads',
-      'namespaces',
-      'nodes',
-      'object-events',
-      'pods',
-    ]);
   });
 
   test('does not project selected-cluster permissions onto the Global workspace', () => {

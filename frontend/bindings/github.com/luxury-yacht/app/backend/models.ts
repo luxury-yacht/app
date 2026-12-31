@@ -421,6 +421,7 @@ export interface ClusterWorkspaceClusterState {
 }
 
 export interface ClusterWorkspaceCommand {
+    "page"?: number;
     "windowId": string;
     "selectedKubeconfigs": string[] | null;
     "updateSelectedKubeconfigs": boolean;

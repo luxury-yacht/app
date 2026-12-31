@@ -317,7 +317,7 @@ func (o *OperationsCoordinator) prepareShellLaunch(req ShellSessionRequest) (she
 	defer cancel()
 
 	podIdentifier := fmt.Sprintf("%s/%s", req.Target.Namespace, req.Target.Name)
-	pod, err := o.clusterAccess.FetchPodWithRetry(ctx, clusterID, podIdentifier, func(fetchCtx context.Context) (*corev1.Pod, error) {
+	pod, err := o.clusterAccess.FetchPodWithRetry(ctx, deps, podIdentifier, func(fetchCtx context.Context) (*corev1.Pod, error) {
 		return deps.KubernetesClient.CoreV1().Pods(req.Target.Namespace).Get(fetchCtx, req.Target.Name, metav1.GetOptions{})
 	})
 	if err != nil {

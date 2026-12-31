@@ -43,9 +43,9 @@ func requireClusterLogNames(t *testing.T, logger *Logger, clusterID, prefix stri
 func TestClusterSettingsReadFailuresLogTheClusterName(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		logNameTestClusterID: {meta: ClusterMeta{ID: logNameTestClusterID, Name: logNameTestClusterName}},
-	}
+	})
 	settingsPath, err := app.Preferences.getSettingsFilePath()
 	require.NoError(t, err)
 	writeTestFileWithParents(t, settingsPath, []byte("{not json"), 0o644)
@@ -62,10 +62,10 @@ func TestClusterSettingsReadFailuresLogTheClusterName(t *testing.T) {
 func TestAuthRecoveryLogsTheClusterName(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		logNameTestClusterID: {meta: ClusterMeta{ID: logNameTestClusterID, Name: logNameTestClusterName}},
-	}
-	app.Refresh.refreshSubsystems = map[string]*system.Subsystem{logNameTestClusterID: {}}
+	})
+	app.Refresh.resourceProjection.sessions.replaceAllRefresh(map[string]*system.Subsystem{logNameTestClusterID: {}})
 
 	app.Refresh.teardownClusterSubsystem(logNameTestClusterID)
 	// The clients have no kubeconfig selection, so the rebuild stops after

@@ -80,13 +80,6 @@ export const domainScopeSelectors = (domain: RefreshDomain): readonly ScopeSelec
   grammarFor(domain).selectors;
 
 /**
- * True when a decoded scope carries a one-shot query after its selector
- * (typed-table and catalog pages, object-map limits). Query readers keep
- * current through their domain's base scope, which streams.
- */
-export const hasOneShotQuery = (scope: RefreshScope): boolean => scope.query !== '';
-
-/**
  * The namespace views' selection is a namespace name, or the all-namespaces
  * tail ("namespace:all", ALL_NAMESPACES_SCOPE) as a sentinel. Translate it to
  * the selector its scopes use.

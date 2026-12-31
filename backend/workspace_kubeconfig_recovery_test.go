@@ -88,7 +88,7 @@ func newKubeconfigRecoveryFixture(t *testing.T, contexts ...string) *kubeconfigR
 	app := newWorkspaceCoordinatorTestFixture(t)
 	running, quit := context.WithCancel(context.Background())
 	setTestAppRuntimeReady(t, app.Lifecycle, running)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	original := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(_ context.Context, cfg system.Config) (*system.Subsystem, error) {
 		return &system.Subsystem{
@@ -140,18 +140,6 @@ func (f *kubeconfigRecoveryFixture) allowPausing() {
 func (f *kubeconfigRecoveryFixture) keepLive(count int) {
 	f.t.Helper()
 	require.NoError(f.t, updatePreference(f.Preferences, preferenceschema.KeyLiveClusterLimit, count))
-}
-
-// idle reports whether no cluster has any work.
-func (c *clusterOperationCoordinator) idle() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, slot := range c.slots {
-		if len(slot.cancels) > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // Each kubeconfig file holds one context of the same name.
@@ -215,7 +203,7 @@ func TestConnectingClusterSurvivesOtherWork(t *testing.T) {
 			f.edit("slow")
 		},
 		"another cluster's transport is rebuilt": func(f *kubeconfigRecoveryFixture) {
-			f.Workspace.runClusterTransportRebuild("another-cluster", "test", nil)
+			f.Workspace.runClusterTransportRebuild(f.ClusterRuntime.seedTransportIntent("another-cluster"))
 		},
 		"the search paths are saved": func(f *kubeconfigRecoveryFixture) {
 			require.NoError(f.t, f.Workspace.SetKubeconfigSearchPaths([]string{f.dir, f.t.TempDir()}))
@@ -274,7 +262,7 @@ func TestSlowConnectionHoldsUpNoClusterEvents(t *testing.T) {
 	go func() {
 		defer close(handled)
 		f.edit("open")
-		f.Workspace.runClusterTransportRebuild("another-cluster", "test", nil)
+		f.Workspace.runClusterTransportRebuild(f.ClusterRuntime.seedTransportIntent("another-cluster"))
 	}()
 	select {
 	case <-handled:
@@ -536,12 +524,10 @@ func TestQueuedWorkRunsAfterATabChange(t *testing.T) {
 		},
 		"transport rebuild": {
 			queue: func(f *kubeconfigRecoveryFixture) {
-				state := f.ClusterRuntime.getTransportState("cluster-a")
-				state.rebuildInProgress = true
-				f.Workspace.runClusterTransportRebuild("cluster-a", "test", nil)
+				f.Workspace.runClusterTransportRebuild(f.ClusterRuntime.seedTransportIntent("cluster-a"))
 			},
 			check: func(f *kubeconfigRecoveryFixture) {
-				require.False(f.t, f.ClusterRuntime.getTransportState("cluster-a").rebuildInProgress,
+				require.Zero(f.t, f.ClusterRuntime.transportSnapshot("cluster-a").pending,
 					"a rebuild that never ran blocks every later rebuild of the cluster")
 			},
 		},

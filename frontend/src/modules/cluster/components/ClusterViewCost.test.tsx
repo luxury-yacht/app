@@ -271,7 +271,9 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
     await app.settle();
   };
 
-  vi.useFakeTimers();
+  // Advance the price report's retry timers without simulating fifteen
+  // minutes of unrelated periodic subscriptions in the shell.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   await ring('metric', 'metrics-1');
   await ring('object', 'scheduled-pod-change');
   await ring('object', 'node-change');
@@ -633,6 +635,8 @@ it('totals every row of a view beside its page controls, with idle cost shared o
 });
 
 it('totals only the rows the filters keep, across every page', async () => {
+  // Clearing a filter after its debounced save deletes the saved layout.
+  app.backend.answer('DeleteGridTablePersistence', () => undefined);
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);

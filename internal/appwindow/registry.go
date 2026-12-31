@@ -619,6 +619,9 @@ func (r *Registry) forgetWorkspaceReady(name string) {
 	defer r.closeMu.Unlock()
 	delete(r.panelWorkspaceReady, name)
 	delete(r.rendererPage, name)
+	if r.workspace != nil {
+		r.workspace.ForgetWorkspacePage(name)
+	}
 	delete(r.queuedWorkspaceEvents, name)
 }
 
@@ -669,7 +672,7 @@ func (r *Registry) WindowDescriptor(name string) (NativeWindowDescriptor, error)
 		return NativeWindowDescriptor{
 			SchemaVersion: NativeWindowDescriptorSchemaVersion,
 			Role:          NativeWindowRoleWorkspace,
-			Workspace:     &WorkspaceWindowDescriptor{WindowName: name},
+			Workspace:     &WorkspaceWindowDescriptor{WindowName: name, State: r.windowRevision(name)},
 		}, nil
 	}
 	if r != nil && r.panels != nil {
@@ -1227,6 +1230,9 @@ func (r *Registry) enterRendererPageLocked(name string, page int64) (current, re
 		r.rendererPage = make(map[string]int64)
 	}
 	r.rendererPage[name] = page
+	if r.workspace != nil && page > last && r.lifecycle != nil && r.lifecycle.Contains(name) {
+		r.workspace.BeginWorkspacePage(name, page)
+	}
 	return true, page > last
 }
 

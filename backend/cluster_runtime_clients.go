@@ -20,45 +20,11 @@ import (
 	gatewayversioned "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 )
 
-// setClusterClientLocked commits one client-map entry and its workspace
-// revision together. The caller must hold clusterClientsMu.
-func (a *ClusterRuntimeManager) setClusterClientLocked(clusterID string, clients *clusterClients) {
-	if a.clusterClients == nil {
-		a.clusterClients = make(map[string]*clusterClients)
-	}
-	a.clusterClients[clusterID] = clients
-	a.projection.markClusterWorkspaceChanged()
-}
-
-// removeClusterClientLocked removes one client-map entry. The caller must hold
-// clusterClientsMu.
-func (a *ClusterRuntimeManager) removeClusterClientLocked(clusterID string) (*clusterClients, bool) {
-	clients, ok := a.clusterClients[clusterID]
-	if !ok {
-		return nil, false
-	}
-	delete(a.clusterClients, clusterID)
-	a.projection.markClusterWorkspaceChanged()
-	return clients, true
-}
-
-// clearClusterClientsLocked removes every client-map entry. The caller must
-// hold clusterClientsMu.
-func (a *ClusterRuntimeManager) clearClusterClientsLocked() {
-	if len(a.clusterClients) == 0 {
-		return
-	}
-	a.clusterClients = make(map[string]*clusterClients)
-	a.projection.markClusterWorkspaceChanged()
-}
-
 func (m *ClusterRuntimeManager) clusterClientsForID(clusterID string) *clusterClients {
 	if m == nil || clusterID == "" {
 		return nil
 	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	return m.clusterClients[clusterID]
+	return m.sessions.client(clusterID)
 }
 
 // belongToOpenTab reports whether the clients that some work started from still
@@ -69,43 +35,24 @@ func (c *clusterClients) belongToOpenTab(current *clusterClients) bool {
 }
 
 // replaceClusterClient installs the clients that work built from previous. It
-// reports false when the tab of previous has closed meanwhile.
+// rejects work whose original client generation has already been replaced.
 func (m *ClusterRuntimeManager) replaceClusterClient(clusterID string, previous, clients *clusterClients) bool {
 	if m == nil || clients == nil {
 		return false
 	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	if !previous.belongToOpenTab(m.clusterClients[clusterID]) {
-		return false
-	}
-	m.setClusterClientLocked(clusterID, clients)
-	return true
+	return m.sessions.replaceClient(clusterID, previous, clients)
 }
 
 func (m *ClusterRuntimeManager) snapshotClusterIDs() []string {
 	if m == nil {
 		return nil
 	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-	ids := make([]string, 0, len(m.clusterClients))
-	for clusterID := range m.clusterClients {
-		ids = append(ids, clusterID)
-	}
-	return ids
+	return m.sessions.clientIDs()
 }
 
-func (m *ClusterRuntimeManager) removeClusterLifecycleState(clusterID string) {
-	if m == nil {
-		return
-	}
-	m.forgetKubeconfigEntries(clusterID)
-	m.clusterClientsMu.Lock()
-	delete(m.actionEntries, clusterID)
-	m.clusterClientsMu.Unlock()
-	if m.clusterLifecycle != nil {
-		m.clusterLifecycle.Remove(clusterID)
+func (m *ClusterRuntimeManager) retireClusterSession(clusterID string) {
+	if m != nil {
+		m.sessions.retireConnection(clusterID)
 	}
 }
 
@@ -210,44 +157,18 @@ func (a *ClusterRuntimeManager) clusterClientAlreadyInstalled(task clusterClient
 // installClusterClient installs nothing for cancelled work. It looks under the lock:
 // closing a tab cancels first and then takes the lock to remove its clients.
 func (a *ClusterRuntimeManager) installClusterClient(ctx context.Context, task clusterClientCreateTask, clients *clusterClients) bool {
-	a.clusterClientsMu.Lock()
-	defer a.clusterClientsMu.Unlock()
-	if clusterOperationCancelled(ctx) || a.clusterClients[task.meta.ID] != nil {
-		return false
-	}
-	a.setClusterClientLocked(task.meta.ID, clients)
-	return true
+	return a.sessions.installClient(ctx, task.meta.ID, clients)
 }
 
 func (a *ClusterRuntimeManager) removeUndesiredClusterClients(desired map[string]kubeconfigSelection) []removedClusterClient {
-	a.clusterClientsMu.Lock()
-	defer a.clusterClientsMu.Unlock()
-	var removed []removedClusterClient
-	for id, clients := range a.clusterClients {
-		if _, keep := desired[id]; keep {
-			continue
-		}
-		removed = append(removed, removedClusterClient{clusterID: id, authManager: clusterClientAuthManager(clients)})
-		a.removeClusterClientLocked(id)
-	}
-	return removed
+	return a.sessions.removeUnselected(desired)
 }
 
 func (a *ClusterRuntimeManager) clearClusterClientPool() []removedClusterClient {
 	if a == nil {
 		return nil
 	}
-	a.clusterClientsMu.Lock()
-	defer a.clusterClientsMu.Unlock()
-	removed := make([]removedClusterClient, 0, len(a.clusterClients))
-	for clusterID, clients := range a.clusterClients {
-		removed = append(removed, removedClusterClient{
-			clusterID:   clusterID,
-			authManager: clusterClientAuthManager(clients),
-		})
-	}
-	a.clearClusterClientsLocked()
-	return removed
+	return a.sessions.removeUnselected(nil)
 }
 
 func (m *ClusterRuntimeManager) applyKubernetesClientRateLimits(qps, burst int) {
@@ -262,7 +183,6 @@ func (m *ClusterRuntimeManager) applyKubernetesClientRateLimits(qps, burst int) 
 	m.rateLimitMu.Unlock()
 
 	clients := m.snapshotClusterClients()
-	registry := m.ensureKubernetesAPIMetricsRegistry()
 	for _, item := range clients {
 		if item == nil {
 			continue
@@ -270,7 +190,7 @@ func (m *ClusterRuntimeManager) applyKubernetesClientRateLimits(qps, burst int) 
 		if item.rateLimiter != nil {
 			item.rateLimiter.Set(qps, burst)
 		}
-		registry.getOrCreate(item.meta, qps, burst)
+		m.sessions.metricsFor(item.meta, qps, burst)
 		if item.restConfig != nil {
 			item.restConfig.QPS = float32(qps)
 			item.restConfig.Burst = burst
@@ -321,6 +241,10 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		return nil, err
 	}
 
+	// Gateway discovery already uses the auth-aware transport. Its first 401
+	// can start recovery immediately, so the probe must be ready before then.
+	configureClusterRecoveryTest(clusterAuthMgr, reading.kubeconfigSelection)
+
 	// Built-in kinds negotiate Protobuf (with a JSON fallback the SERVER picks per
 	// endpoint), cutting the initial-sync transfer and decode cost. The dynamic and
 	// gateway clients below keep the base config: custom resources are JSON-only.
@@ -331,7 +255,6 @@ func (a *ClusterRuntimeManager) buildClusterClientsWithManager(
 		return nil, err
 	}
 
-	configureClusterRecoveryTest(clusterAuthMgr, reading.kubeconfigSelection)
 	authFailedOnInit := a.clusterAuthFailedOnPreflight(ctx, dependencies.client, config, clusterAuthMgr, meta)
 
 	return &clusterClients{
@@ -475,7 +398,6 @@ func (m *ClusterRuntimeManager) createClusterAuthManager(meta ClusterMeta) *auth
 			m.handleClusterAuthRecoveryProgress(meta.ID, progress)
 		},
 		OnSnapshotChange: m.projection.markClusterWorkspaceChanged,
-		// RecoveryTest is set later once we have the clientset
 	})
 }
 
@@ -498,11 +420,11 @@ func (a *ClusterRuntimeManager) buildRestConfig(reading kubeconfigReading, meta 
 
 	// Wrap transport once so diagnostics see real outbound Kubernetes requests,
 	// then preserve the auth-aware layer for per-cluster auth state management.
-	apiMetrics := a.ensureKubernetesAPIMetricsRegistry().getOrCreate(meta, qps, burst)
+	apiMetrics := a.sessions.metricsFor(meta, qps, burst)
 	// The kubeconfig's login stays outside them, where client-go puts its own.
 	login := config.WrapTransport
 	config.WrapTransport = transport.Wrappers(func(rt http.RoundTripper) http.RoundTripper {
-		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: apiMetrics}
+		rt = &kubernetesAPIMetricsTransport{base: rt, metrics: apiMetrics, now: a.sessions.timeSource().Now}
 		if clusterAuthMgr != nil {
 			rt = clusterAuthMgr.WrapTransport(rt)
 		}

@@ -20,7 +20,7 @@ import { useDockablePanelContext } from '@/ui/dockable';
 import type { TabGroupState } from '@/ui/dockable/tabGroupTypes';
 import { reportOperationalError } from '@/utils/errorHandler';
 import { ClusterPanelActivity } from './clusterPanelActivity';
-import { onPanelWorkspaceChanged, openPanelWorkspaceObject, publishDockedPanels } from './index';
+import { onPanelWorkspaceChanged, openPanelWorkspaceObject } from './index';
 import { PanelLayoutLifecycle } from './PanelLayoutLifecycle';
 import { nativePanelPublication, workspacePanelPublication } from './publicationQueue';
 import { useAdoptDockedPanels } from './useAdoptDockedPanels';
@@ -28,6 +28,7 @@ import { settlePanelClose, useClosedPanelIntents } from './useClosedPanelIntents
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { useRendererReadiness } from './useRendererReadiness';
 import { useRestoreWorkspacePanels } from './useRestoreWorkspacePanels';
+import { dockedPublication, flushWorkspace, takeRestoredPanels } from './workspaceCheckpoint';
 
 interface WorkspaceSync {
   flush: () => Promise<void>;
@@ -182,6 +183,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
   const queue = useRef(workspacePanelPublication);
   useClosedPanelIntents(workspacePanelPublication, windowName);
   const lastPublication = useRef('');
+  const latestRevision = useRef(new Map<string, number>());
   const incomingIds = useRef(new Map<string, ReadonlySet<string>>());
   const [incomingByCluster, setIncomingByCluster] = useState<
     Record<string, IncomingGroupTransfer[]>
@@ -254,7 +256,10 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
   });
   const sync = useMemo<WorkspaceSync>(
     () => ({
-      flush: () => queue.current.flush(),
+      flush: async () => {
+        await queue.current.flush();
+        await flushWorkspace();
+      },
       groupsForCluster: (clusterId) =>
         current.current.groups.filter((group) => group.clusterId === clusterId),
       readCluster: (clusterId) =>
@@ -286,6 +291,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         const settle = (closed: boolean) => activity.settle(clusterId, closed);
         try {
           await Promise.all([activity.pause(clusterId), queue.current.flush()]);
+          await flushWorkspace();
           return settle;
         } catch (error) {
           settle(false);
@@ -309,15 +315,12 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
       return;
     }
     lastPublication.current = serialized;
-    queue.current.publish(
-      () => publishDockedPanels(windowName, publishable),
-      (error) => {
-        reportOperationalError(error, {
-          source: 'WorkspacePanelSync',
-          action: 'publish-docked-panels',
-        });
-      }
-    );
+    queue.current.publish(dockedPublication(windowName, publishable), (error) => {
+      reportOperationalError(error, {
+        source: 'WorkspacePanelSync',
+        action: 'publish-docked-panels',
+      });
+    });
   }, [groups, windowName, managedClusterIds, closingClusters, activity, admittedClusterIds]);
 
   const removeForeignPlacements = useCallback(
@@ -414,7 +417,7 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
 
   useEffect(() => {
     let disposed = false;
-    const revisions = new Map<string, number>();
+    const revisions = latestRevision.current;
     const refreshing = new Set<string>();
     const pending = new Set<string>();
     const isLive = (clusterId: string) =>
@@ -430,8 +433,20 @@ export function WorkspacePanelSync({ children }: Readonly<{ children: ReactNode 
         });
       }
     };
+    const restoreFromDescriptor = (clusterId: string) => {
+      const restored = takeRestoredPanels(clusterId);
+      if (restored && shouldApply(clusterId, restored.revision)) {
+        revisions.set(clusterId, restored.revision);
+        return adoptDockedPanels(clusterId, restored.panels ?? []);
+      }
+      return undefined;
+    };
     const refreshSnapshot = async (clusterId: string) => {
       try {
+        const restoring = restoreFromDescriptor(clusterId);
+        if (restoring) {
+          await restoring;
+        }
         const snapshot = await sync.readCluster(clusterId);
         // Every move this view mounts was listed by a read, so a newer revision
         // is the only ordering a read needs.

@@ -147,8 +147,8 @@ func TestNamespaceNetworkBuilderMaintainedMatchesIngestSource(t *testing.T) {
 			networkIngest:         newFakeNetworkIngestSource(ClusterMeta{}, svc, slice, ing),
 			includeServices:       true,
 			includeEndpointSlices: true,
-			includeIngresses:      true,
-			available:             availableFromIndexers(indexers),
+
+			available: availableFromIndexers(indexers),
 		}
 		seedNetworkMaintained(b, ClusterMeta{}, indexers)
 		return b
@@ -219,6 +219,34 @@ func TestNamespaceNetworkMaintainedEndpointJoinFromStore(t *testing.T) {
 	require.True(t, ok)
 	require.Contains(t, resourcemodel.DetailSegmentsText(serviceSummary.Details), "Endpoints: 2",
 		"the served Service row must re-join the two ready endpoints from the ingest source at serve")
+
+	// The retained slice may remain in memory across a permission change.
+	// Neither its own row nor the count it contributes may outlive that grant.
+	key := permissions.ResourceKey(namespaceNetworkDiscoveryGroup, "endpointslices")
+	serviceKey := permissions.ResourceKey("", "services")
+	ctx := context.Background()
+	for name, blocked := range map[string]context.Context{
+		"denied": domainpermissions.WithAllowedResources(ctx, namespaceNetworkDomainName, domainpermissions.AllowedResources{
+			serviceKey: true, key: false,
+		}),
+		"unavailable": withResourceReadiness(ctx, map[string]refresh.ResourceReadiness{key: refresh.ResourceReadinessUnavailable}),
+		"other namespace only": domainpermissions.WithAllowedResources(ctx, namespaceNetworkDomainName, domainpermissions.AllowedResources{
+			serviceKey: true, key: true, key + "@": true, key + "@other": true,
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			page, err := b.Build(blocked, "namespace:default?limit=50")
+			require.NoError(t, err)
+			rows := page.Payload.(NamespaceNetworkSnapshot).Rows
+			require.Len(t, rows, 1)
+			require.Equal(t, storeRows[0].Details, rows[0].Details)
+		})
+	}
+	again, err := b.Build(ctx, "namespace:default?limit=50")
+	require.NoError(t, err)
+	row, ok := findNetworkSummary(again.Payload.(NamespaceNetworkSnapshot).Rows, "Service", "api")
+	require.True(t, ok)
+	require.Equal(t, serviceSummary.Details, row.Details)
 }
 
 // TestNetworkMaintainedStoreSpillRestoreRoundTrip proves the network maintained store — the

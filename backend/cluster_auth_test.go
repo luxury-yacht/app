@@ -89,7 +89,6 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 
 	app := newWorkspaceCoordinatorTestFixture(t)
 	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
-	app.ClusterRuntime.clusterOps = newClusterOperationCoordinator()
 	configPath := writeTestKubeconfig(t, server.URL)
 
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
@@ -109,7 +108,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 		kubeconfigContext: "test-context",
 		authManager:       originalMgr,
 	}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{meta.ID: originalClients}
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{meta.ID: originalClients})
 
 	app.Refresh.rebuildClusterSubsystem(context.Background(), meta.ID)
 
@@ -135,8 +134,8 @@ func TestRebuildClusterSubsystemGuardsMissingInputs(t *testing.T) {
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "")
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "missing")
 
-	app.ClusterRuntime.clusterClients = make(map[string]*clusterClients)
-	app.ClusterRuntime.clusterClients["cluster-a"] = &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}}
+	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
+	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Cluster A"}})
 	app.Refresh.rebuildClusterSubsystem(context.Background(), "cluster-a")
 }
 
@@ -195,7 +194,8 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 		}
 	})
 	emitter, _ := collectingEmitter()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycleWithSlowThreshold(emitter, time.Minute)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, emitter)
+	app.ClusterRuntime.clusterLifecycle.slowThreshold = time.Minute
 	app.ClusterRuntime.clusterLifecycle.SetState(clusterID, ClusterStateLoading)
 	require.Nil(t, app.Refresh.currentRefreshRuntimeContext(), "precondition: initial auth failure left refresh uninitialised")
 
@@ -248,9 +248,7 @@ func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *te
 
 func openTestClusterTab(runtime *ClusterRuntimeManager, clusterID string) *clusterClients {
 	clients := &clusterClients{meta: ClusterMeta{ID: clusterID, Name: "Cluster A"}}
-	runtime.clusterClientsMu.Lock()
-	defer runtime.clusterClientsMu.Unlock()
-	runtime.setClusterClientLocked(clusterID, clients)
+	runtime.sessions.seedClient(clusterID, clients)
 	return clients
 }
 

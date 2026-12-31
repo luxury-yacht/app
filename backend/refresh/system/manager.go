@@ -267,20 +267,12 @@ func newIngestInfrastructure(cfg Config, runtimePerms *permissions.Checker, gran
 	)
 	manager.SetDynamicClient(cfg.DynamicClient)
 	registerIngestProjectors(manager, cfg.ClusterID)
-	jobControllerOwners := snapshot.NewJobControllerOwnerIndex()
-	replicaSetOwners := snapshot.NewReplicaSetOwnerIndex()
-	registerPodReflector(manager, clusterMeta, replicaSetOwners.Lookup, jobControllerOwners.Lookup)
+	registerPodReflector(manager, clusterMeta)
 	if err := registerWorkloadReflectors(manager, clusterMeta); err != nil {
 		return nil, err
 	}
 	if err := registerReplicaSetReflector(manager, clusterMeta); err != nil {
 		return nil, err
-	}
-	if !manager.AddBundleSink(snapshot.JobGVR, jobControllerOwners) {
-		return nil, fmt.Errorf("register Job owner sink: Job ingest store is unavailable")
-	}
-	if !manager.AddBundleSink(snapshot.ReplicaSetGVR, replicaSetOwners) {
-		return nil, fmt.Errorf("register ReplicaSet owner sink: ReplicaSet ingest store is unavailable")
 	}
 	registerNetworkReflectors(manager, clusterMeta)
 	registerNodeReflector(manager, clusterMeta)
@@ -293,6 +285,9 @@ func newIngestInfrastructure(cfg Config, runtimePerms *permissions.Checker, gran
 	// Before registerCustomResourceIngest, which attaches to this reflector's store.
 	registerCustomResourceDefinitionReflector(manager, clusterMeta)
 	manager.SetPermissionFilter(ingestPermissionFilter(runtimePerms, grants))
+	if err := snapshot.RegisterPodControllerView(manager); err != nil {
+		return nil, err
+	}
 	registerCustomResourceIngest(manager, cfg.ClusterID)
 	return manager, nil
 }
@@ -430,6 +425,16 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 	if err != nil {
 		return nil, err
 	}
+	built := false
+	defer func() {
+		if !built {
+			ingestManager.Stop()
+		}
+	}()
+	views, err := snapshot.RegisterRelationshipViews(ingestManager, cfg.ClusterID)
+	if err != nil {
+		return nil, err
+	}
 	hub := newIngestHub(ingestManager)
 	issues := &permissionIssueRecorder{}
 	gate := newPermissionGate(registry, grants, issues.append, logPermissionSkip)
@@ -449,12 +454,11 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 		cfg:         cfg,
 		telemetry:   telemetryRecorder,
 		clusterMeta: clusterMeta,
-		invalidator: snapshotService.InvalidateDomainCache,
+		queries:     snapshotService.Queries,
 	})
 	if err != nil {
 		return nil, err
 	}
-	built := false
 	defer func() {
 		if !built {
 			resourceManager.Stop()
@@ -468,6 +472,7 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 	var bestPracticesIndex *snapshot.ClusterBestPracticesIndex
 	namespacesDoorbell := &NamespacesDoorbellObserver{}
 	deps := registrationDeps{
+		views:               views,
 		registry:            registry,
 		permissionGrants:    grants,
 		runtimePerms:        runtimePerms,
@@ -501,7 +506,6 @@ func NewSubsystemWithServices(ctx context.Context, cfg Config) (*Subsystem, erro
 	if err := registerSubsystemDomains(ctx, grants, gate, runtimePerms, registrations); err != nil {
 		return nil, err
 	}
-	resourceManager.RegisterSources(grants, ingestManager)
 	queue := refresh.NewInMemoryQueue()
 
 	manager := refresh.NewManager(registry, hub, snapshotService, metricsPoller, queue)

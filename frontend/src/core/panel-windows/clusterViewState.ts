@@ -1,15 +1,12 @@
-import type { SidebarSelectionType } from '@/core/contexts/SidebarStateContext';
 import {
+  type ClusterRoute,
   DEFAULT_NAVIGATION_STATE,
   type NavigationTabState,
-} from '@/core/contexts/ViewStateContext';
+  type SidebarSelectionType,
+} from '@/core/navigation/workspaceViews';
 import { parseClusterViewType, parseNamespaceViewType, VIEW_TYPES } from '@/types/navigation/views';
 
-export interface ClusterViewState {
-  clusterId: string;
-  navigation: NavigationTabState;
-  namespace?: string;
-  sidebar: SidebarSelectionType;
+export interface ClusterViewState extends ClusterRoute {
   tables: Record<string, unknown>;
 }
 const record = (value: unknown): value is Record<string, unknown> =>

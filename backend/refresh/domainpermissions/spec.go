@@ -281,9 +281,11 @@ var policySpecs = []policySpec{
 		Runtime: []Resource{fromIdentity(namespaces.Identity)},
 	},
 	{
-		Domain: "namespace-workloads",
-		Mode:   ModeAny,
-		Reason: "workload resources",
+		Domain:          "namespace-workloads",
+		TrackPartitions: true,
+		Optional:        []Resource{fromIdentity(hpa.Identity)},
+		Mode:            ModeAny,
+		Reason:          "workload resources",
 		Runtime: []Resource{
 			fromIdentity(pods.Identity),
 			fromIdentity(deployment.Identity),
@@ -311,9 +313,10 @@ var policySpecs = []policySpec{
 		Stream:  []Resource{fromIdentity(configmap.Identity), fromIdentity(secretpkg.Identity)},
 	},
 	{
-		Domain: "namespace-network",
-		Mode:   ModeAny,
-		Reason: "network resources",
+		Domain:          "namespace-network",
+		TrackPartitions: true,
+		Mode:            ModeAny,
+		Reason:          "network resources",
 		Runtime: []Resource{
 			fromIdentity(service.Identity),
 			fromIdentity(endpointslice.Identity),

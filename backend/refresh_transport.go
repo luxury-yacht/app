@@ -9,10 +9,8 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh/api"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
-	"github.com/luxury-yacht/app/backend/refresh/streammux"
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type refreshServiceHandler struct {
@@ -46,23 +44,6 @@ func (c *RefreshCoordinator) publishRefreshService(handler http.Handler, subsyst
 	}
 	c.setTelemetryRecorder(telemetryRecorder)
 	c.refreshService.Store(&refreshServiceHandler{handler: handler})
-}
-
-// HandleResourceStream serves the refresh-resource named stream registered by
-// application composition.
-func (c *RefreshCoordinator) HandleResourceStream(conn *application.StreamConn) {
-	aggregates := c.refreshAggregates.Load()
-	if aggregates == nil || aggregates.resources == nil {
-		_ = conn.SendJSON(streammux.ErrorMessage("", errorstatus.RefreshUnavailable(errors.New(refreshSubsystemUnavailableMessage))))
-		return
-	}
-	aggregates.resources.Handle(conn.Context(), conn)
-}
-
-// HandleContainerLogsStream serves the container-logs named stream registered
-// by application composition.
-func (c *RefreshCoordinator) HandleContainerLogsStream(conn *application.StreamConn) {
-	c.serveContainerLogsStream(conn)
 }
 
 // containerLogsStreamConn is the part of a Wails stream connection the

@@ -221,7 +221,7 @@ func helmSecretKey(bundle ingest.Bundle) (string, bool) {
 // storedHelmRevision is the bundle's Helm revision, or nil for a Secret that
 // holds none.
 func storedHelmRevision(bundle ingest.Bundle) *helmStoredRevision {
-	record, ok := bundle.Aggregate.(helm.StorageRecord)
+	record, ok := helm.StorageObservation.Read(bundle.Facts)
 	summary := catalogOf(bundle)
 	if !ok || record.Revision == nil || summary == nil {
 		return nil

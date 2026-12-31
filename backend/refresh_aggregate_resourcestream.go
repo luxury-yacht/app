@@ -2,9 +2,12 @@ package backend
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/containerlogsstream"
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/streammux"
@@ -14,19 +17,19 @@ import (
 
 // aggregateResourceStreamHandler multiplexes resource stream subscriptions across clusters.
 //
-// Manager/name lookups go through the handler's LIVE maps (topologyMu):
-// Named-stream sessions bind the adapter once at connect, so Update must change
-// what that same adapter resolves — a rebuilt mux with a fresh map would leave
-// every existing session rejecting late-connecting clusters forever.
+// Each WATCH resolves the current topology. A running query keeps the
+// generation it opened against until Update retires it.
 type aggregateResourceStreamHandler struct {
 	mux *streammux.Handler
 
 	topologyMu   sync.RWMutex
+	builders     map[string]refresh.SnapshotBuilder
 	managers     map[string]*resourcestream.Manager
 	clusterNames map[string]string
 }
 
 func (h *aggregateResourceStreamHandler) setTopology(subsystems map[string]*system.Subsystem) []string {
+	builders := make(map[string]refresh.SnapshotBuilder)
 	managers := make(map[string]*resourcestream.Manager)
 	clusterNames := make(map[string]string)
 	for id, subsystem := range subsystems {
@@ -34,12 +37,14 @@ func (h *aggregateResourceStreamHandler) setTopology(subsystems map[string]*syst
 			continue
 		}
 		managers[id] = subsystem.ResourceStream
+		builders[id] = subsystem.SnapshotService
 		if subsystem.ClusterMeta.ClusterName != "" {
 			clusterNames[id] = subsystem.ClusterMeta.ClusterName
 		}
 	}
 	h.topologyMu.Lock()
 	previousManagers := h.managers
+	h.builders = builders
 	h.managers = managers
 	h.clusterNames = clusterNames
 	h.topologyMu.Unlock()
@@ -65,12 +70,6 @@ func (h *aggregateResourceStreamHandler) clusterNameFor(clusterID string) string
 	return h.clusterNames[clusterID]
 }
 
-// sessionAdapter is the adapter sessions bind at connect time; it resolves
-// managers from the handler's live topology on every call.
-func (h *aggregateResourceStreamHandler) sessionAdapter() *resourcestream.ClusterAdapter {
-	return resourcestream.NewResolvingClusterAdapter(h.managerFor)
-}
-
 // newAggregateResourceStreamHandler builds a multiplexed resource stream handler for all clusters.
 func newAggregateResourceStreamHandler(
 	subsystems map[string]*system.Subsystem,
@@ -85,13 +84,13 @@ func newAggregateResourceStreamHandler(
 	handler.setTopology(subsystems)
 
 	mux, err := streammux.NewHandler(streammux.Config{
-		Adapter:                    handler.sessionAdapter(),
-		Logger:                     logger,
-		Telemetry:                  recorder,
-		StreamName:                 telemetry.StreamResources,
-		SendReset:                  true,
-		AllowClusterScopedRequests: true,
-		ResolveClusterName:         handler.clusterNameFor,
+		WatchQuery:  handler.watchQuery,
+		WatchInputs: handler.watchInputs,
+		Logger:      logger,
+		Telemetry:   recorder,
+		StreamName:  telemetry.StreamResources,
+
+		ResolveClusterName: handler.clusterNameFor,
 	})
 	if err != nil {
 		return nil, err
@@ -115,7 +114,7 @@ func (h *aggregateResourceStreamHandler) Stop() {
 
 // Update swaps the live cluster topology after selection changes. Existing
 // sessions stay connected; subscriptions for replaced managers receive
-// COMPLETE and re-subscribe through the adapter's new topology.
+// COMPLETE and re-subscribe through the new topology.
 func (h *aggregateResourceStreamHandler) Update(subsystems map[string]*system.Subsystem) error {
 	if h == nil {
 		return nil
@@ -125,4 +124,39 @@ func (h *aggregateResourceStreamHandler) Update(subsystems map[string]*system.Su
 		h.mux.InvalidateClusterSubscriptions(clusterID)
 	}
 	return nil
+}
+
+// Pin both ends of a query to the same published generation. A topology
+// swap retires the subscription; a read can never follow a different manager.
+func (h *aggregateResourceStreamHandler) watchQuery(ctx context.Context, name, scope string) (*streammux.Subscription, error) {
+	id, _ := refresh.SplitClusterScope(scope)
+	h.topologyMu.RLock()
+	defer h.topologyMu.RUnlock()
+	manager := h.managers[id]
+	if manager == nil {
+		return nil, errorstatus.ClusterNotReady(errors.New("resource stream unavailable for cluster"))
+	}
+	return manager.WatchQuery(ctx, h.builders[id], name, scope)
+}
+
+// Only cost reports need a change notification without the input rows.
+func (h *aggregateResourceStreamHandler) watchInputs(_ context.Context, name, scope string) (*streammux.Subscription, error) {
+	id, tail := refresh.SplitClusterScope(scope)
+	if name != "nodes" || tail != "" {
+		return nil, errorstatus.BadRequest(errors.New("unsupported input watch"))
+	}
+	selector, err := resourcestream.ParseStreamSelector(id, name, tail)
+	if err != nil {
+		return nil, errorstatus.BadRequest(err)
+	}
+	manager := h.managerFor(id)
+	if manager == nil {
+		return nil, errorstatus.ClusterNotReady(errors.New("resource stream unavailable for cluster"))
+	}
+	sub, err := manager.SubscribeSelector(selector)
+	if err != nil {
+		return nil, err
+	}
+	sub.Scope = scope
+	return sub, nil
 }

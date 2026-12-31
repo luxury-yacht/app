@@ -100,7 +100,7 @@ export const requestRefreshDomainState = async <K extends RefreshDomain>({
 }: RefreshDomainStateRequest<K>): Promise<RefreshDomainStateResult<K>> => {
   // The read holds its own lease through completion, so it never disables a
   // scope another consumer leases.
-  acquireRefreshDomainLease({ domain, scope, preserveState });
+  acquireRefreshDomainLease({ domain, scope, preserveState, demand: 'query' });
 
   try {
     const result = await performRefreshDomainRequest({ domain, scope, reason, label }, true);
@@ -116,7 +116,7 @@ export const requestRefreshDomainState = async <K extends RefreshDomain>({
       data: getScopedDomainState(domain, scope),
     };
   } finally {
-    releaseRefreshDomainLease({ domain, scope, preserveState });
+    releaseRefreshDomainLease({ domain, scope, preserveState, demand: 'query' });
   }
 };
 

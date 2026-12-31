@@ -33,7 +33,7 @@ func definitionTestManager(t *testing.T, definitions ...*apiextensionsv1.CustomR
 	crds := &entry{gvr: apiextensions.Identity.GVR()}
 	// The Definition half is all the dynamic sources read from a CRD's bundle.
 	crds.store = newIngestProjectingStore(func(obj interface{}) (interface{}, error) {
-		return Bundle{Aggregate: apiextensions.BuildDefinition(obj.(*apiextensionsv1.CustomResourceDefinition))}, nil
+		return Bundle{Facts: apiextensions.DefinitionObservation.Store(apiextensions.BuildDefinition(obj.(*apiextensionsv1.CustomResourceDefinition)))}, nil
 	})
 	mgr := &IngestManager{dynamic: dyn, entries: map[schema.GroupVersionResource]*entry{crds.gvr: crds}, syncDeadline: time.Minute, now: time.Now}
 	require.True(t, mgr.SetCustomResourceDefinitions(dynamicTestProjector))
@@ -158,7 +158,7 @@ func TestDiscoveryBeforeCRDIntakeAdmitsAndRetiresTheSource(t *testing.T) {
 	}
 	require.NoError(t, crds.Delete(definition))
 	require.Eventually(t, func() bool { return !mgr.Tracks(preferred) }, time.Second, time.Millisecond, "confirmed deletion must retire and join the source")
-	mgr.definitions.lifecycle.UpsertBundle(Bundle{Aggregate: apiextensions.BuildDefinition(definition)})
+	mgr.definitions.lifecycle.UpsertBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(apiextensions.BuildDefinition(definition))})
 	require.Never(t, func() bool { return mgr.Tracks(preferred) }, 100*time.Millisecond, time.Millisecond, "a delayed definition event must not resurrect a deleted definition")
 }
 

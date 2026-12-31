@@ -21,7 +21,7 @@ import (
 
 	"github.com/luxury-yacht/app/backend/capabilities"
 	"github.com/luxury-yacht/app/backend/internal/applog"
-	"github.com/luxury-yacht/app/backend/internal/config"
+
 	"github.com/luxury-yacht/app/backend/internal/parallel"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/luxury-yacht/app/backend/resources/helm"
@@ -533,19 +533,9 @@ func (g *ResourceGateway) getOrCreateSSRRCache(clusterID string) *capabilities.S
 		return nil
 	}
 
-	g.ssrrCachesMu.Lock()
-	defer g.ssrrCachesMu.Unlock()
-	if rules, ok := g.ssrrCaches[clusterID]; ok && rules.client == deps.KubernetesClient {
-		return rules.cache
-	}
-	fetchFunc := capabilities.NewSSRRFetchFunc(deps.KubernetesClient, config.SSRRFetchTimeout)
-	cache := capabilities.NewSSRRCache(clusterID, config.PermissionCacheTTL, config.PermissionCacheStaleGracePeriod, fetchFunc, nil)
-	g.ssrrCaches[clusterID] = clusterRules{client: deps.KubernetesClient, cache: cache}
-	return cache
+	return g.refreshProjection.sessions.rulesFor(clusterID, deps.KubernetesClient)
 }
 
 func (g *ResourceGateway) clearClusterRules() {
-	g.ssrrCachesMu.Lock()
-	defer g.ssrrCachesMu.Unlock()
-	clear(g.ssrrCaches)
+	g.refreshProjection.sessions.clearRules()
 }

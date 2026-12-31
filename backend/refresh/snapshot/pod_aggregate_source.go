@@ -1,23 +1,11 @@
-/*
- * backend/refresh/snapshot/pod_aggregate_source.go
- *
- * The pod-aggregation read path for the feed-backed domains.
- * cluster-overview, nodes, and namespace-workloads no longer iterate typed pods: they
- * read the projected streamrows.PodAggregate the pod reflector already built at intake
- * (the Bundle's Aggregate half), keyed off the pod GVR. It is the same PodAggregate the
- * typed-pod path produced via projectPodAggregate, so every per-domain aggregation that
- * reads it stays byte-equivalent.
- *
- * The list-fallback builders (no list+watch permission) still list typed pods directly
- * and project them to PodAggregate via projectPodAggregate inline, so both paths
- * converge on the same []streamrows.PodAggregate the shared aggregation logic consumes.
- */
-
+// Overview, nodes and workloads share the PodAggregate counters retained in
+// each streamrows.PodFacts. Typed list reads project the same counters.
 package snapshot
 
 import (
 	"sort"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
@@ -30,14 +18,9 @@ type podWorkloadsIndexReader interface {
 	RowsByIndex(gvr schema.GroupVersionResource, indexName string, values []string) []interface{}
 }
 
-// podAggregateIngestSource supplies the projected per-pod aggregation rows from the
-// owned pod reflector, which keeps no typed Pod.
-// *ingest.IngestManager satisfies it (its AggregateRows returns the Bundle Aggregate
-// halves; StoreRevision counts the store's changes). It is the
-// read path the feed-backed aggregation domains use instead of a typed pod lister,
-// mirroring the objectMapRowsProvider the object map already uses.
+// Changes to Pod facts advance the revision used by each aggregate domain.
 type podAggregateIngestSource interface {
-	AggregateRows(gvr schema.GroupVersionResource) []interface{}
+	FactRows(gvr schema.GroupVersionResource) []observation.Value
 	StoreRevision(gvr schema.GroupVersionResource) uint64
 }
 
@@ -46,7 +29,7 @@ type podAggregateIngestSource interface {
 // PodAggregate rows (for owner grouping and per-owner aggregation) and a PodSummary
 // map keyed by "namespace/name" (for the standalone-pod row). Reading both halves from
 // the same bundle guarantees a pod present in the aggregate slice is present in the
-// summary map — a separate AggregateRows/TableRows pair could desync across a
+// summary map — a separate FactRows/TableRows pair could desync across a
 // concurrent reflector mutation. A nil source yields empty results.
 func namespacePodRowsFromIngest(source podWorkloadsIngestSource, namespace string) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
 	if source == nil {
@@ -61,13 +44,13 @@ func namespacePodRowsFromIngest(source podWorkloadsIngestSource, namespace strin
 // workload OWN-rows. It is used by all-namespaces workload views, where namespace-wide standalone
 // pod rows are intentionally not synthesized but workload-owned pods are still needed for status
 // and resource reservation aggregation.
-func workloadOwnerPodRowsFromIngest(source podWorkloadsIngestSource, ownRows []WorkloadSummary) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
+func workloadOwnerPodRowsFromIngest(source podWorkloadsIngestSource, ownRows []WorkloadSummary, visible rowVisibility) ([]streamrows.PodAggregate, map[string]streamrows.PodSummary) {
 	if source == nil || len(ownRows) == 0 {
 		return nil, nil
 	}
 	owners := make(map[string]struct{}, len(ownRows))
 	for _, row := range ownRows {
-		if row.Ref.Kind == podres.Identity.Kind {
+		if row.Ref.Kind == podres.Identity.Kind || !visible(podres.Identity.Kind, row.Ref.Namespace) {
 			continue
 		}
 		owners[workloadOwnerKey(row.Ref.Kind, row.Ref.Namespace, row.Ref.Name)] = struct{}{}
@@ -101,7 +84,8 @@ func podRowsFromBundles(bundles []interface{}, include func(streamrows.PodAggreg
 		if !ok {
 			continue
 		}
-		agg, ok := bundle.Aggregate.(streamrows.PodAggregate)
+		facts, ok := streamrows.PodObservation.Read(bundle.Facts)
+		agg := facts.PodAggregate
 		if !ok || !include(agg) {
 			continue
 		}
@@ -120,11 +104,11 @@ func podAggregatesFromIngest(source podAggregateIngestSource) []streamrows.PodAg
 	if source == nil {
 		return nil
 	}
-	raw := source.AggregateRows(PodGVR)
+	raw := source.FactRows(PodGVR)
 	out := make([]streamrows.PodAggregate, 0, len(raw))
 	for _, row := range raw {
-		if agg, ok := row.(streamrows.PodAggregate); ok {
-			out = append(out, agg)
+		if facts, ok := streamrows.PodObservation.Read(row); ok {
+			out = append(out, facts.PodAggregate)
 		}
 	}
 	return out

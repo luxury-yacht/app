@@ -31,7 +31,7 @@ func TestCustomResourceDefinitionProjectorCarriesTheDefinitionAndItsCatalogRow(t
 	require.NoError(t, err)
 	bundle := projected.(ingest.Bundle)
 
-	require.Equal(t, apiextensions.BuildDefinition(crd), bundle.Aggregate)
+	require.Equal(t, apiextensions.DefinitionObservation.Store(apiextensions.BuildDefinition(crd)), bundle.Facts)
 	row := bundle.Catalog.(objectcatalog.Summary)
 	require.Equal(t, "c1", row.Ref.ClusterID)
 	require.Equal(t, apiextensions.Identity.Group, row.Ref.Group)

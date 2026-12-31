@@ -1,9 +1,28 @@
 # Navigation Workspace Contract
 
-The app shell has one independent Global workspace and one retained workspace per open
-cluster. Owners: routes in `frontend/src/core/navigation/viewRegistry.ts`, state in
-`ViewStateContext`, favorites in `favoriteRoute.ts` and `FavoritesContext`, tabs and
-sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/global`.
+Each app window has one Global workspace and one retained route per open cluster.
+`frontend/src/core/navigation/viewRegistry.ts` defines the routes.
+`workspaceViews.ts` in the same directory projects the current window’s routes
+independently of React. `ViewStateContext`, `SidebarStateContext` and `NamespaceContext` subscribe
+to it. Tabs and the sidebar live in `frontend/src/ui/layout` and Global views live
+in `frontend/src/modules/global`.
+
+## Window navigation
+
+- `core/panel-windows/workspaceCheckpoint.ts` installs one writer per native
+  page before React mounts. It restores the [native revision](../architecture/application-lifecycle.md#windows),
+  then serializes route, tab order, table layout and docked arrangement changes.
+  A retired writer cannot publish over a replacement.
+- The kubeconfig owner confirms membership and active selection. Translate
+  saved tab order by cluster ID once those members are known. Match the active
+  ID even when Global hides that cluster. Pending close or failed discovery
+  must leave the route intact. Only confirmed removal retires it.
+- Table layout changes use the existing persistence codec and hashed cluster
+  keys. A restored window can keep its own overrides while another window
+  changes the shared defaults. Global tables have their own owner identities.
+- Flush before handing off a tab or capturing a named workspace. Capture
+  every tab from one route revision. Keep hover, drag previews, keyboard
+  focus and other gestures local to the renderer.
 
 ## Workspaces
 
@@ -51,7 +70,7 @@ sidebar in `frontend/src/ui/layout`, Global views in `frontend/src/modules/globa
   full `label` keeps names unique.
 - Filter resource families by discovery before grouping. Map shows only for individual
   namespaces.
-- Workloads stays the default namespace view. That lives in `ViewStateContext`, not in
+- `workspaceViews.ts` defines Workloads as the default namespace view regardless of
   descriptor order.
 - Identities is an observed-subject view, so it sits in Insights. Best Practices has no
   badge: its findings last until the spec changes, so a count would never clear.

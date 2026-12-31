@@ -20,7 +20,7 @@ func newTestPodBuilder(t testing.TB, meta ClusterMeta, pods corelisters.PodListe
 	objects, err := pods.List(labels.Everything())
 	require.NoError(t, err)
 	maintained := newTypedMaintainedStore(meta, podQuerypageSchema(), podTableQueryAdapter())
-	source := ingest.NewProjectingStore(NewPodIngestProjector(meta, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(replicaSets)}))
+	source := ingest.NewProjectingStore(fixturePodProjector(meta, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(replicaSets)}))
 	source.SetRetainTable(true)
 	source.AddSink(unpublishedSink(maintained, ""))
 	for _, pod := range objects {

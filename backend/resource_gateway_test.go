@@ -35,7 +35,7 @@ func TestResourceGatewayNarrowCollaboratorDefaultsAndDelegation(t *testing.T) {
 		Common:    common.Dependencies{KubernetesClient: cgofake.NewClientset()},
 		ClusterID: "cluster-a",
 	}, nil)
-	refreshProjection := newRefreshResourceProjection()
+	refreshProjection := newRefreshResourceProjection(&clusterSessions{})
 	refreshProjection.publishCatalogEntry("cluster-a", &objectCatalogEntry{service: catalog, meta: ClusterMeta{ID: "cluster-a"}})
 	refreshProjection.publishTelemetry(recorder)
 	gateway := newResourceGateway(resourceGatewayDependencies{

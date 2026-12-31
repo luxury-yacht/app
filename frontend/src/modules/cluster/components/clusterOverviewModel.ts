@@ -118,6 +118,7 @@ const shouldShowOverviewSkeleton = ({
   }
   return (
     isSwitching ||
+    domainStatus === 'initialising' ||
     domainStatus === 'loading' ||
     domainStatus === 'idle' ||
     suppressUnavailableError ||

@@ -48,7 +48,7 @@ func TestStartupClusterConnectionUsesExistingClusterClients(t *testing.T) {
 	}}
 	app.Workspace.selectedKubeconfigs = []string{configPath + ":ctx"}
 	clusterID := clusterMetaForSelection(kubeconfigSelection{Path: configPath, Context: "ctx"}).ID
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {
 			meta:              ClusterMeta{ID: clusterID, Name: "ctx"},
 			kubeconfigPath:    configPath,
@@ -56,7 +56,7 @@ func TestStartupClusterConnectionUsesExistingClusterClients(t *testing.T) {
 			client:            client,
 			dynamicClient:     dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
 		},
-	}
+	})
 
 	requireAwaitsItsCluster(t, app, clusterID)
 	require.Same(t, client, app.ClusterRuntime.clusterClientsForID(clusterID).client)
@@ -67,7 +67,7 @@ func TestStartupClusterConnectionUsesExistingClusterClients(t *testing.T) {
 // It must not count as connected, nor as an application failure.
 func requireAwaitsItsCluster(t *testing.T, app *ApplicationRuntime, clusterID string) {
 	t.Helper()
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	status := errorstatus.Classify(app.Workspace.connectSelectedClustersAtStartup(context.Background()))
 	require.Equal(t, errorstatus.ReasonClusterNotReady, status.Reason, status.Message)
 	require.True(t, status.Expected)

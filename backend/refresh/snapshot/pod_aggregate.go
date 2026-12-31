@@ -17,18 +17,13 @@ import (
 	deploymentpkg "github.com/luxury-yacht/app/backend/resources/deployment"
 	jobpkg "github.com/luxury-yacht/app/backend/resources/job"
 	podres "github.com/luxury-yacht/app/backend/resources/pods"
-	replicasetpkg "github.com/luxury-yacht/app/backend/resources/replicaset"
 	statefulsetpkg "github.com/luxury-yacht/app/backend/resources/statefulset"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// PodOwnerSources are the related-object lookups needed to resolve a Pod's
-// controller ancestry without retaining typed Pods in the ingest store.
+// PodOwnerSources supplies the ReplicaSet lookup for typed list projections.
 type PodOwnerSources struct {
-	ReplicaSetOwner    podres.ReplicaSetOwnerLookup
-	JobControllerOwner func(namespace, jobName string) (JobControllerOwner, bool)
+	ReplicaSetOwner podres.ReplicaSetOwnerLookup
 }
 
 // projectPodAggregate computes the per-pod aggregation row from a typed Pod.
@@ -42,12 +37,11 @@ func projectPodAggregate(pod *corev1.Pod, sources PodOwnerSources) streamrows.Po
 		return streamrows.PodAggregate{}
 	}
 
-	ownerSummary := podres.BuildStreamSummary(streamrows.ClusterMeta{}, pod, sources.ReplicaSetOwner, jobOwnerLookupAdapter(sources.JobControllerOwner))
-	return projectPodAggregateFromSummary(pod, sources, ownerSummary)
+	return projectPodAggregateFromProjection(pod, podres.ProjectStream(streamrows.ClusterMeta{}, pod, sources.ReplicaSetOwner, nil))
 }
 
-func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ownerSummary streamrows.PodSummary) streamrows.PodAggregate {
-	ownerKey := podAggregateOwnerKey(pod, sources, ownerSummary)
+func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.StreamProjection) streamrows.PodAggregate {
+	ownerSummary := projection.Summary
 	agg := streamrows.PodAggregate{
 		Namespace: pod.Namespace,
 		Name:      pod.Name,
@@ -60,14 +54,14 @@ func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ow
 		ContainerCount:      len(pod.Spec.Containers),
 		InitContainerCount:  len(pod.Spec.InitContainers),
 		// The grouping key attributes metrics to the visible owning workload.
-		OwnerKey: ownerKey,
+		OwnerKey: podAggregateOwnerKey(ownerSummary),
 		// WorkloadKind is cluster-overview's metrics-bucketing kind: the controlling
 		// owner's kind, with a ReplicaSet resolved to Deployment via the RS index
 		// (the actual RS owner ref), matching clusterOverviewWorkloadKind exactly.
-		WorkloadKind: workloadKindForPod(pod, sources.ReplicaSetOwner),
+		WorkloadKind: podWorkloadKind(ownerSummary),
 		// Status presentation is derived once from the typed pod (overview reads
 		// exactly this string via BuildResourceModel(...).Status.Presentation).
-		StatusPresentation: podres.BuildResourceModel("", pod).Status.Presentation,
+		StatusPresentation: ownerSummary.StatusPresentation,
 	}
 	if !podres.Finished(pod) {
 		agg.CPURequestMilli, agg.CPULimitMilli = ownerSummary.CPURequestMilli, ownerSummary.CPULimitMilli
@@ -75,7 +69,7 @@ func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ow
 	}
 
 	// Readiness + the BuildFacts restart total (container + init + ephemeral).
-	facts := podres.BuildFacts(pod)
+	facts := projection.Facts
 	agg.ReadyContainers = facts.ReadyContainers
 	agg.TotalContainers = facts.TotalContainers
 	agg.RestartCountFacts = facts.RestartCount
@@ -87,18 +81,14 @@ func projectPodAggregateFromSummary(pod *corev1.Pod, sources PodOwnerSources, ow
 	return agg
 }
 
-func podAggregateOwnerKey(pod *corev1.Pod, sources PodOwnerSources, summary streamrows.PodSummary) string {
+func podAggregateOwnerKey(summary streamrows.PodSummary) string {
 	ownerKey := ""
 	if summary.OwnerKind != "" && summary.OwnerKind != "None" && summary.OwnerName != "" && summary.OwnerName != "None" {
-		ownerKey = workloadOwnerKey(summary.OwnerKind, pod.Namespace, summary.OwnerName)
+		ownerKey = workloadOwnerKey(summary.OwnerKind, summary.Ref.Namespace, summary.OwnerName)
 	}
 	// Jobs are visible workload rows, so their Pods remain attributed to the direct Job.
 	if summary.DirectOwnerKind == "Job" && summary.DirectOwnerName != "" {
-		ownerKey = workloadOwnerKey(summary.DirectOwnerKind, pod.Namespace, summary.DirectOwnerName)
-	}
-	// Legacy typed helpers have no ReplicaSet source and retain their owner-ref fallback.
-	if sources.ReplicaSetOwner == nil && summary.OwnerKind == replicasetpkg.Identity.Kind {
-		ownerKey = ownerKeyForPod(pod)
+		ownerKey = workloadOwnerKey(summary.DirectOwnerKind, summary.Ref.Namespace, summary.DirectOwnerName)
 	}
 	return ownerKey
 }
@@ -111,55 +101,13 @@ func sumContainerRestarts(statuses []corev1.ContainerStatus) int32 {
 	return total
 }
 
-func jobOwnerLookupAdapter(lookup func(namespace, jobName string) (JobControllerOwner, bool)) podres.JobControllerOwnerLookup {
-	if lookup == nil {
-		return nil
+func podWorkloadKind(row streamrows.PodSummary) string {
+	if row.DirectOwnerKind == jobpkg.Identity.Kind {
+		return row.DirectOwnerKind
 	}
-	return func(namespace, jobName string) (string, string, string, bool) {
-		owner, ok := lookup(namespace, jobName)
-		if !ok || owner.Controller.Kind == "" || owner.Controller.Name == "" {
-			return "", "", "", false
-		}
-		return schema.GroupVersion{Group: owner.Controller.Group, Version: owner.Controller.Version}.String(), owner.Controller.Kind, owner.Controller.Name, true
-	}
-}
-
-// workloadKindForPod resolves the cluster-overview metrics-bucketing workload kind
-// for a pod: the controlling owner's kind for the four bucketed workload kinds, with
-// a ReplicaSet owner resolved to Deployment via the actual ReplicaSet's owner
-// reference (read from rsOwners). This is the exact resolution
-// clusterOverviewWorkloadKind applies through buildClusterOverviewReplicaSetDeploymentMap,
-// moved to projection time so the aggregation domains never read the typed pod's
-// owner references. Returns "" when there is no controlling owner, the owner is an
-// unbucketed kind, or a ReplicaSet owner cannot be resolved to a Deployment.
-func workloadKindForPod(pod *corev1.Pod, rsOwners podres.ReplicaSetOwnerLookup) string {
-	for _, owner := range pod.OwnerReferences {
-		if owner.Controller == nil || !*owner.Controller {
-			continue
-		}
-		return workloadKindForControllerOwner(pod.Namespace, owner, rsOwners)
-	}
-	return ""
-}
-
-func workloadKindForControllerOwner(namespace string, owner metav1.OwnerReference, rsOwners podres.ReplicaSetOwnerLookup) string {
-	switch owner.Kind {
-	case deploymentpkg.Identity.Kind, daemonsetpkg.Identity.Kind, statefulsetpkg.Identity.Kind, jobpkg.Identity.Kind:
-		return owner.Kind
-	case replicasetpkg.Identity.Kind:
-		return deploymentKindForReplicaSet(namespace, owner.Name, rsOwners)
-	default:
-		return ""
-	}
-}
-
-func deploymentKindForReplicaSet(namespace, replicaSetName string, rsOwners podres.ReplicaSetOwnerLookup) string {
-	if rsOwners == nil {
-		return ""
-	}
-	controller, known := rsOwners(namespace, replicaSetName)
-	if known && controller.Controller != nil && *controller.Controller && controller.Kind == deploymentpkg.Identity.Kind {
-		return deploymentpkg.Identity.Kind
+	switch row.OwnerKind {
+	case deploymentpkg.Identity.Kind, daemonsetpkg.Identity.Kind, statefulsetpkg.Identity.Kind:
+		return row.OwnerKind
 	}
 	return ""
 }

@@ -50,9 +50,19 @@ a feed. The store keeps only the projection, not the object (Namespace is the
 exception: its row is joined at serve), and `managedFields` is dropped first, which is
 the main memory saving.
 
-- **Locks:** `IngestManager.mu` is a leaf lock, never held across a store call.
-  Sinks run under their store's write lock, so a sink never calls back into its
-  own store, and work on another store goes through `ingest.AsyncBundleSink`.
+- **One observation per object.** The kind projects a transient table row, a
+  catalog summary, shared relationship metadata and one optional
+  `observation.Value`. Declare its payload once with
+  `observation.Declare[T]()`. The declaration registers the spill codec even
+  when the example object has no facts. Projectors use the declaration's
+  `Store` and readers use its typed `Read`. Services and PodDisruptionBudgets
+  share `streamrows.PodSelection`. Pod summaries, aggregate counters and
+  object-map status derive from one `pods.StreamProjection`. Only Pods retain
+  their table row for indexed joins and standalone workload synthesis.
+- **Locks.** `IngestManager.mu` is a leaf lock, never held across a store call.
+  Sinks run under their store's write lock. They may update a local index but
+  must never acquire a store lock. Derived views queue changed dependency keys.
+  Ordered lifecycle callbacks use `ingest.AsyncBundleSink`.
 - **Bundle sinks see only the new bundle.** One that compares old and new keeps its own
   last-seen state; a Catalog sink implements `UpsertChanger` instead. On an
   unpartitioned relist a `BundleReplacer` gets the full set and no deletes, so one
@@ -74,12 +84,29 @@ the main memory saving.
 - **Decode protobuf.** Build the ingest clientset from `protobufRestConfig`, in
   benchmarks too. A plain config decodes JSON several times slower and has already
   led to a wrong conclusion about reflectors.
-- **Another kind's data needs a late-arrival story.** Reflectors never resync, so a
-  value baked from an unsynced store stays wrong. This once emptied the Deployment
-  Pods tab. Re-join at serve, unless the value never changes once set and filters or
-  doorbell routing need it stored. Then bake it and heal on the input kind's events,
-  pinned by a test that a healed bundle equals a fresh one (`pod_owner_heal_test.go`). A `New*IngestProjector` that gains another kind's
-  store without one of these is a bug.
+- **Cross-kind dependencies.** Keep inexpensive lookups and volatile metrics
+  at read time. Register maintained relationships once per cluster generation
+  before table and notification sinks, restore and startup. A stored row or
+  filter that depends on another kind uses `ingest.DerivedView`. Declare the
+  target, source GVRs, dependency key and derivation. Source changes enqueue
+  keys. A worker recomputes from the latest relationship and publishes through
+  normal target-store mutations. Apply the same derivation at initial projection
+  and after permission-filtered restore, before serving.
+- **Many sources per target.** Use `ingest.CountView` for additive joins.
+  An update retracts the old contribution and credits the new target under
+  one lock. A relist publishes a single set of changes. Seed the view from
+  authorized restored partitions, including empty ones. Network and Attention
+  share ready address totals per Service. Workloads use the number of HPAs
+  targeting each group, kind and name in the namespace. Network and Workloads
+  check grants in each source namespace for both retained rows and joins.
+  HPAs are optional. Their absence proves a workload unmanaged only when
+  every HPA partition covering the request is readable and ready.
+- **Pod ancestry.** The dependency index follows the direct ReplicaSet or Job
+  reference even after resolution. The visible workload index follows the
+  Deployment or direct Job for metrics. Join only matching API identities inside
+  one cluster generation and reject a replacement object with a different UID.
+  Missing sources leave the direct owner visible. Generated names do not prove
+  ancestry. See `pod_controller_view_test.go` and `replicaset_reflector_test.go`.
 - **Runtime-discovered kinds** use the same manager. The CRD reflector supplies
   definitions, and a delayed check never restores an older or deleted one.
 - **Events:** the store keeps the catalog Summary and a slim fact, not the Event.
@@ -128,12 +155,17 @@ the main memory saving.
   tier after it. Catalog gating reads the plan. Transitions never overlap, and a
   live tier needs both the subsystem and its catalog.
 
-## Delivery — page + refetch-on-signal
+## Delivery of complete pages
 
-`GET /api/v2/snapshots/{domain}` builds a page. The `refresh-resources` stream
-carries only a change signal, and the view refetches. No row crosses the stream. A
-store rings its own domain after it applies a change, plus every domain that joins it at
-serve ([signals](data-freshness.md#signals-and-source-clocks)).
+A mounted view watches the exact page on `refresh-resources`. The backend
+subscribes to its source selector before reading and delivers a complete
+result. A store invalidates its domain and the domains that join it when
+it commits a change. The engine rebuilds affected pages and delivers
+replacements through their existing watches. See the
+[signal ordering rules](data-freshness.md#signals-and-source-clocks).
+
+A finite request to `GET /api/v2/snapshots/{domain}` uses the same builders
+and access checks. Exports can walk cursors without leaving open watches.
 
 ## Boundaries (deliberately NOT this path)
 
@@ -152,7 +184,7 @@ have side effects also deletes an object during the watch gap. Revoked namespace
 ## Deliberately not built (do not re-attempt as TODOs)
 
 - Rejected: a positional window-delta protocol and live row merging into client
-  collections. Refetch-on-signal is simpler and pages are small.
+  collections. Each delivery replaces one bounded page.
 - Rejected: MessagePack or Web Worker decoding. Pages are small.
 - Rejected: one per-cluster LSN clock. Per-payload source clocks remain.
 - Rejected: SSAR→SSRR for the remaining callers. SSRR cannot express them.

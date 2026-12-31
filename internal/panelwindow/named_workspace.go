@@ -128,12 +128,22 @@ type NamedWorkspaceGeometry struct {
 }
 
 func (d *WorkspaceDirectory) WorkspaceCaptureRevision() (uint64, error) {
+	return d.captureRevision(false)
+}
+func (d *WorkspaceDirectory) LogicalCaptureRevision() (uint64, error) {
+	return d.captureRevision(true)
+}
+
+func (d *WorkspaceDirectory) captureRevision(full bool) (uint64, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, panel := range d.panels {
 		if panel.moving() {
 			return 0, WorkspaceConflict("wait for panel moves to finish")
 		}
+	}
+	if full {
+		return d.currentRevisionLocked(), nil
 	}
 	return d.revision, nil
 }

@@ -2,6 +2,7 @@ package backend
 
 import (
 	"slices"
+	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 )
@@ -25,6 +26,14 @@ func (p *PreferencesService) MetricsRefreshIntervalMs() int {
 		return preferenceschema.DefaultMetricsRefreshIntervalMs
 	}
 	return p.appSettings.MetricsRefreshIntervalMs
+}
+
+type settingsDataFile struct {
+	Format                string              `json:"format"`
+	SchemaVersion         int                 `json:"schemaVersion"`
+	ExportedAt            time.Time           `json:"exportedAt"`
+	Preferences           settingsPreferences `json:"preferences"`
+	KubeconfigSearchPaths []string            `json:"kubeconfigSearchPaths"`
 }
 
 func (p *PreferencesService) exportSettingsDocument() (*settingsFile, error) {
@@ -94,6 +103,9 @@ func (p *PreferencesService) saveClusterAllowedNamespaces(clusterID string, name
 }
 
 func (p *PreferencesService) KubeconfigSearchPaths() ([]string, error) {
+	if p.profile != nil {
+		return slices.Clone(p.profile.searchPaths), nil
+	}
 	p.settingsMu.Lock()
 	defer p.settingsMu.Unlock()
 	settings, err := p.loadSettingsFile()

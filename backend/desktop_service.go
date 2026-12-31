@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -44,7 +46,7 @@ type NamedWorkspaceCommands interface {
 	OpenNamedWorkspace(context.Context, string, string, string) error
 	AcknowledgeNamedWorkspaceRestore(string, string) error
 	SaveNamedWorkspace(context.Context, string, string, bool, string) error
-	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string) error
+	SubmitNamedWorkspaceCapture(string, string, panelwindow.NamedWorkspaceAppView, string, panelwindow.WorkspaceCursor) error
 	ListNamedWorkspaces() ([]panelwindow.NamedWorkspaceEntry, error)
 	DeleteNamedWorkspace(string, string) error
 	RenameNamedWorkspace(string, string, string) error
@@ -477,7 +479,13 @@ func (s *DesktopService) RestoreGlobalAttentionFindingType(clusterID, findingTyp
 	return s.attention.RestoreGlobalAttentionFindingType(clusterID, findingType)
 }
 
-func (s *DesktopService) ApplyClusterWorkspace(command ClusterWorkspaceCommand) ClusterWorkspaceResult {
+func (s *DesktopService) ApplyClusterWorkspace(ctx context.Context, command ClusterWorkspaceCommand) ClusterWorkspaceResult {
+	if err := validatePanelCommandCaller(ctx, command.WindowID); err != nil {
+		return clusterWorkspaceResult(ClusterWorkspaceState{}, err)
+	}
+	if command.Page <= 0 {
+		return clusterWorkspaceResult(ClusterWorkspaceState{}, panelwindow.ErrStaleWorkspaceEdit)
+	}
 	return s.workspace.ApplyClusterWorkspace(command)
 }
 

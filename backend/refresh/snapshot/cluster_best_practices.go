@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/bestpractices"
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -289,7 +289,7 @@ func (i *clusterBestPracticesIndex) recordFromBundle(bundle ingest.Bundle) (stri
 		return "", nil
 	}
 	key := attentionRefKey(catalog.Ref)
-	result, checked := bundle.Practices.(bestpractices.Result)
+	result, checked := projectedChecks(bundle)
 	if !checked || result.Delegated || !result.MayFail() {
 		return key, nil
 	}
@@ -372,7 +372,7 @@ func (i *clusterBestPracticesIndex) replaceObjects(owner string, bundles []inges
 }
 
 func namespaceStandardFromBundle(bundle ingest.Bundle) (string, bestpractices.Standard, bool) {
-	namespace, ok := bundle.Aggregate.(*corev1.Namespace)
+	namespace, ok := namespaceObservation.Read(bundle.Facts)
 	if !ok || namespace == nil || namespace.Name == "" {
 		return "", bestpractices.Standard{}, false
 	}
@@ -509,7 +509,7 @@ func (s bestPracticesObjectSink) EndRelist(namespace string) {
 }
 
 // SeedBundles rebuilds the source's records from the bundles restored from
-// spill: the Practices half is retained and spilled with the store.
+// spill: the check data is retained and spilled with the store.
 func (s bestPracticesObjectSink) SeedBundles(bundles []ingest.Bundle) {
 	s.index.replaceObjects(s.owner, bundles)
 }
@@ -971,4 +971,11 @@ func (i *clusterBestPracticesIndex) namespaceView(namespace string) bestPractice
 		ignoreRules: cloneAttentionIgnoreRules(i.ignoreRules), revision: i.revision,
 		services: i.services.byNamespaceLocked(namespace), budgets: i.budgets.byNamespaceLocked(namespace),
 	}
+}
+
+func projectedChecks(bundle ingest.Bundle) (bestpractices.Result, bool) {
+	if pod, ok := streamrows.PodObservation.Read(bundle.Facts); ok {
+		return pod.Checks, true
+	}
+	return workloadObservation.Read(bundle.Facts)
 }

@@ -96,6 +96,7 @@ func newIngestHarnessReviewing(t *testing.T, allow func(authorizationv1.Resource
 	})
 	require.NoError(t, err)
 	t.Cleanup(subsystem.ResourceStream.Stop)
+	t.Cleanup(subsystem.IngestManager.Stop)
 	// The reflectors never run; mark each owned store synced so builds serve it.
 	for _, descriptor := range kindregistry.All {
 		if store := subsystem.IngestManager.StoreFor(descriptor.Identity.GVR()); store != nil {
@@ -557,9 +558,9 @@ func TestPodOwnerChangeRingsPreviousOwnerScopes(t *testing.T) {
 }
 
 // A pod projected before its ReplicaSet was known keeps the ReplicaSet as its
-// collapsed owner. When the ReplicaSet reflector delivers it, the heal rewrites
+// collapsed owner. When the ReplicaSet reflector delivers it, the derived view updates
 // the stored pod and the pods store rings the Deployment's Pods window.
-func TestReplicaSetHealRingsHealedPodScopes(t *testing.T) {
+func TestReplicaSetArrivalRingsDependentPodScopes(t *testing.T) {
 	h := newIngestHarness(t)
 	pods := h.store(t, podGVR)
 	require.NoError(t, pods.Add(ownedPod("10", replicaSetOwner("web-1"))))

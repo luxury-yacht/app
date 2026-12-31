@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -63,11 +65,11 @@ func (s *DesktopService) RequestPanelView(ctx context.Context, windowName, clust
 	return s.panelWindows.RequestPanelView(windowName, clusterID, panelID, request)
 }
 
-func (s *DesktopService) PublishDockedPanels(ctx context.Context, windowName string, groups []panelwindow.WorkspaceGroup) error {
+func (s *DesktopService) ApplyWorkspaceCommand(ctx context.Context, windowName string, edit panelwindow.WorkspaceEdit) (uint64, error) {
 	if err := validatePanelCommandCaller(ctx, windowName); err != nil {
-		return err
+		return 0, err
 	}
-	return s.panelWindows.PublishDockedPanels(windowName, groups)
+	return s.panelWindows.ApplyWorkspaceCommand(windowName, edit)
 }
 
 func (s *DesktopService) RequestClusterTabTransfer(ctx context.Context, windowName string, request panelwindow.ClusterTabTransferRequest) error {

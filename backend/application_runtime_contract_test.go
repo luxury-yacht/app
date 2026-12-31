@@ -18,12 +18,14 @@ func TestApplicationRuntimeIsReferenceOnly(t *testing.T) {
 	runtime := NewApplicationRuntime(nil)
 	require.NotNil(t, runtime)
 
-	runtimeType := reflect.TypeOf(ApplicationRuntime{})
-	require.Zero(t, runtimeType.NumMethod(), "the composition root must not own behavior")
-	for index := 0; index < runtimeType.NumField(); index++ {
-		field := runtimeType.Field(index)
-		require.Equalf(t, reflect.Pointer, field.Type.Kind(), "composition field %s must be a component reference", field.Name)
-		require.Truef(t, field.IsExported(), "composition field %s must be wired directly without root accessors", field.Name)
+	require.NotNil(t, runtime.engineComponents)
+	for _, runtimeType := range []reflect.Type{reflect.TypeOf(ApplicationRuntime{}), reflect.TypeOf(engineComponents{})} {
+		require.Zero(t, runtimeType.NumMethod(), "the composition root must not own behavior")
+		for index := 0; index < runtimeType.NumField(); index++ {
+			field := runtimeType.Field(index)
+			require.Equalf(t, reflect.Pointer, field.Type.Kind(), "composition field %s must be a component reference", field.Name)
+			require.Truef(t, field.IsExported() || field.Anonymous && field.Type == reflect.TypeOf((*engineComponents)(nil)), "composition field %s must be wired directly without root accessors", field.Name)
+		}
 	}
 }
 
@@ -52,7 +54,16 @@ func TestBackendOwnersDoNotRetainTheCompositionRoot(t *testing.T) {
 					continue
 				}
 				for _, field := range structure.Fields.List {
-					if !isPointerToIdentifier(field.Type, "ApplicationRuntime") {
+					if !isPointerToIdentifier(field.Type, "ApplicationRuntime") && !isPointerToIdentifier(field.Type, "engineComponents") && !isPointerToIdentifier(field.Type, "HeadlessEngine") {
+						continue
+					}
+					if typeSpec.Name.Name == "HeadlessEngine" && len(field.Names) == 1 && field.Names[0].Name == "core" && isPointerToIdentifier(field.Type, "engineComponents") {
+						continue
+					}
+					if len(field.Names) == 0 {
+						if typeSpec.Name.Name != "ApplicationRuntime" {
+							violations = append(violations, filepath.Base(path)+":"+typeSpec.Name.Name)
+						}
 						continue
 					}
 					for _, name := range field.Names {

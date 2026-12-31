@@ -17,12 +17,14 @@ Kubernetes API work. Mechanics and transport:
 3. **Keep background work passive.** Only leases create demand. An open inactive
    cluster keeps its snapshots and its `namespaces` lease; nothing else reads it just
    because its tab is open.
-4. **Push represents change.** A healthy stream rings only when a declared source
-   changes. The snapshot or query path owns the rows.
-5. **Polling is recovery.** Every leased scope polls, except container logs, which have no
-   snapshot, and skips the read while its stream is healthy. `cluster-overview` and `object-details` always read, because
-   their producers can stay silent (`pollingContinuesWhileStreaming`). Polls stop
-   while auto-refresh is off or the window is hidden.
+4. **A change signal represents a committed change.** Only a declared source can
+   advance a clock. The snapshot and query paths own the rows.
+5. **The cluster schedules periodic reads.** Each generation shares a clock
+   across observations of a selector. It rebuilds active queries as needed.
+   Reconnection reopens the exact watches. Acknowledgement and application of
+   a payload never trigger an additional read. Hidden or paused views do no
+   passive page reads. Container logs have no snapshot.
+
 6. **Manual means the user asked.** Only buttons and commands use manual jobs, show
    manual errors, and drive the refreshing indicator.
 
@@ -32,15 +34,16 @@ Kubernetes API work. Mechanics and transport:
 | --- | --- | --- |
 | `startup` | First passive acquisition of a scope | No |
 | `foreground` | A retained scope became visible | Yes |
-| `background` | Poll or fallback upkeep | No |
-| `stream-signal` | A declared source clock changed | No; stays pending until reads are allowed |
+| `background` | Passive upkeep | No |
+| `stream-signal` | Engine delivery or a quiet page transition | No |
 | `user` | Explicit user action | Yes |
 
 - Foreground is not manual. Activation reads come from the lease, never from
   navigation. `NamespaceContext` is the exception: every open cluster keeps its
   `namespaces` lease, so a cluster switch asks for the foreground read itself.
-- A doorbell refetch must use `stream-signal`. The gate that skips reads while the
-  stream is healthy silently swallows a `background` one.
+- The backend receives committed change notifications and publishes replacement
+  results. The renderer requests a different page only when its address changes.
+
 - `refreshCluster` reads one cluster's leased scopes and accepts only `user`.
 
 ## Retention and leases
@@ -52,17 +55,18 @@ Kubernetes API work. Mechanics and transport:
 - Disabling or switching a scope keeps its last data (`preserveState: true`).
 - A view across clusters holds one lease per cluster and touches only the leases
   that change.
-- A lease declares `query` or `snapshot` demand over one shared stream. Query
-  demand never fetches the domain's snapshot payload. While the stream is down, or
-  on manual refresh, the mounted consumer rereads its own page.
-- Query demand subscribes before its first read, and the acknowledgement causes one
-  more. That closes the race between them. A change signalled during a read is read
-  once it settles.
+- A `snapshot` lease watches a complete scope, including query parameters.
+  There is no additional base-scope subscription for a table. The server
+  observes the selector before its first read. Changes during a read cause
+  one follow-up. Concurrent viewers share work and receive the current result.
+- A `query` lease holds the scoped state for a finite request. It has no
+  subscription of its own. Last release removes unretained query pages.
+
 - An open background workspace is not demand for producers that only feed visible
   data.
 - **Cost report:** the Cost views and the Overview card share one store and its
   reuse window. Overview reads it only once the cluster serves. Retries run only
-  while a view shows it. The active cluster's report keeps a `nodes` query lease, so
+  while a view shows it. The active cluster's report observes changes to the `nodes` object clock, so
   a later visit knows what changed, and recalculates at most once a minute. While its
   inputs are unchanged, a loaded report costs at most one node LIST per 15 minutes, even
   without a price provider. A failed or unavailable report is read on each visit.
@@ -72,9 +76,12 @@ Kubernetes API work. Mechanics and transport:
 The domain contract declares which clocks can change a payload: `object`, `metric`,
 `event`, `catalog`, and `attention`.
 
-- Key a refetch only on declared `signalVersions`, never on `sourceVersion`, which
-  the response rewrites. Versions are opaque equality tokens, not an order.
-- A source advances only the payload it owns. Stream messages never carry rows.
+- Versions are opaque equality tokens. A replacement carries a separate
+  sequence within one query identity. Never treat the source version of a
+  delivered payload as a request for another read.
+- Only the source that owns a payload advances its clock. Invalidation
+  signals are internal to the engine except for changes-only observers.
+
 - **Invalidate, then deliver.** `Ring` clears the domain's cache first, even with no
   subscriber. Otherwise the read it triggers can return the old page, and no later
   signal comes.
@@ -93,8 +100,9 @@ The domain contract declares which clocks can change a payload: `object`, `metri
   final status.
 - Producers schedule timers through `Bell.AfterFunc`. `Manager.Stop` is a barrier:
   nothing rings or invalidates after it returns.
-- A reconnect may keep retained data without fetching only when the server replays
-  from the client's token. A RESET means continuity is unproven and causes one read.
+- A reconnect replaces query identities and reads the current page again.
+  Previously painted data can remain until the new answer arrives.
+
 - A healthy transport does not prove that every collection supplies changes. Prove
   it with the real state owners.
 
@@ -114,7 +122,8 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
 - Retained data stays visible through a refresh or a passing failure, with the
   error attached. Never replace it with an empty payload.
 - Retries are per scope and back off, so one scope's failures never delay another.
-  A read its owner cancels records nothing.
+  A read its owner cancels records nothing. A scheduled retry survives another
+  window succeeding or cancelling. The last reader releases it.
 - Activation stops the cluster's streams and reads before the backend replaces
   producers. Afterwards leased reads replay with their original intent; only
   `background` reads are dropped. The backend then returns its current state even without a transition,
@@ -147,6 +156,6 @@ Record which seams tests cover and which need the native app.
 ### Seam checks
 
 Test at the producer/consumer seam, not per side. Commonly missed: an inactive scope
-creating demand; a successful replay adding a read; a stream replacement touching
+creating demand; an acknowledgement adding a read; a stream replacement touching
 other clusters; activation queueing passive work; every open cluster unavailable at
 once; and Cold preparation under sustained memory pressure.

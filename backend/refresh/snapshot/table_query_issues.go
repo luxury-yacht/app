@@ -125,6 +125,36 @@ func typedTableSourceCoverage(ctx context.Context, domainName string, source typ
 	return coverage.restrict(gvr, currentStoreAccess(ctx, domainName, nil))
 }
 
+type rowVisibility func(kind, namespace string) bool
+
+// A read can lose access to one namespace while the same kind remains
+// visible in another. Memoize each partition's decision for the table and
+// any values it contributes to a different kind's row.
+func tableVisibility(ctx context.Context, domainName string, sources []typedTableResourceSource) rowVisibility {
+	access := currentStoreAccess(ctx, domainName, nil)
+	perKind := make(map[string]func(string) bool, len(sources))
+	for _, source := range sources {
+		if !source.State.servesRows() {
+			continue
+		}
+		coverage := typedTableSourceCoverage(ctx, domainName, source)
+		gvr := schema.GroupVersionResource{Group: source.Group, Resource: source.Resource}
+		seen := make(map[string]bool)
+		perKind[source.Kind] = func(namespace string) bool {
+			if allowed, ok := seen[namespace]; ok {
+				return allowed
+			}
+			allowed := coverage.in(namespace) != storeUnreadable && access(gvr, namespace) == storeKnown
+			seen[namespace] = allowed
+			return allowed
+		}
+	}
+	return func(kind, namespace string) bool {
+		canRead := perKind[kind]
+		return canRead != nil && canRead(namespace)
+	}
+}
+
 // sourceGap is what a table lacks from one source it needs.
 type sourceGap struct {
 	source   typedTableResourceSource

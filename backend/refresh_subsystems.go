@@ -17,21 +17,14 @@ func (a *RefreshCoordinator) getRefreshSubsystem(clusterID string) *system.Subsy
 	if a == nil || clusterID == "" {
 		return nil
 	}
-	a.refreshSubsystemsMu.RLock()
-	defer a.refreshSubsystemsMu.RUnlock()
-	return a.refreshSubsystems[clusterID]
+	return a.resourceProjection.sessions.currentRefresh(clusterID)
 }
 
 func (a *RefreshCoordinator) setRefreshSubsystem(clusterID string, subsystem *system.Subsystem) {
 	if a == nil || clusterID == "" {
 		return
 	}
-	a.refreshSubsystemsMu.Lock()
-	if a.refreshSubsystems == nil {
-		a.refreshSubsystems = make(map[string]*system.Subsystem)
-	}
-	a.refreshSubsystems[clusterID] = subsystem
-	a.refreshSubsystemsMu.Unlock()
+	a.resourceProjection.sessions.replaceRefresh(clusterID, subsystem)
 	if a.attention != nil && subsystem != nil {
 		a.attention.RegisterTarget(clusterID, subsystem.IgnoreTargets)
 	}
@@ -56,10 +49,7 @@ func (a *RefreshCoordinator) takeRefreshSubsystem(clusterID string) *system.Subs
 	if a == nil || clusterID == "" {
 		return nil
 	}
-	a.refreshSubsystemsMu.Lock()
-	defer a.refreshSubsystemsMu.Unlock()
-	subsystem := a.refreshSubsystems[clusterID]
-	delete(a.refreshSubsystems, clusterID)
+	subsystem := a.resourceProjection.sessions.replaceRefresh(clusterID, nil)
 	if a.attention != nil && subsystem != nil {
 		a.attention.UnregisterTarget(clusterID, subsystem.IgnoreTargets)
 	}
@@ -70,19 +60,14 @@ func (r *RefreshCoordinator) snapshotRefreshSubsystems() map[string]*system.Subs
 	if r == nil {
 		return make(map[string]*system.Subsystem)
 	}
-	r.refreshSubsystemsMu.RLock()
-	defer r.refreshSubsystemsMu.RUnlock()
-	return copyRefreshSubsystems(r.refreshSubsystems)
+	return r.resourceProjection.sessions.refreshSnapshot()
 }
 
 func (a *RefreshCoordinator) replaceRefreshSubsystems(next map[string]*system.Subsystem) map[string]*system.Subsystem {
 	if a == nil {
 		return make(map[string]*system.Subsystem)
 	}
-	a.refreshSubsystemsMu.Lock()
-	previous := copyRefreshSubsystems(a.refreshSubsystems)
-	a.refreshSubsystems = copyRefreshSubsystems(next)
-	a.refreshSubsystemsMu.Unlock()
+	previous := a.resourceProjection.sessions.replaceAllRefresh(next)
 	if a.attention != nil {
 		for clusterID, subsystem := range previous {
 			if subsystem != nil {

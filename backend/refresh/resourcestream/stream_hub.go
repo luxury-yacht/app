@@ -1,7 +1,7 @@
 /*
  * backend/refresh/resourcestream/stream_hub.go
  *
- * Owns resource-stream subscription lifecycle, resume buffering, and fan-out
+ * Owns resource-stream subscription lifecycle and fan-out
  * delivery for Manager without mixing that behavior into object-specific update
  * translation.
  */
@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/refresh/livequery"
+	"github.com/luxury-yacht/app/backend/refresh/streammux"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
 
@@ -76,6 +78,11 @@ func (m *Manager) addSubscriber(domain, scope string) (uint64, *subscription, er
 	if subscribers == nil {
 		subscribers = make(map[uint64]*subscription)
 		domainSubscribers[scope] = subscribers
+		if m.queries == nil {
+			m.initQueries()
+		}
+		key := livequery.Key{Domain: domain, Scope: scope}
+		m.observations[key] = m.queries.Observe(key, livequery.Delivery{After: m.AfterFunc, Publish: m.poll})
 	}
 	if len(subscribers) >= config.ResourceStreamMaxSubscribersPerScope {
 		return 0, nil, fmt.Errorf("resource stream subscriber limit reached for %s/%s", domain, scope)
@@ -90,35 +97,11 @@ func (m *Manager) addSubscriber(domain, scope string) (uint64, *subscription, er
 	return id, sub, nil
 }
 
-// ResumeSelector returns buffered updates after the provided sequence token.
-func (m *Manager) ResumeSelector(selector StreamSelector, since uint64) ([]Update, bool) {
-	if validateStreamSelector(m, selector) != nil || since == 0 {
-		return nil, false
-	}
-	key := bufferKey(selector.Domain, selector.CanonicalScope())
-	m.mu.RLock()
-	buffer := m.buffers[key]
-	if buffer == nil {
-		m.mu.RUnlock()
-		return nil, false
-	}
-	updates, ok := buffer.Since(since)
-	m.mu.RUnlock()
-	if !ok {
-		return nil, false
-	}
-	results := make([]Update, 0, len(updates))
-	for _, item := range updates {
-		results = append(results, item.update)
-	}
-	return results, true
-}
-
 // deliverScopes sends the update to every subscriber of the scopes, triggering
 // a RESET when subscribers fall behind. Ring has invalidated the domain first.
 func (m *Manager) deliverScopes(domain string, scopes []string, update Update) {
 	for _, scope := range uniqueScopes(scopes) {
-		result := m.broadcastScope(domain, scope, update)
+		result := m.broadcastScope(domain, scope, update, nil)
 		m.recordBroadcastResult(domain, scope, result)
 	}
 }
@@ -130,13 +113,10 @@ type broadcastResult struct {
 	closed             int
 }
 
-func (m *Manager) broadcastScope(domain, scope string, update Update) broadcastResult {
+func (m *Manager) broadcastScope(domain, scope string, update Update, observation *livequery.Observation) broadcastResult {
 	var result broadcastResult
-	scopedUpdate, items := m.prepareBroadcast(domain, scope, update)
+	scopedUpdate, items := m.prepareBroadcast(domain, scope, update, observation)
 	for _, item := range items {
-		if item.sub.isResyncing() {
-			continue
-		}
 		sent, closed, reset := m.trySend(item.sub, scopedUpdate)
 		switch {
 		case closed:
@@ -177,4 +157,20 @@ func (m *Manager) recordBroadcastResult(domain, scope string, result broadcastRe
 	if result.closed > 0 {
 		m.logInfo(fmt.Sprintf("resource stream: cleaned up %d closed subscribers for %s/%s", result.closed, domain, scope))
 	}
+}
+
+func (m *Manager) initQueries() {
+	m.observations = make(map[livequery.Key]*livequery.Observation)
+	if m.queries == nil {
+		m.queries = livequery.New()
+	}
+}
+
+// A retry can be the last notification for a quiet source. Backpressure
+// must reset the reader just as it would for a change.
+func (m *Manager) poll(obs *livequery.Observation) {
+	key := obs.Key
+	update := Update{Type: streammux.MessageTypePoll, Domain: key.Domain, ClusterID: m.clusterMeta.ClusterID, ClusterName: m.clusterMeta.ClusterName}
+	result := m.broadcastScope(key.Domain, key.Scope, update, obs)
+	m.recordBroadcastResult(key.Domain, key.Scope, result)
 }

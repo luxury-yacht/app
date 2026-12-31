@@ -299,6 +299,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 			Name:      "api-7c8d9",
 			Namespace: "default",
 			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "apps/v1",
 				Kind:       "Deployment",
 				Name:       "api",
 				Controller: &controller,
@@ -311,6 +312,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "api-7c8d9-a",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "ReplicaSet",
 					Name:       "api-7c8d9",
 					Controller: &controller,
@@ -322,6 +324,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "agent-a",
 				Namespace: "kube-system",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "DaemonSet",
 					Name:       "agent",
 					Controller: &controller,
@@ -333,6 +336,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "db-0",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "apps/v1",
 					Kind:       "StatefulSet",
 					Name:       "db",
 					Controller: &controller,
@@ -344,6 +348,7 @@ func TestClusterOverviewBuilderAggregatesWorkloadResourceUsage(t *testing.T) {
 				Name:      "batch-a",
 				Namespace: "default",
 				OwnerReferences: []metav1.OwnerReference{{
+					APIVersion: "batch/v1",
 					Kind:       "Job",
 					Name:       "batch",
 					Controller: &controller,

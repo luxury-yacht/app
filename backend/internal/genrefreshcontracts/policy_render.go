@@ -109,7 +109,8 @@ type BackendPolicy struct {
 	BypassSingleflight bool
 }
 
-type FrontendTimingPolicy struct {
+type QueryTimingPolicy struct {
+ Periodic bool
 	Interval int
 	Timeout  int
 }
@@ -117,7 +118,6 @@ type FrontendTimingPolicy struct {
 type FrontendPolicy struct {
 	Orchestrator      FrontendOrchestratorKind
 	DiagnosticsStream DiagnosticsStream
-	Timing            FrontendTimingPolicy
 	Priority          int
 	HasPriority       bool
 	RegistrationOrder int
@@ -129,7 +129,8 @@ type DomainPolicy struct {
 	CachePolicy  CachePolicy
 	SourceClocks []SourceClock
 	Backend      BackendPolicy
-	Frontend     FrontendPolicy
+	Timing QueryTimingPolicy
+ Frontend     FrontendPolicy
 	Scope        refresh.ScopeGrammar
 }
 
@@ -158,13 +159,10 @@ func renderGoPolicyTable(out *bytes.Buffer, domains []domainSpec) {
 			domain.backendResourceStream,
 			domain.backendBypassSingleflight,
 		)
+		fmt.Fprintf(out, "Timing: QueryTimingPolicy{Interval: %d, Timeout: %d, Periodic: %t}, ", domain.queryTimingInterval, domain.queryTimingTimeout, domain.periodic)
 		fmt.Fprintf(out, "Frontend: FrontendPolicy{Orchestrator: FrontendOrchestratorKind(%s), DiagnosticsStream: DiagnosticsStream(%s), ",
 			strconv.Quote(domain.frontendOrchestrator),
 			strconv.Quote(domain.frontendDiagnosticsStream),
-		)
-		fmt.Fprintf(out, "Timing: FrontendTimingPolicy{Interval: %d, Timeout: %d}, ",
-			domain.frontendTimingInterval,
-			domain.frontendTimingTimeout,
 		)
 		fmt.Fprintf(out, "Priority: %d, HasPriority: %t, RegistrationOrder: %d}, ",
 			domain.frontendPriority,

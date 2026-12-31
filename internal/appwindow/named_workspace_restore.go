@@ -715,6 +715,9 @@ func (r *Registry) placeRestoredGroup(window string, kind panelwindow.PanelLocat
 func (r *Registry) createRestoredAppWindow(restore *namedWorkspaceRestore, state panelwindow.NamedWorkspaceAppWindow) error {
 	name := r.lifecycle.Add()
 	err := r.backend.SeedNamedWorkspaceWindow(name, workspaceClusterIDs(state), state.SelectedClusterID)
+	if err == nil {
+		err = r.workspace.RestoreWindow(name, state.NamedWorkspaceAppView)
+	}
 	for i := 0; err == nil && i < len(state.DockedGroups); i++ {
 		err = r.placeRestoredGroup(name, panelwindow.PanelLocationDocked, state.DockedGroups[i].Group)
 	}

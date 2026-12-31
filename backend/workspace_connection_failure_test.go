@@ -47,7 +47,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 			t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 			failed := make(chan struct{})
 			recordFailure := sync.OnceFunc(func() { close(failed) })
-			app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(func(id string, state, _ ClusterLifecycleState) {
+			app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, func(id string, state, _ ClusterLifecycleState) {
 				if id == clusterIDOf("/tmp/config:bad") && state == ClusterStateDisconnected {
 					recordFailure()
 				}
@@ -114,7 +114,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 
 func TestClusterClientTimeoutLeavesFailedTabDisconnected(t *testing.T) {
 	app := newClusterRuntimeTestFixture(t)
-	app.ClusterRuntime.clusterLifecycle = newClusterLifecycle(nil)
+	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	task := clusterClientCreateTask{meta: ClusterMeta{ID: "slow"}}

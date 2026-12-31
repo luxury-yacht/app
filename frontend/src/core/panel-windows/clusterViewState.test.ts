@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_NAVIGATION_STATE } from '@/core/contexts/ViewStateContext';
+import { DEFAULT_NAVIGATION_STATE } from '@/core/navigation/workspaceViews';
 import { decodeClusterViewState, readSavedClusterViewState } from './clusterViewState';
 
 const state = {

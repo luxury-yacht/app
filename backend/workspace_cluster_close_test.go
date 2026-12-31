@@ -22,9 +22,9 @@ func TestCloseClusterViewAcknowledgesCommittedSelectionBeforeRuntimeCleanup(t *t
 	clusterID := clusterIDOf(selection)
 	workspace.selectedKubeconfigs = []string{selection}
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{{Name: "config", Path: path, Context: "prod"}}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterID: {meta: ClusterMeta{ID: clusterID}, kubeconfigPath: path, kubeconfigContext: "prod"},
-	}
+	})
 	workspace.GetClusterWorkspaceStateForWindow("app-a")
 	require.NoError(t, app.Preferences.SaveSelectedKubeconfigs([]string{selection}))
 
@@ -98,10 +98,10 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 		{Name: "config", Path: "/tmp/config", Context: "stage"},
 	}
 	stageClient := &clusterClients{meta: ClusterMeta{ID: clusterIDOf("/tmp/config:stage")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "stage"}
-	app.ClusterRuntime.clusterClients = map[string]*clusterClients{
+	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		clusterIDOf("/tmp/config:prod"):  {meta: ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, kubeconfigPath: "/tmp/config", kubeconfigContext: "prod"},
 		clusterIDOf("/tmp/config:stage"): stageClient,
-	}
+	})
 	workspace.GetClusterWorkspaceStateForWindow("app-a")
 	stopping := make(chan string, 1)
 	resume := make(chan struct{})
@@ -153,7 +153,7 @@ func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) 
 	coordinator := app.Workspace
 	app.ClusterRuntime.initializeClusterLifecycle()
 	app.ClusterRuntime.setClusterLifecycleState(clusterIDOf("/tmp/config:prod"), ClusterStateReady)
-	app.ClusterRuntime.ensureKubernetesAPIMetricsRegistry().getOrCreate(ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, 200, 500).record(200, time.Now())
+	app.ClusterRuntime.sessions.metricsFor(ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}, 200, 500).record(200, time.Now())
 	coordinator.kubeconfigsMu.Lock()
 	coordinator.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
 	coordinator.kubeconfigsMu.Unlock()

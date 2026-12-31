@@ -33,11 +33,13 @@ import { refreshOrchestrator } from '../orchestrator';
 import { failureMessage, isPermissionDenied, type RefreshFailure } from '../refreshFailure';
 import { type DomainSnapshotState, useRefreshState } from '../store';
 import { isResourceStreamDomain as isResourceTableDomain } from '../streaming/resourceStreamDomains';
-import { resourceStreamManager } from '../streaming/resourceStreamManager';
+import {
+  type ResourceStreamTelemetrySummary,
+  resourceStreamManager,
+} from '../streaming/resourceStreamManager';
 import type {
   ContainerLogsSnapshotPayload,
   NodeMetricsInfo,
-  PodSnapshotPayload,
   RefreshDomain,
   TelemetryStreamStatus,
 } from '../types';
@@ -61,7 +63,6 @@ import {
   formatInterval,
   formatLastUpdated,
   getScopedFeaturesForView,
-  PAUSE_POLLING_WHEN_STREAMING_DOMAINS,
   resolveDomainNamespace,
   STALE_THRESHOLD_MS,
   STREAM_MODE_BY_NAME,
@@ -220,11 +221,6 @@ const resolveScopeDetails = (
 const scopeQuery = (domain: RefreshDomain, scope: string | undefined): string =>
   (scope ? tryParseRefreshScope(domain, scope)?.query : undefined) ?? '';
 
-const isTransientResourceTableQueryScope = (
-  domain: RefreshDomain,
-  scope: string | undefined
-): boolean => isResourceTableDomain(domain) && scopeQuery(domain, scope) !== '';
-
 const FIXED_SCOPE_ROLES: Partial<Record<RefreshDomain, { label: string; tooltip: string }>> = {
   'catalog-diff': { label: 'Object Diff', tooltip: 'Object diff modal catalog query' },
   'container-logs': { label: 'Log Stream', tooltip: 'Object panel log stream scope' },
@@ -233,7 +229,6 @@ const FIXED_SCOPE_ROLES: Partial<Record<RefreshDomain, { label: string; tooltip:
   'object-yaml': { label: 'Object Panel', tooltip: 'Scoped object panel data' },
   'object-helm-manifest': { label: 'Object Panel', tooltip: 'Scoped object panel data' },
   'object-helm-values': { label: 'Object Panel', tooltip: 'Scoped object panel data' },
-  pods: { label: 'Object Panel', tooltip: 'Scoped object panel data' },
   'object-maintenance': { label: 'Operation', tooltip: 'Node maintenance operation state' },
   namespaces: { label: 'System', tooltip: 'System refresh scope' },
   'cluster-overview': { label: 'System', tooltip: 'System refresh scope' },
@@ -283,7 +278,7 @@ const resolveScopeRole = (
   if (domain === 'catalog') {
     return resolveCatalogScopeRole(scopeQuery(domain, trimmed));
   }
-  if (DOMAIN_STREAM_MAP[domain] === 'resources') {
+  if (isResourceTableDomain(domain)) {
     return resolveResourceStreamScopeRole(domain, trimmed);
   }
   return FIXED_SCOPE_ROLES[domain] ?? { label: 'Snapshot', tooltip: 'Snapshot refresh scope' };
@@ -510,37 +505,23 @@ interface PollingDetails {
   enabled: boolean;
 }
 
-const resolveDisabledPollingDetails = (
-  domain: RefreshDomain,
-  streamActive: boolean,
-  streamHealthy: boolean
-): PollingDetails => {
-  if (PAUSE_POLLING_WHEN_STREAMING_DOMAINS.has(domain) && streamActive) {
-    const reason = streamHealthy ? 'stream healthy' : 'stream active';
-    return { label: 'paused', tooltip: `Paused while ${reason}`, enabled: false };
-  }
-  return { label: 'disabled', tooltip: 'Polling disabled for this domain', enabled: false };
-};
-
-// Each leased scope polls on its own schedule; a scope nobody leases does not.
-const resolvePollingDetails = (params: {
-  domain: RefreshDomain;
-  scope: string | undefined;
-  streamActive: boolean;
-  streamHealthy: boolean;
-}): PollingDetails => {
-  const { domain, scope, streamActive, streamHealthy } = params;
+const resolvePollingDetails = (domain: RefreshDomain, scope?: string): PollingDetails => {
   const polling = refreshOrchestrator.getPollingStatus(domain, scope);
   if (polling.state === 'paused') {
-    return { label: 'paused', tooltip: 'Polling paused by auto-refresh', enabled: false };
+    return { label: 'paused', tooltip: 'Periodic refresh is paused', enabled: false };
   }
   if (polling.state === 'off') {
-    return resolveDisabledPollingDetails(domain, streamActive, streamHealthy);
+    return { label: 'disabled', tooltip: 'No periodic refresh', enabled: false };
   }
-  return { label: 'enabled', tooltip: 'Polling while leased', enabled: true };
+  return {
+    label: 'enabled',
+    tooltip: 'The server refreshes this subscription periodically',
+    enabled: true,
+  };
 };
 
 const ROW_COUNT_DOMAINS = new Set<RefreshDomain>([
+  'pods',
   'nodes',
   'cluster-rbac',
   'cluster-identities',
@@ -637,7 +618,6 @@ const resolveDiagnosticsCountDetails = (
     : buildDiagnosticsCountDetails(resolveDomainCount(domain, data), state, 'items');
 
 type SnapshotTelemetryEntry = NormalizedTelemetrySummary['snapshots'][number];
-type ResourceStreamStats = ReturnType<typeof resourceStreamManager.getTelemetrySummary>;
 
 interface DomainTelemetrySources {
   telemetryInfo?: SnapshotTelemetryEntry;
@@ -699,7 +679,7 @@ const isTimestampStale = (timestamp: number | undefined): boolean =>
 const appendResourceStreamTelemetryTooltip = (
   parts: string[],
   streamTelemetry: TelemetryStreamStatus,
-  resourceStreamStats: ResourceStreamStats
+  resourceStreamStats: ResourceStreamTelemetrySummary
 ) => {
   parts.push(
     `Stream delivered: ${streamTelemetry.totalMessages}`,
@@ -711,14 +691,8 @@ const appendResourceStreamTelemetryTooltip = (
   if (resourceStreamStats.resyncCount > 0) {
     parts.push(`Stream resyncs: ${resourceStreamStats.resyncCount}`);
   }
-  if (resourceStreamStats.fallbackCount > 0) {
-    parts.push(`Stream fallbacks: ${resourceStreamStats.fallbackCount}`);
-  }
   if (resourceStreamStats.lastResyncReason) {
     parts.push(`Last resync: ${resourceStreamStats.lastResyncReason}`);
-  }
-  if (resourceStreamStats.lastFallbackReason) {
-    parts.push(`Last fallback: ${resourceStreamStats.lastFallbackReason}`);
   }
 };
 
@@ -736,7 +710,7 @@ const buildTelemetryTooltip = (params: {
   telemetryLastError: string;
   isResourceStreamDomain: boolean;
   streamTelemetry?: TelemetryStreamStatus;
-  resourceStreamStats: ResourceStreamStats;
+  resourceStreamStats: ResourceStreamTelemetrySummary;
   streamHealth: StreamHealthSummary | null;
 }): string | undefined => {
   const parts: string[] = [];
@@ -795,7 +769,7 @@ const buildDomainTelemetryDetails = (params: {
   clusterId: string;
   scope?: string;
   telemetrySummary: NormalizedTelemetrySummary | null;
-  resourceStreamStats: ResourceStreamStats;
+  resourceStreamStats: ResourceStreamTelemetrySummary;
 }): DomainTelemetryDetails => {
   const { domain, state, clusterId, scope, telemetrySummary, resourceStreamStats } = params;
   const { telemetryInfo, streamTelemetry, isResourceStreamDomain, streamMode } =
@@ -913,96 +887,6 @@ const resolvePodLabel = (scope: string): string => {
   return target ? `ObjPanel - Pods - ${target}` : 'ObjPanel - Pods';
 };
 
-const buildPodTelemetryTooltip = (
-  error: string | null | undefined,
-  streamHealth: StreamHealthSummary | null
-): string | undefined => {
-  const parts: string[] = [];
-  if (error) {
-    parts.push(error);
-  }
-  if (streamHealth) {
-    appendStreamHealthTelemetryTooltip(parts, streamHealth);
-  }
-  return parts.length > 0 ? parts.join('\n') : undefined;
-};
-
-const buildPodDiagnosticsRow = (
-  [scope, state]: [string, DomainSnapshotState<unknown>],
-  context: ScopedRowContext
-): DiagnosticsRow => {
-  const payload = state.data as PodSnapshotPayload | null;
-  const lastUpdated = stateLastUpdated(state);
-  const lastUpdatedInfo = formatLastUpdated(lastUpdated);
-  const streamHealth = toStreamHealthSummary(
-    resourceStreamManager.getHealthSnapshot('pods', scope)
-  );
-  const streamActive = Boolean(streamHealth && streamHealth.reason !== 'inactive');
-  const streamHealthy = streamHealth?.status === 'healthy';
-  const pollingDetails = resolvePollingDetails({
-    domain: 'pods',
-    scope,
-    streamActive,
-    streamHealthy,
-  });
-  const modeDetails = resolveModeDetails({
-    domain: 'pods',
-    streamMode: STREAM_MODE_BY_NAME.resources,
-    streamActive,
-    streamHealthy,
-    pollingEnabled: pollingDetails.enabled,
-    streamingBlocked: refreshOrchestrator.isStreamingBlocked('pods', scope),
-    streamOnly: STREAM_ONLY_DOMAINS.has('pods'),
-  });
-  const healthDetails = resolveHealthDetails({
-    domain: 'pods',
-    status: state.status,
-    error: state.error,
-    scope,
-    streamHealth,
-  });
-  const scopeDetails = resolveScopeDetails(
-    scope,
-    context.selectedClusterId,
-    context.resolveClusterName
-  );
-  const roleDetails = resolveScopeRole('pods', scope);
-  const countDetails = buildDiagnosticsCountDetails(payload?.rows?.length ?? 0, state, 'pods');
-  return {
-    rowKey: `pods:${scope}`,
-    clusterId: diagnosticsRowClusterId(scope),
-    domain: 'pods',
-    label: resolvePodLabel(scope),
-    status: state.status,
-    streamActive,
-    version: stateVersion(state),
-    interval: formatInterval(refreshOrchestrator.getPollingStatus('pods', scope).intervalMs),
-    lastUpdated: lastUpdatedInfo.display,
-    lastUpdatedTooltip: lastUpdatedInfo.tooltip,
-    duration: '—',
-    dropped: state.droppedAutoRefreshes,
-    stale: lastUpdated ? Date.now() - lastUpdated > STALE_THRESHOLD_MS : false,
-    error: failureMessage(state.error) ?? '—',
-    telemetryTooltip: buildPodTelemetryTooltip(failureMessage(state.error), streamHealth),
-    metricsStatus: 'N/A',
-    metricsTooltip: 'Pod usage is joined onto the pods rows at serve',
-
-    ...countDetails,
-    namespace: resolveDomainNamespace('pods', scope),
-    scope: scopeDetails.display,
-    scopeTooltip: scopeDetails.tooltip,
-    role: roleDetails.label,
-    roleTooltip: roleDetails.tooltip,
-    scopeEntry: scopeDetails.entry,
-    mode: modeDetails.label,
-    modeTooltip: modeDetails.tooltip,
-    healthStatus: healthDetails.label,
-    healthTooltip: healthDetails.tooltip,
-    pollingStatus: pollingDetails.label,
-    pollingTooltip: pollingDetails.tooltip,
-  };
-};
-
 // Object and Helm-release selectors name the panel's object; other selectors do not.
 const scopeSelectorIdentity = (
   selector: ScopeSelector | undefined
@@ -1043,23 +927,16 @@ const resolveContainerLogsRowContext = (
   const streamHealth = resolveStreamTelemetryHealth(streamTelemetry);
   const streamActive = Boolean(streamTelemetry?.activeSessions);
   const streamHealthy = streamHealth?.status === 'healthy';
-  const pollingDetails = resolvePollingDetails({
-    domain: 'container-logs',
-    scope,
-    streamActive,
-    streamHealthy,
-  });
+  const pollingDetails = resolvePollingDetails('container-logs', scope);
   return {
     ...context,
     streamHealth,
     pollingDetails,
     modeDetails: resolveModeDetails({
-      domain: 'container-logs',
       streamMode: STREAM_MODE_BY_NAME['container-logs'],
       streamActive,
       streamHealthy,
       pollingEnabled: pollingDetails.enabled,
-      streamingBlocked: false,
       streamOnly: STREAM_ONLY_DOMAINS.has('container-logs'),
     }),
   };
@@ -1129,62 +1006,20 @@ const buildContainerLogsDiagnosticsRow = (
   };
 };
 
-const buildObjectPanelDiagnosticsRow = (
-  domain: RefreshDomain,
-  tabName: string,
-  [scope, state]: [string, DomainSnapshotState<unknown>],
-  context: ScopedRowContext
-): DiagnosticsRow => {
-  const lastUpdatedInfo = formatLastUpdated(stateLastUpdated(state));
-  const identity = resolveObjectPanelScopeIdentity(domain, scope);
-  const scopeDetails = resolveScopeDetails(
-    scope,
-    context.selectedClusterId,
-    context.resolveClusterName
-  );
-  const roleDetails = resolveScopeRole(domain, scope);
-  const healthDetails = resolveHealthDetails({
-    domain,
-    status: state.status,
-    error: state.error,
-    scope,
-  });
-  return {
-    rowKey: `${domain}:${scope}`,
-    clusterId: diagnosticsRowClusterId(scope),
-    domain,
-    label: identity.name ? `ObjPanel - ${tabName} - ${identity.name}` : `ObjPanel - ${tabName}`,
-    status: state.status,
-    version: stateVersion(state),
-    interval: '—',
-    lastUpdated: lastUpdatedInfo.display,
-    lastUpdatedTooltip: lastUpdatedInfo.tooltip,
-    duration: '—',
-    dropped: state.droppedAutoRefreshes,
-    stale: false,
-    error: failureMessage(state.error) ?? '—',
-
-    telemetryTooltip: failureMessage(state.error) ?? undefined,
-    metricsStatus: '—',
-    metricsTooltip: 'Polling domain',
-
-    telemetrySuccess: undefined,
-    telemetryFailure: undefined,
-
-    countDisplay: '—',
-    namespace: identity.namespaceLabel,
-    scope: scopeDetails.display,
-    scopeTooltip: scopeDetails.tooltip,
-    role: roleDetails.label,
-    roleTooltip: roleDetails.tooltip,
-    scopeEntry: scopeDetails.entry,
-    mode: 'polling',
-    modeTooltip: 'Polling via object panel refresher',
-    healthStatus: healthDetails.label,
-    healthTooltip: healthDetails.tooltip,
-    pollingStatus: '—',
-    pollingTooltip: undefined,
-  };
+// The object panel and the corresponding table share subscription health,
+// telemetry and cadence. Only the identity displayed in the row differs.
+const scopePresentation = (domain: RefreshDomain, label: string, scope: string) => {
+  if (domain === 'pods') {
+    return { label: resolvePodLabel(scope), namespace: resolveDomainNamespace(domain, scope) };
+  }
+  if (FIXED_SCOPE_ROLES[domain]?.label === 'Object Panel') {
+    const identity = resolveObjectPanelScopeIdentity(domain, scope);
+    return {
+      label: identity.name ? `ObjPanel - ${label} - ${identity.name}` : `ObjPanel - ${label}`,
+      namespace: identity.namespaceLabel,
+    };
+  }
+  return { label, namespace: resolveDomainNamespace(domain, scope) };
 };
 
 const capabilityRowIsCurrent = (
@@ -1226,6 +1061,15 @@ const DOMAIN_DIAGNOSTIC_SCOPES: Array<{
   label: string;
   hasMetrics?: boolean;
 }> = [
+  { domain: 'pods', label: 'Pods', hasMetrics: true },
+  { domain: 'object-details', label: 'Details' },
+  { domain: 'object-events', label: 'Events' },
+  { domain: 'object-yaml', label: 'YAML' },
+  { domain: 'object-helm-manifest', label: 'Manifest' },
+  { domain: 'object-helm-values', label: 'Values' },
+  { domain: 'cluster-attention', label: 'Attention' },
+  { domain: 'object-map', label: 'Object Map' },
+  { domain: 'namespace-metrics', label: 'Namespace Metrics' },
   { domain: 'namespaces', label: 'Namespaces' },
   { domain: 'cluster-overview', label: 'Cluster Overview', hasMetrics: true },
   { domain: 'nodes', label: 'Nodes', hasMetrics: true },
@@ -1257,16 +1101,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
   const refreshState = useRefreshState(isOpen);
   const { scopedDomainEntries } = refreshState;
   const catalogScopeEntries = scopedDomainEntries.catalog ?? EMPTY_SCOPE_ENTRIES;
-  const podScopeEntries = scopedDomainEntries.pods ?? EMPTY_SCOPE_ENTRIES;
   const containerLogsScopeEntries = scopedDomainEntries['container-logs'] ?? EMPTY_SCOPE_ENTRIES;
-  const objectDetailsScopeEntries = scopedDomainEntries['object-details'] ?? EMPTY_SCOPE_ENTRIES;
-  const objectEventsScopeEntries = scopedDomainEntries['object-events'] ?? EMPTY_SCOPE_ENTRIES;
-  const objectYamlScopeEntries = scopedDomainEntries['object-yaml'] ?? EMPTY_SCOPE_ENTRIES;
-  const objectHelmManifestScopeEntries =
-    scopedDomainEntries['object-helm-manifest'] ?? EMPTY_SCOPE_ENTRIES;
-  const objectHelmValuesScopeEntries =
-    scopedDomainEntries['object-helm-values'] ?? EMPTY_SCOPE_ENTRIES;
-
   const {
     telemetrySummary,
     telemetryError,
@@ -1321,17 +1156,12 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
     [scopedDomainEntries]
   );
 
-  const resourceStreamStats = isOpen
-    ? resourceStreamManager.getTelemetrySummary()
-    : { resyncCount: 0, fallbackCount: 0 };
-  // Per-(cluster, domain) resync/fallback stats for the per-domain Streams rows.
   const resourceStreamStatsByClusterDomain = isOpen
     ? resourceStreamManager.getTelemetrySummaryByClusterDomain()
     : {};
   const rows = useMemo<DiagnosticsRow[]>(() => {
-    const baseRows = domainScopedStates
-      .filter(({ domain, state }) => !isTransientResourceTableQueryScope(domain, state.scope))
-      .map<DiagnosticsRow>(({ domain, state, label, hasMetrics }) => {
+    const baseRows = domainScopedStates.map<DiagnosticsRow>(
+      ({ domain, state, label, hasMetrics }) => {
         const effectiveScope = state.scope;
         const scopeDetails = resolveScopeDetails(
           effectiveScope,
@@ -1345,7 +1175,9 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
           clusterId: diagnosticsRowClusterId(effectiveScope),
           scope: effectiveScope,
           telemetrySummary,
-          resourceStreamStats,
+          resourceStreamStats: resourceStreamStatsByClusterDomain[
+            `${diagnosticsRowClusterId(effectiveScope)}::${domain}`
+          ] ?? { resyncCount: 0 },
         });
         const metricsDetails = buildDomainMetricsDetails(state, hasMetrics);
 
@@ -1355,21 +1187,13 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
         const intervalLabel = formatInterval(
           refreshOrchestrator.getPollingStatus(domain, effectiveScope).intervalMs
         );
-        const namespaceLabel = resolveDomainNamespace(domain, effectiveScope);
-
-        const pollingDetails = resolvePollingDetails({
-          domain,
-          scope: effectiveScope,
-          streamActive: telemetryDetails.streamActive,
-          streamHealthy: telemetryDetails.streamHealthy,
-        });
+        const presentation = scopePresentation(domain, label, effectiveScope ?? '');
+        const pollingDetails = resolvePollingDetails(domain, effectiveScope);
         const modeDetails = resolveModeDetails({
-          domain,
           streamMode: telemetryDetails.streamMode,
           streamActive: telemetryDetails.streamActive,
           streamHealthy: telemetryDetails.streamHealthy,
           pollingEnabled: pollingDetails.enabled,
-          streamingBlocked: refreshOrchestrator.isStreamingBlocked(domain, effectiveScope),
           streamOnly: STREAM_ONLY_DOMAINS.has(domain),
         });
         const healthDetails = resolveHealthDetails({
@@ -1384,7 +1208,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
           rowKey: `${domain}:${effectiveScope ?? '-'}`,
           clusterId: diagnosticsRowClusterId(effectiveScope),
           domain,
-          label,
+          label: presentation.label,
           status: state.status,
           streamActive: telemetryDetails.streamActive,
           version: stateVersion(state),
@@ -1407,7 +1231,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
           telemetryFailure: telemetryDetails.telemetryFailure,
 
           ...countDetails,
-          namespace: namespaceLabel,
+          namespace: presentation.namespace,
           scope: scopeDetails.display,
           scopeTooltip: scopeDetails.tooltip,
           role: roleDetails.label,
@@ -1420,10 +1244,10 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
           pollingStatus: pollingDetails.label,
           pollingTooltip: pollingDetails.tooltip,
         };
-      });
+      }
+    );
 
     const scopedRowContext = { selectedClusterId, resolveClusterName };
-    const podRows = podScopeEntries.map((entry) => buildPodDiagnosticsRow(entry, scopedRowContext));
 
     const logRows = containerLogsScopeEntries.map((entry) => {
       const scope = entry[1].scope ?? entry[0];
@@ -1433,49 +1257,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
       );
     });
 
-    // Build rows for object panel scoped domains (details, events, yaml, helm).
-    const buildObjectPanelRows = (
-      domain: RefreshDomain,
-      tabName: string,
-      entries: Array<[string, DomainSnapshotState<unknown>]>
-    ): DiagnosticsRow[] =>
-      entries.map((entry) =>
-        buildObjectPanelDiagnosticsRow(domain, tabName, entry, scopedRowContext)
-      );
-
-    const objectDetailsRows = buildObjectPanelRows(
-      'object-details',
-      'Details',
-      objectDetailsScopeEntries
-    );
-    const objectEventsRows = buildObjectPanelRows(
-      'object-events',
-      'Events',
-      objectEventsScopeEntries
-    );
-    const objectYamlRows = buildObjectPanelRows('object-yaml', 'YAML', objectYamlScopeEntries);
-    const objectHelmManifestRows = buildObjectPanelRows(
-      'object-helm-manifest',
-      'Manifest',
-      objectHelmManifestScopeEntries
-    );
-    const objectHelmValuesRows = buildObjectPanelRows(
-      'object-helm-values',
-      'Values',
-      objectHelmValuesScopeEntries
-    );
-
-    // Sort all rows alphabetically by the Domain label.
-    const sortedRows = [
-      ...baseRows,
-      ...podRows,
-      ...logRows,
-      ...objectDetailsRows,
-      ...objectEventsRows,
-      ...objectYamlRows,
-      ...objectHelmManifestRows,
-      ...objectHelmValuesRows,
-    ].sort((a, b) => {
+    const sortedRows = [...baseRows, ...logRows].sort((a, b) => {
       const labelCompare = a.label.localeCompare(b.label);
       if (labelCompare !== 0) {
         return labelCompare;
@@ -1485,15 +1267,9 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
     return dedupeDiagnosticsRows(sortedRows);
   }, [
     domainScopedStates,
-    podScopeEntries,
     containerLogsScopeEntries,
-    objectDetailsScopeEntries,
-    objectEventsScopeEntries,
-    objectYamlScopeEntries,
-    objectHelmManifestScopeEntries,
-    objectHelmValuesScopeEntries,
     telemetrySummary,
-    resourceStreamStats,
+    resourceStreamStatsByClusterDomain,
     selectedClusterId,
     resolveClusterName,
   ]);
@@ -1602,13 +1378,13 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({ onClose, isO
       containerLogsScopeEntries.filter((entry) => entryMatchesCluster(entry, selectedClusterId)),
     [containerLogsScopeEntries, selectedClusterId]
   );
-  const orchestratorSummary = useMemo(() => {
-    return buildOrchestratorSummary({
-      pendingRequests: refreshState.pendingRequests,
-      selectionDiagnostics,
-      selectionDiagnosticsError,
-    });
-  }, [refreshState.pendingRequests, selectionDiagnostics, selectionDiagnosticsError]);
+  const orchestratorSummary = buildOrchestratorSummary({
+    pendingRequests:
+      refreshState.pendingRequests +
+      (isOpen ? resourceStreamManager.pendingResults(selectedClusterId) : 0),
+    selectionDiagnostics,
+    selectionDiagnosticsError,
+  });
 
   const metricsSummary = useMemo(() => {
     return buildMetricsSummary({ telemetryMetrics, telemetrySummary, telemetryError });

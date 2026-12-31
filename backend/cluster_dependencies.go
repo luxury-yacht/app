@@ -39,26 +39,16 @@ func (m *ClusterRuntimeManager) fallbackResourceResolverForCluster(clusterID str
 	if m == nil || strings.TrimSpace(clusterID) == "" {
 		return nil, false
 	}
-	m.clusterClientsMu.Lock()
-	defer m.clusterClientsMu.Unlock()
-
-	clients := m.clusterClients[clusterID]
+	clients := m.sessions.client(clusterID)
 	if clients == nil {
 		return nil, false
 	}
-	if clients.fallbackResourceResolver != nil {
-		return clients.fallbackResourceResolver, true
-	}
-
-	selection := kubeconfigSelection{
-		Path:    clients.kubeconfigPath,
-		Context: clients.kubeconfigContext,
-	}
-	deps := m.resourceDependenciesForSelection(selection, clients, clusterID)
-	deps.ResourceResolver = nil
-	resolver := objectcatalog.NewResourceResolver(deps, deps.Logger)
-	clients.fallbackResourceResolver = resolver
-	return resolver, true
+	clients.resolverOnce.Do(func() {
+		deps := m.resourceDependenciesForClients(clients, clusterID)
+		deps.ResourceResolver = nil
+		clients.fallbackResourceResolver = objectcatalog.NewResourceResolver(deps, deps.Logger)
+	})
+	return clients.fallbackResourceResolver, true
 }
 
 // resourceDependenciesForClusterID resolves dependencies for a specific cluster selection.

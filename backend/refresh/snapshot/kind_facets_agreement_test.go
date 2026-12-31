@@ -58,7 +58,7 @@ var ownedPodFixtures = map[string]ownedPodFixture{
 
 func projectedPodRow(t *testing.T, pod *corev1.Pod, sources PodOwnerSources) PodSummary {
 	t.Helper()
-	projected, err := NewPodIngestProjector(ClusterMeta{ClusterID: "c-1"}, sources)(pod)
+	projected, err := fixturePodProjector(ClusterMeta{ClusterID: "c-1"}, sources)(pod)
 	require.NoError(t, err)
 	return projected.(ingest.Bundle).Table.(PodSummary)
 }

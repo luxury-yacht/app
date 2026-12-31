@@ -11,7 +11,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	hpapkg "github.com/luxury-yacht/app/backend/resources/hpa"
 )
 
@@ -23,15 +25,19 @@ type fakeHPASource struct {
 	revision uint64
 }
 
-func (s fakeHPASource) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
-	if gvr != HPAGVR {
-		return nil
-	}
-	rows := make([]interface{}, 0, len(s.targets))
+func (s fakeHPASource) Snapshot(namespace string) ingest.Counts {
+	out := ingest.Counts{}
 	for _, target := range s.targets {
-		rows = append(rows, target)
+		if namespace != "" && target.Namespace != namespace {
+			continue
+		}
+		if out[target.Namespace] == nil {
+			out[target.Namespace] = map[string]int{}
+		}
+		key, n := scaleTarget(target)
+		out[target.Namespace][key] += n
 	}
-	return rows
+	return out
 }
 
 func (s fakeHPASource) PartitionReadinessFor(gvr schema.GroupVersionResource) []ingest.PartitionReadiness {
@@ -129,3 +135,29 @@ func TestWorkloadQueryPageShowsHPAChange(t *testing.T) {
 }
 
 func ptrTo[T any](value T) *T { return &value }
+
+// Both grants and the HPA marker can change without advancing a store revision.
+func TestWorkloadPageRechecksRetainedRowsAndTheirAutoscalersInTheSameNamespace(t *testing.T) {
+	builder := hpaWorkloadsBuilder(t, fakeHPASource{targets: []hpapkg.ScaleTarget{appsWebTarget}, parts: []ingest.PartitionReadiness{
+		{Namespace: "default", State: refresh.ResourceReadinessReady},
+		{Namespace: "other", State: refresh.ResourceReadinessReady},
+	}, revision: 11})
+	deploy := permissions.ResourceKey("apps", "deployments")
+	hpa := permissions.ResourceKey(HPAGVR.Group, HPAGVR.Resource)
+	read := func(own, source bool) []WorkloadSummary {
+		resources := domainpermissions.AllowedResources{
+			deploy: true, deploy + "@": true, deploy + "@other": true, deploy + "@default": own,
+			hpa: true, hpa + "@": true, hpa + "@other": true, hpa + "@default": source,
+		}
+		ctx := domainpermissions.WithAllowedResources(t.Context(), namespaceWorkloadsDomainName, resources)
+		page, err := builder.Build(ctx, "namespace:default?limit=50")
+		require.NoError(t, err)
+		return page.Payload.(NamespaceWorkloadsSnapshot).Rows
+	}
+	require.Equal(t, ptrTo(true), read(true, true)[0].HPAManaged)
+	weakened := read(true, false)
+	require.Len(t, weakened, 1)
+	require.Nil(t, weakened[0].HPAManaged)
+	require.Empty(t, read(false, true))
+	require.Equal(t, ptrTo(true), read(true, true)[0].HPAManaged)
+}

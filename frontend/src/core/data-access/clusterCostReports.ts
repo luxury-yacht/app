@@ -4,11 +4,11 @@ import { type AppEvents, eventBus } from '@core/events';
 import { clusterReadiness } from '@core/refresh/clusterReadiness';
 import { clusterReadScope } from '@core/refresh/clusterScope';
 import { buildClusterRefreshScope } from '@core/refresh/scopeSelector';
-import { getScopedDomainState } from '@core/refresh/store';
+import { resourceStreamManager } from '@core/refresh/streaming/resourceStreamManager';
 import { getPreference, subscribePreference } from '@core/settings/appPreferences';
 import { onCostProvidersChanged } from '@core/settings/costProviders';
 import { errorStatusOf } from '@/utils/errorStatus';
-import { acquireRefreshDomainLease, releaseRefreshDomainLease, requestData } from './dataAccess';
+import { requestData } from './dataAccess';
 import { readClusterCostReport } from './readers';
 import type { DataRequestReason } from './types';
 
@@ -45,7 +45,7 @@ const ReportStatus = backend.ClusterCostReportStatus;
 const emptyState: ClusterCostReportState = { status: 'idle' };
 const reports = new Map<string, CostReportEntry>();
 const listeners = new Map<string, Set<() => void>>();
-let inputWatch: { clusterId: string; scope: string; objectClock?: string } | undefined;
+let inputWatch: { clusterId: string; scope: string; release: () => void } | undefined;
 // Reads held until their cluster serves, as the refresh orchestrator holds
 // domain reads: a cluster still activating answers ClusterNotReady.
 const heldReads = new Map<string, { scopeRevision: number; reason: DataRequestReason }>();
@@ -56,26 +56,20 @@ const PRICES_PENDING = 'prices-pending';
 const readRetries = new Map<string, number>();
 const READ_RETRY_MAX_MS = 60_000;
 
-const nodesLease = (scope: string) =>
-  ({ domain: 'nodes', scope, demand: 'query', preserveState: true }) as const;
-
 function watchCostInputs(clusterId?: string) {
   if (clusterId === inputWatch?.clusterId) {
     return;
   }
-  const previous = inputWatch;
+  inputWatch?.release();
   inputWatch = undefined;
-  if (previous) {
-    releaseRefreshDomainLease(nodesLease(previous.scope));
-  }
   if (clusterId) {
     const scope = buildClusterRefreshScope('nodes', clusterId);
-    inputWatch = {
-      clusterId,
-      scope,
-      objectClock: getScopedDomainState('nodes', scope).signalVersions?.object,
-    };
-    acquireRefreshDomainLease(nodesLease(scope));
+    const release = resourceStreamManager.observeInputs('nodes', scope, (source) => {
+      if (!source || source === 'object') {
+        handleCostInputSignal(clusterId);
+      }
+    });
+    inputWatch = { clusterId, scope, release };
   }
 }
 
@@ -157,16 +151,11 @@ function changeDelay(entry: CostReportEntry): number {
   return Math.max(0, COST_REPORT_MIN_INTERVAL_MS - age);
 }
 
-function handleCostInputSignal({ domain, scope }: AppEvents['refresh:stream-signal']) {
+function handleCostInputSignal(clusterId: string) {
   const watch = inputWatch;
-  if (!watch || domain !== 'nodes' || scope !== watch.scope) {
+  if (!watch || watch.clusterId !== clusterId) {
     return;
   }
-  const objectClock = getScopedDomainState('nodes', scope).signalVersions?.object;
-  if (!objectClock || objectClock === watch.objectClock) {
-    return;
-  }
-  watch.objectClock = objectClock;
   const entry = reports.get(watch.clusterId);
   if (!entry) {
     return;
@@ -445,7 +434,7 @@ export function attachClusterCostReportLifecycle(): () => void {
     subscribePreference('autoRefreshEnabled', handleAutoRefresh),
     eventBus.on('app:visibility-hidden', () => handleAutoRefresh(false)),
     eventBus.on('app:visibility-visible', handleWindowShown),
-    eventBus.on('refresh:stream-signal', handleCostInputSignal),
+
     eventBus.on('refresh:start', handleManualRefresh),
     clusterReadiness.onBecameServiceable(replayHeldRead),
     onCostProvidersChanged(() => invalidateCostReports('', true)),

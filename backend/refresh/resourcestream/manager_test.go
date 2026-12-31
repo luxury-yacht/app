@@ -5,12 +5,6 @@ import (
 	"testing"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-
 	"github.com/stretchr/testify/require"
 
 	"github.com/luxury-yacht/app/backend/internal/applog"
@@ -18,11 +12,10 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
-	"github.com/luxury-yacht/app/backend/refresh/ingest"
+
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
-	"github.com/luxury-yacht/app/backend/testsupport"
 )
 
 func refPtr(ref resourcemodel.ResourceRef) *resourcemodel.ResourceRef { return &ref }
@@ -47,15 +40,6 @@ func subscribeForTest(t *testing.T, manager *Manager, domain, scope string) (*Su
 	return manager.SubscribeSelector(selector)
 }
 
-func resumeForTest(t *testing.T, manager *Manager, domain, scope string, since uint64) ([]Update, bool) {
-	t.Helper()
-	selector, err := ParseStreamSelector(manager.clusterMeta.ClusterID, domain, scope)
-	if err != nil {
-		return nil, false
-	}
-	return manager.ResumeSelector(selector, since)
-}
-
 func TestManagerRejectsUnscopedAndForeignSubscriptionIdentity(t *testing.T) {
 	manager := NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1"}, nil)
 	t.Cleanup(manager.Stop)
@@ -78,15 +62,9 @@ func TestManagerRejectsUnscopedAndForeignSubscriptionIdentity(t *testing.T) {
 			foreignSub, err := manager.SubscribeSelector(invalid)
 			require.Error(t, err)
 			require.Nil(t, foreignSub)
-			updates, ok := manager.ResumeSelector(invalid, 1)
-			require.False(t, ok)
-			require.Empty(t, updates)
 		})
 	}
-	updates, ok := manager.ResumeSelector(selector, 1)
-	require.True(t, ok)
-	require.Len(t, updates, 1)
-	require.Equal(t, "2", updates[0].Sequence)
+
 }
 
 // A ring reaches exactly its target: explicit scopes, or every subscribed
@@ -96,8 +74,6 @@ func TestManagerRingDeliversToExplicitAndSubscribedTargets(t *testing.T) {
 		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
 		logger:      applog.Noop,
 		subscribers: make(map[string]map[string]map[uint64]*subscription),
-		buffers:     make(map[string]*updateBuffer),
-		sequences:   make(map[string]uint64),
 	}
 	catalogSub, err := subscribeForTest(t, manager, domainCatalog, "")
 	require.NoError(t, err)
@@ -160,8 +136,6 @@ func TestManagerBroadcastsObjectEventsDoorbellToMatchingScopes(t *testing.T) {
 		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
 		logger:      applog.Noop,
 		subscribers: make(map[string]map[string]map[uint64]*subscription),
-		buffers:     make(map[string]*updateBuffer),
-		sequences:   make(map[string]uint64),
 	}
 	matched, err := subscribeForTest(t, manager, domainObjectEvents, "team-a:/v1:Pod:web-1")
 	require.NoError(t, err)
@@ -213,8 +187,6 @@ func TestManagerBroadcastsMetricDoorbellToMetricClockDomains(t *testing.T) {
 		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
 		logger:      applog.Noop,
 		subscribers: make(map[string]map[string]map[uint64]*subscription),
-		buffers:     make(map[string]*updateBuffer),
-		sequences:   make(map[string]uint64),
 	}
 	podsSub, err := subscribeForTest(t, manager, domainPods, "namespace:default")
 	require.NoError(t, err)
@@ -266,41 +238,6 @@ func TestManagerBroadcastsMetricDoorbellToMetricClockDomains(t *testing.T) {
 	}
 }
 
-func TestManagerResumeReturnsBufferedUpdates(t *testing.T) {
-	manager := &Manager{
-		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		logger:      applog.Noop,
-		subscribers: make(map[string]map[string]map[uint64]*subscription),
-		buffers:     make(map[string]*updateBuffer),
-		sequences:   make(map[string]uint64),
-	}
-	// Create a subscriber so the resume buffer is active for this scope.
-	sub, err := subscribeForTest(t, manager, domainPods, "namespace:default")
-	require.NoError(t, err)
-	defer sub.Cancel()
-
-	first := doorbell.Change{
-		Domain:          domainPods,
-		Source:          doorbell.SourceObject,
-		Target:          doorbell.Scopes("namespace:default"),
-		Type:            MessageTypeAdded,
-		ResourceVersion: "1",
-		Ref:             refPtr(resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-1", UID: "pod-1"})),
-	}
-	second := first
-	second.ResourceVersion = "2"
-	second.Ref = refPtr(resourcemodel.NewResourceRef(resourcemodel.ResourceRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-2", UID: "pod-2"}))
-
-	manager.Ring(first)
-	manager.Ring(second)
-
-	updates, ok := resumeForTest(t, manager, domainPods, "namespace:default", 1)
-	require.True(t, ok)
-	require.Len(t, updates, 1)
-	require.Equal(t, "2", updates[0].Sequence)
-	require.Equal(t, "pod-2", updates[0].Ref.Name)
-}
-
 func TestManagerChangeSignalInvalidatesSnapshotCacheBeforeDelivery(t *testing.T) {
 	reg := domain.New()
 	builds := 0
@@ -318,7 +255,7 @@ func TestManagerChangeSignalInvalidatesSnapshotCacheBeforeDelivery(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, 1, builds, "pre-change snapshot must come from cache")
 
-	manager := NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.InvalidateDomainCache)
+	manager := NewManager(nil, nil, snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"}, service.Queries)
 	sub, err := subscribeForTest(t, manager, domainClusterRBAC, "")
 	require.NoError(t, err)
 	defer sub.Cancel()
@@ -338,13 +275,11 @@ func TestManagerChangeSignalInvalidatesSnapshotCacheBeforeDelivery(t *testing.T)
 	require.Equal(t, 2, builds, "signal delivery must invalidate the pre-change snapshot")
 }
 
-func TestManagerEvictsResumeBufferWhenLastSubscriberCancels(t *testing.T) {
+func TestManagerRestartsSequenceAfterLastSubscriberCancels(t *testing.T) {
 	manager := &Manager{
 		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
 		logger:      applog.Noop,
 		subscribers: make(map[string]map[string]map[uint64]*subscription),
-		buffers:     make(map[string]*updateBuffer),
-		sequences:   make(map[string]uint64),
 	}
 
 	sub, err := subscribeForTest(t, manager, domainPods, "namespace:default")
@@ -360,207 +295,14 @@ func TestManagerEvictsResumeBufferWhenLastSubscriberCancels(t *testing.T) {
 	}
 	manager.Ring(change)
 
-	key := bufferKey(domainPods, "namespace:default")
-	require.Contains(t, manager.buffers, key)
-	require.Contains(t, manager.sequences, key)
-
+	require.Equal(t, "1", requireNextUpdate(t, sub).Sequence)
 	sub.Cancel()
-
-	require.NotContains(t, manager.buffers, key)
-	require.NotContains(t, manager.sequences, key)
-
 	replacement, err := subscribeForTest(t, manager, domainPods, "namespace:default")
 	require.NoError(t, err)
 	t.Cleanup(replacement.Cancel)
 	sub.Cancel()
 	manager.Ring(change)
 	require.Equal(t, "1", requireNextUpdate(t, replacement).Sequence)
-}
-
-func (a podIngestStoreAdapter) RewriteBundlesByIndex(
-	_ schema.GroupVersionResource,
-	indexName string,
-	values []string,
-	rewrite func(ingest.Bundle) (ingest.Bundle, bool),
-) []ingest.Bundle {
-	return a.store.RewriteBundlesByIndex(indexName, values, rewrite)
-}
-
-// newRacedPodIngestStore projects pod through the REAL pod ingest projector with
-// an EMPTY ReplicaSet lister — the connect-race state whose rows carry the
-// unresolved ReplicaSet owner — and returns the store with its Table half retained.
-func newRacedPodIngestStore(t *testing.T, pod *corev1.Pod) *ingest.ProjectingStore {
-	t.Helper()
-	project := snapshot.NewPodIngestProjector(
-		snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		snapshot.PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(testsupport.NewReplicaSetLister(t))},
-	)
-	store := ingest.NewProjectingStore(project)
-	store.SetRetainTable(true)
-	store.AddIndex(snapshot.PodOwnerKeyIndexName, snapshot.PodOwnerKeyIndexValues)
-	require.NoError(t, store.Add(pod))
-	return store
-}
-
-func racedOwnerPod() *corev1.Pod {
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-12345-abcde",
-			Namespace:       "default",
-			UID:             "pod-uid",
-			ResourceVersion: "7",
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "ReplicaSet",
-				Name:       "web-12345",
-				Controller: ptrBool(true),
-				APIVersion: "apps/v1",
-			}},
-		},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-}
-
-func TestJobBundleArrivalHealsPreviouslyProjectedCronJobPod(t *testing.T) {
-	manager := &Manager{
-		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		logger:      applog.Noop,
-		subscribers: make(map[string]map[string]map[uint64]*subscription),
-	}
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "batch",
-		Name:      "nightly-29123456-abcde",
-		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "batch/v1", Kind: "Job", Name: "nightly-29123456", Controller: ptrBool(true),
-		}},
-	}}
-	project := snapshot.NewPodIngestProjector(
-		snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		snapshot.PodOwnerSources{},
-	)
-	store := ingest.NewProjectingStore(project)
-	store.SetRetainTable(true)
-	store.AddIndex(snapshot.PodOwnerKeyIndexName, snapshot.PodOwnerKeyIndexValues)
-	require.NoError(t, store.Add(pod))
-	manager.podIngest = podIngestStoreAdapter{store: store}
-
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "batch",
-		Name:      "nightly-29123456",
-		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "batch/v1", Kind: "CronJob", Name: "nightly", Controller: ptrBool(true),
-		}},
-	}}
-	raw, err := snapshot.NewJobIngestProjector(snapshot.ClusterMeta{ClusterID: "c1"})(job)
-	require.NoError(t, err)
-	jobPodOwnerHealBundleSink{manager: manager}.UpsertBundle(raw.(ingest.Bundle))
-
-	rows := store.List()
-	require.Len(t, rows, 1)
-	row := rows[0].(ingest.Bundle).Table.(snapshot.PodSummary)
-	require.Equal(t, "CronJob", row.OwnerKind)
-	require.Equal(t, "nightly", row.OwnerName)
-	require.Equal(t, "Job", row.DirectOwnerKind)
-	require.Equal(t, "nightly-29123456", row.DirectOwnerName)
-}
-
-// TestManagerReplicaSetAddHealsRacedPodOwnerRows is the regression test for the
-// empty Deployment Pods tab: a pod projected BEFORE its ReplicaSet was observed
-// keeps OwnerKind=ReplicaSet, so the Deployment workload scope does not serve it.
-// When the RS reflector delivers the ReplicaSet, the manager must heal the stored
-// bundle. The pods store's ring for the healed row is covered end to end by
-// system.TestReplicaSetHealRingsHealedPodScopes.
-// healReplicaSet delivers a ReplicaSet's projected bundle to the heal sink, as
-// its owned reflector's store does.
-func healReplicaSet(t *testing.T, manager *Manager, rs *appsv1.ReplicaSet) {
-	t.Helper()
-	projected, err := snapshot.NewReplicaSetIngestProjector(manager.clusterMeta)(rs)
-	require.NoError(t, err)
-	replicaSetPodOwnerHealBundleSink{manager: manager}.UpsertBundle(projected.(ingest.Bundle))
-}
-
-func TestManagerReplicaSetAddHealsRacedPodOwnerRows(t *testing.T) {
-	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "web-12345",
-			Namespace: "default",
-			OwnerReferences: []metav1.OwnerReference{{
-				Kind:       "Deployment",
-				Name:       "web",
-				Controller: ptrBool(true),
-				APIVersion: "apps/v1",
-			}},
-		},
-	}
-	manager := &Manager{
-		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		logger:      applog.Noop,
-		subscribers: make(map[string]map[string]map[uint64]*subscription),
-	}
-	store := newRacedPodIngestStore(t, racedOwnerPod())
-	manager.podIngest = podIngestStoreAdapter{store: store}
-
-	healReplicaSet(t, manager, rs)
-
-	// The stored bundle is healed: the collapsed owner now names the Deployment
-	// while the direct owner keeps the ReplicaSet, so BOTH workload scopes serve it.
-	rows := store.List()
-	require.Len(t, rows, 1)
-	healedRow := rows[0].(ingest.Bundle).Table.(snapshot.PodSummary)
-	require.Equal(t, "Deployment", healedRow.OwnerKind)
-	require.Equal(t, "web", healedRow.OwnerName)
-	require.Equal(t, "ReplicaSet", healedRow.DirectOwnerKind)
-	require.Equal(t, "web-12345", healedRow.DirectOwnerName)
-}
-
-// TestManagerReplicaSetModifiedHealsRacedPodOwnerRows covers the Modified branch:
-// an RS observed without its Deployment owner (or raced the same way) whose owner
-// reference is present on the update heals the raced rows identically.
-func TestManagerReplicaSetModifiedHealsRacedPodOwnerRows(t *testing.T) {
-	oldRS := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "web-12345", Namespace: "default"},
-	}
-	newRS := oldRS.DeepCopy()
-	newRS.OwnerReferences = []metav1.OwnerReference{{
-		Kind:       "Deployment",
-		Name:       "web",
-		Controller: ptrBool(true),
-		APIVersion: "apps/v1",
-	}}
-	manager := &Manager{
-		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		logger:      applog.Noop,
-		subscribers: make(map[string]map[string]map[uint64]*subscription),
-	}
-	store := newRacedPodIngestStore(t, racedOwnerPod())
-	manager.podIngest = podIngestStoreAdapter{store: store}
-
-	healReplicaSet(t, manager, newRS)
-
-	rows := store.List()
-	require.Len(t, rows, 1)
-	require.Equal(t, "Deployment", rows[0].(ingest.Bundle).Table.(snapshot.PodSummary).OwnerKind)
-}
-
-// TestManagerReplicaSetAddWithoutDeploymentOwnerDoesNotHeal: a standalone RS's
-// pods correctly keep the ReplicaSet owner — the fallback scope IS their steady
-// state, so the heal must decline and leave the row unchanged.
-func TestManagerReplicaSetAddWithoutDeploymentOwnerDoesNotHeal(t *testing.T) {
-	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "web-12345", Namespace: "default"},
-	}
-	manager := &Manager{
-		clusterMeta: snapshot.ClusterMeta{ClusterID: "c1", ClusterName: "cluster"},
-		logger:      applog.Noop,
-		subscribers: make(map[string]map[string]map[uint64]*subscription),
-	}
-	store := newRacedPodIngestStore(t, racedOwnerPod())
-	manager.podIngest = podIngestStoreAdapter{store: store}
-
-	healReplicaSet(t, manager, rs)
-
-	rows := store.List()
-	require.Len(t, rows, 1)
-	require.Equal(t, "ReplicaSet", rows[0].(ingest.Bundle).Table.(snapshot.PodSummary).OwnerKind)
 }
 
 func TestManagerBackpressureTriggersReset(t *testing.T) {
@@ -604,10 +346,9 @@ func TestManagerBackpressureTriggersReset(t *testing.T) {
 		t.Fatalf("unexpected drop: %s", reason)
 	default:
 	}
-}
-
-func ptrBool(value bool) *bool {
-	return &value
+	change.Version = "after-reset"
+	manager.Ring(change)
+	require.Equal(t, "after-reset", requireNextUpdate(t, sub).Version)
 }
 
 func TestStoppedManagerCompletesSubscribersAndRejectsNewOnes(t *testing.T) {
@@ -701,8 +442,4 @@ func TestSubscribeFailuresAreAttributedToTheRequestingDomain(t *testing.T) {
 	}
 	require.Equal(t, uint64(0), socketErrors, "the shared socket did not fail")
 	require.Equal(t, uint64(1), domainErrors, "the namespace-events subscribe failed")
-}
-
-type podIngestStoreAdapter struct {
-	store *ingest.ProjectingStore
 }

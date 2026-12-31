@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
@@ -45,28 +47,15 @@ type spilledBundles struct {
 // caller supplies the projection for the kind it ingests.
 type ProjectFunc func(obj interface{}) (interface{}, error)
 
-// Bundle is the per-object projection a kind ingested for multiple consumers
-// holds: the Table half is the directly-streamed/summary-table row (the kind's
-// StreamRow output), the Catalog half is the object-catalog Summary, and the
-// ObjectMap half is the object-map graph node (the kind's collector status +
-// action facts + pre-resolved edges). Any half may be nil when the kind has no
-// projector for that consumer. The store keeps the bundle, never the source
-// object, so every consumer reads its half from one ingestion.
+// Bundle holds one projected object. Table is delivered to the maintained
+// table and normally discarded. Catalog is the authoritative object summary.
+// Relationships and the single concrete Facts value for this kind are shared
+// across views. Namespace alone keeps the stripped source object for joins.
 type Bundle struct {
-	Table     interface{}
-	Catalog   interface{}
-	ObjectMap interface{}
-	// Aggregate is an optional fourth half: a small reduced row a kind's bespoke
-	// aggregation consumers read (for example PodAggregate for overview/workloads
-	// and ResourceQuotaAggregate for namespace pressure). It is nil for kinds with
-	// no aggregate consumer, exactly as ObjectMap is nil for kinds with no graph node.
-	Aggregate interface{}
-	// Practices is an optional fifth half: the object's best-practice check
-	// results, computed from its pod spec at intake for the kinds the Best
-	// Practices view checks (pods and pod-template workloads). Services and
-	// PodDisruptionBudgets carry their pod selector here instead. Like the other
-	// non-Table halves it is retained in the stored bundle and spilled.
-	Practices interface{}
+	Table         any
+	Catalog       any
+	Relationships *objectmapnode.Node
+	Facts         observation.Value
 }
 
 // BundleIndexFunc returns the values a stored Bundle is reachable through under one
@@ -271,7 +260,7 @@ func (s *ProjectingStore) SetRetainTable(retain bool) {
 // storedValue returns the value to write into s.rows for a freshly projected value: the
 // value itself when retainTable is true or the value is not a Bundle with a Table half,
 // otherwise a copy of the Bundle with the Table half dropped (the maintained store already
-// holds that row columnar). The Catalog/ObjectMap/Aggregate halves are preserved.
+// holds that row columnar). The catalog and relationship/facts are preserved.
 func (s *ProjectingStore) storedValue(projected interface{}) interface{} {
 	if s.retainTable {
 		return projected
@@ -522,24 +511,6 @@ func catalogHalf(projected interface{}) interface{} {
 	return nil
 }
 
-// objectMapHalf returns the ObjectMap half of a projected value, or nil when the
-// value is not a Bundle or carries no object-map projection.
-func objectMapHalf(projected interface{}) interface{} {
-	if b, ok := projected.(Bundle); ok {
-		return b.ObjectMap
-	}
-	return nil
-}
-
-// aggregateHalf returns the Aggregate half of a projected value, or nil when the
-// value is not a Bundle or carries no aggregate projection.
-func aggregateHalf(projected interface{}) interface{} {
-	if b, ok := projected.(Bundle); ok {
-		return b.Aggregate
-	}
-	return nil
-}
-
 // keyOf resolves an object's store key, unwrapping a delete tombstone first so a
 // DeletedFinalStateUnknown keys to the same string its live object did.
 func keyOf(obj interface{}) (string, error) {
@@ -657,18 +628,31 @@ func (s *ProjectingStore) CatalogRows() []interface{} {
 	return s.projectedRows(catalogHalf)
 }
 
-// ObjectMapRows returns a snapshot slice of the ObjectMap half of every stored
-// projection (the object-map graph node). Rows whose ObjectMap half is nil — kinds
-// with no object-map projector — are omitted.
-func (s *ProjectingStore) ObjectMapRows() []interface{} {
-	return s.projectedRows(objectMapHalf)
+// RelationshipRows snapshots immutable relationships without copying every
+// node into a fresh interface value on each graph, identity or rollup read.
+func (s *ProjectingStore) RelationshipRows() []*objectmapnode.Node {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	nodes := make([]*objectmapnode.Node, 0, len(s.rows))
+	for _, row := range s.rows {
+		if b, ok := row.(Bundle); ok && b.Relationships != nil {
+			nodes = append(nodes, b.Relationships)
+		}
+	}
+	return nodes
 }
 
-// AggregateRows returns a snapshot slice of the Aggregate half of every stored
-// projection (a kind's bespoke aggregation row, such as the pod kind's PodAggregate).
-// Rows of a kind that sets no Aggregate half are omitted.
-func (s *ProjectingStore) AggregateRows() []interface{} {
-	return s.projectedRows(aggregateHalf)
+// FactRows returns the retained observations, omitting rows with no facts.
+func (s *ProjectingStore) FactRows() []observation.Value {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]observation.Value, 0, len(s.rows))
+	for _, row := range s.rows {
+		if b, ok := row.(Bundle); ok && b.Facts != nil {
+			out = append(out, b.Facts)
+		}
+	}
+	return out
 }
 
 func (s *ProjectingStore) projectedRows(project func(interface{}) interface{}) []interface{} {
@@ -722,15 +706,9 @@ func indexedKeys(byValue map[string]map[string]struct{}, values []string) []stri
 	return keys
 }
 
-// RewriteBundlesByIndex applies an out-of-band correction to stored Bundles — a
-// consumer-side fix for a projection whose input dependency arrived AFTER the
-// object was projected (the pod owner heal: a pod projected before its
-// ReplicaSet was observed). For every stored Bundle reachable through indexName/
-// values where rewrite returns (newBundle, true), the store delivers the FULL new
-// bundle to every sink exactly like a reflector Update, replaces the stored copy
-// (honoring retainTable), and moves its secondary-index entries. Bundles the
-// rewrite declines are untouched. It returns the new bundles so the caller can
-// emit any extra signals (e.g. stale-scope deletes) for what changed.
+// RewriteBundlesByIndex recomputes rows affected by a dependency change.
+// Each changed bundle moves its index entries and reaches the same sinks
+// as a reflector update. Unchanged rows do not advance the revision.
 //
 // The rewrite func receives the STORED bundle: on a retainTable store it carries
 // the Table half; elsewhere the Table half is nil, so a Table-dependent rewrite

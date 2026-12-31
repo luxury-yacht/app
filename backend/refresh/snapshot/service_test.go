@@ -147,7 +147,7 @@ func TestServiceSetFeedHubSwapsSyncGate(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Build(context.Background(), "demo", "scope-a")
+		_, err := service.Build(context.Background(), "demo", "cluster-a|scope-a")
 		done <- err
 	}()
 
@@ -197,7 +197,7 @@ func TestServiceBuildRecordsFeedSyncWait(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Build(context.Background(), "demo", "scope-a")
+		_, err := service.Build(context.Background(), "demo", "cluster-a|scope-a")
 		done <- err
 	}()
 
@@ -297,7 +297,7 @@ func TestServiceBuildEmitsSequenceAndChecksum(t *testing.T) {
 	rec := telemetry.NewRecorder()
 	service := NewServiceWithPermissions(reg, rec, testClusterMeta(), nil)
 
-	snap, err := service.Build(context.Background(), "demo", "scope-a")
+	snap, err := service.Build(context.Background(), "demo", "cluster-a|scope-a")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -344,9 +344,9 @@ func TestServiceSourceVersionIncludesEpoch(t *testing.T) {
 	serviceA.epoch = "epoch-a"
 	serviceB.epoch = "epoch-b"
 
-	first, err := serviceA.Build(context.Background(), "demo", "scope-a")
+	first, err := serviceA.Build(context.Background(), "demo", "cluster-a|scope-a")
 	require.NoError(t, err)
-	second, err := serviceB.Build(context.Background(), "demo", "scope-a")
+	second, err := serviceB.Build(context.Background(), "demo", "cluster-a|scope-a")
 	require.NoError(t, err)
 
 	require.NotEmpty(t, first.SourceVersion)
@@ -416,9 +416,9 @@ func TestServiceDoesNotCacheMetricSourceDomains(t *testing.T) {
 			}))
 
 			service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil)
-			first, err := service.Build(context.Background(), domainName, "namespace:default")
+			first, err := service.Build(context.Background(), domainName, "cluster-a|namespace:default")
 			require.NoError(t, err)
-			second, err := service.Build(context.Background(), domainName, "namespace:default")
+			second, err := service.Build(context.Background(), domainName, "cluster-a|namespace:default")
 			require.NoError(t, err)
 
 			require.Equal(t, 2, builds)
@@ -448,7 +448,7 @@ func TestServiceBuildWaitsForFeedSyncBeforeBuilding(t *testing.T) {
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil).WithFeedHub(hub)
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Build(context.Background(), "nodes", "")
+		_, err := service.Build(context.Background(), "nodes", "cluster-a|")
 		done <- err
 	}()
 
@@ -492,7 +492,7 @@ func TestServiceBuildFailsWhenFeedSyncTimesOut(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Build(context.Background(), "nodes", "")
+		_, err := service.Build(context.Background(), "nodes", "cluster-a|")
 		done <- err
 	}()
 
@@ -554,23 +554,23 @@ func TestServiceBuildGatesOnDeclaredDomainResources(t *testing.T) {
 
 	// A domain whose declared resources are settled builds immediately even
 	// while an unrelated reflector is pending and the whole-feed flag is false.
-	if _, err := service.Build(context.Background(), "nodes", ""); err != nil {
+	if _, err := service.Build(context.Background(), "nodes", "cluster-a|"); err != nil {
 		t.Fatalf("nodes build should not wait on unrelated reflectors: %v", err)
 	}
 
 	// A mapped domain with no reflector dependencies never waits.
-	if _, err := service.Build(context.Background(), "catalog", ""); err != nil {
+	if _, err := service.Build(context.Background(), "catalog", "cluster-a|"); err != nil {
 		t.Fatalf("catalog build with no declared resources should not wait: %v", err)
 	}
 
 	// A domain whose own resource is pending still times out.
-	if _, err := service.Build(context.Background(), "pods", ""); !errors.Is(err, errFeedSyncTimeout) {
+	if _, err := service.Build(context.Background(), "pods", "cluster-a|"); !errors.Is(err, errFeedSyncTimeout) {
 		t.Fatalf("expected pods build to fail with feed sync timeout, got %v", err)
 	}
 
 	// Once its own resource settles, the domain builds.
 	hub.setPending("core/pods", false)
-	if _, err := service.Build(context.Background(), "pods", ""); err != nil {
+	if _, err := service.Build(context.Background(), "pods", "cluster-a|"); err != nil {
 		t.Fatalf("pods build should succeed once its resource settles: %v", err)
 	}
 }
@@ -587,12 +587,12 @@ func TestServiceBuildUnmappedDomainKeepsFactoryWideGate(t *testing.T) {
 
 	// Domains without a readiness declaration keep today's conservative
 	// factory-wide gate.
-	if _, err := service.Build(context.Background(), "object-yaml", ""); !errors.Is(err, errFeedSyncTimeout) {
+	if _, err := service.Build(context.Background(), "object-yaml", "cluster-a|"); !errors.Is(err, errFeedSyncTimeout) {
 		t.Fatalf("expected unmapped domain to keep the factory-wide gate, got %v", err)
 	}
 
 	hub.setSynced(true)
-	if _, err := service.Build(context.Background(), "object-yaml", ""); err != nil {
+	if _, err := service.Build(context.Background(), "object-yaml", "cluster-a|"); err != nil {
 		t.Fatalf("unmapped domain should build once the factory reports synced: %v", err)
 	}
 }
@@ -609,7 +609,7 @@ func TestServiceBuildRequiresClusterIdentity(t *testing.T) {
 	}
 
 	service := NewServiceWithPermissions(reg, nil, ClusterMeta{}, nil)
-	if _, err := service.Build(context.Background(), "demo", "scope-a"); err == nil {
+	if _, err := service.Build(context.Background(), "demo", "cluster-a|scope-a"); err == nil {
 		t.Fatalf("expected missing cluster identity error")
 	}
 }
@@ -628,7 +628,7 @@ func TestServiceBuildRecordsFailure(t *testing.T) {
 	rec := telemetry.NewRecorder()
 	service := NewServiceWithPermissions(reg, rec, testClusterMeta(), nil)
 
-	if _, err := service.Build(context.Background(), "demo-fail", "scope-b"); err == nil {
+	if _, err := service.Build(context.Background(), "demo-fail", "cluster-a|scope-b"); err == nil {
 		t.Fatalf("expected build error")
 	}
 
@@ -661,11 +661,11 @@ func TestServiceBuildCachesAndBypasses(t *testing.T) {
 
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil)
 
-	snap1, err := service.Build(context.Background(), "demo-cache", "scope-a")
+	snap1, err := service.Build(context.Background(), "demo-cache", "cluster-a|scope-a")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
-	snap2, err := service.Build(context.Background(), "demo-cache", "scope-a")
+	snap2, err := service.Build(context.Background(), "demo-cache", "cluster-a|scope-a")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -677,7 +677,7 @@ func TestServiceBuildCachesAndBypasses(t *testing.T) {
 		t.Fatalf("expected cached snapshot to preserve sequence")
 	}
 
-	snap3, err := service.Build(refresh.WithCacheBypass(context.Background()), "demo-cache", "scope-a")
+	snap3, err := service.Build(refresh.WithCacheBypass(context.Background()), "demo-cache", "cluster-a|scope-a")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -718,10 +718,10 @@ func TestServiceInvalidateDomainCacheForcesRebuild(t *testing.T) {
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil)
 
 	for _, name := range []string{"demo-doorbell", "demo-other"} {
-		if _, err := service.Build(context.Background(), name, "scope-a"); err != nil {
+		if _, err := service.Build(context.Background(), name, "cluster-a|scope-a"); err != nil {
 			t.Fatalf("Build %s returned error: %v", name, err)
 		}
-		if _, err := service.Build(context.Background(), name, "scope-a"); err != nil {
+		if _, err := service.Build(context.Background(), name, "cluster-a|scope-a"); err != nil {
 			t.Fatalf("Build %s returned error: %v", name, err)
 		}
 		if builds[name] != 1 {
@@ -729,9 +729,9 @@ func TestServiceInvalidateDomainCacheForcesRebuild(t *testing.T) {
 		}
 	}
 
-	service.InvalidateDomainCache("demo-doorbell")
+	service.Queries.Invalidate("demo-doorbell")
 
-	if _, err := service.Build(context.Background(), "demo-doorbell", "scope-a"); err != nil {
+	if _, err := service.Build(context.Background(), "demo-doorbell", "cluster-a|scope-a"); err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	if builds["demo-doorbell"] != 2 {
@@ -739,7 +739,7 @@ func TestServiceInvalidateDomainCacheForcesRebuild(t *testing.T) {
 	}
 
 	// Another domain's cache entries stay untouched.
-	if _, err := service.Build(context.Background(), "demo-other", "scope-a"); err != nil {
+	if _, err := service.Build(context.Background(), "demo-other", "cluster-a|scope-a"); err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	if builds["demo-other"] != 1 {
@@ -804,7 +804,6 @@ func TestServiceBuildDoesNotCacheObjectDetails(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, 2, builds, "object details must defer caching to the event-invalidated provider cache")
-	require.NotContains(t, service.cache, "object-details:cluster-a|default:/v1:Pod:pod-a")
 }
 
 func TestServiceBuildDoesNotSingleflightObjectMaintenance(t *testing.T) {
@@ -896,12 +895,12 @@ func TestServiceBuildBypassUsesSeparateSingleflightKey(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		_, _ = service.Build(ctx, "demo-bypass", "scope-a")
+		_, _ = service.Build(ctx, "demo-bypass", "cluster-a|scope-a")
 		close(done)
 	}()
 
 	<-started
-	if _, err := service.Build(refresh.WithCacheBypass(ctx), "demo-bypass", "scope-a"); err != nil {
+	if _, err := service.Build(refresh.WithCacheBypass(ctx), "demo-bypass", "cluster-a|scope-a"); err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	close(release)
@@ -948,10 +947,10 @@ func TestServiceBuildSkipsCacheForPartialSnapshots(t *testing.T) {
 		}
 
 		service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil)
-		if _, err := service.Build(context.Background(), "demo-partial-"+testCase.name, "scope-a"); err != nil {
+		if _, err := service.Build(context.Background(), "demo-partial-"+testCase.name, "cluster-a|scope-a"); err != nil {
 			t.Fatalf("Build returned error: %v", err)
 		}
-		if _, err := service.Build(context.Background(), "demo-partial-"+testCase.name, "scope-a"); err != nil {
+		if _, err := service.Build(context.Background(), "demo-partial-"+testCase.name, "cluster-a|scope-a"); err != nil {
 			t.Fatalf("Build returned error: %v", err)
 		}
 		if buildCount != 2 {
@@ -985,7 +984,7 @@ func TestServiceBuildBlocksPermissionDenied(t *testing.T) {
 	})
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
 
-	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "scope-a"); err == nil {
+	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "cluster-a|scope-a"); err == nil {
 		t.Fatalf("expected permission error")
 	} else if !errorstatus.IsPermissionDenied(err) {
 		t.Fatalf("expected permission denied error, got %v", err)
@@ -1056,7 +1055,7 @@ func TestServiceBuildAllowsPartialPermissions(t *testing.T) {
 	})
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
 
-	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "scope-a"); err != nil {
+	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "cluster-a|scope-a"); err != nil {
 		t.Fatalf("expected partial permissions to allow build, got: %v", err)
 	}
 	if !called {
@@ -1135,7 +1134,7 @@ func TestServiceBuildSkipsEnsureForPermissionDeniedDomain(t *testing.T) {
 
 	// Build should return PermissionDeniedError from the placeholder's BuildSnapshot,
 	// NOT from ensurePermissions (which should be skipped).
-	_, err := service.Build(context.Background(), namespaceConfigDomainName, "scope-a")
+	_, err := service.Build(context.Background(), namespaceConfigDomainName, "cluster-a|scope-a")
 	if err == nil {
 		t.Fatalf("expected permission error from placeholder domain")
 	}
@@ -1172,7 +1171,7 @@ func TestServiceBuildAllowsWhenPermissionsSucceed(t *testing.T) {
 	})
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), checker)
 
-	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "scope-a"); err != nil {
+	if _, err := service.Build(context.Background(), namespaceConfigDomainName, "cluster-a|scope-a"); err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
 	if !called {
@@ -1266,7 +1265,7 @@ func TestInvalidationDuringBuildCannotRepopulateOldSnapshot(t *testing.T) {
 		_, _ = service.Build(context.Background(), "cluster-attention", "cluster-a|")
 	}()
 	<-captured
-	service.InvalidateDomainCache("cluster-attention")
+	service.Queries.Invalidate("cluster-attention")
 	close(release)
 	<-finished
 	fresh, err := service.Build(context.Background(), "cluster-attention", "cluster-a|")
@@ -1293,7 +1292,7 @@ func TestInvalidationSeparatesNewRequestsFromOldFlights(t *testing.T) {
 		_, _ = service.Build(context.Background(), "cluster-attention", "cluster-a|")
 	}()
 	<-captured
-	service.InvalidateDomainCache("cluster-attention")
+	service.Queries.Invalidate("cluster-attention")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	fresh, err := service.Build(ctx, "cluster-attention", "cluster-a|")
@@ -1304,4 +1303,22 @@ func TestInvalidationSeparatesNewRequestsFromOldFlights(t *testing.T) {
 	cached, err := service.Build(context.Background(), "cluster-attention", "cluster-a|")
 	require.NoError(t, err)
 	require.Equal(t, int32(2), cached.Payload, "old completion must not replace the new cached snapshot")
+}
+
+func TestQueryScopeMustBelongToTheServingGeneration(t *testing.T) {
+	reg := domain.New()
+	builds := 0
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: "cluster-storage", BuildSnapshot: func(_ context.Context, scope string) (*refresh.Snapshot, error) {
+		builds++
+		return &refresh.Snapshot{Domain: "cluster-storage", Scope: scope}, nil
+	}}))
+	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil)
+	for _, scope := range []string{"cluster-b|?limit=5", "?limit=5", ""} {
+		_, err := service.Build(t.Context(), "cluster-storage", scope)
+		require.Error(t, err)
+	}
+	require.Zero(t, builds)
+	_, err := service.Build(t.Context(), "cluster-storage", "cluster-a|?limit=5")
+	require.NoError(t, err)
+	require.Equal(t, 1, builds)
 }

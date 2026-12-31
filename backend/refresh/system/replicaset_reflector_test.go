@@ -18,7 +18,7 @@ import (
 
 func replicaSetOwnedByDeployment(name, deployment string) *appsv1.ReplicaSet {
 	return &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "team-a", Name: name, UID: types.UID("rs-uid-" + name),
+		Namespace: "team-a", Name: name, UID: types.UID("rs-" + name),
 		OwnerReferences: []metav1.OwnerReference{{
 			APIVersion: "apps/v1", Kind: "Deployment", Name: deployment, UID: "deployment-uid", Controller: ptr.To(true),
 		}},
@@ -46,6 +46,46 @@ func TestReplicaSetReflectorPutsPodsInTheirDeploymentView(t *testing.T) {
 	h.awaitRows(t, deployment, "pods", workloadScope("Deployment", "web"), []string{"web-1-abc"})
 }
 
+// Controller changes need to move the Pod between derived views even when its
+// own watch stays silent. A relist can also remove that relationship.
+func TestDeploymentPodsFollowReplicaSetReassignmentAndRelist(t *testing.T) {
+	h := newIngestHarness(t)
+	sets := h.store(t, replicaSetGVR)
+	owner := replicaSetOwner("web-1")
+	rs := replicaSetOwnedByDeployment(owner.Name, "web")
+	rs.UID = owner.UID
+	rs.ResourceVersion = "1"
+	require.NoError(t, sets.Add(rs))
+	require.NoError(t, h.store(t, podGVR).Add(ownedPod("2", owner)))
+	web := workloadScope("Deployment", "web")
+	api := workloadScope("Deployment", "api")
+	require.Equal(t, []string{"web-1-abc"}, h.rowNames(t, "pods", web))
+	oldScope := h.subscribe(t, "pods", web)
+	newScope := h.subscribe(t, "pods", api)
+	rs.OwnerReferences[0].Name = "api"
+	rs.OwnerReferences[0].UID = "api-uid"
+	rs.ResourceVersion = "3"
+	require.NoError(t, sets.Update(rs))
+	require.Positive(t, collect(newScope, 500*time.Millisecond))
+	require.Positive(t, collect(oldScope, 100*time.Millisecond))
+	require.Empty(t, h.rowNames(t, "pods", web))
+	require.Equal(t, []string{"web-1-abc"}, h.rowNames(t, "pods", api))
+	require.NoError(t, sets.Replace(nil, "4"))
+	require.Positive(t, collect(newScope, 500*time.Millisecond))
+	require.Empty(t, h.rowNames(t, "pods", api))
+	require.Equal(t, []string{"web-1-abc"}, h.rowNames(t, "pods", workloadScope("ReplicaSet", "web-1")))
+}
+
+func TestPodNeverJoinsRecreatedReplicaSetByName(t *testing.T) {
+	h := newIngestHarness(t)
+	owner := replicaSetOwner("web-1")
+	rs := replicaSetOwnedByDeployment(owner.Name, "replacement")
+	rs.UID = "replacement-uid"
+	require.NoError(t, h.store(t, replicaSetGVR).Add(rs))
+	require.NoError(t, h.store(t, podGVR).Add(ownedPod("2", owner)))
+	require.Empty(t, h.rowNames(t, "pods", workloadScope("Deployment", "replacement")))
+}
+
 // A re-warm resumes each watch from its spilled resourceVersion and receives
 // no ReplicaSet or Job events: both existed at the last list. Pods created
 // afterwards must still resolve to their Deployment and CronJob from the
@@ -59,7 +99,7 @@ func TestRewarmWithoutOwnerChangesResolvesNewPodsToTheirControllers(t *testing.T
 	}})
 	before := newReflectorHarness(t, server, "")
 	require.Eventually(t, func() bool {
-		return len(before.subsystem.IngestManager.AggregateRows(snapshot.ReplicaSetGVR)) == 1 &&
+		return len(before.subsystem.IngestManager.CatalogRows(snapshot.ReplicaSetGVR)) == 1 &&
 			len(before.subsystem.IngestManager.CatalogRows(snapshot.JobGVR)) == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	spill := t.TempDir()
@@ -88,7 +128,7 @@ func TestRewarmAfterExpiredVersionRelistsTheOwnerIndex(t *testing.T) {
 	before := newReflectorHarness(t, server, "")
 	server.Create(t, replicaSetOwnedByDeployment("web-1", "web"))
 	require.Eventually(t, func() bool {
-		return len(before.subsystem.IngestManager.AggregateRows(snapshot.ReplicaSetGVR)) == 1
+		return len(before.subsystem.IngestManager.CatalogRows(snapshot.ReplicaSetGVR)) == 1
 	}, 5*time.Second, 10*time.Millisecond)
 	spill := t.TempDir()
 	require.NoError(t, before.subsystem.IngestManager.SpillStores(spill))
@@ -97,7 +137,7 @@ func TestRewarmAfterExpiredVersionRelistsTheOwnerIndex(t *testing.T) {
 
 	after := newReflectorHarness(t, server, spill)
 	require.Eventually(t, func() bool {
-		return len(after.subsystem.IngestManager.AggregateRows(snapshot.ReplicaSetGVR)) == 2
+		return len(after.subsystem.IngestManager.CatalogRows(snapshot.ReplicaSetGVR)) == 2
 	}, 5*time.Second, 10*time.Millisecond, "the ReplicaSet store must relist")
 	api := after.subscribe(t, "pods", workloadScope("Deployment", "api"))
 	server.Create(t, ownedPod("", replicaSetOwner("api-1")))

@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync"
@@ -47,4 +48,16 @@ func (s *FavoritesService) Reset() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return removeResolvedFile(s.getFavoritesFilePath)
+}
+
+func cloneFavorites(favorites []Favorite) []Favorite {
+	data, err := json.Marshal(favorites)
+	if err != nil {
+		return append([]Favorite(nil), favorites...)
+	}
+	var cloned []Favorite
+	if err := json.Unmarshal(data, &cloned); err != nil {
+		return append([]Favorite(nil), favorites...)
+	}
+	return cloned
 }

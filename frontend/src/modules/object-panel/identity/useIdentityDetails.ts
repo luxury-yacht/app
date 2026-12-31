@@ -1,27 +1,12 @@
 import { selectPayloadRows } from '@modules/resource-grid/typedResourceQueryScope';
-import { isLiveDomainInitialLoadPending } from '@modules/resource-grid/useQueryBackedResourceGridTable';
 import { useTypedResourceQuery } from '@modules/resource-grid/useTypedResourceQuery';
 import { ALL_MULTISELECT_FILTER } from '@shared/components/dropdowns/multiSelectFilterSelection';
 import { useMemo } from 'react';
-import { useRefreshDomainHandle } from '@/core/data-access';
-import { useQueryStreamSignal } from '@/core/refresh/hooks/useQueryStreamSignal';
-import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
+import { CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { ClusterIdentitiesSnapshot, ClusterIdentity } from '@/core/refresh/types';
 import type { IdentityPanelRef } from '../panelTarget';
 
 export function useIdentityDetails(ref: IdentityPanelRef, enabled: boolean) {
-  const { state } = useRefreshDomainHandle({
-    domain: 'cluster-identities',
-    scope: buildRefreshScope('cluster-identities', {
-      clusterId: ref.clusterId,
-      selector: CLUSTER_SELECTOR,
-    }),
-    enabled,
-    preserveState: true,
-    demand: 'query',
-    fetchOnEnable: false,
-  });
-  const liveDataVersion = useQueryStreamSignal('cluster-identities', state);
   const filters = useMemo(
     () => ({
       search: '',
@@ -37,7 +22,7 @@ export function useIdentityDetails(ref: IdentityPanelRef, enabled: boolean) {
     [ref.clusterId, ref.kind, ref.name]
   );
   return useTypedResourceQuery<ClusterIdentitiesSnapshot, ClusterIdentity>({
-    enabled: enabled && !isLiveDomainInitialLoadPending(state),
+    enabled,
     clusterId: ref.clusterId,
     domain: 'cluster-identities',
     label: 'Identity details',
@@ -46,7 +31,6 @@ export function useIdentityDetails(ref: IdentityPanelRef, enabled: boolean) {
     sortConfig: null,
     pageLimit: 1,
     predicates,
-    liveDataVersion,
     selectRows: selectPayloadRows,
   });
 }

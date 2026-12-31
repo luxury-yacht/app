@@ -39,8 +39,8 @@ func NewCustomResourceDefinitionIngestProjector(meta ClusterMeta) ingest.Project
 		}
 		var metaObj metav1.Object = crd
 		return ingest.Bundle{
-			Aggregate: apiextensions.BuildDefinition(crd),
-			Catalog:   catalogProject(metaObj),
+			Facts:   apiextensions.DefinitionObservation.Store(apiextensions.BuildDefinition(crd)),
+			Catalog: catalogProject(metaObj),
 		}, nil
 	}
 }

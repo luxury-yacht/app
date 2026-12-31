@@ -11,7 +11,7 @@ func (a *WorkspaceCoordinator) acceptWorkspaceSelection(windowID string, command
 	go func() {
 		committed := false
 		err := a.runSelectionMutationWithQueuePolicy("apply-cluster-workspace", policy, func(mutation *selectionMutation) error {
-			intent, err := a.commitWorkspaceSelections(mutation, windowID, command.SelectedKubeconfigs)
+			intent, err := a.commitWorkspaceSelections(mutation, windowID, command.SelectedKubeconfigs, command.Page)
 			if err != nil {
 				return err
 			}
@@ -24,7 +24,7 @@ func (a *WorkspaceCoordinator) acceptWorkspaceSelection(windowID string, command
 			return a.finishKubeconfigSelection(mutation, *intent)
 		})
 		if !committed {
-			accepted <- clusterWorkspaceResult(a.latestClusterWorkspaceState(windowID), err)
+			accepted <- clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), err)
 		} else if err != nil {
 			a.logger.Warn(fmt.Sprintf("Cluster selection connection failed: %v", err), "KubeconfigManager")
 		}

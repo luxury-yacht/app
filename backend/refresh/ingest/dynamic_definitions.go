@@ -67,7 +67,7 @@ func (m *IngestManager) startDynamicDefinitions() {
 		return
 	}
 	for _, definition := range *definitions.current.Load() {
-		definitions.lifecycle.UpsertBundle(Bundle{Aggregate: definition})
+		definitions.lifecycle.UpsertBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(definition)})
 	}
 }
 
@@ -83,24 +83,24 @@ var (
 )
 
 func (p definitionPublisher) UpsertBundle(bundle Bundle) {
-	definition, ok := bundle.Aggregate.(apiextensions.Definition)
+	definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts)
 	if !ok {
 		return
 	}
 	previous := p.publish(func(table map[string]apiextensions.Definition) { table[definition.Name] = definition })
 	if old, existed := previous[definition.Name]; existed && old.UID != definition.UID {
-		p.definitions.lifecycle.DeleteBundle(Bundle{Aggregate: old})
+		p.definitions.lifecycle.DeleteBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(old)})
 	}
-	p.definitions.lifecycle.UpsertBundle(Bundle{Aggregate: definition})
+	p.definitions.lifecycle.UpsertBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(definition)})
 }
 
 func (p definitionPublisher) DeleteBundle(bundle Bundle) {
-	definition, ok := bundle.Aggregate.(apiextensions.Definition)
+	definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts)
 	if !ok {
 		return
 	}
 	p.publish(func(table map[string]apiextensions.Definition) { delete(table, definition.Name) })
-	p.definitions.lifecycle.DeleteBundle(Bundle{Aggregate: definition})
+	p.definitions.lifecycle.DeleteBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(definition)})
 }
 
 // ReplaceBundles publishes a relist's complete set. A relist sends no
@@ -110,18 +110,18 @@ func (p definitionPublisher) DeleteBundle(bundle Bundle) {
 func (p definitionPublisher) ReplaceBundles(bundles []Bundle) {
 	next := make(map[string]apiextensions.Definition, len(bundles))
 	for _, bundle := range bundles {
-		if definition, ok := bundle.Aggregate.(apiextensions.Definition); ok {
+		if definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts); ok {
 			next[definition.Name] = definition
 		}
 	}
 	previous := *p.definitions.current.Swap(&next)
 	for name, old := range previous {
 		if current, kept := next[name]; !kept || current.UID != old.UID {
-			p.definitions.lifecycle.DeleteBundle(Bundle{Aggregate: old})
+			p.definitions.lifecycle.DeleteBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(old)})
 		}
 	}
 	for _, definition := range next {
-		p.definitions.lifecycle.UpsertBundle(Bundle{Aggregate: definition})
+		p.definitions.lifecycle.UpsertBundle(Bundle{Facts: apiextensions.DefinitionObservation.Store(definition)})
 	}
 }
 
@@ -152,13 +152,13 @@ type definitionLifecycle struct {
 }
 
 func (l definitionLifecycle) UpsertBundle(bundle Bundle) {
-	if definition, ok := bundle.Aggregate.(apiextensions.Definition); ok {
+	if definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts); ok {
 		l.manager.reconcileCachedDefinition(l.definitions, definition.Name, schema.GroupVersionResource{})
 	}
 }
 
 func (l definitionLifecycle) DeleteBundle(bundle Bundle) {
-	if definition, ok := bundle.Aggregate.(apiextensions.Definition); ok {
+	if definition, ok := apiextensions.DefinitionObservation.Read(bundle.Facts); ok {
 		l.manager.RemoveCustomResourceDefinition(definition)
 	}
 }

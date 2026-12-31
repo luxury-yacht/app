@@ -69,6 +69,5 @@ func (a *WorkspaceCoordinator) removeClusterView(mutation *selectionMutation, wi
 	if !selectionSetsEqual(union, a.GetSelectedKubeconfigs()) {
 		intent = a.ownedSelectionIntent(mutation, union)
 	}
-	a.PanelWorkspaceDirectory().RetainWindowCluster(windowID, clusterID)
 	return intent, nil
 }

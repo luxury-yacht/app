@@ -52,7 +52,7 @@ func TestOwnerConstructorsRejectIncompleteDependencyGraphs(t *testing.T) {
 			ContainerLogsPolicy:   fixture.ContainerLogsPolicy,
 			PermissionFetchPolicy: fixture.PermissionFetchPolicy, Resources: fixture.Resources,
 			Context: fixture.Lifecycle.CtxOrBackground, RuntimeAvailable: fixture.Lifecycle.runtimeAvailable,
-			EmitEvent: fixture.Lifecycle.emitEvent, ResourceProjection: newRefreshResourceProjection(),
+			EmitEvent: fixture.Lifecycle.emitEvent, ResourceProjection: newRefreshResourceProjection(fixture.ClusterRuntime.sessions),
 			NodeMaintenanceStore: fixture.NodeMaintenanceStore,
 			SettingsBridge: newRefreshSettingBridge(
 				preferenceschema.DefaultObjPanelLogsTargetGlobalLimit, preferenceschema.DefaultMetricsRefreshIntervalMs,
@@ -127,15 +127,18 @@ func TestOwnerConstructorsRejectIncompleteDependencyGraphs(t *testing.T) {
 func TestServiceStartupInstallsErrorCaptureBeforeRuntimeWork(t *testing.T) {
 	source, err := os.ReadFile("application_lifecycle.go")
 	require.NoError(t, err)
-	startup := string(source)
+	engine, err := os.ReadFile("engine_lifecycle.go")
+	require.NoError(t, err)
+	startup := string(source) + string(engine)
 
 	ordered := []string{
 		"errorcapture.Init()",
 		"errorcapture.InstallUnhandledErrorDedup()",
 		"a.cleanupStaleAppStateWrites()",
-		"a.setApplicationContext(ctx)",
-		"a.clusterRuntime.consumeIntents",
-		"a.clusterRuntime.initializeClusterLifecycle()",
+		"startEngine(ctx, a.signalState(), a.clusterRuntime",
+		"signals.setApplicationContext(ctx)",
+		"runtime.consumeIntents",
+		"runtime.initializeClusterLifecycle()",
 	}
 	previous := -1
 	for _, operation := range ordered {

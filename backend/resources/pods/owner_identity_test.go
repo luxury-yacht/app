@@ -33,11 +33,11 @@ func TestPodOwnerCollapseRequiresBuiltinAPIVersion(t *testing.T) {
 			require.Equal(t, "owner", ownerName)
 			require.Equal(t, "custom.example/v1", ownerAPI)
 			calls := 0
-			row := buildPodRow(streamrows.ClusterMeta{ClusterID: "cluster-a"}, &pod, mapping,
+			row := projectStream(streamrows.ClusterMeta{ClusterID: "cluster-a"}, &pod, mapping,
 				func(namespace, name string) (string, string, string, bool) {
 					calls++
 					return "batch/v1", "CronJob", "cron", true
-				})
+				}).Summary
 			require.Equal(t, kind, row.OwnerKind)
 			require.Equal(t, "owner", row.OwnerName)
 			require.Equal(t, "custom.example/v1", row.OwnerAPIVersion)

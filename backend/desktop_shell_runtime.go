@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -6,24 +8,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
-
-type WindowGeometry struct {
-	X         int
-	Y         int
-	Width     int
-	Height    int
-	Maximised bool
-}
-
-// WindowWorkArea is a screen's usable logical-coordinate rectangle. Wails v3
-// accounts for per-screen scaling before exposing these values.
-type WindowWorkArea struct {
-	X       int
-	Y       int
-	Width   int
-	Height  int
-	Primary bool
-}
 
 func (s *DesktopShell) workspaceWindow(name string) (application.Window, error) {
 	if s == nil || s.application == nil {
@@ -160,4 +144,12 @@ func (s *DesktopShell) windowWorkAreas() []WindowWorkArea {
 		})
 	}
 	return result
+}
+
+func (s *DesktopShell) currentWindowName() (string, error) {
+	window, err := s.currentWindowWhenReady()
+	if err != nil {
+		return "", err
+	}
+	return window.Name(), nil
 }

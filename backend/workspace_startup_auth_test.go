@@ -133,5 +133,5 @@ func TestRemovingStartupSelectionCancelsBuildAndRejectsItsLateClient(t *testing.
 	require.ErrorIs(t, startupCtx.Err(), context.Canceled)
 	require.Empty(t, app.Workspace.GetSelectedKubeconfigs())
 	require.NotContains(t, app.Workspace.GetClusterWorkspaceState().Clusters, clusterIDOf("/tmp/config:removed"))
-	require.Empty(t, app.ClusterRuntime.clusterClients)
+	require.Empty(t, app.ClusterRuntime.snapshotClusterClients())
 }

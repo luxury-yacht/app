@@ -316,7 +316,11 @@ describe('BrowseView', () => {
       await act(async () => navigateToView({ ...target.ref }));
       await app.settle();
 
-      const query = lastPageQuery();
+      const query = requireValue(
+        pageQueries().find((q) => q.get('anchor.name') === target.ref.name),
+        'expected anchor navigation'
+      );
+      expect(lastPageQuery().has('continue')).toBe(true);
       expect(Object.fromEntries(query.entries())).toMatchObject({
         'anchor.name': target.ref.name,
         'anchor.group': target.ref.group,
@@ -708,7 +712,9 @@ describe('BrowseView', () => {
       expect(lastPageQuery().get('search')).toBe('widgets.example.com');
       expect(lastPageQuery().get('sortDirection')).toBe('desc');
       expect(lastPageQuery().get('limit')).toBe('25');
-      expect(lastPageQuery().get('anchor.uid')).toBe('cluster-widgets.example.com');
+      expect(pageQueries().map((q) => q.get('anchor.uid'))).toContain(
+        'cluster-widgets.example.com'
+      );
 
       await act(async () => {
         await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });

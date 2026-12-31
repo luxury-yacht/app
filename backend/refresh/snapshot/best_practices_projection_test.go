@@ -26,9 +26,9 @@ func projectedPractices(t *testing.T, project ingest.ProjectFunc, obj runtime.Ob
 	if err != nil {
 		t.Fatalf("project: %v", err)
 	}
-	result, ok := raw.(ingest.Bundle).Practices.(bestpractices.Result)
+	result, ok := projectedChecks(raw.(ingest.Bundle))
 	if !ok {
-		t.Fatalf("Practices half is %T, want bestpractices.Result", raw.(ingest.Bundle).Practices)
+		t.Fatalf("check data is %T, want bestpractices.Result", raw.(ingest.Bundle).Facts)
 	}
 	return result
 }
@@ -58,7 +58,7 @@ func TestProjectorsCarryTheirPodTemplateCheckResults(t *testing.T) {
 		{"CronJob", NewCronJobIngestProjector(meta), &batchv1.CronJob{ObjectMeta: objectMeta, Spec: batchv1.CronJobSpec{
 			JobTemplate: batchv1.JobTemplateSpec{Spec: batchv1.JobSpec{Template: hostNetworkTemplate()}},
 		}}},
-		{"bare Pod", NewPodIngestProjector(meta, PodOwnerSources{}), &corev1.Pod{ObjectMeta: objectMeta, Spec: hostNetworkTemplate().Spec}},
+		{"bare Pod", NewPodIngestProjector(meta), &corev1.Pod{ObjectMeta: objectMeta, Spec: hostNetworkTemplate().Spec}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +78,7 @@ func TestProjectorsDelegateReplicasToTheirTemplate(t *testing.T) {
 	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web-abc", OwnerReferences: controller("apps/v1", "ReplicaSet")}, Spec: hostNetworkTemplate().Spec}
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "nightly-1", OwnerReferences: controller("batch/v1", "CronJob")}, Spec: batchv1.JobSpec{Template: hostNetworkTemplate()}}
-	if result := projectedPractices(t, NewPodIngestProjector(meta, PodOwnerSources{}), pod); !result.Delegated {
+	if result := projectedPractices(t, NewPodIngestProjector(meta), pod); !result.Delegated {
 		t.Fatalf("ReplicaSet pod result = %+v, want delegated", result)
 	}
 	if result := projectedPractices(t, NewJobIngestProjector(meta), job); !result.Delegated {

@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/luxury-yacht/app/backend/kind/objectmapnode"
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -48,20 +49,20 @@ type fakePodAggregateSource struct {
 	permissionSkipped map[schema.GroupVersionResource]bool
 }
 
-func (s fakePodAggregateSource) AggregateRows(gvr schema.GroupVersionResource) []interface{} {
+func (s fakePodAggregateSource) FactRows(gvr schema.GroupVersionResource) []observation.Value {
 	if gvr == ResourceQuotaGVR {
-		out := make([]interface{}, 0, len(s.quotaAggregates))
+		out := make([]observation.Value, 0, len(s.quotaAggregates))
 		for _, aggregate := range s.quotaAggregates {
-			out = append(out, aggregate)
+			out = append(out, streamrows.QuotaObservation.Store(aggregate))
 		}
 		return out
 	}
 	if gvr != PodGVR {
 		return nil
 	}
-	out := make([]interface{}, 0, len(s.aggregates))
+	out := make([]observation.Value, 0, len(s.aggregates))
 	for _, agg := range s.aggregates {
-		out = append(out, agg)
+		out = append(out, streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: agg}))
 	}
 	return out
 }
@@ -111,11 +112,11 @@ func (s fakePodAggregateSource) CatalogRows(gvr schema.GroupVersionResource) []i
 	return s.workloadCatalog[gvr]
 }
 
-func (s fakePodAggregateSource) ObjectMapRows(gvr schema.GroupVersionResource) []interface{} {
+func (s fakePodAggregateSource) RelationshipRows(gvr schema.GroupVersionResource) []*objectmapnode.Node {
 	rows := s.workloadObjects[gvr]
-	out := make([]interface{}, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row)
+	out := make([]*objectmapnode.Node, 0, len(rows))
+	for i := range rows {
+		out = append(out, &rows[i])
 	}
 	return out
 }
@@ -181,7 +182,7 @@ func (s fakePodAggregateSource) withPermissionSkipped(gvr schema.GroupVersionRes
 // AddSink lets this source stand in for the ingest manager wherever a
 // namespacePodIngestSource (which embeds the tracker's Sink-registration interface)
 // is required. The namespace builder's legacy workload-presence detection reads
-// CatalogRows/AggregateRows only; the Sink registration runs through the tracker,
+// CatalogRows/FactRows only; the Sink registration runs through the tracker,
 // which these tests build directly, so no sink is ever fed here.
 func (s fakePodAggregateSource) AddSink(_ schema.GroupVersionResource, _ ingest.Sink) bool {
 	return false
@@ -332,8 +333,8 @@ func newFakePodWorkloadsIngestSource(meta ClusterMeta, rsLister appslisters.Repl
 			continue
 		}
 		bundles = append(bundles, ingest.Bundle{
-			Table:     podres.BuildStreamSummary(streamMeta, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil),
-			Aggregate: projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)}),
+			Table: podres.BuildStreamSummary(streamMeta, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil),
+			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregate(pod, PodOwnerSources{ReplicaSetOwner: testsupport.ReplicaSetOwnerLookup(rsLister)})}),
 		})
 		if rv, err := strconv.ParseUint(pod.ResourceVersion, 10, 64); err == nil && rv > maxRV {
 			maxRV = rv

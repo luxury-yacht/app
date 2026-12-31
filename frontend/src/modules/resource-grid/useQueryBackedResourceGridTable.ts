@@ -23,10 +23,7 @@ import TablePaginationControls, {
 } from '@shared/components/tables/TablePaginationControls';
 import { buildRequiredCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
 import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
-import { useRefreshScopedDomain } from '@/core/refresh';
-import { useQueryStreamSignal } from '@/core/refresh/hooks/useQueryStreamSignal';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import {
   buildRefreshScope,
@@ -111,7 +108,7 @@ export function deriveQueryBackedData<TRow>({
   queryError: RefreshFailure | null;
 }): { data: TRow[]; loading: boolean; loaded: boolean; error: RefreshFailure | null } {
   if (!queryEnabled) {
-    // Gating (awaiting cluster/persistence/live-domain readiness): hold loading so the
+    // Gating (awaiting cluster and persistence readiness): hold loading so the
     // controller replays the cached page or shows a spinner — never the live snapshot.
     return { data: [], loading: Boolean(clusterId), loaded: false, error: null };
   }
@@ -122,24 +119,6 @@ export function deriveQueryBackedData<TRow>({
     error: queryError,
   };
 }
-
-// A permission-denied live scope is SETTLED, not pending: gating the typed
-// query on it would hold the table in its loading state for as long as the
-// (blocked) stream machinery takes to move — observed live as a 7s spinner
-// before "Insufficient permissions". The query issues its own fetch and gets
-// the same typed 403 immediately.
-export const isLiveDomainInitialLoadPending = (state: {
-  status?: string;
-  data?: unknown;
-  permissionDenied?: boolean;
-  streamAcknowledgedVersion?: number;
-  queryReconcileVersion?: number;
-}): boolean =>
-  !state.data &&
-  !state.permissionDenied &&
-  state.streamAcknowledgedVersion === undefined &&
-  state.queryReconcileVersion === undefined &&
-  (state.status === 'loading' || state.status === 'initialising');
 
 export interface QueryBackedNamespaceGridResult<T extends ResourceGridTableRow, TPayload = unknown>
   extends ResourceGridTableResult<T> {
@@ -235,7 +214,7 @@ function useTypedQueryLifecycle<
   namespaceFilterHidden = false,
   defaultSort,
   persistence,
-  liveScope,
+
   onFocusTargetNotListed,
 }: {
   clusterId?: string | null;
@@ -254,7 +233,7 @@ function useTypedQueryLifecycle<
   namespaceFilterHidden?: boolean;
   defaultSort: SortConfig;
   persistence: UseGridTablePersistenceResult;
-  liveScope: string;
+
   onFocusTargetNotListed?: FocusTargetNotListedHandler;
 }): TypedQueryLifecycle<TPayload, TRow> {
   const { tableState, handleTableStateChange } = useQueryBackedTableState(defaultSort);
@@ -270,17 +249,6 @@ function useTypedQueryLifecycle<
       persistence.setFilters(sanitized.filters);
     }
   }, [excludedQueryFacetKeys, namespaceFilterHidden, persistence.filters, persistence.setFilters]);
-  useScopedRefreshDomainLifecycle({
-    domain,
-    scope: liveScope || null,
-    enabled,
-    preserveState: true,
-    demand: 'query',
-    fetchOnEnable: false,
-  });
-  const liveDomain = useRefreshScopedDomain(domain, liveScope);
-  const liveDataVersion = useQueryStreamSignal(domain, liveDomain);
-  const liveDomainInitialLoadPending = isLiveDomainInitialLoadPending(liveDomain);
   const hydratedRef = useRef(persistence.hydrated);
   hydratedRef.current = persistence.hydrated;
   const handlePublishedTableState = useCallback(
@@ -302,12 +270,7 @@ function useTypedQueryLifecycle<
   // clusterId is required: without it buildTypedResourceQueryScope returns null and no fetch is
   // ever issued, so the query path could never settle. Gating here holds the table in its gating
   // (empty + loading) state until a cluster and persistence are ready.
-  const queryEnabled =
-    enabled &&
-    Boolean(clusterId) &&
-    tableStateReady &&
-    persistence.hydrated &&
-    !liveDomainInitialLoadPending;
+  const queryEnabled = enabled && Boolean(clusterId) && tableStateReady && persistence.hydrated;
 
   // One query serves every sort, including cpu/memory: the backend joins live
   // usage onto the rows at serve and sorts by it, so there is no separate
@@ -330,7 +293,6 @@ function useTypedQueryLifecycle<
     sortConfig: tableState.sortConfig,
     pageLimit,
     predicates,
-    liveDataVersion,
     selectRows,
   });
 
@@ -689,7 +651,6 @@ export function useQueryBackedNamespaceResourceGridTable<
     namespaceFilterHidden: allNamespaces && !tableParams.showNamespaceFilters,
     defaultSort,
     persistence,
-    liveScope,
   });
   const table = useNamespaceResourceGridTable<TRow>({
     ...tableParams,
@@ -818,7 +779,7 @@ export function useQueryBackedClusterResourceGridTable<
     selectionQueryFacets,
     defaultSort,
     persistence,
-    liveScope,
+
     onFocusTargetNotListed,
   });
   const table = useClusterResourceGridTable<TRow>({

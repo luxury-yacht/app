@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/kind/observation"
 	daemonsetpkg "github.com/luxury-yacht/app/backend/resources/daemonset"
 	deploymentpkg "github.com/luxury-yacht/app/backend/resources/deployment"
 	jobpkg "github.com/luxury-yacht/app/backend/resources/job"
@@ -29,11 +30,11 @@ import (
 	"github.com/luxury-yacht/app/backend/kind/streamrows"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
-	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/metrics"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	eventres "github.com/luxury-yacht/app/backend/resources/events"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 const (
@@ -44,14 +45,14 @@ const (
 // per-pod overview math) AND the cut workload kinds' projected catalog rows (for the
 // Deployment/StatefulSet/DaemonSet/CronJob counts). *ingest.IngestManager satisfies it.
 type clusterOverviewIngestSource interface {
-	AggregateRows(gvr schema.GroupVersionResource) []interface{}
+	FactRows(gvr schema.GroupVersionResource) []observation.Value
 	StoreRevision(gvr schema.GroupVersionResource) uint64
 	CatalogRows(gvr schema.GroupVersionResource) []interface{}
 	HasSyncedFor(gvr schema.GroupVersionResource) bool
 	// RawHasSyncedFor reports a store's actual initial list; recent events wait for it.
 	RawHasSyncedFor(gvr schema.GroupVersionResource) bool
 	// Rows returns the whole per-object bundle for a GVR in one consistent store read; the
-	// overview reads the node store's Aggregate halves (nodeOverviewFact) and the events
+	// overview reads the node store's facts (nodeOverviewFact) and the events
 	// store through it.
 	Rows(gvr schema.GroupVersionResource) []interface{}
 	// PermissionSkippedFor reports whether the gvr's reflector was permission-skipped at
@@ -841,13 +842,20 @@ func buildWorkloadResourceUsage(podAggregates []streamrows.PodAggregate, podUsag
 // WorkloadKind resolution matches the ingest path's exactly, from the RS list the
 // fallback already fetched.
 func replicaSetOwnersFromSlice(replicaSets []*appsv1.ReplicaSet) podres.ReplicaSetOwnerLookup {
-	index := NewReplicaSetOwnerIndex()
+
+	owners := make(map[types.NamespacedName]metav1.OwnerReference, len(replicaSets))
 	for _, rs := range replicaSets {
-		if rs != nil {
-			index.UpsertBundle(ingest.Bundle{Aggregate: projectReplicaSetOwner(rs)})
+		if rs == nil {
+			continue
+		}
+		if controller := metav1.GetControllerOfNoCopy(rs); controller != nil {
+			owners[types.NamespacedName{Namespace: rs.Namespace, Name: rs.Name}] = *controller
 		}
 	}
-	return index.Lookup
+	return func(namespace, name string) (metav1.OwnerReference, bool) {
+		controller, ok := owners[types.NamespacedName{Namespace: namespace, Name: name}]
+		return controller, ok
+	}
 }
 
 func countPodStatusPresentation(overview *ClusterOverviewPayload, presentation string) {

@@ -2,7 +2,7 @@ package backend
 
 import (
 	"net/http"
-	"sort"
+
 	"sync"
 	"time"
 )
@@ -27,11 +27,6 @@ type KubernetesAPIClientDiagnostics struct {
 	Status429       int64   `json:"status429"`
 	Errors          int64   `json:"errors"`
 	LastRequestMs   int64   `json:"lastRequestMs,omitempty"`
-}
-
-type kubernetesAPIMetricsRegistry struct {
-	mu       sync.Mutex
-	clusters map[string]*kubernetesAPIMetrics
 }
 
 type kubernetesAPIMetrics struct {
@@ -60,60 +55,7 @@ type kubernetesAPIMetricsBucket struct {
 type kubernetesAPIMetricsTransport struct {
 	base    http.RoundTripper
 	metrics *kubernetesAPIMetrics
-}
-
-func newKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry {
-	return &kubernetesAPIMetricsRegistry{clusters: make(map[string]*kubernetesAPIMetrics)}
-}
-
-func (r *kubernetesAPIMetricsRegistry) getOrCreate(meta ClusterMeta, qps int, burst int) *kubernetesAPIMetrics {
-	if r == nil || meta.ID == "" {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.clusters == nil {
-		r.clusters = make(map[string]*kubernetesAPIMetrics)
-	}
-	metrics := r.clusters[meta.ID]
-	if metrics == nil {
-		metrics = &kubernetesAPIMetrics{clusterID: meta.ID}
-		r.clusters[meta.ID] = metrics
-	}
-	metrics.mu.Lock()
-	defer metrics.mu.Unlock()
-	metrics.clusterName = meta.Name
-	metrics.configuredQPS = qps
-	metrics.configuredBurst = burst
-	return metrics
-}
-
-func (r *kubernetesAPIMetricsRegistry) remove(clusterID string) {
-	if r == nil || clusterID == "" {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.clusters, clusterID)
-}
-
-func (r *kubernetesAPIMetricsRegistry) snapshot(now time.Time) []KubernetesAPIClientDiagnostics {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	rows := make([]KubernetesAPIClientDiagnostics, 0, len(r.clusters))
-	for _, metrics := range r.clusters {
-		rows = append(rows, metrics.snapshot(now))
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].ClusterName == rows[j].ClusterName {
-			return rows[i].ClusterID < rows[j].ClusterID
-		}
-		return rows[i].ClusterName < rows[j].ClusterName
-	})
-	return rows
+	now     func() time.Time
 }
 
 func (m *kubernetesAPIMetrics) snapshot(now time.Time) KubernetesAPIClientDiagnostics {
@@ -201,20 +143,13 @@ func (t *kubernetesAPIMetricsTransport) RoundTrip(req *http.Request) (*http.Resp
 		statusCode = resp.StatusCode
 	}
 	if t.metrics != nil {
-		t.metrics.record(statusCode, time.Now())
+		now := t.now
+		if now == nil {
+			now = time.Now
+		}
+		t.metrics.record(statusCode, now())
 	}
 	return resp, err
-}
-
-func (m *ClusterRuntimeManager) ensureKubernetesAPIMetricsRegistry() *kubernetesAPIMetricsRegistry {
-	if m == nil {
-		return nil
-	}
-	if m.kubeAPIMetrics != nil {
-		return m.kubeAPIMetrics
-	}
-	m.kubeAPIMetrics = newKubernetesAPIMetricsRegistry()
-	return m.kubeAPIMetrics
 }
 
 // GetKubernetesAPIClientDiagnostics returns per-cluster Kubernetes API client usage.
@@ -222,6 +157,5 @@ func (m *ClusterRuntimeManager) GetKubernetesAPIClientDiagnostics() ([]Kubernete
 	if m == nil {
 		return nil, nil
 	}
-	registry := m.ensureKubernetesAPIMetricsRegistry()
-	return registry.snapshot(time.Now()), nil
+	return m.sessions.snapshotMetrics(m.sessions.timeSource().Now()), nil
 }
