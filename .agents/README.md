@@ -14,7 +14,7 @@ affected boundary. A link is a route, not a requirement to load its whole subtre
 | Structural audit | [app-review](skills/app-review/SKILL.md) | Inventory affected systems before choosing paths |
 | Scan one layer for problems, or simplify code | [improve](skills/improve/SKILL.md) | `backend` or `frontend/src` |
 | Types that allow invalid states | [make-impossible-states-impossible](skills/make-impossible-states-impossible/SKILL.md) | One module, package, or type at a time |
-| Branch readiness or PR summary | [branch-review](skills/branch-review/SKILL.md) | Read-only git diff plus changed contract paths |
+| Branch direction, regressions, readiness or PR summary | [branch-review](skills/branch-review/SKILL.md) | Read-only comparison with the base across affected workflows |
 | Add a Kubernetes kind | [add-resource](skills/add-resource/SKILL.md) | `backend/kind`, `backend/resources`, required consumers |
 | Refresh, snapshot, stream, diagnostics | [refresh-subsystem](skills/refresh-subsystem/SKILL.md) | `backend/refresh`, `frontend/src/core/refresh` |
 | Cluster/auth/kubeconfig lifecycle | [cluster-auth-lifecycle](skills/cluster-auth-lifecycle/SKILL.md) | backend client/auth setup, frontend cluster state |
