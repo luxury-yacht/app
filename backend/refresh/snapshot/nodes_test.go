@@ -473,7 +473,7 @@ func TestNodeListsReportOnlyActualListFailuresWithoutWatch(t *testing.T) {
 			service.WithFeedHub(&fakeFeedHub{
 				pending:   map[string]bool{"core/nodes": tc.pending},
 				readiness: map[string]refresh.ResourceReadiness{"core/nodes": refresh.ResourceReadinessUnavailable, "core/pods": refresh.ResourceReadinessUnavailable},
-			}).WithDomainReadiness(map[string][]string{"nodes": {"core/nodes", "core/pods"}})
+			}).WithDomainReadiness(map[string]DomainReadiness{"nodes": {Blocking: []string{"core/nodes"}, Reported: []string{"core/nodes", "core/pods"}}})
 			service.syncTimeout = 50 * time.Millisecond
 			result, err := service.Build(t.Context(), "nodes", "c1|")
 			require.NoError(t, err)

@@ -344,8 +344,8 @@ func (r *Registry) beginPanelWindowOpenTransfer(
 	}
 	var descriptor PanelWindowDescriptor
 	var err error
-	if !r.admitWindow(true, func() { descriptor, err = r.panels.BeginOpen(snapshot) }) {
-		return PanelWindowDescriptor{}, panelwindow.ErrWorkspaceSwitching
+	if admissionErr := r.admitWindow(snapshot.ClusterID, func() { descriptor, err = r.panels.BeginOpen(snapshot) }); admissionErr != nil {
+		return PanelWindowDescriptor{}, admissionErr
 	}
 	if err != nil {
 		return PanelWindowDescriptor{}, err

@@ -38,6 +38,11 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
 - Workspace windows are peers named `workspace-N`; none is privileged.
   `appwindow.Registry` owns creation, focus order, readiness, and close
   accounting. Focus only updates recency; it never refreshes or selects.
+- An ordinary peer inherits the process selection at registration, before
+  renderer startup. Search path removal and Factory Reset take the same
+  admission lock to identify affected windows. Until the change commits or
+  is cancelled, new ordinary peers and new views or panels of those clusters
+  are refused. A loading peer that becomes ready during approval cancels it.
 - `panelwindow.WorkspaceDirectory` holds each window's ordered cluster IDs,
   [navigation](../frontend/navigation.md#window-navigation), table layouts and
   panel placements under one lock. A descriptor reads one revision. Reload

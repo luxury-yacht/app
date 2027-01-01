@@ -2,7 +2,9 @@ package system
 
 import (
 	"context"
+	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -10,13 +12,173 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/ptr"
 
 	"github.com/luxury-yacht/app/backend/refresh"
+	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
+
+// The Pod can settle first. An ancestor's view remains partial until the
+// ReplicaSet LIST resolves the relationship and wakes the same selector.
+func TestDeploymentPodsRecoverWhenTheReplicaSetListArrivesLate(t *testing.T) {
+	server := newReflectorAPIServer(t)
+	server.Create(t, replicaSetOwnedByDeployment("web-1", "web"))
+	server.Create(t, ownedPod("", replicaSetOwner("web-1")))
+	release := make(chan struct{})
+	config := server.Config()
+	config.WrapTransport = func(next http.RoundTripper) http.RoundTripper {
+		return heldTransport{next: next, resource: "replicasets", release: release}
+	}
+	client, err := kubernetes.NewForConfig(config)
+	require.NoError(t, err)
+	h := newUnstartedReflectorHarness(t, server, "", func(cfg *Config) { cfg.KubernetesClient = client })
+	h.subsystem.IngestManager.Start(h.ctx)
+	scope := workloadScope("Deployment", "web")
+	sub := h.subscribe(t, "pods", scope)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	before, err := h.subsystem.SnapshotService.Build(ctx, "pods", "c1|"+scope)
+	require.NoError(t, err)
+	page := before.Payload.(snapshot.PodSnapshot)
+	require.Empty(t, page.Rows)
+	require.Equal(t, snapshot.ResourceQueryPartial, page.Completeness)
+	require.False(t, page.TotalIsExact)
+	require.Len(t, page.Issues, 1)
+	require.Equal(t, "ReplicaSet", page.Issues[0].Kind)
+	close(release)
+	h.awaitRows(t, sub, "pods", scope, []string{"web-1-abc"})
+	after, err := h.subsystem.SnapshotService.Build(t.Context(), "pods", "c1|"+scope)
+	require.NoError(t, err)
+	page = after.Payload.(snapshot.PodSnapshot)
+	require.Equal(t, snapshot.ResourceQueryComplete, page.Completeness)
+	require.True(t, page.TotalIsExact)
+	require.Empty(t, page.Issues)
+}
+
+// A controller's initial LIST can settle empty. No Pod change rings in
+// that case, so the observed partial page must recheck its missing source.
+func TestPodWatchClearsPendingAncestryAfterEmptyInitialList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newIngestHarness(t)
+		hub := &recordingHubManager{
+			readiness: refresh.ResourceReadinessReady,
+			readinessByGVR: map[schema.GroupVersionResource]refresh.ResourceReadiness{
+				replicaSetGVR: refresh.ResourceReadinessPending,
+			},
+		}
+		service := h.subsystem.SnapshotService.(*snapshot.Service)
+		service.SetFeedHub(newIngestHub(hub))
+		sub, err := h.subsystem.ResourceStream.WatchQuery(t.Context(), h.subsystem.SnapshotService, "pods", "c1|"+workloadScope("Deployment", "web"))
+		require.NoError(t, err)
+		defer sub.Cancel()
+		next := func() snapshot.PodSnapshot {
+			t.Helper()
+			select {
+			case update := <-sub.Updates:
+				require.NotNil(t, update.Result)
+				return update.Result.Payload.(snapshot.PodSnapshot)
+			case <-time.After(6 * time.Second):
+				t.Fatal("pending Deployment Pods page did not recover")
+				return snapshot.PodSnapshot{}
+			}
+		}
+		require.Len(t, next().Issues, 1)
+		service.SetFeedHub(newIngestHub(&recordingHubManager{readiness: refresh.ResourceReadinessReady}))
+		require.Empty(t, next().Issues)
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		require.Empty(t, sub.Updates)
+	})
+}
+
+// Ownership may arrive after the Pods. A missing controller cannot make
+// an ancestor's page look complete, or hold unrelated Pod reads hostage.
+func TestPodPagesReportOnlyTheRequestedAncestorsPendingFeed(t *testing.T) {
+	h := newIngestHarness(t, "team-a", "team-b")
+	require.NoError(t, h.store(t, podGVR).Add(ownedPod("1", replicaSetOwner("web-1"))))
+	hub := &recordingHubManager{
+		readiness: refresh.ResourceReadinessReady,
+		stores: map[schema.GroupVersionResource]*ingest.ProjectingStore{
+			replicaSetGVR: h.store(t, replicaSetGVR), snapshot.JobGVR: h.store(t, snapshot.JobGVR),
+		},
+		partitions: map[schema.GroupVersionResource][]ingest.PartitionReadiness{
+			replicaSetGVR: {
+				{Namespace: "team-a", State: refresh.ResourceReadinessPending},
+				{Namespace: "team-b", State: refresh.ResourceReadinessDegraded},
+			},
+		},
+		readinessByGVR: map[schema.GroupVersionResource]refresh.ResourceReadiness{
+			replicaSetGVR: refresh.ResourceReadinessDegraded, snapshot.JobGVR: refresh.ResourceReadinessDegraded,
+		},
+	}
+	h.subsystem.SnapshotService.(*snapshot.Service).SetFeedHub(newIngestHub(hub))
+	read := func(scope string) snapshot.PodSnapshot {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		result, err := h.subsystem.SnapshotService.Build(ctx, "pods", "c1|"+scope)
+		require.NoError(t, err)
+		return result.Payload.(snapshot.PodSnapshot)
+	}
+	direct := read(workloadScope("ReplicaSet", "web-1"))
+	require.Len(t, direct.Rows, 1)
+	require.Empty(t, direct.Issues)
+	require.Empty(t, read("namespace:team-a").Issues)
+	cron := read(cronJobScope("cleanup") + "?limit=10")
+	require.Len(t, cron.Issues, 1)
+	require.Equal(t, "Job", cron.Issues[0].Kind)
+	deployment := workloadScope("Deployment", "web")
+	pending := read(deployment)
+	require.Empty(t, pending.Rows)
+	require.Len(t, pending.Issues, 1)
+	require.Equal(t, "ReplicaSet", pending.Issues[0].Kind)
+
+	// An empty first list changes neither the Pod rows nor the aggregate
+	// degraded state. The namespace's readiness alone must retire the page.
+	hub.partitions[replicaSetGVR][0].State = refresh.ResourceReadinessReady
+	require.Empty(t, read(deployment).Issues)
+	hub.readinessByGVR[snapshot.JobGVR] = refresh.ResourceReadinessReady
+	require.Empty(t, read(cronJobScope("cleanup")+"?limit=10").Issues)
+}
+
+// Some joins also supply stream projections or are checked at registration.
+// Neither makes their first LIST a prerequisite for serving primary rows.
+func TestOptionalJoinsDoNotDelayPrimaryTables(t *testing.T) {
+	h := newIngestHarness(t)
+	for _, tc := range []struct {
+		domain, scope string
+		source        schema.GroupVersionResource
+	}{
+		{"nodes", "c1|", podGVR},
+		{"namespace-workloads", "c1|namespace:all", replicaSetGVR},
+	} {
+		t.Run(tc.domain, func(t *testing.T) {
+			hub := &recordingHubManager{
+				readiness:      refresh.ResourceReadinessReady,
+				stores:         map[schema.GroupVersionResource]*ingest.ProjectingStore{tc.source: h.store(t, tc.source)},
+				readinessByGVR: map[schema.GroupVersionResource]refresh.ResourceReadiness{tc.source: refresh.ResourceReadinessPending},
+			}
+			h.subsystem.SnapshotService.(*snapshot.Service).SetFeedHub(newIngestHub(hub))
+			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			defer cancel()
+			result, err := h.subsystem.SnapshotService.Build(ctx, tc.domain, tc.scope)
+			require.NoError(t, err)
+			switch page := result.Payload.(type) {
+			case snapshot.NodeSnapshot:
+				require.Len(t, page.Issues, 1)
+				require.Equal(t, "Pod", page.Issues[0].Kind)
+			case snapshot.NamespaceWorkloadsSnapshot:
+				require.Len(t, page.Issues, 1)
+				require.Equal(t, "ReplicaSet", page.Issues[0].Kind)
+			}
+		})
+	}
+}
 
 // The same retained rows and page indexes can outlive a grant. Recheck
 // both the Pod and the source of its inferred owner before scoping a page.

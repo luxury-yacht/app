@@ -82,8 +82,9 @@ Kubernetes API work. Mechanics and transport:
   There is no additional base-scope subscription for a table. The server
   observes the selector before its first read. Changes during a read cause
   one follow-up. Concurrent viewers share work and receive the current result.
-- A `query` lease holds the scoped state for a finite request. It has no
-  subscription of its own. Last release removes unretained query pages.
+- A `query` lease holds a finite read. Concurrent readers of the same page
+  share the pending GET. It never reads from or publishes to the viewer's
+  snapshot. An access change cancels the cluster's pending reads.
 
 - An open background workspace is not demand for producers that only feed visible
   data.
@@ -158,12 +159,19 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   its position. A change to cluster access invalidates the address too.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
+- After 45 seconds without any frame on an open resource stream, the renderer
+  closes that connection and starts normal outage recovery. There is no
+  timer on an acknowledged page waiting for its first result.
 - During a resource stream outage, a new page, an interrupted first read and
   Refresh Now use finite reads immediately. An already displayed page waits
   one domain interval for reconnection. A prolonged outage repeats the finite
   read one interval after each completion while the page remains leased and
   active. A partial catalog retries after one second. A finite failure keeps
   retained rows visible with the error. Permission denials stay settled.
+- A page too large for a stream frame uses a finite read on each sequenced
+  notification. A failed read retries after one domain interval and a
+  partial catalog after one second. A settled page waits for the next
+  notification. The same permission and lease rules apply.
 
 ## Change checklist
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 )
 
@@ -37,7 +38,7 @@ func Recoverable(err error) bool {
 // Failures for pages that share a selector wake its readers together.
 // Once promised to a reader, delivery survives other windows reading
 // successfully. Only release or generation shutdown withdraws the promise.
-func (e *Engine) settled(v version, err error) error {
+func (e *Engine) settled(v version, value *refresh.Snapshot, err error) error {
 	obs := v.owner
 	if obs == nil || errors.Is(err, context.Canceled) {
 		return err
@@ -45,6 +46,7 @@ func (e *Engine) settled(v version, err error) error {
 	// A partial page is publishable, but its unanswered reviews have no
 	// source signal of their own. Reuse the selector's retry and backoff.
 	retryNeeded := err == nil && v.PendingAccess || err != nil && Recoverable(err)
+	recheck := needsRecheck(value, err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// A different namespace can invalidate the domain cache without
@@ -53,6 +55,7 @@ func (e *Engine) settled(v version, err error) error {
 		return err
 	}
 	if !retryNeeded {
+		e.scheduleRecheckLocked(obs, recheck)
 		if obs.retry != nil && obs.retry.timer == nil {
 			obs.retry = nil
 		}

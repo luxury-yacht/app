@@ -16,29 +16,113 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
+func clusterRemovalFixture(t *testing.T) (*backend.ApplicationRuntime, *Registry, *Bridge, string, string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("APPDATA", home)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
-	defer server.Close()
-	runtime := backend.NewApplicationRuntime(nil)
+	t.Cleanup(server.Close)
+	bridge := &Bridge{}
+	runtime := backend.NewApplicationRuntime(nil, backend.ApplicationRuntimeOptions{
+		IsWorkspaceWindow: bridge.IsWorkspaceWindow, CreateWorkspaceWindow: bridge.CreateWorkspaceWindow,
+	})
 	t.Cleanup(func() { require.NoError(t, runtime.Lifecycle.ServiceShutdown()) })
 	registry := NewRegistry(application.New(application.Options{}), runtime.Lifecycle)
+	bridge.Bind(registry)
 	path := filepath.Join(home, "config")
 	config := fmt.Sprintf("apiVersion: v1\nkind: Config\ncurrent-context: prod\nclusters:\n- name: prod\n  cluster:\n    server: %s\n    insecure-skip-tls-verify: true\ncontexts:\n- name: prod\n  context:\n    cluster: prod\n    user: test\nusers:\n- name: test\n  user:\n    token: fixture-token\n", server.URL)
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
 	require.NoError(t, runtime.Workspace.SetKubeconfigSearchPath(path, true))
-	originalPaths, err := runtime.Preferences.KubeconfigSearchPaths()
-	require.NoError(t, err)
-	require.Contains(t, originalPaths, path)
 	app := registry.Create(true)
 	result := runtime.Workspace.ApplyClusterWorkspace(backend.ClusterWorkspaceCommand{WindowID: app.Name(), UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: []string{path + ":prod"}})
 	require.Equal(t, []string{path + ":prod"}, result.State.SelectedKubeconfigs)
-	clusterID := runtime.Workspace.WindowClusterIDs(app.Name())[0]
+	return runtime, registry, bridge, path, app.Name()
+}
+
+func TestKubeconfigRemovalGuardsAnOrdinaryPeerThatFirstHydratesDuringApproval(t *testing.T) {
+	runtime, registry, bridge, path, source := clusterRemovalFixture(t)
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(source, 1))
+	peer := registry.Create(false).Name()
+	clusterID := runtime.Workspace.WindowClusterIDs(source)[0]
+	tab := validPanelGroupSnapshot().Tabs[0]
+	tab.ObjectRef.ClusterID = clusterID
+	var createErr, openErr error
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		if event == panelwindow.ClusterPanelCloseRequestedEventName {
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			createErr = runtime.DesktopShell.ExecuteApplicationMenuCommand(source, backend.ApplicationMenuCommandNewWindow)
+			require.NoError(t, registry.WithdrawRendererReady(peer, 1))
+			state := runtime.Workspace.GetClusterWorkspaceStateForWindow(peer)
+			require.Equal(t, []string{path + ":prod"}, state.SelectedKubeconfigs)
+			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(peer, 1))
+			_, openErr = registry.OpenPanelWorkspaceObject(peer, tab)
+			require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		}
+		return true
+	}
+	err := runtime.Workspace.SetKubeconfigSearchPath(path, false)
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+	require.ErrorAs(t, createErr, &conflict)
+	require.ErrorAs(t, openErr, &conflict)
+	require.ElementsMatch(t, []string{source, peer}, registry.lifecycle.Names())
+	paths, err := runtime.Preferences.KubeconfigSearchPaths()
+	require.NoError(t, err)
+	require.Contains(t, paths, path)
+	require.NoError(t, bridge.CreateWorkspaceWindow())
+	_, err = registry.OpenPanelWorkspaceObject(peer, tab)
+	require.NoError(t, err)
+
+	// The peer can now veto a retry to protect its newly opened panel.
+	var asked []string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		if event == panelwindow.ClusterPanelCloseRequestedEventName {
+			asked = append(asked, name)
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, name != peer))
+		}
+		return true
+	}
+	require.ErrorAs(t, runtime.Workspace.SetKubeconfigSearchPath(path, false), &conflict)
+	require.ElementsMatch(t, []string{source, peer}, asked)
+	require.Len(t, registry.workspace.Snapshot(clusterID).Panels, 1)
+}
+
+func TestClusterRemovalExcludesNewViewsUntilTheSettingsCommitFinishes(t *testing.T) {
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+	registry := NewRegistry(application.New(application.Options{}), backend)
+	registry.emitWindowEvent = func(string, string, any) bool { return true }
+	source := registry.Create(true).Name()
+	backend.windowClusters[source] = []string{"cluster-1", "healthy"}
+	move := panelwindow.ClusterTabTransferRequest{TransferID: "move", SourceWindowName: source, ClusterID: "cluster-1"}
 	snapshot := validPanelGroupSnapshot()
-	snapshot.SourceWindowName = app.Name()
+	snapshot.SourceWindowName = source
+	_, err := registry.OpenPanelWorkspaceObject(source, snapshot.Tabs[0])
+	require.NoError(t, err)
+	require.NoError(t, registry.workspace.WithClusterRemovalGuards(t.Context(), []string{"cluster-1"}, func() error {
+		var conflict panelwindow.WorkspaceConflict
+		require.ErrorAs(t, registry.CreateWorkspaceWindow(), &conflict)
+		require.ErrorAs(t, registry.RequestClusterTabTransfer(source, move), &conflict)
+		_, err := registry.BeginPanelWindowOpen(snapshot)
+		require.ErrorAs(t, err, &conflict)
+		require.NoError(t, registry.OpenClusterWindow(source, "healthy"))
+		return nil
+	}))
+	require.NoError(t, registry.CreateWorkspaceWindow())
+	require.NoError(t, registry.RequestClusterTabTransfer(source, move))
+	require.NoError(t, registry.FailClusterTabTransfer(source, move.TransferID))
+}
+
+func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
+	runtime, registry, _, path, source := clusterRemovalFixture(t)
+	originalPaths, err := runtime.Preferences.KubeconfigSearchPaths()
+	require.NoError(t, err)
+	require.Contains(t, originalPaths, path)
+	clusterID := runtime.Workspace.WindowClusterIDs(source)[0]
+	snapshot := validPanelGroupSnapshot()
+	snapshot.SourceWindowName = source
 	snapshot.ClusterID = clusterID
 	snapshot.Tabs[0].ObjectRef.ClusterID = clusterID
 	native := livePanelWindowForTabTransfer(t, registry.panels, snapshot)
@@ -48,7 +132,7 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 	require.NoError(t, registry.PublishPanelWindowGroup(native.WindowName, nativeGroup(snapshot)))
 	closed := make(chan string, 1)
 	registry.closeWindow = func(name string) bool { closed <- name; return true }
-	for _, name := range []string{app.Name(), native.WindowName} {
+	for _, name := range []string{source, native.WindowName} {
 		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 0))
 	}
 	var denied string
@@ -65,7 +149,7 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 		}
 		return true
 	}
-	for _, blocker := range []string{app.Name(), native.WindowName} {
+	for _, blocker := range []string{source, native.WindowName} {
 		denied, released = blocker, nil
 		err := runtime.Workspace.SetKubeconfigSearchPath(path, false)
 		require.Error(t, err)
@@ -76,7 +160,7 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 		require.NoError(t, json.Unmarshal(backend.MarshalBindingError(err), &status))
 		require.Equal(t, "Conflict", status.Reason)
 		require.True(t, status.Expected)
-		require.ElementsMatch(t, []string{app.Name(), native.WindowName}, released)
+		require.ElementsMatch(t, []string{source, native.WindowName}, released)
 		paths, err := runtime.Preferences.KubeconfigSearchPaths()
 		require.NoError(t, err)
 		require.Equal(t, originalPaths, paths)

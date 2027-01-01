@@ -102,25 +102,18 @@ func (a *WorkspaceCoordinator) ensureWorkspaceSelections(windowID string) {
 	if a.isWorkspaceWindowFn == nil || !a.isWorkspaceWindowFn(windowID) {
 		return
 	}
-	a.workspaceSelectionsMu.Lock()
-	defer a.workspaceSelectionsMu.Unlock()
-	a.ensureWorkspaceSelectionsLocked(windowID)
+	a.admitWorkspaceWindow(windowID)
 }
 
-// ensureWorkspaceSelectionsLocked gives a newly observed peer the current
-// process selection as its initial tab set. The caller must hold
-// workspaceSelectionsMu.
-func (a *WorkspaceCoordinator) ensureWorkspaceSelectionsLocked(windowID string) {
-	if a != nil && a.panelSelections[windowID] != "" {
-		return
-	}
+// The registry already knows the role at admission. Only a renderer read
+// needs to ask it whether this is an app window (ensureWorkspaceSelections).
+func (a *WorkspaceCoordinator) admitWorkspaceWindow(windowID string) {
 	if a == nil || windowID == "" {
 		return
 	}
-	if a.workspaceSelections == nil {
-		a.workspaceSelections = make(map[string][]string)
-	}
-	if _, exists := a.workspaceSelections[windowID]; exists {
+	a.workspaceSelectionsMu.Lock()
+	defer a.workspaceSelectionsMu.Unlock()
+	if _, exists := a.workspaceSelections[windowID]; exists || a.panelSelections[windowID] != "" {
 		return
 	}
 	a.setWorkspaceSelectionsLocked(windowID, a.GetSelectedKubeconfigs())

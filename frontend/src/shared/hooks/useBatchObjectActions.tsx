@@ -29,6 +29,7 @@ import {
   type ObjectActionPolicy,
   resolveObjectActionPolicy,
 } from '@shared/actions/objectActionPolicy';
+import { runningActionKey } from '@shared/actions/runningActionKey';
 import {
   CordonIcon,
   DeleteIcon,
@@ -55,7 +56,6 @@ import {
   missingPermissionChecks,
   nodeRemovalWarning,
   resolveObjectActionPermissions,
-  runningActionKey,
 } from '@shared/hooks/useObjectActionController';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

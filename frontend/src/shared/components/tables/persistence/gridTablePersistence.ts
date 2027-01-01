@@ -693,6 +693,16 @@ export const captureClusterTableState = async (
   return structuredClone(tableLayoutsForPrefix(prefix));
 };
 
+// An existing transfer target keeps its own layout. Publish even an empty
+// prefix to the window checkpoint without adopting it as a shared default.
+export async function checkpointClusterTableState(clusterId: string, signal: AbortSignal) {
+  await hydrateGridTablePersistence();
+  const prefix = await tableOwnerPrefix(clusterId);
+  if (!signal.aborted) {
+    changedLayout(prefix);
+  }
+}
+
 // A moved view restores only its renderer's cache. Persistence remains owned by
 // the ordinary table save path, and other open app views keep their own filters.
 export const restoreClusterTableState = async (

@@ -36,7 +36,10 @@ import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { testScope } from '@/test-utils/refreshScope';
 import { clusterReadiness } from './clusterReadiness';
 import { refreshOrchestrator } from './orchestrator';
-import { makeClusterEventsSnapshotPayload } from './refreshContractTestBuilders';
+import {
+  makeCatalogSnapshotPayload,
+  makeClusterEventsSnapshotPayload,
+} from './refreshContractTestBuilders';
 import { getScopedDomainState, setScopedDomainState } from './store';
 import { resourceStreamManager } from './streaming/resourceStreamManager';
 import type { RefreshDomain } from './types';
@@ -1064,6 +1067,194 @@ describe('live results follow snapshot leases', () => {
     expect(getScopedDomainState(domain, scope).version).toBeGreaterThan(resultVersion(baseInitial));
     releaseRefreshDomainLease({ domain, scope: page });
     releaseRefreshDomainLease({ domain, scope });
+  });
+
+  it('recovers an unanswered first page and a painted peer when Wails polls stall after ACK', async () => {
+    const peer = await leaseHealthyEvents('stalled-peer');
+    const page = { domain: 'object-yaml', scope: yamlScope('stalled-page') } as const;
+    markClusterReady('stalled-page');
+    app.snapshots.respond(({ signal }) => stalledRead(signal));
+    acquireRefreshDomainLease(page);
+    await settle();
+    app.streams.acknowledge(page.domain, page.scope);
+    app.streams.stall();
+    app.snapshots.clearReads();
+    let finish!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const abort = vi.fn();
+    app.snapshots.respond((request) => {
+      if (request.scope !== page.scope) {
+        return answerRead(request);
+      }
+      request.signal?.addEventListener('abort', abort);
+      return held;
+    });
+
+    await advance(45_000);
+    expect(reads()).toEqual([streamKey(page.domain, page.scope)]);
+    expect(resourceStreamManager.isHealthy(page.domain, page.scope)).toBe(false);
+    await advance(9_000);
+    expect(readsOf('cluster-events', peer)).toBe(3);
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    expect(abort).not.toHaveBeenCalled();
+    finish(snapshotResponse({ ...page, payload: {}, version: 42 }));
+    await settle();
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'ready',
+      version: 42,
+    });
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: peer });
+  });
+
+  it('coalesces changes during an oversized page GET and leaves the shared stream quiet after delivery', async () => {
+    const peer = await leaseHealthyEvents('small-peer');
+    const clusterId = 'oversized';
+    markClusterReady(clusterId);
+    const page = { domain: 'nodes', scope: testScope(clusterId, '?limit=500&sort=age') } as const;
+    app.streams.oversized(page.domain, page.scope);
+    let finish!: (response: Response) => void;
+    app.snapshots.respond(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+    );
+    acquireRefreshDomainLease(page);
+    await settle();
+    expect(reads()).toEqual([streamKey(page.domain, page.scope)]);
+    expect(resourceStreamManager.pendingResults(clusterId)).toBe(1);
+    for (let i = 0; i < 3; i++) {
+      app.streams.ring(page.domain, page.scope, 'object', String(i));
+    }
+    await settle();
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    app.snapshots.respond(() => snapshotResponse({ ...page, payload: {}, version: 22 }));
+    finish(snapshotResponse({ ...page, payload: {}, version: 21 }));
+    await advance(60_000);
+    expect(readsOf(page.domain, page.scope)).toBe(2);
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'ready',
+      version: 22,
+    });
+    expect(resourceStreamManager.pendingResults(clusterId)).toBe(0);
+    expect(readsOf('cluster-events', peer)).toBe(0);
+    expect(app.streams.requests()).toHaveLength(2);
+    expect(app.streams.active()).toHaveLength(2);
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: peer });
+  });
+
+  it('cancels an oversized read on hide, settles denial, and awaits the one fresh manual replacement', async () => {
+    const clusterId = 'oversized-access';
+    markClusterReady(clusterId);
+    const page = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    app.streams.oversized(page.domain, page.scope);
+    const abort = vi.fn();
+    app.snapshots.respond(({ signal }) => {
+      signal?.addEventListener('abort', abort);
+      return stalledRead(signal);
+    });
+    acquireRefreshDomainLease(page);
+    await settle();
+    eventBus.emit('app:visibility-hidden');
+    expect(abort).toHaveBeenCalledOnce();
+    await advance(60_000);
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('Forbidden')));
+    eventBus.emit('app:visibility-visible');
+    await advance(60_000);
+    expect(getScopedDomainState(page.domain, page.scope).permissionDenied).toBe(true);
+    expect(readsOf(page.domain, page.scope)).toBe(2);
+    expect(app.streams.active()).toEqual([]);
+
+    let finish!: (response: Response) => void;
+    let manual: SnapshotRequest | undefined;
+    app.snapshots.respond(
+      (request) =>
+        new Promise<Response>((resolve) => {
+          manual = request;
+          finish = resolve;
+        })
+    );
+    const done = vi.fn();
+    void requestRefreshDomain({ ...page, reason: 'user' }).then(done);
+    await settle();
+    expect(done).not.toHaveBeenCalled();
+    expect(manual?.fresh).toBe(true);
+    const renewal = app.streams.requests().find((frame) => frame.fresh);
+    expect(manual?.headers.get('X-Correlation-ID')).toBe(renewal?.correlationId);
+    finish(snapshotResponse({ ...page, payload: {}, version: 42 }));
+    await settle();
+    expect(done).toHaveBeenCalledOnce();
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'ready',
+      version: 42,
+    });
+    expect(
+      app.snapshots.requests().filter((r) => r === 'POST /api/v2/refresh/object-yaml')
+    ).toHaveLength(1);
+    releaseRefreshDomainLease(page);
+  });
+
+  it('retires a slow oversized GET and its trailing change before the next generation attaches', async () => {
+    const clusterId = 'large-reattach';
+    markClusterReady(clusterId);
+    const page = { domain: 'nodes', scope: testScope(clusterId, '?limit=500') } as const;
+    app.streams.oversized(page.domain, page.scope);
+    const abort = vi.fn();
+    let finish!: (response: Response) => void;
+    app.snapshots.respond(
+      ({ signal }) =>
+        new Promise<Response>((resolve) => {
+          signal?.addEventListener('abort', abort);
+          finish = resolve;
+        })
+    );
+    acquireRefreshDomainLease(page);
+    await settle();
+    app.streams.ring(page.domain, page.scope, 'object', 'change');
+    await settle();
+    app.streams.retire(page.domain, page.scope);
+    expect(abort).toHaveBeenCalledOnce();
+    app.snapshots.respond(() => snapshotResponse({ ...page, payload: {}, version: 2 }));
+    await advance(1_000);
+    finish(snapshotResponse({ ...page, payload: {}, version: 1 }));
+    await settle();
+    expect(getScopedDomainState(page.domain, page.scope).version).toBe(2);
+    expect(readsOf(page.domain, page.scope)).toBe(2);
+    releaseRefreshDomainLease(page);
+  });
+
+  it('retries a failed oversized catalog at its domain interval and a partial page after one second', async () => {
+    const clusterId = 'oversized-catalog';
+    markClusterReady(clusterId);
+    const page = { domain: 'catalog', scope: testScope(clusterId, 'limit=500') } as const;
+    app.streams.oversized(page.domain, page.scope);
+    app.snapshots.respond(() => statusResponse(makeErrorStatus('InternalError')));
+    acquireRefreshDomainLease(page);
+    await settle();
+    expect(getScopedDomainState(page.domain, page.scope).status).toBe('error');
+    expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
+    let version = 0;
+    app.snapshots.respond(() =>
+      snapshotResponse({
+        ...page,
+        version: ++version,
+        payload: makeCatalogSnapshotPayload({ clusterId, loading: version === 1 }),
+      })
+    );
+    await advance(14_999);
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    await advance(1);
+    expect(getScopedDomainState(page.domain, page.scope).data?.loading).toBe(true);
+    await advance(1000);
+    expect(getScopedDomainState(page.domain, page.scope).data?.loading).toBe(false);
+    await advance(60_000);
+    expect(readsOf(page.domain, page.scope)).toBe(3);
+    releaseRefreshDomainLease(page);
   });
 
   it('loads a new view over HTTP during an outage and replaces it on reconnection', async () => {

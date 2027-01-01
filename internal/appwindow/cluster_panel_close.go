@@ -111,6 +111,8 @@ func (r *Registry) clusterCloseWindows(caller, clusterID string) []string {
 func (r *Registry) beginClusterPanelClose(caller, clusterID string, revoke context.CancelCauseFunc) (*clusterPanelClose, error) {
 	r.workspaceMu.Lock()
 	defer r.workspaceMu.Unlock()
+	r.admissionMu.Lock()
+	defer r.admissionMu.Unlock()
 	if err := r.validateClusterPanelClose(caller, clusterID); err != nil {
 		return nil, err
 	}

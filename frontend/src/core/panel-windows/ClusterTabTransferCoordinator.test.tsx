@@ -23,8 +23,10 @@ import {
   computeClusterHash,
   loadPersistedState,
   registerPendingGridTableSave,
+  resetGridTablePersistenceCacheForTesting,
   savePersistedState,
 } from '@/shared/components/tables/persistence/gridTablePersistence';
+import { useGridTablePersistence } from '@/shared/components/tables/persistence/useGridTablePersistence';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -114,11 +116,11 @@ const insertTarget = (
 const windowFrozen = () =>
   view.container.querySelector('.panel-lifecycle-surface')?.hasAttribute('inert') ?? false;
 
-const podsTableKey = async () =>
+const tableKey = async (viewId = 'namespace-pods') =>
   requireValue(
     buildGridTableStorageKey({
       clusterHash: await computeClusterHash(production.clusterId),
-      viewId: 'namespace-pods',
+      viewId,
     }),
     'table identity'
   );
@@ -196,7 +198,7 @@ it('waits for the source window’s debounced layout before handing the cluster 
   await start();
   await act(async () => app.events.emit('settings:views-reset', 1));
   await app.settle();
-  const key = await podsTableKey();
+  const key = await tableKey();
   const unregister = registerPendingGridTableSave(key, () =>
     savePersistedState(key, { version: 3, pageSize: 75 })
   );
@@ -236,7 +238,7 @@ it.each([
   'refuses the %s handoff if a newer layout fails during a successful retry',
   async (_role, begin) => {
     await start({ openApi: false });
-    const key = await podsTableKey();
+    const key = await tableKey();
     const rejected = new Error('layout rejected');
     const rejectLayout = () =>
       app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
@@ -312,6 +314,78 @@ it('reuses existing destination navigation and acknowledges only after publicati
   expect(workspaceViews.getNavigation(production.clusterId)).toEqual(before);
   expect(view.owners().namespace.selectedNamespace).not.toBe('payments');
 });
+
+it.each(['empty', 'ascending', 'reset'] as const)(
+  'recovers the existing destination’s untouched %s layout after a peer changes shared defaults',
+  async (initial) => {
+    let table: ReturnType<typeof useGridTablePersistence> | undefined;
+    function Nodes() {
+      table = useGridTablePersistence({
+        clusterIdentity: production.clusterId,
+        viewId: 'cluster-nodes',
+        isNamespaceScoped: false,
+        columns: [{ key: 'name', header: 'Name', sortable: true, render: () => null }],
+      });
+      return null;
+    }
+    const original = initial === 'empty' ? undefined : 'asc';
+    let shared = original;
+    app.backend.answer('GetGridTablePersistence', async () => {
+      const key = await tableKey('cluster-nodes');
+      return shared ? { [key]: { version: 3, sort: { key: 'name', direction: shared } } } : {};
+    });
+    await start({ openApi: false, extra: <Nodes /> });
+    const key = await tableKey('cluster-nodes');
+    expect(table?.hydrated).toBe(true);
+    expect(table?.sortConfig?.direction).toBe(original);
+    shared = 'desc';
+    const save = app.backend.hold('ApplyWorkspaceCommand');
+    const tableRevision = initial === 'reset' ? 1 : 0;
+    const transfer = {
+      request: targetRequest(),
+      snapshot: { ...snapshot({ [key]: { version: 3, pageSize: 75 } }), tableRevision },
+      groups: [],
+      targetAlreadyOpen: true,
+    };
+    await emit('cluster-tab-transfer:insert', transfer);
+    const early = app.backend.calls('AcknowledgeClusterTabTransfer').length;
+    const checkpoint = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .filter(([, edit]) => edit.tables)
+      .pop()?.[1];
+    await act(async () => save());
+    await app.settle();
+    expect(early).toBe(0);
+    expect(checkpoint?.tableRevision).toBe(tableRevision);
+    expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([
+      [app.windowName, 'move-1'],
+    ]);
+    await emit('cluster-tab-transfer:committed', transfer);
+    view.unmount();
+    resetGridTablePersistenceCacheForTesting();
+    const tables = checkpoint?.tables;
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: {
+          revision: 2,
+          clusterIds: [production.clusterId],
+          panels: [],
+          tables,
+          tableRevision,
+        },
+      },
+    }));
+    await app.mountApp(<Nodes />);
+    expect(table?.hydrated).toBe(true);
+    expect(table?.sortConfig?.direction).toBe(initial === 'reset' ? undefined : original);
+    expect(loadPersistedState(key)?.pageSize).toBeUndefined();
+    expect(app.backend.calls('SetGridTablePersistence')).toHaveLength(0);
+    expect(app.backend.calls('DeleteGridTablePersistence')).toHaveLength(0);
+  }
+);
 
 it.each([
   ['source', requestSource, sourceRequest],
@@ -426,7 +500,7 @@ it.each(['normal', 'reset before insert', 'reset during admission'])(
     production = app.cluster({ name: 'dev', context: 'incoming' });
     app.namespaces(production, ['payments']);
     app.startScreen(production);
-    const key = await podsTableKey();
+    const key = await tableKey();
     const tables = { [key]: { version: 3, pageSize: 75 } };
     const admit = app.backend.hold('GetClusterWorkspaceStateForWindow');
     const reset = async () => {
@@ -494,7 +568,7 @@ it.each(['cancel', 'reset then cancel'])(
     production = app.cluster({ name: 'dev', context: 'incoming' });
     app.namespaces(production, ['payments']);
     app.startScreen(production);
-    const key = await podsTableKey();
+    const key = await tableKey();
     await act(async () => savePersistedState(key, { version: 3, pageSize: 25 }));
     await app.settle();
     const acknowledge = app.backend.hold('AcknowledgeClusterTabTransfer');

@@ -168,7 +168,7 @@ func TestServiceBuildCarriesResourceReadinessAndInvalidatesItsCacheIdentity(t *t
 	hub.setReadiness(key, refresh.ResourceReadinessDegraded)
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil).
 		WithFeedHub(hub).
-		WithDomainReadiness(map[string][]string{"demo-readiness": {key}})
+		WithDomainReadiness(map[string]DomainReadiness{"demo-readiness": {Blocking: []string{key}, Reported: []string{key}}})
 
 	first, err := service.Build(context.Background(), "demo-readiness", "cluster-a|")
 	require.NoError(t, err)
@@ -599,9 +599,9 @@ func TestServiceBuildGatesOnDeclaredDomainResources(t *testing.T) {
 	// consult it.
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil).
 		WithFeedHub(hub).
-		WithDomainReadiness(map[string][]string{
-			"nodes":   {"core/nodes"},
-			"pods":    {"core/pods"},
+		WithDomainReadiness(map[string]DomainReadiness{
+			"nodes":   {Blocking: []string{"core/nodes"}},
+			"pods":    {Blocking: []string{"core/pods"}},
 			"catalog": {},
 		})
 	service.syncTimeout = 50 * time.Millisecond
@@ -636,7 +636,7 @@ func TestServiceBuildUnmappedDomainKeepsFactoryWideGate(t *testing.T) {
 	hub := &fakeFeedHub{}
 	service := NewServiceWithPermissions(reg, nil, testClusterMeta(), nil).
 		WithFeedHub(hub).
-		WithDomainReadiness(map[string][]string{"nodes": {"core/nodes"}})
+		WithDomainReadiness(map[string]DomainReadiness{"nodes": {Blocking: []string{"core/nodes"}}})
 	service.syncTimeout = 50 * time.Millisecond
 
 	// Domains without a readiness declaration keep today's conservative

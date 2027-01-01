@@ -74,11 +74,11 @@ function View<P extends object>({
   source,
   viewProps,
   fallback,
-}: {
+}: Readonly<{
   source: ReturnType<typeof viewSource<P>>;
   viewProps: P;
   fallback: ReactNode;
-}) {
+}>) {
   const result = useSyncExternalStore(source.subscribe, source.snapshot);
   if (!result) {
     return fallback;

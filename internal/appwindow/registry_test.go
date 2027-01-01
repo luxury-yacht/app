@@ -59,6 +59,8 @@ func (b *recordingLifecycleBackend) WindowRuntimeReady(windowName string, _ bool
 	return true
 }
 
+func (*recordingLifecycleBackend) AdmitWorkspaceWindow(string) {}
+
 func (b *recordingLifecycleBackend) ReleaseWorkspaceWindow(windowID string) {
 	b.releasedWindow = windowID
 	b.released = append(b.released, windowID)
@@ -346,6 +348,7 @@ func TestRegistryCreatesPeersFromTheMostRecentWindowGeometry(t *testing.T) {
 	}
 	var createdOptions application.WebviewWindowOptions
 	registry := &Registry{
+		backend:   &recordingLifecycleBackend{},
 		lifecycle: lifecycle,
 		newWindow: func(options application.WebviewWindowOptions) *application.WebviewWindow {
 			createdOptions = options
@@ -385,6 +388,7 @@ func TestRegistryKeepsCascadedPeersOnTheSourceScreen(t *testing.T) {
 	}
 	var createdOptions application.WebviewWindowOptions
 	registry := &Registry{
+		backend:   &recordingLifecycleBackend{},
 		lifecycle: lifecycle,
 		newWindow: func(options application.WebviewWindowOptions) *application.WebviewWindow {
 			createdOptions = options

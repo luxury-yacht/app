@@ -3,15 +3,54 @@ package system
 import (
 	"strconv"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/luxury-yacht/app/backend/kind/kindregistry"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
+
+// Let the page serve before its optional HPA join. An empty first LIST
+// still has to clear the scale guard for this namespace.
+func TestWorkloadsObserveAnEmptyDelayedAutoscalerPartition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newIngestHarness(t, "team-a")
+		for _, descriptor := range kindregistry.All {
+			gvr := descriptor.Identity.GVR()
+			if store := h.subsystem.IngestManager.StoreFor(gvr); store != nil && gvr != snapshot.HPAGVR {
+				store.MarkPartitionSynced("team-a")
+			}
+		}
+		require.NoError(t, h.store(t, deploymentGVR).Add(teamDeployment("web")))
+		sub, err := h.subsystem.ResourceStream.WatchQuery(t.Context(), h.subsystem.SnapshotService, "namespace-workloads", "c1|namespace:team-a")
+		require.NoError(t, err)
+		defer sub.Cancel()
+		read := func() *bool {
+			t.Helper()
+			select {
+			case msg := <-sub.Updates:
+				require.NotNil(t, msg.Result)
+				page := msg.Result.Payload.(snapshot.NamespaceWorkloadsSnapshot)
+				require.Len(t, page.Rows, 1)
+				return page.Rows[0].HPAManaged
+			case <-time.After(6 * time.Second):
+				t.Fatal("missing updated HPA management status")
+				return nil
+			}
+		}
+		require.Nil(t, read())
+		require.NoError(t, h.store(t, snapshot.HPAGVR).PartitionView("team-a").Replace(nil, "2"))
+		managed := read()
+		require.NotNil(t, managed)
+		require.False(t, *managed)
+	})
+}
 
 // An HPA move changes two workloads. A second HPA keeps the old target
 // managed until the last controller is gone, even across a resumed watch.

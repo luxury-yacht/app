@@ -39,6 +39,16 @@ func (a AllowedResources) AllowsInNamespace(group, resource, namespace string) b
 	return a[key] && (!a[key+"@"] || namespace != "" && a[key+"@"+namespace])
 }
 
+// AllowsWatchInNamespace is the additional grant for a domain with an
+// optional reflector. Its independent keys also partition cached results.
+func (a AllowedResources) AllowsWatchInNamespace(group, resource, namespace string) bool {
+	key := permissions.RequirementKey(permissions.WatchRequirement(group, resource))
+	if a[key+"@"] {
+		key += "@" + namespace
+	}
+	return a.AllowsInNamespace(group, resource, namespace) && a[key]
+}
+
 // ScopedNamespaces includes failed reviews and denials. A cluster-wide
 // source has no namespace partitions.
 func (a AllowedResources) ScopedNamespaces(group, resource string) []string {
@@ -252,12 +262,28 @@ func reviewSources(ctx context.Context, checker *permissions.Checker, policy Pol
 			grants := make(AllowedResources)
 			allowed, err := grants.check(ctx, checker, req, policy.Partitions)
 			grants[permissions.ResourceKey(req.Group, req.Resource)] = allowed
+			if policy.OptionalWatch && allowed {
+				grants.checkWatch(ctx, checker, req)
+			}
 			results[i] = resourceReview{grants, allowed, err}
 			return nil
 		})
 	}
 	group.Wait()
 	return results
+}
+
+// Keep the LIST permission when WATCH is denied or unavailable. A failed
+// WATCH review must never admit a retained row.
+func (a AllowedResources) checkWatch(ctx context.Context, checker *permissions.Checker, req permissions.ResourceRequirement) {
+	key := permissions.RequirementKey(permissions.WatchRequirement(req.Group, req.Resource))
+	parts, _ := checker.ScopedRead(ctx, req.Group, req.Resource, permissions.PartitionWatch)
+	if parts != nil {
+		a.recordPartitions(key, parts)
+		return
+	}
+	watch, err := checker.ConfirmInNamespace(ctx, req.Group, req.Resource, "watch", "")
+	a[key] = err == nil && watch.Allowed
 }
 
 func runtimePolicyAllows(ctx context.Context, checker *permissions.Checker, policy Policy) (AllowedResources, bool, error) {

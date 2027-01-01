@@ -16,6 +16,7 @@ import {
   runNodeCordon,
   runNodeUncordon,
 } from '@shared/actions/objectActionClient';
+import { runningActionKey } from '@shared/actions/runningActionKey';
 import ConfirmationModal from '@shared/components/modals/ConfirmationModal';
 import DrainNodeModal from '@shared/components/modals/DrainNodeModal';
 import {
@@ -37,7 +38,6 @@ import {
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import { type DomainSnapshotState, useRefreshScopedDomainEntries } from '@/core/refresh/store';
 import type { NodeMaintenanceDrainJob, NodeMaintenanceSnapshotPayload } from '@/core/refresh/types';
-import { buildCanonicalObjectRowKey } from '@/shared/utils/objectIdentity';
 import { compareUtf16Strings } from '@/shared/utils/sort';
 import { errorHandler } from '@/utils/errorHandler';
 
@@ -52,7 +52,7 @@ export interface NodeActionTarget {
 const NODE_IDENTITY = { group: '', version: 'v1', kind: 'Node' };
 
 const nodeKey = (target: NodeActionTarget): string =>
-  `cordon:${buildCanonicalObjectRowKey({ ...target, ...NODE_IDENTITY, namespace: '' })}`;
+  runningActionKey('cordon', { ...target, ...NODE_IDENTITY, namespace: '' });
 
 type NodeMaintenanceSnapshotState = DomainSnapshotState<NodeMaintenanceSnapshotPayload>;
 

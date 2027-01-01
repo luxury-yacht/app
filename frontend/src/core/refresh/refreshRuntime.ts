@@ -1,15 +1,14 @@
 import type { RefreshIntent } from './refreshIntent';
-import type { RefreshDomain } from './types';
+import type { DomainSnapshotState } from './store';
+import type { DomainPayloadMap, RefreshDomain } from './types';
 
 export type InFlightRequest = {
   controller: AbortController;
   // Kept so a foreground activation that aborts this fetch can replay it with
   // its original intent once the cluster serves again.
   intent: RefreshIntent;
-  coalesce?: boolean;
   requestId: number;
   cleanup?: () => void;
-  completion?: Promise<void>;
   contextVersion: number;
   domain: RefreshDomain;
   scope: string;
@@ -104,7 +103,6 @@ export const transitionScopedActivationState = (
 // Reads held until the scope's cluster serves. Merged requests keep every
 // intent, so the replay can apply the pause rule to each.
 export type PendingClusterReadinessRequest = {
-  coalesce?: boolean;
   domain: RefreshDomain;
   scope: string;
   intents: readonly RefreshIntent[];
@@ -129,7 +127,6 @@ export const transitionScopedReadinessState = (
         status: 'waiting',
         request: {
           ...state.request,
-          ...(state.request.coalesce || event.request.coalesce ? { coalesce: true } : {}),
           intents: Array.from(new Set([...state.request.intents, ...event.request.intents])),
         },
       };
@@ -398,9 +395,46 @@ export type RuntimeScopeStateChange = {
 export class ClusterRefreshRuntime {
   readonly clusterId: string;
   private readonly scopedStates = new Map<string, ScopedRefreshState>();
+  private readonly queries = new Map<
+    string,
+    {
+      controller: AbortController;
+      result: Promise<DomainSnapshotState<unknown>>;
+    }
+  >();
   private authState: ClusterAuthState = { status: 'available' };
   constructor(clusterId: string) {
     this.clusterId = clusterId;
+  }
+
+  // Finite reads share only an outstanding GET at this exact address.
+  // The mounted view can subscribe, refresh or go away independently.
+  readQuery<K extends RefreshDomain>(
+    domain: K,
+    scope: string,
+    read: (signal: AbortSignal) => Promise<DomainSnapshotState<DomainPayloadMap[K]>>
+  ): Promise<DomainSnapshotState<DomainPayloadMap[K]>> {
+    const key = makeInFlightKey(domain, scope);
+    const pending = this.queries.get(key);
+    if (pending) {
+      // The domain in the key fixes the payload type.
+      return pending.result as Promise<DomainSnapshotState<DomainPayloadMap[K]>>;
+    }
+    const controller = new AbortController();
+    const result = read(controller.signal).finally(() => {
+      if (this.queries.get(key)?.controller === controller) {
+        this.queries.delete(key);
+      }
+    });
+    this.queries.set(key, { controller, result });
+    return result;
+  }
+
+  cancelQueries(): void {
+    for (const { controller } of this.queries.values()) {
+      controller.abort();
+    }
+    this.queries.clear();
   }
 
   private getScopeState(domain: RefreshDomain, scope: string): ScopedRefreshState {
@@ -869,6 +903,7 @@ export class ClusterRefreshRuntime {
   }
 
   resetAllState(): void {
+    this.cancelQueries();
     for (const state of this.scopedStates.values()) {
       clearTimeout(state.catalogWarmup);
     }

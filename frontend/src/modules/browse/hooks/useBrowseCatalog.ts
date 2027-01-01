@@ -973,6 +973,11 @@ export function useBrowseCatalog({
       if (!payload) {
         throw new Error(`Catalog export failed: page ${page + 1} returned no data`);
       }
+      if (isCatalogLoading(payload)) {
+        throw new Error(
+          `Catalog export failed on page ${page + 1}. Wait for discovery to finish and try again.`
+        );
+      }
       const applied = applyCatalogPage(payload);
       // The RAW per-source clock, never the scope-folded token (differs per
       // export page by construction) — see the walk's drift guard.

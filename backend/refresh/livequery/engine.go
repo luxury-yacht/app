@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
 )
@@ -100,7 +101,7 @@ func (e *Engine) Observe(key Key, delivery Delivery) *Observation {
 	obs := &Observation{delivery: delivery, Key: key, interval: cadence(key.Domain)}
 	e.active[key] = obs
 	if obs.interval > 0 {
-		e.schedule(obs)
+		e.schedule(obs, obs.interval)
 	}
 	return obs
 }
@@ -122,8 +123,28 @@ func (e *Engine) Release(key Key) {
 	}
 }
 
-func (e *Engine) schedule(obs *Observation) {
-	obs.timer = obs.delivery.After(obs.interval, func() {
+// A source with no change signal can request one more read at the
+// domain's cadence. The replacement decides whether to request another.
+func needsRecheck(value *refresh.Snapshot, err error) bool {
+	if err != nil || value == nil {
+		return false
+	}
+	source, ok := value.Payload.(interface{ NeedsRecheck() bool })
+	return ok && source.NeedsRecheck()
+}
+
+func (e *Engine) scheduleRecheckLocked(obs *Observation, needed bool) {
+	if !needed || obs.timer != nil {
+		return
+	}
+	policy, ok := domain.LookupPolicy(obs.Key.Domain)
+	if ok && policy.Timing.Interval > 0 {
+		e.schedule(obs, time.Duration(policy.Timing.Interval)*time.Millisecond)
+	}
+}
+
+func (e *Engine) schedule(obs *Observation, delay time.Duration) {
+	obs.timer = obs.delivery.After(delay, func() {
 		e.mu.Lock()
 		if e.active[obs.Key] != obs {
 			e.mu.Unlock()
@@ -132,7 +153,10 @@ func (e *Engine) schedule(obs *Observation) {
 		// The first read might have finished just before its TTL. A new
 		// period advances this selector only, fencing the previous flight.
 		obs.period++
-		e.schedule(obs)
+		obs.timer = nil
+		if obs.interval > 0 {
+			e.schedule(obs, obs.interval)
+		}
 		e.mu.Unlock()
 		// Release can race this call. The recipient checks the observation
 		// identity under its own lock before publishing.

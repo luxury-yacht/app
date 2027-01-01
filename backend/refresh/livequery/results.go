@@ -131,7 +131,7 @@ func (e *Engine) Read(ctx context.Context, r Request, ttl time.Duration, build f
 		if work.Err() != nil {
 			return nil, work.Err()
 		}
-		return value, e.settled(plan.version, err)
+		return value, e.settled(plan.version, value, err)
 	})
 	defer e.flights.leave(plan, flight)
 	select {

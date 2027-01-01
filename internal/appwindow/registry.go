@@ -18,6 +18,7 @@ import (
 type lifecycleBackend interface {
 	CloseClusterView(string, string) error
 	WindowRuntimeReady(windowName string, restoreGeometry bool) bool
+	AdmitWorkspaceWindow(windowID string)
 	ReleaseWorkspaceWindow(windowID string)
 	PrepareQuitFromWindow(windowName string) bool
 	SaveWorkspaceWindowGeometry(string)
@@ -39,7 +40,7 @@ type lifecycleBackend interface {
 type Registry struct {
 	namedWorkspaceOperation sync.Mutex
 	namedWorkspaceSwitch    sync.Mutex
-	// admissionMu orders new windows against a workspace switch. See admitWindow.
+	// admissionMu orders new windows against workspace switches and cluster removals.
 	admissionMu            sync.Mutex
 	workspaceCaptureMu     sync.Mutex
 	workspaceCapture       *namedWorkspaceCapture
@@ -472,36 +473,37 @@ func (r *Registry) CreateWorkspaceWindow() error {
 }
 
 func (r *Registry) create(restoreGeometry bool) (*application.WebviewWindow, error) {
-	// A new peer takes the process's cluster selection, which a workspace switch
-	// is in the middle of replacing.
 	var sourceName, name string
-	if !r.admitWindow(false, func() {
+	if err := r.admitWindow("", func() {
 		sourceName = r.lifecycle.MostRecent()
 		name = r.lifecycle.Add()
-	}) {
-		return nil, panelwindow.ErrWorkspaceSwitching
+		r.backend.AdmitWorkspaceWindow(name)
+	}); err != nil {
+		return nil, err
 	}
 	window := r.newWindow(r.optionsForPeer(name, sourceName, restoreGeometry))
 	if window == nil {
 		r.lifecycle.BeginClose(name)
+		r.backend.ReleaseWorkspaceWindow(name)
 		return nil, fmt.Errorf("could not create app window %q", name)
 	}
 	r.registerLifecycleHooks(window, name, restoreGeometry)
 	return window, nil
 }
 
-// admitWindow registers a new window by running add, unless a workspace switch
-// is replacing the windows. The switch takes the same lock to confirm which
-// windows exist before it closes them, so a window is either one it saw or one
-// it refused.
-func (r *Registry) admitWindow(transfer bool, add func()) bool {
+// An ordinary peer inherits the whole selection. A transfer brings only its
+// own cluster. Both register under the lock that protects the guard snapshot.
+func (r *Registry) admitWindow(transferClusterID string, add func()) error {
 	r.admissionMu.Lock()
 	defer r.admissionMu.Unlock()
-	if restore := r.activeRestore.Load(); restore != nil && (!transfer || !restore.presented.Load()) {
-		return false
+	if restore := r.activeRestore.Load(); restore != nil && (transferClusterID == "" || !restore.presented.Load()) {
+		return panelwindow.ErrWorkspaceSwitching
+	}
+	if err := r.validateClusterWindowOpen(transferClusterID); err != nil {
+		return err
 	}
 	add()
-	return true
+	return nil
 }
 
 func (r *Registry) replacingWorkspaceLayout() bool {

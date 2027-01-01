@@ -1,10 +1,16 @@
 package streammux
 
 import (
+	"errors"
+	"sync/atomic"
+
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 )
+
+// ErrFrameTooLarge means no bytes were queued and the connection remains usable.
+var ErrFrameTooLarge = errors.New("stream frame too large")
 
 // MessageType represents the message type used for stream requests and updates.
 type MessageType string
@@ -79,6 +85,7 @@ type ServerMessage struct {
 	CorrelationID   string                     `json:"correlationId,omitempty"`
 	QueryID         string                     `json:"queryId,omitempty"`
 	Result          *refresh.Snapshot          `json:"result,omitempty"`
+	ReadSnapshot    bool                       `json:"readSnapshot,omitempty"`
 	Type            MessageType                `json:"type"`
 	ClusterID       string                     `json:"clusterId,omitempty"`
 	ClusterName     string                     `json:"clusterName,omitempty"`
@@ -101,4 +108,9 @@ type Subscription struct {
 	Updates <-chan ServerMessage
 	Drops   <-chan DropReason
 	Cancel  func()
+	finite  atomic.Bool
 }
+
+// NeedsFiniteRead stays true for this watch after the transport refuses a page.
+// The selector stays observed, but only the snapshot endpoint builds new pages.
+func (s *Subscription) NeedsFiniteRead() bool { return s.finite.Load() }

@@ -164,6 +164,9 @@ func (r *Registry) OpenPanelWorkspaceObject(windowName string, tab panelwindow.T
 	if !reservation.Live() || !r.windowHasCluster(windowName, tab.ClusterID()) {
 		return panelwindow.PanelOpenResult{}, fmt.Errorf("panel source no longer displays the cluster")
 	}
+	if err := r.validateClusterWindowOpen(tab.ClusterID()); err != nil {
+		return panelwindow.PanelOpenResult{}, err
+	}
 	location := panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: windowName, GroupID: "right", Active: true}
 	if descriptor, err := r.panels.Descriptor(windowName); err == nil {
 		location.Kind = panelwindow.PanelLocationWindow

@@ -236,6 +236,9 @@ it('reuses a recent report and reconciles a stale report without clearing its ro
 });
 
 it('coalesces node and scheduled pod signals into one recalculation a minute after the last check', async () => {
+  // Advance the heartbeat and its deadline with the report clock, without
+  // running fifteen minutes of unrelated periodic subscriptions in the shell.
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const cluster = app.cluster({ name: 'dev', context: 'aws' });
   app.namespaces(cluster, ['apps']);
   app.startScreen(cluster);
@@ -255,6 +258,9 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
   await view.goTo({ clusterView: 'cost-namespaces' });
   const scope = buildClusterRefreshScope('nodes', cluster.clusterId);
   expect(app.streams.active()).toContain(`nodes ${scope}`);
+  const nodeObservers = () =>
+    app.streams.requests().filter((watch) => watch.scope === scope && watch.changesOnly);
+  expect(nodeObservers()).toHaveLength(1);
   const reads = () => app.backend.calls('GetClusterCostReport').length;
   const initialReads = reads();
   const ring = async (clock: 'object' | 'metric', version: string) => {
@@ -271,9 +277,6 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
     await app.settle();
   };
 
-  // Advance the price report's retry timers without simulating fifteen
-  // minutes of unrelated periodic subscriptions in the shell.
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   await ring('metric', 'metrics-1');
   await ring('object', 'scheduled-pod-change');
   await ring('object', 'node-change');
@@ -282,6 +285,7 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
   await elapse(60_000);
   expect(reads()).toBe(initialReads + 1);
   await elapse(60_000);
+  expect(nodeObservers()).toHaveLength(1);
   expect(reads()).toBe(initialReads + 1);
 
   await view.goTo({ clusterView: 'namespaces' });
@@ -296,6 +300,32 @@ it('coalesces node and scheduled pod signals into one recalculation a minute aft
   expect(reads()).toBe(initialReads + 2);
   await elapse(1);
   expect(reads()).toBe(initialReads + 3);
+});
+
+it('reconciles Cost once after a silent stream outage without polling node pages', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const cluster = app.cluster({ name: 'dev', context: 'aws' });
+  app.namespaces(cluster, ['apps']);
+  app.startScreen(cluster);
+  app.backend.answer('GetClusterCostReport', () => appsReport(cluster, 2));
+  const view = await app.mountApp();
+  await view.goTo({ clusterView: 'cost-namespaces' });
+  const reads = () => app.backend.calls('GetClusterCostReport').length;
+  const initialReads = reads();
+  app.snapshots.clearReads();
+  app.streams.stall();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(120_000);
+  });
+  expect(reads()).toBe(initialReads);
+  expect(app.snapshots.reads('nodes')).toHaveLength(0);
+
+  await act(async () => {
+    app.streams.disconnect();
+    await vi.advanceTimersByTimeAsync(120_000);
+  });
+  expect(reads()).toBe(initialReads + 1);
+  expect(app.snapshots.reads('nodes')).toHaveLength(0);
 });
 
 it('does not watch cluster changes when no node can be priced', async () => {

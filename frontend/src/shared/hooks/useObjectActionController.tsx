@@ -33,7 +33,6 @@ import {
   buildPodExecPermissionDescriptors,
   buildViewLogsPermissionDescriptor,
   OBJECT_ACTION_IDS,
-  type ObjectActionId,
   type ObjectActionIdentitySource,
   objectActionPermissionStatus,
 } from '@shared/actions/objectActionContract';
@@ -42,6 +41,7 @@ import type {
   ObjectActionPermissionStatuses,
   PermissionStatus,
 } from '@shared/actions/objectActionPolicy';
+import { runningActionKey } from '@shared/actions/runningActionKey';
 import type { ContextMenuItem } from '@shared/components/ContextMenu';
 import ConfirmationModal, {
   type ConfirmationModalTargetDetail,
@@ -558,11 +558,6 @@ const executeObjectAction = async ({
   }
 };
 
-export const runningActionKey = (
-  action: ConfirmedAction | ObjectActionId,
-  object: ObjectActionData
-): string => `${action}:${buildCanonicalObjectRowKey(object)}`;
-
 /** Closes the dialog of a finished action, unless it now asks about another object. */
 const closeDialogFor =
   <T,>(object: ObjectActionData, objectOf: (target: T) => ObjectActionData) =>
@@ -643,14 +638,16 @@ const buildDefaultActionHandlers = (
     onSuspendToggle: () => {
       const isSuspended = object.status === 'Suspended';
       const action = isSuspended ? 'resume' : 'suspend';
-      return setters.executeMutation(() =>
-        executeObjectAction({
-          object,
-          action,
-          execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
-          onAfterAction,
-          resolveClusterName: setters.resolveClusterName,
-        })
+      return setters.executeMutation(
+        () =>
+          executeObjectAction({
+            object,
+            action,
+            execute: () => runCronJobSuspend(actionTargetFor(object, action), !isSuspended),
+            onAfterAction,
+            resolveClusterName: setters.resolveClusterName,
+          }),
+        runningActionKey(action, object)
       );
     },
   };

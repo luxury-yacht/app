@@ -33,9 +33,9 @@ handling of a denial:
   partial data when that is useful, and its builder guards missing listers.
   Tables keep readable kinds visible and show pending sources as loading.
   An observed partial page retries unanswered checks even without a data change.
-- A resource a domain reads but does not need is `Optional`: it never denies the domain
-  or joins its readiness. A builder must not check a resource its policy omits, because
-  an unevaluated resource reads as denied.
+- An `Optional` source never denies the domain or delays its initial read.
+  Its grant and partition readiness still reach the builder and partition the
+  cache. A builder must declare each source it checks in its policy.
 - `namespaces` fails fast on purpose, with no degraded fallback. A denied build still
   completes the cluster's Ready transition.
 - Resource-stream permissions must match the snapshot runtime contract.
@@ -43,6 +43,10 @@ handling of a denial:
   to events about cluster-scoped objects. A denied namespace fails explicitly.
   Combined tables exclude unreadable rows before counting or paging and
   report which part of the scope is unavailable.
+  The Object Panel can also read Events directly with LIST alone. It uses
+  retained Events only with current LIST and WATCH grants in the same
+  partition. For a cluster-scoped object, a scoped reader merges stored
+  rows and direct lists from the permitted Event namespaces.
 - Custom-resource streams check list and watch in each exact informer namespace.
 
 ### Revalidation

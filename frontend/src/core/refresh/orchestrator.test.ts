@@ -1107,7 +1107,26 @@ describe('manual refresh of a streamed scope', () => {
     refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
   });
 
-  it('shares the current answer with a one-shot reader of a watched base scope', async () => {
+  it('invalidates an export on access change and allows a new read of the same page', async () => {
+    const clusterId = 'export-access';
+    const scope = testScope(clusterId, '?limit=1000');
+    markClusterReady(clusterId);
+    const args = { domain: 'cluster-config', scope, reason: 'user' } as const;
+    app.snapshots.respond(({ signal }) => heldRead(signal).response);
+    const pending = requestRefreshDomainState(args);
+    await settle();
+    expect(readsOf(args.domain, scope)).toBe(1);
+    eventBus.emit('cluster:permissions-changed', { clusterId });
+    app.snapshots.respond(({ domain }) =>
+      snapshotResponse({ domain, scope, version: 2, payload: { clusterId } })
+    );
+    const retry = requestRefreshDomainState(args);
+    expect((await pending).data?.status).toBe('error');
+    expect((await retry).data?.status).toBe('ready');
+    expect(readsOf(args.domain, scope)).toBe(2);
+  });
+
+  it('reads once for an export without replacing or rebuilding a watched base scope', async () => {
     const clusterId = 'oneshot-base';
     const scope = baseScope(clusterId);
     markClusterReady(clusterId);
@@ -1115,10 +1134,17 @@ describe('manual refresh of a streamed scope', () => {
     app.snapshots.clearReads();
     const subscribed = app.streams.requests().length;
 
-    await requestRefreshDomainState({ domain: 'cluster-config', scope, reason: 'user' });
+    const visible = getScopedDomainState('cluster-config', scope);
+    const answer = await requestRefreshDomainState({
+      domain: 'cluster-config',
+      scope,
+      reason: 'user',
+    });
 
-    expect(readsOf('cluster-config', scope)).toBe(0);
-    expect(getScopedDomainState('cluster-config', scope).data).toBeTruthy();
+    expect(readsOf('cluster-config', scope)).toBe(1);
+    expect(answer.data?.data).toBeTruthy();
+    expect(getScopedDomainState('cluster-config', scope)).toBe(visible);
+    expect(app.snapshots.requests()).not.toContain('POST /api/v2/refresh/cluster-config');
     expect(app.streams.requests()).toHaveLength(subscribed);
     refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope);
   });

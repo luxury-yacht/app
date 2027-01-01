@@ -21,10 +21,11 @@ diagnostics, and tests.
   `refresh-resources`. They receive complete results for the exact query.
   Container logs use `refresh-container-logs`.
 - The same-origin `/api/v2` routes serve finite reads, manual rebuild jobs,
-  telemetry and metrics activation. Finite reads include exports and requests
-  while subscriptions are paused or disconnected. They use the same snapshot
-  service. A manual page GET with `fresh=true` bypasses the query cache just
-  like a fresh watch. A completed manual job is never resubmitted for that GET.
+  telemetry and metrics activation. Finite reads include exports, pages too
+  large for a stream frame, and requests while subscriptions are paused or
+  disconnected. They use the same snapshot service. A manual page GET with
+  `fresh=true` bypasses the query cache just like a fresh watch. A completed
+  manual job is never resubmitted for that GET.
 
 - Publish or replace a handler only once its owner is ready. Until then requests get
   `RefreshUnavailable`, or `ClusterNotReady` for one cluster.
@@ -90,6 +91,11 @@ The first source change starts a fixed 150 ms window. More changes in that
 window share one read. A change during a build schedules a follow-up.
 Initial reads, periodic ticks and retries bypass the batching delay.
 
+A result can request another read at the domain interval when its source
+can change silently. This covers object Events supplied by a direct LIST
+and table issues awaiting an initial LIST that might settle empty. Only an
+observed selector gets the timer. Each result renews it while needed.
+
 A transient observed build failure schedules one retry per selector,
 with exponential delay up to a minute. A failure before admission uses
 the watch's own delay. Partial results with unanswered access checks also
@@ -148,9 +154,20 @@ window-local owner of demand, permission epochs, finite requests and stream stat
 
 - `WATCH` identifies one cluster, domain, canonical scope and connection-local
   query ID. The server subscribes before building. `ACK` confirms admission.
-  It never triggers a second read. `RESULT` carries an increasing sequence
-  and either a snapshot or a typed failure. `PENDING` indicates an attempt
-  to recover a previously failed page.
+  It never triggers a second read. Each `RESULT` has an increasing sequence
+  and carries a snapshot, a typed failure or a request to read the page.
+  `PENDING` indicates an attempt to recover a previously failed page.
+- When Wails rejects a page with `ErrStreamTooLarge`, the mux sends the same
+  sequenced `RESULT` with `readSnapshot: true` in place of the payload.
+  That watch keeps observing its selector and sends the same notice on
+  changes and periodic ticks. The finite endpoint owns subsequent builds.
+  The renderer waits for the GET before settling readers. Another notice
+  during the GET schedules one trailing read. A replacement watch starts
+  with ordinary page delivery.
+- The mux sends a `HEARTBEAT` every 15 seconds. The connection owner measures
+  silence across the entire socket because Wails can retry a failed poll
+  without notifying the renderer. A heartbeat or any other frame keeps the
+  connection live while a page is quiet or its first feed is syncing.
 - `CANCEL` ends a watch. A manual refresh replaces it with a new
   `WATCH` carrying `fresh: true` and its own query ID. On a generation
   change, the server detaches affected watches before cancelling their

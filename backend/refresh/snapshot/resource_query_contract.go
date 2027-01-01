@@ -213,6 +213,21 @@ type ResourceQueryIssue struct {
 	Summary string `json:"summary"`
 	// Message is the full explanation, readable without Kind or Summary.
 	Message string `json:"message"`
+	pending bool
+}
+
+// NeedsRecheck covers an initial LIST that may finish without a row
+// change. Settled denials don't trigger additional reads.
+func (e ResourceQueryEnvelope) NeedsRecheck() bool {
+	if e.pendingJoin {
+		return true
+	}
+	for _, issue := range e.Issues {
+		if issue.pending {
+			return true
+		}
+	}
+	return false
 }
 
 type ResourceQueryDynamicRef struct {
@@ -276,6 +291,7 @@ type ResourceQueryCapabilities struct {
 // generic FacetValues collection and are paired by stable key with capability
 // descriptors; frontend code does not branch on provider facet names.
 type ResourceQueryEnvelope struct {
+	pendingJoin   bool
 	Provider      ResourceQueryProvider `json:"provider"`
 	Table         string                `json:"table"`
 	QueryIdentity string                `json:"queryIdentity,omitempty"`

@@ -89,6 +89,7 @@ type lifecycleWorkspace interface {
 	WriteRestartSelectionOf(...string)
 	CloseClusterView(string, string) error
 	panelwindow.ClusterViewTransferLifecycle
+	admitWorkspaceWindow(string)
 	ReleaseWorkspaceWindow(string)
 	WindowClusterIDs(string) []string
 	SeedNamedWorkspaceWindow(string, []string, string) error
@@ -378,6 +379,12 @@ func (a *ApplicationLifecycle) ServiceShutdown() error {
 	a.logger.Info("Application shutdown completed", logsources.App)
 	a.clearApplicationContext()
 	return nil
+}
+
+// AdmitWorkspaceWindow gives an ordinary peer its tabs before its renderer
+// starts. A removal preflight must see the peer even while it is loading.
+func (a *ApplicationLifecycle) AdmitWorkspaceWindow(windowID string) {
+	a.workspace.admitWorkspaceWindow(windowID)
 }
 
 func (a *ApplicationLifecycle) ReleaseWorkspaceWindow(windowID string) {

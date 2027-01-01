@@ -42,6 +42,7 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 		target: Update{Type: streammux.MessageTypeResult, Domain: name, ClusterID: parsed.ClusterID, Scope: scope},
 		out:    make(chan Update, 1)}
 	drops := make(chan DropReason, 1)
+	sub := &Subscription{Domain: name, Scope: scope, Updates: q.out, Drops: drops, Cancel: cancel}
 	releaseQuery := m.telemetry.TrackResourceQuery(name)
 	go func() {
 		defer releaseQuery()
@@ -49,10 +50,10 @@ func (m *Manager) WatchQuery(ctx context.Context, builder refresh.SnapshotBuilde
 		defer changes.Cancel()
 		defer close(q.out)
 		defer close(drops)
-		q.run(run)
+		q.run(run, sub)
 		drops <- DropReasonClosed
 	}()
-	return &Subscription{Domain: name, Scope: scope, Updates: q.out, Drops: drops, Cancel: cancel}, nil
+	return sub, nil
 }
 
 type queryWatch struct {
@@ -90,7 +91,7 @@ func (q *queryWatch) read(ctx context.Context) <-chan pageAnswer {
 	return ch
 }
 
-func (q *queryWatch) run(ctx context.Context) {
+func (q *queryWatch) run(ctx context.Context, sub *Subscription) {
 	answer := q.read(ctx)
 	ctx = refresh.WithCachePolicy(ctx, false)
 	for {
@@ -111,7 +112,25 @@ func (q *queryWatch) run(ctx context.Context) {
 		// Drain before starting the read. Changes during it remain queued
 		// and trigger a trailing read even when the source then goes quiet.
 		q.drain()
+		if sub.NeedsFiniteRead() {
+			q.signalChanges(ctx)
+			return
+		}
 		answer = q.read(ctx)
+	}
+}
+
+// Keep batching changes on the same observed selector. The renderer now
+// reads the page through the snapshot handler, including permission checks.
+func (q *queryWatch) signalChanges(ctx context.Context) {
+	msg := q.target
+	msg.ReadSnapshot = true
+	for {
+		q.send(msg)
+		if !q.waitForRead(ctx, nil) {
+			return
+		}
+		q.drain()
 	}
 }
 
@@ -160,8 +179,6 @@ func (q *queryWatch) drain() {
 
 func (q *queryWatch) publish(answer pageAnswer) <-chan time.Time {
 	msg := q.target
-	q.sequence++
-	msg.Sequence = strconv.FormatUint(q.sequence, 10)
 	if answer.result != nil {
 		// Builders may describe the selector rather than a particular page. Never
 		// mutate a shared snapshot when attaching its wire address.
@@ -178,12 +195,7 @@ func (q *queryWatch) publish(answer pageAnswer) <-chan time.Time {
 		msg.Error = status.Message
 		msg.Result = nil
 	}
-	// A slow window needs the latest complete answer, never a partial delta.
-	select {
-	case <-q.out:
-	default:
-	}
-	q.out <- msg
+	q.send(msg)
 	if msg.Result != nil {
 		if catalog, ok := msg.Result.Payload.(snapshot.CatalogSnapshot); ok && catalog.Loading {
 			return time.After(time.Second)
@@ -196,4 +208,15 @@ func (q *queryWatch) publish(answer pageAnswer) <-chan time.Time {
 	// A request can fail the readiness gate before reaching the shared engine.
 	q.delay = min(time.Minute, max(time.Second, q.delay*2))
 	return time.After(q.delay)
+}
+
+func (q *queryWatch) send(msg Update) {
+	q.sequence++
+	msg.Sequence = strconv.FormatUint(q.sequence, 10)
+	// A slow window needs only the newest complete answer or notification.
+	select {
+	case <-q.out:
+	default:
+	}
+	q.out <- msg
 }

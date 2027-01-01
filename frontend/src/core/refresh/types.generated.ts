@@ -2386,6 +2386,7 @@ export interface ResourceStreamServerMessage {
   correlationId?: string;
   queryId?: string;
   result?: RefreshSnapshot<unknown>;
+  readSnapshot?: boolean;
   type: ResourceStreamMessageType;
   clusterId?: string;
   clusterName?: string;

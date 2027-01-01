@@ -250,13 +250,13 @@ const NamespacesScopeLease = ({ scope }: { scope: string }) => {
 
 const useClusterNamespaceLeases = (clusterId: string, scope: string, initial: boolean) => {
   const clusterVisible = useClusterWorkspaceVisible();
-  const [pendingLookup, setPendingNamespaceLookup] = useState<string>();
+  const [pendingNamespaceLookup, setPendingNamespaceLookup] = useState<string>();
   // A favorite can need the list before it can leave Global. Keep the same
   // lease when its destination becomes visible, avoiding a second read.
   useScopedRefreshDomainLifecycle({
     domain: 'namespaces',
     scope,
-    enabled: clusterVisible || pendingLookup === clusterId,
+    enabled: clusterVisible || pendingNamespaceLookup === clusterId,
     preserveState: true,
     fetchOnEnable: initial ? false : 'foreground',
   });

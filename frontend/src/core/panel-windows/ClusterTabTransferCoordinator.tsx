@@ -5,6 +5,7 @@ import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { getClusterTabOrder, setClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
 import {
+  checkpointClusterTableState,
   currentTableRevision,
   restoreClusterTableState,
 } from '@/shared/components/tables/persistence/gridTablePersistence';
@@ -28,6 +29,7 @@ import { useActivateCluster } from './useActivateCluster';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
+import { flushWorkspace } from './workspaceCheckpoint';
 
 type PendingTarget = {
   event: panelwindow.ClusterTabTransferEvent;
@@ -135,6 +137,7 @@ export function ClusterTabTransferCoordinator() {
           if (finished.current.has(request.transferId)) {
             return;
           }
+          discardWindowGridTableState(snapshot.tableRevision ?? 0);
           pending.current.set(request.transferId, {
             event,
             state,
@@ -155,7 +158,6 @@ export function ClusterTabTransferCoordinator() {
       // Restore them before activating the tab and mounting its tables.
       target.phase = 'restoring';
       const tableRevision = target.event.snapshot.tableRevision ?? 0;
-      discardWindowGridTableState(tableRevision);
       await restoreClusterTableState(
         request.clusterId,
         target.state.tables,
@@ -188,6 +190,10 @@ export function ClusterTabTransferCoordinator() {
       }
       target.phase = 'acknowledging';
       await sync.flush();
+      if (target.event.targetAlreadyOpen) {
+        await checkpointClusterTableState(request.clusterId, target.layouts.signal);
+        await flushWorkspace();
+      }
       if (pending.current.get(request.transferId) === target) {
         await acknowledgeClusterTabTransfer(windowName, request.transferId);
       }

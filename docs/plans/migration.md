@@ -863,3 +863,28 @@ The transfer checks used the native command directly. They did not exercise
 pointer dragging. The timeout check used a controlled foreground signal
 while the diagnostic WebView was hidden. The paused tab checks ran with
 both regular app windows visible.
+
+## Regression checks from `e251e443`
+
+The [table inventory](#table-inventory) still applies. A visible page and
+an export may have identical filters, sort, cursor and limit. Only concurrent
+finite reads share their answer. Two temporary Kind clusters ran in an
+isolated native Wails app with up to three windows. A third context used
+restricted permissions on the second cluster.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Large results | Passed | A page of 500 ConfigMaps with 140 KiB annotations read over HTTP. Inserting a row changed the first name and total, and a namespace appeared on the same open stream. The peer cluster's namespace stayed separate. |
+| Silent connection | Passed | A WebView probe delivered the real Pods acknowledgement, withheld subsequent frames and answered polls with 503. A Pod created during the outage appeared by 45.4 seconds. Config opened during the outage and the stream reopened after release. |
+| Window admission | Passed | New Window returned a conflict during search-path removal. Reloading an approving peer canceled removal and allowed a new window. Retrying removed only the affected tabs. Factory Reset also blocked new admission and cleared all three windows in the disposable profile. |
+| Tab merge | Passed | Transferring a 1,000-row descending view to a peer that already held that cluster kept the peer's 50-row ascending default through reload. The native transfer command drove this check. Pointer dragging was outside the changed path. |
+| Object Events | Passed | The service account could LIST Events and could not WATCH them. The open Deployment panel displayed the controller Event and a newly created Event. |
+| Owner readiness | Passed | A loopback fixture held real ReplicaSet responses. Deployment Pods reported incomplete results. Releasing the responses populated the running Pod without a manual refresh. Reflector tests also cover empty autoscaler lists. |
+| Export | Passed | With a 1,000-row limit and live delivery held at 66 rows, the CSV contained the newly inserted 67th row. A failed GET produced no second save. Setting the loading flag on a real Browse result prevented a partial export. Retrying exported all 202 rows. The probe inspected the CSV at the save binding and stopped before opening a system file dialog. |
+| Scheduling writes | Passed | With the first native command held before dispatch, a batch reported the duplicate as not started for both Node Uncordon and CronJob Resume. Releasing each sent one write. Kubernetes confirmed a schedulable node and an unsuspended CronJob. |
+| Namespace and lazy views | Passed | A saved namespace Config view opened from Global with auto-refresh disabled. The native app loaded Config, Workloads, Pods and Browse. Local type and complexity checks cover the state pair and read-only view props. Cloud analysis covers only pushed code. |
+
+Permanent frontend tests use the application harness with controlled RPC,
+snapshot and stream responses. The Wails adapter test supplies the transport
+size error. Go tests use controlled window callbacks, test API servers and
+real reflectors. The native checks above exercise the integrated app.

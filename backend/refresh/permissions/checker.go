@@ -258,6 +258,7 @@ const (
 	Unpartitioned PartitionAccess = iota
 	PartitionList
 	PartitionListWatch
+	PartitionWatch // Additional check for a source that already requires LIST.
 )
 
 // ConfirmRead requires the same current verbs for a cluster-wide source
@@ -271,6 +272,9 @@ func (c *Checker) ConfirmRead(ctx context.Context, group, resource, namespace st
 // A denied verb settles the feed even when the other review failed.
 // A direct read needs only LIST.
 func checkRead(access PartitionAccess, check func(verb string) (Decision, error)) (Decision, error) {
+	if access == PartitionWatch {
+		return check("watch")
+	}
 	list, listErr := check("list")
 	if access != PartitionListWatch || listErr == nil && !list.Allowed {
 		return list, listErr

@@ -6,6 +6,9 @@ import { streamReconnectDelay } from './streamTiming';
 const RESOURCE_STREAM_NAME = 'refresh-resources';
 const RECONNECT_JITTER_FACTOR = 0.2;
 const OPEN_TIMEOUT_MS = 10_000;
+// Wails can retry a failed poll without firing onerror or onclose. A healthy
+// mux sends a heartbeat every 15s, including while the first feed is syncing.
+const SILENCE_TIMEOUT_MS = 45_000;
 
 export type ResourceStreamClientMessage = Pick<
   WireMessage,
@@ -31,7 +34,7 @@ export class ResourceStreamConnection {
   private attempt = 0;
   private closed = false;
   private reconnectTimer?: number;
-  private openTimer?: number;
+  private deadline?: number;
 
   private readonly delegate: ResourceStreamConnectionDelegate;
 
@@ -47,19 +50,20 @@ export class ResourceStreamConnection {
     try {
       const socket = JSONStream(RESOURCE_STREAM_NAME);
       this.socket = socket;
-      this.openTimer = window.setTimeout(
+      this.deadline = window.setTimeout(
         () => this.failed('Resource stream open timeout'),
         OPEN_TIMEOUT_MS
       );
       socket.onopen = () => {
         if (socket === this.socket) {
-          clearTimeout(this.openTimer);
+          this.noteActivity();
           this.attempt = 0;
           this.delegate.handleConnectionOpen();
         }
       };
       socket.onmessage = (event) => {
         if (socket === this.socket) {
+          this.noteActivity();
           this.delegate.handleMessage(event.data);
         }
       };
@@ -97,8 +101,16 @@ export class ResourceStreamConnection {
     }
   }
 
+  private noteActivity(): void {
+    clearTimeout(this.deadline);
+    this.deadline = window.setTimeout(
+      () => this.failed('Resource stream heartbeat timeout'),
+      SILENCE_TIMEOUT_MS
+    );
+  }
+
   private detach(): void {
-    clearTimeout(this.openTimer);
+    clearTimeout(this.deadline);
     const socket = this.socket;
     // close can synchronously invoke callbacks. Revoke ownership first.
     this.socket = null;

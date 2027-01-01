@@ -18,8 +18,8 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
 )
 
-// Conn is the transport-neutral JSON stream used by the multiplexer. Wails'
-// StreamConn implements this interface directly. Close must interrupt a
+// Conn is the transport-neutral JSON stream used by the multiplexer. A bounded
+// transport can report ErrFrameTooLarge before enqueueing. Close must interrupt a
 // concurrent ReceiveJSON or SendJSON when the host cancels the session.
 type Conn interface {
 	ReceiveJSON(v interface{}) error
@@ -382,17 +382,18 @@ func (s *session) replacePending(msg *ServerMessage) bool {
 
 // Copy the page under the lock before entering a potentially blocking send.
 // A reused query ID must never take a retired subscription's queue position.
-func (s *session) takeMessage(queued *ServerMessage) (ServerMessage, bool) {
+func (s *session) takeMessage(queued *ServerMessage) (ServerMessage, *Subscription, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if isPageUpdate(queued.Type) {
 		entry := s.subs[queued.QueryID]
 		if entry == nil || entry.pending != queued {
-			return ServerMessage{}, false
+			return ServerMessage{}, nil, false
 		}
 		entry.pending = nil
+		return *queued, entry.sub, true
 	}
-	return *queued, true
+	return *queued, nil, true
 }
 
 func (s *session) prepareOutgoingMessage(msg ServerMessage) ServerMessage {
@@ -432,11 +433,11 @@ func (s *session) writeLoop() {
 		case <-s.done:
 			return
 		case queued := <-s.outgoing:
-			msg, ok := s.takeMessage(queued)
+			msg, sub, ok := s.takeMessage(queued)
 			if !ok {
 				continue
 			}
-			if err := s.writeMessage(msg); err != nil {
+			if err := s.writeMessage(msg, sub); err != nil {
 				return
 			}
 		case <-heartbeat.C:
@@ -444,20 +445,39 @@ func (s *session) writeLoop() {
 				Type:        MessageTypeHeartbeat,
 				ClusterID:   s.config.ClusterID,
 				ClusterName: s.config.ClusterName,
-			}); err != nil {
+			}, nil); err != nil {
 				return
 			}
 		}
 	}
 }
 
-func (s *session) writeMessage(msg ServerMessage) error {
-	if err := s.conn.SendJSON(msg); err != nil {
+func (s *session) writeMessage(msg ServerMessage, sub *Subscription) error {
+	if err := s.send(msg, sub); err != nil {
 		s.config.Logger.Debug(fmt.Sprintf("stream mux connection closed while sending: %v", err), logsources.StreamMux)
 		s.shutdown()
 		return err
 	}
 	return nil
+}
+
+// SendJSON already owns encoding and checks the real transport limit. A page
+// queued while that send was running must also use the finite path. Keep the
+// exact subscription here, since a replacement can already own its query ID.
+func (s *session) send(msg ServerMessage, sub *Subscription) error {
+	if msg.Result == nil || sub == nil {
+		return s.conn.SendJSON(msg)
+	}
+	if !sub.NeedsFiniteRead() {
+		err := s.conn.SendJSON(msg)
+		if !errors.Is(err, ErrFrameTooLarge) {
+			return err
+		}
+		sub.finite.Store(true)
+	}
+	msg.Result = nil
+	msg.ReadSnapshot = true
+	return s.conn.SendJSON(msg)
 }
 
 // clusterNameFor resolves a display name for the given cluster ID.

@@ -58,6 +58,7 @@ func (w *blockingStartupWorkspace) PanelWorkspaceDirectory() *panelwindow.Worksp
 func (w *blockingStartupWorkspace) RetainPanelCluster(string, string) error { return nil }
 func (w *blockingStartupWorkspace) ReleasePanelCluster(string) error        { return nil }
 
+func (*blockingStartupWorkspace) admitWorkspaceWindow(string)   {}
 func (*blockingStartupWorkspace) ReleaseWorkspaceWindow(string) {}
 
 func (*blockingStartupWorkspace) consumeClusterRuntimeIntent(ClusterRuntimeIntent) {}

@@ -1141,6 +1141,13 @@ describe('useBrowseCatalog paging', () => {
     ).toHaveLength(1);
   });
 
+  it('rejects an export while discovery has only a partial catalog page', async () => {
+    catalog.items = [item('visible')];
+    await show();
+    catalog.override = () => ({ items: [item('partial')], loading: true, isFinal: false });
+    await expect(catalogNow().fetchAllRows()).rejects.toThrow(/page 1/);
+  });
+
   it('exports every page at the backend’s maximum page size, and rejects a partial export', async () => {
     catalog.items = ['a', 'b', 'c'].map((name) => item(name));
     await show();

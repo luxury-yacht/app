@@ -111,7 +111,10 @@ the main memory saving.
   Before filtering Pods or joining them to Workloads, check the current
   ReplicaSet or Job grant in the Pod's namespace. Missing or unreadable
   sources leave the direct owner visible. Generated names do not prove
-  ancestry. Nodes and Overview count only Pods from readable partitions.
+  ancestry. A Deployment or CronJob query reports partial results while its
+  ReplicaSet or Job partition is pending or degraded. Direct owner and
+  namespace queries can serve without that join. Nodes and Overview count
+  only Pods from readable partitions.
   See `pod_controller_view_test.go` and `replicaset_reflector_test.go`.
 - **Retained queries.** A page index that depends on permissions includes
   the grants and partition readiness in its cache key. A frozen table

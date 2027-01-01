@@ -220,27 +220,31 @@ func (c *permissionRequestCollector) addRegistration(registration domainRegistra
 	}
 }
 
-// domainReadinessResources returns, per registered domain, the canonical
-// resource keys (permissions.ResourceKey format) whose reflectors must settle
-// before the domain's snapshots build. The set is the union of the shared
-// permission composition (runtime + stream) and the registration's own
-// gate/preflight checks — every place a domain already declares the resources
-// it reads. A feed-independent domain maps to an empty set and never waits.
+// Report every feed a domain reads. Optional joins never block a build,
+// even when the stream or registration also declares the resource.
 // TestEveryDomainDeclaresItsFeedReadiness keeps every domain declared.
-func domainReadinessResources(registrations []domainRegistration) map[string][]string {
+func domainReadinessResources(registrations []domainRegistration) map[string]snapshot.DomainReadiness {
 	compositions := domainpermissions.CompositionByDomain()
-	result := make(map[string][]string, len(registrations))
+	result := make(map[string]snapshot.DomainReadiness, len(registrations))
 	for _, registration := range registrations {
 		resources := make(readinessResourceSet)
-		if composition, ok := compositions[registration.name]; ok {
-			resources.addComposition(composition.Runtime)
-			resources.addComposition(composition.Stream)
-		}
+		composition := compositions[registration.name]
+		resources.addComposition(composition.Runtime)
+		resources.addComposition(composition.Stream)
+		resources.addComposition(composition.Optional)
 		resources.addRegistration(registration)
 		if len(resources) == 0 && !registration.feedIndependent {
 			continue
 		}
-		result[registration.name] = resources.sorted()
+		reported := resources.sorted()
+		if composition.OptionalWatch {
+			// Direct LIST is available even during the initial reflector sync.
+			clear(resources)
+		}
+		for _, resource := range composition.Optional {
+			delete(resources, permissions.ResourceKey(resource.Group, resource.Resource))
+		}
+		result[registration.name] = snapshot.DomainReadiness{Blocking: resources.sorted(), Reported: reported}
 	}
 	return result
 }

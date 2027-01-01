@@ -202,7 +202,10 @@ describe('query subscription lifetime', () => {
     const replacement = socket.watches(alpha)[1];
     socket.answer(replacement, 'COMPLETE');
     manager.stop(domain, alpha);
-    await vi.advanceTimersByTimeAsync(60_000);
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      socket.onmessage?.({ data: { type: 'HEARTBEAT' } });
+    }
     expect(socket.watches(alpha)).toHaveLength(2);
     expect(manager.isHealthy(domain, beta)).toBe(true);
   });
@@ -263,6 +266,35 @@ describe('query subscription lifetime', () => {
 });
 
 describe('query transport recovery', () => {
+  it('counts activity anywhere on the socket, then fences late frames after heartbeat loss', async () => {
+    const first = connect(alpha, beta);
+    const [watch] = first.watches(alpha);
+    const [peer] = first.watches(beta);
+    first.answer(watch, 'ACK');
+    first.answer(peer, 'ACK');
+    await vi.advanceTimersByTimeAsync(40_000);
+    first.answer(peer, 'RESULT', { sequence: '1', result: await result(beta) });
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(manager.isHealthy(domain, alpha)).toBe(true);
+    expect(first.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(manager.isHealthy(domain, alpha)).toBe(false);
+    manager.stop(domain, beta);
+    await vi.advanceTimersByTimeAsync(2_000);
+    const replacement = sockets[1];
+    replacement.onopen?.();
+    expect(replacement.watches(beta)).toHaveLength(0);
+    const [renewed] = replacement.watches(alpha);
+    first.answer(renewed, 'RESULT', { sequence: '1', result: await result(alpha) });
+    expect(receive).toHaveBeenCalledOnce();
+    replacement.answer(renewed, 'RESULT', { sequence: '1', result: await result(alpha) });
+    expect(receive).toHaveBeenCalledTimes(2);
+    manager.stop(domain, alpha);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sockets).toHaveLength(2);
+  });
+
   it('sends correlation on the initial watch and does not attribute later recoveries to the first read', async () => {
     manager.start(domain, alpha, 'trace-a');
     const socket = connect();

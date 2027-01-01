@@ -17,13 +17,20 @@ export type QueryDelivery =
   { snapshot: Snapshot<unknown> } | { error: unknown; correlationId?: string } | { pending: true };
 
 type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
-type DisconnectedReader = (
+type FiniteReader = (
   domain: DoorbellDomain,
   scope: string,
   options: { signal: AbortSignal; fresh: boolean; correlationId?: string }
-) => Promise<'denied' | 'settled' | 'warming'>;
+) => Promise<'denied' | 'settled' | 'warming' | 'failed'>;
 type InputListener = (source?: string, version?: string) => void;
-type LiveQuery = { phase: 'live'; queryId: string; sequence: bigint; missedChanges: boolean };
+type LiveQuery = {
+  phase: 'live';
+  queryId: string;
+  sequence: bigint;
+  missedChanges: boolean;
+  answered: boolean;
+  reading?: AbortController;
+};
 type DisconnectedQuery = {
   phase: 'disconnected';
   reason: string;
@@ -95,7 +102,7 @@ export class ResourceStreamManager {
   private nextID = 0;
   private readonly telemetry = new Map<string, ResourceStreamTelemetrySummary>();
   private receiver?: Receiver;
-  private readDisconnected?: DisconnectedReader;
+  private readFinite?: FiniteReader;
 
   constructor() {
     eventBus.on('refresh:cluster-pruned', ({ clusterId }) => this.clear(clusterId));
@@ -103,9 +110,9 @@ export class ResourceStreamManager {
     eventBus.on('view:reset', () => this.clear());
   }
 
-  onResult(receive: Receiver, readDisconnected?: DisconnectedReader) {
+  onResult(receive: Receiver, readFinite?: FiniteReader) {
     this.receiver = receive;
-    this.readDisconnected = readDisconnected;
+    this.readFinite = readFinite;
   }
 
   getTelemetrySummaryByClusterDomain() {
@@ -119,7 +126,7 @@ export class ResourceStreamManager {
         watch.clusterId === clusterId &&
         !watch.inputs &&
         watch.state.phase === 'live' &&
-        watch.state.sequence === 0n
+        !watch.state.answered
       ) {
         pending++;
       }
@@ -219,6 +226,7 @@ export class ResourceStreamManager {
       phase: 'live',
       queryId,
       sequence: 0n,
+      answered: false,
       missedChanges: Boolean(reason && watch.inputs),
     };
     watch.timer = window.setTimeout(
@@ -250,6 +258,8 @@ export class ResourceStreamManager {
     watch.state = next;
     if (state.phase === 'disconnected') {
       state.controller.abort();
+    } else if (state.phase === 'live') {
+      state.reading?.abort();
     }
     if (this.connected && state.phase === 'live') {
       this.connection?.send({ type: 'CANCEL', domain, scope, clusterId, queryId: state.queryId });
@@ -264,7 +274,7 @@ export class ResourceStreamManager {
     if (this.connected) {
       // Wails retries some failed polls silently. A missing ACK can be the
       // only sign that this query needs a finite read before resubscribing.
-      if (missedAck && !watch.inputs && this.readDisconnected) {
+      if (missedAck && !watch.inputs && this.readFinite) {
         this.reportDisconnection(watch, reason);
         return;
       }
@@ -304,10 +314,7 @@ export class ResourceStreamManager {
     this.connectionFailure = message;
     for (const watch of this.watches.values()) {
       if (watch.state.phase === 'live' || watch.state.phase === 'queued') {
-        clearTimeout(watch.timer);
-        if (watch.state.phase === 'live') {
-          watch.state = { phase: 'queued', reason: message };
-        }
+        this.retire(watch, { phase: 'queued', reason: message });
         this.reportDisconnection(watch);
       }
     }
@@ -318,7 +325,7 @@ export class ResourceStreamManager {
       return;
     }
     this.report(watch, 'unhealthy', message);
-    const read = this.readDisconnected;
+    const read = this.readFinite;
     if (!read) {
       return;
     }
@@ -341,31 +348,66 @@ export class ResourceStreamManager {
         this.resume(watch);
         return;
       }
-      const result = await read(watch.domain, watch.scope, {
-        signal: query.controller.signal,
-        fresh: watch.fresh,
-        correlationId: watch.correlationId,
-      });
-      if (watch.state !== query) {
-        return;
-      }
-      query.answered = true;
-      watch.correlationId = undefined;
-      watch.fresh = false;
-      if (result === 'denied') {
-        this.rejectWatch(watch);
-      } else {
+      const result = await this.readPage(watch, query, query.controller.signal, read);
+      if (watch.state === query) {
         watch.timer = window.setTimeout(
           refresh,
           this.connected || result === 'warming' ? RETRY_MS : interval
         );
       }
-      this.settle(watch);
     };
     if (query.answered) {
       watch.timer = window.setTimeout(refresh, interval);
     } else {
       void refresh();
+    }
+  }
+
+  private async readPage(
+    watch: Watch,
+    query: LiveQuery | DisconnectedQuery,
+    signal: AbortSignal,
+    read: FiniteReader
+  ) {
+    const result = await read(watch.domain, watch.scope, {
+      signal,
+      fresh: watch.fresh,
+      correlationId: watch.correlationId,
+    });
+    if (watch.state === query && !signal.aborted) {
+      query.answered = true;
+      watch.correlationId = undefined;
+      watch.fresh = false;
+      watch.lastDeliveryAt = Date.now();
+      if (result === 'denied') {
+        this.rejectWatch(watch);
+      }
+      this.settle(watch);
+    }
+    return result;
+  }
+
+  // A notification replaces a page too large for the socket. Keep one GET
+  // in flight and use the newest sequence to latch one trailing read.
+  private async readOversized(watch: Watch, query: LiveQuery, read: FiniteReader) {
+    if (query.reading) {
+      return;
+    }
+    const sequence = query.sequence;
+    const controller = new AbortController();
+    query.reading = controller;
+    const result = await this.readPage(watch, query, controller.signal, read);
+    if (watch.state !== query || controller.signal.aborted) {
+      return;
+    }
+    query.reading = undefined;
+    this.report(watch, result === 'failed' ? 'degraded' : 'healthy', 'finite delivery');
+    const refresh = () => void this.readOversized(watch, query, read);
+    if (query.sequence !== sequence) {
+      refresh();
+    } else if (result === 'warming' || result === 'failed') {
+      const interval = getRefreshDomainDescriptor(watch.domain).timing.interval;
+      watch.timer = window.setTimeout(refresh, result === 'warming' ? RETRY_MS : interval);
     }
   }
 
@@ -456,6 +498,13 @@ export class ResourceStreamManager {
     }
     clearTimeout(watch.timer);
     query.sequence = next;
+    if (message.readSnapshot && !errorDetails && this.readFinite) {
+      void this.readOversized(watch, query, this.readFinite);
+      return;
+    }
+    query.reading?.abort();
+    query.reading = undefined;
+    query.answered = true;
     watch.lastDeliveryAt = Date.now();
     // A refused build still has a live subscription. Cancel it before
     // publishing the denial so a socket reconnect cannot reissue the read.
@@ -500,10 +549,7 @@ export class ResourceStreamManager {
     if (!watch || signal?.aborted || watch.state.phase === 'rejected') {
       return Promise.resolve();
     }
-    if (watch.state.phase === 'live' && watch.state.sequence > 0n) {
-      return Promise.resolve();
-    }
-    if (watch.state.phase === 'disconnected' && watch.state.answered) {
+    if ('answered' in watch.state && watch.state.answered) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {

@@ -194,6 +194,8 @@ interface FakeWatch {
 }
 class FakeStreamSocket {
   private readonly watches = new Map<unknown, FakeWatch>();
+  private heartbeat?: ReturnType<typeof setTimeout>;
+  silent = false;
 
   readonly OPEN = 1;
   /** When set, the server acknowledges every subscription it receives. */
@@ -206,6 +208,7 @@ class FakeStreamSocket {
   readonly sent: StreamFrame[] = [];
 
   readonly close = vi.fn(() => {
+    clearTimeout(this.heartbeat);
     for (const watch of this.watches.values()) {
       this.cancel(watch);
     }
@@ -213,9 +216,26 @@ class FakeStreamSocket {
   });
   readonly name: string;
   private readonly build: (request: SnapshotRequest) => Promise<Response>;
-  constructor(name: string, build: (request: SnapshotRequest) => Promise<Response>) {
+  private readonly oversized: Set<string>;
+  constructor(
+    name: string,
+    build: (request: SnapshotRequest) => Promise<Response>,
+    oversized: Set<string>
+  ) {
     this.name = name;
     this.build = build;
+    this.oversized = oversized;
+    if (name === RESOURCE_STREAM) {
+      this.scheduleHeartbeat();
+    }
+  }
+  // Keep liveness on the same clock as connection deadlines, even when
+  // a test leaves periodic snapshot intervals on real time.
+  private scheduleHeartbeat() {
+    this.heartbeat = setTimeout(() => {
+      this.scheduleHeartbeat();
+      this.deliver({ type: 'HEARTBEAT' });
+    }, 15_000);
   }
   private cancel(watch: FakeWatch) {
     clearInterval(watch.timer);
@@ -249,6 +269,13 @@ class FakeStreamSocket {
     }
   }
   private async read(watch: FakeWatch) {
+    if (this.oversized.has(subscriptionKey(watch.frame.domain, watch.frame.scope))) {
+      const sequence = String(++watch.sequence);
+      queueMicrotask(() =>
+        this.deliver({ ...watch.frame, type: 'RESULT', readSnapshot: true, sequence })
+      );
+      return;
+    }
     if (watch.reading) {
       watch.dirty = true;
       return;
@@ -343,7 +370,9 @@ class FakeStreamSocket {
     }
   }
   deliver(frame: StreamFrame): void {
-    this.onmessage?.(new MessageEvent('message', { data: frame }));
+    if (!this.silent) {
+      this.onmessage?.(new MessageEvent('message', { data: frame }));
+    }
   }
 }
 
@@ -375,6 +404,9 @@ export interface FakeStreams {
   acknowledge(domain: RefreshDomain, scope: string): void;
   retire(domain: RefreshDomain, scope: string): void;
   disconnect(options?: { stayOffline?: boolean }): void;
+  /** A retrying Wails poll delivers neither frames nor a socket error. */
+  stall(): void;
+  oversized(domain: RefreshDomain, scope: string): void;
   poll(domain: RefreshDomain, scope: string): void;
   /** The server rings a declared source clock for a subscribed scope. */
   ring(domain: RefreshDomain, scope: string, source: string, version: string): void;
@@ -385,6 +417,7 @@ const createFakeStreams = (
   build: (request: SnapshotRequest) => Promise<Response>
 ) => {
   const sockets: FakeStreamSocket[] = [];
+  const oversized = new Set<string>();
   const resourceSockets = () => sockets.filter((socket) => socket.name === RESOURCE_STREAM);
   const frames = () => resourceSockets().flatMap((socket) => socket.sent);
 
@@ -402,7 +435,7 @@ const createFakeStreams = (
     if (name === RESOURCE_STREAM && offline) {
       throw new Error('Resource stream unavailable');
     }
-    const socket = new FakeStreamSocket(name, build);
+    const socket = new FakeStreamSocket(name, build, oversized);
     socket.autoAcknowledge = acknowledge === 'auto';
     sockets.push(socket);
     // The real socket opens asynchronously; opening on the next microtask keeps
@@ -430,6 +463,15 @@ const createFakeStreams = (
     },
     retire(domain, scope) {
       deliver({ type: 'COMPLETE', ...wireIdentity(domain, scope) });
+    },
+    stall() {
+      offline = true;
+      resourceSockets().forEach((socket) => {
+        socket.silent = true;
+      });
+    },
+    oversized(domain, scope) {
+      oversized.add(subscriptionKey(domain, scope));
     },
     disconnect(options) {
       offline = options?.stayOffline ?? false;
@@ -477,6 +519,7 @@ export interface SnapshotRequest {
   scope: string;
   headers: Headers;
   signal: AbortSignal | null;
+  fresh?: boolean;
 }
 
 /**
@@ -647,6 +690,7 @@ const createFakeSnapshotServer = () => {
     return readSnapshot({
       domain: snapshot[1],
       scope: url.searchParams.get('scope') ?? '',
+      fresh: url.searchParams.get('fresh') === 'true',
       headers: new Headers(init?.headers),
       signal: init?.signal ?? null,
     });

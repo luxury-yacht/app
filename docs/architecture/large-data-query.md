@@ -145,7 +145,9 @@ treats each published result as immutable.
   page before the next render. Permissions and namespace access changes
   invalidate in-flight work even when the query string stays the same.
 - Browse metadata and the layout's resource discovery lease use complete
-  queries. Export walks use finite reads and retain their own cursors.
+  queries. Export walks use fresh finite reads and retain their own cursors,
+  even when the visible table has the same page size. A failed page or a
+  catalog still loading rejects the walk before any file is offered.
 
 ### Guarantees
 

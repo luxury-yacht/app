@@ -223,17 +223,18 @@ describe('useQueryBackedResourceGridTable live scope', () => {
     await run(() => app.streams.acknowledge('nodes', liveScopeOf('nodes')));
     const before = pageReads('nodes').length;
 
-    // Another surface reads the same base scope; its payload carries new source versions.
-    await run(() => {
-      void requestRefreshDomainState({
-        domain: 'nodes',
-        scope: liveScopeOf('nodes'),
-        reason: 'user',
-        preserveState: true,
-      });
+    const base = liveScopeOf('nodes');
+    const beforeRead = getScopedDomainState('nodes', base);
+    const answer = await requestRefreshDomainState({
+      domain: 'nodes',
+      scope: base,
+      reason: 'user',
+      preserveState: true,
     });
+    await app.settle();
 
-    expect(getScopedDomainState('nodes', liveScopeOf('nodes')).data).toBeTruthy();
+    expect(answer.data?.data).toBeTruthy();
+    expect(getScopedDomainState('nodes', base)).toBe(beforeRead);
     expect(pageReads('nodes')).toHaveLength(before);
   });
 

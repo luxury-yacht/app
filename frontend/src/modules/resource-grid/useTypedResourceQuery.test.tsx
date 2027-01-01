@@ -299,6 +299,35 @@ describe('useTypedResourceQuery', () => {
     expect(changed.data).toBe(3);
   });
 
+  it('reads a fresh export without replacing an identically sized live page', async () => {
+    await start();
+    answerPage = () => page(['visible']);
+    await view.show(<QueryProbe pageLimit={1000} />);
+    expect(rowNames()).toEqual(['visible']);
+
+    answerPage = () => page(['new']);
+    const exported = await current().fetchAllRows();
+    expect(exported.map((row) => row.ref.name)).toEqual(['new']);
+    expect(rowNames()).toEqual(['visible']);
+
+    await replacePage();
+    expect(rowNames()).toEqual(['new']);
+  });
+
+  it('rejects a failed export even when the live page retains its last good rows', async () => {
+    await start();
+    answerPage = () => page(['visible']);
+    await view.show(<QueryProbe pageLimit={1000} />);
+    failReads(() => true);
+    await replacePage();
+    expect(takeReadFailures()).toHaveLength(1);
+    expect(current().error).toBeTruthy();
+    const previous = readsOf().length;
+    await expect(current().fetchAllRows()).rejects.toThrow(/page 1/);
+    expect(readsOf()).toHaveLength(previous + 1);
+    expect(current().error).toBeTruthy();
+  });
+
   it('walks every page of the current query for export at the export page size', async () => {
     await start();
     answerPage = ({ params }) => {

@@ -862,25 +862,25 @@ func TestDomainReadinessResourcesUnionsDeclaredContracts(t *testing.T) {
 	registrations := domainRegistrations(context.Background(), registrationDeps{cfg: Config{}})
 	readiness := domainReadinessResources(registrations)
 
-	// Registration gate checks beyond the permission policy are included:
-	// cluster-overview checks nodes+pods+namespaces while its policy declares
-	// only nodes.
+	// The Overview can report a missing optional source without waiting for it.
 	require.ElementsMatch(t,
 		[]string{"core/namespaces", "core/nodes", "core/pods"},
-		readiness["cluster-overview"])
+		readiness["cluster-overview"].Blocking)
+	require.Contains(t, readiness["cluster-overview"].Reported, "core/events")
 
 	// Composition runtime AND stream resources are included: namespace-workloads
 	// streams replicasets and HPAs beyond its runtime workload kinds.
-	require.Contains(t, readiness["namespace-workloads"], "apps/replicasets")
-	require.Contains(t, readiness["namespace-workloads"], "autoscaling/horizontalpodautoscalers")
+	require.Contains(t, readiness["namespace-workloads"].Reported, "apps/replicasets")
+	require.Contains(t, readiness["namespace-workloads"].Reported, "autoscaling/horizontalpodautoscalers")
 
 	// Direct registrations with a policy entry still get their resources.
-	require.Equal(t, []string{"core/namespaces"}, readiness["namespaces"])
-	require.Equal(t, []string{"core/pods"}, readiness["pods"])
+	require.Equal(t, []string{"core/namespaces"}, readiness["namespaces"].Blocking)
+	require.Equal(t, []string{"core/pods"}, readiness["pods"].Blocking)
 
 	// Every key is canonical (group/resource).
 	for domainName, keys := range readiness {
-		for _, key := range keys {
+		require.Subset(t, keys.Reported, keys.Blocking)
+		for _, key := range keys.Reported {
 			require.Containsf(t, key, "/", "domain %q key %q is not canonical", domainName, key)
 		}
 	}
@@ -904,9 +904,9 @@ func TestEveryDomainDeclaresItsFeedReadiness(t *testing.T) {
 		keys, declared := readiness[registration.name]
 		require.Truef(t, declared, "domain %q declares no feed readiness", registration.name)
 		if slices.Contains(feedIndependent, registration.name) {
-			require.Emptyf(t, keys, "feed-independent domain %q must not wait on feeds", registration.name)
+			require.Emptyf(t, keys.Reported, "feed-independent domain %q must not read feeds", registration.name)
 			continue
 		}
-		require.NotEmptyf(t, keys, "domain %q reads object feeds but declares none", registration.name)
+		require.NotEmptyf(t, keys.Reported, "domain %q reads object feeds but declares none", registration.name)
 	}
 }

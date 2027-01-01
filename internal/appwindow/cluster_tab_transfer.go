@@ -72,7 +72,7 @@ func (r *Registry) validateClusterTabRequest(caller string, request panelwindow.
 	} else if !r.lifecycle.Contains(request.TargetWindowName) || (caller != request.TargetWindowName && caller != request.SourceWindowName) {
 		return fmt.Errorf("cluster transfer target or caller is not live")
 	}
-	return nil
+	return r.validateClusterWindowOpen(request.ClusterID)
 }
 
 func (r *Registry) AcceptClusterTabTransfer(source, id string, snapshot panelwindow.ClusterViewSnapshot) error {
@@ -220,8 +220,8 @@ func (r *Registry) stageClusterTransferTarget(transfer *clusterViewTransfer) (bo
 		geometrySource = r.lifecycle.MostRecent()
 	}
 	var target string
-	if !r.admitWindow(true, func() { target = r.lifecycle.Add() }) {
-		return false, panelwindow.ErrWorkspaceSwitching
+	if err := r.admitWindow(request.ClusterID, func() { target = r.lifecycle.Add() }); err != nil {
+		return false, err
 	}
 	alreadyOpen, err := r.backend.StageClusterViewTransfer(request.SourceWindowName, target, request.ClusterID)
 	if err != nil {

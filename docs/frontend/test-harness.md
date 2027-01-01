@@ -79,8 +79,10 @@ The composition decides the mode, never speed.
 - By default the server acknowledges each watch and drives periodic results.
   Use `streams: 'manual'` to control acknowledgements and cadence. The first
   result still arrives automatically. Call `app.streams.acknowledge`, then
-  `poll` for a backend tick or `ring` for a source change. The renderer never
-  schedules fallback polling.
+  `poll` for a backend tick or `ring` for a source change. Both modes send
+  heartbeats. Use `app.streams.stall()` to stop delivery without a socket
+  error and `app.streams.oversized(domain, scope)` to send a finite read
+  notification for that exact page.
 
 ## Driving and asserting
 

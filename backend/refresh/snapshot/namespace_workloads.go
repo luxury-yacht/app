@@ -254,13 +254,13 @@ func (b *NamespaceWorkloadsBuilder) Build(ctx context.Context, scope string) (*r
 	visible := tableVisibility(ctx, namespaceWorkloadsDomainName, sources)
 	ownRows := b.workloadOwnRows(namespace, visible)
 	podAggregates, podSummaries := b.joinedPods(namespace, ownRows, visible)
-	targets, hpaKnown := b.autoscalers(ctx, namespace)
+	targets, hpaState := b.autoscalers(ctx, namespace)
 	access := tableAccessFingerprint(ctx, namespaceWorkloadsDomainName)
 
 	return b.buildSnapshot(meta, refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed)), namespaceWorkloadSnapshotInputs{
 		version: version, access: access, query: query, podAggregates: podAggregates, podSummaries: podSummaries, ownRows: ownRows,
 		capabilities: capabilitiesWithAvailableKinds(namespaceWorkloadsQueryCapabilities(), sources),
-		hpaTargets:   targets, hpaKnown: hpaKnown, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
+		hpaTargets:   targets, hpaState: hpaState, podUsage: podUsage, metricsMetadata: metricsMetadata, issues: issues,
 	})
 }
 
@@ -288,20 +288,23 @@ func (b *NamespaceWorkloadsBuilder) joinedPods(namespace string, rows []Workload
 
 // Unknown ownership keeps the scale guard in place. No HPA proves a workload
 // unmanaged only when all partitions in the request are ready and readable.
-func (b *NamespaceWorkloadsBuilder) autoscalers(ctx context.Context, namespace string) (ingest.Counts, bool) {
+func (b *NamespaceWorkloadsBuilder) autoscalers(ctx context.Context, namespace string) (ingest.Counts, storeState) {
 	if b.hpaSource == nil {
-		return nil, false
+		return nil, storeUnreadable
 	}
 	access := currentStoreAccess(ctx, namespaceWorkloadsDomainName, nil)
 	coverage := coverageOf(b.hpaSource.PartitionReadinessFor(HPAGVR)).restrict(HPAGVR, access)
-	if namespace == "" {
-		if _, complete := coverage.namespacesIn(storeKnown); !complete {
-			return nil, false
+	state := coverage.in(namespace)
+	if namespace == "" && len(coverage.byNamespace) > 0 {
+		state = storeKnown
+		for _, partition := range coverage.byNamespace {
+			state = min(state, partition)
 		}
-	} else if coverage.in(namespace) != storeKnown {
-		return nil, false
 	}
-	return b.hpaSource.Snapshot(namespace), true
+	if state != storeKnown {
+		return nil, state
+	}
+	return b.hpaSource.Snapshot(namespace), storeKnown
 }
 
 type namespaceWorkloadSnapshotInputs struct {
@@ -314,7 +317,7 @@ type namespaceWorkloadSnapshotInputs struct {
 	podSummaries    map[string]streamrows.PodSummary
 	ownRows         []WorkloadSummary
 	hpaTargets      ingest.Counts
-	hpaKnown        bool
+	hpaState        storeState
 	podUsage        map[string]metrics.PodUsage
 	metricsMetadata metrics.Metadata
 	issues          []ResourceQueryIssue
@@ -323,7 +326,7 @@ type namespaceWorkloadSnapshotInputs struct {
 func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string, inputs namespaceWorkloadSnapshotInputs) (*refresh.Snapshot, error) {
 	items := assembleWorkloadRows(workloadRowInputs{
 		podAggregates: inputs.podAggregates, podSummaries: inputs.podSummaries, ownRows: inputs.ownRows,
-		hpaTargets: inputs.hpaTargets, hpaKnown: inputs.hpaKnown, podUsage: inputs.podUsage,
+		hpaTargets: inputs.hpaTargets, hpaKnown: inputs.hpaState == storeKnown, podUsage: inputs.podUsage,
 	})
 	// Sort ONLY for the window branch, which truncates input order. The query
 	// branch re-sorts via the engine and ignores this order — sorting the full
@@ -346,8 +349,10 @@ func (b *NamespaceWorkloadsBuilder) buildSnapshot(meta ClusterMeta, scope string
 			func(r WorkloadSummary) string { return r.Ref.Kind },
 			inputs.issues,
 		),
-		withPerBuildCache(b.perBuild, fmt.Sprintf("%d hpa=%t %s", inputs.version, inputs.hpaKnown, inputs.access)),
+		withPerBuildCache(b.perBuild, fmt.Sprintf("%d hpa=%t %s", inputs.version, inputs.hpaState == storeKnown, inputs.access)),
 	)
+	// Pending autoscalers leave the scale guard in place without removing rows.
+	resolved.Envelope.pendingJoin = inputs.hpaState == storePending
 
 	return &refresh.Snapshot{
 		Domain:         namespaceWorkloadsDomainName,

@@ -62,7 +62,6 @@ describe('scoped readiness, permission, and cluster auth transitions', () => {
       request: {
         ...first,
         intents: ['user'],
-        coalesce: true,
       },
     });
 
@@ -72,7 +71,6 @@ describe('scoped readiness, permission, and cluster auth transitions', () => {
       request: {
         ...first,
         intents: ['background', 'user'],
-        coalesce: true,
       },
     });
     expect(transitionScopedReadinessState(readiness, { type: 'cluster-ready' })).toEqual({

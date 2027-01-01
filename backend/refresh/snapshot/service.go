@@ -44,7 +44,7 @@ type Service struct {
 	cluster             ClusterMeta
 	feedHubMu           sync.RWMutex
 	feedHub             refresh.FeedHub
-	domainReadiness     map[string][]string
+	domainReadiness     map[string]DomainReadiness
 	syncTimeout         time.Duration
 	cacheTTL            time.Duration
 	epoch               string
@@ -145,12 +145,19 @@ func (s *Service) currentFeedHub() refresh.FeedHub {
 	return s.feedHub
 }
 
+// DomainReadiness uses canonical permission keys. Reported includes
+// optional joins whose state changes the result and its cache identity.
+type DomainReadiness struct {
+	Blocking []string
+	Reported []string
+}
+
 // WithDomainReadiness narrows the feed sync gate per domain: a declared
 // domain waits only on its own resources' reflectors (canonical
 // permissions.ResourceKey format), so one slow watch no longer delays every
 // other domain's first snapshot. Domains absent from the map keep the
 // conservative whole-feed gate.
-func (s *Service) WithDomainReadiness(readiness map[string][]string) *Service {
+func (s *Service) WithDomainReadiness(readiness map[string]DomainReadiness) *Service {
 	if s == nil {
 		return s
 	}
@@ -275,8 +282,8 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 }
 
 func (s *Service) resourceReadiness(domainName string) map[string]refresh.ResourceReadiness {
-	keys, scoped := s.domainReadiness[domainName]
-	if !scoped || len(keys) == 0 {
+	keys := s.domainReadiness[domainName].Reported
+	if len(keys) == 0 {
 		return nil
 	}
 	reporter, ok := s.currentFeedHub().(refresh.ResourceReadinessReporter)
@@ -350,29 +357,11 @@ func (s *Service) recordBuildSuccess(
 // have synced it returns ~0 immediately. The returned duration is reported even on the
 // error paths so a timeout's full wait is still attributed to the domain.
 func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.Duration, error) {
-	if s == nil {
-		return 0, nil
-	}
-	if s.currentFeedHub() == nil {
+	if s == nil || s.currentFeedHub() == nil {
 		return 0, nil
 	}
 	start := time.Now()
-	// A domain with declared readiness resources waits only on those reflectors;
-	// undeclared domains keep the conservative whole-feed gate. The hub is re-read
-	// on every poll, not captured once, so a runtime swap (the Cold-tier cooled-hub
-	// install) is observed by an already-blocked Build.
-	keys, scoped := s.domainReadiness[domainName]
-	settled := func() bool {
-		hub := s.currentFeedHub()
-		if hub == nil {
-			return true
-		}
-		if scoped {
-			return hub.ResourcesSettled(keys)
-		}
-		return hub.HasSynced(ctx)
-	}
-	if settled() {
+	if s.feedsSettled(ctx, domainName) {
 		return time.Since(start), nil
 	}
 	timeout := s.syncTimeout
@@ -393,11 +382,23 @@ func (s *Service) waitForFeedSync(ctx context.Context, domainName string) (time.
 		case <-deadline.C:
 			return time.Since(start), fmt.Errorf("%w after %s; the cluster API may be unreachable or a watch may be unauthorized", errFeedSyncTimeout, timeout)
 		case <-ticker.C:
-			if settled() {
+			if s.feedsSettled(ctx, domainName) {
 				return time.Since(start), nil
 			}
 		}
 	}
+}
+
+// Re-read the hub each poll so cooling releases an already-blocked build.
+func (s *Service) feedsSettled(ctx context.Context, domainName string) bool {
+	hub := s.currentFeedHub()
+	if hub == nil {
+		return true
+	}
+	if feeds, scoped := s.domainReadiness[domainName]; scoped {
+		return hub.ResourcesSettled(feeds.Blocking)
+	}
+	return hub.HasSynced(ctx)
 }
 
 // ensurePermissions blocks snapshot builds when the current identity no longer has list access.

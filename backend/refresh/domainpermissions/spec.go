@@ -61,13 +61,14 @@ const (
 // requirements describe resources that resource streams must be able to list
 // and watch.
 type Policy struct {
-	Partitions permissions.PartitionAccess
-	Domain     string
-	Mode       Mode
-	Reason     string
-	Runtime    []permissions.ResourceRequirement
-	Optional   []permissions.ResourceRequirement
-	Stream     []permissions.ResourceRequirement
+	Partitions    permissions.PartitionAccess
+	OptionalWatch bool
+	Domain        string
+	Mode          Mode
+	Reason        string
+	Runtime       []permissions.ResourceRequirement
+	Optional      []permissions.ResourceRequirement
+	Stream        []permissions.ResourceRequirement
 }
 
 // Resource describes one Kubernetes resource used by a refresh domain. Group
@@ -83,19 +84,14 @@ type Resource struct {
 // Composition is the Kubernetes resource composition for one refresh domain
 // before it is converted into verb-specific permission requirements.
 type Composition struct {
-	Domain  string
-	Mode    Mode
-	Reason  string
-	Runtime []Resource
-	Stream  []Resource
-}
-
-type policySpec struct {
 	Partitions permissions.PartitionAccess
-	Domain     string
-	Mode       Mode
-	Reason     string
-	Runtime    []Resource
+	// A LIST can supply this domain directly. Retained rows additionally
+	// need a confirmed WATCH in the same partition.
+	OptionalWatch bool
+	Domain        string
+	Mode          Mode
+	Reason        string
+	Runtime       []Resource
 	// Optional resources are read sources the domain does not require: each is
 	// checked per read and reported in AllowedResources, but never denies the
 	// domain or holds its feed readiness.
@@ -107,13 +103,10 @@ type policySpec struct {
 func Compositions() []Composition {
 	result := make([]Composition, 0, len(policySpecs))
 	for _, spec := range policySpecs {
-		result = append(result, Composition{
-			Domain:  spec.Domain,
-			Mode:    spec.Mode,
-			Reason:  spec.Reason,
-			Runtime: copyResources(spec.Runtime),
-			Stream:  copyResources(spec.Stream),
-		})
+		spec.Runtime = copyResources(spec.Runtime)
+		spec.Optional = copyResources(spec.Optional)
+		spec.Stream = copyResources(spec.Stream)
+		result = append(result, spec)
 	}
 	return result
 }
@@ -211,13 +204,14 @@ func buildPolicies() []Policy {
 	result := make([]Policy, 0, len(policySpecs))
 	for _, spec := range policySpecs {
 		result = append(result, Policy{
-			Partitions: spec.Partitions,
-			Domain:     spec.Domain,
-			Mode:       spec.Mode,
-			Reason:     spec.Reason,
-			Runtime:    listRequirements(spec.Runtime),
-			Optional:   listRequirements(spec.Optional),
-			Stream:     listWatchRequirements(spec.Stream),
+			Partitions:    spec.Partitions,
+			OptionalWatch: spec.OptionalWatch,
+			Domain:        spec.Domain,
+			Mode:          spec.Mode,
+			Reason:        spec.Reason,
+			Runtime:       listRequirements(spec.Runtime),
+			Optional:      listRequirements(spec.Optional),
+			Stream:        listWatchRequirements(spec.Stream),
 		})
 	}
 	return result
@@ -276,7 +270,7 @@ func fromIdentity(id resourcekind.Identity) Resource {
 	}
 }
 
-var policySpecs = []policySpec{
+var policySpecs = []Composition{
 	{
 		Domain:  "namespaces",
 		Mode:    ModeAll,
@@ -528,10 +522,11 @@ var policySpecs = []policySpec{
 		Runtime:    []Resource{fromIdentity(events.Identity)},
 	},
 	{
-		Domain:     "object-events",
-		Partitions: permissions.PartitionListWatch,
-		Mode:       ModeAll,
-		Runtime:    []Resource{fromIdentity(events.Identity)},
+		Domain:        "object-events",
+		Partitions:    permissions.PartitionList,
+		OptionalWatch: true,
+		Mode:          ModeAll,
+		Runtime:       []Resource{fromIdentity(events.Identity)},
 	},
 	{
 		Domain:     "object-map",

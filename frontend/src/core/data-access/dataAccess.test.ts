@@ -188,9 +188,7 @@ describe('one-shot refresh-domain reads', () => {
         status: 'executed',
         data: expect.objectContaining({ status: 'ready', data: payload, scope }),
       });
-      expect(getScopedDomainState('cluster-config', scope).data).toEqual(
-        preserveState ? payload : null
-      );
+      expect(getScopedDomainState('cluster-config', scope).data).toEqual(null);
       // Released: nothing keeps reading the scope.
       app.snapshots.clearReads();
       await advance(30_000);

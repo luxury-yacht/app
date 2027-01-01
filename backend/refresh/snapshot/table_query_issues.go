@@ -259,7 +259,10 @@ func (g sourceGap) issue(wholeNamespaces []string, describe describeNamespaces) 
 	if allDenied || len(denied) > 0 {
 		summary = g.deniedSummary(kinds, wholeNamespaces, denied, total)
 	}
-	return []ResourceQueryIssue{{Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " ")}}
+	return []ResourceQueryIssue{{
+		Kind: g.source.Kind, Summary: summary, Message: strings.Join(messages, " "),
+		pending: allPending || len(pending) > 0,
+	}}
 }
 
 func (g sourceGap) deniedSummary(kinds string, wholeNamespaces, denied []string, total int) string {
