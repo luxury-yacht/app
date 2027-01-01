@@ -8,6 +8,7 @@
 
 import { isClusterOperationalState } from '@/core/contexts/clusterLifecycleState';
 import { eventBus, type UnsubscribeFn } from '@/core/events';
+import { getPreference, subscribePreference } from '@/core/settings/appPreferences';
 import { resolveBuiltinGroupVersion } from '@/shared/constants/builtinGroupVersions';
 import { PERMISSION_FEATURES, type PermissionFeatureKey } from './permissionFeatures';
 import {
@@ -162,6 +163,9 @@ let unsubChanged: UnsubscribeFn | null = null;
 let unsubSelectionChanged: UnsubscribeFn | null = null;
 let unsubClusterLifecycle: UnsubscribeFn | null = null;
 let unsubPermissionsChanged: UnsubscribeFn | null = null;
+let unsubAutoRefresh: UnsubscribeFn | null = null;
+let unsubClusterPruned: UnsubscribeFn | null = null;
+const deferredClusters = new Set<string>();
 
 // ---------------------------------------------------------------------------
 // PermissionStatus builder
@@ -230,10 +234,10 @@ const rebuildPermissionMap = (): void => {
         spec.kind,
         spec.verb,
         namespace,
-        spec.subresource ?? null,
+        spec.subresource,
         clusterId,
-        spec.group ?? null,
-        spec.version ?? null
+        spec.group,
+        spec.version
       );
       if (!newMap.has(key)) {
         newMap.set(
@@ -677,6 +681,16 @@ export const queryNamespacesPermissions = async (
     return;
   }
 
+  // A paused bootstrap is not an answer. Remember the scope for resume
+  // without displacing grants or suppressing a menu's on-demand checks.
+  if (!getPreference('autoRefreshEnabled')) {
+    for (const target of queryTargets) {
+      recordNamespaceQueryMetadata(target);
+      deferredClusters.add(target.clusterId);
+    }
+    return;
+  }
+
   const generation = permissionStoreGeneration;
   queryTargets.forEach(beginNamespaceQuery);
   notify();
@@ -707,6 +721,10 @@ export const queryNamespacePermissions = (
  */
 export const queryClusterPermissions = (clusterId: string): void => {
   if (!clusterId) {
+    return;
+  }
+  if (!getPreference('autoRefreshEnabled')) {
+    deferredClusters.add(clusterId);
     return;
   }
 
@@ -913,7 +931,10 @@ export const queryPermissionChecks = (checks: readonly PermissionCheck[]): void 
   notify();
 
   const generation = permissionStoreGeneration;
-  queryPermissions(batch.map(({ payload }) => payload))
+  queryPermissions(
+    batch.map(({ payload }) => payload),
+    'foreground'
+  )
     .then((response) => {
       if (generation !== permissionStoreGeneration) {
         return;
@@ -1252,6 +1273,15 @@ export const initializePermissionStore = (clusterId: string): void => {
 };
 
 const subscribeToClusterEvents = (): void => {
+  unsubClusterPruned ??= eventBus.on('refresh:cluster-pruned', ({ clusterId }) => {
+    deferredClusters.delete(clusterId);
+  });
+  unsubAutoRefresh ??= subscribePreference('autoRefreshEnabled', (enabled) => {
+    if (enabled) {
+      deferredClusters.forEach(recheckClusterPermissions);
+      deferredClusters.clear();
+    }
+  });
   unsubChanging ??= eventBus.on('kubeconfig:changing', () => {
     resetPermissionStore();
   });
@@ -1275,6 +1305,11 @@ const subscribeToClusterEvents = (): void => {
   // The cluster may be used with another account now, and what is recorded is about
   // the one before.
   unsubPermissionsChanged ??= eventBus.on('cluster:permissions-changed', (payload) => {
+    for (const [key, result] of permissionResults) {
+      if (result.descriptor.clusterId === payload.clusterId) {
+        permissionResults.delete(key);
+      }
+    }
     recheckClusterPermissions(payload.clusterId);
   });
 };
@@ -1338,6 +1373,7 @@ export const resetPermissionStore = (): void => {
   outdatedQueries.clear();
   lastQueryTimestamps.clear();
   namespaceQueryMetadata.clear();
+  deferredClusters.clear();
   diagnosticsMap.clear();
   diagnosticsDirty = true;
   permissionMap = new Map();
@@ -1373,4 +1409,8 @@ export const __resetForTests = (): void => {
     unsubPermissionsChanged();
     unsubPermissionsChanged = null;
   }
+  unsubAutoRefresh?.();
+  unsubAutoRefresh = null;
+  unsubClusterPruned?.();
+  unsubClusterPruned = null;
 };

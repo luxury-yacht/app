@@ -1227,6 +1227,44 @@ describe('GridTable Columns menu', () => {
 });
 
 describe('GridTable column resizing', () => {
+  it('saves the final keyboard resize when another key arrives before the next frame', async () => {
+    const onColumnWidthsChange = vi.fn();
+    await renderGridTable({
+      data: createRows(3),
+      columns: [
+        { key: 'label', header: 'Label', width: 160, render: (row) => row.label },
+        { key: 'name', header: 'Name', render: (row) => row.name ?? '' },
+      ],
+      enableColumnResizing: true,
+      virtualization: { enabled: false },
+      onColumnWidthsChange,
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const handle = requireValue(
+      container.querySelector<HTMLElement>('.resize-handle'),
+      'resize handle'
+    );
+    const widen = () =>
+      act(async () => {
+        handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    onColumnWidthsChange.mockClear();
+    await widen();
+    const first = onColumnWidthsChange.mock.lastCall?.[0];
+    expect(first.label.source).toBe('user');
+    await rerender({ columnWidths: first });
+    await widen();
+    await act(async () => vi.advanceTimersToNextFrame());
+
+    const renderedWidth = Number(handle.getAttribute('aria-valuenow'));
+    expect(renderedWidth).toBeGreaterThan(first.label.width);
+    expect(onColumnWidthsChange.mock.lastCall?.[0].label.width).toBe(renderedWidth);
+  });
+
   it('reports a resized width once, when the drag ends', async () => {
     const onColumnWidthsChange = vi.fn();
     await renderGridTable({

@@ -46,12 +46,16 @@ type Grant struct {
 	scope     grantScope
 }
 
-// Revalidate repeats the same permission evaluation that produced the grant.
+// Revalidate needs a current answer. An expired result while a background
+// review runs would defer a changed grant until the next revalidation tick.
 func (g Grant) Revalidate(ctx context.Context, checker *Checker) (Decision, error) {
-	if g.scope == grantExactNamespace {
-		return checker.ConfirmInNamespace(ctx, g.group, g.resource, g.verb, g.namespace)
+	confirm := func(namespace string) (Decision, error) {
+		return checker.ConfirmInNamespace(ctx, g.group, g.resource, g.verb, namespace)
 	}
-	return checker.Can(ctx, g.group, g.resource, g.verb)
+	if g.scope == grantExactNamespace {
+		return confirm(g.namespace)
+	}
+	return checkAnyNamespace(checker.scopeFor(g.group, g.resource), confirm)
 }
 
 // Identity returns the resource and verb used by the grant for diagnostics.

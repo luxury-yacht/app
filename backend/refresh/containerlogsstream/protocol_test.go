@@ -242,6 +242,56 @@ func TestLateHistoryAfterAFullSnapshotIsSent(t *testing.T) {
 	require.Equal(t, []string{"slow-old"}, entryLines(payloads[len(frames):]))
 }
 
+func TestLiveLogDenialRetiresBufferedLinesBeforeRecovery(t *testing.T) {
+	conn := newNativeLogStreamConn()
+	request := &containerLogsStream{handler: &Handler{}, conn: conn, options: Options{ScopeString: "cluster-a|default:/v1:Pod:web"}, sequence: 1}
+	pending := newPendingEntries(100, 1<<20)
+	issues := newIssueSet()
+	delivery := newContainerLogsDelivery(request, pending, issues, nil)
+	delivery.sent = newSentLines(2, 1<<20)
+	delivery.sent.add([]Entry{{Pod: "web", Container: "app", Timestamp: "2026-01-01T00:00:00Z"}})
+	pending.add(Entry{Pod: "web", Container: "app", Line: "stale"})
+	pending.add(Entry{Pod: "web", Container: "sidecar", Line: "peer", Timestamp: "2026-01-01T00:00:01Z"})
+	// An open failure can reach the wire before the pending batch timer fires.
+	<-pending.notify
+	denied := containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueForbidden}
+	issues.set("web/app", denied)
+	require.False(t, delivery.step(t.Context(), deliveryEvents{warnings: newWarningUpdates()}))
+	require.False(t, delivery.flush())
+	payloads := conn.waitForPayloads(t, 1)
+	require.True(t, delivery.sent.floor().IsZero(), "the revoked line must not constrain future history reads")
+	require.Equal(t, []string{"peer"}, entryLines(payloads))
+	require.NotNil(t, payloads[0].Issues)
+	require.Equal(t, []containerlogs.TargetIssue{denied}, *payloads[0].Issues)
+
+	// Conversely a full batch may be sent before the delivery loop takes
+	// the notification that the log stream has successfully reopened.
+	issues.clear("web/app")
+	pending.add(Entry{Pod: "web", Container: "app", Line: "recovered"})
+	require.False(t, delivery.flush())
+	resumed := conn.waitForPayloads(t, len(payloads)+1)[len(payloads):]
+	require.NotNil(t, resumed[0].Issues)
+	require.Empty(t, *resumed[0].Issues)
+	require.Equal(t, []string{"recovered"}, entryLines(resumed))
+}
+
+func TestLogSnapshotSkipsDeniedHistoryOnlyForTheAffectedTarget(t *testing.T) {
+	conn := newNativeLogStreamConn()
+	request := &containerLogsStream{handler: &Handler{}, conn: conn, options: Options{ScopeString: "cluster-a|default:apps/v1:Deployment:web"}, sequence: 1}
+	pending := newPendingEntries(100, 1<<20).collectHistory(100, 1<<20)
+	issues := newIssueSet()
+	delivery := newContainerLogsDelivery(request, pending, issues, nil)
+	pending.add(Entry{Pod: "web-1", Container: "app", Line: "denied"})
+	pending.add(Entry{Pod: "web-2", Container: "app", Line: "peer"})
+	issues.set("web-1/app", containerlogs.TargetIssue{Pod: "web-1", Container: "app", State: containerlogs.IssueForbidden})
+	issues.set("web-2/app", containerlogs.TargetIssue{Pod: "web-2", Container: "app", State: containerlogs.IssueFailed})
+	require.True(t, delivery.writeSnapshot())
+	payloads := conn.waitForPayloads(t, 1)
+	require.Equal(t, []string{"peer"}, entryLines(payloads))
+	require.NotNil(t, payloads[0].Issues)
+	require.Len(t, *payloads[0].Issues, 2)
+}
+
 // Entries lost to a full buffer are reported as one warning whose count grows.
 func TestDeliveryReportsDroppedEntriesAsOneWarning(t *testing.T) {
 	conn := newNativeLogStreamConn()

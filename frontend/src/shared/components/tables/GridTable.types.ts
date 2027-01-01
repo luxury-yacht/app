@@ -173,7 +173,6 @@ export interface GridTableFilterConfig<T> {
   accessors?: GridTableFilterAccessors<T>;
   options?: GridTableFilterOptions;
   onChange?: (state: GridTableFilterState) => void;
-  onReset?: () => void;
 }
 
 /**

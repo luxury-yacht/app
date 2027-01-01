@@ -351,10 +351,10 @@ func (d *containerLogsDelivery) sendSnapshot(ctx context.Context, ready <-chan s
 // as frames within the frame budget. The first frame resets the client and
 // carries the warnings and issues; the last completes the snapshot.
 func (d *containerLogsDelivery) writeSnapshot() bool {
-	kept, trimmed, dropped := d.pending.takeSnapshot()
-	d.dropped += dropped
-	warnings, issues := d.currentWarnings(), d.issues.list()
-	frames := splitFrames(kept, 0)
+	batch := d.pending.take(d.issues)
+	d.dropped += batch.dropped
+	warnings, issues := d.currentWarnings(), batch.issues
+	frames := splitFrames(batch.entries, 0)
 	if len(frames) == 0 {
 		frames = [][]Entry{nil}
 	}
@@ -366,16 +366,16 @@ func (d *containerLogsDelivery) writeSnapshot() bool {
 			payload.Warnings, payload.Issues = listPayload(warnings, false), listPayload(issues, false)
 		}
 		if payload.SnapshotComplete {
-			payload.Trimmed = trimmed
+			payload.Trimmed = batch.trimmed
 		}
 		if err := d.request.writePayload(payload); err != nil {
 			d.request.recordError(err)
 			return false
 		}
 	}
-	d.sent.add(kept)
+	d.sent.add(batch.entries)
 	d.emittedWarnings, d.emittedIssues = warnings, issues
-	d.recordDelivery(len(kept), dropped)
+	d.recordDelivery(len(batch.entries), batch.dropped)
 	return true
 }
 
@@ -436,7 +436,7 @@ func (d *containerLogsDelivery) step(ctx context.Context, events deliveryEvents)
 	case name := <-events.removed:
 		return d.emitRemoval(name)
 	case <-d.issues.notify:
-		return d.emitIssueUpdate()
+		return d.flush()
 	case <-d.pending.notify:
 		return d.onPending()
 	case <-d.batchChannel():
@@ -491,8 +491,8 @@ func (d *containerLogsDelivery) emitWarningUpdate() bool {
 	return false
 }
 
-func (d *containerLogsDelivery) emitIssueUpdate() bool {
-	next := d.issues.list()
+func (d *containerLogsDelivery) emitIssueUpdate(batch entryBatch) bool {
+	next := batch.issues
 	if slices.Equal(d.emittedIssues, next) {
 		return false
 	}
@@ -501,6 +501,9 @@ func (d *containerLogsDelivery) emitIssueUpdate() bool {
 		return true
 	}
 	d.emittedIssues = next
+	if len(batch.denied) > 0 {
+		d.sent.drop(func(target logTarget) bool { return batch.denied[target] })
+	}
 	return false
 }
 
@@ -514,7 +517,7 @@ func (d *containerLogsDelivery) emitRemoval(pod string) bool {
 		d.request.recordError(err)
 		return true
 	}
-	d.sent.dropPod(pod)
+	d.sent.drop(func(target logTarget) bool { return target.pod == pod })
 	return false
 }
 
@@ -522,7 +525,11 @@ func (d *containerLogsDelivery) emitRemoval(pod string) bool {
 // returns true when the client can no longer be written to.
 func (d *containerLogsDelivery) flush() bool {
 	d.stopBatchTimer()
-	entries, dropped := d.pending.take()
+	batch := d.pending.take(d.issues)
+	if d.emitIssueUpdate(batch) {
+		return true
+	}
+	entries, dropped := batch.entries, batch.dropped
 	for _, frame := range splitFrames(entries, config.ContainerLogsStreamBatchMaxSize) {
 		if err := d.request.writePayload(EventPayload{Entries: frame}); err != nil {
 			d.request.recordError(err)

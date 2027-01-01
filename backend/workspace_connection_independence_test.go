@@ -481,11 +481,14 @@ func TestDataServicesThatRunOutOfTimeAreAClusterOutcome(t *testing.T) {
 // services.
 type lateRuntime struct {
 	refreshClusterRuntime
+	clusterID string
 	holdFirst func()
 }
 
 func (r *lateRuntime) runWaitingClusterOperation(ctx context.Context, id string, fn func(context.Context) error) error {
-	r.holdFirst()
+	if id == r.clusterID {
+		r.holdFirst()
+	}
 	return r.refreshClusterRuntime.runWaitingClusterOperation(ctx, id, fn)
 }
 
@@ -502,6 +505,7 @@ func TestEditedKubeconfigSurvivesTheNextStepOfAnOlderConnection(t *testing.T) {
 	arrived, proceed := make(chan struct{}), make(chan struct{})
 	f.Refresh.clusterRuntime = &lateRuntime{
 		refreshClusterRuntime: f.Refresh.clusterRuntime,
+		clusterID:             clusterIDOf(f.tab("moved")),
 		holdFirst:             sync.OnceFunc(func() { close(arrived); <-proceed }),
 	}
 	ctx, started := f.restoreAtStartup("moved"), make(chan struct{})
@@ -1012,18 +1016,21 @@ func TestSwitchingTabsDoesNotRetryAnExpiredLogin(t *testing.T) {
 // Without the loop, a cluster that is reconnecting would never load.
 func TestReconnectingClusterAlwaysHasTheLoop(t *testing.T) {
 	f := newKubeconfigRecoveryFixture(t, "first", "down")
+	// The first reconnect loop can still be exiting after its tab closes.
+	// Set up the second cluster's delay before starting either loop.
+	f.gateDataServices().setFailure("down", errorstatus.ClusterNotReady(errors.New("the cluster did not answer")))
+	arrived, proceed := make(chan struct{}), make(chan struct{})
+	f.Refresh.clusterRuntime = &lateRuntime{
+		refreshClusterRuntime: f.Refresh.clusterRuntime,
+		clusterID:             clusterIDOf(f.tab("down")),
+		holdFirst:             sync.OnceFunc(func() { close(arrived); <-proceed }),
+	}
 	require.Nil(t, f.open("first"))
 	f.requireServed("first")
 	require.NoError(t, f.Workspace.CloseClusterView("app-a", clusterIDOf(f.tab("first"))))
 	f.settle()
 	require.Nil(t, f.Refresh.currentRefreshRuntimeContext())
 
-	f.gateDataServices().setFailure("down", errorstatus.ClusterNotReady(errors.New("the cluster did not answer")))
-	arrived, proceed := make(chan struct{}), make(chan struct{})
-	f.Refresh.clusterRuntime = &lateRuntime{
-		refreshClusterRuntime: f.Refresh.clusterRuntime,
-		holdFirst:             sync.OnceFunc(func() { close(arrived); <-proceed }),
-	}
 	require.Nil(t, f.open("down"))
 	<-arrived
 	f.edit("down")

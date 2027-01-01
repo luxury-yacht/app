@@ -1,3 +1,4 @@
+import { canNavigateNamespace } from '@modules/namespace/constants';
 import type { NamespaceSummaryWithMetrics } from '@modules/namespace/contexts/namespaceMetrics';
 import { useObjectPanel } from '@modules/object-panel/hooks/useObjectPanel';
 import { type BoundedRowsMode, boundedRowsSource } from '@modules/resource-grid/boundedRowsSource';
@@ -258,7 +259,10 @@ const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
           alignData: 'center',
           sortValue: (row) => row.unhealthyWorkloads ?? 0,
           onClick: (row) => navigateAttention?.(row, 'unhealthy'),
-          isInteractive: (row) => Boolean(navigateAttention) && (row.unhealthyWorkloads ?? 0) > 0,
+          isInteractive: (row) =>
+            Boolean(navigateAttention) &&
+            canNavigateNamespace(row) &&
+            (row.unhealthyWorkloads ?? 0) > 0,
           getClassName: (row) =>
             (row.unhealthyWorkloads ?? 0) > 0 ? 'status-text warning' : 'status-text',
           allowRowClick: false,
@@ -276,6 +280,7 @@ const NamespaceSummaryTable: React.FC<NamespaceSummaryTableProps> = ({
         onClick: (row) => navigateAttention?.(row, 'warnings'),
         isInteractive: (row) =>
           Boolean(navigateAttention) &&
+          canNavigateNamespace(row) &&
           row.warningEventsState === 'available' &&
           (row.warningEvents ?? 0) > 0,
         allowRowClick: false,

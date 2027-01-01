@@ -27,6 +27,7 @@ import {
   clearPersistedState,
   computeClusterHash,
   type GridTableFilterPersistenceOptions,
+  type GridTablePersistedState,
   type GridTablePersistenceKeyParts,
   hydrateGridTablePersistence,
   isRestoredStateUnsaved,
@@ -40,7 +41,7 @@ import {
 import { subscribeGridTableResetAll } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { useStableSelectedValue } from '@shared/hooks/useStableSelectedValue';
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { eventBus } from '@/core/events';
 import { usePreference } from '@/core/settings/usePreference';
 
@@ -90,12 +91,14 @@ export interface UseGridTablePersistenceResult {
   pageSize: number | null;
   setPageSize: (next: number | null) => void;
   hydrated: boolean;
-  resetState: () => void;
 }
 
 const SAVE_DEBOUNCE_MS = 250;
 // Key segment of the per-cluster entry holding the shared Namespaces filter.
 const SHARED_NAMESPACE_FILTER_VIEW_ID = 'shared-namespace-filter';
+
+const serializeTableState = (state: GridTablePersistedState | null) =>
+  state ? JSON.stringify(state) : '';
 
 interface GridTablePersistenceState {
   sortConfig: SortConfig | null;
@@ -344,8 +347,9 @@ export function useGridTablePersistence<T>({
         pageSizeOptions,
       });
 
-      const storedPayload = pruned ? JSON.stringify(pruned) : '';
-      storedPayloadRef.current = isRestoredStateUnsaved(storageKey) ? null : storedPayload;
+      storedPayloadRef.current = isRestoredStateUnsaved(storageKey)
+        ? null
+        : serializeTableState(pruned);
       dispatchPersistence({
         type: 'hydrated',
         storageKey,
@@ -392,19 +396,16 @@ export function useGridTablePersistence<T>({
     return eventBus.on('gridtable:filter-request', applyPendingRequest);
   }, [filterRequestClusterId, hydrated, persistenceSetters, viewId]);
 
-  const resetLocalState = useCallback(() => {
-    if (storageKey) {
-      clearPersistedState(storageKey);
-    }
-    pendingSaveRef.current = null;
-    storedPayloadRef.current = '';
-    dispatchPersistence({ type: 'reset' });
-  }, [storageKey]);
-
-  useEffect(() => {
-    const unsubscribe = subscribeGridTableResetAll(resetLocalState);
-    return unsubscribe;
-  }, [resetLocalState]);
+  useEffect(
+    () =>
+      subscribeGridTableResetAll(() => {
+        // The shared reset clears storage once for all mounted tables.
+        pendingSaveRef.current = null;
+        storedPayloadRef.current = '';
+        dispatchPersistence({ type: 'reset' });
+      }),
+    []
+  );
 
   // Saved immediately rather than debounced, so the next table to share the
   // selection reads this one.
@@ -427,6 +428,9 @@ export function useGridTablePersistence<T>({
     }
 
     const save = () => {
+      if (pendingSaveRef.current !== save) {
+        return;
+      }
       pendingSaveRef.current = null;
       const state = buildPersistedStateForSave({
         columns,
@@ -444,20 +448,16 @@ export function useGridTablePersistence<T>({
         pageSizeOptions,
       });
 
-      if (!state) {
-        if (storedPayloadRef.current !== '') {
-          clearPersistedState(storageKey);
-          storedPayloadRef.current = '';
-        }
-        return;
-      }
-
-      const serialized = JSON.stringify(state);
+      const serialized = serializeTableState(state);
       if (serialized === storedPayloadRef.current) {
         return;
       }
       storedPayloadRef.current = serialized;
-      savePersistedState(storageKey, state);
+      if (state) {
+        savePersistedState(storageKey, state);
+      } else {
+        clearPersistedState(storageKey);
+      }
     };
 
     pendingSaveRef.current = save;
@@ -504,7 +504,6 @@ export function useGridTablePersistence<T>({
       pageSize,
       setPageSize: persistenceSetters.setPageSize,
       hydrated,
-      resetState: resetLocalState,
     }),
     [
       storageKey,
@@ -517,7 +516,6 @@ export function useGridTablePersistence<T>({
       pageSize,
       hydrated,
       persistenceSetters,
-      resetLocalState,
     ]
   );
 

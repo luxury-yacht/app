@@ -32,6 +32,7 @@ import {
   installAppStateHarness,
   type MountedApp,
   type ObjectIdentity,
+  setAutoRefresh,
   type TestCluster,
   type TestObject,
 } from '@/test-utils/appState/harness';
@@ -2473,6 +2474,10 @@ describe('LogViewer active pod synchronisation', () => {
     expect(container().textContent).toContain('Error: forbidden');
     expect(container().textContent).not.toContain('No logs yet');
     expect(streamFailureReports()).toEqual([['expected-denial']]);
+
+    await act(async () => setAutoRefresh(false));
+    await app.settle();
+    expect(container().textContent).toContain('Error: forbidden');
   });
 
   // ---------------------------------------------------------------------------

@@ -164,10 +164,18 @@ rolled back.
 
 ## Factory Reset
 
-`DataManagementCoordinator` runs each owner's reset in order. Only when all
-succeed are the config and cache roots (`internal/appstate.Manifest`) and the
-frontend's storage cleared; a partial failure keeps recovery data. Updater
-artifacts are separate ([updates](../workflows/application-updates.md#factory-reset)).
+`DataManagementCoordinator` holds the workspace selection queue while it
+resets the app. Before any owner deletes data, all affected windows must
+allow cluster removal. This uses the same panel checks as removing a
+kubeconfig search path. A refusal releases the other clusters unchanged.
+
+After the owners succeed, the coordinator clears the config and cache
+roots (`internal/appstate.Manifest`). Only a successful reset retires all
+workspace pages and broadcasts `settings:factory-reset`. Each window
+stops its checkpoint writer, discards pending table saves, clears its
+overrides and browser storage, and reloads. A partial failure keeps
+recovery data. Updater artifacts are separate
+([updates](../workflows/application-updates.md#factory-reset)).
 
 ## Development Inspector On macOS
 

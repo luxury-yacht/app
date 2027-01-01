@@ -16,6 +16,7 @@ const (
 	kubeconfigAvailableChangedEventName = "kubeconfig:available-changed"
 	appearanceModeChangedEventName      = "settings:appearance-mode-changed"
 	preferencesChangedEventName         = "settings:preferences-changed"
+	factoryResetEventName               = "settings:factory-reset"
 	costProvidersChangedEventName       = "settings:cost-providers-changed"
 	favoritesLibraryChangedEventName    = "favorites:library-changed"
 )

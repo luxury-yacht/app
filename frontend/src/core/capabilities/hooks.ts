@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useOptionalClusterLifecycle } from '@/core/contexts/ClusterLifecycleContext';
 import { isClusterOperationalState } from '@/core/contexts/clusterLifecycleState';
 import { eventBus } from '@/core/events';
+import { usePreference } from '@/core/settings/usePreference';
 import { useStableSelectedValue } from '@/shared/hooks/useStableSelectedValue';
 import {
   capabilityStateFromError,
@@ -43,6 +44,7 @@ import { normalizeDescriptor } from './utils';
 export interface UseCapabilitiesOptions {
   enabled?: boolean;
   refreshKey?: unknown;
+  foreground?: boolean;
 }
 
 export interface UseCapabilitiesResult {
@@ -133,6 +135,8 @@ export const useCapabilities = (
   options: UseCapabilitiesOptions = {}
 ): UseCapabilitiesResult => {
   const enabled = options.enabled ?? true;
+  const autoRefresh = usePreference('autoRefreshEnabled');
+  const namedReason = options.foreground ? 'foreground' : autoRefresh && 'startup';
   const { refreshKey } = options;
   const permissionMap = useUserPermissions();
   const clusterLifecycle = useOptionalClusterLifecycle();
@@ -244,7 +248,7 @@ export const useCapabilities = (
   useEffect(() => {
     void refreshKey;
     void retryVersion;
-    if (!enabled || queryableNamedDescriptors.length === 0) {
+    if (!enabled || !namedReason || queryableNamedDescriptors.length === 0) {
       return;
     }
 
@@ -268,7 +272,7 @@ export const useCapabilities = (
     });
 
     let cancelled = false;
-    queryPermissions(payload)
+    queryPermissions(payload, namedReason)
       .then((response) => {
         if (cancelled) {
           return;
@@ -297,7 +301,14 @@ export const useCapabilities = (
     return () => {
       cancelled = true;
     };
-  }, [enabled, queryableNamedDescriptors, refreshKey, retryVersion, updateNamedResults]);
+  }, [
+    enabled,
+    namedReason,
+    queryableNamedDescriptors,
+    refreshKey,
+    retryVersion,
+    updateNamedResults,
+  ]);
 
   // Build the unified state map from both sources.
   const stateById = useMemo(() => {

@@ -8,8 +8,7 @@ import LoadingSpinner from '@shared/components/LoadingSpinner';
 import { YamlEditor } from '@shared/components/yaml';
 import type React from 'react';
 import { useRefreshDomainHandle } from '@/core/data-access';
-import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
-import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
+import { useObjectTabLoading } from '../hooks/useObjectTabLoading';
 import '../Yaml/YamlTab.css';
 import { failureMessage } from '@/core/refresh/refreshFailure';
 
@@ -19,7 +18,6 @@ interface ManifestTabProps {
 }
 
 const ManifestTab: React.FC<ManifestTabProps> = ({ scope, isActive = false }) => {
-  const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
   const { state: snapshot } = useRefreshDomainHandle({
     domain: 'object-helm-manifest',
     scope,
@@ -29,18 +27,13 @@ const ManifestTab: React.FC<ManifestTabProps> = ({ scope, isActive = false }) =>
   });
 
   const manifestContent = snapshot.data?.manifest ?? '';
-  const manifestLoadingState = applyPassiveLoadingPolicy({
-    loading:
+  const { loading: manifestLoading, showPausedEmptyState: showPausedManifestState } =
+    useObjectTabLoading(
+      snapshot,
       snapshot.status === 'loading' ||
-      snapshot.status === 'initialising' ||
-      (snapshot.status === 'updating' && !manifestContent),
-    hasLoaded: Boolean(snapshot.data),
-    hasData: Boolean(manifestContent),
-    isPaused,
-    isManualRefreshActive,
-  });
-  const manifestLoading = manifestLoadingState.loading;
-  const showPausedManifestState = manifestLoadingState.showPausedEmptyState;
+        snapshot.status === 'initialising' ||
+        (snapshot.status === 'updating' && !manifestContent)
+    );
   const manifestError = failureMessage(snapshot.error);
 
   if (manifestLoading) {

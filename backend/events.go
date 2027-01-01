@@ -23,6 +23,7 @@ func init() {
 	application.RegisterEvent[application.Void](kubeconfigAvailableChangedEventName)
 	application.RegisterEvent[AppearanceModeChangedEvent](appearanceModeChangedEventName)
 	application.RegisterEvent[application.Void](preferencesChangedEventName)
+	application.RegisterEvent[application.Void](factoryResetEventName)
 	application.RegisterEvent[application.Void](costProvidersChangedEventName)
 	application.RegisterEvent[application.Void](favoritesLibraryChangedEventName)
 

@@ -7,7 +7,11 @@
  * test harness run these same steps in the same order.
  */
 
+import { discardWindowGridTableState } from '@shared/components/tables/persistence/gridTablePersistenceReset';
 import { initializeScrollbarActivityTracking } from '@shared/scrollbars/scrollbarActivity';
+import { clearAccentColor } from '@utils/accentColor';
+import { clearLinkColor } from '@utils/linkColor';
+import { clearTintedPalette } from '@utils/paletteTint';
 import React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import {
@@ -54,10 +58,31 @@ export const disposeWindowPreparation = (preparation: WindowPreparation): void =
   });
 };
 
+function restartAfterFactoryReset(preparation: WindowPreparation) {
+  // The backend retired this page. Stop the checkpoint writer before
+  // clearing table layouts so the reset cannot publish another edit.
+  disposeWindowPreparation(preparation);
+  discardWindowGridTableState();
+  clearTintedPalette();
+  clearAccentColor();
+  clearLinkColor();
+  for (const key of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      window[key].clear();
+    } catch {
+      // A window may have storage disabled.
+    }
+  }
+  window.location.reload();
+}
+
 export const prepareWindow = async (
   config: SentryRuntimeConfig,
   preparation: WindowPreparation
 ): Promise<PreparedWindow> => {
+  preparation.disposers.push(
+    onBroadcastEvent('settings:factory-reset', () => restartAfterFactoryReset(preparation))
+  );
   // Hydrate preferences before the first render so paused/loading UI starts
   // from the persisted settings instead of a temporary default state.
   const { available } = await configureErrorReportingFromPreferences(

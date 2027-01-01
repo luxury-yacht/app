@@ -600,3 +600,153 @@ The final `mise exec -- wails3 task qc:prerelease` passed, including the
 Go race suite, bindings, static analysis, TypeScript, Knip and Trivy.
 Coverage and prerelease each passed 6,321 frontend tests in 582 files.
 The opt-in Logs benchmark was skipped. The last Biome run made no edits.
+
+## Workflow review from `8502d22f`
+
+Three fresh reviewers split table behavior, resource details and operations.
+A fourth workspace exercised navigation, cross-window state and lifecycle.
+The macOS build used Wails MCP and a disposable profile. Two independent
+Kind control planes served `shared` with identical names, 120 ConfigMaps
+each, different data, replica counts and CRDs. Only red served live metrics.
+Restricted contexts used service accounts on those same two clusters.
+
+### What changed in this pass
+
+| Failure | Owner and fix | Regression evidence |
+| --- | --- | --- |
+| Reset discarded an unsaved peer draft and left favorites and filters in other windows. | The [reset coordinator](../../backend/data_management_coordinator.go) checks every cluster inside one selection change. The [directory](../../internal/panelwindow/workspace_revision.go) retires old pages before [the windows](../../frontend/src/windowBootstrap.ts) clear local state. | [Owner and writer tests](../../backend/data_management_import_export_test.go), [renderer tests](../../frontend/src/ui/settings/sections/AdvancedSection.test.tsx) and the reset cases below. |
+| Buffered Pod logs could reappear after a denial. | The [log stream](../../backend/refresh/containerlogsstream/pending.go) drops queued lines for the denied target and keeps peer lines and new lines after recovery. | [Delivery order](../../backend/refresh/containerlogsstream/protocol_test.go), a restricted two-target stream and a grant change. |
+| A stale grant survived its first expiry check. Paused refresh could hide menu actions or keep an old answer. | [Grant revalidation](../../backend/refresh/system/permission_revalidator.go) waits for current decisions with bounded concurrency. The [permission store](../../frontend/src/core/capabilities/permissionStore.ts) distinguishes visible actions from deferred background work. | [Expiring cache](../../backend/refresh/system/permission_revalidator_test.go), [permission lifetime](../../frontend/src/core/capabilities/permissionStore.test.ts) and live changes in both directions. |
+| A denied Namespace read made permitted resources unreachable. | [Scope selection](../../frontend/src/modules/namespace/constants.ts) separates a missing Namespace from a forbidden read for the sidebar, command palette and Global links. | [Sidebar](../../frontend/src/ui/layout/Sidebar.test.tsx), [Global](../../frontend/src/modules/global/components/GlobalViewNamespaces.test.tsx) and a namespaced Role. |
+| Panels could retain a schema after permissions changed, hide a failed manual read or display an omitted automount value as false. | [API Resources](../../frontend/src/modules/object-panel/apiResource/ApiResourcePanel.tsx) discards stale schemas. [Object tab loading](../../frontend/src/modules/object-panel/components/ObjectPanel/hooks/useObjectTabLoading.ts) distinguishes pending and failed reads. ServiceAccount details preserve the unset value. | [Schema refresh](../../frontend/src/modules/object-panel/apiResource/ApiResourcePanel.test.tsx), [paused tabs](../../frontend/src/modules/object-panel/components/ObjectPanel/ObjectPanel.manualRefresh.test.tsx) and [RBAC details](../../frontend/src/modules/object-panel/components/ObjectPanel/Details/Overview/RBACOverview.test.tsx). |
+| Clearing a filter lost unrelated layout choices. A pending save could undo a reset. Resized columns could revert. | [Table persistence](../../frontend/src/shared/components/tables/persistence/useGridTablePersistence.ts) separates filter clearing from a full reset and cancels pending writes. [Width handling](../../frontend/src/shared/components/tables/hooks/useGridTableColumnWidths.ts) keeps the final resize and restores automatic sizing on reset. | [Persistence tests](../../frontend/src/shared/components/tables/persistence/useGridTablePersistence.test.tsx), [column tests](../../frontend/src/shared/components/tables/hooks/useGridTableColumnWidths.test.tsx) and the layout cases below. |
+
+### Navigation inventory
+
+The [registry](../../frontend/src/core/navigation/viewRegistry.ts) supplies
+39 destinations. Overview and 17 additional All Namespaces variants bring
+the total to 57. The native route sweep checked selection, heading, table
+or view state and visible errors. A route visit establishes reachability.
+The workflow tables below record the interactions checked separately.
+
+| Scope | Destinations | Result |
+| --- | --- | --- |
+| Global | Clusters, Namespaces | Passed. Both clusters appeared. The two shared rows opened the right warning events. A namespace panel kept Global selected. |
+| Cluster | Overview, Attention, Best Practices, API Resources, Identities | Passed. Overview opened the HPA. Findings, schemas and identities populated. |
+| Cluster | Browse, Events, Config, Namespaces, Nodes, RBAC, Storage, Custom Resources, Cert Manager, External Secrets, Karpenter | Passed. All eleven populated on red. |
+| Cost | Nodes, Namespaces, Workloads, Pods | Passed. Checked unsupported and unconfigured states, then a synthetic Azure node with the public provider. All four agreed with Node Details. At full precision the hourly allocation and idle cost were $0.0063 and $0.0897, totaling $0.096. Blue remained unpriced. |
+| Single and All Namespaces | Browse, Events, Workloads, Pods, Autoscaling, Config, Network, Quotas, RBAC, Storage, Custom Resources, Argo CD, Cert Manager, External Secrets, Flux, Helm, Prometheus Operator | Passed. Sixteen populated in both scopes and Helm opened empty before installing the fixture. |
+| Single namespace | Map | Passed. The graph reported 138 objects and 11 links. All Namespaces omitted Map. |
+
+### Shell, cluster and application workflows
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| First launch and engine | Passed | Started empty, added a second kubeconfig path and opened both clusters. The standalone headless engine separately read each cluster, observed creation of a new namespace and retired its stream and engine. |
+| Ignore and restore | Passed | One warning was hidden for an object, a cluster or both clusters. Restore returned it. Hiding one Best Practices check changed five findings to four and restoring it returned five. |
+| Cross-cluster Diff | Passed | Matched twin-017 in both directions. Clear removed one side. Differences showed red-17 and blue-17. A live patch changed only the red side. |
+| Favorites | Passed | A pinned favorite opened a closed red tab and restored twin-017. An any-cluster favorite applied twin-111 on both clusters. Reordering persisted across restart. Also saved and deleted a custom favorite. |
+| Accessible namespaces | Passed | A namespaced Role could list shared resources and Events while Namespace GET and a second scope were forbidden. Invalid and duplicate names were rejected. The sidebar and picker reached the permitted resources, the warning link targeted that context and a 404 entry remained disabled until removed. |
+| Credentials and search paths | Passed | Only the context with an invalid token showed a 401 and Retry Now. Global kept the others ready. Corrected credentials restored node reads. Adding a path left a closed tab closed. A floating YAML draft refused removal, then discarding it let the removal reach both windows. |
+| Commands and keyboard | Passed | Cluster, namespace, object alias, view, favorite and workspace commands. Hiding and restoring the sidebar preserved search. Arrows and Enter navigated to RBAC. Zoom went from 100 to 110, 90 and back to 100 percent. |
+| Settings | Passed | Opened all eight sections. Saved, matched, renamed and deleted a theme. Mode, short names, dimming, exclusive expansion, panel position, log time zone, cost and per-namespace preferences persisted across relaunch and were restored. Cancelled Factory Reset. File dialogs are listed separately below. |
+| Reset refusal | Passed | A floating blue YAML draft blocked both Factory Reset and search-path removal from a red window. The initiating window explained the refusal. The draft, favorite, sessions and filters survived. The backend test simulates a panel refusal and verifies no settings, favorite or updater deletion. |
+| Reset and relaunch | Passed | Discarded the draft and retried. The floating panel closed. Both windows reloaded without favorites, session data or stale layouts. Reopening both clusters showed 123 Config rows each and both Global rows. New red searches for twin-019 and twin-101 survived simultaneous reloads independently. Reset from the second window also cleared both. A process restart returned to an empty window with only the default path. Opening red returned red-77 in YAML. |
+| Diagnostics and recovery | Passed | Opened K8s API, Cluster Data, Connections, Tables, Cap Checks and Permissions. Filtered, paused, resumed and cleared application logs. Checked About and all five debug overlays. A deliberate render error reached Application Error. Try Recovery brought back the window and the peer kept its filtered row. |
+| Windows and panels | Passed | Opened and moved tabs through the native app. A fifth window kept the transferred cluster, filter and dock through reload. Exercised maximize and restore, both docks, floating, close refusal and dock-back. Checked different filters for the same cluster across reload. Closing on Global spared the underlying tab. A dirty peer blocked switching and quitting. Quit succeeded once clean. |
+| Named workspaces | Passed | Blank names were disabled. Duplicate rename and deletion from a stale picker reported errors. Saved, renamed, deleted and replaced layouts. After restart the pair restored both windows, red’s dock and blue’s floating panel, each showing its own twin-024. Blue kept two different searches across windows. Removing a path and restoring again reported the missing context and kept the other panels. |
+| Pausing and resuming | Passed | A zero background limit left foreground clusters live and marked the background context Paused. Selecting it resumed reads. A cold launch with auto-refresh off deferred passive work. The first explicit tab change loaded namespaces. Pod menus had all ten actions and panels had Logs and Shell on both clusters. |
+| Transport interruption | Passed | Pausing blue’s control plane during a YAML read produced Reconnecting and a deadline error. Red served its own live YAML during the outage. After resuming the control plane and refreshing, the blue panel returned blue-58. |
+| Tab retirement | Passed | Closed red, added a test folder, then confirmed the other window could find its context and red stayed closed. Removing blue’s folder retired its floating panel and both tabs, leaving one window with a single working context and the other empty. |
+
+### Tables, catalog and refresh
+
+The [table registry](../../frontend/src/shared/components/tables/persistence/gridTableViewRegistry.ts)
+has 44 view IDs and a shared namespace filter. The route sweep covers
+their host views. The exercises below pair each implementation with
+representative data and failure cases. They do not assert every control
+on every kind.
+
+| Owner or interaction | Status | Native evidence |
+| --- | --- | --- |
+| Typed pages | Passed | Config had 123 rows. Jump, clamping, Next, Previous and sizes 25 and 50 agreed on positions. A new first object and a live label change shifted page two. Previous picked up the new first row. |
+| Search and facets | Passed | Case-insensitive and empty searches, metadata opt-in, Secret only, none and all returned the expected objects. Global and All Namespaces filters stayed scoped across Browse, Config, Network, Pods and Workloads. |
+| Columns and persistence | Passed | Label and annotation columns with the same key showed different values. Rename, hide, reorder and reveal survived navigation. Removing a column then opening a saved favorite kept it removed. Clearing filters kept size 25, descending sort, hidden Age and width 161. |
+| Reset | Passed | Reset All Views cleared open Browse and Config layouts, returning to 50 rows and automatic widths. A subsequent filter resized Name from 97 to 93. A real table harness also raced a pending checkpoint against reset using in-memory persistence. |
+| Selection and keyboard | Passed | Shift-selected five rows. Replacing a selected UID excluded its successor. Paging hid and restored the action count. Arrows, Home, End, page keys, Shift+F10, Escape, search and page shortcuts kept the expected row or page. |
+| Workloads and Nodes | Passed | Expanding a Deployment showed two Pods on red and one on blue. Deployment, ReplicaSet and no-owner filters isolated their Pods. Nine Pods matched a node count of nine. Single-namespace Workloads includes standalone Pods. The aggregate view intentionally joins Pods only to listed controllers. |
+| Catalog, custom and add-on views | Passed | Same-name Argo CD Applications retained distinct projects across tab switches. Only blue picked up a blue spec change. Browse Alt-click went to that project and highlighted its row. |
+| Limited visibility | Passed | The limited account saw the ReplicaSet notice and missing figures, partial Config and Browse results, and a Network denial. |
+| Bounded and local tables | Passed | Global, Namespaces, cost, identity bindings, Jobs, recent events, logs, file listings and RBAC tables were checked in their owning workflows. The suites cover export payloads and failed page requests with controlled transports. |
+
+### Resource details
+
+The kind registry, resource family declarations and panel tab registry
+defined the cases. Native Details opened for all 40 built-in kinds, 22
+namespaced and six cluster-scoped add-on kinds, eight Gateway API kinds
+and a custom Deployment. Add-on and Gateway resources used test CRDs
+without controllers. Helm used a real test release.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Workloads, ownership and related objects | Passed | Deployment Pods, ReplicaSets, CronJob Jobs, HPA and Event links resolved their owners. The object map had 13 objects and 25 links. |
+| Configuration and policy | Passed | Checked configuration, test secret visibility, admission, quota and limit objects. A Deployment with the same name in another API group retained its own tabs and schema. |
+| Storage and networking | Passed | Followed PVC to PV and StorageClass, and HTTPRoute to Gateway, GatewayClass and Service. Checked endpoints, ingress, policy and the remaining Gateway types. |
+| RBAC and subjects | Passed | Same-name User and Group opened separately. Removing grants took the User from two to one to zero while the Group stayed at two. An omitted token automount value no longer reads as No. Tests cover explicit true and false. |
+| Discovery and schemas | Passed | Compared spec.replicas and spec.note through API Resources. A controlled app test withheld discovery during an access change and returned a denial. Visible and background panels dropped the old Explain schema. |
+| Maps | Passed | Checked kind selection, search cycle, pin and reset, cluster scope, object links and Alt-click to the focused HTTPRoute. A restricted identity got a smaller graph with warnings. |
+| Metrics | Passed | Red went from unavailable to live after installing metrics-server. All five supported panels rendered CPU and memory charts. Blue remained unavailable. |
+| Helm | Passed | Verified a real upgrade from revision one to two, Manifest, Values, resource links and a removed resource. |
+| Manual reads | Passed | With auto-refresh off, Events retained an explicit permission denial through a trip to readable YAML and back. Both Helm tabs loaded on demand. A rendered test controlled the responses for failed reads across six tabs. |
+| Panel lifetime | Passed | Switched four times between twin-096 panels. Only the selected cluster’s data appeared. Deleting and recreating the object updated its open tab. |
+| Permission expiry | Passed | Granted and revoked Events LIST and WATCH. Without manual refresh the retained tab changed from denied to readable and back at consecutive two-minute checks. The open schema discarded and reloaded its rows both times. Tests using a controlled reviewer and a real expiring cache also covered failures, concurrency and cancellation. |
+
+### Writes, logs and sessions
+
+The backend action catalog, family handlers, batch menus, editor and
+session commands defined the cases. Writes targeted disposable objects
+in blue. Kubernetes state, returned data, operation progress and reopened
+sessions were used to check results.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Routing and confirmation | Passed | Menu and panel links reached Details, Map, Events and the target namespace. View Pod from an Event followed by Go to Table focused the involved Pod. Cancel preserved the object. |
+| Restart and rollback | Passed | Restart changed the ReplicaSet. The rollback preview isolated the change and revision one restored the original template. Batch restart rolled both eligible Deployments. |
+| Scale and HPA | Passed | Nonzero scale changed replicas. Enter at zero prompted for confirmation. Cancel preserved three replicas. An HPA target offered zero and resume, and batch scale skipped it. |
+| CronJob and family commands | Passed | Trigger ran a Job. Single and batch suspend and resume changed status. Argo CD refresh and hard refresh wrote the expected annotations. Flux reconcile, suspend and resume respected eligibility. |
+| Delete, retry and finalization | Passed | Cancel and confirm on test resources, UID replacement during batch deletion, partial success and retry protected the replacement. Cleared blocking finalizers on a test ConfigMap and namespace. |
+| YAML | Passed | Malformed input disabled Save. Cancel restored the source. A disjoint edit survived Save and UID replacement blocked it. A same-field write can still win before the live update arrives, as described in the [editing contract](../architecture/yaml-editing.md). After arrival, the editor offered draft and external versions. |
+| Container logs | Passed | Checked live and previous logs, search and a namespaced reader allowed to read only one target. With two denials there were no lines. Restoring one grant cleared only its issue and delivered only its 101 lines. Go tests inject pending batches around denial and recovery to verify snapshot, delivery order and history. |
+| Pod and node sessions | Passed | Executed probes in a real Pod shell and the Kind worker shell. Reopening from Sessions retained backlog. Ending the shell removed the session. Checked ephemeral debugging, node log discovery and cleanup. |
+| File transfer | Passed | Checked the missing-tool error, uploads, downloads, file contents and cancellation with temporary files. |
+| Forwarding | Passed | Pod, Service and Deployment forwards, invalid and occupied ports, duplicate attempts, session isolation and stop. The Service forward reconnected to a different Pod when the first disappeared. |
+| Node operations | Passed | Two synthetic Node objects exercised single and batch cordon, uncordon and drain. Retried an unmanaged Pod refusal, hid and reopened progress, cancelled while a Pod was terminating and completed a retry. |
+
+### Verification boundaries
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Window recovery | Passed | The final native reset run logged the expected draft refusal and no rejected workspace edits. A directory test verified that late writes from either prior page were rejected and both replacement pages could write. A renderer test used a simulated backend event to verify that neither page tried to republish layouts on reset. |
+| Reconnect concurrency | Passed | The race detector caught a test replacing its fake runtime while the previous reconnect loop could still read it. Installed the delay before opening any cluster and limited it to the intended cluster. Both affected tests and two reset tests passed 20 consecutive runs under the race detector. |
+| Data management | Passed in tests | Import and export used real temporary files with controlled open and save dialog results. Application tests exercised success, cancellation, failure and a peer blocking import. |
+| macOS interactions | Blocked | The native-check workflow uses Wails MCP. It can run commands and manipulate the real app windows. It cannot establish physical drag, OS focus, native menu tracking, exact screen placement, native file picker acceptance or the system clipboard round trip. |
+| Other environments | Outside this run | Linux and Windows builds, installing an update, cloud accounts and reconciliation by third-party controllers were outside the two-cluster macOS setup. |
+
+Both coverage tasks passed. Changed production files in this pass covered
+1,481 of 1,608 Go statements (92.10%) and 3,228 of 3,379 frontend statements
+(95.53%). Since the merge base `bcffc024`, coverage of changed production
+files measured 86.46% in Go and 94.63% in the frontend. Local complexity
+checks found no scores over 12 in 36 frontend files or the touched Go
+files. The highest Go score was 11. There was no open pull request for
+remote Sonar verification.
+
+The final `qc:prerelease` run passed, including Go race checks, generated
+bindings, lint, type checking, Knip and the high and critical severity
+scan. The frontend ran 6,344 tests across 583 files. The opt-in Logs
+benchmark passed separately. The final format check made no edits.
+
+The test app exited and both Kind clusters were deleted. After removing
+the scratch app's two cache directories, the recorded file names under
+the user's kubeconfig, app settings and WebKit and cache directories and
+the Docker image list matched the preflight inventory. The disposable
+profile, kubeconfigs, credentials and test binary were removed.

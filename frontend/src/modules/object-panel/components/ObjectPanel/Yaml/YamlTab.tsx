@@ -21,9 +21,8 @@ import { useShortcut } from '@ui/shortcuts';
 import { errorHandler } from '@utils/errorHandler';
 import type React from 'react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
-import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import { useRefreshScopedDomain } from '@/core/refresh/store';
+import { useObjectTabLoading } from '../hooks/useObjectTabLoading';
 import './YamlTab.css';
 import {
   YamlCancelIcon,
@@ -854,7 +853,6 @@ const YamlTab: React.FC<YamlTabProps> = ({
   editDisabledReason = null,
   clusterId,
 }) => {
-  const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
   const [wrapLines, setWrapLines] = useState(true);
   const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
   const yamlEditorRef = useRef<YamlEditorHandle>(null);
@@ -865,15 +863,10 @@ const YamlTab: React.FC<YamlTabProps> = ({
   const effectiveScope = scope ?? INACTIVE_SCOPE;
   const snapshot = useRefreshScopedDomain('object-yaml', effectiveScope);
   const yamlContent = snapshot.data?.yaml ?? '';
-  const yamlLoadingState = applyPassiveLoadingPolicy({
-    loading: isYamlSnapshotLoading(snapshot.status, yamlContent),
-    hasLoaded: Boolean(snapshot.data),
-    hasData: Boolean(yamlContent),
-    isPaused,
-    isManualRefreshActive,
-  });
-  const yamlLoading = yamlLoadingState.loading;
-  const showPausedYamlState = yamlLoadingState.showPausedEmptyState;
+  const { loading: yamlLoading, showPausedEmptyState: showPausedYamlState } = useObjectTabLoading(
+    snapshot,
+    isYamlSnapshotLoading(snapshot.status, yamlContent)
+  );
   const yamlError = failureMessage(snapshot.error);
 
   const prepareVisibleDraftYaml = useCallback(

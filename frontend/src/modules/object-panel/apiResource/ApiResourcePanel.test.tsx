@@ -11,6 +11,7 @@
 import { Browser } from '@wailsio/runtime';
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { ClusterAPIResourceEntry } from '@/core/refresh/types';
 import {
@@ -608,6 +609,55 @@ describe('ApiResourcePanel', () => {
     expect(
       app.backend.calls('ExplainKindSchema').filter(([target]) => target.resource === 'deployments')
     ).toHaveLength(1);
+  });
+
+  it.each([
+    ['cluster:permissions-changed', false],
+    ['cluster:scope-changed', true],
+  ] as const)(
+    'withdraws the old schema during %s until the next kind read answers',
+    async (event, inBackground) => {
+      await start(deployments, statefulSets);
+      await openKindPanel();
+      await click(tab('Explain'));
+      await click(field('spec'));
+      await act(async () => eventBus.emit(event, { clusterId: 'other' }));
+      expect(field('spec').getAttribute('aria-expanded')).toBe('true');
+      if (inBackground) {
+        await openKindPanel('statefulsets');
+      }
+      answerDeploymentsRead(() => new Promise<Response>(() => undefined));
+      await act(async () => eventBus.emit(event, { clusterId: dev.clusterId }));
+      await app.settle();
+      if (inBackground) {
+        await frontDockTab('deployments');
+      }
+      expect(fieldPaths()).toEqual([]);
+
+      app.snapshots.respond(null);
+      await act(async () => eventBus.emit(event, { clusterId: dev.clusterId }));
+      await app.settle();
+      expect(field('spec').getAttribute('aria-expanded')).toBe('false');
+    }
+  );
+
+  it('withdraws a held kind after a denied refresh and reads it again after access returns', async () => {
+    await start();
+    await openKindPanel();
+    expect(panel().textContent).toContain('Namespaced');
+
+    answerDeploymentsRead(() => statusResponse(makeErrorStatus('Forbidden')));
+    await ringKindsChanged('v2');
+    app.errors.take((record) => record.kinds.includes('toast'));
+    expect(panel().textContent).not.toContain('Namespaced');
+    expect(panel().querySelector('[role="alert"]')).not.toBeNull();
+
+    app.snapshots.respond(null);
+    await act(async () =>
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
+    );
+    await app.settle();
+    expect(panel().textContent).toContain('Namespaced');
   });
 
   // Coming back to the front, the panel reads its kind again. If that read

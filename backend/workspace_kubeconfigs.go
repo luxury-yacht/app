@@ -47,25 +47,31 @@ func (a *WorkspaceCoordinator) saveKubeconfigSearchPaths(paths []string) error {
 // through persistence and removal so a veto cannot leave a partial edit.
 func (a *WorkspaceCoordinator) changeKubeconfigSearchPaths(paths []string, persist func() error) error {
 	prune := planSearchPathPrune(a.GetSelectedKubeconfigs(), paths)
-	for _, clusterID := range prune.removedClusterIDs {
+	return a.withClusterRemovalGuards(prune.removedClusterIDs, func() error {
+		if err := persist(); err != nil {
+			return err
+		}
+		if err := a.clusterRuntime.refreshKubeconfigDiscoveryAndWatch(); err != nil {
+			a.logger.Warn(fmt.Sprintf("Failed to refresh kubeconfig discovery: %v", err), logsources.KubeconfigManager)
+		}
+		a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
+		if len(prune.removedClusterIDs) > 0 {
+			a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, logsources.KubeconfigManager)
+		}
+		a.emitEvent(kubeconfigAvailableChangedEventName)
+		return nil
+	})
+}
+
+func (a *WorkspaceCoordinator) withClusterRemovalGuards(ids []string, commit func() error) error {
+	for _, clusterID := range ids {
 		release, err := a.PanelWorkspaceDirectory().GuardClusterRemoval(a.CtxOrBackground(), clusterID)
 		if err != nil {
 			return err
 		}
 		defer release()
 	}
-	if err := persist(); err != nil {
-		return err
-	}
-	if err := a.clusterRuntime.refreshKubeconfigDiscoveryAndWatch(); err != nil {
-		a.logger.Warn(fmt.Sprintf("Failed to refresh kubeconfig discovery: %v", err), logsources.KubeconfigManager)
-	}
-	a.migrateFoundClusters() // MIGRATION: delete with saved_data_migration.go.
-	if len(prune.removedClusterIDs) > 0 {
-		a.applySelectionPrune(prune.remainingSelections, prune.remainingParsed, logsources.KubeconfigManager)
-	}
-	a.emitEvent(kubeconfigAvailableChangedEventName)
-	return nil
+	return commit()
 }
 
 // GetSelectedKubeconfigs returns the active kubeconfig selections for multi-cluster support.
@@ -392,11 +398,14 @@ func (a *WorkspaceCoordinator) connectOpenClusters(mutation *selectionMutation) 
 }
 
 // Runtime reset callers already own the selection mutation boundary.
-func (a *WorkspaceCoordinator) clearKubeconfigSelection(persist bool) error {
-	a.retainWorkspaceSelections(nil)
-	a.commitSelectionChangeIntent(selectionChangeIntent{clearSelection: true}, persist)
-	a.clearClusterRuntime()
-	return nil
+func (a *WorkspaceCoordinator) clearKubeconfigSelection() error {
+	ids := workspaceClusterIDs(a.GetSelectedKubeconfigs())
+	return a.withClusterRemovalGuards(ids, func() error {
+		a.retainWorkspaceSelections(nil)
+		a.commitSelectionChangeIntent(selectionChangeIntent{clearSelection: true}, true)
+		a.clearClusterRuntime()
+		return nil
+	})
 }
 
 // clearClusterRuntime retires the clients after empty selection has committed.

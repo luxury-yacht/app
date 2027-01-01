@@ -46,6 +46,9 @@ handling of a denial:
 - Compare allowed and denied decisions against the exact scopes that built the
   generation, so restored grants are found too. A failed review stays unresolved until
   one succeeds.
+- Revalidation uses current decisions, including for cluster-wide grants. Review
+  independent grants concurrently within the warmup limit and stop on the first
+  confirmed change.
 - Every reflector needs a current permission before it restores cached rows.
 - The revalidator never stops a subsystem that is still routed. `RefreshCoordinator`
   replaces it, and a failed replacement leaves the old generation serving. After an
@@ -65,6 +68,9 @@ handling of a denial:
 
 - `QueryPermissions` is the only backend query. Components use capability descriptors,
   never their own permission calls.
+- While auto-refresh is off, defer background permission checks until resume.
+  Menus and object panels can still request the checks needed to show actions.
+  A deferred check supplies no permission decision and cannot extend a grant.
 - An SSRR cache lasts as long as the client that filled it, because a new client can
   belong to another account.
 - The gateway reads its injected `PermissionFetchPolicy`. It never reads settings or

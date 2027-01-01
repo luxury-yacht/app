@@ -145,15 +145,12 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		Attention: engine.Attention, ErrorReporting: errorReporting,
 		AppLogs: appLogs, DesktopShell: desktopShell,
 		RuntimeAvailable: signals.runtimeAvailable, Context: signals.CtxOrBackground,
+		FinishReset: workspace.finishFactoryReset,
 		WorkspaceMutation: func(name string, action func() error) error {
 			return workspace.runPreemptingSelectionMutation(name, func(_ *selectionMutation) error { return action() })
 		},
-		ResetRuntime: func() error {
-			if err := workspace.clearKubeconfigSelection(true); err != nil {
-				return err
-			}
-			return engine.Refresh.ResetRuntimeState()
-		},
+		ClearSelection:    workspace.clearKubeconfigSelection,
+		ResetRuntime:      engine.Refresh.ResetRuntimeState,
 		ChangeSearchPaths: workspace.changeKubeconfigSearchPaths,
 		MigrateFavorites:  savedData.convertImportedFavorites,
 	})

@@ -32,7 +32,6 @@ import {
 } from '@shared/components/tables/gridTableFilterState';
 import { requestAppState } from '@/core/app-state-access';
 import {
-  ClearGridTablePersistence,
   DeleteGridTablePersistence,
   DeleteGridTablePersistenceEntries,
   GetGridTablePersistence,
@@ -376,23 +375,13 @@ export const deletePersistedStates = (keys: string[]): void => {
   });
 };
 
-export const clearAllPersistedStates = async (): Promise<number> => {
+export const clearTableLayoutCache = (): number => {
   const removed = Object.keys(persistenceCache).length;
   persistenceCache = {};
   restoredKeys.clear();
   changedLayout('');
 
-  if (!desktopRuntimeAvailable()) {
-    return removed;
-  }
-
-  try {
-    const cleared = await ClearGridTablePersistence();
-    return typeof cleared === 'number' ? cleared : removed;
-  } catch (error) {
-    reportOperationalError(error, { source: 'GridTablePersistence', action: 'clearState' });
-    return removed;
-  }
+  return removed;
 };
 
 // Test helper to clear cached values between runs.

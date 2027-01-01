@@ -17,7 +17,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eventBus } from '@/core/events';
 import { getScopedFeaturesForView } from '@/core/refresh/components/diagnostics/diagnosticsPanelConfig';
 import { buildPermissionRows } from '@/core/refresh/components/diagnostics/diagnosticsRowModel';
-import { installAppStateHarness, type PermissionQuery } from '@/test-utils/appState/harness';
+import {
+  installAppStateHarness,
+  type PermissionQuery,
+  setAutoRefresh,
+} from '@/test-utils/appState/harness';
 import { PERMISSION_FEATURES } from './permissionFeatures';
 import type { QueryPermissionsResponse } from './permissionRead';
 import { POD_PERMISSIONS, WORKLOAD_PERMISSIONS } from './permissionSpecs';
@@ -153,6 +157,87 @@ describe('permission keys', () => {
     expect(lookup('documentdb.services.k8s.aws')?.allowed).toBe(false);
     // A lookup without the group/version cannot pick either one.
     expect(lookup()).toBeUndefined();
+  });
+});
+
+describe('permission checks while auto-refresh is paused', () => {
+  it('does not replay a closed cluster’s namespace checks on resume', async () => {
+    setAutoRefresh(false);
+    initializePermissionStore('blue');
+    await queryNamespacesPermissions([{ clusterId: 'blue', namespace: 'team' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    initializePermissionStore('red');
+    eventBus.emit('refresh:cluster-pruned', { clusterId: 'blue' });
+    setAutoRefresh(true);
+    await settle();
+    expect(
+      new Set(
+        checks()
+          .flat()
+          .map((query) => query.clusterId)
+      )
+    ).toEqual(new Set(['red']));
+  });
+
+  it('does not offer an old account’s granted action after a paused access change', async () => {
+    let allowed = true;
+    app.permissions(() => allowed);
+    initializePermissionStore('blue');
+    await queryNamespacesPermissions([{ clusterId: 'blue', namespace: 'team' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    await settle();
+    expect(permission('Pod', 'delete', 'team', 'blue')?.allowed).toBe(true);
+    setAutoRefresh(false);
+    allowed = false;
+    eventBus.emit('cluster:permissions-changed', { clusterId: 'blue' });
+    await settle();
+    expect(permission('Pod', 'delete', 'team', 'blue')?.allowed).not.toBe(true);
+    queryPermissionChecks([
+      { clusterId: 'blue', resourceKind: 'Pod', verb: 'delete', namespace: 'team' },
+    ]);
+    await settle();
+    expect(permission('Pod', 'delete', 'team', 'blue')).toMatchObject({
+      allowed: false,
+      pending: false,
+    });
+  });
+
+  it('checks menu actions on demand and restores passive permissions on resume without a cluster switch', async () => {
+    app.permissions((query) => query.verb !== 'delete');
+    setAutoRefresh(false);
+    initializePermissionStore('blue');
+    await queryNamespacesPermissions([{ clusterId: 'blue', namespace: 'team' }], {
+      specLists: [POD_PERMISSIONS],
+    });
+    await settle();
+    expect(checks()).toHaveLength(0);
+    expect(permission('Pod', 'delete', 'team', 'blue')).toBeUndefined();
+
+    queryPermissionChecks([
+      { clusterId: 'blue', namespace: 'team', resourceKind: 'Pod', verb: 'delete' },
+      {
+        clusterId: 'blue',
+        namespace: 'team',
+        resourceKind: 'Pod',
+        verb: 'get',
+        subresource: 'log',
+      },
+    ]);
+    await settle();
+    expect(permission('Pod', 'delete', 'team', 'blue')).toMatchObject({
+      allowed: false,
+      pending: false,
+    });
+    expect(permission('Pod', 'get', 'team', 'blue', 'log')?.allowed).toBe(true);
+    expect(permission('Node', 'patch', null, 'blue')).toBeUndefined();
+
+    setAutoRefresh(true);
+    await settle();
+    expect(permission('Node', 'patch', null, 'blue')?.allowed).toBe(true);
+    expect(permission('Pod', 'list', 'team', 'blue')?.allowed).toBe(true);
+    expect(permission('Pod', 'delete', 'team', 'blue')?.allowed).toBe(false);
   });
 });
 

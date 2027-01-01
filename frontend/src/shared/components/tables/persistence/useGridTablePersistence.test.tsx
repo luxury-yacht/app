@@ -37,10 +37,13 @@ import { requireValue } from '@/test-utils/requireValue';
 import {
   buildGridTableStorageKey,
   computeClusterHash,
+  flushPendingGridTableSaves,
   type GridTableFilterPersistenceOptions,
   type GridTablePersistedState,
+  getGridTablePersistenceSnapshot,
   restoreSavedClusterTableState,
 } from './gridTablePersistence';
+import { clearAllGridTableState } from './gridTablePersistenceReset';
 import {
   type UseGridTablePersistenceParams,
   useGridTablePersistence,
@@ -377,6 +380,27 @@ describe('useGridTablePersistence', () => {
     expect(savedTables.has(cleared)).toBe(false);
   });
 
+  it('does not restore a pending filter when a window checkpoint races Reset All Views', async () => {
+    await start();
+    vi.useFakeTimers();
+    app.backend.answer('ClearGridTablePersistence', () => 0);
+    await view.show(<Table namespace="team-a" />);
+    await act(async () =>
+      table().setFilters({ ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'payments' })
+    );
+
+    await act(async () => {
+      const reset = clearAllGridTableState();
+      flushPendingGridTableSaves();
+      await reset;
+    });
+    await letSavesRun();
+
+    expect(table().filters.search).toBe('');
+    expect(getGridTablePersistenceSnapshot()).toEqual({});
+    expect(savedTables.size).toBe(0);
+  });
+
   it('resets custom column presentation and keeps their definitions saved', async () => {
     const ownerKey = ownerColumn.key;
     await saveTable('namespace-pods', '__shared__', {
@@ -389,7 +413,14 @@ describe('useGridTablePersistence', () => {
     await view.show(<Table namespace="team-a" />);
     expect(table().columnOrder).toEqual([ownerKey, 'name', 'age']);
 
-    await act(async () => table().resetState());
+    app.backend.answer('ClearGridTablePersistence', () => {
+      const count = savedTables.size;
+      savedTables.clear();
+      return count;
+    });
+    await act(async () => {
+      await clearAllGridTableState();
+    });
     await letSavesRun();
 
     expect(table().customColumns).toEqual([ownerColumn]);

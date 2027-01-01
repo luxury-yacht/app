@@ -236,6 +236,9 @@ export function useGridTableColumnWidths<T>(
   const refreshManualOwnership = useReducer((revision: number) => revision + 1, 0)[1];
   const handleManualResizeEvent = useCallback(
     (event: ManualResizeEvent) => {
+      // A user edit supersedes the external update even if its animation
+      // frame hasn't run. Only the external width should be suppressed.
+      isApplyingExternalUpdateRef.current = false;
       handleMeasurementQueueResizeEvent(event);
       if (event.type === 'dragEnd' || event.type === 'autoSize' || event.type === 'reset') {
         refreshManualOwnership();
@@ -342,6 +345,7 @@ export function useGridTableColumnWidths<T>(
     columnsRef,
     controlledColumnWidths,
     externalColumnWidths,
+    measureColumnWidth,
     setColumnWidths,
     manuallyResizedColumnsRef,
     isApplyingExternalUpdateRef,

@@ -26,24 +26,24 @@ func TestStartupHistoryOverflowIsTrimmedNotDropped(t *testing.T) {
 		pending.add(pendingEntryAt(100+i, fmt.Sprintf("new-%d", i)))
 	}
 
-	kept, trimmed, dropped := pending.takeSnapshot()
-	require.Equal(t, []string{"new-0", "new-1", "new-2"}, entryLines([]EventPayload{{Entries: kept}}))
-	require.Equal(t, 6, trimmed)
-	require.Zero(t, dropped)
+	batch := pending.take(nil)
+	require.Equal(t, []string{"new-0", "new-1", "new-2"}, entryLines([]EventPayload{{Entries: batch.entries}}))
+	require.Equal(t, 6, batch.trimmed)
+	require.Zero(t, batch.dropped)
 }
 
 // Once the first view is taken, a full buffer means the client fell behind.
 func TestLiveOverflowAfterTheSnapshotIsDropped(t *testing.T) {
 	pending := newPendingEntries(2, 1<<20).collectHistory(3, 1<<20)
 	pending.add(pendingEntryAt(0, "history"))
-	_, _, _ = pending.takeSnapshot()
+	pending.take(nil)
 
 	for i := range 3 {
 		pending.add(pendingEntryAt(10+i, fmt.Sprintf("live-%d", i)))
 	}
-	entries, dropped := pending.take()
-	require.Equal(t, []string{"live-0", "live-1"}, entryLines([]EventPayload{{Entries: entries}}))
-	require.Equal(t, 1, dropped)
+	batch := pending.take(nil)
+	require.Equal(t, []string{"live-0", "live-1"}, entryLines([]EventPayload{{Entries: batch.entries}}))
+	require.Equal(t, 1, batch.dropped)
 }
 
 // A delivery loop that falls behind still sends the newest target-limit

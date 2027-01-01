@@ -12,7 +12,7 @@
 
 import { ALL_NAMESPACES_SCOPE } from '@modules/namespace/constants';
 import { createCustomMetadataColumnDefinition } from '@shared/components/tables/customMetadataColumns';
-import type { GridColumnDefinition } from '@shared/components/tables/GridTable';
+import GridTable, { type GridColumnDefinition } from '@shared/components/tables/GridTable';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@shared/components/tables/gridTableFilterState';
 import { useGridTablePersistence } from '@shared/components/tables/persistence/useGridTablePersistence';
 import { act } from 'react';
@@ -78,7 +78,10 @@ type NamespaceParams = Partial<Parameters<typeof useNamespaceResourceGridTable<T
 
 // The query-backed and bounded wrappers own persistence and pass it as
 // persistenceOverride; the probe does the same.
-function NamespaceProbe(props: Readonly<NamespaceParams>) {
+function NamespaceProbe({
+  renderGrid,
+  ...props
+}: Readonly<NamespaceParams & { renderGrid?: boolean }>) {
   const persistence = useGridTablePersistence<TestRow>({
     viewId: 'namespace-pods',
     clusterIdentity: dev.clusterId,
@@ -86,6 +89,7 @@ function NamespaceProbe(props: Readonly<NamespaceParams>) {
     isNamespaceScoped: false,
     columns,
     filterOptions: { isNamespaceScoped: false },
+    pageSizeOptions: [25, 50],
   });
   table = useNamespaceResourceGridTable<TestRow>({
     viewId: 'namespace-pods',
@@ -100,7 +104,7 @@ function NamespaceProbe(props: Readonly<NamespaceParams>) {
     persistenceOverride: persistence,
     ...props,
   });
-  return <>{table.favModal}</>;
+  return renderGrid ? <GridTable columns={columns} {...table.gridTableProps} /> : table.favModal;
 }
 
 const run = async (action: () => void) => {
@@ -130,6 +134,30 @@ describe('useObjectPanelResourceGridTable', () => {
 });
 
 describe('useNamespaceResourceGridTable', () => {
+  it('clears active filters without discarding the saved page size, sort and columns', async () => {
+    await view.show(<NamespaceProbe renderGrid />);
+    const settings = requireValue(current().persistence, 'expected namespace persistence');
+    const sort = { key: 'age', direction: 'desc' } as const;
+    await run(() => {
+      settings.setPageSize(25);
+      settings.setSortConfig(sort);
+      settings.setColumnVisibility({ age: false });
+      settings.setFilters({ ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'api' });
+    });
+
+    const clear = requireValue(
+      document.querySelector<HTMLButtonElement>('button[aria-label="Clear all filters"]'),
+      'expected a way to clear the active filters'
+    );
+    await run(() => clear.click());
+    expect(current().persistence).toMatchObject({
+      filters: { search: '' },
+      sortConfig: sort,
+      pageSize: 25,
+      columnVisibility: { age: false },
+    });
+  });
+
   it('offers Include metadata and custom metadata columns exactly when rows carry labels and annotations', async () => {
     await view.show(<NamespaceProbe supportsCustomMetadataColumns={false} />);
     expect(preActionIds()).not.toContain('include-metadata');

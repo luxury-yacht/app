@@ -3,14 +3,116 @@ package system
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 )
+
+func TestPermissionRevalidationBoundsReviewsAndStopsQueuedWork(t *testing.T) {
+	for _, changed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				grants := permissions.NewGrants(permissions.NewCheckerWithReview("cluster-a", time.Minute,
+					func(context.Context, string, string, string, string) (bool, error) { return true, nil }))
+				for i := range 2 * permissions.ReviewConcurrency {
+					_, err := grants.CanListResource(t.Context(), "example.com", fmt.Sprintf("widgets-%d", i))
+					require.NoError(t, err)
+				}
+				release := make(chan struct{})
+				var reviews atomic.Int32
+				checker := permissions.NewCheckerWithReview("cluster-a", time.Minute,
+					func(ctx context.Context, _, _, _, _ string) (bool, error) {
+						if reviews.Add(1) == 2 {
+							select {
+							case <-release:
+								return false, nil
+							case <-ctx.Done():
+							}
+						}
+						<-ctx.Done()
+						return false, ctx.Err()
+					})
+				subsystem := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan bool, 1)
+				go func() { done <- subsystem.permissionsChanged(ctx) }()
+				synctest.Wait()
+				require.EqualValues(t, permissions.ReviewConcurrency, reviews.Load())
+				if changed {
+					close(release)
+				} else {
+					cancel()
+				}
+				synctest.Wait()
+				require.Len(t, done, 1)
+				require.Equal(t, changed, <-done)
+				require.EqualValues(t, permissions.ReviewConcurrency, reviews.Load())
+			})
+		})
+	}
+}
+
+func TestPermissionRevalidationObservesAnExpiredGrantOnTheFirstPass(t *testing.T) {
+	for _, initial := range []bool{true, false} {
+		t.Run(fmt.Sprintf("initiallyAllowed=%t", initial), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				allowed, checks := initial, 0
+				checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(context.Context, string, string, string, string) (bool, error) {
+					checks++
+					return allowed, nil
+				})
+				grants := permissions.NewGrants(checker)
+				got, err := grants.CanListResource(t.Context(), "", "events")
+				require.NoError(t, err)
+				require.Equal(t, initial, got)
+				subsystem := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
+				allowed = !initial
+				require.False(t, subsystem.permissionsChanged(t.Context()))
+				require.Equal(t, 1, checks)
+
+				// The timer runs just after the construction checks expire.
+				time.Sleep(time.Minute + time.Millisecond)
+				require.True(t, subsystem.permissionsChanged(t.Context()))
+				require.True(t, subsystem.permissionsChanged(t.Context()))
+				require.Equal(t, 2, checks)
+			})
+		})
+	}
+}
+
+func TestPermissionRevalidationSkipsFailedReviewsWithoutHidingOtherChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		outage, revoked := false, false
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, resource, _, _ string) (bool, error) {
+			if resource == "events" && outage {
+				return false, context.DeadlineExceeded
+			}
+			return !revoked, nil
+		})
+		grants := permissions.NewGrants(checker)
+		for _, resource := range []string{"events", "pods"} {
+			allowed, err := grants.CanListResource(t.Context(), "", resource)
+			require.NoError(t, err)
+			require.True(t, allowed)
+		}
+		subsystem := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
+		outage = true
+		time.Sleep(time.Minute + time.Millisecond)
+		require.False(t, subsystem.permissionsChanged(t.Context()))
+		synctest.Wait()
+		revoked = true
+		time.Sleep(time.Minute + time.Millisecond)
+		require.True(t, subsystem.permissionsChanged(t.Context()))
+	})
+}
 
 func TestPermissionRevalidationUsesRecordedNamespace(t *testing.T) {
 	checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, _, _, _, namespace string) (bool, error) {
@@ -57,12 +159,10 @@ func TestPermissionRevalidationDetectsRevocationAtRecordedNamespace(t *testing.T
 	grants := permissions.NewGrants(initialChecker)
 	require.True(t, grants.CanListWatchInNamespace(context.Background(), "example.com", "widgets", "team-a"))
 
-	var checkedNamespaces []string
 	revalidationChecker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, group, resource, _, namespace string) (bool, error) {
-		if group == "example.com" && resource == "widgets" {
-			checkedNamespaces = append(checkedNamespaces, namespace)
-		}
-		return false, nil
+		// Only the recorded namespace lost access. A cluster-wide check
+		// or a different namespace would miss the revocation.
+		return group != "example.com" || resource != "widgets" || namespace != "team-a", nil
 	})
 	subsystem := &Subsystem{
 		RuntimePerms:     revalidationChecker,
@@ -70,10 +170,6 @@ func TestPermissionRevalidationDetectsRevocationAtRecordedNamespace(t *testing.T
 	}
 
 	require.True(t, subsystem.permissionsChanged(context.Background()))
-	require.NotEmpty(t, checkedNamespaces)
-	for _, namespace := range checkedNamespaces {
-		require.Equal(t, "team-a", namespace, "revocation must be checked at the recorded namespace")
-	}
 }
 
 func TestPermissionRevalidationDetectsRestoredGrant(t *testing.T) {
@@ -95,22 +191,22 @@ func TestDeniedPermissionRevalidationReviewsEachScopeOncePerCacheWindow(t *testi
 		}
 	}
 	for window := range 2 {
-		reviews := 0
+		var reviews atomic.Int32
 		// A fresh checker models an empty/expired cache without timing a TTL.
 		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute, func(_ context.Context, group, resource, verb, namespace string) (bool, error) {
 			if group == "example.com" && resource == "widgets" {
-				reviews++
-				require.Equal(t, "list", verb, "a denied LIST must not introduce a WATCH review")
-				require.NotEmpty(t, namespace)
+				reviews.Add(1)
+				assert.Equal(t, "list", verb, "a denied LIST must not introduce a WATCH review")
+				assert.NotEmpty(t, namespace)
 			}
 			return false, nil
 		})
 		subsystem := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
 		require.False(t, subsystem.permissionsChanged(context.Background()))
-		require.Equal(t, namespaces, reviews)
+		require.EqualValues(t, namespaces, reviews.Load())
 		require.False(t, subsystem.permissionsChanged(context.Background()))
-		require.Equal(t, namespaces, reviews, "repeated decisions must reuse the permission cache")
-		t.Logf("window %d: %d denied namespaces, %d reviews across two revalidation passes", window+1, namespaces, reviews)
+		require.EqualValues(t, namespaces, reviews.Load(), "repeated decisions must reuse the permission cache")
+		t.Logf("window %d: %d denied namespaces, %d reviews across two revalidation passes", window+1, namespaces, reviews.Load())
 	}
 }
 

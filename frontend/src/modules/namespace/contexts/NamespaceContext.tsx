@@ -40,7 +40,7 @@ import { useRefreshScopedDomain, useRefreshScopedDomainStates } from '@/core/ref
 import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
 import type { RefreshFailure } from '@/core/refresh/refreshFailure';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
-import type { NamespaceSignalState } from '@/core/refresh/types';
+import type { NamespaceScopeStatus, NamespaceSignalState } from '@/core/refresh/types';
 import { setActiveNamespaceContext } from '@/core/telemetry/sentry';
 import { joinNamespaceMetrics, type NamespaceSummaryWithMetrics } from './namespaceMetrics';
 
@@ -63,7 +63,7 @@ export interface NamespaceListItem {
   quotaPressure: '' | 'warning' | 'critical';
   quotaPressureState: 'available' | 'loading' | 'unavailable';
   resourceVersion: string;
-  scopeStatus?: 'not-found' | 'no-access';
+  scopeStatus?: NamespaceScopeStatus;
   isSynthetic?: boolean;
 }
 

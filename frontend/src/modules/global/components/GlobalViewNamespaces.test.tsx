@@ -473,41 +473,68 @@ describe('GlobalViewNamespaces', () => {
     expect(owners.namespace.selectedNamespace).toBe('payments');
   });
 
+  it('keeps lingering signals for a confirmed missing namespace out of navigation', async () => {
+    serveNamespaces(
+      beta,
+      [namespace(beta, 'payments', { scopeStatus: 'not-found' })],
+      'unavailable'
+    );
+    await openGlobalNamespaces();
+
+    const row = rowOf(beta, 'payments');
+    for (const column of ['unhealthyWorkloads', 'warningEvents']) {
+      const cell = requireValue(row.querySelector(`[data-column="${column}"]`), column);
+      expect(cell.querySelector('button')).toBeNull();
+    }
+  });
+
   it.each([
     [
       'unhealthy',
       'unhealthyWorkloads',
       ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'Job', 'CronJob'],
+      undefined,
     ],
-    ['warnings', 'warningEvents', ['Event']],
-  ])('opens %s findings for the namespace in the row’s cluster', async (_signal, column, kinds) => {
-    app.startScreen(beta);
-    app.snapshots.answer(({ domain, scope }) =>
-      domain === 'cluster-attention' && scope.startsWith(`${beta.clusterId}|`)
-        ? makeClusterAttentionSnapshot({
-            clusterId: beta.clusterId,
-            clusterName: beta.clusterName,
-            kinds: ['Deployment', 'Event', 'Pod'],
-            namespaces: ['default', 'payments'],
-          })
-        : undefined
-    );
-    await openGlobalNamespaces();
+    ['warnings', 'warningEvents', ['Event'], undefined],
+    ['warnings without Namespace GET', 'warningEvents', ['Event'], 'no-access'],
+  ] as const)(
+    'opens %s findings for the namespace in the row’s cluster',
+    async (_signal, column, kinds, scopeStatus) => {
+      app.startScreen(beta);
+      if (scopeStatus) {
+        serveNamespaces(
+          beta,
+          [namespace(beta, 'default'), namespace(beta, 'payments', { scopeStatus })],
+          'unavailable'
+        );
+      }
+      app.snapshots.answer(({ domain, scope }) =>
+        domain === 'cluster-attention' && scope.startsWith(`${beta.clusterId}|`)
+          ? makeClusterAttentionSnapshot({
+              clusterId: beta.clusterId,
+              clusterName: beta.clusterName,
+              kinds: ['Deployment', 'Event', 'Pod'],
+              namespaces: ['default', 'payments'],
+            })
+          : undefined
+      );
+      await openGlobalNamespaces();
 
-    await click(control(rowOf(beta, 'payments'), column));
+      await click(control(rowOf(beta, 'payments'), column));
 
-    const owners = view.owners();
-    expect(owners.kubeconfig.selectedClusterId).toBe(beta.clusterId);
-    expect(owners.viewState?.activeClusterTab).toBe('attention');
-    // Every findings query carries the requested filters: Attention never
-    // fetches the findings it is about to filter out.
-    const queries = attentionQueries(beta);
-    expect(queries.length).toBeGreaterThan(0);
-    for (const query of queries) {
-      expect(query.get('namespaces')).toBe('payments');
-      expect(query.get('kinds')?.split(',').sort()).toEqual([...kinds].sort());
+      const owners = view.owners();
+      expect(owners.kubeconfig.selectedClusterId).toBe(beta.clusterId);
+      expect(owners.viewState?.activeClusterTab).toBe('attention');
+      // Every findings query carries the requested filters: Attention never
+      // fetches the findings it is about to filter out.
+      const queries = attentionQueries(beta);
+      expect(queries.length).toBeGreaterThan(0);
+      for (const query of queries) {
+        expect(query.get('namespaces')).toBe('payments');
+        expect(query.get('kinds')?.split(',').sort()).toEqual([...kinds].sort());
+      }
     }
-  });
+  );
 
   // Cluster-scoped permissions are batch-queried only for the visible
   // cluster, so another cluster's row resolves its own on right-click.

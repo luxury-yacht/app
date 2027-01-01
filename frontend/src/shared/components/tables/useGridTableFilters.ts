@@ -287,8 +287,7 @@ export function useGridTableFilters<T>({
       return;
     }
     setFiltersState(DEFAULT_GRID_TABLE_FILTER_STATE);
-    filters?.onReset?.();
-  }, [filteringEnabled, setFiltersState, filters]);
+  }, [filteringEnabled, setFiltersState]);
 
   return {
     filteringEnabled,

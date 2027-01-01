@@ -13,6 +13,11 @@ func (a *WorkspaceCoordinator) PanelWorkspaceDirectory() *panelwindow.WorkspaceD
 	return a.panelWorkspace
 }
 
+func (a *WorkspaceCoordinator) finishFactoryReset() {
+	a.PanelWorkspaceDirectory().ForgetAllWorkspacePages()
+	a.emitEvent(factoryResetEventName)
+}
+
 func (a *WorkspaceCoordinator) WindowClusterIDs(windowID string) []string {
 	a.workspaceSelectionsMu.RLock()
 	selections := append([]string(nil), a.workspaceSelections[windowID]...)

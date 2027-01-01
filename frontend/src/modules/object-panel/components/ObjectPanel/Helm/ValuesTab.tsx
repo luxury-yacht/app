@@ -11,8 +11,7 @@ import { YamlEditor } from '@shared/components/yaml';
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import { useRefreshDomainHandle } from '@/core/data-access';
-import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
-import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
+import { useObjectTabLoading } from '../hooks/useObjectTabLoading';
 import { helmValuesOverrideGutter } from './helmValuesOverrideGutter';
 import {
   computeHelmValuesOverrideMarks,
@@ -50,7 +49,6 @@ interface ValuesTabProps {
 }
 
 const ValuesTab: React.FC<ValuesTabProps> = ({ scope, isActive = false, panelId }) => {
-  const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
   const [view, setView] = useState<HelmValuesView>(() => getHelmValuesView(panelId) ?? 'defaults');
   const { state: snapshot } = useRefreshDomainHandle({
     domain: 'object-helm-values',
@@ -61,18 +59,13 @@ const ValuesTab: React.FC<ValuesTabProps> = ({ scope, isActive = false, panelId 
   });
 
   const valuesData = snapshot.data;
-  const valuesLoadingState = applyPassiveLoadingPolicy({
-    loading:
+  const { loading: valuesLoading, showPausedEmptyState: showPausedValuesState } =
+    useObjectTabLoading(
+      snapshot,
       snapshot.status === 'loading' ||
-      snapshot.status === 'initialising' ||
-      (snapshot.status === 'updating' && !valuesData),
-    hasLoaded: Boolean(snapshot.data),
-    hasData: Boolean(valuesData),
-    isPaused,
-    isManualRefreshActive,
-  });
-  const valuesLoading = valuesLoadingState.loading;
-  const showPausedValuesState = valuesLoadingState.showPausedEmptyState;
+        snapshot.status === 'initialising' ||
+        (snapshot.status === 'updating' && !valuesData)
+    );
   const valuesError = failureMessage(snapshot.error);
 
   const displayContent = useMemo(

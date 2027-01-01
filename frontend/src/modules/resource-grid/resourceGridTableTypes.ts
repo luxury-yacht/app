@@ -140,7 +140,6 @@ export interface ResourceGridPersistence<T extends ResourceGridTableRow> {
   setFilters: NonNullable<GridTableFilterConfig<T>['onChange']>;
   pageSize: number | null;
   setPageSize: (next: number | null) => void;
-  resetState: () => void;
   hydrated: boolean;
 }
 

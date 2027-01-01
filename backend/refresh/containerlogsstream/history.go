@@ -17,11 +17,11 @@ import (
 type lineRecord struct {
 	timestamp string
 	size      int
-	pod       string
+	target    logTarget
 }
 
 func recordOf(entry Entry) lineRecord {
-	return lineRecord{timestamp: entry.Timestamp, size: len(entry.Line), pod: entry.Pod}
+	return lineRecord{timestamp: entry.Timestamp, size: len(entry.Line), target: targetOf(entry)}
 }
 
 func newRecordWindow(maxEntries, maxBytes int) *containerlogs.NewestWindow[lineRecord] {
@@ -65,9 +65,9 @@ func (s *sentLines) add(entries []Entry) {
 	}
 }
 
-// dropPod forgets the lines of a pod the client dropped. The client then has
+// drop forgets the lines of targets the client dropped. The client then has
 // room again, so nothing counts as evicted until it fills up.
-func (s *sentLines) dropPod(pod string) {
+func (s *sentLines) drop(matches func(logTarget) bool) {
 	if s == nil {
 		return
 	}
@@ -76,7 +76,7 @@ func (s *sentLines) dropPod(pod string) {
 	kept, _ := s.window.Kept()
 	s.window = newRecordWindow(s.maxEntries, s.maxBytes)
 	for _, record := range kept {
-		if record.pod != pod {
+		if !matches(record.target) {
 			s.window.Add(record)
 		}
 	}

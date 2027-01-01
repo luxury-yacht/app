@@ -62,31 +62,47 @@ func (p *pendingEntries) add(entry Entry) {
 	}
 }
 
-// takeSnapshot ends history collection. It returns the newest history in time
-// order, how many older entries were trimmed, and how many were dropped; later
-// entries are held for live delivery.
-func (p *pendingEntries) takeSnapshot() ([]Entry, int, int) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var kept []Entry
-	trimmed := 0
-	if p.history != nil {
-		kept, trimmed = p.history.Take()
-		p.history = nil
-	}
-	dropped := p.dropped
-	p.dropped = 0
-	return kept, trimmed, dropped
+// One log stream covers a single namespace.
+type logTarget struct {
+	pod, container  string
+	init, ephemeral bool
 }
 
-// take returns and clears the held entries and the number dropped since the
-// last take.
-func (p *pendingEntries) take() ([]Entry, int) {
+func targetOf(entry Entry) logTarget {
+	return logTarget{entry.Pod, entry.Container, entry.IsInit, entry.IsEphemeral}
+}
+
+type entryBatch struct {
+	entries          []Entry
+	trimmed, dropped int
+	issues           []containerlogs.TargetIssue
+	denied           map[logTarget]bool
+}
+
+// The timer and the issue notification can arrive in either order. Capture
+// both together so no buffered line follows its own access denial and a
+// recovered stream's first line follows the clearance of its issue.
+func (p *pendingEntries) take(issues *issueSet) entryBatch {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	entries, dropped := p.entries, p.dropped
-	p.entries, p.bytes, p.dropped = nil, 0, 0
-	return entries, dropped
+	batch := entryBatch{entries: p.entries, dropped: p.dropped, issues: issues.list()}
+	history := p.history
+	p.entries, p.bytes, p.dropped, p.history = nil, 0, 0, nil
+	p.mu.Unlock()
+	if history != nil {
+		batch.entries, batch.trimmed = history.Take()
+	}
+	for _, issue := range batch.issues {
+		if issue.State == containerlogs.IssueForbidden {
+			if batch.denied == nil {
+				batch.denied = make(map[logTarget]bool)
+			}
+			batch.denied[logTarget{issue.Pod, issue.Container, issue.IsInit, issue.IsEphemeral}] = true
+		}
+	}
+	if len(batch.denied) > 0 {
+		batch.entries = slices.DeleteFunc(batch.entries, func(entry Entry) bool { return batch.denied[targetOf(entry)] })
+	}
+	return batch
 }
 
 // size returns the number of held entries and their line bytes.

@@ -10,12 +10,18 @@
  * preference owner over the faked backend (test-utils/appState).
  */
 
+import {
+  loadPersistedState,
+  setGridTablePersistenceCacheForTesting,
+} from '@shared/components/tables/persistence/gridTablePersistence';
 import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { installAppStateHarness, type MountedApp } from '@/test-utils/appState/harness';
 import { controlName } from '@/test-utils/controlName';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 import { themeFixture } from '@/test-utils/themeFixture';
+import { errorHandler } from '@/utils/errorHandler';
 import AdvancedSection from './AdvancedSection';
 
 const app = installAppStateHarness();
@@ -171,23 +177,52 @@ describe('AdvancedSection', () => {
     }
   );
 
-  it('clears the backend state, saved layouts, storage, and theme overrides on Factory Reset', async () => {
-    app.backend.answer('ClearAppState', () => undefined);
-    localStorage.setItem('test-setting', 'value');
+  it('shows the blocking edit and keeps the local theme and storage when a peer refuses reset', async () => {
+    const conflict = makeErrorStatus('Conflict', 'pending edit in another window');
+    app.backend.answer('ClearAppState', () => {
+      throw bindingRejection(conflict);
+    });
     sessionStorage.setItem('test-session', 'value');
-    expect(rootStyle('--color-accent-light-600')).not.toBe('');
-    expect(rootStyle('--color-object-panel-link')).not.toBe('');
-    expect(rootStyle('--color-base-500')).not.toBe('');
-
+    const accent = rootStyle('--color-accent-light-600');
     await click(button('Factory Reset'));
     await click(confirm());
-
-    expect(app.backend.calls('ClearAppState')).toHaveLength(1);
-    expect(app.backend.calls('ClearGridTablePersistence')).toHaveLength(1);
-    expect(localStorage.getItem('test-setting')).toBeNull();
-    expect(sessionStorage.getItem('test-session')).toBeNull();
-    expect(rootStyle('--color-accent-light-600')).toBe('');
-    expect(rootStyle('--color-object-panel-link')).toBe('');
-    expect(rootStyle('--color-base-500')).toBe('');
+    expect(app.errors.take((record) => record.context?.action === 'clearAllState')).toHaveLength(1);
+    expect(sessionStorage.getItem('test-session')).toBe('value');
+    expect(rootStyle('--color-accent-light-600')).toBe(accent);
+    expect(errorHandler.getHistory().slice(-1)[0]?.userMessage).toBe(conflict.message);
   });
+
+  it.each(['this window', 'another window'])(
+    'clears local layouts, storage, and theme after Factory Reset in %s',
+    async (source) => {
+      const edits = app.backend.calls('ApplyWorkspaceCommand').length;
+      const reset = () => app.events.emit('settings:factory-reset');
+      app.backend.answer('ClearAppState', reset);
+      setGridTablePersistenceCacheForTesting({ table: { version: 3, pageSize: 80 } });
+      expect(loadPersistedState('table')?.pageSize).toBe(80);
+      localStorage.setItem('test-setting', 'value');
+      sessionStorage.setItem('test-session', 'value');
+      expect(rootStyle('--color-accent-light-600')).not.toBe('');
+      expect(rootStyle('--color-object-panel-link')).not.toBe('');
+      expect(rootStyle('--color-base-500')).not.toBe('');
+
+      if (source === 'this window') {
+        await click(button('Factory Reset'));
+        await click(confirm());
+      } else {
+        await view.show(null);
+        await act(async () => reset());
+        await app.settle();
+      }
+      expect(app.backend.calls('ClearAppState')).toHaveLength(source === 'this window' ? 1 : 0);
+      expect(loadPersistedState('table')).toBeNull();
+      expect(app.backend.calls('ApplyWorkspaceCommand')).toHaveLength(edits);
+      expect(app.backend.calls('ClearGridTablePersistence')).toHaveLength(0);
+      expect(localStorage.getItem('test-setting')).toBeNull();
+      expect(sessionStorage.getItem('test-session')).toBeNull();
+      expect(rootStyle('--color-accent-light-600')).toBe('');
+      expect(rootStyle('--color-object-panel-link')).toBe('');
+      expect(rootStyle('--color-base-500')).toBe('');
+    }
+  );
 });

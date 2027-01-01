@@ -480,7 +480,7 @@ func TestClearKubeconfigSelectionRemovesClusterWorkspaceState(t *testing.T) {
 	app.ClusterWorkspace.setClusterPausedAt("cluster-a", 1)
 	app.ClusterRuntime.sessions.seedClient("cluster-a", &clusterClients{meta: ClusterMeta{ID: "cluster-a", Name: "Production"}})
 
-	require.NoError(t, app.Workspace.clearKubeconfigSelection(true))
+	require.NoError(t, app.Workspace.clearKubeconfigSelection())
 
 	state := app.Workspace.GetClusterWorkspaceState()
 	require.NotContains(t, state.Clusters, "cluster-a")

@@ -41,12 +41,11 @@ import {
   requestRefreshDomain,
   useScopedRefreshDomainLifecycle,
 } from '@/core/data-access';
-import { useAutoRefreshLoadingState } from '@/core/refresh/hooks/useAutoRefreshLoadingState';
-import { applyPassiveLoadingPolicy } from '@/core/refresh/loadingPolicy';
 import { useRefreshScopedDomain } from '@/core/refresh/store';
 import type { CanonicalResourceRef, ObjectEventSummary, ResourceLink } from '@/core/refresh/types';
 import { errorHandler } from '@/utils/errorHandler';
 import { CLUSTER_SCOPE, INACTIVE_SCOPE } from '../constants';
+import { useObjectTabLoading } from '../hooks/useObjectTabLoading';
 import type { PanelObjectData } from '../types';
 import './EventsTab.css';
 import { failureMessage } from '@/core/refresh/refreshFailure';
@@ -117,7 +116,6 @@ const toEventDisplay = (
 };
 
 const EventsTab: React.FC<EventsTabProps> = ({ objectData, isActive, eventsScope }) => {
-  const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
   const { openWithObject } = useObjectPanel();
   const { available: navigationAvailable, navigateToView } = useNavigateToView();
   const useShortResourceNames = usePreference('useShortResourceNames');
@@ -183,20 +181,15 @@ const EventsTab: React.FC<EventsTabProps> = ({ objectData, isActive, eventsScope
     [rawEvents, objectData, resolveClusterName]
   );
 
-  const eventsLoadingState = applyPassiveLoadingPolicy({
-    loading: eventsScope
-      ? !eventsSnapshot.data?.events &&
+  const { loading: eventsLoading, showPausedEmptyState: showPausedEventsState } =
+    useObjectTabLoading(
+      eventsSnapshot,
+      Boolean(eventsScope) &&
+        !eventsSnapshot.data?.events &&
         (eventsSnapshot.status === 'loading' ||
           eventsSnapshot.status === 'initialising' ||
           eventsSnapshot.status === 'updating')
-      : false,
-    hasLoaded: Boolean(eventsSnapshot.data?.events),
-    hasData: events.length > 0,
-    isPaused,
-    isManualRefreshActive,
-  });
-  const eventsLoading = eventsLoadingState.loading;
-  const showPausedEventsState = eventsLoadingState.showPausedEmptyState;
+    );
   const eventsError = eventsScope ? (eventsSnapshot.error ?? null) : null;
 
   const keyExtractor = useCallback((item: EventDisplay, index: number) => {

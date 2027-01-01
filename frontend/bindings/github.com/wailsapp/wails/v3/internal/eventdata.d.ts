@@ -79,6 +79,7 @@ declare module "@wailsio/runtime" {
             "save-workspace": void;
             "settings:appearance-mode-changed": backend$0.AppearanceModeChangedEvent;
             "settings:cost-providers-changed": void;
+            "settings:factory-reset": void;
             "settings:preferences-changed": void;
             "toggle-app-logs-panel": void;
             "toggle-diagnostics": void;

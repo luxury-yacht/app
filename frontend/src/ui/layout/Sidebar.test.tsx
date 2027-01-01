@@ -378,6 +378,24 @@ describe('Sidebar', () => {
     }
   );
 
+  it('opens namespaced resources when the Namespace object itself is forbidden', async () => {
+    serveCluster(dev);
+    serveNamespaceRows(dev, [
+      namespaceRow(dev, 'team-a', { scopeStatus: 'no-access', workloadsUnknown: true }),
+    ]);
+    view = await app.mountApp();
+
+    await click(namespaceToggle('team-a'));
+    await click(requireValue(namespaceView('team-a', 'config'), 'expected team-a Config'));
+
+    expect(view.owners().namespace).toMatchObject({
+      selectedNamespace: 'team-a',
+      selectedNamespaceClusterId: dev.clusterId,
+    });
+    expect(viewState().activeNamespaceTab).toBe('config');
+    expect(view.openPanels()).toEqual([]);
+  });
+
   it('keeps a scope namespace the backend cannot find from expanding or taking keyboard focus', async () => {
     serveCluster(dev);
     serveNamespaceRows(dev, [
@@ -701,12 +719,22 @@ describe('Sidebar', () => {
 
   it('opens the namespace command palette from the Namespaces header', async () => {
     serveCluster(dev);
+    serveNamespaceRows(dev, [
+      namespaceRow(dev, 'gone', { scopeStatus: 'not-found' }),
+      namespaceRow(dev, 'team-a', { scopeStatus: 'no-access' }),
+    ]);
     view = await app.mountApp();
 
     await click(buttonNamed('Select namespace'));
 
     expect(document.querySelector('dialog.command-palette[open]')).not.toBeNull();
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Select a namespace');
+    const options = Array.from(
+      document.querySelectorAll('.command-palette-item-label'),
+      (item) => item.textContent
+    );
+    expect(options).toContain('team-a');
+    expect(options).not.toContain('gone');
   });
 
   it('hides and shows the sidebar from its toggle and persists the choice', async () => {

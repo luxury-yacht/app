@@ -37,8 +37,9 @@ func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID strin
 	return r.commitClusterPanelClose(pending)
 }
 
-// A search path edit removes every view. No caller has preflighted its own
-// dock, so include all app windows alongside the floating panels.
+// Search path edits and Factory Reset remove every view of a cluster.
+// Include all app windows and floating panels because the caller has
+// not checked its own dock yet.
 func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string) (func(), error) {
 	pending, err := r.beginClusterPanelClose("", clusterID)
 	if err != nil {
@@ -49,7 +50,7 @@ func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string) (f
 	if err != nil || !allowed {
 		release()
 		if err == nil {
-			err = panelwindow.WorkspaceConflict("save or discard pending edits and finish active panel operations before removing the kubeconfig path")
+			err = panelwindow.WorkspaceConflict("save or discard pending edits and finish active panel operations before closing these clusters")
 		}
 		return nil, err
 	}

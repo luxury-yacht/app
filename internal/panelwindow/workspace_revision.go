@@ -192,6 +192,15 @@ func (d *WorkspaceDirectory) ForgetWorkspacePage(name string) {
 	d.forgetWindowLocked(name)
 }
 
+// Factory Reset also clears Global layouts in windows with no clusters.
+// Retire their writers before reload so a late edit cannot restore them.
+func (d *WorkspaceDirectory) ForgetAllWorkspacePages() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	clear(d.windows)
+	d.viewRevision++
+}
+
 func (d *WorkspaceDirectory) forgetWindowLocked(name string) {
 	if _, ok := d.windows[name]; ok {
 		delete(d.windows, name)

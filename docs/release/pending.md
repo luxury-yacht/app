@@ -13,12 +13,17 @@
 
 ### Fixed
 
+- Windows
+  - Factory Reset checks for unsaved edits and ongoing panel operations in every window. After a reset, all windows clear their favorites and view settings.
 - Object actions
+  - Opening a Pod menu or panel with auto-refresh off shows the actions your account permits, including Logs and Shell.
   - A row menu closes when another window switches the active cluster, so its commands cannot act on a row from the previous cluster.
   - Scale shows the target cluster and asks for confirmation when you enter zero replicas.
   - Failed actions identify the cluster. After a write times out, the app prompts you to check the result before repeating it.
   - Returning to a panel during a restart or cordon keeps the confirmation busy until the request finishes.
 - Tables
+  - Clearing filters keeps your columns, page size and sort order. Reset All Views clears those settings even on open tables.
+  - Resizing a column several times in quick succession saves its final width.
   - Switching clusters no longer briefly shows the previous table’s search or page controls.
   - Jumping from All Namespaces to an object’s namespace highlights the destination row.
   - Page turns keep the right rows when objects are added or removed ahead of a middle page.
@@ -31,6 +36,8 @@
   - Pod tables explain when missing ReplicaSet or Job access prevents them from finding a Deployment’s or CronJob’s Pods.
   - If a permission check fails to get an answer, the table keeps readable resources visible and retries the check.
 - Clusters
+  - The app picks up permission changes on the first check after cached access expires.
+  - You can open resources and warning events in a configured namespace even when you lack permission to read the Namespace object. The namespace picker skips names confirmed missing.
   - With auto-refresh paused, opening or moving a cluster into a new window loads its namespaces and installed extensions.
   - Switching clusters while a favorite loads keeps it from changing the destination tab. A missing namespace leaves the current view intact.
   - Windows with no cluster selected no longer offer to end another window’s shells or port forwards.
@@ -41,3 +48,8 @@
   - Changing kubeconfig search paths in Settings updates all windows and keeps closed cluster tabs closed.
   - After access changes, views discard data from the old permissions, including retained log lines.
   - With auto-refresh paused, Refresh Now updates custom resource details even when the same objects are still listed.
+- Object panels
+  - Failed manual reads show their errors when auto-refresh is off.
+  - API Resources clears the previous schema while permissions are checked again and when access is denied.
+  - ServiceAccount details show the token automount setting only when the account explicitly sets it.
+  - Losing access to a container’s logs clears its buffered lines while other containers keep streaming.

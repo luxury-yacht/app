@@ -12,7 +12,8 @@ import type { GroupKey } from '@ui/dockable/tabGroupTypes';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import type { KindReadTarget } from '@/core/data-access';
 import { PanelLifecycleClusterSurface } from '@/core/panel-windows/panelLifecycleGuards';
-import type { RefreshFailure } from '@/core/refresh/refreshFailure';
+import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
+import { isPermissionDenied, type RefreshFailure } from '@/core/refresh/refreshFailure';
 import type { ClusterAPIResourceEntry } from '@/core/refresh/types';
 import { getPreference } from '@/core/settings/appPreferences';
 import { TABS } from '../components/ObjectPanel/constants';
@@ -50,40 +51,40 @@ const kindAbsence = (answered: boolean, groupUnread: boolean): KindAbsence => {
  * The row is the one last read. The query holds no rows while another panel is
  * the group's front tab; keeping the last one keeps this panel's content, and
  * Explain's open fields and selection, mounted until it is shown again. Only
- * an answer read while in front replaces or clears it. A read that failed, or
- * one still out, is not an answer (the query's rows are then stale), so it
- * leaves the held row alone. So does an answer with no row from a discovery
- * that could not read the kind's group: it says nothing about the kind.
+ * a conclusive answer replaces it. A temporary failure or an unreadable group
+ * leaves the held row alone. A denial or change in access invalidates even
+ * a hidden panel's copy, along with the schema it keeps mounted.
  */
 function useKindRow(kind: ApiResourcePanelRef, enabled: boolean) {
   const query = useApiResourceDetails(kind, enabled);
   const liveRow = query.rows[0];
-  const [heldRow, setHeldRow] = useState(liveRow);
+  const [held, setHeld] = useState<{ row?: ClusterAPIResourceEntry; unread: boolean }>();
+  const hasCurrentAccess = useClusterAccessEpoch(kind.clusterId, () => setHeld(undefined));
+  const denied = isPermissionDenied(query.error);
   const answered = enabled && !query.pageStale;
   const groupUnread =
     Boolean(query.payload?.discoveryFailed) ||
     (query.payload?.unreadGroups ?? []).includes(kind.group);
-  const conclusive = answered && (Boolean(liveRow) || !groupUnread);
   useEffect(() => {
-    if (conclusive) {
-      setHeldRow(liveRow);
+    if (!hasCurrentAccess()) {
+      return;
     }
-  }, [conclusive, liveRow]);
-  // Whether the group was unread at the last answer, held like the row is: a
-  // panel brought back to the front shows its held row before its read answers.
-  const [heldUnread, setHeldUnread] = useState(false);
-  useEffect(() => {
-    if (answered) {
-      setHeldUnread(groupUnread);
+    if (denied) {
+      setHeld(undefined);
+    } else if (answered) {
+      setHeld((previous) => ({
+        row: liveRow ?? (groupUnread ? previous?.row : undefined),
+        unread: groupUnread,
+      }));
     }
-  }, [answered, groupUnread]);
-  const details = liveRow ?? heldRow;
+  }, [answered, denied, groupUnread, hasCurrentAccess, liveRow]);
+  const details = denied ? undefined : (liveRow ?? held?.row);
   return {
     details,
     absence: kindAbsence(answered, groupUnread),
     // A row is shown, but discovery could not read its group: the row is what
     // was last read (the backend keeps an unreadable group's kinds too).
-    outOfDate: Boolean(details) && (answered ? groupUnread : heldUnread),
+    outOfDate: Boolean(details) && (answered ? groupUnread : held?.unread),
     error: query.error,
   };
 }

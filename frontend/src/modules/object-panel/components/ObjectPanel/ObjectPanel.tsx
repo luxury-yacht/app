@@ -143,6 +143,7 @@ function ObjectPanel({
 
   const { capabilityStates, capabilities, capabilityReasons, nodeLogsState, nodeLogSources } =
     useObjectPanelCapabilities({
+      isActive: isActiveTab,
       objectData,
       detailScope,
       featureSupport,

@@ -36,7 +36,10 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
 - **Namespaces domain** (`backend/refresh/snapshot/namespaces.go`): a scoped cluster gets
   one row per configured name, with no cluster permission, and Browse namespace groups
   serve the same list. A cached GET per name fills in real status or says why it cannot:
-  `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
+    `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
+    Both block actions on the Namespace object. Only `not-found` blocks
+    navigation to the scope. A RoleBinding can grant access to workloads
+    and events even when the Namespace GET fails.
   - Every domain has two permission gates: at registration, and again on each snapshot
     request. The scoped registration skips the cluster check and sets
     `DomainConfig.RuntimePolicy` to `RuntimePolicyExempt` for subsequent reads.
