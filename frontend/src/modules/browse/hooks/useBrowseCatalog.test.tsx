@@ -667,6 +667,16 @@ describe('useBrowseCatalog loading and scope switches', () => {
     }
   );
 
+  it('does not offer the previous cluster’s cursor while the destination hydrates', async () => {
+    catalog.items = [item('a'), item('b'), item('c'), item('stg', { clusterId: stg.clusterId })];
+    await show();
+    expect(catalogNow().pagination.hasMore).toBe(true);
+    await show({ clusterId: stg.clusterId, enabled: false });
+    expect(catalogNow().pagination.hasMore).toBe(false);
+    await show({ clusterId: stg.clusterId });
+    expect(names()).toEqual(['stg']);
+  });
+
   it.each([
     {
       label: 'another resource family',

@@ -48,6 +48,25 @@ func TestOpenClusterWindowPreservesSourceAndSharedPanels(t *testing.T) {
 	}
 }
 
+func TestOpenClusterWindowActivatesOnlyTheFirstPageOfItsTarget(t *testing.T) {
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+	registry := NewRegistry(application.New(application.Options{}), backend)
+	source := registry.Create(true).Name()
+	backend.windowClusters[source] = []string{"cluster-1", "cluster-2"}
+	require.NoError(t, registry.OpenClusterWindow(source, "cluster-2"))
+	target := registry.lifecycle.Names()[1]
+
+	openIntent := func(name string, page int64) string {
+		require.NoError(t, registry.WithdrawRendererReady(name, page))
+		descriptor, err := registry.WindowDescriptor(name)
+		require.NoError(t, err)
+		return descriptor.Workspace.State.OpenedClusterID
+	}
+	require.Empty(t, openIntent(source, 1))
+	require.Equal(t, "cluster-2", openIntent(target, 1))
+	require.Empty(t, openIntent(target, 2))
+}
+
 func TestOpenClusterWindowRejectsStaleOrClosingSource(t *testing.T) {
 	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
 	registry := NewRegistry(application.New(application.Options{}), backend)

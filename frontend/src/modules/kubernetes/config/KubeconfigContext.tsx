@@ -32,6 +32,7 @@ import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { rendererPage } from '@/core/panel-windows/useRendererReadiness';
 import {
   confirmWorkspaceMembership,
+  openedWindowClusterId,
   trackWorkspaceAdmission,
 } from '@/core/panel-windows/workspaceCheckpoint';
 import { refreshOrchestrator } from '@/core/refresh';
@@ -281,11 +282,13 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     [selectedKubeconfig, knownKubeconfigs]
   );
 
-  // Null means discovery is still restoring the window. Once the user
-  // leaves its initial tab, a return to that same tab is foreground too.
+  // The first tab is passive only during restoration. A native window
+  // explicitly opened for this cluster already has a foreground visit.
   const [restoredSelection, setRestoredSelection] = useState<string | null>(null);
   if (restoredSelection === null && !kubeconfigsLoading) {
-    setRestoredSelection(selectedKubeconfig);
+    setRestoredSelection(
+      openedWindowClusterId() === selectedClusterMeta.id ? '' : selectedKubeconfig
+    );
   } else if (restoredSelection && restoredSelection !== selectedKubeconfig) {
     setRestoredSelection('');
   }
@@ -920,9 +923,8 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
         return;
       }
       latestActiveIntentRef.current++;
-      if (config === selectedKubeconfigRef.current) {
-        return;
-      }
+      // Global can hide the restored tab without changing its selection.
+      setRestoredSelection('');
       activateSelection(config);
     },
     [activateSelection, visibleSelectionsFor]

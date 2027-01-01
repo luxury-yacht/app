@@ -58,6 +58,9 @@ in `frontend/src/modules/global`.
 - Opening one waits for the cluster, and for namespaces on namespace routes, then
   navigates, and only then exposes `favoriteToRestore`. The table waits for its route
   and its own saved state before restoring.
+- A generic favorite follows the cluster selected when invoked. Changing
+  clusters cancels a pending navigation or filter restore. Once namespaces
+  load, a missing target leaves the current route intact.
 - Reordering ignores repeated and unknown IDs and appends omitted favorites. Backend and
   frontend cache follow the same rule.
 - Favorite clusters are kubeconfig selections in `favorites.json`, so export, import,

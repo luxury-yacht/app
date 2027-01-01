@@ -16,8 +16,8 @@ export type AnchorableFocusRequest = GridTableFocusRequest & { version: string }
 const hasVersion = (request: GridTableFocusRequest): request is AnchorableFocusRequest =>
   Boolean(request.version);
 
-// Only the destination can issue the anchor. Requests without a version can
-// still match a row on the current page using the normal GridTable behavior.
+// A namespaced jump always opens that namespace. All Namespaces can have
+// the same viewId but must leave the request for the destination to claim.
 export const pendingAnchorRequest = (
   clusterId: string | null | undefined,
   viewId: string | undefined,
@@ -29,7 +29,7 @@ export const pendingAnchorRequest = (
     !viewId ||
     request.clusterId !== clusterId ||
     request.destinationViewId !== viewId ||
-    (namespace !== undefined && request.namespace !== namespace)
+    request.namespace !== namespace
   ) {
     return null;
   }

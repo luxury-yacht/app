@@ -459,6 +459,7 @@ export interface WorkspacePanel {
 }
 
 export interface WorkspaceRevision {
+    "openedClusterId"?: string;
     "globalTables"?: string;
     "revision": number;
     "clusterIds": string[] | null;

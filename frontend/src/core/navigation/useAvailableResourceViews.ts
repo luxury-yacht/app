@@ -1,24 +1,31 @@
-import { useRefreshDomainHandle } from '@core/data-access';
+import { useScopedRefreshDomainLifecycle } from '@core/data-access';
+import { useRefreshScopedDomain } from '@core/refresh';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { CLUSTER_VIEW_DESCRIPTORS, NAMESPACE_VIEW_DESCRIPTORS } from './viewRegistry';
 
-// Subscribe before any optional view is opened: availability describes discovered
-// APIs, including installations whose resource tables are empty or denied. The
-// catalog watch returns a single row plus the complete discovery metadata.
-function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
-  const { initialClusterSelection } = useKubeconfig();
-  const { data: payload } = useRefreshDomainHandle({
+// A single catalog row carries all discovered APIs, including installations
+// whose own resource tables are empty or denied.
+const discoveryScope = (clusterId: string | null | undefined) =>
+  clusterId
+    ? buildRefreshScope('catalog', { clusterId, selector: CLUSTER_SELECTOR, query: 'limit=1' })
+    : '';
+
+// The layout owns one foreground read even when its sidebar and command
+// palette mount at different times.
+export function useResourceViewDiscovery() {
+  const { initialClusterSelection, selectedClusterId } = useKubeconfig();
+  useScopedRefreshDomainLifecycle({
     domain: 'catalog',
-    scope: clusterId
-      ? buildRefreshScope('catalog', { clusterId, selector: CLUSTER_SELECTOR, query: 'limit=1' })
-      : '',
-    enabled: Boolean(clusterId),
+    scope: discoveryScope(selectedClusterId),
+    enabled: Boolean(selectedClusterId),
     preserveState: true,
-    // A newly visible cluster may not have any discovery snapshot yet.
-    // Read once on activation. The catalog stream still obeys auto-refresh.
     fetchOnEnable: initialClusterSelection ? 'startup' : 'foreground',
   });
+}
+
+function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
+  const { data: payload } = useRefreshScopedDomain('catalog', discoveryScope(clusterId));
   return clusterId && payload?.clusterId === clusterId ? payload?.resourceFamilies : undefined;
 }
 

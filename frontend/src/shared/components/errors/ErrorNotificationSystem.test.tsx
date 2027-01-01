@@ -87,6 +87,12 @@ describe('ErrorNotificationSystem copy button', () => {
     ).toBe(true);
   });
 
+  it('does not offer Retry without a way to repeat the failed operation', async () => {
+    errorsRef.current = [makeError({ retryable: true })];
+    await act(async () => root.render(<ErrorNotificationSystem />));
+    expect(container.querySelector('.error-notification-retry')).toBeNull();
+  });
+
   it('copies the formatted error text to the clipboard', async () => {
     const error = makeError();
     errorsRef.current = [error];

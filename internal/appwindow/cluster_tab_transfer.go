@@ -228,6 +228,7 @@ func (r *Registry) stageClusterTransferTarget(transfer *clusterViewTransfer) (bo
 		r.lifecycle.BeginClose(target)
 		return false, err
 	}
+	r.workspace.MarkClusterWindowOpen(target, request.ClusterID)
 	window := r.newWindow(r.clusterTransferWindowOptions(target, geometrySource, *request))
 	if window == nil {
 		cleanup := r.backend.CancelClusterViewTransfer(target, request.ClusterID)

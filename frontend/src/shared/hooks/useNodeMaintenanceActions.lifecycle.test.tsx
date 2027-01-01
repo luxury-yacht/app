@@ -327,9 +327,9 @@ describe('node maintenance panel lifecycle', () => {
 
     expect(blocker('node-panel')).toBeNull();
     expect(afterAction).not.toHaveBeenCalled();
-    expect(app.errors.take((record) => record.context?.source === 'node-maintenance')).toHaveLength(
-      1
-    );
+    const failures = app.errors.take((record) => record.context?.source === 'node-maintenance');
+    expect(failures).toHaveLength(1);
+    expect(failures[0].context).toMatchObject(nodeRef());
   });
 
   it('keeps the panel open until overlapping drains both finish, including after switching views', async () => {

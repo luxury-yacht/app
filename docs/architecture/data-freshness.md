@@ -41,9 +41,12 @@ Kubernetes API work. Mechanics and transport:
 - Activation reads come from the lease. `NamespaceContext` keeps a passive
   startup lease for each open, ready cluster. It also holds the visible
   cluster's lease. Restoring a window's initial cluster is passive.
-  Explicitly opening a cluster, including in an empty window, or switching
-  tabs reads namespaces, namespace metrics and extension discovery once the
-  new cluster is ready, even while paused.
+  Opening or moving a cluster into a new window marks its first page as a
+  foreground visit. Opening in an empty window, switching tabs, returning
+  from Global and following a namespace favorite also read namespaces,
+  namespace metrics and extension discovery once the cluster is ready,
+  even while paused. The layout holds one discovery lease shared by the
+  sidebar and command palette.
 - The backend receives committed change notifications and publishes replacement
   results. The renderer requests a different page only when its address changes.
 

@@ -24,7 +24,8 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
   - **A pointer click on a row never opens an object.** Only a link in the row, its menu's
     Open, or `Enter` does. A mocked table that calls `onRowClick` on any click cannot show the difference.
   - A right-click that opens a menu marks its row as a click does. One that opens no menu
-    changes nothing.
+    changes nothing. The menu closes when its row loses focus or leaves
+    the page, including when another window activates a different cluster.
   - A view with selection supplies `isRowSelected` and `onRowSelectionClear`. The shared
     renderer owns the class and `aria-selected`. Clicking empty space, moving by keyboard,
     and entering a nested table clear the highlight.

@@ -38,7 +38,9 @@ are cleaned up when their cluster goes away.
 
 ## Status And Drain UI
 
-- The Sessions status lists shell sessions and port forwards only. A running drain shows
+- The Sessions status filters the process-wide shell and port-forward lists to
+  the window's selected cluster. An empty window offers no session controls.
+  Reopening a cluster shows its surviving sessions again. A running drain shows
   only in the drain dialog, and closing its cluster cancels it without a warning. A file
   copy shows only in [its own dialog](file-copy.md#requests-and-lifecycle).
 - The drain dialog keeps showing the running or most recent attempt. A cluster that is

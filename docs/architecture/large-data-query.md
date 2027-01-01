@@ -107,7 +107,12 @@ treats each published result as immutable.
 ### Shared frontend mechanics
 
 - `useCursorPageSession` owns cursors and footer position for typed and Browse
-  queries. `useQuerySearch` owns the search debounce.
+  queries. It exposes controls only for the applied page. A table reused
+  across clusters waits for the destination's saved filters and sort before
+  the first query. `useQuerySearch` owns the search debounce.
+- A jump belongs to the destination cluster, view and namespace. An All
+  Namespaces table must leave a jump into one namespace for that table,
+  even when both tables share the same view ID.
 - A failed page change, including a numbered jump, restores the previous
   page's controls and subscription. An anchor landing on page one resumes
   at the start of the query so later inserts cannot move the view with the object.
@@ -133,8 +138,8 @@ treats each published result as immutable.
   failed navigation. A cluster, domain or selector change clears the applied
   page before the next render. Permissions and namespace access changes
   invalidate in-flight work even when the query string stays the same.
-- `useRefreshDomainHandle` watches complete queries for Browse metadata and resource
-  discovery. Export walks use finite reads and retain their own cursors.
+- Browse metadata and the layout's resource discovery lease use complete
+  queries. Export walks use finite reads and retain their own cursors.
 
 ### Guarantees
 

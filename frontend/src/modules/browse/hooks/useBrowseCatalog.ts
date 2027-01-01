@@ -336,8 +336,6 @@ export function useBrowseCatalog({
 }: UseBrowseCatalogOptions): UseBrowseCatalogResult {
   const search = filters.search ?? '';
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
-    useCursorPageSession();
   const [isRequestingMore, setIsRequestingMore] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
@@ -354,6 +352,8 @@ export function useBrowseCatalog({
     foregroundPage: boolean;
     manualPageRefresh?: number;
   } | null>(null);
+  const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
+    useCursorPageSession(activePage !== null);
   // Last derived filter options, held across transient no-payload gaps so the
   // filter dropdowns never blank mid-interaction (see the filterOptions memo).
   const lastFilterOptionsRef = useRef<{

@@ -11,6 +11,7 @@
 
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { panelwindow } from '@/core/backend-api/models';
 import { eventBus } from '@/core/events';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import {
@@ -28,7 +29,7 @@ import {
 import { snapshotResponse } from '@/test-utils/appState/transport';
 import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
-import { useAvailableClusterViews } from './useAvailableResourceViews';
+import { useAvailableClusterViews, useResourceViewDiscovery } from './useAvailableResourceViews';
 
 const app = installAppStateHarness();
 let view: MountedApp;
@@ -109,6 +110,7 @@ afterEach(() => {
 
 /** The cluster views a cluster's discovery offers. */
 function ClusterViews({ clusterId }: Readonly<{ clusterId: string }>) {
+  useResourceViewDiscovery();
   return (
     <output>
       {useAvailableClusterViews(clusterId)
@@ -132,6 +134,36 @@ const ringCatalog = async (cluster: TestCluster, version: string) => {
 };
 
 describe('discovered resource view availability', () => {
+  it('loads namespaces and extension views when a cluster tab opens in a new paused window', async () => {
+    app.preferences({
+      autoRefreshEnabled: false,
+      sidebarClusterExtensionsExpanded: true,
+      sidebarNamespaceExtensionsExpanded: true,
+    });
+    app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+      schemaVersion: 1,
+      role: panelwindow.NativeRole.NativeRoleWorkspace,
+      workspace: {
+        windowName,
+        state: {
+          revision: 1,
+          clusterIds: [alpha.clusterId],
+          openedClusterId: alpha.clusterId,
+          panels: [],
+        },
+      },
+    }));
+    view = await app.mountApp();
+    expect(view.owners().namespace.namespaces.map((item) => item.name)).toContain('default');
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog').map((read) => read.scope)).toEqual([
+      discoveryScope(alpha),
+    ]);
+    expect(app.streams.active()).toEqual([]);
+  });
+
   it('discovers extension views on a first visit to another cluster while paused', async () => {
     serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
     view = await app.mountApp();

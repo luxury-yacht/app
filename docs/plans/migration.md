@@ -565,3 +565,38 @@ The final `mise exec -- wails3 task qc:prerelease` passed, including the Go
 race suite, bindings, static analysis, TypeScript, Knip and Trivy. Both the
 frontend coverage and prerelease runs passed 6,304 tests in 582 files.
 The opt-in Logs benchmark was skipped. Biome made no edits.
+
+## Two-cluster native review from `974bf076`
+
+Three fresh reviewers traced navigation, table state and object actions.
+The macOS app ran under Wails MCP with an isolated home, up to three
+workspace windows and two floating groups. Separate red and blue Kind
+control planes served identical object names in `shared`, with distinct
+data, replica counts, and namespace inventories. Only red had the test
+Argo CD CRD. Settings used the native binding to add temporary search
+paths and the rendered panel to remove them. OS drag, placement, focus
+and other platforms were outside this check.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Cross-window action | Passed | A second window opened red's docked Deployment, switching the first window away from blue. Before the fix its open CronJob menu still suspended blue. Afterward that menu closed. An explicit fresh Suspend changed red alone. Verified both with kubectl and resumed the CronJob. |
+| Scaling | Passed | A Scale form kept the original cluster and replica count when a peer activated the other cluster. Typing zero and using Enter or Scale required confirmation. Cancel kept blue at two replicas. Confirm changed blue to zero, visible in both windows. Restored two from the peer window. |
+| Pending writes and errors | Passed | Paused red during Restart. Red remained busy in the initiating window. Blue still offered Restart, served its workload and accepted Scale. The transport failure named red. A temporary authenticated loopback relay then held a successful red PATCH response past the action deadline. Kubernetes showed one new ReplicaSet on red and none on blue. While viewing blue the notification named the red test context, advised verifying the outcome and offered no Retry. |
+| Refresh errors | Passed | A background red overview failure had appeared without a cluster on blue. The [overview test](../../frontend/src/modules/cluster/components/ClusterOverview.test.tsx) checks two same-named contexts using a simulated timeout. In the native app an isolated relay failed reads of a single ConfigMap on red. Both Details and YAML errors retained red's label on blue. After recovery, the two windows displayed red-17 and blue-17 for the same name. |
+| Paused navigation | Passed | Open in new window on red and Move to new window on blue each loaded the right namespaces. Only red listed Argo CD. Reload stayed passive. Returning from Global and invoking a generic favorite each loaded the restored cluster. Changing tabs during activation kept blue on its own route. A red-only favorite left blue unchanged and became unavailable after the namespace read. |
+| Table state and focus | Passed | A DOM observer previously caught unfiltered red rows under the restored search. After the fix it saw only the searched row. Switching from blue page two to the single red result exposed no enabled Next on red. The [typed query](../../frontend/src/modules/resource-grid/useQueryBackedResourceGridTable.test.tsx) and [Browse](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) harnesses check the first request and delayed restoration. Alt-click from All Namespaces to shared on Argo CD now highlighted the Application. |
+| Panels and removal | Passed | A floating blue YAML draft blocked removal from a red window. Saving changed only blue's Deployment label. Removal then closed the blue group and shell. The red shell retained its backlog and ran another command. A peer's session link selected the existing shell. The [group test](../../frontend/src/modules/object-panel/components/ObjectPanel/ObjectPanel.groupContext.test.tsx) now checks each slot's identity because hidden content can render last. |
+| Session isolation | Passed | Logs and interactive shells identified their own control planes. An empty window previously offered End on the other window's shell. After the fix it had no session controls. Reopening red restored its shell entry. Two live forwards for matching Pods used different local ports. Closing the last tab in one window hid both entries there. Reopening red and stopping its forward left blue's running. Stopped both. |
+| Cleanup | Passed | All test windows and relays exited. Removed both Kind clusters, the profile, binaries and new WebKit and application cache directories. The settings, kubeconfig and cache directory inventories and Docker image inventory matched the baseline. |
+
+Both coverage tasks passed. Changed production files covered 308 of 367 Go
+statements (83.92%) and 2,481 of 2,633 frontend statements (94.23%).
+Across the migration since `bcffc024`, Go covered 17,531 of 20,331
+(86.23%) and the frontend covered 8,630 of 9,146 (94.36%). Local
+complexity checks found no changed production function above 12. There
+was no pull request for `rewrite` to inspect for remote Sonar results.
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including the
+Go race suite, bindings, static analysis, TypeScript, Knip and Trivy.
+Coverage and prerelease each passed 6,321 frontend tests in 582 files.
+The opt-in Logs benchmark was skipped. The last Biome run made no edits.

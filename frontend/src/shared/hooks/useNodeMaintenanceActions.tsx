@@ -218,9 +218,12 @@ export const useNodeMaintenanceActions = ({
       }, nodeKey(target));
       onAfterAction?.(action, target);
     } catch (error) {
-      errorHandler.handle(error instanceof Error ? error : new Error(String(error)), {
+      errorHandler.handle(error, {
         source: 'node-maintenance',
         action,
+        ...NODE_IDENTITY,
+        clusterId: target.clusterId,
+        namespace: '',
         name: target.name,
       });
     } finally {

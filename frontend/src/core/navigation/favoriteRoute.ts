@@ -19,6 +19,19 @@ export const isClusterSpecificFavorite = (favorite: FavoriteClusterTarget): bool
   resolveFavoriteRoute(favorite.viewType, favorite.view).scope !== 'global' &&
   Boolean(favorite.clusterId?.trim() || favorite.clusterSelection);
 
+// Until the list arrives an explicit activation can still load it. Every
+// populated list includes the synthetic All Namespaces entry.
+export const favoriteNamespaceMissing = (
+  favorite: Favorite,
+  namespaces: readonly { scope: string; name: string }[]
+): boolean =>
+  resolveFavoriteRoute(favorite.viewType, favorite.view).scope === 'namespace' &&
+  Boolean(favorite.namespace) &&
+  namespaces.length > 0 &&
+  !namespaces.some(
+    ({ scope, name }) => scope === favorite.namespace || name === favorite.namespace
+  );
+
 export const favoriteMatchesCluster = (
   favorite: FavoriteClusterTarget,
   location: { selectedClusterId: string; selectedKubeconfig: string }

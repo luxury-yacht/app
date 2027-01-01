@@ -8,7 +8,6 @@
 
 import { useFavorites } from '@core/contexts/FavoritesContext';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
-import { isAllNamespaces } from '@modules/namespace/constants';
 import { useNamespace } from '@modules/namespace/contexts/NamespaceContext';
 import {
   FavoriteFilledIcon,
@@ -18,7 +17,10 @@ import {
 import { ChevronDownIcon, ChevronUpIcon, DeleteIcon } from '@shared/components/icons/SharedIcons';
 import { useKeyboardSurface } from '@ui/shortcuts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { isClusterSpecificFavorite } from '@/core/navigation/favoriteRoute';
+import {
+  favoriteNamespaceMissing,
+  isClusterSpecificFavorite,
+} from '@/core/navigation/favoriteRoute';
 import type { Favorite } from '@/core/persistence/favorites';
 import { navigateToFavorite } from './navigateToFavorite';
 import './FavMenuDropdown.css';
@@ -126,25 +128,10 @@ const FavMenuDropdown: React.FC = () => {
     [kubeconfigCtx, closeDropdown, setPendingFavorite]
   );
 
-  // Determine whether a generic favorite's namespace exists on the active cluster.
-  // Generic favorites are disabled when their namespace isn't available.
+  // Pinned favorites may need a different cluster's namespace list.
   const isDisabled = useCallback(
-    (fav: Favorite): boolean => {
-      if (isClusterSpecificFavorite(fav)) {
-        return false;
-      }
-      if (fav.viewType !== 'namespace' || !fav.namespace) {
-        return false;
-      }
-      // The synthetic "All Namespaces" scope is always available.
-      if (isAllNamespaces(fav.namespace)) {
-        return false;
-      }
-      const ns = namespaceCtx.namespaces;
-      return (
-        ns.length > 0 && !ns.some((n) => n.scope === fav.namespace || n.name === fav.namespace)
-      );
-    },
+    (fav: Favorite): boolean =>
+      !isClusterSpecificFavorite(fav) && favoriteNamespaceMissing(fav, namespaceCtx.namespaces),
     [namespaceCtx.namespaces]
   );
 

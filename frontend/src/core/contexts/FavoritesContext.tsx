@@ -25,6 +25,7 @@ import { isClusterOperationalState } from '@/core/contexts/clusterLifecycleState
 import { desktopRuntimeAvailable, onBroadcastEvent } from '@/core/desktop-runtime';
 import {
   favoriteMatchesCluster,
+  favoriteNamespaceMissing,
   isClusterSpecificFavorite,
   resolveFavoriteRoute,
 } from '@/core/navigation/favoriteRoute';
@@ -167,13 +168,40 @@ export const FavoritesProvider: React.FC<FavoritesProviderProps> = ({ children }
   const [favoriteClusters, setFavoriteClusters] = useState<readonly string[]>([]);
   const [pendingNavigation, setPendingNavigation] = useState<{
     favorite: Favorite;
+    originClusterId?: string;
     phase: 'waiting' | 'restoring';
   } | null>(null);
+  const { selectedKubeconfig, selectedClusterId, setActiveKubeconfig, initialClusterSelection } =
+    useKubeconfig();
+  // A generic favorite belongs to the tab that invoked it, including
+  // while waiting for namespaces and restoring saved table filters.
+  if (
+    pendingNavigation?.originClusterId !== undefined &&
+    pendingNavigation.originClusterId !== selectedClusterId
+  ) {
+    setPendingNavigation(null);
+  }
   const pendingFavorite = pendingNavigation?.favorite ?? null;
-  const setPendingFavorite = useCallback((favorite: Favorite | null) => {
-    setPendingNavigation(favorite ? { favorite, phase: 'waiting' } : null);
-  }, []);
-  const { selectedKubeconfig, selectedClusterId } = useKubeconfig();
+  const setPendingFavorite = useCallback(
+    (favorite: Favorite | null) => {
+      if (!favorite) {
+        setPendingNavigation(null);
+        return;
+      }
+      const { scope } = resolveFavoriteRoute(favorite.viewType, favorite.view);
+      const originClusterId =
+        scope !== 'global' && !isClusterSpecificFavorite(favorite) ? selectedClusterId : undefined;
+      if (
+        scope === 'namespace' &&
+        initialClusterSelection &&
+        favoriteMatchesCluster(favorite, { selectedClusterId, selectedKubeconfig })
+      ) {
+        setActiveKubeconfig(selectedKubeconfig);
+      }
+      setPendingNavigation({ favorite, originClusterId, phase: 'waiting' });
+    },
+    [initialClusterSelection, selectedClusterId, selectedKubeconfig, setActiveKubeconfig]
+  );
   const { getClusterState } = useClusterLifecycle();
   const viewState = useViewState();
   const namespaceCtx = useNamespace();
@@ -253,6 +281,10 @@ export const FavoritesProvider: React.FC<FavoritesProviderProps> = ({ children }
     if (!readyFavorite || pendingNavigation?.phase !== 'waiting') {
       return;
     }
+    if (favoriteNamespaceMissing(readyFavorite, namespaceCtx.namespaces)) {
+      setPendingNavigation(null);
+      return;
+    }
     applyFavoriteNavigation(
       readyFavorite,
       resolveFavoriteRoute(readyFavorite.viewType, readyFavorite.view),
@@ -260,7 +292,7 @@ export const FavoritesProvider: React.FC<FavoritesProviderProps> = ({ children }
       namespaceCtx
     );
     setPendingNavigation((current) =>
-      current === pendingNavigation ? { favorite: readyFavorite, phase: 'restoring' } : current
+      current === pendingNavigation ? { ...current, phase: 'restoring' } : current
     );
   }, [readyFavorite, pendingNavigation, viewState, namespaceCtx]);
 

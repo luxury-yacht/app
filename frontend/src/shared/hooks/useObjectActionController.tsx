@@ -523,6 +523,11 @@ interface ActionExecutionOptions {
   resolveClusterName: (clusterId: string) => string | undefined;
 }
 
+const actionContext = (
+  action: string,
+  { clusterId, group, version, kind, namespace, name }: ObjectActionData
+) => ({ action, clusterId, group, version, kind, namespace: namespace ?? '', name });
+
 const executeObjectAction = async ({
   object,
   action,
@@ -543,11 +548,11 @@ const executeObjectAction = async ({
       errorHandler.warn(`On cluster ${cluster}: ${response.warning}`, {
         title: 'Completed with warnings',
         autoDismiss: false,
-        context: { action, clusterId: object.clusterId, kind: object.kind, name: object.name },
+        context: actionContext(action, object),
       });
     }
   } catch (error) {
-    errorHandler.handle(error, { action, kind: object.kind, name: object.name });
+    errorHandler.handle(error, actionContext(action, object));
   } finally {
     onSettled?.();
   }
@@ -616,11 +621,7 @@ const buildDefaultActionHandlers = (
           setters.resolveClusterName(object.clusterId) ?? object.clusterName ?? object.clusterId;
         setters.setPortForwardTarget(portForwardTargetFor(object, clusterName));
       } catch (error) {
-        errorHandler.handle(error, {
-          action: 'portForward',
-          kind: object.kind,
-          name: object.name,
-        });
+        errorHandler.handle(error, actionContext('portForward', object));
       }
     },
     onCopyFiles: () => setters.setFileCopyTarget(fileCopyTargetFor(object)),
@@ -889,7 +890,7 @@ export const useObjectActionController = ({
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setScaleState((previous) => ({ ...previous, loading: false, error: message }));
-        errorHandler.handle(error, { action: 'scale', kind: object.kind, name: object.name });
+        errorHandler.handle(error, actionContext('scale', object));
       }
     },
     [executeMutation, onAfterAction, scaleState.object]
@@ -1010,6 +1011,9 @@ export const useObjectActionController = ({
           kind={scaleState.object?.kind ?? ''}
           name={scaleState.object?.name}
           namespace={scaleState.object?.namespace}
+          clusterName={
+            resolveClusterName(scaleState.object?.clusterId) ?? scaleState.object?.clusterId
+          }
           value={scaleState.value}
           loading={scaleState.loading}
           error={scaleState.error}
@@ -1054,6 +1058,7 @@ export const useObjectActionController = ({
       confirmScale,
       fileCopyTarget,
       portForwardTarget,
+      resolveClusterName,
       rollbackTarget,
       scaleState.error,
       scaleState.loading,

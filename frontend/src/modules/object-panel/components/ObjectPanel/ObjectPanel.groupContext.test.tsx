@@ -1,7 +1,7 @@
 /**
  * frontend/src/modules/object-panel/components/ObjectPanel/ObjectPanel.groupContext.test.tsx
  *
- * Panels sharing a dock group render their content into the group's slot.
+ * Panels sharing a dock group render their content into the group's slots.
  * Each panel's content must read its own object, not another tab's, whichever
  * tab is in front. Runs the full app with two real panels in one group; the
  * Details tab is stubbed to report the object it sees, and the other tabs'
@@ -13,14 +13,12 @@ import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import { installAppStateHarness, type ObjectIdentity } from '@/test-utils/appState/harness';
 
-const seen = vi.hoisted(() => ({ objects: [] as unknown[] }));
-
 vi.mock('@modules/object-panel/components/ObjectPanel/Details/DetailsTab', async () => {
   const { useCurrentObjectPanel } = await import('@modules/object-panel/hooks/useObjectPanel');
   return {
     default: function DetailsProbe() {
-      seen.objects.push(useCurrentObjectPanel().objectData);
-      return null;
+      const { objectData } = useCurrentObjectPanel();
+      return <output data-details-probe>{JSON.stringify(objectData)}</output>;
     },
   };
 });
@@ -46,6 +44,16 @@ const pod: ObjectIdentity = {
 };
 const deployment: ObjectIdentity = { ...pod, group: 'apps', kind: 'Deployment', name: 'api' };
 
+// Hidden siblings can render last. Read the committed identity in each slot.
+function detailsInSlots() {
+  const probes = Array.from(document.querySelectorAll('[data-details-probe]'));
+  const read = (hidden: boolean) =>
+    probes
+      .filter((probe) => Boolean(probe.closest('[hidden]')) === hidden)
+      .map((probe) => JSON.parse(probe.textContent || 'null'));
+  return { visible: read(false), hidden: read(true) };
+}
+
 it('keeps each tab’s own object identity in the group’s shared content slot', async () => {
   const dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['argo-sandbox']);
@@ -58,7 +66,7 @@ it('keeps each tab’s own object identity in the group’s shared content slot'
     } as never)
   );
   const view = await app.mountApp();
-  const [deploymentPanel] = objects;
+  const [deploymentPanel, podPanel] = objects;
 
   // Both panels open into the same dock group; the pod is in front.
   for (const object of objects) {
@@ -67,12 +75,9 @@ it('keeps each tab’s own object identity in the group’s shared content slot'
     });
     await app.settle();
   }
-  expect(seen.objects[seen.objects.length - 1]).toMatchObject({
-    clusterId: dev.clusterId,
-    kind: 'Pod',
-    name: 'api-123',
-    group: '',
-    version: 'v1',
+  expect(detailsInSlots()).toMatchObject({
+    visible: [podPanel.ref],
+    hidden: [deploymentPanel.ref],
   });
 
   // Bringing the Deployment to the front shows its own object.
@@ -80,10 +85,8 @@ it('keeps each tab’s own object identity in the group’s shared content slot'
     view.owners().objectPanel.openWithObject(deploymentPanel.ref);
   });
   await app.settle();
-  expect(seen.objects[seen.objects.length - 1]).toMatchObject({
-    clusterId: dev.clusterId,
-    kind: 'Deployment',
-    name: 'api',
-    group: 'apps',
+  expect(detailsInSlots()).toMatchObject({
+    visible: [deploymentPanel.ref],
+    hidden: [podPanel.ref],
   });
 });

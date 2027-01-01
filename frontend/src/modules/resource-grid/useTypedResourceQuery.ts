@@ -293,7 +293,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<RefreshFailure | null>(null);
   const { continueToken, previousToken, pageIndex, resetPage, publishPage, recoveryRank } =
-    useCursorPageSession();
+    useCursorPageSession(payload !== null);
   const [requestToken, setRequestToken] = useState<string | null>(null);
   // The anchor jump intent: `anchorIntent` persists across soft resets so a
   // sort/filter change re-anchors; `anchorArmed` marks the NEXT fetch as the

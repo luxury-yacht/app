@@ -370,6 +370,23 @@ describe('ClusterOverview', () => {
     expect(text()).toContain('Auto-refresh paused');
   });
 
+  it('keeps a failed overview notification tied to its cluster after switching to a namesake', async () => {
+    const peer = app.cluster({ name: 'other', context: 'dev' });
+    app.namespaces(peer, ['team-a']);
+    app.startScreen(peer);
+    serveOverview(peer, { totalNodes: 9 });
+    app.snapshots.fail(
+      'cluster-overview',
+      overviewScope(dev),
+      makeErrorStatus('ServerTimeout', 'apiserver timeout')
+    );
+    view = await app.mountApp();
+    await view.selectCluster(peer);
+    app.errors.take((record) => record.context?.domain === 'cluster-overview');
+    expect(statValueFor('total')).toBe('9');
+    expect(document.querySelector('.error-notification-message')?.textContent).toContain('dev:dev');
+  });
+
   it('reports a failed overview read inline and keeps zeroed figures', async () => {
     app.snapshots.fail(
       'cluster-overview',

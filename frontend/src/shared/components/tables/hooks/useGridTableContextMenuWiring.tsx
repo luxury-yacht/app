@@ -15,7 +15,7 @@ import {
 import { useGridTableContextMenu } from '@shared/components/tables/hooks/useGridTableContextMenu';
 import { useGridTableContextMenuItems } from '@shared/components/tables/hooks/useGridTableContextMenuItems';
 import type { MouseEvent, RefObject } from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 // Owns GridTable's context menu lifecycle: builds items, opens from pointer or
 // keyboard, tracks active state/restore target, and exposes the rendered node
@@ -25,6 +25,7 @@ type ContextMenuWiringOptions<T> = {
   enableContextMenu: boolean;
   columns: GridColumnDefinition<T>[];
   tableData: T[];
+  keyExtractor: (item: T, index: number) => string;
   sortConfig: { key: string; direction: 'asc' | 'desc' | null } | undefined;
   getCustomContextMenuItems?: (item: T, columnKey: string) => ContextMenuItem[];
   onSort?: (key: string, targetDirection?: 'asc' | 'desc' | null) => void;
@@ -37,6 +38,17 @@ type ContextMenuWiringOptions<T> = {
   onRowContextMenu?: (item: T, rowIndex: number, event: MouseEvent) => void;
 };
 
+function menuAnchor(wrapper: HTMLElement, rowKey: string, columnKey?: string) {
+  const row = findGridTableRowByKey(wrapper, rowKey);
+  if (!row) {
+    return null;
+  }
+  const cell =
+    (columnKey ? findGridTableCellByColumnKey(row, columnKey) : null) ??
+    row.querySelector<HTMLElement>('.grid-cell');
+  return { element: cell ?? row, columnKey: cell?.dataset.column ?? columnKey };
+}
+
 // Builds all context-menu wiring for GridTable (items, open/close handlers, node rendering)
 // so the main component doesn't have to juggle the refs and lifecycle details inline.
 export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptions<T>) {
@@ -44,6 +56,7 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     enableContextMenu,
     columns,
     tableData,
+    keyExtractor,
     sortConfig,
     getCustomContextMenuItems,
     onSort,
@@ -55,7 +68,6 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     onRowContextMenu,
   } = options;
 
-  const [isContextMenuVisible, setIsContextMenuVisible] = useState(false);
   const internalContextMenuActiveRef = useRef(false);
   const contextMenuActiveRef = externalContextMenuActiveRef ?? internalContextMenuActiveRef;
   const contextMenuRestoreTargetRef = useRef<HTMLElement | null>(null);
@@ -67,18 +79,21 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     sortConfig,
   });
 
-  const { contextMenu, openCellContextMenu, openCellContextMenuFromKeyboard, closeContextMenu } =
-    useGridTableContextMenu<T>({
-      enableContextMenu,
-      columns,
-      getCustomContextMenuItems,
-      onSort,
-    });
+  const {
+    contextMenu: openedMenu,
+    openCellContextMenu,
+    openCellContextMenuFromKeyboard,
+    closeContextMenu,
+  } = useGridTableContextMenu<T>({
+    enableContextMenu,
+    columns,
+    getCustomContextMenuItems,
+    onSort,
+  });
 
   const beginContextMenuInteraction = useCallback(
     (fallbackTarget?: HTMLElement | null) => {
       contextMenuActiveRef.current = true;
-      setIsContextMenuVisible(true);
       const activeEl =
         fallbackTarget ??
         (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -89,21 +104,39 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     [contextMenuActiveRef, focusRef]
   );
 
-  const handleCloseContextMenu = useCallback(() => {
+  const clearMenu = useCallback(() => {
     closeContextMenu();
     contextMenuActiveRef.current = false;
-    setIsContextMenuVisible(false);
-    const target = contextMenuRestoreTargetRef.current ?? focusRef.current;
     contextMenuRestoreTargetRef.current = null;
+  }, [closeContextMenu, contextMenuActiveRef]);
+
+  // Another window can switch this table's cluster without an outside click.
+  // Drop a menu whose original row lost focus or left the page, without
+  // redirecting focus away from the destination.
+  const currentRowKey = focusedRowIndex === null ? null : focusedRowKey;
+  const contextMenu =
+    openedMenu && (openedMenu.rowKey === null || openedMenu.rowKey === currentRowKey)
+      ? openedMenu
+      : null;
+  useLayoutEffect(() => {
+    if (openedMenu && !contextMenu) {
+      clearMenu();
+    }
+  }, [openedMenu, contextMenu, clearMenu]);
+
+  const handleCloseContextMenu = useCallback(() => {
+    const target = contextMenuRestoreTargetRef.current ?? focusRef.current;
+    clearMenu();
     target?.focus();
-  }, [closeContextMenu, contextMenuActiveRef, focusRef]);
+  }, [clearMenu, focusRef]);
 
   const handleCellContextMenu = useCallback(
     (event: MouseEvent, columnKey: string, item: T | null, rowIndex: number) => {
       if (!enableContextMenu) {
         return;
       }
-      const opened = openCellContextMenu(event, columnKey, item);
+      const rowKey = item === null ? null : keyExtractor(item, rowIndex);
+      const opened = openCellContextMenu(event, columnKey, item, rowKey);
       if (!opened) {
         return;
       }
@@ -116,6 +149,7 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
       beginContextMenuInteraction,
       enableContextMenu,
       focusRef,
+      keyExtractor,
       onRowContextMenu,
       openCellContextMenu,
     ]
@@ -137,24 +171,16 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     if (!wrapper) {
       return false;
     }
-    const rowElement = findGridTableRowByKey(wrapper, focusedRowKey);
-    if (!rowElement) {
-      return false;
-    }
-    const anchorCell: HTMLElement | null =
-      (contextMenu?.columnKey
-        ? findGridTableCellByColumnKey(rowElement, contextMenu.columnKey)
-        : null) ?? rowElement.querySelector<HTMLElement>('.grid-cell');
-
-    const resolvedColumnKey = anchorCell?.dataset.column ?? contextMenu?.columnKey ?? '';
-    if (!resolvedColumnKey) {
+    const anchor = menuAnchor(wrapper, focusedRowKey, contextMenu?.columnKey);
+    if (!anchor?.columnKey) {
       return false;
     }
 
     const opened = openCellContextMenuFromKeyboard(
-      resolvedColumnKey,
+      anchor.columnKey,
       item,
-      anchorCell ?? rowElement
+      focusedRowKey,
+      anchor.element
     );
     if (opened) {
       beginContextMenuInteraction(focusRef.current);
@@ -189,6 +215,6 @@ export function useGridTableContextMenuWiring<T>(options: ContextMenuWiringOptio
     handleCellContextMenu,
     openFocusedRowContextMenu,
     contextMenuActiveRef,
-    isContextMenuVisible,
+    isContextMenuVisible: contextMenu !== null,
   };
 }

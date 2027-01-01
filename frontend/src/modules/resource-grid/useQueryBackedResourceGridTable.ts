@@ -250,28 +250,25 @@ function useTypedQueryLifecycle<
       persistence.setFilters(sanitized.filters);
     }
   }, [excludedQueryFacetKeys, namespaceFilterHidden, persistence.filters, persistence.setFilters]);
-  const hydratedRef = useRef(persistence.hydrated);
-  hydratedRef.current = persistence.hydrated;
+  const { hydrated } = persistence;
   const handlePublishedTableState = useCallback(
     (next: QueryBackedTableState) => {
-      // A publish from before persistence hydration carries the default
-      // filters; arming the query then would fire a wrong-filters fetch the
-      // moment `hydrated` flips (it gets discarded, but it still runs). Only
-      // the post-hydration publish (guaranteed by the table's publish effect
-      // depending on `hydrated`) marks the state ready.
-      if (hydratedRef.current) {
-        setTableStateReady(true);
+      // Switching clusters can reuse this mounted table. Revoke readiness
+      // until the destination publishes its own hydrated filters and sort.
+      setTableStateReady(hydrated);
+      if (!hydrated) {
+        return;
       }
       handleTableStateChange(
         removeHiddenFilters(next, { excludedQueryFacetKeys, namespaceFilterHidden })
       );
     },
-    [excludedQueryFacetKeys, handleTableStateChange, namespaceFilterHidden]
+    [excludedQueryFacetKeys, handleTableStateChange, hydrated, namespaceFilterHidden]
   );
   // clusterId is required: without it buildTypedResourceQueryScope returns null and no fetch is
   // ever issued, so the query path could never settle. Gating here holds the table in its gating
   // (empty + loading) state until a cluster and persistence are ready.
-  const queryEnabled = enabled && Boolean(clusterId) && tableStateReady && persistence.hydrated;
+  const queryEnabled = enabled && Boolean(clusterId) && tableStateReady && hydrated;
 
   // One query serves every sort, including cpu/memory: the backend joins live
   // usage onto the rows at serve and sorts by it, so there is no separate

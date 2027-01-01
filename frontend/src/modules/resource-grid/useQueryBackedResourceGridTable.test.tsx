@@ -21,7 +21,7 @@ import {
   computeClusterHash,
   type GridTablePersistedState,
 } from '@shared/components/tables/persistence/gridTablePersistence';
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   makePodSnapshotEntry,
@@ -243,9 +243,7 @@ beforeEach(() => {
   app.backend.answer('DeleteGridTablePersistence', (key) => {
     savedTables.delete(key);
   });
-  app.snapshots.answer(({ domain, scope }) =>
-    domain === 'pods' ? answerPods(paramsOf('pods', scope)) : undefined
-  );
+  app.serveTable(dev, 'pods', ({ scope }) => answerPods(paramsOf('pods', scope)));
   app.serveTable(dev, 'cluster-events');
 });
 
@@ -466,6 +464,76 @@ describe('useQueryBackedResourceGridTable', () => {
         return [params.get('search'), params.getAll('facet.nodes')];
       })
     ).toEqual(pageReads().map(() => ['api', ['node-a']]));
+  });
+
+  it('uses only the destination cluster’s saved filters when switching between two open Pods tables', async () => {
+    const stg = app.cluster({ name: 'stg', context: 'beta' });
+    app.namespaces(stg, ['team-a']);
+    await saveTable('namespace-pods', SHARED_NAMESPACES, {
+      filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'private' },
+    });
+    app.startScreen(dev);
+    app.startScreen(stg);
+    app.serveTable(stg, 'pods');
+    view = await app.mountApp();
+    await view.goTo({ namespace: 'team-a', view: 'pods' });
+    expect(lastPageRead().get('search')).toBe('private');
+    await view.selectCluster(stg);
+    await view.goTo({ namespace: 'team-a', view: 'pods' });
+    expect(lastPageRead().get('search')).toBeNull();
+
+    app.snapshots.clearReads();
+    await view.selectCluster(dev);
+    expect(
+      pageReads().map((scope) => {
+        const { clusterId, query } = parseRefreshScope('pods', scope);
+        return [clusterId, new URLSearchParams(query).get('search')];
+      })
+    ).toEqual([[dev.clusterId, 'private']]);
+  });
+
+  it('never shows another cluster’s search or Next button alongside a retained page during a tab switch', async () => {
+    const stg = app.cluster({ name: 'stg', context: 'beta' });
+    app.namespaces(stg, ['team-a']);
+    app.serveTable(stg, 'pods', {
+      rows: [
+        makePodSnapshotEntry({
+          ref: { clusterId: stg.clusterId, namespace: 'team-a', name: 'staging' },
+        }),
+      ],
+    });
+    await saveTable('namespace-pods', SHARED_NAMESPACES, {
+      filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'private' },
+    });
+    answerPods = () => podsPage([pod('private-a')], { total: 52, continue: 'private-next' });
+    await start();
+    const controls = () => ({
+      search: view.container.querySelector<HTMLInputElement>(
+        '[data-gridtable-filter-role="search"] input'
+      )?.value,
+      next: Boolean(view.container.querySelector('[aria-label="Next page"]:enabled')),
+    });
+    const frames: ReturnType<typeof controls>[] = [];
+    const show = (clusterId: string) =>
+      view.show(
+        <Profiler
+          id={clusterId}
+          onRender={() => {
+            if (renderedRows().some((row) => row.includes('staging'))) {
+              frames.push(controls());
+            }
+          }}
+        >
+          <NamespaceTable clusterId={clusterId} />
+        </Profiler>
+      );
+    await show(stg.clusterId);
+    await show(dev.clusterId);
+    expect(controls()).toEqual({ search: 'private', next: true });
+    frames.length = 0;
+    await show(stg.clusterId);
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames).toEqual(frames.map(() => ({ search: '', next: false })));
   });
 
   it('shows the first-load state only before the first page; a refetch with rows stays quiet', async () => {

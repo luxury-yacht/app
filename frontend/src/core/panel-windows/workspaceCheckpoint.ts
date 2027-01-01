@@ -74,9 +74,11 @@ class WorkspaceClient {
   private readonly unsubscribe: Array<() => void> = [];
 
   readonly name: string;
+  readonly openedClusterId?: string;
   private readonly page: number;
   constructor(name: string, page: number, state?: panelwindow.WorkspaceRevision | null) {
     this.name = name;
+    this.openedClusterId = state?.openedClusterId;
     this.page = page;
     if (state?.views || state?.tables || state?.globalTables) {
       this.order = state.clusterIds ?? undefined;
@@ -284,6 +286,7 @@ export async function attachWorkspaceCheckpoint(
 
 export const confirmWorkspaceMembership = (members: Map<string, string>) =>
   client?.confirm(members);
+export const openedWindowClusterId = () => client?.openedClusterId;
 export function trackWorkspaceAdmission(settled: Promise<void>) {
   if (client) {
     client.admission = settled;

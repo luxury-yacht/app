@@ -167,6 +167,21 @@ describe('ClusterTabs', () => {
     expect(tabNamed('b').getAttribute('aria-selected')).toBe('true');
   });
 
+  it('loads only the selected tab after Global hides a paused startup cluster', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    const [a] = openClusters('a', 'b');
+    app.namespaces(a, ['alpha-only']);
+    view = await app.mountApp();
+    await click(tabNamed('Global'));
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+
+    await click(tabNamed('a'));
+
+    expect(owners().namespace.namespaces.map((item) => item.name)).toContain('alpha-only');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
   it('closes a cluster from its tab without reloading the saved clusters, and drops Global with it', async () => {
     const [a, b] = openClusters('a', 'b');
     view = await app.mountApp();

@@ -47,6 +47,7 @@ import { AuthFailureOverlay } from '@ui/overlays/AuthFailureOverlay';
 import { useOpenSettingsSection } from '@ui/settings/SettingsSectionLink';
 import { eventBus } from '@/core/events';
 import { formatActiveViewHeaderTitle, getActiveViewTab } from '@/core/navigation/activeViewTitle';
+import { useResourceViewDiscovery } from '@/core/navigation/useAvailableResourceViews';
 import { shouldShowActiveClusterAuthFailure } from '@/core/navigation/workspace';
 import { PanelLifecycleClusterSurface } from '@/core/panel-windows/panelLifecycleGuards';
 import { DiagnosticsPanel } from '@/core/refresh/components/DiagnosticsPanel';
@@ -238,6 +239,7 @@ export const AppLayout: React.FC = () => {
   const viewState = useViewState();
   const kubeconfig = useKubeconfig();
   const { openPanels, pendingNativeOpenPanelIds, closePanel } = useObjectPanelState();
+  useResourceViewDiscovery();
   const commands = useCommandPaletteCommands();
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const hasActiveClusters = kubeconfig.selectedClusterIds.length > 0;

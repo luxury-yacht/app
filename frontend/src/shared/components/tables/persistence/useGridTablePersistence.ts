@@ -146,6 +146,8 @@ const createPendingPersistenceState = (): GridTablePersistenceState => ({
   sharedNamespaceKey: null,
 });
 
+const PENDING_TABLE_STATE = createPendingPersistenceState();
+
 const hydratePersistenceState = (
   storageKey: string,
   persisted: ReturnType<typeof prunePersistedState>,
@@ -230,17 +232,6 @@ export function useGridTablePersistence<T>({
     undefined,
     createPendingPersistenceState
   );
-  const {
-    sortConfig,
-    columnVisibility,
-    columnOrder,
-    columnWidths,
-    customColumns,
-    filters,
-    pageSize,
-    hydratedKey,
-    sharedNamespaceKey: hydratedSharedNamespaceKey,
-  } = persistenceState;
   const persistenceSetters = useMemo(
     () => ({
       setSortConfig: (value: SortConfig | null) =>
@@ -295,9 +286,6 @@ export function useGridTablePersistence<T>({
     return enabled && !transient ? buildGridTableStorageKey(keyParts) : null;
   }, [clusterHash, viewId, namespace, isNamespaceScoped, enabled, transient, persistenceMode]);
 
-  // In-memory state has nothing to load, so it is ready immediately.
-  const hydrated = transient || (storageKey !== null && hydratedKey === storageKey);
-
   const sharedNamespaceKey = useMemo(
     () =>
       enabled && !transient && shareNamespaceFilter
@@ -305,6 +293,22 @@ export function useGridTablePersistence<T>({
         : null,
     [clusterHash, enabled, transient, shareNamespaceFilter]
   );
+
+  // A retained page can render before hydration. Never pair it with
+  // another cluster's search, columns or filters, even for that first frame.
+  const currentEntry = persistenceState.hydratedKey === storageKey;
+  const {
+    sortConfig,
+    columnVisibility,
+    columnOrder,
+    columnWidths,
+    customColumns,
+    filters,
+    pageSize,
+    sharedNamespaceKey: hydratedSharedNamespaceKey,
+  } = currentEntry ? persistenceState : PENDING_TABLE_STATE;
+  // In-memory state has nothing to load, so it is ready immediately.
+  const hydrated = transient || (storageKey !== null && currentEntry);
 
   useEffect(() => {
     void storageKey;

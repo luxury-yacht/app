@@ -31,6 +31,7 @@ import {
   type TestCluster,
   type TestObject,
 } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { objectDetailOf } from '@/test-utils/objectDetail';
 import { requireValue } from '@/test-utils/requireValue';
 
@@ -217,6 +218,39 @@ describe('an object panel’s Actions menu', () => {
     expect(document.querySelector('.confirmation-modal')).toBeNull();
   });
 
+  it('identifies the original cluster when a restart times out after switching away', async () => {
+    const stg = addStagingCluster();
+    app.backend.answer('RunObjectAction', () => {
+      throw bindingRejection(
+        makeErrorStatus('DeadlineExceeded', 'No answer', {
+          userAction: true,
+          retryable: false,
+          expected: true,
+        })
+      );
+    });
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Restart'));
+    await click(dialogButton('Restart'));
+    await dismissRunningConfirmation();
+    await view.selectCluster(stg);
+    await act(async () => finish());
+    await app.settle();
+
+    const [failure] = app.errors.take((record) => record.context?.action === 'restart');
+    const notification = requireValue(
+      document.querySelector('.error-notification--active'),
+      'failure'
+    );
+    expect(notification.querySelector('.error-notification-message')?.textContent).toContain(
+      dev.clusterName
+    );
+    expect(notification.querySelector('.error-notification-retry')).toBeNull();
+    expect(failure.context).toMatchObject(target(deployment));
+  });
+
   // A panel stays open by name while its object is replaced, and an event names a static
   // pod by the kubelet's own ID. So only the details say which object the panel shows.
   it.each([
@@ -347,6 +381,7 @@ describe('an object panel’s Actions menu', () => {
     const reads = detailReads(object);
     await openActions();
     await click(menuItem('Scale'));
+    expect(document.querySelector('.scale-modal')?.textContent).toContain(dev.clusterName);
     expect(replicaInput().value).toBe('3');
     await editReplicaCount('7');
     await click(dialogButton('Scale'));
@@ -365,6 +400,43 @@ describe('an object panel’s Actions menu', () => {
     await click(dialogButton('Scale to 0'));
 
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 0 }]);
+  });
+
+  it('cannot bypass a pending scale to zero by typing zero, even after changing clusters', async () => {
+    const stg = addStagingCluster();
+    const other = app.servePanel(stg, deployment, deploymentDetail());
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Scale'));
+    await click(dialogButton('Scale to 0'));
+    await click(dialogButton('Scale to 0'));
+    await dismissRunningConfirmation();
+
+    await view.selectCluster(stg);
+    await act(async () => view.owners().objectPanel.openWithObject(other.ref));
+    await app.settle();
+    await openActions();
+    await click(menuItem('Scale'));
+    const input = await editReplicaCount('0');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(actionCalls()).toHaveLength(1);
+    expect(confirmationTarget().lines).toContain(`Cluster ${stg.clusterName}`);
+    expect(dialogButton('Scale to 0').disabled).toBe(false);
+    await click(dialogButton('Cancel'));
+
+    await view.selectCluster(dev);
+    await openActions();
+    await click(menuItem('Scale'));
+    await editReplicaCount('0');
+    await click(dialogButton('Scale'));
+    expect(actionCalls()).toHaveLength(1);
+    expect(dialogButton('Scaling…').disabled).toBe(true);
+    await act(async () => finish());
+    await app.settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it('keeps the requested replica count editable for retry when scaling fails', async () => {

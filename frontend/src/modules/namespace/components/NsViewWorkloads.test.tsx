@@ -34,6 +34,7 @@ import type {
   NamespaceWorkloadSummary,
   PodSnapshotEntry,
 } from '@/core/refresh/types';
+import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import { DEFAULT_GRID_TABLE_FILTER_STATE } from '@/shared/components/tables/gridTableFilterState';
 import {
   buildGridTableStorageKey,
@@ -300,6 +301,74 @@ describe('NsViewWorkloads', () => {
         .map((read) => read.scope)
         .filter((scope) => !scope.startsWith(`${prod.clusterId}|`))
     ).toEqual([]);
+  });
+
+  it('drops the old row menu when another window activates a different cluster with the same workload', async () => {
+    app.backend.answer('RunObjectAction', () => ({}));
+    const prod = app.cluster({ name: 'prod', context: 'beta' });
+    app.namespaces(prod, ['team-a']);
+    app.startScreen(prod);
+    const job = workload('CronJob', 'backup', { status: 'Idle' });
+    serve([job]);
+    app.serveTable(prod, 'namespace-workloads', {
+      rows: [{ ...job, ref: { ...job.ref, clusterId: prod.clusterId, uid: 'prod-backup' } }],
+    });
+    const panel = app.servePanel(prod, workloadIdentity('CronJob', 'backup'));
+    await start();
+    await view.selectCluster(prod);
+    await view.goTo({ namespace: 'team-a', view: 'workloads' });
+    await activate(() => view.owners().objectPanel.openWithObject(panel.ref));
+    await view.selectCluster(dev);
+    expect(await openRowMenu('backup')).toContain('Suspend');
+
+    await activate(() =>
+      app.events.emit(
+        'panel-workspace:focus-requested',
+        { clusterId: prod.clusterId, panelId: objectPanelId(panel.ref) },
+        { sender: app.windowName }
+      )
+    );
+
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(prod.clusterId);
+    expect(rowOf('backup')).toBeTruthy();
+    expect(menuItems()).toHaveLength(0);
+    await openRowMenu('backup');
+    await activate(() => menuItem('Suspend').click());
+    expect(app.backend.calls('RunObjectAction')).toEqual([
+      [
+        {
+          action: 'suspend',
+          target: {
+            clusterId: prod.clusterId,
+            ...workloadIdentity('CronJob', 'backup'),
+            uid: 'prod-backup',
+          },
+          suspend: true,
+        },
+      ],
+    ]);
+  });
+
+  it('keeps a menu on a refreshed row but drops it once that row leaves the page', async () => {
+    const job = workload('CronJob', 'backup', { status: 'Idle' });
+    const api = workload('Deployment', 'api');
+    const stopServing = serve([job, api]);
+    await start();
+    expect(await openRowMenu('backup')).toContain('Suspend');
+
+    stopServing();
+    const stopRefresh = app.serveTable(dev, 'namespace-workloads', {
+      rows: [api, { ...job, ready: '1' }],
+    });
+    await ringWorkloads('2');
+    expect(workloadRows().indexOf(rowOf('backup'))).toBe(1);
+    expect(menuItems().map(menuLabel)).toContain('Suspend');
+
+    stopRefresh();
+    app.serveTable(dev, 'namespace-workloads', { rows: [api] });
+    await ringWorkloads('3');
+    expect(workloadRows()).toHaveLength(1);
+    expect(menuItems()).toHaveLength(0);
   });
 
   it('opens the pods a workload owns under its row from its Pods count', async () => {

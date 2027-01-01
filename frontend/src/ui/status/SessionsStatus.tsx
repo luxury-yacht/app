@@ -297,25 +297,6 @@ const SessionsStatus: React.FC = () => {
     [openWithObject]
   );
 
-  const handleJumpToShellSession = useCallback(
-    (session: ShellSessionInfo) => {
-      const targetClusterId = session.clusterId?.trim() || '';
-      // Rows list the selected cluster's sessions; with no cluster selected,
-      // a session's cluster is not open in this window.
-      if (targetClusterId && selectedClusterId !== targetClusterId) {
-        errorHandler.handle(new Error('Session cluster tab is not active.'), {
-          action: 'jumpToShellSession',
-          sessionId: session.sessionId,
-          clusterId: targetClusterId,
-          source: 'SessionsStatus',
-        });
-        return;
-      }
-      openShellSessionTab(session);
-    },
-    [openShellSessionTab, selectedClusterId]
-  );
-
   const shellCount = filteredShellSessions.length;
   const portForwardCount = filteredPortForwards.length;
 
@@ -363,7 +344,7 @@ const SessionsStatus: React.FC = () => {
                         key={JSON.stringify([session.clusterId, session.sessionId])}
                         session={session}
                         isEnding={endingShellSessionIds.has(session.sessionId)}
-                        onOpen={handleJumpToShellSession}
+                        onOpen={openShellSessionTab}
                         onEnd={handleEndShellSession}
                       />
                     ))
@@ -401,7 +382,7 @@ const SessionsStatus: React.FC = () => {
       filteredPortForwards,
       filteredShellSessions,
       handleEndShellSession,
-      handleJumpToShellSession,
+      openShellSessionTab,
       handleStopPortForward,
       portForwardCount,
       shellCount,

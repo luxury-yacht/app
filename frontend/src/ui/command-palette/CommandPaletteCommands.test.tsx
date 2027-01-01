@@ -19,6 +19,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
+import { useResourceViewDiscovery } from '@/core/navigation/useAvailableResourceViews';
 import { makeCatalogSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@/core/refresh/scopeSelector';
 import type { CatalogSnapshotPayload } from '@/core/refresh/types';
@@ -38,6 +39,7 @@ let view: MountedApp;
 
 /** The palette with the app's commands, as AppLayout renders it. */
 function AppCommandPalette() {
+  useResourceViewDiscovery();
   return <CommandPalette commands={useCommandPaletteCommands()} />;
 }
 

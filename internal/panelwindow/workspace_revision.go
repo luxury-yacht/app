@@ -44,22 +44,24 @@ type WorkspaceTables struct {
 }
 
 type WorkspaceRevision struct {
-	GlobalTables string            `json:"globalTables,omitempty"`
-	Revision     uint64            `json:"revision"`
-	ClusterIDs   []string          `json:"clusterIds"`
-	Views        *WorkspaceViews   `json:"views,omitempty"`
-	Panels       []WorkspacePanel  `json:"panels"`
-	Tables       []WorkspaceTables `json:"tables,omitempty"`
+	OpenedClusterID string            `json:"openedClusterId,omitempty"`
+	GlobalTables    string            `json:"globalTables,omitempty"`
+	Revision        uint64            `json:"revision"`
+	ClusterIDs      []string          `json:"clusterIds"`
+	Views           *WorkspaceViews   `json:"views,omitempty"`
+	Panels          []WorkspacePanel  `json:"panels"`
+	Tables          []WorkspaceTables `json:"tables,omitempty"`
 }
 
 var ErrStaleWorkspaceEdit = errors.New("workspace edit superseded")
 
 type workspaceWindow struct {
-	page, sequence int64
-	clusters       []string
-	views          *WorkspaceViews
-	tables         map[string]string
-	globalTables   string
+	page, sequence  int64
+	openedClusterID string
+	clusters        []string
+	views           *WorkspaceViews
+	tables          map[string]string
+	globalTables    string
 }
 
 // A named switch compares panel placement only (including cluster removal).
@@ -76,11 +78,24 @@ func (d *WorkspaceDirectory) windowLocked(name string) *workspaceWindow {
 	return d.windows[name]
 }
 
+// A new window seeded by Open or Move is a foreground visit. Reloading
+// that window, like restoring at startup, is passive.
+func (d *WorkspaceDirectory) MarkClusterWindowOpen(name, clusterID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if w := d.windows[name]; w != nil && w.page == 0 && slices.Contains(w.clusters, clusterID) {
+		w.openedClusterID = clusterID
+	}
+}
+
 func (d *WorkspaceDirectory) BeginWorkspacePage(name string, page int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w := d.windowLocked(name)
 	if page > w.page {
+		if w.page != 0 {
+			w.openedClusterID = ""
+		}
 		w.page = page
 		w.sequence = 0
 	}
@@ -128,6 +143,9 @@ func (d *WorkspaceDirectory) setWindowClustersLocked(name string, ids []string) 
 		}
 	}
 	w.clusters = next
+	if !slices.Contains(next, w.openedClusterID) {
+		w.openedClusterID = ""
+	}
 	if w.views != nil {
 		w.views.prune(next)
 	}
@@ -192,6 +210,7 @@ func (d *WorkspaceDirectory) WorkspaceWindow(name string) WorkspaceRevision {
 	if w == nil {
 		return state
 	}
+	state.OpenedClusterID = w.openedClusterID
 	state.GlobalTables = w.globalTables
 	state.ClusterIDs = append(state.ClusterIDs, w.clusters...)
 	if w.views != nil {

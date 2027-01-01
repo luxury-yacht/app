@@ -219,6 +219,21 @@ describe('favorites', () => {
     expect(view.owners().namespace.selectedNamespace).toBe('team-a');
   });
 
+  it('cancels a generic favorite when switching tabs while waiting for namespaces', async () => {
+    const release = holdNamespaceList();
+    await start();
+    await activate(favorite());
+    expect(navigation().viewType).toBe('overview');
+    await view.selectCluster(beta);
+    await release();
+    expect(navigation().viewType).toBe('overview');
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+
+    await view.selectCluster(alpha);
+    expect(navigation().viewType).toBe('overview');
+    expect(current().pendingFavorite).toBeNull();
+  });
+
   it('opens a cluster favorite without waiting for the namespace list', async () => {
     alpha = app.cluster({ name: 'dev', context: 'alpha' });
     const releaseNamespaces = holdNamespaceList();

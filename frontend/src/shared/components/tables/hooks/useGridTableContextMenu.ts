@@ -16,6 +16,7 @@ import { useCallback, useState } from 'react';
 export interface GridTableContextMenuState<T> {
   position: { x: number; y: number };
   columnKey: string;
+  rowKey: string | null;
   item: T | null;
 }
 
@@ -28,10 +29,16 @@ interface UseGridTableContextMenuOptions<T> {
 
 export interface GridTableContextMenuHandlers<T> {
   contextMenu: GridTableContextMenuState<T> | null;
-  openCellContextMenu: (event: React.MouseEvent, columnKey: string, item: T | null) => boolean;
+  openCellContextMenu: (
+    event: React.MouseEvent,
+    columnKey: string,
+    item: T | null,
+    rowKey: string | null
+  ) => boolean;
   openCellContextMenuFromKeyboard: (
     columnKey: string,
     item: T | null,
+    rowKey: string,
     anchorElement?: HTMLElement | null
   ) => boolean;
   closeContextMenu: () => void;
@@ -68,7 +75,7 @@ export function useGridTableContextMenu<T>({
   );
 
   const openCellContextMenu = useCallback(
-    (event: React.MouseEvent, columnKey: string, item: T | null) => {
+    (event: React.MouseEvent, columnKey: string, item: T | null, rowKey: string | null) => {
       if (event.metaKey || event.ctrlKey) {
         return false;
       }
@@ -81,6 +88,7 @@ export function useGridTableContextMenu<T>({
       setContextMenu({
         position: { x: event.clientX, y: event.clientY },
         columnKey,
+        rowKey,
         item,
       });
       return true;
@@ -89,7 +97,7 @@ export function useGridTableContextMenu<T>({
   );
 
   const openCellContextMenuFromKeyboard = useCallback(
-    (columnKey: string, item: T | null, anchorElement?: HTMLElement | null) => {
+    (columnKey: string, item: T | null, rowKey: string, anchorElement?: HTMLElement | null) => {
       if (!canOpenCellContextMenu(columnKey, item)) {
         return false;
       }
@@ -107,6 +115,7 @@ export function useGridTableContextMenu<T>({
       setContextMenu({
         position,
         columnKey,
+        rowKey,
         item,
       });
       return true;

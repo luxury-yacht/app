@@ -95,7 +95,7 @@ export const requestedPageToken = (
 
 // Both query adapters publish one page at a time. Their request and failure
 // policies differ, but cursors and the footer position have one owner.
-export function useCursorPageSession() {
+export function useCursorPageSession(hasPage: boolean) {
   const [page, setPage] = useState(initialPage);
   const currentPageRef = useRef(initialPage);
   const position = useRef<CursorPosition>({});
@@ -171,7 +171,9 @@ export function useCursorPageSession() {
     []
   );
 
-  return { ...page, resetPage, publishPage, recoveryRank };
+  // A cluster switch discards the answer before the next lease starts.
+  // Retained rows must never expose the previous cluster's page controls.
+  return { ...(hasPage ? page : initialPage), resetPage, publishPage, recoveryRank };
 }
 
 // Only typing into an enabled query is delayed. A search set while the query

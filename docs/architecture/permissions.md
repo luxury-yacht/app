@@ -99,7 +99,9 @@ handling of a denial:
   copies of the controller's dialogs.
 - A window shares pending confirmations between its tables and panels.
   Reopening the same action on the same cluster and object cannot submit it
-  twice. Only the panel that started the action blocks disposal.
+  twice. Only the panel that started the action blocks disposal. Scale
+  identifies the target cluster. Setting replicas to zero by any input
+  route requires the same confirmation as the Scale to 0 shortcut.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none
   of its checks. An action that succeeds but leaves work undone says so in `warning`.
 - **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell

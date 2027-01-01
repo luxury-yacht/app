@@ -384,6 +384,36 @@ describe('BrowseView', () => {
     }
   );
 
+  it('lets only the destination namespace claim a jump from All Namespaces in the same family', async () => {
+    const target = catalogItem({
+      kind: 'Application',
+      name: 'target',
+      group: 'argoproj.io',
+      namespace: 'team-a',
+    });
+    serveCatalog([target]);
+    app.snapshots.serve(
+      'catalog',
+      `${dev.clusterId}|limit=1`,
+      makeCatalogSnapshotPayload({
+        clusterId: dev.clusterId,
+        resourceFamilies: { namespaced: ['argocd'] },
+      })
+    );
+    app.backend.answer('HydrateCatalogCustomRows', () => []);
+    app.preferences({ sidebarNamespaceExtensionsExpanded: true });
+    view = await app.mountApp();
+    await view.goTo({ namespace: 'namespace:all', view: 'argocd' });
+    await altClickName('target');
+    expect(view.owners().namespace.selectedNamespace).toBe('team-a');
+    expect(rowOf('target').getAttribute('data-row-focused')).toBe('true');
+    expect(
+      pageQueries()
+        .filter((query) => query.has('anchor.name'))
+        .map((query) => query.get('scopeNamespace'))
+    ).toEqual(['team-a']);
+  });
+
   it('highlights a second target on the same page after the catalog confirms its identity', async () => {
     const widget = (name: string) => catalogItem({ kind: 'Widget', name, group: 'example.com' });
     const items = [widget('first'), widget('second')];
