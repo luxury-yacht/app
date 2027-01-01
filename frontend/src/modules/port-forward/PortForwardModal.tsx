@@ -49,7 +49,7 @@ interface PortForwardModalProps {
   onClose: () => void;
   /** Optional callback when port forward is successfully started */
   onStarted?: (sessionId: string) => void;
-  onMutationChange?: (inFlight: boolean) => void;
+  beginMutation?: () => (() => void) | undefined;
 }
 
 /**
@@ -76,7 +76,7 @@ const PortForwardModalContent = ({
   target,
   onClose,
   onStarted,
-  onMutationChange,
+  beginMutation,
 }: Omit<PortForwardModalProps, 'target'> & { target: PortForwardTarget }) => {
   const elementIdPrefix = useId();
   // An open draft belongs to this object, not to later discovery updates.
@@ -192,7 +192,7 @@ const PortForwardModalContent = ({
     }
 
     setIsLoading(true);
-    onMutationChange?.(true);
+    const finishMutation = beginMutation?.();
     setError(null);
 
     try {
@@ -220,9 +220,9 @@ const PortForwardModalContent = ({
       setError(details.message || 'Failed to start port forward');
     } finally {
       setIsLoading(false);
-      onMutationChange?.(false);
+      finishMutation?.();
     }
-  }, [target, containerPort, localPort, onStarted, onClose, onMutationChange]);
+  }, [target, containerPort, localPort, onStarted, onClose, beginMutation]);
 
   const hasPredefinedPorts = availablePorts.length > 0;
 

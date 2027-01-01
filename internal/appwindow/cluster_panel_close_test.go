@@ -142,6 +142,82 @@ func TestClusterCloseKeepsSharedPanelsForAnotherAppView(t *testing.T) {
 	require.ElementsMatch(t, windows, registry.panels.Names(""))
 }
 
+func TestClusterCloseDoesNotCommitAnApprovalFromAReplacedPanelRenderer(t *testing.T) {
+	registry, backend, source, windows := clusterCloseFixture(t)
+	registry.closeWindow = func(string) bool { t.Error("must preserve all panels"); return true }
+	var first string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		if event != panelwindow.ClusterPanelCloseRequestedEventName {
+			return true
+		}
+		request := payload.(panelwindow.ClusterPanelCloseEvent)
+		require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		if first == "" {
+			first = name
+		} else {
+			// The final answer is already queued when the first renderer reloads.
+			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(first, 2))
+		}
+		return true
+	}
+	allowed, err := registry.CloseClusterView(context.Background(), source, "cluster-1")
+	require.NoError(t, err)
+	require.False(t, allowed)
+	require.ElementsMatch(t, windows, registry.panels.Names(""))
+	require.Contains(t, backend.WindowClusterIDs(source), "cluster-1")
+}
+
+func TestClusterRemovalCancelsWhenAnApprovedWindowReloadsWhileItsPeerDecides(t *testing.T) {
+	t.Run("same cluster", func(t *testing.T) { checkRemovalAfterReload(t, []string{"dev"}) })
+	t.Run("different clusters", func(t *testing.T) { checkRemovalAfterReload(t, []string{"dev", "prod"}) })
+}
+
+func checkRemovalAfterReload(t *testing.T, ids []string) {
+	t.Helper()
+	backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+	registry := NewRegistry(application.New(application.Options{}), backend)
+	for i, id := range []string{ids[0], ids[len(ids)-1]} {
+		name := registry.Create(i == 0).Name()
+		backend.windowClusters[name] = []string{id}
+		registry.workspace.SetWindowClusters(name, []string{id})
+		require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 1))
+	}
+	var asked, released []string
+	registry.emitWindowEvent = func(name, event string, payload any) bool {
+		switch event {
+		case panelwindow.ClusterPanelCloseRequestedEventName:
+			request := payload.(panelwindow.ClusterPanelCloseEvent)
+			asked = append(asked, name)
+			if len(asked) == 2 {
+				require.NoError(t, registry.WithdrawRendererReady(asked[0], 2))
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(asked[0], 2))
+			} else if len(asked) == 4 {
+				// A late withdrawal from the old page cannot revoke fresh approval.
+				require.NoError(t, registry.WithdrawRendererReady(asked[0], 1))
+			}
+			require.NoError(t, registry.AcknowledgeClusterPanelClose(name, request.TransactionID, true))
+		case panelwindow.ClusterPanelCloseSettledEventName:
+			released = append(released, name)
+		}
+		return true
+	}
+	committed := false
+	commit := func() error {
+		committed = true
+		return nil
+	}
+	err := registry.workspace.WithClusterRemovalGuards(t.Context(), ids, commit)
+	var conflict panelwindow.WorkspaceConflict
+	require.ErrorAs(t, err, &conflict)
+	require.False(t, committed)
+	require.ElementsMatch(t, registry.lifecycle.Names(), asked)
+	require.ElementsMatch(t, asked, released)
+	require.NoError(t, registry.workspace.WithClusterRemovalGuards(t.Context(), ids, commit))
+	require.True(t, committed)
+	require.ElementsMatch(t, registry.lifecycle.Names(), asked[2:])
+	require.ElementsMatch(t, asked, released)
+}
+
 func TestClusterCloseRechecksSourceAndPeerViewsAfterPanelPreflight(t *testing.T) {
 	for _, change := range []string{"peer-opens", "source-closes", "panel-disappears"} {
 		t.Run(change, func(t *testing.T) {

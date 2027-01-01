@@ -13,7 +13,7 @@ import (
 
 func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	path, err := preferences.getSettingsFilePath()
 	require.NoError(t, err)
 	writeTestFileWithParents(t, path, []byte(`{"preferences":{}}`), 0o644)
@@ -32,7 +32,7 @@ func TestUseExactCostPrecisionDefaultsOffAndPersists(t *testing.T) {
 // separates it; a change is recorded in the app log like other Settings.
 func TestSeparateIdleCostDefaultsOffAndLogsChanges(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
+	app := newClusterRuntimeTestFixture(t)
 	settings, err := app.Preferences.GetAppSettings()
 	require.NoError(t, err)
 	require.False(t, settings.SeparateIdleCost, "idle cost is shared by default")
@@ -72,7 +72,7 @@ func resolvedAWSProfile(t *testing.T, p *PreferencesService, clusterID string) s
 
 func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T) {
 	setTestConfigEnv(t)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	require.Empty(t, resolvedAWSProfile(t, p, "config:dev"), "no provider leaves the cluster unconfigured")
 
 	billing := awsProfileProvider(t, p, "billing", "billing-sso")
@@ -119,7 +119,7 @@ func TestCostProvidersPreferExplicitClustersThenTheFirstForTheCloud(t *testing.T
 
 func TestCostProviderEditsAreValidated(t *testing.T) {
 	setTestConfigEnv(t)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	billing := awsProfileProvider(t, p, "billing", "billing-sso")
 	other := awsProfileProvider(t, p, "other", "other-sso")
 	valid := SaveCostProviderRequest{Name: "new", Cloud: CostCloudAWS, Method: CostProviderMethodAWSProfile, Profile: "p"}
@@ -165,7 +165,7 @@ func TestCostProviderAccessKeysLiveOnlyInTheCredentialStore(t *testing.T) {
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret", SessionToken: "fixture-token"}
 	request := SaveCostProviderRequest{
 		Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
@@ -228,7 +228,7 @@ func TestGCPProviderAPIKeyLivesOnlyInTheCredentialStore(t *testing.T) {
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	apiKey := "AIza-fixture-api-key"
 	request := SaveCostProviderRequest{
 		Name: "pricing", Cloud: CostCloudGCP, Method: CostProviderMethodGCPAPIKey, APIKey: &apiKey,
@@ -281,7 +281,7 @@ func TestCostProvidersStayConsistentWhenTheCredentialStoreIsUnavailable(t *testi
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
 	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{
 		Name: "billing", Cloud: CostCloudAWS, Method: CostProviderMethodAWSAccessKey, AccessKey: &key,
@@ -322,7 +322,7 @@ func TestResetRestoresProviderKeysWhenItCannotFinish(t *testing.T) {
 	setTestConfigEnv(t)
 	keyring.MockInit()
 	t.Cleanup(keyring.MockInit)
-	p := newSettingsEffectsTestFixture(t).Preferences
+	p := newClusterRuntimeTestFixture(t).Preferences
 	key := CostProviderAccessKey{AccessKeyID: "AKIATESTONLY", SecretAccessKey: "fixture-secret"}
 	apiKey := "AIza-fixture-api-key"
 	require.NoError(t, p.SaveCostProvider(SaveCostProviderRequest{

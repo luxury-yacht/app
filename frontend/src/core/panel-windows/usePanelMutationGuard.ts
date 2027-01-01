@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   type PanelLifecycleBlocker,
   usePanelLifecycleGuard,
@@ -20,35 +20,17 @@ const mutationBlocker = (panelId: string | null): PanelLifecycleBlocker => ({
 /** A request owns its guard until settlement, even if switching clusters unmounts its UI. */
 export function usePanelMutationGuard(panelId: string | null, externalLoading = false) {
   const registry = usePanelLifecycleGuardRegistry();
-  const register = useCallback(
-    (key?: string) => {
-      const guard = () => mutationBlocker(panelId);
-      if (key) {
-        return registry.registerMutation(key, panelId, guard);
-      }
-      return panelId ? registry.register(panelId, guard) : undefined;
-    },
+  const beginMutation = useCallback(
+    () => (panelId ? registry.register(panelId, () => mutationBlocker(panelId)) : undefined),
     [panelId, registry]
   );
-  // Nested forms (drain, rollback, forwarding) report admission and settlement in pairs.
-  const onMutationChange = useMemo(() => {
-    const releases: Array<() => void> = [];
-    return (inFlight: boolean) => {
-      if (inFlight) {
-        const release = register();
-        if (release) {
-          releases.push(release);
-        }
-      } else {
-        releases.pop()?.();
-      }
-    };
-  }, [register]);
   // Admission is synchronous. A stale dialog or a second click must never
   // replace another action's guard, even before React renders its busy state.
   const executeMutation = useCallback(
     async (execute: () => Promise<unknown>, key?: string): Promise<boolean> => {
-      const release = register(key);
+      const release = key
+        ? registry.registerMutation(key, panelId, () => mutationBlocker(panelId))
+        : beginMutation();
       if (release === null) {
         return false;
       }
@@ -59,13 +41,13 @@ export function usePanelMutationGuard(panelId: string | null, externalLoading = 
         release?.();
       }
     },
-    [register]
+    [beginMutation, panelId, registry]
   );
 
   usePanelLifecycleGuard(panelId, () => (externalLoading ? mutationBlocker(panelId) : null));
   return {
     executeMutation,
-    onMutationChange,
+    beginMutation,
     isPending: registry.hasMutation,
     subscribe: registry.subscribe,
   };

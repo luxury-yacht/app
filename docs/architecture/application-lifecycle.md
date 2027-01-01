@@ -172,6 +172,14 @@ rolled back.
 resets the app. Before any owner deletes data, all affected windows must
 allow cluster removal. This uses the same panel checks as removing a
 kubeconfig search path. A refusal releases the other clusters unchanged.
+Approvals belong to the renderer pages that gave them. If a page reloads
+while another window or cluster is still deciding, the entire request is
+cancelled before the settings change begins.
+
+The UI state owner clears saved table defaults and advances the shared
+layout revision under the same lock. It then notifies every window.
+An outstanding save or deletion using the old revision cannot change
+the new defaults.
 
 After the owners succeed, the coordinator clears the config and cache
 roots (`internal/appstate.Manifest`). Only a successful reset retires all

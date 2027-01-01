@@ -353,7 +353,7 @@ export class ResourceStreamManager {
       watch.correlationId = undefined;
       watch.fresh = false;
       if (result === 'denied') {
-        this.retire(watch, { phase: 'rejected' });
+        this.rejectWatch(watch);
       } else {
         watch.timer = window.setTimeout(
           refresh,
@@ -427,12 +427,15 @@ export class ResourceStreamManager {
     }
   }
 
+  private rejectWatch(watch: Watch) {
+    this.retire(watch, { phase: 'rejected' });
+    this.report(watch, 'unhealthy', 'subscription rejected');
+  }
+
   private reject(watch: Watch, message: ResourceStreamServerMessage) {
     const reason = message.errorDetails?.reason;
     if (reason === 'Forbidden' || reason === 'BadRequest') {
-      clearTimeout(watch.timer);
-      watch.state = { phase: 'rejected' };
-      this.report(watch, 'unhealthy', 'subscription rejected');
+      this.rejectWatch(watch);
     } else {
       this.retry(watch, 'subscription rejected');
     }
@@ -454,6 +457,12 @@ export class ResourceStreamManager {
     clearTimeout(watch.timer);
     query.sequence = next;
     watch.lastDeliveryAt = Date.now();
+    // A refused build still has a live subscription. Cancel it before
+    // publishing the denial so a socket reconnect cannot reissue the read.
+    if (errorDetails?.reason === 'Forbidden') {
+      this.reject(watch, message);
+      return;
+    }
     if (errorDetails) {
       this.deliver(watch, { error: statusError(errorDetails, message.error), correlationId });
       return;
@@ -515,9 +524,14 @@ export class ResourceStreamManager {
     // Reserve the identity even when a job beats the initial subscription.
     const watch = this.open(domain, scope, { initial: fence });
     this.retire(watch, fence);
-    return () => {
+    return (outcome: 'renew' | 'denied' = 'renew') => {
       if (this.watches.get(watch.address) !== watch || watch.state !== fence) {
         return false;
+      }
+      if (outcome === 'denied') {
+        this.rejectWatch(watch);
+        this.settle(watch);
+        return true;
       }
       watch.state = { phase: 'queued' };
       watch.fresh = true;

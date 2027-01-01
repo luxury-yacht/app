@@ -34,7 +34,7 @@ func NewPodIngestProjector(meta ClusterMeta) ingest.ProjectFunc {
 		}
 		var metaObj metav1.Object = pod
 		projection := podres.ProjectStream(meta, pod, nil, nil)
-		aggregate := projectPodAggregateFromProjection(pod, projection)
+		aggregate := projectPodAggregateFromProjection(pod, projection, nil)
 		node := nodeProject(meta.ClusterID, metaObj)
 		node.Status = objectmap.FromResourceModel(projection.Model)
 		return ingest.Bundle{

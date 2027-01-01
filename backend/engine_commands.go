@@ -23,7 +23,11 @@ func (e *HeadlessEngine) ApplyClusterWorkspace(command ClusterWorkspaceCommand) 
 	if err := e.core.ClusterRuntime.context().Err(); err != nil {
 		return clusterWorkspaceResult(e.GetClusterWorkspaceState(), err)
 	}
-	return e.core.Workspace.ApplyClusterWorkspace(command)
+	result := e.core.Workspace.ApplyClusterWorkspace(command)
+	if err := e.core.ClusterRuntime.context().Err(); err != nil {
+		return clusterWorkspaceResult(result.State, err)
+	}
+	return result
 }
 
 func (e *HeadlessEngine) GetClusterWorkspaceState() ClusterWorkspaceState {

@@ -556,7 +556,9 @@ func (l StreamLeaf) isStreamLevel() bool {
 // Several pages can share a selector and a transport can span clusters.
 func (r *Recorder) TrackResourceQuery(domain string) func() {
 	if r == nil {
-		return func() {}
+		return func() {
+			// Callers can always defer cleanup, even with telemetry disabled.
+		}
 	}
 	leaf := DomainLeaf(domain)
 	r.updateStreamLeaf(StreamResources, leaf, streamOpened)

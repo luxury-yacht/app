@@ -270,14 +270,14 @@ func (r *Registry) shownRestoredWindows(restore *namedWorkspaceRestore) []string
 // never asked, and would outlive the switch holding the previous clusters.
 func (r *Registry) beginRestore(restore *namedWorkspaceRestore, apps, panels []string) error {
 	r.admissionMu.Lock()
-	r.clusterCloseMu.Lock()
+	r.closeMu.Lock()
 	// A cluster close that is under way goes on to remove its cluster's panels
 	// from the directory, which the switch is about to take over.
 	changed := !slices.Equal(apps, r.lifecycle.Names()) || !slices.Equal(panels, r.panels.Names("")) || len(r.clusterPanelCloses) != 0
 	if !changed {
 		r.activeRestore.Store(restore)
 	}
-	r.clusterCloseMu.Unlock()
+	r.closeMu.Unlock()
 	r.admissionMu.Unlock()
 	if changed {
 		return panelwindow.WorkspaceConflict("the open windows changed while switching workspace; try again")

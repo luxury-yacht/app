@@ -27,7 +27,7 @@ func TestHandleClusterAuthStateChange_InvalidEmitsAuthFailed(t *testing.T) {
 	app.ClusterRuntime.logger = app.AppLogs.Logger()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Capture emitted events.
 	var emittedEvents []struct {
@@ -100,7 +100,7 @@ func TestHandleClusterAuthStateChange_RecoveringEmitsEvent(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	var emittedEvents []struct {
 		name string
@@ -158,7 +158,7 @@ func TestHandleClusterAuthStateChange_ValidEmitsRecoveredEvent(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	var emittedEvents []struct {
 		name string
@@ -209,7 +209,7 @@ func TestHandleClusterAuthStateChange_InvalidWithoutCauseIsolatesBackgroundClust
 	reporter := &recordingErrorReporter{}
 	app.AppLogs = NewAppLogService(NewLogger(100, reporter))
 	app.ClusterRuntime.logger = app.AppLogs.Logger()
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Refresh.governorVisible = "cluster-foreground"
 	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	app.ClusterRuntime.clusterLifecycle.SetState("cluster-foreground", ClusterStateReady)
@@ -279,7 +279,7 @@ func TestAuthFailureObserverCanCloseAndReopenTheCluster(t *testing.T) {
 func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock(t *testing.T) {
 	const clusterID = "cluster-background"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	consumerCtx, cancelConsumer := context.WithCancel(context.Background())
 	t.Cleanup(cancelConsumer)
 	go app.ClusterRuntime.intents.Consume(consumerCtx, app.Workspace.consumeClusterRuntimeIntent)
@@ -317,7 +317,7 @@ func TestHandleClusterAuthStateChange_QueuesRecoveringMutationOutsideManagerLock
 
 func TestHandleClusterAuthStateChange_UnknownStateNoOp(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.emitEvent = func(string, ...interface{}) {
 		require.Fail(t, "unknown auth state emitted an event")
 	}
@@ -352,7 +352,7 @@ func TestHandleClusterAuthStateChange_EmptyClusterIDNoOp(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	eventCalled := false
 	app.ClusterRuntime.emitEvent = func(string, ...interface{}) {
@@ -371,11 +371,11 @@ func TestHandleClusterAuthRecoveryProgress_CarriesErrorClass(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	var progressEvents []ClusterAuthProgressEvent
 	var mu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name != "cluster:auth:progress" || len(args) == 0 {
 			return
 		}
@@ -406,7 +406,7 @@ func TestHandleClusterAuthRecoveryProgress_CarriesExecCommand(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	mgr := authstate.New(authstate.Config{MaxAttempts: 0})
 	defer mgr.Shutdown()
@@ -422,7 +422,7 @@ func TestHandleClusterAuthRecoveryProgress_CarriesExecCommand(t *testing.T) {
 
 	var progressEvents []ClusterAuthProgressEvent
 	var mu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name != "cluster:auth:progress" || len(args) == 0 {
 			return
 		}
@@ -471,7 +471,7 @@ func TestClusterWorkspaceStateIncludesErrorClass(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	gate := make(chan struct{})
 	probeStarted := make(chan struct{}, 8)

@@ -838,3 +838,28 @@ Memory samples were about 100 ms apart. Display timing used the next animation
 frame and message turn after the correct DOM result. Fresh launches included
 variable first-run overhead. These short local trials do not establish
 long-term memory use or performance on remote clusters.
+
+## Merge checks from `b61ec74f`
+
+Two temporary Kind clusters ran alongside an isolated macOS app with two
+native windows. These checks cover the affected paths in the
+[table inventory](#table-inventory) and the following lifecycle changes.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Workload identity | Passed | A recreated Deployment showed zero restarts while the previous Pod with five restarts was still present. The same name on the other cluster kept its own rows. Ingest tests cover owner UIDs and ReplicaSet chains. |
+| Cursor position | Passed | With an insertion before and removal after page two, Config and Browse both moved the first row from 023 to 022 at a constant total. Previous and Next met at rows 021 and 022. |
+| Access and reconnect | Passed | A restricted account saw the ReplicaSet notice. A denied Network table stayed at one failed read through reentry, socket reconnect and a refresh toggle. A real grant brought back Service and EndpointSlice rows. |
+| Partial results | Passed | A separate native build forced a Deployment watch permission timeout and held the partial page while another namespace changed. With foreground delivery enabled, the live observation retried and all three Deployments appeared. A permanent test uses a controlled permission reviewer, change signal and clock. |
+| Removal approvals | Passed | With one window's event delayed, reloading the page that had already approved search path removal cancelled the operation. Both windows retained their tabs. |
+| Transfers and saves | Passed | A controlled transfer failure after staging a 100-row layout restored the target's 25-row layout. Stale save revisions during retry left the newer edit eligible for delivery. Transfers used the native command and renderer acknowledgements. |
+| Paused refresh | Passed | Moving a tab into a window on Global and returning from Global again each issued one namespace read and one metrics read. Each new namespace appeared in the destination only. |
+| Panel operations | Passed | Starting a port forward in a Pod panel gave one session on its cluster and zero on the other. The panel closed after admission settled and the Sessions menu stopped the forward. Modal tests control the completion of drain, rollback and port-forward calls. |
+| Factory Reset | Passed | Both windows cleared. Writes and deletions using the previous revision failed before and after saving a fresh 100-row default. |
+| Engine lifecycle | Passed | The headless command observed seven namespaces and a new namespace on each cluster. Tests hold a real profile write open to verify that shutdown waits and the next engine reads the committed selection. |
+| Stderr capture | Passed | The startup test now waits for the reader to flush its last line at EOF before closing the pipe. The premature close failed the new assertion. All tests in the package passed 200 shuffled runs with the race detector. |
+
+The transfer checks used the native command directly. They did not exercise
+pointer dragging. The timeout check used a controlled foreground signal
+while the diagnostic WebView was hidden. The paused tab checks ran with
+both regular app windows visible.

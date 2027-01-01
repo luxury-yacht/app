@@ -2,6 +2,7 @@ import { useScopedRefreshDomainLifecycle } from '@core/data-access';
 import { useRefreshScopedDomain } from '@core/refresh';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
+import { useClusterWorkspaceVisible } from '@/core/contexts/ViewStateContext';
 import { CLUSTER_VIEW_DESCRIPTORS, NAMESPACE_VIEW_DESCRIPTORS } from './viewRegistry';
 
 // A single catalog row carries all discovered APIs, including installations
@@ -15,10 +16,11 @@ const discoveryScope = (clusterId: string | null | undefined) =>
 // palette mount at different times.
 export function useResourceViewDiscovery() {
   const { initialClusterSelection, selectedClusterId } = useKubeconfig();
+  const clusterVisible = useClusterWorkspaceVisible();
   useScopedRefreshDomainLifecycle({
     domain: 'catalog',
     scope: discoveryScope(selectedClusterId),
-    enabled: Boolean(selectedClusterId),
+    enabled: clusterVisible && Boolean(selectedClusterId),
     preserveState: true,
     fetchOnEnable: initialClusterSelection ? 'startup' : 'foreground',
   });

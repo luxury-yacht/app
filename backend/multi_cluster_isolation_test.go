@@ -89,7 +89,7 @@ func TestIsolation_AuthFailureDoesNotAffectOtherClusters(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers for two clusters.
 	// MaxAttempts=0 means failures immediately transition to StateInvalid.
@@ -136,12 +136,12 @@ func TestIsolation_HeartbeatRunsIndependently(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -193,7 +193,7 @@ func TestIsolation_RecoveryOnlyAffectsOneCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 	app.Refresh.resourceProjection.sessions.replaceAllRefresh(make(map[string]*system.Subsystem))
 
 	// Mock subsystems for two clusters
@@ -313,7 +313,7 @@ func TestIsolation_MultiClusterAuthStateRetrieval(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers with different states
 	authMgrValid := authstate.New(authstate.Config{MaxAttempts: 0})
@@ -354,7 +354,7 @@ func TestIsolation_RetryAuthPerCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Create auth managers - both in invalid state with MaxAttempts=0
 	authMgrA := authstate.New(authstate.Config{MaxAttempts: 0})
@@ -398,12 +398,12 @@ func TestIsolation_HeartbeatSkipsInvalidAuthClusters(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {

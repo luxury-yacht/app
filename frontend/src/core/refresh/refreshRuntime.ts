@@ -626,6 +626,10 @@ export class ClusterRefreshRuntime {
     this.applyPermissionEvent(domain, scope, { type: 'permission-allowed' });
   }
 
+  resetScopedPermission(domain: RefreshDomain, scope: string): void {
+    this.applyPermissionEvent(domain, scope, { type: 'permission-epoch-reset' });
+  }
+
   resetPermissionEpoch(): Array<{ domain: RefreshDomain; scope: string }> {
     const reset: Array<{ domain: RefreshDomain; scope: string }> = [];
     Array.from(this.scopedStates.values()).forEach((state) => {
@@ -633,12 +637,7 @@ export class ClusterRefreshRuntime {
         return;
       }
       reset.push({ domain: state.domain, scope: state.scope });
-      this.storeScopeState({
-        ...state,
-        permission: transitionScopedPermissionState(state.permission, {
-          type: 'permission-epoch-reset',
-        }),
-      });
+      this.resetScopedPermission(state.domain, state.scope);
     });
     return reset;
   }

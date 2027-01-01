@@ -16,6 +16,7 @@ import { expect, it } from 'vitest';
 import { panelwindow } from '@/core/backend-api/models';
 import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { makeNamespaceWorkloadSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
+import { parseRefreshScope } from '@/core/refresh/scopeSelector';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   buildGridTableStorageKey,
@@ -27,6 +28,7 @@ import {
 import {
   installAppStateHarness,
   type MountedApp,
+  setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
 import { snapshotResponse } from '@/test-utils/appState/transport';
@@ -112,6 +114,15 @@ const insertTarget = (
 const windowFrozen = () =>
   view.container.querySelector('.panel-lifecycle-surface')?.hasAttribute('inert') ?? false;
 
+const podsTableKey = async () =>
+  requireValue(
+    buildGridTableStorageKey({
+      clusterHash: await computeClusterHash(production.clusterId),
+      viewId: 'namespace-pods',
+    }),
+    'table identity'
+  );
+
 /** Moves the docked panel to the other edge, so the window has a placement to publish. */
 const rearrange = async () => {
   const dockContext = requireValue(dock, 'dock');
@@ -185,13 +196,7 @@ it('waits for the source window’s debounced layout before handing the cluster 
   await start();
   await act(async () => app.events.emit('settings:views-reset', 1));
   await app.settle();
-  const key = requireValue(
-    buildGridTableStorageKey({
-      clusterHash: await computeClusterHash(production.clusterId),
-      viewId: 'namespace-pods',
-    }),
-    'table identity'
-  );
+  const key = await podsTableKey();
   const unregister = registerPendingGridTableSave(key, () =>
     savePersistedState(key, { version: 3, pageSize: 75 })
   );
@@ -223,6 +228,52 @@ it('refuses a dirty source without staging the destination', async () => {
     app.errors.take((record) => record.kinds.includes('warning')).map(({ kinds }) => kinds)
   ).toEqual([['warning']]);
 });
+
+it.each([
+  ['source', requestSource],
+  ['target', () => insertTarget()],
+] as const)(
+  'refuses the %s handoff if a newer layout fails during a successful retry',
+  async (_role, begin) => {
+    await start({ openApi: false });
+    const key = await podsTableKey();
+    const rejected = new Error('layout rejected');
+    const rejectLayout = () =>
+      app.backend.answer('ApplyWorkspaceCommand', (_, edit) => {
+        if (edit.tables) {
+          throw rejected;
+        }
+        return edit.sequence;
+      });
+    rejectLayout();
+    await act(async () => savePersistedState(key, { version: 3, pageSize: 25 }));
+    await app.settle();
+    expect(app.errors.take((record) => record.error === rejected)).toHaveLength(1);
+
+    app.backend.answer('ApplyWorkspaceCommand', (_, edit) => edit.sequence);
+    const retry = app.backend.hold('ApplyWorkspaceCommand');
+    await begin();
+    const unregister = registerPendingGridTableSave(key, () =>
+      savePersistedState(key, { version: 3, pageSize: 75 })
+    );
+    try {
+      rejectLayout();
+      await act(async () => retry());
+      await app.settle();
+      expect(app.errors.take((record) => record.error === rejected).length).toBeGreaterThan(0);
+      const layouts = app.backend
+        .calls('ApplyWorkspaceCommand')
+        .flatMap(([, edit]) => edit.tables ?? [])
+        .map(({ entries }) => JSON.parse(entries)[key]?.pageSize);
+      expect(layouts).toEqual([25, 25, 75]);
+      expect(app.backend.calls('AcceptClusterTabTransfer')).toHaveLength(0);
+      expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toHaveLength(0);
+      expect(app.backend.calls('FailClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
+    } finally {
+      unregister();
+    }
+  }
+);
 
 it.each([
   ['source', requestSource],
@@ -301,27 +352,71 @@ it('restores the source navigation when the destination tab is new', async () =>
   expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
 });
 
-it('reveals a transferred tab hidden by Global and checkpoints it before acknowledgment', async () => {
-  await start({ openApi: false });
-  const peer = app.cluster({ name: 'dev', context: 'peer' });
-  app.namespaces(peer, ['default']);
-  app.startScreen(peer);
-  await act(async () => view.owners().kubeconfig.loadKubeconfigs(true));
-  await act(async () => view.owners().viewState?.navigateToGlobal());
-  await app.settle();
-  expect(view.owners().viewState?.viewType).toBe('global');
-  expect(view.owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
-  await insertTarget();
-  expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
-  expect(view.owners().viewState?.viewType).toBe('overview');
-  const routes = app.backend
-    .calls('ApplyWorkspaceCommand')
-    .flatMap(([, edit]) => (edit.views ? [edit.views] : []));
-  expect(routes[routes.length - 1]).toMatchObject({
-    activeClusterId: production.clusterId,
-    workspace: 'cluster',
-  });
-});
+it.each(['restored', 'explicitly opened'])(
+  'refreshes and checkpoints a %s tab when a paused transfer leaves Global',
+  async (origin) => {
+    if (origin === 'restored') {
+      app.preferences({ autoRefreshEnabled: false });
+    } else {
+      app.backend.answer('GetNativeWindowDescriptor', (windowName) => ({
+        schemaVersion: 1,
+        role: panelwindow.NativeRole.NativeRoleWorkspace,
+        workspace: {
+          windowName,
+          state: {
+            revision: 1,
+            clusterIds: [production.clusterId],
+            openedClusterId: production.clusterId,
+            panels: [],
+          },
+        },
+      }));
+    }
+    await start({ openApi: false });
+    if (origin === 'restored') {
+      expect(app.snapshots.reads('namespaces')).toHaveLength(0);
+    } else {
+      expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('payments');
+    }
+    const peer = app.cluster({ name: 'dev', context: 'peer' });
+    app.namespaces(peer, ['default']);
+    app.startScreen(peer);
+    await act(async () => view.owners().kubeconfig.loadKubeconfigs(true));
+    await act(async () => setAutoRefresh(false));
+    await act(async () => view.owners().viewState?.navigateToGlobal());
+    await app.settle();
+    expect(view.owners().viewState?.viewType).toBe('global');
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
+    app.snapshots.clearReads();
+    app.namespaces(production, ['payments', 'incoming']);
+    await insertTarget();
+    expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([
+      [app.windowName, 'move-1'],
+    ]);
+    expect(view.owners().viewState?.viewType).toBe('overview');
+    const routes = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .flatMap(([, edit]) => (edit.views ? [edit.views] : []));
+    expect(routes[routes.length - 1]).toMatchObject({
+      activeClusterId: production.clusterId,
+      workspace: 'cluster',
+    });
+    await emit('cluster-tab-transfer:committed', {
+      request: targetRequest(),
+      snapshot: snapshot(),
+      groups: [],
+      targetAlreadyOpen: true,
+    });
+    expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('incoming');
+    for (const domain of ['namespaces', 'namespace-metrics', 'catalog'] as const) {
+      const reads = app.snapshots.reads(domain);
+      expect(reads.map(({ scope }) => parseRefreshScope(domain, scope).clusterId)).toEqual([
+        production.clusterId,
+      ]);
+    }
+    expect(app.streams.active()).toEqual([]);
+  }
+);
 
 it.each(['normal', 'reset before insert', 'reset during admission'])(
   'waits for membership and honors layout resets before acknowledging a transferred view (%s)',
@@ -331,13 +426,7 @@ it.each(['normal', 'reset before insert', 'reset during admission'])(
     production = app.cluster({ name: 'dev', context: 'incoming' });
     app.namespaces(production, ['payments']);
     app.startScreen(production);
-    const key = requireValue(
-      buildGridTableStorageKey({
-        clusterHash: await computeClusterHash(production.clusterId),
-        viewId: 'namespace-pods',
-      }),
-      'table identity'
-    );
+    const key = await podsTableKey();
     const tables = { [key]: { version: 3, pageSize: 75 } };
     const admit = app.backend.hold('GetClusterWorkspaceStateForWindow');
     const reset = async () => {
@@ -394,6 +483,47 @@ it.each(['normal', 'reset before insert', 'reset during admission'])(
         pageSize: 100,
       });
     }
+  }
+);
+
+it.each(['cancel', 'reset then cancel'])(
+  'discards provisional layouts when a failed transfer target reopens the cluster (%s)',
+  async (timing) => {
+    await start({ openApi: false });
+    const original = production;
+    production = app.cluster({ name: 'dev', context: 'incoming' });
+    app.namespaces(production, ['payments']);
+    app.startScreen(production);
+    const key = await podsTableKey();
+    await act(async () => savePersistedState(key, { version: 3, pageSize: 25 }));
+    await app.settle();
+    const acknowledge = app.backend.hold('AcknowledgeClusterTabTransfer');
+    const transfer = {
+      request: targetRequest(),
+      snapshot: snapshot({ [key]: { version: 3, pageSize: 75 } }),
+      groups: [],
+      targetAlreadyOpen: false,
+    };
+    await emit('cluster-tab-transfer:insert', transfer);
+    expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toHaveLength(1);
+    expect(loadPersistedState(key)?.pageSize).toBe(75);
+    if (timing === 'reset then cancel') {
+      await act(async () => app.events.emit('settings:views-reset', 1));
+      await app.settle();
+    }
+    app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+      selectedKubeconfigs: [original.selection],
+      visibleClusterId: original.clusterId,
+      clusters: {},
+    }));
+    await emit('cluster-tab-transfer:failed', transfer);
+    await act(async () => acknowledge());
+    await app.settle();
+    expect(view.owners().kubeconfig.selectedClusterIds).toEqual([original.clusterId]);
+    await act(async () => view.owners().kubeconfig.openKubeconfig(production.selection));
+    await app.settle();
+    expect(view.owners().kubeconfig.selectedClusterId).toBe(production.clusterId);
+    expect(loadPersistedState(key)?.pageSize).toBe(timing === 'cancel' ? 25 : undefined);
   }
 );
 

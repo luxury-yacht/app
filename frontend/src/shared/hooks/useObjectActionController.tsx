@@ -745,7 +745,7 @@ export const useObjectActionController = ({
     error: null,
   });
   const mutations = usePanelMutationGuard(panelId, actionLoading);
-  const { executeMutation, onMutationChange: setNestedMutationInFlight } = mutations;
+  const { executeMutation, beginMutation } = mutations;
   const scalePending = useSyncExternalStore(mutations.subscribe, () =>
     Boolean(scaleState.object && mutations.isPending(runningActionKey('scale', scaleState.object)))
   );
@@ -1042,7 +1042,7 @@ export const useObjectActionController = ({
         <PortForwardModal
           target={portForwardTarget}
           onClose={() => setPortForwardTarget(null)}
-          onMutationChange={setNestedMutationInFlight}
+          beginMutation={beginMutation}
         />
         <FileCopyModal target={fileCopyTarget} onClose={() => setFileCopyTarget(null)} />
         {!!(rollbackTarget?.clusterId && rollbackTarget.namespace && rollbackTarget.version) && (
@@ -1055,7 +1055,7 @@ export const useObjectActionController = ({
             version={rollbackTarget.version}
             name={rollbackTarget.name}
             kind={rollbackTarget.kind}
-            onMutationChange={setNestedMutationInFlight}
+            beginMutation={beginMutation}
           />
         )}
       </>
@@ -1074,7 +1074,7 @@ export const useObjectActionController = ({
       scaleState.loading,
       scaleState.object,
       scaleState.value,
-      setNestedMutationInFlight,
+      beginMutation,
     ]
   );
 

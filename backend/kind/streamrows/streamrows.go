@@ -92,9 +92,10 @@ type PodAggregate struct {
 	// (e.g. "ready"/"warning"/"error"/"terminating"), derived once from the Pod.
 	StatusPresentation string
 
-	// OwnerKey groups reservations by workload. ReplicaSets resolve by
-	// controller reference while Jobs keep their own usage.
+	// OwnerKey indexes Pods by workload. OwnerUID distinguishes successive
+	// workloads at that address. Jobs keep their own usage.
 	OwnerKey string
+	OwnerUID string
 
 	// WorkloadKind selects a cluster-overview metrics bucket. It is empty
 	// for standalone Pods, unresolved ReplicaSets and unbucketed kinds.

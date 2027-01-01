@@ -38,6 +38,27 @@ func jobOwnedPod() *corev1.Pod {
 	}}
 }
 
+func TestCronJobPodRestartsStayWithTheJobThatCreatedIt(t *testing.T) {
+	m := controllerManager(t)
+	pod, job := jobOwnedPod(), cronJobOwnedJob()
+	job.UID, job.OwnerReferences[0].UID = "job-1", "cronjob-1"
+	pod.OwnerReferences[0].UID = job.UID
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", RestartCount: 4}}
+	require.NoError(t, m.StoreFor(JobGVR).Add(job))
+	require.NoError(t, m.StoreFor(PodGVR).Add(pod))
+	restarts := func() int32 {
+		aggregates, _ := namespacePodRowsFromIngest(m, job.Namespace, func(_, _ string) bool { return true })
+		rows := assembleWorkloadRows(workloadRowInputs{
+			ownRows: []WorkloadSummary{buildJobOwnSummary("c-1", job)}, podAggregates: aggregates,
+		})
+		require.Len(t, rows, 1)
+		return rows[0].Restarts
+	}
+	require.EqualValues(t, 4, restarts())
+	job.UID = "job-2"
+	require.Zero(t, restarts())
+}
+
 func TestJobAppearanceAndRemovalReconcilePodScopesWithoutMovingJobUsage(t *testing.T) {
 	m := controllerManager(t)
 	pod, job := jobOwnedPod(), cronJobOwnedJob()

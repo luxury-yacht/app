@@ -17,7 +17,7 @@ import (
 
 func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	blue := awsProfileProvider(t, preferences, "blue", "sandbox-blue", "config:blue")
 	green := awsProfileProvider(t, preferences, "green", "sandbox-green", "config:green")
 	node := &corev1.Node{
@@ -83,7 +83,7 @@ func TestNodeCostUsesOnlyTheNodesClusterProfile(t *testing.T) {
 // cloud default.
 func TestNodeCostTrimsTheClusterIDForTheProviderLookup(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	awsProfileProvider(t, preferences, "blue", "sandbox-blue", "config:blue")
 	awsProfileProvider(t, preferences, "green", "sandbox-green", "config:green")
 	node := &corev1.Node{
@@ -115,7 +115,7 @@ func TestNodeCostTrimsTheClusterIDForTheProviderLookup(t *testing.T) {
 // estimated at the Spot rate.
 func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	client := cgofake.NewClientset(aksCostNode("aks-1", false), aksCostNode("aks-spot", true))
 	allowSelfSubjectAccessReviews(client)
 	fixture := newResourceGatewayFixture()
@@ -155,7 +155,7 @@ func TestNodeEstimatePricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 // A GKE node's estimate uses a GCP provider, never an AWS or Azure one.
 func TestNodeEstimatePricesGKEVMsThroughAGCPProvider(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	client := cgofake.NewClientset(gkeCostNode("gke-pool-1-a", false), gkeCostNode("gke-spot-1-a", true))
 	allowSelfSubjectAccessReviews(client)
 	fixture := newResourceGatewayFixture()

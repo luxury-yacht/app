@@ -630,7 +630,7 @@ describe('useTypedResourceQuery', () => {
     }
   );
 
-  it.each(['signal', 'focus'])(
+  it.each(['permission change', 'focus'])(
     'a fresh %s can recover a denial without an empty-table frame',
     async (trigger) => {
       await start();
@@ -643,8 +643,12 @@ describe('useTypedResourceQuery', () => {
       app.snapshots.respond(null);
       answerPage = () => page(['allowed']);
       const release = holdReads();
-      if (trigger === 'signal') {
+      if (trigger === 'permission change') {
+        const before = readsOf().length;
         await replacePage();
+        expect(readsOf()).toHaveLength(before);
+        expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+        await run(() => eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId }));
       } else {
         await run(() =>
           current().anchorTo({
@@ -1061,6 +1065,53 @@ describe('useTypedResourceQuery', () => {
     expect(readsOf().filter((read) => paramsOf('pods', read).has('startRank'))).toHaveLength(1);
     await run(() => current().loadPrevious());
     expect(rowNames()).toEqual(['0', 'a']);
+  });
+
+  it('keeps page two stable through Previous and Next after a leading insert and trailing removal', async () => {
+    await start();
+    let shifted = false;
+    answerPage = ({ params }) => {
+      const first = shifted && !params.has('continue') && !params.has('startRank');
+      const result = first
+        ? page(['0', 'a'], { total: 6, continue: 'after-a' })
+        : middlePage(params, 6);
+      return { ...result, orderRevision: shifted ? 'shifted' : 'initial' };
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    expect(rowNames()).toEqual(['c', 'd']);
+    await replacePage();
+    expect(readsOf()).toHaveLength(3);
+    shifted = true;
+    await replacePage();
+    expect(current().pageIndex).toBe(2);
+    const second = rowNames();
+    await replacePage();
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['0', 'a']);
+    await run(() => current().loadMore());
+    expect(current().pageIndex).toBe(2);
+    expect(rowNames()).toEqual(['b', 'c']);
+    expect(second).toEqual(rowNames());
+    expect(readsOf().filter((read) => paramsOf('pods', read).has('startRank'))).toHaveLength(1);
+  });
+
+  it('waits for an exact total without forgetting the order before a partial update', async () => {
+    await start();
+    let orderRevision = 'initial';
+    let totalIsExact = true;
+    answerPage = ({ params }) => ({ ...middlePage(params, 6), orderRevision, totalIsExact });
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    orderRevision = 'shifted';
+    totalIsExact = false;
+    await replacePage();
+    expect(rowNames()).toEqual(['c', 'd']);
+    expect(current().totalIsExact).toBe(false);
+    totalIsExact = true;
+    await replacePage();
+    expect(rowNames()).toEqual(['b', 'c']);
+    expect(current().pageIndex).toBe(2);
   });
 
   it('realigns the last page when a leading insert would skip a row on the way back', async () => {

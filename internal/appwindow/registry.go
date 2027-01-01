@@ -44,9 +44,6 @@ type Registry struct {
 	workspaceCaptureMu     sync.Mutex
 	workspaceCapture       *namedWorkspaceCapture
 	normalWorkspaceBounds  sync.Map
-	clusterCloseMu         sync.Mutex
-	nextClusterClose       uint64
-	clusterPanelCloses     map[string]*clusterPanelClose
 	clusterTransfers       transferLifecycle[clusterViewTransfer]
 	application            *application.App
 	backend                lifecycleBackend
@@ -71,6 +68,8 @@ type Registry struct {
 	namedWorkspaceRestoreTimeout time.Duration
 	screenWorkAreas              func() []application.Rect
 	closeMu                      sync.Mutex
+	nextClusterClose             uint64
+	clusterPanelCloses           map[string]*clusterPanelClose
 	authorizedClose              map[string]struct{}
 	panelWorkspaceReady          map[string]struct{}
 	// rendererPage is the highest page number each window's renderer has sent
@@ -617,7 +616,7 @@ func (r *Registry) consumeAuthorizedClose(name string) bool {
 func (r *Registry) forgetWorkspaceReady(name string) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
-	delete(r.panelWorkspaceReady, name)
+	r.withdrawRendererLocked(name)
 	delete(r.rendererPage, name)
 	if r.workspace != nil {
 		r.workspace.ForgetWorkspacePage(name)
@@ -1253,6 +1252,11 @@ func (r *Registry) markRendererReadyLocked(name string) {
 func (r *Registry) forgetRendererReady(name string) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
+	r.withdrawRendererLocked(name)
+}
+
+func (r *Registry) withdrawRendererLocked(name string) {
+	r.revokeClusterPanelClosesLocked(name)
 	delete(r.panelWorkspaceReady, name)
 }
 
@@ -1264,7 +1268,7 @@ func (r *Registry) WithdrawRendererReady(name string, page int64) error {
 	current, _ := r.enterRendererPageLocked(name, page)
 	_, announced := r.panelWorkspaceReady[name]
 	if current {
-		delete(r.panelWorkspaceReady, name)
+		r.withdrawRendererLocked(name)
 	}
 	r.closeMu.Unlock()
 	if !current {
@@ -1302,7 +1306,6 @@ func (r *Registry) cancelRendererRequests(name string) {
 		_, waiting := pending.waiting[name]
 		return waiting
 	}, panelwindow.WorkspaceConflict("a window stopped responding during workspace switch"))
-	r.cancelClusterPanelClosesWaitingOn(name)
 }
 
 // readyWorkspaceNames lists the windows that can answer a request sent to every

@@ -15,6 +15,7 @@ const podControllerIndexName = "pods:direct-controller"
 
 type podController struct {
 	sourceUID  string
+	ownerUID   types.UID
 	apiVersion string
 	kind       string
 	name       string
@@ -64,7 +65,10 @@ func controllerParent(sourceUID string, owner metav1.OwnerReference, parent sche
 	if owner.Kind != parent.Kind || owner.APIVersion != parent.GroupVersion().String() || owner.Name == "" {
 		return podController{}
 	}
-	return podController{sourceUID, owner.APIVersion, owner.Kind, owner.Name}
+	return podController{
+		sourceUID: sourceUID, ownerUID: owner.UID,
+		apiVersion: owner.APIVersion, kind: owner.Kind, name: owner.Name,
+	}
 }
 
 func podControllerKey(bundle ingest.Bundle) string {
@@ -97,15 +101,20 @@ func derivePodController(bundle ingest.Bundle, parent podController) (ingest.Bun
 	if !ok {
 		return bundle, false
 	}
-	if !parent.apply(&row, bundle.Relationships.Controller().UID) {
-		return bundle, false
+	directUID := bundle.Relationships.Controller().UID
+	changed := parent.apply(&row, directUID)
+	if facts, ok := streamrows.PodObservation.Read(bundle.Facts); ok {
+		// A ReplicaSet can change Deployment UID without changing either name.
+		key, uid, kind := podWorkloadOwner(row, directUID, parent.ownerUID)
+		if !changed && facts.OwnerUID == uid {
+			return bundle, false
+		}
+		facts.OwnerKey, facts.OwnerUID, facts.WorkloadKind = key, uid, kind
+		bundle.Facts = streamrows.PodObservation.Store(facts)
+		changed = true
 	}
 	bundle.Table = row
-	if facts, ok := streamrows.PodObservation.Read(bundle.Facts); ok {
-		facts.OwnerKey, facts.WorkloadKind = podWorkloadOwner(row)
-		bundle.Facts = streamrows.PodObservation.Store(facts)
-	}
-	return bundle, true
+	return bundle, changed
 }
 
 // The list-only Overview path and the live view can both observe a controller

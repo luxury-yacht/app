@@ -147,6 +147,37 @@ describe('FavMenuDropdown', () => {
     expect(app.streams.active()).toEqual([]);
   });
 
+  it('checks a namespace favorite before leaving Global while paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite()]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    expect(app.snapshots.reads('namespaces')).toEqual([]);
+    await openMenu();
+    await click(rowNamed('Default config'));
+    expect(navigation().viewType).toBe('namespace');
+    expect(view.owners().namespace.selectedNamespace).toBe('default');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.streams.active()).toEqual([]);
+  });
+
+  it('releases a failed favorite lookup so returning from Global reads new namespaces', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start([favorite({ namespace: 'missing' })]);
+    await act(async () => navigation().navigateToGlobal());
+    await app.settle();
+    await openMenu();
+    await click(rowNamed('Default config'));
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+
+    app.namespaces(alpha, ['default', 'added']);
+    await act(async () => navigation().activateClusterWorkspace());
+    await app.settle();
+    expect(view.owners().namespace.namespaces.map(({ name }) => name)).toContain('added');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(2);
+  });
+
   it('opens a favorite from its focused row with Enter', async () => {
     await start([favorite()]);
     await openMenu();

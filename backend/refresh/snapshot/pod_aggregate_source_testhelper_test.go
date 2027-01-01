@@ -276,7 +276,7 @@ func newFakePodAggregateSource(rsLister appslisters.ReplicaSetLister, pods ...*c
 			continue
 		}
 		projection := podres.ProjectStream(ClusterMeta{}, pod, testsupport.ReplicaSetOwnerLookup(rsLister), nil)
-		agg := projectPodAggregateFromProjection(pod, projection)
+		agg := projectPodAggregateFromProjection(pod, projection, nil)
 		source.aggregates = append(source.aggregates, agg)
 		source.podBundles = append(source.podBundles, ingest.Bundle{Table: projection.Summary, Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: agg})})
 	}
@@ -345,7 +345,7 @@ func newFakePodWorkloadsIngestSource(meta ClusterMeta, rsLister appslisters.Repl
 		projection := podres.ProjectStream(meta, pod, owners, nil)
 		bundles = append(bundles, ingest.Bundle{
 			Table: projection.Summary,
-			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregateFromProjection(pod, projection)}),
+			Facts: streamrows.PodObservation.Store(streamrows.PodFacts{PodAggregate: projectPodAggregateFromProjection(pod, projection, nil)}),
 		})
 		if rv, err := strconv.ParseUint(pod.ResourceVersion, 10, 64); err == nil && rv > maxRV {
 			maxRV = rv

@@ -171,9 +171,9 @@ func TestScopeRebuildQueueCoalescesUntilStarted(t *testing.T) {
 
 func TestPerformClusterScopeRebuildEmitsScopeChangedEvent(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	var events []string
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
 		events = append(events, name)
 	}
 

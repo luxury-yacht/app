@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -13,7 +15,7 @@ import (
 // hide every other cluster's client-library output from App Logs. Repeats are
 // already suppressed per line by the capture itself.
 func TestCapturedStderrIsLoggedWhileAnotherClusterAuthIsInvalid(t *testing.T) {
-	fixture := newClusterRuntimeTestFixture(t)
+	fixture := newDesktopWorkspaceTestFixture(t)
 	manager := authstate.New(authstate.Config{MaxAttempts: 0})
 	reportTestAuthFailure(manager, "expired credentials")
 	fixture.ClusterRuntime.sessions.seedClient("broken", &clusterClients{

@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -50,25 +52,6 @@ func (r *failingSettingsReporter) SetEnabled(enabled bool) error {
 	return r.err
 }
 
-func ensurePreferencesLoaded(t testing.TB, preferences *PreferencesService) PreferencesSnapshot {
-	t.Helper()
-	snapshot, err := preferences.EnsureLoaded()
-	require.NoError(t, err)
-	return snapshot
-}
-
-func updatePreference(preferences *PreferencesService, key string, value any) error {
-	_, err := preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{
-		Changes: []AppPreferenceChange{{Key: key, Value: value}},
-	})
-	return err
-}
-
-func updatePreferences(preferences *PreferencesService, changes ...AppPreferenceChange) error {
-	_, err := preferences.UpdateAppPreferences(UpdateAppPreferencesRequest{Changes: changes})
-	return err
-}
-
 func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("HOME", filepath.Join(base, "home"))
@@ -92,21 +75,6 @@ func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	require.Equal(t, filepath.Dir(settingsPath), filepath.Dir(persistencePath))
 	require.Equal(t, filepath.Dir(settingsPath), filepath.Dir(favoritesPath))
 	require.NoDirExists(t, cachePath)
-}
-
-func setTestConfigEnv(t *testing.T) {
-	t.Helper()
-	baseDir := t.TempDir()
-	t.Setenv("HOME", baseDir)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(baseDir, ".config"))
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(baseDir, ".cache"))
-	t.Setenv("APPDATA", filepath.Join(baseDir, "AppData", "Roaming"))
-}
-
-func writeTestFileWithParents(t *testing.T, path string, data []byte, mode os.FileMode) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, data, mode))
 }
 
 func TestClearAppStateRemovesCacheDir(t *testing.T) {
@@ -1116,35 +1084,6 @@ func TestNormalizeSettingsFileNilUsesCompleteDefaults(t *testing.T) {
 	require.Equal(t, []Theme{defaultTheme()}, settings.Preferences.Themes)
 }
 
-// nonDefaultValue picks a valid value other than the preference's default.
-func nonDefaultValue(p preferenceschema.Preference) any {
-	switch p.Type {
-	case preferenceschema.Boolean:
-		return !p.Default.(bool)
-	case preferenceschema.Enum:
-		for _, option := range p.Options {
-			if option != p.Default {
-				return option
-			}
-		}
-	case preferenceschema.Color:
-		return "#123456"
-	case preferenceschema.String:
-		return "HH:mm"
-	case preferenceschema.Integer:
-		for _, option := range p.IntOptions {
-			if option != p.Default {
-				return option
-			}
-		}
-		if p.Max != nil {
-			return *p.Max
-		}
-		return p.Default.(int) + 1
-	}
-	panic("no non-default value for " + p.Key)
-}
-
 // appSettingsJSON reads AppSettings by the JSON names the frontend uses.
 func appSettingsJSON(t *testing.T, settings *AppSettings) map[string]any {
 	t.Helper()
@@ -1607,13 +1546,4 @@ func TestSettingsFileWithRemovedBackgroundRefreshKeyStillLoads(t *testing.T) {
 	saved, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	require.NotContains(t, string(saved), `"background"`)
-}
-
-// clusterIDOf is the ID of the cluster a "path:context" selection opens.
-func clusterIDOf(selection string) string {
-	parsed, err := parseKubeconfigSelection(selection)
-	if err != nil {
-		panic(err)
-	}
-	return clusterMetaForSelection(parsed).ID
 }

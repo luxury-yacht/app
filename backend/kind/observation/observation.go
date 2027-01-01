@@ -11,7 +11,9 @@ type Value interface{ observation() }
 
 type record[T any] struct{ Data T }
 
-func (record[T]) observation() {}
+func (record[T]) observation() {
+	// Only records from this package may implement Value.
+}
 
 // Type pairs the writer and reader of a concrete observation. Declare the type
 // alongside its payload, even for kinds that project facts only conditionally.

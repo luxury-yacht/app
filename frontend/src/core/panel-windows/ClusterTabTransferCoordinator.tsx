@@ -24,6 +24,7 @@ import {
 } from './index';
 import { usePanelLifecycleGuardRegistry } from './panelLifecycleGuards';
 import { workspaceGroupsMounted } from './tabTransfer';
+import { useActivateCluster } from './useActivateCluster';
 import { useFocusPanelBlocker } from './useFocusPanelBlocker';
 import { useRemoveWorkspacePanels } from './useRemoveWorkspacePanels';
 import { usePanelWorkspaceSync } from './WorkspacePanelSync';
@@ -32,6 +33,7 @@ type PendingTarget = {
   event: panelwindow.ClusterTabTransferEvent;
   state: ClusterViewState;
   phase: 'pending' | 'restoring' | 'mounted' | 'acknowledging';
+  layouts: AbortController;
 };
 const panelIds = (groups: panelwindow.WorkspaceGroup[]) =>
   groups.flatMap((group) => (group.tabs ?? []).map((tab) => tab.panelId));
@@ -45,12 +47,12 @@ export function ClusterTabTransferCoordinator() {
     selectedClusterId,
     selectedKubeconfigs,
     getClusterMeta,
-    setActiveKubeconfig,
     loadKubeconfigs,
   } = useKubeconfig();
   const { tabGroups } = useDockablePanelContext();
   const removeWorkspacePanels = useRemoveWorkspacePanels();
   const focusPanelBlocker = useFocusPanelBlocker();
+  const activateTargetCluster = useActivateCluster();
   const pending = useRef(new Map<string, PendingTarget>());
   // A timeout can settle either endpoint while publication or capture is in flight.
   const finished = useRef(new Set<string>());
@@ -137,6 +139,7 @@ export function ClusterTabTransferCoordinator() {
             event,
             state,
             phase: event.targetAlreadyOpen ? 'mounted' : 'pending',
+            layouts: new AbortController(),
           });
           setRevision((value) => value + 1);
         };
@@ -153,7 +156,12 @@ export function ClusterTabTransferCoordinator() {
       target.phase = 'restoring';
       const tableRevision = target.event.snapshot.tableRevision ?? 0;
       discardWindowGridTableState(tableRevision);
-      await restoreClusterTableState(request.clusterId, target.state.tables, tableRevision);
+      await restoreClusterTableState(
+        request.clusterId,
+        target.state.tables,
+        tableRevision,
+        target.layouts.signal
+      );
       if (pending.current.get(request.transferId) !== target) {
         return;
       }
@@ -172,19 +180,24 @@ export function ClusterTabTransferCoordinator() {
     [selectedKubeconfigs, getClusterMeta]
   );
 
-  const activateTargetCluster = useCallback(
-    (clusterId: string) => {
-      const selection = selectedKubeconfigs.find((value) => getClusterMeta(value).id === clusterId);
-      if (selection) {
-        setActiveKubeconfig(selection);
+  const acknowledgeTarget = useCallback(
+    async (target: PendingTarget) => {
+      const { request, groups } = target.event;
+      if (!workspaceGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
+        return;
+      }
+      target.phase = 'acknowledging';
+      await sync.flush();
+      if (pending.current.get(request.transferId) === target) {
+        await acknowledgeClusterTabTransfer(windowName, request.transferId);
       }
     },
-    [selectedKubeconfigs, getClusterMeta, setActiveKubeconfig]
+    [sync, windowName]
   );
 
   const advanceTarget = useCallback(
     (target: PendingTarget) => {
-      const { request, groups } = target.event;
+      const { request } = target.event;
       if (!selectedClusterIds.includes(request.clusterId)) {
         return;
       }
@@ -195,31 +208,23 @@ export function ClusterTabTransferCoordinator() {
       if (target.phase !== 'mounted') {
         return;
       }
-      // Global can hide even the already-selected tab.
-      workspaceViews.activateCluster();
-      if (selectedClusterId !== request.clusterId) {
+      // Returning from Global is a foreground visit even for the selected tab.
+      if (
+        workspaceViews.getSnapshot().workspace === 'global' ||
+        selectedClusterId !== request.clusterId
+      ) {
+        workspaceViews.activateCluster();
         activateTargetCluster(request.clusterId);
-        return;
       }
-      if (!workspaceGroupsMounted(groups ?? [], sync.groupsForCluster(request.clusterId))) {
-        return;
+      if (selectedClusterId === request.clusterId) {
+        void acknowledgeTarget(target).catch((error) => fail(request.transferId, error));
       }
-      target.phase = 'acknowledging';
-      void sync
-        .flush()
-        .then(() =>
-          pending.current.get(request.transferId) === target
-            ? acknowledgeClusterTabTransfer(windowName, request.transferId)
-            : undefined
-        )
-        .catch((error) => fail(request.transferId, error));
     },
     [
       selectedClusterIds,
       selectedClusterId,
       restoreTargetView,
-      sync,
-      windowName,
+      acknowledgeTarget,
       fail,
       activateTargetCluster,
     ]
@@ -241,9 +246,13 @@ export function ClusterTabTransferCoordinator() {
       if (request.sourceWindowName !== windowName && request.targetWindowName !== windowName) {
         return;
       }
-      const wasTarget = pending.current.delete(request.transferId);
+      const target = pending.current.get(request.transferId);
+      pending.current.delete(request.transferId);
       finished.current.add(request.transferId);
-      if ((committed && request.sourceWindowName === windowName) || (!committed && wasTarget)) {
+      if (!committed) {
+        target?.layouts.abort();
+      }
+      if ((committed && request.sourceWindowName === windowName) || (!committed && target)) {
         removeWorkspacePanels(request.clusterId, panelIds(groups ?? []));
       }
       void loadKubeconfigs(true)

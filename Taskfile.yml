@@ -207,6 +207,7 @@ tasks:
     desc: Runs Go tests with the race detector
     cmds:
       - "{{.DARWIN_CGO_ENV}}go test ./... -race"
+      - "go test -race -tags=headless ./backend ./cmd/engine-check -run 'Headless|EngineDiscovery'"
 
   test:windows:
     desc: Runs the Go tests that cover Windows behavior, on Windows

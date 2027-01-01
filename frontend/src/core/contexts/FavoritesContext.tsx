@@ -211,6 +211,27 @@ export const FavoritesProvider: React.FC<FavoritesProviderProps> = ({ children }
   const pendingProgressKey = `${pendingClusterId}\u0000${pendingClusterState ?? ''}`;
   const pendingProgressRef = useRef('');
 
+  const { setPendingNamespaceLookup } = namespaceCtx;
+  const lookup = pendingNavigation?.phase === 'waiting' ? pendingNavigation.favorite : null;
+  useEffect(() => {
+    if (
+      viewState.viewType !== 'global' ||
+      !lookup ||
+      resolveFavoriteRoute(lookup.viewType, lookup.view).scope !== 'namespace' ||
+      !favoriteMatchesCluster(lookup, { selectedClusterId, selectedKubeconfig })
+    ) {
+      return;
+    }
+    setPendingNamespaceLookup(selectedClusterId);
+    return () => setPendingNamespaceLookup();
+  }, [
+    lookup,
+    selectedClusterId,
+    selectedKubeconfig,
+    setPendingNamespaceLookup,
+    viewState.viewType,
+  ]);
+
   useEffect(() => {
     if (!pendingFavorite) {
       return;

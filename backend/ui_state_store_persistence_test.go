@@ -13,7 +13,7 @@ import (
 
 func TestResetViewsRetiresCheckpointsAndDelayedTableEditsAcrossWindows(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newSettingsEffectsTestFixture(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
 	d := app.Workspace.PanelWorkspaceDirectory()
 	edit := panelwindow.WorkspaceEdit{Page: 1, Sequence: 1,
 		GlobalTables: `{"fleet":{"pageSize":75}}`,
@@ -29,7 +29,7 @@ func TestResetViewsRetiresCheckpointsAndDelayedTableEditsAcrossWindows(t *testin
 	_, err := d.BeginViewTransfer("move", "source", "target", "east", false)
 	require.NoError(t, err)
 	// A window can have local layouts even if there is no defaults file.
-	_, err = app.UIState.ClearGridTablePersistence()
+	_, err = NewUIStateStore(d, func(uint64) {}).ClearGridTablePersistence()
 	require.NoError(t, err)
 	require.NotEqual(t, before, d.WorkspaceCursor("source"))
 	edit.Sequence++

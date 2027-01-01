@@ -166,7 +166,11 @@ func (e *Engine) cached(plan flightKey, ttl time.Duration) *refresh.Snapshot {
 }
 
 func (e *Engine) current(v version) bool {
-	return e.generation == v.generation && e.revisions[v.Domain] == v.revision && e.active[v.key] == v.owner && (v.owner == nil || v.owner.period == v.period)
+	return e.revisions[v.Domain] == v.revision && e.currentObservation(v)
+}
+
+func (e *Engine) currentObservation(v version) bool {
+	return e.generation == v.generation && e.active[v.key] == v.owner && (v.owner == nil || v.owner.period == v.period)
 }
 
 func (e *Engine) store(ctx context.Context, plan flightKey, value *refresh.Snapshot, ttl time.Duration) {

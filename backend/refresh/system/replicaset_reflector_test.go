@@ -213,6 +213,51 @@ func TestPodNeverJoinsRecreatedReplicaSetByName(t *testing.T) {
 	require.Empty(t, h.rowNames(t, "pods", workloadScope("Deployment", "replacement")))
 }
 
+func TestRecreatedDeploymentDoesNotInheritPodsUntilItsReplicaSetIsAdopted(t *testing.T) {
+	const domain = "namespace-workloads"
+	h := newIngestHarness(t)
+	deployments, sets := h.store(t, deploymentGVR), h.store(t, replicaSetGVR)
+	deployment := teamDeployment("web")
+	rs := replicaSetOwnedByDeployment("web-1", deployment.Name)
+	deployment.UID, deployment.ResourceVersion = rs.OwnerReferences[0].UID, "1"
+	rs.ResourceVersion = "2"
+	pod := ownedPod("3", replicaSetOwner(rs.Name))
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", RestartCount: 7}}
+	require.NoError(t, deployments.Add(deployment))
+	require.NoError(t, sets.Add(rs))
+	require.NoError(t, h.store(t, podGVR).Add(pod))
+
+	assertRestarts := func(uid types.UID, restarts int32) {
+		t.Helper()
+		for _, scope := range []string{"namespace:team-a", "namespace:all"} {
+			page, err := h.subsystem.SnapshotService.Build(t.Context(), domain, "c1|"+scope+"?limit=10")
+			require.NoError(t, err)
+			rows := page.Payload.(snapshot.NamespaceWorkloadsSnapshot).Rows
+			require.Len(t, rows, 1)
+			require.Equal(t, string(uid), rows[0].Ref.UID)
+			require.Equal(t, restarts, rows[0].Restarts, scope)
+		}
+	}
+	assertRestarts(deployment.UID, 7)
+	require.NoError(t, deployments.Delete(deployment))
+	replacement := deployment.DeepCopy()
+	replacement.UID, replacement.ResourceVersion = "replacement-uid", "4"
+	require.NoError(t, deployments.Add(replacement))
+	assertRestarts(replacement.UID, 0)
+
+	// The Pod and both controller names stay unchanged. Adoption must still
+	// refresh the open page when only the ReplicaSet's owner UID changes.
+	sub := h.subscribe(t, domain, "namespace:team-a")
+	rs.OwnerReferences[0].UID, rs.ResourceVersion = replacement.UID, "5"
+	require.NoError(t, sets.Update(rs))
+	select {
+	case <-sub.Updates:
+		assertRestarts(replacement.UID, 7)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no workload update after ReplicaSet adoption")
+	}
+}
+
 // A re-warm resumes each watch from its spilled resourceVersion and receives
 // no ReplicaSet or Job events: both existed at the last list. Pods created
 // afterwards must still resolve to their Deployment and CronJob from the

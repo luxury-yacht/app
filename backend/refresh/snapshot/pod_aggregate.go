@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func projectPodAggregate(pod *corev1.Pod, parents map[string]podController) streamrows.PodAggregate {
@@ -15,15 +16,10 @@ func projectPodAggregate(pod *corev1.Pod, parents map[string]podController) stre
 	}
 
 	projection := podres.ProjectStream(streamrows.ClusterMeta{}, pod, nil, nil)
-	if direct := metav1.GetControllerOfNoCopy(pod); direct != nil && len(parents) > 0 {
-		gvk := schema.FromAPIVersionAndKind(direct.APIVersion, direct.Kind)
-		parent := parents[WorkloadOwnerKey(gvk, pod.Namespace, direct.Name)]
-		parent.apply(&projection.Summary, direct.UID)
-	}
-	return projectPodAggregateFromProjection(pod, projection)
+	return projectPodAggregateFromProjection(pod, projection, parents)
 }
 
-func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.StreamProjection) streamrows.PodAggregate {
+func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.StreamProjection, parents map[string]podController) streamrows.PodAggregate {
 	ownerSummary := projection.Summary
 	agg := streamrows.PodAggregate{
 		Namespace: pod.Namespace,
@@ -40,7 +36,15 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 		// exactly this string via BuildResourceModel(...).Status.Presentation).
 		StatusPresentation: ownerSummary.StatusPresentation,
 	}
-	agg.OwnerKey, agg.WorkloadKind = podWorkloadOwner(ownerSummary)
+	if direct := metav1.GetControllerOfNoCopy(pod); direct != nil {
+		var parent podController
+		if len(parents) > 0 {
+			gvk := schema.FromAPIVersionAndKind(direct.APIVersion, direct.Kind)
+			parent = parents[WorkloadOwnerKey(gvk, pod.Namespace, direct.Name)]
+			parent.apply(&ownerSummary, direct.UID)
+		}
+		agg.OwnerKey, agg.OwnerUID, agg.WorkloadKind = podWorkloadOwner(ownerSummary, direct.UID, parent.ownerUID)
+	}
 	if !podres.Finished(pod) {
 		agg.CPURequestMilli, agg.CPULimitMilli = ownerSummary.CPURequestMilli, ownerSummary.CPULimitMilli
 		agg.MemRequestBytes, agg.MemLimitBytes = ownerSummary.MemoryRequestBytes, ownerSummary.MemoryLimitBytes
@@ -61,21 +65,26 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 
 // The Workloads table and Overview attribute usage to the same owner. A
 // custom controller still owns its Pod but has no built-in Overview bucket.
-func podWorkloadOwner(row streamrows.PodSummary) (key, bucket string) {
+func podWorkloadOwner(row streamrows.PodSummary, directUID, parentUID types.UID) (key, uid, bucket string) {
 	gvk := schema.FromAPIVersionAndKind(row.OwnerAPIVersion, row.OwnerKind)
+	direct := schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind)
 	name := row.OwnerName
 	// A CronJob's Pods contribute to the visible Job that launched them.
-	if schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind) == JobGVK {
+	if direct == JobGVK {
 		gvk, name = JobGVK, row.DirectOwnerName
 	}
 	if gvk.Kind == "" || gvk.Kind == "None" || name == "" || name == "None" {
-		return "", ""
+		return "", "", ""
+	}
+	uid = string(parentUID)
+	if gvk == direct {
+		uid = string(directUID)
 	}
 	switch gvk {
 	case DeploymentGVK, DaemonSetGVK, StatefulSetGVK, JobGVK:
 		bucket = gvk.Kind
 	}
-	return WorkloadOwnerKey(gvk, row.Ref.Namespace, name), bucket
+	return WorkloadOwnerKey(gvk, row.Ref.Namespace, name), uid, bucket
 }
 
 func sumContainerRestarts(statuses []corev1.ContainerStatus) int32 {

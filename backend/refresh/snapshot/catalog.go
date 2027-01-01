@@ -47,6 +47,7 @@ type CatalogSnapshot struct {
 	// Self addresses the served page itself (counted serves; see the envelope's
 	// twin field) — page-stable refetch after an anchored landing.
 	Self          string `json:"self,omitempty"`
+	OrderRevision string `json:"orderRevision,omitempty"`
 	CursorInvalid bool   `json:"cursorInvalid,omitempty"`
 	// Anchor is present iff the request carried one; PageStartRank is the
 	// serve-time rank of the page's first row (pointer: rank 0 must survive
@@ -209,6 +210,7 @@ func buildCatalogSnapshot(
 		Continue:        result.ContinueToken,
 		Previous:        result.PreviousToken,
 		Self:            result.SelfToken,
+		OrderRevision:   result.OrderRevision,
 		CursorInvalid:   result.CursorInvalid,
 		Anchor:          catalogAnchorResult(result),
 		PageStartRank:   pageStartRankPtr(result.PageStartRank),

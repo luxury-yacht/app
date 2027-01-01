@@ -162,12 +162,8 @@ const resolveFeed = (
   transport: { label: string; streamed: boolean }
 ): { feed: string; feedTooltip: string } => {
   const interval = row.interval && row.interval !== NO_VALUE ? row.interval : null;
-  const paused = row.pollingStatus === 'paused';
-  const schedule = paused
-    ? 'paused'
-    : interval && row.pollingStatus !== 'disabled'
-      ? `${interval} poll`
-      : null;
+  const poll = interval && row.pollingStatus !== 'disabled' ? `${interval} poll` : null;
+  const schedule = row.pollingStatus === 'paused' ? 'paused' : poll;
   return {
     feed: schedule ? `${transport.label} · ${schedule}` : transport.label,
     feedTooltip: [row.modeTooltip, row.pollingTooltip].filter(Boolean).join(' • '),

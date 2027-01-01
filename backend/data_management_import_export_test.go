@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -208,7 +210,7 @@ func TestImportSettingsReleasesEarlierClustersIfAnotherHasAnUnsavedPanel(t *test
 
 	var released []string
 	blocked := errors.New("pending edit")
-	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, clusterID string) (func(), error) {
+	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, clusterID string, _ context.CancelCauseFunc) (func(), error) {
 		if clusterID == clusterIDOf(selections[1]) {
 			return nil, blocked
 		}
@@ -473,7 +475,8 @@ func TestFactoryResetRetiresWindowLayoutsBeforeReloadAndRejectsEditsFromOldPages
 		require.ErrorIs(t, err, panelwindow.ErrStaleWorkspaceEdit)
 		windows.BeginWorkspacePage(name, 2)
 		_, err = windows.ApplyWorkspaceCommand(name, panelwindow.WorkspaceEdit{
-			Page: 2, Sequence: 1, GlobalTables: `{"fleet":{"pageSize":50}}`,
+			Page: 2, Sequence: 1, TableRevision: windows.WorkspaceWindow(name).TableRevision,
+			GlobalTables: `{"fleet":{"pageSize":50}}`,
 		})
 		require.NoError(t, err)
 	}
@@ -502,7 +505,7 @@ func TestFactoryResetPreservesAllOwnersUntilEveryWindowAllowsRemoval(t *testing.
 	draft := errors.New("unsaved draft")
 	dirty := true
 	var released []string
-	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, id string) (func(), error) {
+	app.Workspace.PanelWorkspaceDirectory().SetClusterRemovalHandlers(func(_ context.Context, id string, _ context.CancelCauseFunc) (func(), error) {
 		if dirty && id == clusterIDOf(selections[1]) {
 			return nil, draft
 		}
@@ -774,4 +777,29 @@ func TestImportReportsADismissedFilePickerAsCanceled(t *testing.T) {
 			require.Equal(t, DataManagementResult{Canceled: true}, favorites)
 		})
 	}
+}
+
+func TestFactoryResetFencesLateTableDefaultsAcrossWindows(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newSettingsEffectsTestFixture(t)
+	setTestAppRuntimeReady(t, app.Lifecycle, t.Context())
+	windows := app.Workspace.PanelWorkspaceDirectory()
+	windows.BeginWorkspacePage("workspace-1", 1)
+	key := "gridtable:v1:abc123:cluster-nodes"
+	old := json.RawMessage(`{"version":3,"pageSize":75}`)
+	before := windows.TableRevision()
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, old, before))
+	require.NoError(t, app.DataManagement.ClearAppState())
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, old, before))
+	entries, err := app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	windows.BeginWorkspacePage("workspace-2", 2)
+	fresh := json.RawMessage(`{"version":3,"pageSize":100}`)
+	require.NoError(t, app.UIState.SetGridTablePersistence(key, fresh, windows.TableRevision()))
+	require.NoError(t, app.UIState.DeleteGridTablePersistence(key, before))
+	entries, err = app.UIState.GetGridTablePersistence()
+	require.NoError(t, err)
+	require.JSONEq(t, string(fresh), string(entries[key]))
 }

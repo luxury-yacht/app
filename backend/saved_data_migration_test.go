@@ -1,3 +1,5 @@
+//go:build !headless
+
 // MIGRATION: delete with saved_data_migration.go.
 package backend
 

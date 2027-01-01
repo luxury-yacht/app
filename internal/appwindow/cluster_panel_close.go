@@ -2,12 +2,15 @@ package appwindow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/luxury-yacht/app/internal/panelwindow"
 )
+
+const errClusterRendererChanged panelwindow.WorkspaceConflict = "a window changed while closing the cluster. Try again."
 
 type clusterPanelClose struct {
 	id, caller, clusterID string
@@ -17,6 +20,7 @@ type clusterPanelClose struct {
 	asked   []string
 	waiting map[string]struct{}
 	answer  chan bool
+	revoke  context.CancelCauseFunc
 }
 
 // CloseClusterView runs after the app renderer guards and flushes its
@@ -25,23 +29,28 @@ func (r *Registry) CloseClusterView(ctx context.Context, caller, clusterID strin
 	if caller == "" {
 		return false, fmt.Errorf("cluster close source is missing")
 	}
-	pending, err := r.beginClusterPanelClose(caller, clusterID)
+	ctx, revoke := context.WithCancelCause(ctx)
+	defer revoke(nil)
+	pending, err := r.beginClusterPanelClose(caller, clusterID, revoke)
 	if err != nil {
 		return false, err
 	}
 	defer r.finishClusterPanelClose(pending)
 	allowed, err := r.awaitClusterPanelClose(ctx, pending)
+	if errors.Is(err, errClusterRendererChanged) {
+		return false, nil
+	}
 	if err != nil || !allowed {
 		return false, err
 	}
-	return r.commitClusterPanelClose(pending)
+	return r.commitClusterPanelClose(ctx, pending)
 }
 
 // Search path edits and Factory Reset remove every view of a cluster.
 // Include all app windows and floating panels because the caller has
 // not checked its own dock yet.
-func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string) (func(), error) {
-	pending, err := r.beginClusterPanelClose("", clusterID)
+func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string, revoke context.CancelCauseFunc) (func(), error) {
+	pending, err := r.beginClusterPanelClose("", clusterID, revoke)
 	if err != nil {
 		return nil, err
 	}
@@ -99,14 +108,15 @@ func (r *Registry) clusterCloseWindows(caller, clusterID string) []string {
 	return windows
 }
 
-func (r *Registry) beginClusterPanelClose(caller, clusterID string) (*clusterPanelClose, error) {
+func (r *Registry) beginClusterPanelClose(caller, clusterID string, revoke context.CancelCauseFunc) (*clusterPanelClose, error) {
 	r.workspaceMu.Lock()
 	defer r.workspaceMu.Unlock()
 	if err := r.validateClusterPanelClose(caller, clusterID); err != nil {
 		return nil, err
 	}
-	r.clusterCloseMu.Lock()
-	defer r.clusterCloseMu.Unlock()
+	windows := r.clusterCloseWindows(caller, clusterID)
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	// A workspace switch owns the windows and the panel directory while it
 	// runs; it checks for a cluster close under this same lock (beginRestore).
 	if r.replacingWorkspaceLayout() {
@@ -120,11 +130,10 @@ func (r *Registry) beginClusterPanelClose(caller, clusterID string) (*clusterPan
 	r.nextClusterClose++
 	pending := &clusterPanelClose{
 		id: fmt.Sprintf("cluster-close-%d", r.nextClusterClose), caller: caller, clusterID: clusterID,
-		waiting: make(map[string]struct{}), answer: make(chan bool, 1),
+		windows: windows, waiting: make(map[string]struct{}), answer: make(chan bool, 1), revoke: revoke,
 	}
-	pending.windows = r.clusterCloseWindows(caller, clusterID)
 	for _, name := range pending.windows {
-		if r.rendererReady(name) {
+		if _, ready := r.panelWorkspaceReady[name]; ready {
 			pending.asked = append(pending.asked, name)
 			pending.waiting[name] = struct{}{}
 		}
@@ -144,7 +153,7 @@ func (r *Registry) awaitClusterPanelClose(ctx context.Context, pending *clusterP
 		}
 	}
 	if len(pending.asked) == 0 {
-		return true, ctx.Err()
+		return true, context.Cause(ctx)
 	}
 	var timeout <-chan time.Time
 	if r.clusterCloseTimeout > 0 {
@@ -154,17 +163,17 @@ func (r *Registry) awaitClusterPanelClose(ctx context.Context, pending *clusterP
 	}
 	select {
 	case allowed := <-pending.answer:
-		return allowed, ctx.Err()
+		return allowed, context.Cause(ctx)
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return false, context.Cause(ctx)
 	case <-timeout:
 		return false, fmt.Errorf("cluster panel close timed out")
 	}
 }
 
 func (r *Registry) AcknowledgeClusterPanelClose(windowName, transactionID string, allowed bool) error {
-	r.clusterCloseMu.Lock()
-	defer r.clusterCloseMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	pending := r.clusterPanelCloses[transactionID]
 	if pending == nil {
 		return fmt.Errorf("cluster close acknowledgement is stale")
@@ -182,22 +191,17 @@ func (r *Registry) AcknowledgeClusterPanelClose(windowName, transactionID string
 	return nil
 }
 
-// cancelClusterPanelClosesWaitingOn ends each cluster close still waiting for
-// an answer from a window whose renderer can no longer give one.
-func (r *Registry) cancelClusterPanelClosesWaitingOn(windowName string) {
-	r.clusterCloseMu.Lock()
-	defer r.clusterCloseMu.Unlock()
+// A page's approval holds only while that page keeps its guard mounted.
+// Revoke even a queued unanimous answer before exposing replacement readiness.
+func (r *Registry) revokeClusterPanelClosesLocked(windowName string) {
 	for _, pending := range r.clusterPanelCloses {
-		if _, waiting := pending.waiting[windowName]; waiting {
-			select {
-			case pending.answer <- false:
-			default:
-			}
+		if pending.caller == windowName || slices.Contains(pending.windows, windowName) {
+			pending.revoke(errClusterRendererChanged)
 		}
 	}
 }
 
-func (r *Registry) commitClusterPanelClose(pending *clusterPanelClose) (bool, error) {
+func (r *Registry) commitClusterPanelClose(ctx context.Context, pending *clusterPanelClose) (bool, error) {
 	// A workspace switch has taken over the windows and the panel directory.
 	// Removing the cluster now would delete what the switch placed for it.
 	if r.replacingWorkspaceLayout() {
@@ -210,6 +214,9 @@ func (r *Registry) commitClusterPanelClose(pending *clusterPanelClose) (bool, er
 	r.workspaceMu.Unlock()
 	if err != nil {
 		return false, err
+	}
+	if ctx.Err() != nil {
+		return false, nil
 	}
 	if shared {
 		return true, r.backend.CloseClusterView(pending.caller, pending.clusterID)
@@ -236,9 +243,9 @@ func (r *Registry) commitClusterPanelClose(pending *clusterPanelClose) (bool, er
 }
 
 func (r *Registry) finishClusterPanelClose(pending *clusterPanelClose) {
-	r.clusterCloseMu.Lock()
+	r.closeMu.Lock()
 	delete(r.clusterPanelCloses, pending.id)
-	r.clusterCloseMu.Unlock()
+	r.closeMu.Unlock()
 	for _, name := range pending.windows {
 		r.emitWindowEvent(name, panelwindow.ClusterPanelCloseSettledEventName, panelwindow.ClusterPanelCloseEvent{
 			TransactionID: pending.id, WindowName: name, ClusterID: pending.clusterID,

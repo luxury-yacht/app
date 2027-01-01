@@ -1,7 +1,6 @@
 package backend
 
 import (
-	"github.com/luxury-yacht/app/internal/panelwindow"
 	"github.com/stretchr/testify/require"
 	"path/filepath"
 	"sync"
@@ -145,38 +144,4 @@ func TestCloseClusterViewRetainsOtherClustersAndReportsCleanupFailureAfterAccept
 		return false
 	}, time.Second, time.Millisecond)
 	require.Equal(t, []string{clusterIDOf("/tmp/config:stage")}, workspace.WindowClusterIDs("app-a"))
-}
-
-func TestCloseClusterViewKeepsSharedRuntimeUntilTheLastViewCloses(t *testing.T) {
-	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
-	coordinator := app.Workspace
-	app.ClusterRuntime.initializeClusterLifecycle()
-	app.ClusterRuntime.setClusterLifecycleState(clusterIDOf("/tmp/config:prod"), ClusterStateReady)
-	app.ClusterRuntime.sessions.apiUsageFor(t.Context(), ClusterMeta{ID: clusterIDOf("/tmp/config:prod")}).record(200, time.Now())
-	coordinator.kubeconfigsMu.Lock()
-	coordinator.setSelectedKubeconfigsLocked([]string{"/tmp/config:prod"})
-	coordinator.kubeconfigsMu.Unlock()
-	coordinator.GetClusterWorkspaceStateForWindow("app-a")
-	coordinator.GetClusterWorkspaceStateForWindow("app-b")
-	tab := panelwindow.TabSnapshot{Kind: panelwindow.TabKindObject, PanelID: "pod", ActiveView: "yaml", ObjectRef: panelwindow.ObjectReference{ClusterID: clusterIDOf("/tmp/config:prod"), Version: "v1", Kind: "Pod", Namespace: "default", Name: "pod"}}
-	_, _, err := coordinator.PanelWorkspaceDirectory().Open(tab, panelwindow.PanelLocation{Kind: panelwindow.PanelLocationDocked, WindowName: "app-a", GroupID: "right"})
-	require.NoError(t, err)
-	require.NoError(t, app.Lifecycle.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
-	require.Empty(t, coordinator.WindowClusterIDs("app-a"))
-	require.Equal(t, []string{clusterIDOf("/tmp/config:prod")}, coordinator.WindowClusterIDs("app-b"))
-	require.Equal(t, []string{"/tmp/config:prod"}, coordinator.GetSelectedKubeconfigs())
-	diagnostics, err := app.ClusterRuntime.GetKubernetesAPIClientDiagnostics()
-	require.NoError(t, err)
-	require.Len(t, diagnostics, 1, "a peer still owns the API client diagnostics")
-	require.Equal(t, int64(1), diagnostics[0].TotalRequests)
-	require.Equal(t, panelwindow.PanelLocationRetained, coordinator.PanelWorkspaceDirectory().Snapshot(clusterIDOf("/tmp/config:prod")).Panels[0].Location.Kind)
-	require.Error(t, coordinator.CloseClusterView("app-a", clusterIDOf("/tmp/config:prod")))
-	require.Error(t, coordinator.CloseClusterView("app-b", "foreign"))
-	require.NoError(t, coordinator.CloseClusterView("app-b", clusterIDOf("/tmp/config:prod")))
-	require.Empty(t, coordinator.GetSelectedKubeconfigs())
-	require.True(t, coordinator.waitForSelectionMutationIdle(time.Second))
-	diagnostics, err = app.ClusterRuntime.GetKubernetesAPIClientDiagnostics()
-	require.NoError(t, err)
-	require.Empty(t, diagnostics)
 }

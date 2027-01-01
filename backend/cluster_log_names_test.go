@@ -61,7 +61,7 @@ func TestClusterSettingsReadFailuresLogTheClusterName(t *testing.T) {
 
 func TestAuthRecoveryLogsTheClusterName(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{
 		logNameTestClusterID: {meta: ClusterMeta{ID: logNameTestClusterID, Name: logNameTestClusterName}},
 	})

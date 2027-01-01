@@ -72,6 +72,9 @@ func (r *Registry) announceRendererReady(windowName string, page int64) (bool, [
 	if !current {
 		return false, nil
 	}
+	if _, ready := r.panelWorkspaceReady[windowName]; reloaded || !ready {
+		r.revokeClusterPanelClosesLocked(windowName)
+	}
 	r.markRendererReadyLocked(windowName)
 	queued := r.queuedWorkspaceEvents[windowName]
 	delete(r.queuedWorkspaceEvents, windowName)

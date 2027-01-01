@@ -167,7 +167,7 @@ describe('ClusterTabs', () => {
     expect(tabNamed('b').getAttribute('aria-selected')).toBe('true');
   });
 
-  it('loads only the selected tab after Global hides a paused startup cluster', async () => {
+  it('loads the selected tab on every return from Global while paused', async () => {
     app.preferences({ autoRefreshEnabled: false });
     const [a] = openClusters('a', 'b');
     app.namespaces(a, ['alpha-only']);
@@ -179,6 +179,14 @@ describe('ClusterTabs', () => {
 
     expect(owners().namespace.namespaces.map((item) => item.name)).toContain('alpha-only');
     expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    await click(tabNamed('Global'));
+    app.namespaces(a, ['alpha-only', 'new-namespace']);
+    app.snapshots.clearReads();
+    await click(tabNamed('a'));
+    expect(owners().namespace.namespaces.map((item) => item.name)).toContain('new-namespace');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(app.snapshots.reads('namespace-metrics')).toHaveLength(1);
+    expect(app.snapshots.reads('catalog')).toHaveLength(1);
     expect(app.streams.active()).toEqual([]);
   });
 

@@ -70,7 +70,7 @@ func testRefreshPublicationLifecycle(t *testing.T, path string, fetchOnLoading b
 	t.Helper()
 	setTestConfigEnv(t)
 	app := newRefreshCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 	selections := []kubeconfigSelection{{Path: "/config/a", Context: "a"}, {Path: "/config/b", Context: "b"}}
 	ids := make([]string, len(selections))
@@ -171,7 +171,7 @@ func TestFailedRefreshPublicationDoesNotAdvertiseLoading(t *testing.T) {
 			app := newRefreshCoordinatorTestFixture(t)
 			t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 			if failure != "runtime-unavailable" {
-				setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+				setTestAppRuntimeReady(t, app.signals, context.Background())
 			}
 			selection := kubeconfigSelection{Path: "/config/a", Context: "a"}
 			meta := clusterMetaForSelection(selection)

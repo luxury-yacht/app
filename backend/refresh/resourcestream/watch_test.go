@@ -11,7 +11,9 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
+	"github.com/luxury-yacht/app/backend/refresh/domainpermissions"
 	"github.com/luxury-yacht/app/backend/refresh/doorbell"
+	"github.com/luxury-yacht/app/backend/refresh/permissions"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 	"github.com/luxury-yacht/app/backend/refresh/streammux"
 	"github.com/luxury-yacht/app/backend/refresh/telemetry"
@@ -240,6 +242,56 @@ func TestQueryRetriesBeforeReadinessAndCancelsBlockedPageOnRetirement(t *testing
 		require.True(t, cancelled)
 		_, open := <-sub.Updates
 		require.False(t, open)
+	})
+}
+
+func TestPartialPageRetriesWhenAnotherNamespaceChangesDuringTheBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "namespace-workloads"
+		const scope = "c|namespace:team-a?kinds=Deployment&limit=50"
+		meta := snapshot.ClusterMeta{ClusterID: "c"}
+		registry := domain.New()
+		var reviews atomic.Int32
+		checker := permissions.NewCheckerWithReview(meta.ClusterID, time.Minute, func(_ context.Context, _, resource, verb, _ string) (bool, error) {
+			if resource == "deployments" && verb == "watch" && reviews.Add(1) == 1 {
+				return false, context.DeadlineExceeded
+			}
+			return true, nil
+		})
+		service := snapshot.NewServiceWithPermissions(registry, nil, meta, checker)
+		m := NewManager(nil, nil, meta, service.Queries)
+		defer m.Stop()
+		require.NoError(t, registry.Register(refresh.DomainConfig{
+			Name: name,
+			BuildSnapshot: func(ctx context.Context, scope string) (*refresh.Snapshot, error) {
+				grants, _ := domainpermissions.AllowedResourcesFromContext(ctx, name)
+				partial := grants.HasUnconfirmed()
+				if partial {
+					m.Ring(doorbell.Change{Domain: name, Source: doorbell.SourceObject, Target: doorbell.Scopes("namespace:team-b", "namespace:all")})
+				}
+				return &refresh.Snapshot{Domain: name, Scope: scope, Payload: partial}, nil
+			},
+		}))
+		sub, err := m.WatchQuery(t.Context(), service, name, scope)
+		require.NoError(t, err)
+		defer sub.Cancel()
+		assertPage := func(partial bool) {
+			t.Helper()
+			synctest.Wait()
+			require.Len(t, sub.Updates, 1)
+			msg := <-sub.Updates
+			require.Nil(t, msg.ErrorDetails)
+			require.Equal(t, partial, msg.Result.Payload)
+		}
+		assertPage(true)
+		time.Sleep(queryBatchWindow)
+		synctest.Wait()
+		require.Empty(t, sub.Updates, "a change to team-b must not wake team-a")
+		time.Sleep(time.Second - queryBatchWindow)
+		assertPage(false)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		require.Empty(t, sub.Updates)
 	})
 }
 

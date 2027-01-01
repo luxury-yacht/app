@@ -31,8 +31,10 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react';
 import { queryNamespacePermissions } from '@/core/capabilities';
+import { useClusterWorkspaceVisible } from '@/core/contexts/ViewStateContext';
 import { requestRefreshDomain, useScopedRefreshDomainLifecycle } from '@/core/data-access';
 import { eventBus } from '@/core/events';
 import { useClusterView } from '@/core/navigation/useWorkspaceViews';
@@ -84,6 +86,7 @@ interface NamespaceContextType {
   // to list namespaces." — no toast, no fallback inference.
   namespacesPermissionDenied: boolean;
   setSelectedNamespace: (namespace: string, clusterId?: string) => void;
+  setPendingNamespaceLookup: (clusterId?: string) => void;
   loadNamespaces: () => Promise<void>;
   refreshNamespaces: () => Promise<void>;
 }
@@ -245,6 +248,28 @@ const NamespacesScopeLease = ({ scope }: { scope: string }) => {
   return null;
 };
 
+const useClusterNamespaceLeases = (clusterId: string, scope: string, initial: boolean) => {
+  const clusterVisible = useClusterWorkspaceVisible();
+  const [pendingLookup, setPendingNamespaceLookup] = useState<string>();
+  // A favorite can need the list before it can leave Global. Keep the same
+  // lease when its destination becomes visible, avoiding a second read.
+  useScopedRefreshDomainLifecycle({
+    domain: 'namespaces',
+    scope,
+    enabled: clusterVisible || pendingLookup === clusterId,
+    preserveState: true,
+    fetchOnEnable: initial ? false : 'foreground',
+  });
+  useScopedRefreshDomainLifecycle({
+    domain: 'namespace-metrics',
+    scope,
+    enabled: clusterVisible,
+    preserveState: true,
+    fetchOnEnable: initial ? 'startup' : 'foreground',
+  });
+  return setPendingNamespaceLookup;
+};
+
 export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }) => {
   const { selectedKubeconfig, selectedClusterId, selectedClusterIds, initialClusterSelection } =
     useKubeconfig();
@@ -387,22 +412,11 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     }
   }, [clearSelection, selectedKubeconfig]);
 
-  // Keep the visible read leased by its caller, independently of the
-  // all-cluster list mounting or remounting its subscription.
-  useScopedRefreshDomainLifecycle({
-    domain: 'namespaces',
-    scope: namespacesRefreshScope,
-    enabled: Boolean(namespacesRefreshScope),
-    preserveState: true,
-    fetchOnEnable: initialClusterSelection ? false : 'foreground',
-  });
-  useScopedRefreshDomainLifecycle({
-    domain: 'namespace-metrics',
-    scope: namespacesRefreshScope,
-    enabled: Boolean(namespacesRefreshScope),
-    preserveState: true,
-    fetchOnEnable: initialClusterSelection ? 'startup' : 'foreground',
-  });
+  const setPendingNamespaceLookup = useClusterNamespaceLeases(
+    activeClusterId,
+    namespacesRefreshScope,
+    initialClusterSelection
+  );
 
   useEffect(() => {
     if (!namespaces.length) {
@@ -506,6 +520,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       namespaceReady,
       namespacesPermissionDenied,
       setSelectedNamespace: handleSetSelectedNamespace,
+      setPendingNamespaceLookup,
       loadNamespaces,
       refreshNamespaces: loadNamespaces,
     }),
@@ -521,6 +536,7 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
       namespaceReady,
       namespacesPermissionDenied,
       handleSetSelectedNamespace,
+      setPendingNamespaceLookup,
       loadNamespaces,
     ]
   );

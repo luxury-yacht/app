@@ -47,7 +47,7 @@ func (a *WorkspaceCoordinator) saveKubeconfigSearchPaths(paths []string) error {
 // through persistence and removal so a veto cannot leave a partial edit.
 func (a *WorkspaceCoordinator) changeKubeconfigSearchPaths(paths []string, persist func() error) error {
 	prune := planSearchPathPrune(a.GetSelectedKubeconfigs(), paths)
-	return a.withClusterRemovalGuards(prune.removedClusterIDs, func() error {
+	return a.PanelWorkspaceDirectory().WithClusterRemovalGuards(a.CtxOrBackground(), prune.removedClusterIDs, func() error {
 		if err := persist(); err != nil {
 			return err
 		}
@@ -61,17 +61,6 @@ func (a *WorkspaceCoordinator) changeKubeconfigSearchPaths(paths []string, persi
 		a.emitEvent(kubeconfigAvailableChangedEventName)
 		return nil
 	})
-}
-
-func (a *WorkspaceCoordinator) withClusterRemovalGuards(ids []string, commit func() error) error {
-	for _, clusterID := range ids {
-		release, err := a.PanelWorkspaceDirectory().GuardClusterRemoval(a.CtxOrBackground(), clusterID)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
-	return commit()
 }
 
 // GetSelectedKubeconfigs returns the active kubeconfig selections for multi-cluster support.
@@ -400,7 +389,7 @@ func (a *WorkspaceCoordinator) connectOpenClusters(mutation *selectionMutation) 
 // Runtime reset callers already own the selection mutation boundary.
 func (a *WorkspaceCoordinator) clearKubeconfigSelection() error {
 	ids := workspaceClusterIDs(a.GetSelectedKubeconfigs())
-	return a.withClusterRemovalGuards(ids, func() error {
+	return a.PanelWorkspaceDirectory().WithClusterRemovalGuards(a.CtxOrBackground(), ids, func() error {
 		a.retainWorkspaceSelections(nil)
 		a.commitSelectionChangeIntent(selectionChangeIntent{clearSelection: true}, true)
 		a.clearClusterRuntime()

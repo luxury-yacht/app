@@ -371,7 +371,7 @@ func TestClusterCostReportLooksUpARegionalRateOncePerInstanceType(t *testing.T) 
 // prices with no credentials; Spot capacity is charged the Spot rate.
 func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	clusterClient := cgofake.NewClientset(aksCostNode("aks-1", false), aksCostNode("aks-spot", true), runningCostPod("web-1", "aks-1", nil, "1", "2Gi"))
 	allowSelfSubjectAccessReviews(clusterClient)
 	fixture := newResourceGatewayFixture()
@@ -417,7 +417,7 @@ func TestClusterCostReportPricesAzureVMsThroughAnAzureProvider(t *testing.T) {
 // public Compute Engine prices; Spot capacity is charged the Spot rate.
 func TestClusterCostReportPricesGKEVMsThroughAGCPProvider(t *testing.T) {
 	setTestConfigEnv(t)
-	preferences := newSettingsEffectsTestFixture(t).Preferences
+	preferences := newClusterRuntimeTestFixture(t).Preferences
 	clusterClient := cgofake.NewClientset(gkeCostNode("gke-pool-1-a", false), gkeCostNode("gke-spot-1-a", true), runningCostPod("web-1", "gke-pool-1-a", nil, "1", "2Gi"))
 	allowSelfSubjectAccessReviews(clusterClient)
 	fixture := newResourceGatewayFixture()

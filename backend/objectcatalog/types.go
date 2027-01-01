@@ -346,6 +346,7 @@ type QueryResult struct {
 	ContinueToken     string    // token for continuing a paginated query
 	PreviousToken     string    // token for fetching the previous page
 	SelfToken         string    // token addressing THIS page (counted serves only; page-stable refetch)
+	OrderRevision     string    // equality token for matching row keys and sort values
 	CursorInvalid     bool      // indicates the supplied cursor was malformed or incompatible
 	TotalItems        int       // total number of items matching the query
 	// UnfilteredTotal is the structurally scoped item count before user filters (the "of M"

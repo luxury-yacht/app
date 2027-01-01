@@ -348,10 +348,13 @@ describe('GlobalViewNamespaces', () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
 
-    // The sidebar still lists the visible cluster's namespaces with their metrics.
-    expect(metricsStreams()).toEqual([
-      `namespace-metrics ${buildClusterRefreshScope('namespace-metrics', alpha.clusterId)}`,
-    ]);
+    // Global hides the cluster sidebar. Only the passive namespace lists stay leased.
+    expect(metricsStreams()).toEqual([]);
+    for (const cluster of [alpha, beta]) {
+      expect(app.streams.active()).toContain(
+        `namespaces ${buildClusterRefreshScope('namespaces', cluster.clusterId)}`
+      );
+    }
   });
 
   it('keeps its own sort when a cluster closes', async () => {

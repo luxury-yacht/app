@@ -297,7 +297,7 @@ func TestPermissionReplacementConstructionOutcomesPreserveOwnership(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			const clusterID = "cluster-a"
 			app := newWorkspaceCoordinatorTestFixture(t)
-			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+			setTestAppRuntimeReady(t, app.signals, context.Background())
 			oldService, newService := &cancelTrackingSnapshotService{}, &cancelTrackingSnapshotService{}
 			previous := &system.Subsystem{SnapshotService: oldService}
 			next := &system.Subsystem{Manager: refresh.NewManager(nil, nil, nil, nil, nil), SnapshotService: newService}

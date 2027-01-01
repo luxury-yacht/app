@@ -698,7 +698,8 @@ export const captureClusterTableState = async (
 export const restoreClusterTableState = async (
   clusterId: string,
   entries: Record<string, unknown>,
-  revision = tableRevision
+  revision = tableRevision,
+  signal?: AbortSignal
 ): Promise<void> => {
   const prefix = await tableOwnerPrefix(clusterId);
   if (Object.keys(entries).some((key) => !key.startsWith(prefix))) {
@@ -708,22 +709,55 @@ export const restoreClusterTableState = async (
   if (Object.keys(normalized).length !== Object.keys(entries).length) {
     throw new Error('Invalid transferred table state');
   }
-  await installClusterTableState(prefix, normalized, 'window', revision);
+  await installClusterTableState(prefix, normalized, 'window', revision, signal);
 };
 
 type LayoutSource = 'named' | 'window';
+
+function retainPreviousLayouts(prefix: string, revision: number, signal: AbortSignal) {
+  const previous = tableLayoutsForPrefix(prefix);
+  const unsaved = [...restoredKeys].filter((key) => key.startsWith(prefix));
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (revision !== tableRevision) {
+        return;
+      }
+      // The backend already dropped the provisional tab. Restore only this
+      // window's cache for the next open, without publishing another edit.
+      replaceClusterTableState(prefix, previous, 'window');
+      for (const key of unsaved) {
+        restoredKeys.add(key);
+      }
+    },
+    { once: true }
+  );
+}
 
 const installClusterTableState = async (
   prefix: string,
   normalized: GridTablePersistenceMap,
   source: LayoutSource,
-  revision: number
+  revision: number,
+  signal?: AbortSignal
 ) => {
   await hydrateGridTablePersistence();
-  // A reset can overtake the transfer, hashing its keys, or first hydration.
-  if (revision !== tableRevision) {
+  // Reset or cancellation can overtake key hashing and first hydration.
+  if (revision !== tableRevision || signal?.aborted) {
     return;
   }
+  if (signal) {
+    retainPreviousLayouts(prefix, revision, signal);
+  }
+  replaceClusterTableState(prefix, normalized, source);
+  changedLayout(prefix);
+};
+
+function replaceClusterTableState(
+  prefix: string,
+  normalized: GridTablePersistenceMap,
+  source: LayoutSource
+) {
   const replaced = new Set(Object.keys(normalized));
   for (const key of Object.keys(persistenceCache)) {
     if (key.startsWith(prefix)) {
@@ -739,8 +773,7 @@ const installClusterTableState = async (
     }
   }
   Object.assign(persistenceCache, structuredClone(normalized));
-  changedLayout(prefix);
-};
+}
 
 export const restoreSavedClusterTableState = async (
   clusterId: string,

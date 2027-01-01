@@ -125,7 +125,7 @@ func TestKubeconfigWatcher_DebounceAccumulatesPaths(t *testing.T) {
 func TestApp_HandleKubeconfigChange_ContextRemovedDeselectsOnlyAffectedFromSameFile(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	app.Refresh.resourceProjection.sessions.replaceAllRefresh(make(map[string]*system.Subsystem))
 	app.Refresh.resourceProjection.sessions.seedCatalogs(make(map[string]*objectCatalogEntry))
@@ -267,7 +267,7 @@ func TestClassifyChangedKubeconfigClusterCoversEveryDisposition(t *testing.T) {
 func TestDeselectClustersDoesNotDependOnOtherClusters(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 
 	app.Workspace.kubeconfigsMu.Lock()

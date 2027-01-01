@@ -102,7 +102,7 @@ func catalogLifecycleTestApp(t *testing.T, tier system.ResourceTier, cooled bool
 	t.Helper()
 	const clusterID = "cluster-a:context-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.Refresh.governorPlanned = map[string]system.ResourceTier{clusterID: tier}
 	app.Refresh.governorApplied = map[string]system.ResourceTier{clusterID: tier}
 
@@ -813,7 +813,7 @@ func TestHydrateCatalogCustomRowsReportsCanceledContext(t *testing.T) {
 	})
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, canceled)
+	setTestAppRuntimeReady(t, app.signals, canceled)
 
 	_, err := app.Resources.HydrateCatalogCustomRows(clusterID, []snapshot.ResourceQueryRow{
 		{
@@ -859,7 +859,7 @@ func TestHydrateCatalogCustomRowsKeepsPageOnRowFailure(t *testing.T) {
 	})
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.sessions.seedClient(clusterID, &clusterClients{
 		meta:          ClusterMeta{ID: clusterID, Name: "Cluster B"},
 		dynamicClient: dynamicClient,

@@ -153,7 +153,7 @@ function changeDelay(entry: CostReportEntry): number {
 
 function handleCostInputSignal(clusterId: string) {
   const watch = inputWatch;
-  if (!watch || watch.clusterId !== clusterId) {
+  if (watch?.clusterId !== clusterId) {
     return;
   }
   const entry = reports.get(watch.clusterId);

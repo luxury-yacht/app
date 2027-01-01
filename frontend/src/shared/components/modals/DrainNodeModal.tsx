@@ -44,7 +44,7 @@ interface DrainNodeModalProps {
   nodeUid?: string;
   permissions?: NodeDrainOperationPermissions;
   onClose: () => void;
-  onMutationChange?: (inFlight: boolean) => void;
+  beginMutation?: () => (() => void) | undefined;
 }
 
 type NodeMaintenanceSnapshotPayloadState = ReturnType<typeof useRefreshScopedDomain> & {
@@ -66,7 +66,7 @@ const DrainNodeModal = ({
   nodeUid,
   permissions,
   onClose,
-  onMutationChange,
+  beginMutation,
 }: DrainNodeModalProps) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const { isPaused, isManualRefreshActive } = useAutoRefreshLoadingState();
@@ -203,7 +203,7 @@ const DrainNodeModal = ({
     }
     setDrainError(null);
     setDrainPending(true);
-    onMutationChange?.(true);
+    const finishMutation = beginMutation?.();
     try {
       await runStartDrain(
         buildObjectActionTarget({ clusterId, kind: 'Node', name: nodeName, uid: nodeUid }, 'drain'),
@@ -220,14 +220,14 @@ const DrainNodeModal = ({
       setDrainError(details.message);
     } finally {
       setDrainPending(false);
-      onMutationChange?.(false);
+      finishMutation?.();
     }
   }, [
     clusterId,
     drainOptions,
     nodeName,
     nodeUid,
-    onMutationChange,
+    beginMutation,
     refreshMaintenance,
     refreshNodeDrains,
     startDisabled,
@@ -239,7 +239,7 @@ const DrainNodeModal = ({
     }
     setDrainError(null);
     setCancelDrainPending(true);
-    onMutationChange?.(true);
+    const finishMutation = beginMutation?.();
     try {
       await CancelDrainNodeJob(clusterId, activeDrainJob.id);
       await Promise.all([refreshNodeDrains(), refreshMaintenance()]);
@@ -251,14 +251,14 @@ const DrainNodeModal = ({
       setDrainError(details.message);
     } finally {
       setCancelDrainPending(false);
-      onMutationChange?.(false);
+      finishMutation?.();
     }
   }, [
     activeDrainJob,
     cancelDrainPending,
     clusterId,
     nodeName,
-    onMutationChange,
+    beginMutation,
     refreshMaintenance,
     refreshNodeDrains,
   ]);

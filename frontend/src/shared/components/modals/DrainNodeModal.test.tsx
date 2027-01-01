@@ -173,16 +173,18 @@ describe('DrainNodeModal', () => {
   });
 
   it('reports its mutation boundary while the drain request is in flight', async () => {
-    const onMutationChange = vi.fn();
-    await showModal({ onMutationChange });
+    const finish = vi.fn();
+    const beginMutation = vi.fn(() => finish);
+    await showModal({ beginMutation });
     const release = app.backend.hold('RunObjectAction');
 
     await clickControl('[data-test="drain-modal-start"]');
-    expect(onMutationChange).toHaveBeenLastCalledWith(true);
+    expect(beginMutation).toHaveBeenCalledOnce();
+    expect(finish).not.toHaveBeenCalled();
 
     await act(async () => release());
     await app.settle();
-    expect(onMutationChange).toHaveBeenLastCalledWith(false);
+    expect(finish).toHaveBeenCalledOnce();
   });
 
   it('sends the advanced options the user chose, normalized', async () => {

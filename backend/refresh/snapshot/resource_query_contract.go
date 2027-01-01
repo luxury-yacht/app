@@ -285,6 +285,7 @@ type ResourceQueryEnvelope struct {
 	// (anchor/offset landings, which have no request token of their own) so a
 	// live refetch can reproduce the page instead of re-anchoring or resetting.
 	Self          string `json:"self,omitempty"`
+	OrderRevision string `json:"orderRevision,omitempty"`
 	CursorInvalid bool   `json:"cursorInvalid,omitempty"`
 	// Anchor is present iff the request carried one (see ResourceQueryAnchorResult).
 	Anchor *ResourceQueryAnchorResult `json:"anchor,omitempty"`

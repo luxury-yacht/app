@@ -109,7 +109,7 @@ export const useNodeMaintenanceActions = ({
   const permissionMap = useUserPermissions();
   const resolveClusterName = useClusterNameResolver();
   const mutations = usePanelMutationGuard(panelId ?? null);
-  const { executeMutation, isPending, onMutationChange } = mutations;
+  const { executeMutation, isPending, beginMutation } = mutations;
   const cordonPending = usePendingConfirmation(
     mutations,
     cordonTarget ? nodeKey(cordonTarget) : null,
@@ -286,7 +286,7 @@ export const useNodeMaintenanceActions = ({
           nodeUid={drainTarget.uid}
           permissions={getDrainPermissions(drainTarget.clusterId)}
           onClose={() => setDrainTarget(null)}
-          onMutationChange={onMutationChange}
+          beginMutation={beginMutation}
         />
       )}
     </>

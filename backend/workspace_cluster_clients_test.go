@@ -122,7 +122,7 @@ func TestStartupClusterConnectionDoesNotBlockWorkspaceSelectionMutation(t *testi
 
 func TestStartupClusterConnectionSkipsWithoutSelections(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	require.NoError(t, app.Workspace.connectSelectedClustersAtStartup(context.Background()))
 }
@@ -131,7 +131,7 @@ func TestStartupClusterConnectionSkipsWithoutSelections(t *testing.T) {
 // kubeconfig selection string causes an error during normalization/validation.
 func TestStartupClusterConnectionFailsWithInvalidSelection(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// A selection string that doesn't resolve to a valid kubeconfig path.
 	app.Workspace.selectedKubeconfigs = []string{"/nonexistent/path:context"}

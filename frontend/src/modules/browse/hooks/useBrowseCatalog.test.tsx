@@ -1037,6 +1037,42 @@ describe('useBrowseCatalog paging', () => {
     expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
   });
 
+  it('realigns a backward cursor after an equal-count replacement while Browse is paused', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => item(name));
+    let shifted = false;
+    let stale = true;
+    catalog.override = (query) => {
+      if (query.get('startRank') === '2') {
+        stale = false;
+      }
+      const orderRevision = shifted ? 'shifted' : 'initial';
+      if (shifted && stale && query.get('continue') === '2') {
+        return {
+          items: [item('c'), item('d')],
+          total: 6,
+          previous: 'before-c',
+          continue: 'after-d',
+          orderRevision,
+        };
+      }
+      return {
+        ...pageOf(buildClusterRefreshScope('catalog', dev.clusterId), query),
+        orderRevision,
+      };
+    };
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    await run(() => setAutoRefresh(false));
+    shifted = true;
+    catalog.items.pop();
+    catalog.items.unshift(item('0'));
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    expect(pageReads().filter((query) => query.get('startRank') === '2')).toHaveLength(1);
+  });
+
   it('realigns the last page when a leading insert would skip a row on the way back', async () => {
     vi.useFakeTimers();
     catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));

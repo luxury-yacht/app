@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -298,7 +300,7 @@ func (w *namedWorkspaceTestWindows) AcknowledgeNamedWorkspaceRestore(window, _ s
 
 func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
 		{Name: "config", Path: "/tmp/config", Context: "prod"},
 		{Name: "config", Path: "/tmp/config", Context: "stage"},
@@ -324,7 +326,7 @@ func TestNamedWorkspaceSeedsOnlyTheDiscoveredSelectionsForItsWindow(t *testing.T
 // show a tab for a runtime that the pending commit then removes.
 func TestNamedWorkspaceSeedCannotOvertakeLastOwnerRemoval(t *testing.T) {
 	setTestConfigEnv(t)
-	app := newWorkspaceCoordinatorTestFixture(t)
+	app := newDesktopWorkspaceTestFixture(t)
 	w := app.Workspace
 	selection, clusterID := "/tmp/config:closing", clusterIDOf("/tmp/config:closing")
 	w.selectedKubeconfigs = []string{selection}

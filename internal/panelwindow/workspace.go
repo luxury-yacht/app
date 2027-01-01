@@ -136,7 +136,7 @@ type WorkspaceDirectory struct {
 	// clusters: a window or cluster that goes takes its set-aside panels too.
 	setAside            map[workspacePanelKey]WorkspacePanel
 	onClusterRemoved    func(string)
-	guardClusterRemoval func(context.Context, string) (func(), error)
+	guardClusterRemoval ClusterRemovalGuard
 	onPanelsRemoved     func([]PanelKey)
 	reservations        map[uint64]string
 	nextReservation     uint64
@@ -425,25 +425,41 @@ func addWorkspaceGroupPanels(group WorkspaceGroup, location PanelLocation, panel
 	return nil
 }
 
+// A renderer that loses its guard can revoke the whole edit while other
+// clusters are still deciding. Release unfreezes the cluster on either outcome.
+type ClusterRemovalGuard func(ctx context.Context, clusterID string, revoke context.CancelCauseFunc) (release func(), err error)
+
 // SetClusterRemovalHandlers installs the preflight for user-initiated removals
 // and the non-blocking cleanup notification for all removals.
-func (d *WorkspaceDirectory) SetClusterRemovalHandlers(guard func(context.Context, string) (func(), error), handler func(string)) {
+func (d *WorkspaceDirectory) SetClusterRemovalHandlers(guard ClusterRemovalGuard, handler func(string)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.guardClusterRemoval = guard
 	d.onClusterRemoved = handler
 }
 
-// GuardClusterRemoval keeps panels frozen until the caller commits or aborts
-// the settings change. Renderer callbacks must run outside the directory lock.
-func (d *WorkspaceDirectory) GuardClusterRemoval(ctx context.Context, clusterID string) (func(), error) {
+// WithClusterRemovalGuards holds all approvals through the settings change.
+// Neither renderer callbacks nor persistence may run under the directory lock.
+func (d *WorkspaceDirectory) WithClusterRemovalGuards(ctx context.Context, ids []string, commit func() error) error {
 	d.mu.Lock()
 	guard := d.guardClusterRemoval
 	d.mu.Unlock()
-	if guard == nil {
-		return func() {}, nil
+	if guard == nil || len(ids) == 0 {
+		return commit()
 	}
-	return guard(ctx, clusterID)
+	ctx, revoke := context.WithCancelCause(ctx)
+	defer revoke(nil)
+	for _, clusterID := range ids {
+		release, err := guard(ctx, clusterID, revoke)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	return commit()
 }
 
 // RemoveCluster discards panels for both explicit closure and runtime removal.

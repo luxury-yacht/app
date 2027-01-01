@@ -414,6 +414,7 @@ export interface CatalogSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -542,6 +543,7 @@ export interface ClusterAPIResourcesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -581,6 +583,7 @@ export interface ClusterAttentionSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -610,6 +613,7 @@ export interface ClusterBestPracticesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -647,6 +651,7 @@ export interface ClusterConfigSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -691,6 +696,7 @@ export interface ClusterEventsSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -728,6 +734,7 @@ export interface ClusterIdentitiesSnapshot {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -806,6 +813,7 @@ export interface ClusterNodeSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -902,6 +910,7 @@ export interface ClusterRBACSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -943,6 +952,7 @@ export interface ClusterStorageSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1411,6 +1421,7 @@ export interface NamespaceAutoscalingSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1449,6 +1460,7 @@ export interface NamespaceConfigSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1502,6 +1514,7 @@ export interface NamespaceEventsSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1528,6 +1541,7 @@ export interface NamespaceHelmSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1583,6 +1597,7 @@ export interface NamespaceNetworkSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1628,6 +1643,7 @@ export interface NamespaceQuotasSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1654,6 +1670,7 @@ export interface NamespaceRBACSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1694,6 +1711,7 @@ export interface NamespaceStorageSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -1759,6 +1777,7 @@ export interface NamespaceWorkloadSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;
@@ -2056,6 +2075,7 @@ export interface PodSnapshotPayload {
   continue?: string;
   previous?: string;
   self?: string;
+  orderRevision?: string;
   cursorInvalid?: boolean;
   anchor?: ResourceQueryAnchorResult;
   pageStartRank?: number;

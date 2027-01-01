@@ -166,9 +166,9 @@ func TestCatalogBuilderEmitsTheContract(t *testing.T) {
 func TestCatalogPaginationIsKeysetNotBatch(t *testing.T) {
 	ctx := WithClusterMeta(context.Background(), ClusterMeta{ClusterID: "cluster-a"})
 	summaries := []objectcatalog.Summary{
-		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-a", UID: "uid-a"}, Scope: objectcatalog.ScopeNamespace},
-		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-b", UID: "uid-b"}, Scope: objectcatalog.ScopeNamespace},
-		{Ref: resourcemodel.ResourceRef{Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-c", UID: "uid-c"}, Scope: objectcatalog.ScopeNamespace},
+		{Ref: resourcemodel.ResourceRef{ClusterID: "cluster-a", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-a", UID: "uid-a"}, Scope: objectcatalog.ScopeNamespace},
+		{Ref: resourcemodel.ResourceRef{ClusterID: "cluster-a", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-b", UID: "uid-b"}, Scope: objectcatalog.ScopeNamespace},
+		{Ref: resourcemodel.ResourceRef{ClusterID: "cluster-a", Version: "v1", Kind: "Pod", Resource: "pods", Namespace: "default", Name: "pod-c", UID: "uid-c"}, Scope: objectcatalog.ScopeNamespace},
 	}
 	svc := seedCatalogService(t, summaries)
 	builder := &catalogBuilder{domain: catalogDomain, catalogService: func() *objectcatalog.Service { return svc }}
@@ -176,6 +176,7 @@ func TestCatalogPaginationIsKeysetNotBatch(t *testing.T) {
 	require.NoError(t, err)
 	payload, ok := snap.Payload.(CatalogSnapshot)
 	require.True(t, ok)
+	require.NotEmpty(t, payload.OrderRevision)
 
 	// Keyset is the pagination contract: a non-empty continue token IS the
 	// "more pages" signal, and HasNext mirrors it.

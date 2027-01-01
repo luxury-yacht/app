@@ -520,10 +520,7 @@ describe('permission denial', () => {
     refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
   });
 
-  // Starting the scope's stream resets it to initialising without an error.
-  // The denial must outlive that: reads stay blocked, so a lost denial leaves
-  // the view loading forever (the restricted namespaces sidebar).
-  it('keeps a denied scope denied when its stream starts', async () => {
+  it('does not open a watch for a finite denial when automatic refresh resumes', async () => {
     const scope = baseScope('deny-stream');
     markClusterReady('deny-stream');
     setAutoRefresh(false);
@@ -535,10 +532,76 @@ describe('permission denial', () => {
     setAutoRefresh(true);
     await settle();
 
-    expect(app.streams.active()).toContain(streamKey('cluster-config', scope));
-    expect(getScopedDomainState('cluster-config', scope).permissionDenied).toBe(true);
-    expect(readsOf('cluster-config', scope)).toBe(2);
+    expect(app.streams.active()).not.toContain(streamKey('cluster-config', scope));
+    expect(getScopedDomainState('cluster-config', scope)).toMatchObject({
+      status: 'error',
+      permissionDenied: true,
+    });
+    expect(readsOf('cluster-config', scope)).toBe(1);
     refreshOrchestrator.releaseScopedDomainLease('cluster-config', scope);
+  });
+
+  it('does not retry a forbidden result when another page reconnects', async () => {
+    const clusterId = 'deny-reconnect';
+    const denied = yamlScope(clusterId);
+    const other = baseScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond((request) =>
+      request.scope === denied ? statusResponse(makeErrorStatus('Forbidden')) : answerRead(request)
+    );
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', denied);
+    await leaseHealthy('cluster-config', other);
+    expect(getScopedDomainState('object-yaml', denied).permissionDenied).toBe(true);
+    app.streams.disconnect();
+    await advance(2500);
+    expect(readsOf('cluster-config', other)).toBe(2);
+    expect(readsOf('object-yaml', denied)).toBe(1);
+    expect(getScopedDomainState('object-yaml', denied).status).toBe('error');
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', denied);
+    refreshOrchestrator.releaseScopedDomainLease('cluster-config', other);
+  });
+
+  it('restores the settled denial on reacquisition and reopens the page only on manual refresh', async () => {
+    const clusterId = 'deny-reacquire';
+    const scope = yamlScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond(failWith('Forbidden', 'access denied'));
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    const denied = getScopedDomainState('object-yaml', scope);
+    expect(denied.permissionDenied).toBe(true);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+    answerReads();
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'foreground' });
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(getScopedDomainState('object-yaml', scope)).toEqual(denied);
+    await refreshOrchestrator.fetchScopedDomain('object-yaml', scope, { intent: 'user' });
+    expect(readsOf('object-yaml', scope)).toBe(2);
+    expect(getScopedDomainState('object-yaml', scope)).toMatchObject({
+      status: 'ready',
+      permissionDenied: false,
+    });
+    app.streams.ring('object-yaml', scope, 'object', 'updated');
+    await settle();
+    expect(readsOf('object-yaml', scope)).toBe(3);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+  });
+
+  it('keeps the refusal available after closing a panel that requested eviction', async () => {
+    const clusterId = 'deny-panel';
+    const scope = yamlScope(clusterId);
+    markClusterReady(clusterId);
+    app.snapshots.respond(failWith('Forbidden', 'access denied'));
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    refreshOrchestrator.resetScopedDomain('object-yaml', scope);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
+    refreshOrchestrator.acquireScopedDomainLease('object-yaml', scope);
+    await settle();
+    expect(readsOf('object-yaml', scope)).toBe(1);
+    expect(isPermissionDenied(getScopedDomainState('object-yaml', scope).error)).toBe(true);
+    refreshOrchestrator.releaseScopedDomainLease('object-yaml', scope);
   });
 
   // Opening or closing any tab replaces the backend's services, so an answer
@@ -944,6 +1007,31 @@ describe('manual refresh', () => {
 });
 
 describe('manual refresh of a streamed scope', () => {
+  it('does not reopen a watch when its manual rebuild job is itself forbidden', async () => {
+    const clusterId = 'manual-forbidden';
+    const scope = baseScope(clusterId);
+    markClusterReady(clusterId);
+    await leaseHealthy('catalog', scope);
+    const harnessFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) =>
+      String(input instanceof Request ? input.url : input).includes('/api/v2/refresh/catalog')
+        ? statusResponse(makeErrorStatus('Forbidden'))
+        : harnessFetch(input, init);
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    await settle();
+    expect(getScopedDomainState('catalog', scope)).toMatchObject({
+      data: null,
+      permissionDenied: true,
+    });
+    expect(readsOf('catalog', scope)).toBe(1);
+    expect(app.streams.active()).not.toContain(streamKey('catalog', scope));
+    globalThis.fetch = harnessFetch;
+    await refreshOrchestrator.fetchScopedDomain('catalog', scope, { intent: 'user' });
+    expect(getScopedDomainState('catalog', scope).permissionDenied).toBe(false);
+    expect(readsOf('catalog', scope)).toBe(2);
+    refreshOrchestrator.releaseScopedDomainLease('catalog', scope);
+  });
+
   it('keeps the live lease when a manual rebuild fails before the first watch', async () => {
     const clusterId = 'first-manual';
     const scope = baseScope(clusterId);

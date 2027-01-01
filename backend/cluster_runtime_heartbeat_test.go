@@ -62,7 +62,7 @@ func heartbeatClient(answer func(*http.Request) (*http.Response, error)) *heartb
 // A cluster that never answers must not delay what is known about the others.
 func TestHeartbeatDoesNotWaitForAnUnreachableCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	release, asked := make(chan struct{}), make(chan struct{}, 2)
 	unanswered := func(*http.Request) (*http.Response, error) {
 		asked <- struct{}{}
@@ -94,12 +94,12 @@ func TestPerClusterHeartbeat(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -187,12 +187,12 @@ func TestPerClusterHeartbeatSkipsInvalidAuth(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -268,10 +268,10 @@ func TestPerClusterHeartbeatReportsToAuthManager(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events (required by the heartbeat implementation)
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
 
 	// Create a cluster that returns 401 Unauthorized
 	authFailDisco := &heartbeatDiscovery{
@@ -331,9 +331,9 @@ func TestPerClusterHeartbeatConnectivityDoesNotAffectAuth(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
 
 	// Create a cluster with a connectivity failure (connection refused)
 	connFailDisco := &heartbeatDiscovery{
@@ -378,12 +378,12 @@ func TestPerClusterHeartbeatEmitsDegradedEvent(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	// Track emitted events
 	emittedEvents := make(map[string][]ClusterHealthEvent)
 	var eventsMu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		eventsMu.Lock()
 		defer eventsMu.Unlock()
 		if len(args) > 0 {
@@ -436,7 +436,7 @@ func TestCheckClusterHealth(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	t.Run("healthy cluster returns healthOK", func(t *testing.T) {
 		healthyDisco := &heartbeatDiscovery{
@@ -581,7 +581,7 @@ func TestCheckClusterHealthUsesReadyz(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, ctx)
+	setTestAppRuntimeReady(t, app.signals, ctx)
 
 	var requestedPath string
 	disco := &heartbeatDiscovery{
@@ -618,10 +618,10 @@ func TestStartHeartbeatLoopStopsOnContextCancel(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, bgCtx)
+	setTestAppRuntimeReady(t, app.signals, bgCtx)
 
 	// No-op event emitter
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {}
 
 	// Empty cluster clients — runHeartbeatIteration will be a no-op.
 	app.ClusterRuntime.sessions.seedClients(map[string]*clusterClients{})
@@ -652,12 +652,12 @@ func TestStartHeartbeatLoopRunsImmediately(t *testing.T) {
 	app.AppLogs = NewAppLogService(NewLogger(10))
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	defer bgCancel()
-	setTestAppRuntimeReady(t, app.Lifecycle, bgCtx)
+	setTestAppRuntimeReady(t, app.signals, bgCtx)
 
 	// Track how many times runHeartbeatIteration executes by counting emitted events.
 	var iterationCount int
 	var mu sync.Mutex
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
 		mu.Lock()
 		iterationCount++
 		mu.Unlock()
@@ -712,7 +712,7 @@ func TestStartHeartbeatLoopRunsImmediately(t *testing.T) {
 
 func TestHeartbeatCannotDegradeTheReopenedCluster(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, t.Context())
+	setTestAppRuntimeReady(t, app.signals, t.Context())
 	manager := app.ClusterRuntime
 	latest := &clusterClients{meta: ClusterMeta{ID: "cluster-a"}}
 	previous := &clusterClients{meta: latest.meta, client: heartbeatClient(func(*http.Request) (*http.Response, error) {

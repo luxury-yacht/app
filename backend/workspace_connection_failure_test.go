@@ -42,7 +42,7 @@ func TestWorkspaceConnectionFailureDoesNotStrandHealthySibling(t *testing.T) {
 		t.Run(entry, func(t *testing.T) {
 			setTestConfigEnv(t)
 			app := newWorkspaceCoordinatorTestFixture(t)
-			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+			setTestAppRuntimeReady(t, app.signals, context.Background())
 			w := app.Workspace
 			t.Cleanup(app.Refresh.teardownRefreshSubsystem)
 			failed := make(chan struct{})

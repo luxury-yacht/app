@@ -179,7 +179,7 @@ const createFakeRuntimeEvents = () => {
 // ---------------------------------------------------------------------------
 // Named JSON streams (refresh resource streams)
 
-type StreamFrame = Record<string, unknown>;
+type StreamFrame = Record<string, unknown> & { correlationId?: string };
 
 const RESOURCE_STREAM = 'refresh-resources';
 
@@ -193,7 +193,7 @@ interface FakeWatch {
   dirty?: boolean;
 }
 class FakeStreamSocket {
-  private watches = new Map<unknown, FakeWatch>();
+  private readonly watches = new Map<unknown, FakeWatch>();
 
   readonly OPEN = 1;
   /** When set, the server acknowledges every subscription it receives. */
@@ -287,7 +287,7 @@ class FakeStreamSocket {
       domain: String(domain),
       scope: String(scope),
       headers: new Headers(
-        watch.frame.correlationId ? { 'X-Correlation-ID': String(watch.frame.correlationId) } : {}
+        watch.frame.correlationId ? { 'X-Correlation-ID': watch.frame.correlationId } : {}
       ),
       signal,
     });

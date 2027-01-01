@@ -30,7 +30,7 @@ func (r *instantClientRuntime) buildClusterClientsWithContext(_ context.Context,
 func TestSameNamedKubeconfigsKeepSeparateClusters(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	original := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(_ context.Context, cfg system.Config) (*system.Subsystem, error) {
 		return &system.Subsystem{

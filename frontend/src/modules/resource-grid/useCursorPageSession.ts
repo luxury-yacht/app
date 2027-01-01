@@ -17,6 +17,7 @@ interface PageLanding {
 interface PageBounds {
   cursorInvalid?: boolean;
   continue?: string;
+  orderRevision?: string;
   total?: number;
   totalIsExact?: boolean;
   loading?: boolean;
@@ -34,12 +35,13 @@ const settledTotal = (bounds: PageBounds) =>
 
 interface CursorPosition {
   total?: number;
+  orderRevision?: string;
   counted?: boolean;
 }
 
 // A full middle page can have the right size after an earlier insert
 // yet skip a row on the way back to page one. Only a correctly sized
-// final page proves we are still aligned when the exact total changed.
+// final page proves we are still aligned when the matching order changed.
 const needsSeek = (
   position: CursorPosition,
   bounds: PageBounds,
@@ -53,7 +55,9 @@ const needsSeek = (
   if (live && position.counted) {
     return false;
   }
-  const changed = position.total !== undefined && position.total !== bounds.total;
+  const changed =
+    (position.total !== undefined && position.total !== bounds.total) ||
+    (position.orderRevision !== undefined && position.orderRevision !== bounds.orderRevision);
   if (!live && !changed) {
     return false;
   }
@@ -151,8 +155,13 @@ export function useCursorPageSession(hasPage: boolean) {
 
   const publishPage = useCallback(
     (tokens: Omit<CursorPageState, 'pageIndex'>, bounds: PageBounds, landing?: PageLanding) => {
+      const total = settledTotal(bounds);
       position.current = {
-        total: settledTotal(bounds) ?? position.current.total,
+        total: total ?? position.current.total,
+        orderRevision:
+          total === undefined
+            ? (position.current.orderRevision ?? bounds.orderRevision)
+            : bounds.orderRevision,
         counted: landing?.startRank !== undefined,
       };
       const pageIndex = landingPageIndex(currentPageRef.current.pageIndex, landing);

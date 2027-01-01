@@ -22,7 +22,7 @@ func TestStartPortForward_InvalidCluster(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 
@@ -43,7 +43,7 @@ func TestStartPortForward_MissingClient(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	// Create a cluster entry WITHOUT a client to test the error path.
@@ -69,7 +69,7 @@ func TestStartPortForward_MissingRestConfig(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	fakeClient := fake.NewClientset()
@@ -96,7 +96,7 @@ func TestStartPortForward_ValidationErrors(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	fakeClient := fake.NewClientset()
@@ -143,7 +143,7 @@ func TestStartPortForwardRequiresPortForwardPermission(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	pod := &corev1.Pod{
@@ -187,7 +187,7 @@ func TestStartPortForwardPublishesCompleteTarget(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	pod := &corev1.Pod{
@@ -212,7 +212,7 @@ func TestStartPortForwardPublishesCompleteTarget(t *testing.T) {
 
 	var listed []PortForwardSession
 	var operationsListed []RuntimeOperation
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name != portForwardStatusEventName || args[0].(PortForwardStatusEvent).Status != PortForwardStatusConnecting {
 			return
 		}
@@ -305,9 +305,9 @@ func TestStopPortForward_NotFound(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
-	app.Lifecycle.signalState().eventEmitter = func(context.Context, string, ...interface{}) {}
+	app.signals.eventEmitter = func(context.Context, string, ...interface{}) {}
 
 	err := operations.StopPortForward("nonexistent-session")
 	if err == nil {
@@ -319,11 +319,11 @@ func TestStopPortForward_Success(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	var statusEvents []PortForwardStatusEvent
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		if name == portForwardStatusEventName && len(args) == 1 {
 			if ev, ok := args[0].(PortForwardStatusEvent); ok {
 				statusEvents = append(statusEvents, ev)
@@ -370,11 +370,11 @@ func TestPortForwardLifecycleFinishTerminalIsIdempotent(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	portForwardListEvents := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, _ ...interface{}) {
 		if name == portForwardListEventName {
 			portForwardListEvents++
 		}
@@ -421,12 +421,12 @@ func TestPortForwardLifecycleStopForRuntimeIsIdempotent(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 
 	var statusEvents []PortForwardStatusEvent
 	portForwardListEvents := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 		switch name {
 		case portForwardStatusEventName:
 			if len(args) == 1 {
@@ -490,13 +490,13 @@ func TestRunPortForwarderUnregistersRuntimeOperationOnTerminalError(t *testing.T
 			fixture := newOperationsCoordinatorFixture(t)
 			app := fixture.runtime
 			operations := fixture.coordinator
-			setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+			setTestAppRuntimeReady(t, app.signals, context.Background())
 			operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
 			app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var statuses []PortForwardStatus
-			app.Lifecycle.signalState().eventEmitter = func(_ context.Context, name string, args ...interface{}) {
+			app.signals.eventEmitter = func(_ context.Context, name string, args ...interface{}) {
 				if name != portForwardStatusEventName {
 					return
 				}
@@ -549,7 +549,7 @@ func TestRunPortForwarderUnregistersRuntimeOperationOnTerminalError(t *testing.T
 func TestPortForwardReconnectUsesOriginalClusterTarget(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	app.ClusterRuntime.sessions.seedClients(make(map[string]*clusterClients))
 	ready := true
 	for _, clusterID := range []string{"cluster-a", "cluster-b"} {
@@ -603,9 +603,9 @@ func TestOperationsCoordinatorStopClusterCleansPortForwards(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	operations.portForwardSessions = make(map[string]*portForwardSessionInternal)
-	app.Lifecycle.signalState().eventEmitter = func(context.Context, string, ...interface{}) {}
+	app.signals.eventEmitter = func(context.Context, string, ...interface{}) {}
 
 	// Add sessions for two clusters.
 	session1 := &portForwardSessionInternal{
@@ -811,10 +811,10 @@ func TestEmitPortForwardStatusGuards(t *testing.T) {
 	fixture := newOperationsCoordinatorFixture(t)
 	app := fixture.runtime
 	operations := fixture.coordinator
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	calls := 0
-	app.Lifecycle.signalState().eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
+	app.signals.eventEmitter = func(_ context.Context, _ string, _ ...interface{}) {
 		calls++
 	}
 

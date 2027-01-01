@@ -22,7 +22,8 @@ func (s *UIStateStore) Reset() error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return removeResolvedFile(s.getPersistenceFilePath)
+	_, err := s.resetTableLayouts(func() (int, error) {
+		return 0, removeResolvedFile(s.getPersistenceFilePath)
+	})
+	return err
 }

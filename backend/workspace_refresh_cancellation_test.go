@@ -57,7 +57,7 @@ func TestClosingTabCancelsRefreshPermissionStartup(t *testing.T) {
 				defer unblock()
 				app := newWorkspaceCoordinatorTestFixture(t)
 				w := app.Workspace
-				setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+				setTestAppRuntimeReady(t, app.signals, context.Background())
 				app.ClusterRuntime.initializeClusterLifecycle()
 				defer func() {
 					w.cancelActiveSelectionGeneration()

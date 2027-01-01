@@ -43,7 +43,7 @@ func TestPanelBookkeepingDuringPendingSiblingConnection(t *testing.T) {
 			w.clusterRuntime = pending
 			result := make(chan error, 1)
 			running, quit := context.WithCancel(context.Background())
-			setTestAppRuntimeReady(t, app.Lifecycle, running)
+			setTestAppRuntimeReady(t, app.signals, running)
 			t.Cleanup(func() {
 				quit()
 				require.True(t, w.waitForSelectionMutationIdle(time.Second))

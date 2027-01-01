@@ -20,7 +20,7 @@ import (
 func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -81,7 +81,7 @@ func TestSetSelectedKubeconfigsKeepsRefreshServerOnSelectionChange(t *testing.T)
 func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -161,7 +161,7 @@ func TestAuthFailedClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise the in-place path.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())
@@ -222,7 +222,7 @@ func TestAuthFailedOnInitClusterDoesNotBlockNewClusterSelection(t *testing.T) {
 func TestSetSelectedKubeconfigsRapidChurnLeavesConsistentClusterState(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	// Stub refresh wiring so selection updates exercise in-place updates only.
 	setRefreshRuntimeContextForTest(app.Refresh, context.Background())

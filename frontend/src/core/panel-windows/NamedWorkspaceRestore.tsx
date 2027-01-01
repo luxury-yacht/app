@@ -50,10 +50,10 @@ export function NamedWorkspaceRestore({ clusterIds, groups, flush }: Readonly<Re
           const docks = event.dockedGroups ?? [];
           docks.forEach(restoreDock);
           setExpected(docks.map(({ group }) => group));
-        } catch (failure) {
-          void AcknowledgeNamedWorkspaceRestore(name, workspaceFailureReason(failure)).catch(
-            (error) =>
-              reportOperationalError(error, { source: 'NamedWorkspace', action: 'restore' })
+        } catch (error) {
+          void AcknowledgeNamedWorkspaceRestore(name, workspaceFailureReason(error)).catch(
+            (ackError) =>
+              reportOperationalError(ackError, { source: 'NamedWorkspace', action: 'restore' })
           );
         }
       }),

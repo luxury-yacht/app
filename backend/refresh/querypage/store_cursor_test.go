@@ -3,7 +3,48 @@ package querypage
 import (
 	"fmt"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestCursorOrderTracksOnlyMatchingKeysAndTheRequestedSort(t *testing.T) {
+	store := NewStore(podSchema())
+	put := func(name, status string, cpu int64) {
+		store.Upsert(podRow{uid: name, name: name, namespace: "default", status: status, cpu: cpu})
+	}
+	for i, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		put(name, "Running", int64(i))
+	}
+	q := Query{ClusterID: "c", Signature: "running", Sort: "cpu", Direction: Ascending,
+		Filters: map[string][]string{"status": {"Running"}}, Limit: 2}
+	read := func() Page[podRow] {
+		p, err := store.Query(q)
+		require.NoError(t, err)
+		return p
+	}
+	first := read()
+	q.Cursor = first.NextCursor
+	middle := read()
+	put("other", "Pending", 0)
+	require.Equal(t, first.OrderRevision, read().OrderRevision)
+	put("f", "Running", 0)
+	moved := read()
+	require.Equal(t, middle.Rows, moved.Rows)
+	require.Equal(t, middle.Total, moved.Total)
+	require.NotEqual(t, middle.OrderRevision, moved.OrderRevision)
+
+	// The same usage update leaves a name-ordered query undisturbed.
+	q.Sort, q.Cursor, q.Filters = "name", "", nil
+	names := read()
+	put("f", "Running", 5)
+	require.Equal(t, names.OrderRevision, read().OrderRevision)
+	store.Delete("f")
+	put("0", "Running", 0)
+	require.NotEqual(t, names.OrderRevision, read().OrderRevision)
+	store.Delete("0")
+	put("f", "Running", 5)
+	require.Equal(t, names.OrderRevision, read().OrderRevision)
+}
 
 // storeWith30 builds a store of 30 pods (u000..u029 / pod-000..pod-029) and the
 // standard name-ascending query at limit 10, shared by the cursor-hardening tests.

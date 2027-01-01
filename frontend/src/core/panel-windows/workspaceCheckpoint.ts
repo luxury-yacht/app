@@ -69,7 +69,7 @@ class WorkspaceClient {
   private tail = Promise.resolve();
   private pending?: Metadata;
   private readonly dirty = new Set<string>();
-  private failed?: { change: Metadata; keys: string[] };
+  private failed?: { change: Metadata; keys: string[]; error: unknown };
   admission = Promise.resolve();
   private disposed = false;
   private readonly unsubscribe: Array<() => void> = [];
@@ -90,9 +90,9 @@ class WorkspaceClient {
     for (const panel of state?.panels ?? []) {
       this.panels.get(panelTargetFromSnapshot(panel.tab).clusterId)?.panels?.push(panel);
     }
-    this.unsubscribe.push(workspaceViews.subscribe(() => this.stage({ views: true })));
-    this.unsubscribe.push(subscribeClusterTabOrder(() => this.stage({ order: true })));
     this.unsubscribe.push(
+      workspaceViews.subscribe(() => this.stage({ views: true })),
+      subscribeClusterTabOrder(() => this.stage({ order: true })),
       subscribeTableLayouts((key) => {
         this.dirty.add(key);
         this.stage({});
@@ -217,8 +217,12 @@ class WorkspaceClient {
     if (next.order && this.members.size) {
       edit.order = this.orderedClusterIds();
     }
-    this.failed = { change: next, keys: changed };
-    await this.send({ ...edit, ...(await this.changedTables(changed)) });
+    try {
+      await this.send({ ...edit, ...(await this.changedTables(changed)) });
+    } catch (error) {
+      this.failed = { change: next, keys: changed, error };
+      throw error;
+    }
     this.failed = undefined;
   }
 
@@ -252,6 +256,10 @@ class WorkspaceClient {
     if (this.failed && purpose === 'checkpoint') {
       await this.enqueue(() => this.metadata({}, []));
       await untilSettled(publishPending);
+      // A newer edit can fail while the retry is in flight.
+      if (this.failed) {
+        throw this.failed.error;
+      }
     }
   }
 
@@ -311,7 +319,7 @@ export async function flushWorkspace(purpose: WorkspaceFlush = 'checkpoint') {
 export function dockedPublication(windowName: string, groups: panelwindow.WorkspaceGroup[]) {
   const writer = client;
   return async () => {
-    if (!writer || writer.name !== windowName) {
+    if (writer?.name !== windowName) {
       throw new Error('Missing workspace writer');
     }
     await writer.arrange(groups);

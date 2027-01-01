@@ -47,7 +47,9 @@ func (e *Engine) settled(v version, err error) error {
 	retryNeeded := err == nil && v.PendingAccess || err != nil && Recoverable(err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.current(v) {
+	// A different namespace can invalidate the domain cache without
+	// waking this selector. Its readers still need their promised retry.
+	if !e.currentObservation(v) {
 		return err
 	}
 	if !retryNeeded {

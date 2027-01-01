@@ -68,6 +68,11 @@ interface NavigationStateContextType {
 
 const NavigationStateContext = createContext<NavigationStateContextType | undefined>(undefined);
 
+// Global keeps the selected kubeconfig but hides its cluster views. Detached
+// panel windows have no workspace navigation and always show their cluster.
+export const useClusterWorkspaceVisible = () =>
+  useContext(NavigationStateContext)?.viewType !== 'global';
+
 const useNavigationState = () => {
   const context = useContext(NavigationStateContext);
   if (!context) {

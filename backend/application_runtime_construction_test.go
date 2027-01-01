@@ -1,3 +1,5 @@
+//go:build !headless
+
 package backend
 
 import (
@@ -42,7 +44,7 @@ func TestApplicationCompositionCannotInstallErrorCapture(t *testing.T) {
 }
 
 func TestOwnerConstructorsRejectIncompleteDependencyGraphs(t *testing.T) {
-	fixture := newWorkspaceCoordinatorTestFixture(t)
+	fixture := newDesktopWorkspaceTestFixture(t)
 
 	refreshDependencies := func() RefreshCoordinatorDependencies {
 		return RefreshCoordinatorDependencies{

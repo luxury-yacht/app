@@ -35,6 +35,7 @@ export interface TypedQueryPayload {
   previous?: string;
   /** Token addressing THIS page (counted serves) — page-stable live refetch after a jump. */
   self?: string;
+  orderRevision?: string;
   /** Present iff the request carried an anchor. */
   anchor?: ResourceQueryAnchorResult;
   /** Serve-time rank of the page's first row; absent = not computed, 0 = page 1. */

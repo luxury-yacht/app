@@ -901,13 +901,11 @@ export function useBrowseCatalog({
   // them mid-interaction). A real payload always wins, including a genuinely
   // empty one; the ref clears on structural scope changes (see the reset
   // effect) so cluster/namespace switches never leak stale options.
+  const currentPayload =
+    activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null;
   const filterOptionsPayload = isPermissionDenied(queryError)
     ? null
-    : selectFilterOptionsPayload(
-        metadataUsesActiveScope,
-        activePage?.scopeIdentity === plan.scopeIdentityKey ? activePage.payload : null,
-        metadata.data
-      );
+    : selectFilterOptionsPayload(metadataUsesActiveScope, currentPayload, metadata.data);
   // A saved filter may name a kind that a loading catalog does not list yet.
   const filterOptionsResolved = Boolean(
     filterOptionsPayload && !isCatalogLoading(filterOptionsPayload)

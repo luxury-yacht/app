@@ -96,7 +96,7 @@ func newKubeconfigRecoveryFixture(t *testing.T, contexts ...string) *kubeconfigR
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)
 	running, quit := context.WithCancel(context.Background())
-	setTestAppRuntimeReady(t, app.Lifecycle, running)
+	setTestAppRuntimeReady(t, app.signals, running)
 	app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
 	original := newRefreshSubsystemWithServices
 	newRefreshSubsystemWithServices = func(_ context.Context, cfg system.Config) (*system.Subsystem, error) {

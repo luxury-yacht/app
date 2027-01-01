@@ -288,22 +288,20 @@ type TableLayoutReset struct {
 // Serialize resetting defaults and live checkpoints with writes from all
 // renderers. Notify after unlocking even if the initiating renderer has gone.
 func (s *UIStateStore) ClearGridTablePersistence() (TableLayoutReset, error) {
-	reset, err := s.resetTableLayouts()
-	if err == nil {
-		s.notifyReset(reset.Revision)
-	}
-	return reset, err
+	return s.resetTableLayouts(s.clearTableDefaults)
 }
 
-func (s *UIStateStore) resetTableLayouts() (TableLayoutReset, error) {
+func (s *UIStateStore) resetTableLayouts(clearDefaults func() (int, error)) (TableLayoutReset, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	removed, err := s.clearTableDefaults()
+	removed, err := clearDefaults()
 	if err != nil {
+		s.mu.Unlock()
 		return TableLayoutReset{}, err
 	}
-	return TableLayoutReset{Revision: s.layouts.ResetTableLayouts(), Removed: removed}, nil
+	reset := TableLayoutReset{Revision: s.layouts.ResetTableLayouts(), Removed: removed}
+	s.mu.Unlock()
+	s.notifyReset(reset.Revision)
+	return reset, nil
 }
 
 func (s *UIStateStore) clearTableDefaults() (int, error) {

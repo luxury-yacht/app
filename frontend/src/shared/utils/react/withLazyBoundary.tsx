@@ -103,7 +103,7 @@ function wrapLazyBoundary<P extends object>(
   loadingMessage?: string | null
 ) {
   const fallback = loadingMessage === null ? null : <LoadingSpinner message={loadingMessage} />;
-  const WrappedComponent = (props: P) => (
+  const WrappedComponent = (props: Readonly<P>) => (
     <ErrorBoundary>
       <Suspense fallback={fallback}>
         <DeferredView source={source} viewProps={props} fallback={fallback} />

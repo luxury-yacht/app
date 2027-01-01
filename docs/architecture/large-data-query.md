@@ -86,6 +86,11 @@ A request addresses its page exactly one way (validated server-side):
   footer positions stay client-derived. Rejected: rank on every cursor page —
   the O(rank) walk failed the position-honesty gate at ~2× the worst page-serve
   budget at 250k ([Current Browse Budget](large-data-measurements.md#current-browse-budget)).
+- `orderRevision` is an opaque equality token for matching row keys and their
+  active sort values. Compare it only within the same query. The store maintains
+  the unfiltered token with its sort index. Filtered queries combine the matching
+  entries during the existing count scan. A change to another column leaves the
+  token alone unless the row enters or leaves the result.
 - Anchors resolve to engine row keys in the serve layer, never the engine. A typed kind
   whose adapter has no `AnchorKey` cannot be anchor-jumped to, and a typed jump does not
   check the UID. The catalog does, and reports a recreated object as `not-found`.
@@ -120,13 +125,14 @@ treats each published result as immutable.
   signals `cursorInvalid` so the table returns to page one. The shared page
   session also resets when a settled exact total rules out the page number
   despite a surviving cursor. An empty first page is a valid result.
-- A cursor can survive an insert or removal ahead of it. When a settled
-  exact total changes after page one, even a full middle page can skip
-  rows. Seek the intended position once unless the final page still lines
-  up. A change during the handoff to the new cursor cannot trigger another
-  seek. A failed correction during navigation restores the previous page.
-  Ordinary updates keep their keyset address. Approximate totals cannot
-  trigger a seek.
+- A cursor can survive an insert ahead of it paired with a removal after
+  it. The total and the rows on a full middle page can both stay the same
+  while its position changes. After page one, a changed exact total or
+  `orderRevision` triggers one seek to the intended position unless the
+  last page still lines up. This can cost one seek for changes entirely
+  after the page. A change during the handoff to the new cursor cannot
+  trigger another seek. A failed correction during navigation restores
+  the previous page. Approximate totals never trigger a seek.
 - Browse and custom resource queries send namespace filters only for explicit
   selections or pinned namespaces. In All Namespaces a change in the list of
   available namespaces updates the choices without changing the page address.

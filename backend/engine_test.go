@@ -209,12 +209,60 @@ func TestHeadlessSelectionQueuedAtShutdownCannotCommitToTheProfile(t *testing.T)
 		done <- err
 	}()
 	queued := assert.Eventually(t, func() bool { return workspace.selectionWaiting.Load() > 0 }, time.Second, time.Millisecond)
-	engine.Close()
+	closed := closeEngineDuringSelection(t, engine)
 	workspace.selectionMutationMu.Unlock()
+	<-closed
 	require.True(t, queued)
 	require.ErrorIs(t, <-done, context.Canceled)
 	require.Empty(t, engine.GetClusterWorkspaceState().SelectedKubeconfigs)
 	require.Empty(t, engine.core.Preferences.SelectedKubeconfigs())
+}
+
+func closeEngineDuringSelection(t *testing.T, engine *HeadlessEngine) <-chan struct{} {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		engine.Close()
+		close(closed)
+	}()
+	select {
+	case <-engine.core.ClusterRuntime.context().Done():
+	case <-time.After(2 * time.Second):
+		t.Error("shutdown did not cancel selection work")
+	}
+	return closed
+}
+
+func TestHeadlessCloseWaitsForAdmittedProfileWrite(t *testing.T) {
+	path := writeTestKubeconfig(t, "https://127.0.0.1:1")
+	profile := t.TempDir()
+	engine, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: profile, KubeconfigPaths: []string{path}})
+	require.NoError(t, err)
+	t.Cleanup(engine.Close)
+	// Hold the settings writer between membership publication and persistence.
+	preferences := engine.core.Preferences
+	preferences.loadMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.SelectCluster(path, "test-context")
+		done <- err
+	}()
+	assert.Eventually(t, func() bool {
+		return len(engine.GetClusterWorkspaceState().SelectedKubeconfigs) > 0
+	}, time.Second, time.Millisecond)
+	closed := closeEngineDuringSelection(t, engine)
+	select {
+	case <-closed:
+		t.Error("profile released while its previous owner can still write")
+	case <-time.After(50 * time.Millisecond):
+	}
+	preferences.loadMu.Unlock()
+	<-closed
+	require.ErrorIs(t, <-done, context.Canceled)
+	reopened, err := OpenEngine(t.Context(), EngineOptions{ProfileDir: profile})
+	require.NoError(t, err)
+	defer reopened.Close()
+	require.Equal(t, []string{kubeconfigSelection{Path: path, Context: "test-context"}.String()}, reopened.core.Preferences.SelectedKubeconfigs())
 }
 
 func TestReadingHeadlessWindowStatusDoesNotRetainOtherWindowsClusters(t *testing.T) {

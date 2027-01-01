@@ -87,7 +87,7 @@ func TestTeardownRefreshSubsystemUnpublishesBeforeManagerShutdown(t *testing.T) 
 
 func TestTeardownRefreshSubsystemBlocksRuntimeResurrectionUntilSetup(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 
 	app.Refresh.teardownRefreshSubsystem()
@@ -102,7 +102,7 @@ func TestTeardownRefreshSubsystemBlocksRuntimeResurrectionUntilSetup(t *testing.
 
 func TestTeardownRefreshSubsystemCoordinatesWithConcurrentRuntimeEnsure(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 
 	start := make(chan struct{})

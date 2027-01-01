@@ -78,7 +78,9 @@ func TestOpenClusterWindowRejectsStaleOrClosingSource(t *testing.T) {
 	}
 	require.Error(t, registry.OpenClusterWindow("missing", "cluster-1"))
 	require.Error(t, registry.OpenClusterWindow(source, "cluster-2"))
-	pending, err := registry.beginClusterPanelClose(source, "cluster-1")
+	_, revoke := context.WithCancelCause(t.Context())
+	defer revoke(nil)
+	pending, err := registry.beginClusterPanelClose(source, "cluster-1", revoke)
 	require.NoError(t, err)
 	require.Error(t, registry.OpenClusterWindow(source, "cluster-1"))
 	registry.finishClusterPanelClose(pending)

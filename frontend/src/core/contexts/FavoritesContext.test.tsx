@@ -259,6 +259,25 @@ describe('favorites', () => {
     expect(current().pendingFavorite).toBeNull();
   });
 
+  it('releases a canceled Global favorite before its cluster can serve a namespace lookup', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    await start(backend.ClusterLifecycleState.ClusterStateConnecting);
+    await act(async () => navigation().navigateToGlobal());
+    await activate(favorite());
+    expect(current().pendingFavorite).not.toBeNull();
+    await activate(null);
+    await app.setClusterState(alpha, {
+      lifecycle: backend.ClusterLifecycleState.ClusterStateReady,
+    });
+    await app.settle();
+    expect(navigation().viewType).toBe('global');
+    expect(app.snapshots.reads('namespaces')).toHaveLength(0);
+    await act(async () => navigation().activateClusterWorkspace());
+    await app.settle();
+    expect(app.snapshots.reads('namespaces')).toHaveLength(1);
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+  });
+
   it('opens a cluster favorite without waiting for the namespace list', async () => {
     alpha = app.cluster({ name: 'dev', context: 'alpha' });
     const releaseNamespaces = holdNamespaceList();

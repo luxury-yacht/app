@@ -44,7 +44,7 @@ func newNodeShellFixture(t *testing.T, debugger corev1.ContainerState) *nodeShel
 	t.Helper()
 	coordinatorFixture := newOperationsCoordinatorFixture(t)
 	app := coordinatorFixture.runtime
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 
 	client := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeShellNodeName}})
 	allowSelfSubjectAccessReviews(client)

@@ -597,8 +597,8 @@ class RefreshOrchestrator {
       // The runtime still blocks automatic reads after release. Keep the
       // corresponding denial visible until that decision can be revisited.
       preserveState:
-        (Boolean(options?.preserveState) || runtime.isPermissionDenied(domain, normalizedScope)) &&
-        !resetOnRelease,
+        runtime.isPermissionDenied(domain, normalizedScope) ||
+        (Boolean(options?.preserveState) && !resetOnRelease),
     });
     if (resetOnRelease) {
       this.resetScopedDomain(domain, normalizedScope);
@@ -612,7 +612,11 @@ class RefreshOrchestrator {
     if (!normalizedScope) {
       return;
     }
-    if (this.getRuntimeForScope(normalizedScope).deferResetUntilReleased(domain, normalizedScope)) {
+    const runtime = this.getRuntimeForScope(normalizedScope);
+    if (
+      runtime.isPermissionDenied(domain, normalizedScope) ||
+      runtime.deferResetUntilReleased(domain, normalizedScope)
+    ) {
       return;
     }
     // A stream owner can keep a stopped scope's data for a remount and would
@@ -665,10 +669,11 @@ class RefreshOrchestrator {
     if (this.documentHidden || !tryParseRefreshScope(domain, trimmed)) {
       return 'never';
     }
-    if (
-      domain !== 'container-logs' &&
-      !this.getRuntimeForScope(trimmed).hasScopedDemand(domain, trimmed, 'snapshot')
-    ) {
+    const runtime = this.getRuntimeForScope(trimmed);
+    if (runtime.isPermissionDenied(domain, trimmed)) {
+      return 'never';
+    }
+    if (domain !== 'container-logs' && !runtime.hasScopedDemand(domain, trimmed, 'snapshot')) {
       return 'never';
     }
     // No stream can be established while the scope's cluster backend is still
@@ -1012,6 +1017,11 @@ class RefreshOrchestrator {
     if (!runtime.hasScopedDemand(domain, normalizedScope, 'snapshot') && !options.coalesce) {
       return;
     }
+    // Only an explicit retry reopens a refused page. Leave the denial
+    // visible until the new answer arrives.
+    if (isUserIntent(options) && !options.coalesce) {
+      runtime.resetScopedPermission(domain, normalizedScope);
+    }
     if (
       config.streaming &&
       this.shouldStreamScope(domain, normalizedScope) &&
@@ -1078,7 +1088,7 @@ class RefreshOrchestrator {
     runtime: ClusterRefreshRuntime,
     options: DomainFetchOptions
   ): Promise<boolean> {
-    const renew = resourceStreamManager.fence(domain, scope, options.correlationId);
+    const finishJob = resourceStreamManager.fence(domain, scope, options.correlationId);
     // Attach the reserved watch to the runtime so pause and last release
     // retire the job even before its first result.
     await this.startStreamingScope(domain, scope, streaming, options.correlationId);
@@ -1087,7 +1097,7 @@ class RefreshOrchestrator {
         await waitForManualRefresh(domain, scope, options.signal, options.correlationId);
       }
     } catch (error) {
-      if (!renew()) {
+      if (!finishJob(isSnapshotPermissionDenied(error) ? 'denied' : 'renew')) {
         return false;
       }
       if (this.isRuntimeCurrent(runtime) && runtime.hasScopedDemand(domain, scope, 'snapshot')) {
@@ -1095,7 +1105,7 @@ class RefreshOrchestrator {
       }
       return false;
     }
-    return renew();
+    return finishJob();
   }
 
   private canFetchScope(
@@ -1142,9 +1152,10 @@ class RefreshOrchestrator {
     previousState: DomainSnapshotState<DomainPayloadMap[K]>,
     contextVersion: number
   ): ScopedFetchExecution<K> | null {
+    const initialStatus = options.disconnected ? 'initialising' : 'loading';
     setScopedDomainState(domain, scope, (previous) => ({
       ...previous,
-      status: previousState.data ? 'updating' : options.disconnected ? 'initialising' : 'loading',
+      status: previousState.data ? 'updating' : initialStatus,
       error: null,
       isManual: isUserIntent(options),
       scope,
@@ -1631,6 +1642,7 @@ class RefreshOrchestrator {
     this.incrementContextVersion();
     this.stopAllStreaming(true);
     this.abortAllInFlight();
+    this.forEachRuntime((runtime) => runtime.resetPermissionEpoch());
     this.configs.forEach((_, domain) => {
       this.resetDomain(domain);
     });

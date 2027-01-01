@@ -88,7 +88,7 @@ func TestRebuildClusterSubsystemPreservesAuthManagerWiring(t *testing.T) {
 	defer server.Close()
 
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	configPath := writeTestKubeconfig(t, server.URL)
 
 	app.ClusterRuntime.availableKubeconfigs = []KubeconfigInfo{
@@ -187,7 +187,7 @@ func TestClusterClientsAuthInvalid(t *testing.T) {
 func TestClusterSubsystemRebuildStartsMissingRefreshRuntimeBeforeReadiness(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	t.Cleanup(func() {
 		if app.Refresh.refreshCancel != nil {
 			app.Refresh.refreshCancel()
@@ -254,7 +254,7 @@ func openTestClusterTab(runtime *ClusterRuntimeManager, clusterID string) *clust
 
 func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	app.Refresh.detachRefreshRuntimeContext()()
 
@@ -275,7 +275,7 @@ func TestClusterSubsystemRebuildDoesNotPublishWhenRefreshRuntimeStopped(t *testi
 func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing.T) {
 	app := newWorkspaceCoordinatorTestFixture(t)
 	previousClients := openTestClusterTab(app.ClusterRuntime, "cluster-a")
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
@@ -298,7 +298,7 @@ func TestClusterSubsystemRebuildPublishesAfterManagerStartIsScheduled(t *testing
 func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 	app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{})
@@ -322,7 +322,7 @@ func TestClusterSubsystemRebuildStartsPermissionRevalidation(t *testing.T) {
 func TestClusterSubsystemRebuildRoutesReplacementBeforeStoppingPrevious(t *testing.T) {
 	const clusterID = "cluster-a"
 	app := newWorkspaceCoordinatorTestFixture(t)
-	setTestAppRuntimeReady(t, app.Lifecycle, context.Background())
+	setTestAppRuntimeReady(t, app.signals, context.Background())
 	require.NotNil(t, app.Refresh.ensureRefreshRuntimeContext())
 	setRefreshServiceReadyForTest(app.Refresh)
 

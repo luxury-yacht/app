@@ -31,6 +31,7 @@ type typedTableQueryPage[T any] struct {
 	// Self addresses the served page itself (counted serves only) — the token a
 	// live refetch uses to stay page-stable after an anchored/offset landing.
 	Self          string
+	OrderRevision string
 	CursorInvalid bool
 	// Anchor is present iff the request carried an anchor (jump-to-object).
 	Anchor *ResourceQueryAnchorResult
@@ -161,6 +162,7 @@ func typedQueryEnvelope[T any](table string, page typedTableQueryPage[T], capabi
 		Continue:        page.Continue,
 		Previous:        page.Previous,
 		Self:            page.Self,
+		OrderRevision:   page.OrderRevision,
 		CursorInvalid:   page.CursorInvalid,
 		Anchor:          page.Anchor,
 		PageStartRank:   page.PageStartRank,

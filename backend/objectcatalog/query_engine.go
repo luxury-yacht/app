@@ -440,6 +440,7 @@ func (s *Service) queryViaEngineWithStore(
 		ContinueToken:     page.NextCursor,
 		PreviousToken:     page.PrevCursor,
 		SelfToken:         page.SelfCursor,
+		OrderRevision:     page.OrderRevision,
 		CursorInvalid:     page.CursorInvalid,
 		TotalItems:        page.Total,
 		UnfilteredTotal:   unfilteredTotal,

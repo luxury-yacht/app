@@ -34,8 +34,8 @@ func (r *Registry) OpenClusterWindow(source, clusterID string) error {
 }
 
 func (r *Registry) validateClusterWindowOpen(clusterID string) error {
-	r.clusterCloseMu.Lock()
-	defer r.clusterCloseMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
 	for _, pending := range r.clusterPanelCloses {
 		if pending.clusterID == clusterID {
 			return fmt.Errorf("cluster close is already pending")
