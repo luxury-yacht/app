@@ -6,60 +6,42 @@ import (
 	"fmt"
 )
 
-// resolveKubeconfigSelection normalizes a requested selection and checks it
-// against discovery before workspace callers commit or connect it.
+// Resolve against one discovery snapshot so that a legacy path cannot gain
+// a second context between resolution and validation.
 func (a *ClusterRuntimeManager) resolveKubeconfigSelection(selection string) (kubeconfigSelection, error) {
-	parsed, err := a.normalizeKubeconfigSelection(selection)
-	if err != nil {
-		return kubeconfigSelection{}, err
-	}
-	if err := a.validateKubeconfigSelection(parsed); err != nil {
-		return kubeconfigSelection{}, err
-	}
-	return parsed, nil
-}
-
-// normalizeKubeconfigSelection resolves a bare path to its first discovered context.
-// An unnamed context was also saved as a bare path, so check the whole file before
-// choosing a context on the user's behalf.
-func (a *ClusterRuntimeManager) normalizeKubeconfigSelection(selection string) (kubeconfigSelection, error) {
 	parsed, err := parseKubeconfigSelection(selection)
 	if err != nil {
 		return kubeconfigSelection{}, err
 	}
-	if parsed.Context != "" {
-		return parsed, nil
-	}
-
 	a.discoveryMu.RLock()
 	defer a.discoveryMu.RUnlock()
+	if parsed.Context == "" {
+		return resolveLegacyKubeconfigPath(parsed, a.availableKubeconfigs)
+	}
 	for _, kc := range a.availableKubeconfigs {
+		if kc.Path == parsed.Path && kc.Context == parsed.Context {
+			return parsed, nil
+		}
+	}
+	return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found: %s in %s", parsed.Context, parsed.Path)
+}
+
+// A legacy bare path is usable only when the file has one named context.
+// Discovery order and current-context cannot identify a previously saved tab.
+func resolveLegacyKubeconfigPath(parsed kubeconfigSelection, available []KubeconfigInfo) (kubeconfigSelection, error) {
+	for _, kc := range available {
 		if kc.Path != parsed.Path {
 			continue
 		}
-		if kc.Context == "" {
-			return kubeconfigSelection{}, fmt.Errorf("kubeconfig %s contains an unnamed context, select a context by name", parsed.Path)
+		if kc.Context == "" || parsed.Context != "" {
+			return kubeconfigSelection{}, fmt.Errorf("select a context by name for kubeconfig %s", parsed.Path)
 		}
-		if parsed.Context == "" {
-			parsed.Context = kc.Context
-		}
+		parsed.Context = kc.Context
 	}
 	if parsed.Context == "" {
 		return kubeconfigSelection{}, fmt.Errorf("kubeconfig context not found for path: %s", parsed.Path)
 	}
 	return parsed, nil
-}
-
-// validateKubeconfigSelection ensures the selection matches a discovered kubeconfig context.
-func (a *ClusterRuntimeManager) validateKubeconfigSelection(selection kubeconfigSelection) error {
-	a.discoveryMu.RLock()
-	defer a.discoveryMu.RUnlock()
-	for _, kc := range a.availableKubeconfigs {
-		if kc.Path == selection.Path && kc.Context == selection.Context {
-			return nil
-		}
-	}
-	return fmt.Errorf("kubeconfig context not found: %s in %s", selection.Context, selection.Path)
 }
 
 // clusterIDFor identifies a cluster by its kubeconfig file and context. Hashing

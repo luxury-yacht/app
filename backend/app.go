@@ -124,7 +124,6 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		installationTelemetry,
 	)
 	favorites := NewFavoritesService()
-	uiState := NewUIStateStore()
 	// MIGRATION: delete savedData, MigrateFoundClusters, MigrateFavorites and
 	// MigrateSavedData here.
 	var savedData *savedDataMigration
@@ -133,6 +132,9 @@ func NewApplicationRuntime(wailsApplication *application.App, configured ...Appl
 		execDiagnostics:      &execDiagnosticStore{},
 		migrateFoundClusters: func() { savedData.convertFoundClusters() },
 	}, preferences, policies)
+	uiState := NewUIStateStore(engine.Workspace.PanelWorkspaceDirectory(), func(revision uint64) {
+		signals.emitEvent(viewsResetEventName, revision)
+	})
 	savedData = &savedDataMigration{
 		logger: appLogs.Logger(), clusterRuntime: engine.ClusterRuntime,
 		preferences: preferences, favorites: favorites, uiState: uiState,

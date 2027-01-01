@@ -1511,6 +1511,11 @@ export type ShellSessionRequest = types$0.ShellSessionRequest;
  */
 export type ShellStatusEvent = types$0.ShellStatusEvent;
 
+export interface TableLayoutReset {
+    "revision": number;
+    "removed": number;
+}
+
 /**
  * Per-kind detail DTOs are no longer re-exported here. The generated
  * ResourceGateway.Get<Kind> methods (resource_details_generated.go) reference

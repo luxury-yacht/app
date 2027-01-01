@@ -453,15 +453,9 @@ func finishNodeSnapshot(
 		),
 		opts...,
 	)
-	// The window snapshot is the canonical unscoped refresh payload; only the
-	// query page publishes the request scope.
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	}
 	return &refresh.Snapshot{
 		Domain:         "nodes",
-		Scope:          snapshotScope,
+		Scope:          scope,
 		Version:        version,
 		SourceVersions: metricSourceVersions(revision),
 		Payload: NodeSnapshot{

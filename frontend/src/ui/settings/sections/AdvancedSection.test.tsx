@@ -89,7 +89,7 @@ beforeEach(async () => {
     app.preferences(Object.fromEntries(changes.map(({ key, value }) => [key, value])));
     return { settings: null, changedKeys: changes.map(({ key }) => key) };
   });
-  app.backend.answer('ClearGridTablePersistence', () => 3);
+  app.backend.answer('ClearGridTablePersistence', () => ({ revision: 1, removed: 3 }));
   view = await app.render(null);
   await view.show(<AdvancedSection />);
 });

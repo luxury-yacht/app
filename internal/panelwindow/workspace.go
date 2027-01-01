@@ -124,12 +124,13 @@ func (r *panelRemoval) report() {
 // WorkspaceDirectory holds the application-wide panel collection independently
 // of the lifetime of any app-window renderer.
 type WorkspaceDirectory struct {
-	mu           sync.Mutex
-	revision     uint64
-	viewRevision uint64
-	windows      map[string]*workspaceWindow
-	viewMoves    map[string]viewMove
-	panels       map[workspacePanelKey]WorkspacePanel
+	mu            sync.Mutex
+	revision      uint64
+	viewRevision  uint64
+	tableRevision uint64
+	windows       map[string]*workspaceWindow
+	viewMoves     map[string]viewMove
+	panels        map[workspacePanelKey]WorkspacePanel
 	// setAside holds the panels a workspace switch took out until it either
 	// closes them or puts them back. They still follow their windows and
 	// clusters: a window or cluster that goes takes its set-aside panels too.

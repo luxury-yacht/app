@@ -53,6 +53,10 @@ with its guard and flush order under [Close ordering](../frontend/dockable-panel
   sequence. An invalid field rejects the whole edit. A cluster transfer
   validates both participants and commits panels, route, layout and source
   removal together. Events addressed to one window carry its name.
+- Reset All Views clears shared defaults and replaces all live table layouts
+  with explicit empty layouts before notifying windows. The directory advances
+  a table revision that fences late writes, moves and captures across windows.
+  Reset leaves saved named workspaces, current routes and page identities intact.
 - Tab, window and application close drain queued edits. A rejected navigation,
   tab-order or table checkpoint is reported but cannot veto close. Panel
   placement, close commands and unsaved-work guards still have to succeed.

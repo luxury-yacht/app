@@ -28,7 +28,7 @@ import {
 } from './metricsDemandState';
 import { isSnapshotPermissionDenied } from './permissionErrors';
 import { RefreshErrorNotifier } from './refreshErrorNotifier';
-import { localFailure, refreshFailureOf } from './refreshFailure';
+import { refreshFailureOf } from './refreshFailure';
 import { type RefreshIntent, runsWhilePaused, strongestIntent } from './refreshIntent';
 import type { DomainRegistration, StreamingRegistration } from './refreshRegistration';
 import {
@@ -60,6 +60,8 @@ import type { DomainPayloadMap, RefreshDomain } from './types';
 
 type DomainFetchOptions = {
   intent: RefreshIntent;
+  // A manual watch has already run its job before the finite read takes over.
+  disconnected?: boolean;
   // One-shot page readers share work, including when initiated by the user.
   coalesce?: boolean;
   correlationId?: string;
@@ -124,49 +126,61 @@ class RefreshOrchestrator {
     subscribePreference('autoRefreshEnabled', this.handleAutoRefreshChanged);
     eventBus.on('app:visibility-hidden', this.handleDocumentHidden);
     eventBus.on('app:visibility-visible', this.handleDocumentVisible);
-    resourceStreamManager.onResult((domain, scope, delivery) => {
-      const runtime = this.getExistingRuntimeForScope(scope);
-      if (
-        !runtime?.hasScopedDemand(domain, scope, 'snapshot') ||
-        !this.shouldStreamScope(domain, scope)
-      ) {
-        return;
-      }
-      if ('pending' in delivery) {
-        setScopedDomainState(domain, scope, (prev) => ({
-          ...prev,
-          status: prev.data ? 'updating' : 'initialising',
-          error: null,
-        }));
-        return;
-      }
-      if ('disconnected' in delivery) {
-        // One socket carries many views. Show the interruption inline while
-        // waiting for a first answer, without replacing data or denials.
-        setScopedDomainState(domain, scope, (prev) =>
-          prev.data || prev.error || prev.permissionDenied
-            ? prev
-            : { ...prev, status: 'error', error: localFailure(delivery.disconnected) }
-        );
-        return;
-      }
-      if ('error' in delivery) {
-        this.commitError(
+    resourceStreamManager.onResult(
+      (domain, scope, delivery) => {
+        const runtime = this.getExistingRuntimeForScope(scope);
+        if (
+          !runtime?.hasScopedDemand(domain, scope, 'snapshot') ||
+          !this.shouldStreamScope(domain, scope)
+        ) {
+          return;
+        }
+        if ('pending' in delivery) {
+          setScopedDomainState(domain, scope, (prev) => ({
+            ...prev,
+            status: prev.data ? 'updating' : 'initialising',
+            error: null,
+          }));
+          return;
+        }
+        if ('error' in delivery) {
+          this.commitError(
+            domain,
+            { scope, runtime },
+            { intent: 'stream-signal', correlationId: delivery.correlationId },
+            delivery.error
+          );
+          return;
+        }
+        this.applySnapshot(
           domain,
-          { scope, runtime },
-          { intent: 'stream-signal', correlationId: delivery.correlationId },
-          delivery.error
+          delivery.snapshot as Snapshot<DomainPayloadMap[typeof domain]>,
+          undefined,
+          false,
+          scope
         );
-        return;
+      },
+      async (domain, scope, { signal, fresh, correlationId }) => {
+        if (!this.shouldStreamScope(domain, scope)) {
+          return 'settled';
+        }
+        await this.performFetch(domain, scope, {
+          intent: fresh ? 'user' : 'background',
+          disconnected: true,
+          signal,
+          correlationId,
+        });
+        if (signal.aborted) {
+          return 'settled';
+        }
+        if (getScopedDomainState(domain, scope).permissionDenied) {
+          return 'denied';
+        }
+        return domain === 'catalog' && getScopedDomainState(domain, scope).data?.loading
+          ? 'warming'
+          : 'settled';
       }
-      this.applySnapshot(
-        domain,
-        delivery.snapshot as Snapshot<DomainPayloadMap[typeof domain]>,
-        undefined,
-        false,
-        scope
-      );
-    });
+    );
     eventBus.on('cluster:auth:failed', this.handleClusterAuthFailed);
     eventBus.on('cluster:auth:recovered', this.handleClusterAuthRecovered);
     onClusterAccessChange(this.handleClusterScopeChanged);
@@ -1113,7 +1127,7 @@ class RefreshOrchestrator {
     if (!currentInFlight) {
       return true;
     }
-    if (isUserIntent(options) && !options.coalesce) {
+    if (currentInFlight.controller.signal.aborted || (isUserIntent(options) && !options.coalesce)) {
       this.teardownInFlight(runtime, makeInFlightKey(domain, scope), currentInFlight);
       return true;
     }
@@ -1130,7 +1144,7 @@ class RefreshOrchestrator {
   ): ScopedFetchExecution<K> | null {
     setScopedDomainState(domain, scope, (previous) => ({
       ...previous,
-      status: previousState.data ? 'updating' : 'loading',
+      status: previousState.data ? 'updating' : options.disconnected ? 'initialising' : 'loading',
       error: null,
       isManual: isUserIntent(options),
       scope,
@@ -1243,6 +1257,7 @@ class RefreshOrchestrator {
     // A watch can replace a transient startup error. A finite read has
     // exhausted its retries and must settle the view even when toasts are muted.
     if (
+      !options.disconnected &&
       this.shouldStreamScope(domain, execution.scope) &&
       this.errorNotifier.shouldSuppressStartupError(error)
     ) {
@@ -1358,7 +1373,8 @@ class RefreshOrchestrator {
         scope,
         signal: execution.controller.signal,
         ifNoneMatch: previousState.sourceVersion ?? previousState.etag,
-        manual: isUserIntent(options) && !isResourceStreamDomain(domain),
+        manual: isUserIntent(options) && !options.disconnected && !isResourceStreamDomain(domain),
+        fresh: isUserIntent(options) && !options.coalesce,
         retryStartupError: (error) => this.errorNotifier.shouldSuppressStartupError(error),
         correlationId: options.correlationId,
       });

@@ -6,7 +6,9 @@
  * backend boundary is faked (test-utils/appState).
  */
 
+import { act } from 'react';
 import { describe, expect, it } from 'vitest';
+import { eventBus } from '@/core/events';
 import {
   installAppStateHarness,
   type PermissionQuery,
@@ -35,9 +37,10 @@ const answerPermissions = (isAllowed: (query: PermissionQuery) => boolean) => {
 let shell: ReturnType<typeof useObjectPanelCapabilities> | null = null;
 
 // The node panel's capability wiring, as ObjectPanel composes it.
-function NodePanelProbe({ panel }: Readonly<{ panel: TestObject }>) {
+function NodePanelProbe({ panel, active }: Readonly<{ panel: TestObject; active: boolean }>) {
   const featureSupport = useObjectPanelFeatureSupport(panel.ref);
   shell = useObjectPanelCapabilities({
+    isActive: active,
     objectData: panel.ref,
     detailScope: panel.scopes.detailScope,
     featureSupport,
@@ -50,7 +53,7 @@ const podsInDefault = (query: PermissionQuery) =>
   query.resourceKind !== 'Pod' || query.namespace === 'default';
 
 describe('node shell capability', () => {
-  const showNodePanel = async () => {
+  const showNodePanel = async (active = true) => {
     shell = null;
     const dev: TestCluster = app.cluster({ name: 'dev', context: 'alpha' });
     app.namespaces(dev, ['default']);
@@ -67,8 +70,36 @@ describe('node shell capability', () => {
       namespace: '',
       name: 'worker-1',
     });
-    await view.show(<NodePanelProbe panel={node} />);
+    await view.show(<NodePanelProbe panel={node} active={active} />);
+    return { view, node, dev };
   };
+
+  it('checks debug pod access on activation and account change while refresh is paused', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    answerPermissions(podsInDefault);
+    const { view, node, dev } = await showNodePanel(false);
+    const attach = () =>
+      app.backend
+        .calls('QueryPermissions')
+        .flatMap(([queries]) => queries ?? [])
+        .filter((query) => query.subresource === 'attach');
+    expect(attach()).toHaveLength(0);
+
+    await view.show(<NodePanelProbe panel={node} active />);
+    expect(shell?.capabilities.hasShell).toBe(true);
+    expect(attach()).toHaveLength(2);
+    expect(
+      attach().every((query) => query.clusterId === dev.clusterId && query.namespace === 'default')
+    ).toBe(true);
+
+    answerPermissions((query) => query.subresource !== 'attach');
+    await act(async () => {
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+    });
+    await app.settle();
+    expect(shell?.capabilities.hasShell).toBe(false);
+    expect(shell?.capabilityStates.shell.pending).toBe(false);
+  });
 
   it('offers the shell on a node to a user who may manage pods in default', async () => {
     answerPermissions(podsInDefault);

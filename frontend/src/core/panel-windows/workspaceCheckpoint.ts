@@ -11,6 +11,7 @@ import {
 import { GLOBAL_TABLE_OWNERS } from '@/modules/global/globalTableOwner';
 import { panelTargetFromSnapshot } from '@/modules/object-panel/panelTarget';
 import {
+  currentTableRevision,
   flushPendingGridTableSaves,
   restoreSavedClusterTableState,
   restoreWorkspaceTableState,
@@ -68,7 +69,6 @@ class WorkspaceClient {
   private tail = Promise.resolve();
   private pending?: Metadata;
   private readonly dirty = new Set<string>();
-  private resetOnConfirmation = false;
   private failed?: { change: Metadata; keys: string[] };
   admission = Promise.resolve();
   private disposed = false;
@@ -94,12 +94,6 @@ class WorkspaceClient {
     this.unsubscribe.push(subscribeClusterTabOrder(() => this.stage({ order: true })));
     this.unsubscribe.push(
       subscribeTableLayouts((key) => {
-        // During recovery the writer cannot address per-cluster layouts
-        // until the selection transaction confirms their owners.
-        if (!key && this.order) {
-          this.resetOnConfirmation = true;
-          return;
-        }
         this.dirty.add(key);
         this.stage({});
       })
@@ -126,11 +120,6 @@ class WorkspaceClient {
     const byID = new Map([...members].map(([selection, id]) => [id, selection]));
     const ordered = this.order.flatMap((id) => byID.get(id) ?? []);
     this.order = undefined;
-    if (this.resetOnConfirmation) {
-      this.resetOnConfirmation = false;
-      this.dirty.add('');
-      this.stage({});
-    }
     if (ordered.length) {
       restoreWindowClusterTabOrder(ordered);
     }
@@ -144,7 +133,7 @@ class WorkspaceClient {
   capture() {
     return {
       clusterIds: this.orderedClusterIds(),
-      cursor: { page: this.page, sequence: this.sequence },
+      cursor: { page: this.page, sequence: this.sequence, tableRevision: currentTableRevision() },
       snapshot: workspaceViews.getSnapshot(),
     };
   }
@@ -174,8 +163,7 @@ class WorkspaceClient {
         return { id, prefix: await prefix };
       })
     );
-    const changed = ({ prefix }: { prefix: string }) =>
-      keys.some((key) => !key || key.startsWith(prefix));
+    const changed = ({ prefix }: { prefix: string }) => keys.some((key) => key.startsWith(prefix));
     const result: Change = {};
     const tables = scoped.filter((item) => changed(item) && !globals.includes(item.id));
     if (tables.length) {
@@ -189,6 +177,9 @@ class WorkspaceClient {
       result.globalTables = JSON.stringify(
         Object.assign({}, ...global.map(({ prefix }) => tableLayoutsForPrefix(prefix)))
       );
+    }
+    if (result.tables || result.globalTables) {
+      result.tableRevision = currentTableRevision();
     }
     return result;
   }
@@ -277,12 +268,13 @@ export async function attachWorkspaceCheckpoint(
   page: number
 ) {
   const state = window.state;
+  const revision = state?.tableRevision ?? 0;
   const source = window.namedRestore ? 'named' : 'window';
   if (state?.globalTables) {
-    await restoreWorkspaceTableState(globals, JSON.parse(state.globalTables), source);
+    await restoreWorkspaceTableState(globals, JSON.parse(state.globalTables), source, revision);
   }
   for (const item of state?.tables ?? []) {
-    await restoreSavedClusterTableState(item.clusterId, JSON.parse(item.entries), source);
+    await restoreSavedClusterTableState(item.clusterId, JSON.parse(item.entries), source, revision);
   }
   workspaceViews.initialize(state?.views ? hydrate(state.views) : undefined);
   const attached = new WorkspaceClient(window.windowName, page, state);

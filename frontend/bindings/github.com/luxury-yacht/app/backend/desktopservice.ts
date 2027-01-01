@@ -148,7 +148,7 @@ export function ClearAppState(): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ClearAppState");
 }
 
-export function ClearGridTablePersistence(): $CancellablePromise<number> {
+export function ClearGridTablePersistence(): $CancellablePromise<$models.TableLayoutReset> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.ClearGridTablePersistence");
 }
 
@@ -180,12 +180,12 @@ export function DeleteFavorite(id: string): $CancellablePromise<void> {
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteFavorite", id);
 }
 
-export function DeleteGridTablePersistence(key: string): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistence", key);
+export function DeleteGridTablePersistence(key: string, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistence", key, revision);
 }
 
-export function DeleteGridTablePersistenceEntries(keys: string[] | null): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistenceEntries", keys);
+export function DeleteGridTablePersistenceEntries(keys: string[] | null, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.DeleteGridTablePersistenceEntries", keys, revision);
 }
 
 export function DeleteNamedWorkspace(window: string, name: string, revision: string): $CancellablePromise<void> {
@@ -567,8 +567,8 @@ export function SetFavoriteOrder(ids: string[] | null): $CancellablePromise<void
     return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetFavoriteOrder", ids);
 }
 
-export function SetGridTablePersistence(key: string, payload: json$0.RawMessage): $CancellablePromise<void> {
-    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetGridTablePersistence", key, payload);
+export function SetGridTablePersistence(key: string, payload: json$0.RawMessage, revision: number): $CancellablePromise<void> {
+    return $Call.ByName("github.com/luxury-yacht/app/backend.DesktopService.SetGridTablePersistence", key, payload, revision);
 }
 
 export function SetKubeconfigSearchPath(path: string, included: boolean): $CancellablePromise<void> {

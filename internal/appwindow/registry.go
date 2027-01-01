@@ -681,6 +681,9 @@ func (r *Registry) WindowDescriptor(name string) (NativeWindowDescriptor, error)
 		panel, err := r.panels.Descriptor(name)
 		if err == nil {
 			panel = r.withPanelGroup(panel)
+			if r.workspace != nil {
+				panel.TableRevision = r.workspace.TableRevision()
+			}
 			return NativeWindowDescriptor{
 				SchemaVersion: NativeWindowDescriptorSchemaVersion,
 				Role:          NativeWindowRolePanel,

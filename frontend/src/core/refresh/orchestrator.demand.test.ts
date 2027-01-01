@@ -1066,7 +1066,7 @@ describe('live results follow snapshot leases', () => {
     releaseRefreshDomainLease({ domain, scope });
   });
 
-  it('shows a connection failure for a newly opened page until reconnection supplies its answer', async () => {
+  it('loads a new view over HTTP during an outage and replaces it on reconnection', async () => {
     const scope = await leaseHealthyEvents('gap');
     const domain = 'object-yaml';
     const lease = { domain, scope: yamlScope('gap') } as const;
@@ -1074,13 +1074,132 @@ describe('live results follow snapshot leases', () => {
     app.streams.disconnect();
     acquireRefreshDomainLease(lease);
     await settle();
-    expect(current()).toMatchObject({ status: 'error', error: { kind: 'local' } });
-    expect(readsOf(domain, lease.scope)).toBe(0);
-    await advance(6_000);
     expect(current()).toMatchObject({ status: 'ready', error: null });
+    const initial = resultVersion(current());
     expect(readsOf(domain, lease.scope)).toBe(1);
+    await advance(30_000);
+    expect(resultVersion(current())).toBeGreaterThan(initial);
+    expect(readsOf(domain, lease.scope)).toBe(2);
     releaseRefreshDomainLease(lease);
     releaseRefreshDomainLease({ domain: 'cluster-events', scope });
+  });
+
+  it('finishes Refresh Now for the exact table and a manual job once while the socket is down', async () => {
+    const clusterId = 'offline-refresh';
+    const events = await leaseHealthyEvents(clusterId);
+    const page = { domain: 'nodes', scope: testScope(clusterId, '?limit=50&sort=age') } as const;
+    const yaml = { domain: 'object-yaml', scope: yamlScope(clusterId) } as const;
+    acquireRefreshDomainLease(page);
+    acquireRefreshDomainLease(yaml);
+    await settle();
+    app.snapshots.clearReads();
+    app.streams.disconnect();
+    const finished = vi.fn();
+    void requestContextRefresh({ reason: 'user', clusterId }).then(finished);
+    await settle();
+    expect(finished).toHaveBeenCalledOnce();
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    expect(readsOf(yaml.domain, yaml.scope)).toBe(1);
+    expect(
+      app.snapshots
+        .requests()
+        .filter((r) => r.startsWith('POST /api/v2/refresh/'))
+        .sort()
+    ).toEqual(['POST /api/v2/refresh/cluster-events', 'POST /api/v2/refresh/object-yaml']);
+    expect(getScopedDomainState(page.domain, page.scope).lastManualRefresh).toBeGreaterThan(0);
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease(yaml);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: events });
+  });
+
+  it('aborts a stalled catalog read when its replacement stream opens', async () => {
+    const events = await leaseHealthyEvents('catalog-gap');
+    const page = { domain: 'catalog', scope: testScope('catalog-gap', 'limit=20') } as const;
+    app.streams.disconnect();
+    const aborted = vi.fn();
+    app.snapshots.respond((request) => {
+      request.signal?.addEventListener('abort', aborted);
+      return stalledRead(request.signal);
+    });
+    acquireRefreshDomainLease(page);
+    await settle();
+    expect(readsOf(page.domain, page.scope)).toBe(1);
+    answerReads();
+    await advance(2_000);
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'ready',
+      error: null,
+    });
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: events });
+  });
+
+  it('keeps the active page current at its domain interval during an outage and stops on pause', async () => {
+    const scope = await leaseHealthyEvents('active-gap');
+    const domain = 'cluster-events';
+    const lease = { domain, scope } as const;
+    const initial = resultVersion(getScopedDomainState(domain, scope));
+    app.streams.disconnect({ stayOffline: true });
+    await advance(2_999);
+    expect(reads()).toHaveLength(0);
+    await advance(3_001);
+    expect(reads()).toEqual([streamKey(domain, scope), streamKey(domain, scope)]);
+    expect(resultVersion(getScopedDomainState(domain, scope))).toBeGreaterThan(initial);
+    setAutoRefresh(false);
+    await advance(10_000);
+    expect(readsOf(domain, scope)).toBe(2);
+    await requestRefreshDomain({ ...lease, reason: 'user' });
+    expect(readsOf(domain, scope)).toBe(3);
+    releaseRefreshDomainLease(lease);
+  });
+
+  it('answers an unacknowledged table without disturbing another cluster on the socket', async () => {
+    const other = await leaseHealthyEvents('ack-peer');
+    markClusterReady('ack-gap');
+    const page = { domain: 'nodes', scope: testScope('ack-gap', '?limit=10') } as const;
+    let stalled = true;
+    app.snapshots.respond((request) => {
+      if (stalled) {
+        stalled = false;
+        return stalledRead(request.signal);
+      }
+      return answerRead(request);
+    });
+    acquireRefreshDomainLease(page);
+    await advance(10_000);
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'ready',
+      error: null,
+    });
+    expect(readsOf('cluster-events', other)).toBe(0);
+    await advance(1_000);
+    expect(app.streams.requests().filter((frame) => frame.domain === page.domain)).toHaveLength(2);
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: other });
+  });
+
+  it('rejects a finite page for the same query in another cluster during an outage', async () => {
+    const events = await leaseHealthyEvents('scope-gap');
+    app.streams.disconnect({ stayOffline: true });
+    const page = { domain: 'nodes', scope: testScope('scope-gap', '?limit=10') } as const;
+    app.snapshots.respond(({ domain }) =>
+      snapshotResponse({
+        domain,
+        scope: testScope('peer', '?limit=10'),
+        version: 1,
+        payload: { nodes: [] },
+      })
+    );
+    acquireRefreshDomainLease(page);
+    await settle();
+    expect(getScopedDomainState(page.domain, page.scope)).toMatchObject({
+      status: 'error',
+      data: null,
+    });
+    expect(app.errors.take((record) => record.kinds.includes('toast'))).toHaveLength(1);
+    releaseRefreshDomainLease(page);
+    releaseRefreshDomainLease({ domain: 'cluster-events', scope: events });
   });
 
   it('recovers disconnected leases retained across a cluster selection change', async () => {

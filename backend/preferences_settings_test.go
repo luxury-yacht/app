@@ -76,7 +76,7 @@ func TestAppStatePathResolversDoNotCreateDirectories(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(base, "cache"))
 	t.Setenv("APPDATA", filepath.Join(base, "appdata"))
 	preferences := NewPreferencesService(nil, nil, nil)
-	uiState := NewUIStateStore()
+	uiState := newTestUIStateStore()
 	favorites := NewFavoritesService()
 
 	settingsPath, err := preferences.getSettingsFilePath()

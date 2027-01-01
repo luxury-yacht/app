@@ -33,6 +33,7 @@ import {
   buildPodExecPermissionDescriptors,
   buildViewLogsPermissionDescriptor,
   OBJECT_ACTION_IDS,
+  type ObjectActionId,
   type ObjectActionIdentitySource,
   objectActionPermissionStatus,
 } from '@shared/actions/objectActionContract';
@@ -61,7 +62,7 @@ import {
 } from '@shared/hooks/useObjectActions';
 import { lookupKindFacets, offersYamlTab } from '@shared/kinds/kindFacets';
 import { buildCanonicalObjectRowKey } from '@shared/utils/objectIdentity';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   type PermissionCheck,
   type PermissionMap,
@@ -516,8 +517,7 @@ const buildNavigationHandlers = ({
 interface ActionExecutionOptions {
   object: ObjectActionData;
   action: string;
-  // null when the panel's mutation guard held the action back.
-  execute: () => Promise<ObjectActionResponse | null>;
+  execute: () => Promise<ObjectActionResponse>;
   onAfterAction: ObjectActionControllerOptions['onAfterAction'];
   onSettled?: () => void;
   resolveClusterName: (clusterId: string) => string | undefined;
@@ -558,8 +558,10 @@ const executeObjectAction = async ({
   }
 };
 
-const runningActionKey = (action: ConfirmedAction, object: ObjectActionData): string =>
-  `${action}:${buildCanonicalObjectRowKey(object)}`;
+export const runningActionKey = (
+  action: ConfirmedAction | ObjectActionId,
+  object: ObjectActionData
+): string => `${action}:${buildCanonicalObjectRowKey(object)}`;
 
 /** Closes the dialog of a finished action, unless it now asks about another object. */
 const closeDialogFor =
@@ -580,7 +582,7 @@ interface DefaultHandlerSetters {
   setPortForwardTarget: (target: PortForwardTarget) => void;
   setFileCopyTarget: (target: FileCopyTarget) => void;
   setTriggerTarget: (object: ObjectActionData) => void;
-  executeMutation: (execute: () => Promise<unknown>) => Promise<unknown>;
+  executeMutation: ReturnType<typeof usePanelMutationGuard>['executeMutation'];
   resolveClusterName: (clusterId: string) => string | undefined;
 }
 
@@ -605,14 +607,16 @@ const buildDefaultActionHandlers = (
       }),
     onScaleToZero: () => setters.setScaleConfirmation({ object, replicas: 0 }),
     onResumeFromZero: () =>
-      setters.executeMutation(() =>
-        executeObjectAction({
-          object,
-          action: 'scale',
-          execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
-          onAfterAction,
-          resolveClusterName: setters.resolveClusterName,
-        })
+      setters.executeMutation(
+        () =>
+          executeObjectAction({
+            object,
+            action: 'scale',
+            execute: () => runObjectScale(actionTargetFor(object, 'scale'), 1),
+            onAfterAction,
+            resolveClusterName: setters.resolveClusterName,
+          }),
+        runningActionKey('scale', object)
       ),
     onDelete: () => setters.setDeleteTarget(object),
     onPortForward: () => {
@@ -741,18 +745,17 @@ export const useObjectActionController = ({
     error: null,
   });
   const mutations = usePanelMutationGuard(panelId, actionLoading);
-  const { executeMutation, isPending, onMutationChange: setNestedMutationInFlight } = mutations;
+  const { executeMutation, onMutationChange: setNestedMutationInFlight } = mutations;
+  const scalePending = useSyncExternalStore(mutations.subscribe, () =>
+    Boolean(scaleState.object && mutations.isPending(runningActionKey('scale', scaleState.object)))
+  );
   const runConfirmedAction = useCallback(
-    async (options: ActionExecutionOptions & { action: ConfirmedAction }): Promise<void> => {
-      const key = runningActionKey(options.action, options.object);
-      if (!isPending(key)) {
-        await executeObjectAction({
-          ...options,
-          execute: () => executeMutation(options.execute, key),
-        });
-      }
-    },
-    [executeMutation, isPending]
+    (options: ActionExecutionOptions & { action: ConfirmedAction }) =>
+      executeMutation(
+        () => executeObjectAction(options),
+        runningActionKey(options.action, options.object)
+      ),
+    [executeMutation]
   );
 
   const closeScale = useCallback(() => {
@@ -882,11 +885,16 @@ export const useObjectActionController = ({
       if (!object) {
         return;
       }
-      setScaleState((previous) => ({ ...previous, loading: true, error: null }));
       try {
-        await executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas));
-        onAfterAction?.(object, 'scale');
-        setScaleState({ object: null, value: 1, loading: false, error: null });
+        await executeMutation(
+          async () => {
+            setScaleState((previous) => ({ ...previous, loading: true, error: null }));
+            await runObjectScale(actionTargetFor(object, 'scale'), replicas);
+            onAfterAction?.(object, 'scale');
+            setScaleState({ object: null, value: 1, loading: false, error: null });
+          },
+          runningActionKey('scale', object)
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         setScaleState((previous) => ({ ...previous, loading: false, error: message }));
@@ -1016,6 +1024,7 @@ export const useObjectActionController = ({
           }
           value={scaleState.value}
           loading={scaleState.loading}
+          pending={scalePending}
           error={scaleState.error}
           onCancel={closeScale}
           onApply={confirmScale}
@@ -1060,6 +1069,7 @@ export const useObjectActionController = ({
       portForwardTarget,
       resolveClusterName,
       rollbackTarget,
+      scalePending,
       scaleState.error,
       scaleState.loading,
       scaleState.object,

@@ -64,6 +64,7 @@ export interface ClusterView {
  * are not part of it: the directory moves the panels it places in that view.
  */
 export interface ClusterViewSnapshot {
+    "tableRevision"?: number;
     "schemaVersion": number;
     "viewState": string;
 }
@@ -347,6 +348,7 @@ export interface WindowClosedEvent {
 }
 
 export interface WindowDescriptor {
+    "tableRevision"?: number;
     "windowName": string;
     "clusterId": string;
     "groupId": string;
@@ -415,6 +417,7 @@ export interface WorkspaceCloseRequestedEvent {
  * A flush in a different window must not invalidate this window's reply.
  */
 export interface WorkspaceCursor {
+    "tableRevision"?: number;
     "page": number;
     "sequence": number;
 }
@@ -430,6 +433,7 @@ export interface WorkspaceDescriptor {
  * leave other owners' state alone. Page and sequence fence a replaced writer.
  */
 export interface WorkspaceEdit {
+    "tableRevision"?: number;
     "globalTables"?: string;
     "page": number;
     "sequence": number;
@@ -459,6 +463,7 @@ export interface WorkspacePanel {
 }
 
 export interface WorkspaceRevision {
+    "tableRevision"?: number;
     "openedClusterId"?: string;
     "globalTables"?: string;
     "revision": number;

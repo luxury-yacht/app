@@ -183,6 +183,8 @@ it('freezes and flushes the source before handing off its local view state', asy
 
 it('waits for the source window’s debounced layout before handing the cluster to its peer', async () => {
   await start();
+  await act(async () => app.events.emit('settings:views-reset', 1));
+  await app.settle();
   const key = requireValue(
     buildGridTableStorageKey({
       clusterHash: await computeClusterHash(production.clusterId),
@@ -201,6 +203,7 @@ it('waits for the source window’s debounced layout before handing the cluster 
     await app.settle();
     expect(early).toBe(0);
     const [[, , handoff]] = app.backend.calls('AcceptClusterTabTransfer');
+    expect(handoff.tableRevision).toBe(1);
     expect(JSON.parse(handoff.viewState).tables[key].pageSize).toBe(75);
   } finally {
     unregister();
@@ -320,43 +323,79 @@ it('reveals a transferred tab hidden by Global and checkpoints it before acknowl
   });
 });
 
-it('waits for membership before restoring a newly transferred table layout and checkpoints it before acknowledgment', async () => {
-  await start({ openApi: false });
-  // The backend stages the incoming cluster after this renderer hydrated.
-  production = app.cluster({ name: 'dev', context: 'incoming' });
-  app.namespaces(production, ['payments']);
-  app.startScreen(production);
-  const key = requireValue(
-    buildGridTableStorageKey({
-      clusterHash: await computeClusterHash(production.clusterId),
-      viewId: 'namespace-pods',
-    }),
-    'table identity'
-  );
-  const tables = { [key]: { version: 3, pageSize: 75 } };
-  const admit = app.backend.hold('GetClusterWorkspaceStateForWindow');
-  await emit('cluster-tab-transfer:insert', {
-    request: targetRequest(),
-    snapshot: snapshot(tables),
-    groups: [],
-    targetAlreadyOpen: false,
-  });
-  const beforeAdmission = loadPersistedState(key);
-  const publish = app.backend.hold('ApplyWorkspaceCommand');
-  await act(async () => admit());
-  await app.settle();
-  const earlyAcknowledgments = app.backend.calls('AcknowledgeClusterTabTransfer').length;
-  await act(async () => publish());
-  await app.settle();
-  expect(beforeAdmission).toBeNull();
-  expect(earlyAcknowledgments).toBe(0);
-  expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([[app.windowName, 'move-1']]);
-  const entries = app.backend
-    .calls('ApplyWorkspaceCommand')
-    .flatMap(([, edit]) => edit.tables ?? [])
-    .find((item) => item.clusterId === production.clusterId)?.entries;
-  expect(JSON.parse(requireValue(entries, 'transferred table layout'))).toEqual(tables);
-});
+it.each(['normal', 'reset before insert', 'reset during admission'])(
+  'waits for membership and honors layout resets before acknowledging a transferred view (%s)',
+  async (timing) => {
+    await start({ openApi: false });
+    // The backend stages the incoming cluster after this renderer hydrated.
+    production = app.cluster({ name: 'dev', context: 'incoming' });
+    app.namespaces(production, ['payments']);
+    app.startScreen(production);
+    const key = requireValue(
+      buildGridTableStorageKey({
+        clusterHash: await computeClusterHash(production.clusterId),
+        viewId: 'namespace-pods',
+      }),
+      'table identity'
+    );
+    const tables = { [key]: { version: 3, pageSize: 75 } };
+    const admit = app.backend.hold('GetClusterWorkspaceStateForWindow');
+    const reset = async () => {
+      await act(async () => app.events.emit('settings:views-reset', 1));
+      await app.settle();
+    };
+    if (timing === 'reset before insert') {
+      await reset();
+    }
+    await emit('cluster-tab-transfer:insert', {
+      request: targetRequest(),
+      snapshot: snapshot(tables),
+      groups: [],
+      targetAlreadyOpen: false,
+    });
+    if (timing === 'reset during admission') {
+      await reset();
+    }
+    const beforeAdmission = loadPersistedState(key);
+    const publish = app.backend.hold('ApplyWorkspaceCommand');
+    await act(async () => admit());
+    await app.settle();
+    const earlyAcknowledgments = app.backend.calls('AcknowledgeClusterTabTransfer').length;
+    await act(async () => publish());
+    await app.settle();
+    expect(beforeAdmission).toBeNull();
+    expect(earlyAcknowledgments).toBe(0);
+    expect(app.backend.calls('AcknowledgeClusterTabTransfer')).toEqual([
+      [app.windowName, 'move-1'],
+    ]);
+    const checkpoints = app.backend
+      .calls('ApplyWorkspaceCommand')
+      .flatMap(([, edit]) => edit.tables ?? [])
+      .filter((item) => item.clusterId === production.clusterId);
+    if (timing === 'normal') {
+      expect(JSON.parse(requireValue(checkpoints[0], 'transferred table layout').entries)).toEqual(
+        tables
+      );
+    } else {
+      expect(loadPersistedState(key)).toBeNull();
+      for (const checkpoint of checkpoints) {
+        expect(JSON.parse(checkpoint.entries)[key]).toBeUndefined();
+      }
+      await act(async () => savePersistedState(key, { version: 3, pageSize: 100 }));
+      await app.settle();
+      const updated = app.backend
+        .calls('ApplyWorkspaceCommand')
+        .filter(([, edit]) => edit.tables)
+        .pop()?.[1];
+      expect(updated?.tableRevision).toBe(1);
+      const table = updated?.tables?.find((item) => item.clusterId === production.clusterId);
+      expect(JSON.parse(requireValue(table, 'post-reset layout').entries)[key]).toEqual({
+        version: 3,
+        pageSize: 100,
+      });
+    }
+  }
+);
 
 it('acknowledges once the directory-listed panels are mounted, without mounting them itself', async () => {
   await start({ openApi: false });

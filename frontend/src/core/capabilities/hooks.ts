@@ -22,6 +22,7 @@ import {
   getPermissionKey,
   getPermissionQueryDiagnosticsSnapshot,
   getUserPermissionMap,
+  queryPermissionChecks,
   subscribeDiagnostics,
   subscribeUserPermissions,
 } from './permissionStore';
@@ -94,6 +95,17 @@ export const useUserPermission = (
 const namedCapabilityKey = (descriptor: NormalizedCapabilityDescriptor): string =>
   JSON.stringify(descriptor);
 
+const descriptorPermissionKey = (descriptor: NormalizedCapabilityDescriptor): string =>
+  getPermissionKey(
+    descriptor.resourceKind,
+    descriptor.verb,
+    descriptor.namespace ?? null,
+    descriptor.subresource ?? null,
+    descriptor.clusterId ?? null,
+    descriptor.group ?? null,
+    descriptor.version ?? null
+  );
+
 // Missing cluster identity is a producer error; never send an unscoped query.
 const buildNamedPermissionPayload = (
   descriptors: NormalizedCapabilityDescriptor[]
@@ -128,7 +140,7 @@ const buildNamedPermissionPayload = (
  *
  * Descriptors with a `name` field are queried directly via the QueryPermissions
  * RPC and stored hook-locally. Descriptors without `name` are resolved from the
- * global permission map (populated by queryNamespacePermissions elsewhere).
+ * global permission map, normally filled by namespace and cluster prefetch.
  */
 export const useCapabilities = (
   descriptors: CapabilityDescriptor[],
@@ -153,6 +165,35 @@ export const useCapabilities = (
         .filter((descriptor) => descriptor.id && descriptor.verb && descriptor.resourceKind),
     [descriptors]
   );
+
+  // With namespace prefetch paused, ask only for the visible panel's missing
+  // checks. The permission map also loses these answers on an account change.
+  useEffect(() => {
+    if (!enabled || !options.foreground || autoRefresh) {
+      return;
+    }
+    const missing = normalizedDescriptors.flatMap((descriptor) => {
+      const { clusterId, name } = descriptor;
+      if (name || !clusterId || permissionMap.has(descriptorPermissionKey(descriptor))) {
+        return [];
+      }
+      if (
+        clusterLifecycle &&
+        !isClusterOperationalState(clusterLifecycle.getClusterState(clusterId))
+      ) {
+        return [];
+      }
+      return [{ ...descriptor, clusterId }];
+    });
+    queryPermissionChecks(missing);
+  }, [
+    autoRefresh,
+    clusterLifecycle,
+    enabled,
+    normalizedDescriptors,
+    options.foreground,
+    permissionMap,
+  ]);
 
   // Partition descriptors: named ones need a direct RPC, unnamed use the global map.
   const namedDescriptors = useMemo(
@@ -336,16 +377,10 @@ export const useCapabilities = (
         return;
       }
 
-      const permissionKey = getPermissionKey(
-        descriptor.resourceKind,
-        descriptor.verb,
-        descriptor.namespace ?? null,
-        descriptor.subresource ?? null,
-        descriptor.clusterId ?? null,
-        descriptor.group ?? null,
-        descriptor.version ?? null
+      map.set(
+        descriptor.id,
+        capabilityStateFromPermission(permissionMap.get(descriptorPermissionKey(descriptor)))
       );
-      map.set(descriptor.id, capabilityStateFromPermission(permissionMap.get(permissionKey)));
     });
 
     return map;

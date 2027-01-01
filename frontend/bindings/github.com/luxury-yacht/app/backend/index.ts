@@ -103,6 +103,7 @@ export type {
     ShellSessionInfo,
     ShellSessionRequest,
     ShellStatusEvent,
+    TableLayoutReset,
     Theme,
     ThemeClusterPatternValidationResult,
     UpdateAppPreferencesRequest,

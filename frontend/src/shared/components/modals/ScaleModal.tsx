@@ -24,6 +24,8 @@ interface ScaleModalProps {
   clusterName?: string;
   value: number;
   loading?: boolean;
+  /** A reopened draft remains editable while another scale request is running. */
+  pending?: boolean;
   error?: string | null;
   onCancel: () => void;
   onApply: () => void;
@@ -164,6 +166,7 @@ const ScaleModal = ({
   clusterName,
   value,
   loading = false,
+  pending = false,
   error,
   onCancel,
   onApply,
@@ -174,9 +177,11 @@ const ScaleModal = ({
   const elementIdPrefix = useId();
   const replicaText = useReplicaText(value, onValueChange);
   const unchanged = useValueUnchangedSinceOpen(isOpen, value) && !allowUnchanged;
-  const cannotApply = loading || unchanged || replicaText.isEmpty;
   // A typed zero and the shortcut both need the same confirmation.
-  const apply = value === 0 && onScaleToZero ? onScaleToZero : onApply;
+  const confirmZero = value === 0 ? onScaleToZero : undefined;
+  const apply = confirmZero ?? onApply;
+  const busy = loading || (pending && !confirmZero);
+  const cannotApply = busy || unchanged || replicaText.isEmpty;
 
   const modalRef = useRef<HTMLDivElement>(null);
 
@@ -247,7 +252,7 @@ const ScaleModal = ({
           </button>
         )}
         <button type="button" className="button warning" onClick={apply} disabled={cannotApply}>
-          {loading ? 'Scaling…' : 'Scale'}
+          {busy ? 'Scaling…' : 'Scale'}
         </button>
       </div>
     </ModalSurface>

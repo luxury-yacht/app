@@ -90,11 +90,13 @@ handling of a denial:
 - A Helm release names no API resource. It is checked as its storage (core/v1 Secrets
   in the release namespace), and a mutation checks the storage verbs it writes. A
   release delete also accepts delete on ConfigMaps.
-- `useCapabilities` queries only descriptors with a `name`. Any other needs its check in
-  a static spec list **and** a consumer that queries that namespace with the list
-  (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
-  hidden. The object panel queries its object's namespace. A node's panel also queries the
-  debug-pod namespace, and the Pods tab queries each visible pod's.
+- `useCapabilities` queries named descriptors directly. The shared permission map answers
+  unnamed descriptors. While auto-refresh is paused, a visible panel asks for its missing
+  checks on demand through `queryPermissionChecks`, just as menus do. For background
+  refresh, each check needs a static spec list and a consumer that queries that namespace
+  with the list (`queryNamespacesPermissions`). The object panel queries its object's
+  namespace. A node's panel also queries the debug-pod namespace, and the Pods tab queries
+  each visible pod's.
   On a permission change, discard named answers for that cluster immediately.
   A kind-wide answer cannot stand in for a pending named check.
 - Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
@@ -117,9 +119,10 @@ handling of a denial:
   The panel supplies only lifecycle callbacks and the Node cordon and drain openers. Rejected
   for its menu: a panel-local action reducer, a prop per action through `DetailsTab`, and
   copies of the controller's dialogs.
-- A window shares pending confirmations between its tables and panels.
-  Reopening the same action on the same cluster and object cannot submit it
-  twice. Only the panel that started the action blocks disposal. Scale
+- A window shares pending confirmations between its tables and panels. The mutation
+  guard admits one request at a time for the same confirmed action, cluster and object.
+  Every route to scale shares that guard, including Resume from 0 and each object in a batch.
+  Only the panel that started the action blocks disposal. Scale
   identifies the target cluster. Setting replicas to zero by any input
   route requires the same confirmation as the Scale to 0 shortcut.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none

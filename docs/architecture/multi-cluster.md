@@ -40,6 +40,9 @@ operations, permissions, and object actions for one cluster never affect another
 - A selection's text is `path:context`, made the same way by
   `kubeconfigSelection.String` and `kubeconfigSelectionText`. Never trim, split,
   or display it.
+- Desktop and headless `ApplyClusterWorkspace` commands require an explicit
+  context for every tab. Restore accepts an older path-only entry only when
+  the file contains exactly one context and it has a name.
 - Refresh scopes start with one `clusterId|` and are built and decoded only by
   the scope codec ([refresh-system.md](refresh-system.md#scope-and-identity)).
 

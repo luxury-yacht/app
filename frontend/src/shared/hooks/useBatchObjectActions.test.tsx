@@ -392,6 +392,34 @@ describe('useBatchObjectActions', () => {
     );
   });
 
+  it('skips only the workload still scaling in an unmounted table and allows retry after it settles', async () => {
+    const { clusterId } = devCluster();
+    const a = makeRow(clusterId, 'Deployment', 'apps', 'a', { hpaManaged: false });
+    const b = makeRow(clusterId, 'Deployment', 'apps', 'b', { hpaManaged: false });
+    const scaleSelection = async (count: number) => {
+      await selectAllRows();
+      await click(batchAction(`Scale ${count}`));
+      await click(
+        requireValue(document.body.querySelector('.scale-modal-footer .warning'), 'Scale')
+      );
+      await click(modalButton(`Scale ${count}`));
+    };
+    app.backend.answer('RunObjectAction', () => ({}));
+    const finish = app.backend.hold('RunObjectAction');
+    await mount(<BatchTable key="original" rows={[a]} />);
+    await scaleSelection(1);
+
+    app.backend.answer('RunObjectAction', () => ({}));
+    await view.show(<BatchTable key="replacement" rows={[a, b]} />);
+    await scaleSelection(2);
+    expect(actionCalls().map((request) => request.target.name)).toEqual(['a', 'b']);
+    expect(selectedRowNames()).toEqual(['a']);
+    await act(async () => finish());
+    await app.settle();
+    await click(modalButton('Retry 1'));
+    expect(actionCalls().map((request) => request.target.name)).toEqual(['a', 'b', 'a']);
+  });
+
   it('cannot run twice while a batch is in flight', async () => {
     const { clusterId } = devCluster();
     app.backend.answer('RunObjectAction', () => ({}));

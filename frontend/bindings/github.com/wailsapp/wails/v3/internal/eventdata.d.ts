@@ -81,7 +81,7 @@ declare module "@wailsio/runtime" {
             "settings:cost-providers-changed": void;
             "settings:factory-reset": void;
             "settings:preferences-changed": void;
-            "settings:views-reset": string;
+            "settings:views-reset": number;
             "toggle-app-logs-panel": void;
             "toggle-diagnostics": void;
             "toggle-object-diff": void;

@@ -192,6 +192,23 @@ func TestSnapshotEndpointPropagatesCorrelationIDAsOperation(t *testing.T) {
 	}
 }
 
+func TestFiniteManualReadBypassesTheQueryCacheOnlyWhenRequested(t *testing.T) {
+	svc := &fakeSnapshotService{snapshot: &refresh.Snapshot{Version: 1}}
+	mux := http.NewServeMux()
+	api.NewServer(svc, nil, nil, nil).Register(mux)
+	for _, tc := range []struct {
+		query string
+		fresh bool
+	}{{"&fresh=true", true}, {"", false}} {
+		req := httptest.NewRequest(http.MethodGet, "/snapshots/nodes?scope=cluster-a|"+tc.query, nil)
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || refresh.HasCacheBypass(svc.context) != tc.fresh {
+			t.Fatalf("read %q returned %d with cache bypass %t", tc.query, rr.Code, refresh.HasCacheBypass(svc.context))
+		}
+	}
+}
+
 func TestSnapshotEndpointUsesSourceVersionForETagAndNotModified(t *testing.T) {
 	svc := &fakeSnapshotService{snapshot: &refresh.Snapshot{
 		Version:       1,

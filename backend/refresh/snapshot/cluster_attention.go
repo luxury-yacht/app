@@ -157,13 +157,9 @@ func (b *ClusterAttentionBuilder) Build(ctx context.Context, scope string) (*ref
 		resolved = resolveTypedSnapshotPageViaStore(query.Request.Table, rows, query, adapter, querySchema, pageConfig)
 	}
 
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	}
 	return &refresh.Snapshot{
 		Domain:  clusterAttentionDomainName,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: revision,
 		Payload: ClusterAttentionSnapshot{
 			ClusterMeta:           meta,

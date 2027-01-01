@@ -88,6 +88,10 @@ func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestContext := applog.ContextWithOperationID(r.Context(), correlationID)
+	// A finite replacement for WATCH fresh must also retire older query builds.
+	if r.URL.Query().Get("fresh") == "true" {
+		requestContext = refresh.WithCacheBypass(requestContext)
+	}
 	ctx, cancel := context.WithCancel(livequery.WithReadTimeout(requestContext, domainName))
 	defer cancel()
 

@@ -591,33 +591,44 @@ describe('useTypedResourceQuery', () => {
     expect(current().error).toBeNull();
   });
 
-  it('lets Refresh Now retry the exact denied page without retaining its rows or paging controls', async () => {
-    await start();
-    answerPage = () => page(['private'], { continue: 'next', total: 2 });
-    await view.show(<QueryProbe pageLimit={1} />);
-    app.snapshots.respond(({ domain }) =>
-      domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
-    );
-    await run(() => current().loadMore());
-    takeReadFailures();
-    const denied = lastRead();
-    expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
-    expect(rowNames()).toEqual([]);
-    expect(current().continueToken).toBeNull();
-    expect(current().hasPrevious).toBe(false);
-    const before = readsOf().length;
-    app.snapshots.respond(null);
-    answerPage = () => page(['allowed'], { total: 2, previous: 'first' });
-    await act(async () => {
-      await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
-    });
-    await app.settle();
-    expect(readsOf().slice(before)).toEqual([denied]);
-    expect(current().error).toBeNull();
-    expect(rowNames()).toEqual(['allowed']);
-    expect(current().pageIndex).toBe(2);
-    expect(current().hasPrevious).toBe(true);
-  });
+  it.each(['connected', 'disconnected'])(
+    'lets Refresh Now retry the exact denied page without retaining its rows or paging controls while %s',
+    async (connection) => {
+      await start();
+      answerPage = () => page(['private'], { continue: 'next', total: 2 });
+      await view.show(<QueryProbe pageLimit={1} />);
+      if (connection === 'disconnected') {
+        vi.useFakeTimers();
+        await run(() => app.streams.disconnect({ stayOffline: true }));
+      }
+      app.snapshots.respond(({ domain }) =>
+        domain === 'pods' ? statusResponse(makeErrorStatus('Forbidden')) : undefined
+      );
+      await run(() => current().loadMore());
+      takeReadFailures();
+      const denied = lastRead();
+      expect(current().error).toMatchObject({ status: { reason: 'Forbidden' } });
+      expect(rowNames()).toEqual([]);
+      expect(current().continueToken).toBeNull();
+      expect(current().hasPrevious).toBe(false);
+      const before = readsOf().length;
+      app.snapshots.respond(null);
+      answerPage = () => page(['allowed'], { total: 2, previous: 'first' });
+      if (connection === 'disconnected') {
+        await act(async () => vi.advanceTimersByTimeAsync(10_000));
+        expect(readsOf()).toHaveLength(before);
+      }
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(readsOf().slice(before)).toEqual([denied]);
+      expect(current().error).toBeNull();
+      expect(rowNames()).toEqual(['allowed']);
+      expect(current().pageIndex).toBe(2);
+      expect(current().hasPrevious).toBe(true);
+    }
+  );
 
   it.each(['signal', 'focus'])(
     'a fresh %s can recover a denial without an empty-table frame',

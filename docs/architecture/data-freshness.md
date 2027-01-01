@@ -158,8 +158,12 @@ Payload and presentation: [resource-metrics.md](resource-metrics.md).
   its position. A change to cluster access invalidates the address too.
 - A failure notifies once per scope until it clears. Reselecting the scope does not
   notify again.
-- A newly opened page waiting on a disconnected stream shows the interruption
-  until its first answer. A disconnect preserves retained data and access errors.
+- During a resource stream outage, a new page, an interrupted first read and
+  Refresh Now use finite reads immediately. An already displayed page waits
+  one domain interval for reconnection. A prolonged outage repeats the finite
+  read one interval after each completion while the page remains leased and
+  active. A partial catalog retries after one second. A finite failure keeps
+  retained rows visible with the error. Permission denials stay settled.
 
 ## Change checklist
 

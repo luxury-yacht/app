@@ -1,6 +1,7 @@
 import { statusError } from '@utils/errorStatus';
 import { eventBus } from '@/core/events';
 import { parseRefreshSnapshotValue, type Snapshot } from '../client';
+import { getRefreshDomainDescriptor } from '../domainRegistry';
 import { parseRefreshScope } from '../scopeSelector';
 import type { ResourceStreamServerMessage } from '../types';
 import { ResourceStreamConnection } from './resourceStreamConnection';
@@ -13,16 +14,28 @@ export type ResourceStreamTelemetrySummary = {
 };
 
 export type QueryDelivery =
-  | { snapshot: Snapshot<unknown> }
-  | { error: unknown; correlationId?: string }
-  | { pending: true }
-  | { disconnected: string };
+  { snapshot: Snapshot<unknown> } | { error: unknown; correlationId?: string } | { pending: true };
 
 type Receiver = (domain: DoorbellDomain, scope: string, answer: QueryDelivery) => void;
+type DisconnectedReader = (
+  domain: DoorbellDomain,
+  scope: string,
+  options: { signal: AbortSignal; fresh: boolean; correlationId?: string }
+) => Promise<'denied' | 'settled' | 'warming'>;
 type InputListener = (source?: string, version?: string) => void;
 type LiveQuery = { phase: 'live'; queryId: string; sequence: bigint; missedChanges: boolean };
+type DisconnectedQuery = {
+  phase: 'disconnected';
+  reason: string;
+  controller: AbortController;
+  answered: boolean;
+};
 type QueryState =
-  LiveQuery | { phase: 'queued'; reason?: string } | { phase: 'fenced' } | { phase: 'rejected' };
+  | LiveQuery
+  | DisconnectedQuery
+  | { phase: 'queued'; reason?: string }
+  | { phase: 'fenced' }
+  | { phase: 'rejected' };
 
 type StreamHealth = {
   domain: DoorbellDomain;
@@ -82,6 +95,7 @@ export class ResourceStreamManager {
   private nextID = 0;
   private readonly telemetry = new Map<string, ResourceStreamTelemetrySummary>();
   private receiver?: Receiver;
+  private readDisconnected?: DisconnectedReader;
 
   constructor() {
     eventBus.on('refresh:cluster-pruned', ({ clusterId }) => this.clear(clusterId));
@@ -89,8 +103,9 @@ export class ResourceStreamManager {
     eventBus.on('view:reset', () => this.clear());
   }
 
-  onResult(receive: Receiver) {
+  onResult(receive: Receiver, readDisconnected?: DisconnectedReader) {
     this.receiver = receive;
+    this.readDisconnected = readDisconnected;
   }
 
   getTelemetrySummaryByClusterDomain() {
@@ -207,7 +222,7 @@ export class ResourceStreamManager {
       missedChanges: Boolean(reason && watch.inputs),
     };
     watch.timer = window.setTimeout(
-      () => this.retry(watch, 'subscription timeout'),
+      () => this.retry(watch, 'subscription timeout', true),
       ACK_TIMEOUT_MS
     );
     const { domain, scope, clusterId, correlationId } = watch;
@@ -233,17 +248,26 @@ export class ResourceStreamManager {
     clearTimeout(watch.timer);
     const { state, domain, scope, clusterId } = watch;
     watch.state = next;
+    if (state.phase === 'disconnected') {
+      state.controller.abort();
+    }
     if (this.connected && state.phase === 'live') {
       this.connection?.send({ type: 'CANCEL', domain, scope, clusterId, queryId: state.queryId });
     }
   }
 
-  private retry(watch: Watch, reason: string) {
+  private retry(watch: Watch, reason: string, missedAck = false) {
     if (watch.state.phase !== 'live') {
       return;
     }
     this.retire(watch, { phase: 'queued', reason });
     if (this.connected) {
+      // Wails retries some failed polls silently. A missing ACK can be the
+      // only sign that this query needs a finite read before resubscribing.
+      if (missedAck && !watch.inputs && this.readDisconnected) {
+        this.reportDisconnection(watch, reason);
+        return;
+      }
       watch.timer = window.setTimeout(() => this.subscribe(watch), RETRY_MS);
       this.report(watch, 'unhealthy', reason);
     }
@@ -264,8 +288,15 @@ export class ResourceStreamManager {
     this.connected = true;
     this.connectionFailure = undefined;
     for (const watch of this.watches.values()) {
-      this.subscribe(watch);
+      this.resume(watch);
     }
+  }
+
+  private resume(watch: Watch) {
+    if (watch.state.phase === 'disconnected') {
+      this.retire(watch, { phase: 'queued', reason: watch.state.reason });
+    }
+    this.subscribe(watch);
   }
 
   handleConnectionError(message: string) {
@@ -282,15 +313,59 @@ export class ResourceStreamManager {
     }
   }
 
-  private reportDisconnection(watch: Watch) {
-    const message = this.connectionFailure;
+  private reportDisconnection(watch: Watch, message = this.connectionFailure) {
     if (!message || watch.inputs) {
       return;
     }
     this.report(watch, 'unhealthy', message);
-    // Keep the waiters and any manual rebuild intact for reconnection.
-    if (watch.lastDeliveryAt === undefined) {
-      this.receiver?.(watch.domain, watch.scope, { disconnected: message });
+    const read = this.readDisconnected;
+    if (!read) {
+      return;
+    }
+    // An interrupted first or manual read still owes its caller an answer.
+    // A painted page can wait one interval for a normal quick reconnect.
+    const query: DisconnectedQuery = {
+      phase: 'disconnected',
+      reason: message,
+      controller: new AbortController(),
+      answered:
+        !this.connected &&
+        watch.lastDeliveryAt !== undefined &&
+        !watch.fresh &&
+        !watch.waiters.size,
+    };
+    watch.state = query;
+    const interval = getRefreshDomainDescriptor(watch.domain).timing.interval;
+    const refresh = async () => {
+      if (this.connected && query.answered) {
+        this.resume(watch);
+        return;
+      }
+      const result = await read(watch.domain, watch.scope, {
+        signal: query.controller.signal,
+        fresh: watch.fresh,
+        correlationId: watch.correlationId,
+      });
+      if (watch.state !== query) {
+        return;
+      }
+      query.answered = true;
+      watch.correlationId = undefined;
+      watch.fresh = false;
+      if (result === 'denied') {
+        this.retire(watch, { phase: 'rejected' });
+      } else {
+        watch.timer = window.setTimeout(
+          refresh,
+          this.connected || result === 'warming' ? RETRY_MS : interval
+        );
+      }
+      this.settle(watch);
+    };
+    if (query.answered) {
+      watch.timer = window.setTimeout(refresh, interval);
+    } else {
+      void refresh();
     }
   }
 
@@ -385,10 +460,7 @@ export class ResourceStreamManager {
     }
     let snapshot: Snapshot<unknown>;
     try {
-      snapshot = parseRefreshSnapshotValue(message.result, watch.domain);
-      if (snapshot.scope !== watch.scope) {
-        throw new Error('Query received a different scope');
-      }
+      snapshot = parseRefreshSnapshotValue(message.result, watch.domain, watch.scope);
     } catch (error) {
       this.retry(watch, 'invalid query result');
       this.deliver(watch, { error, correlationId });
@@ -420,6 +492,9 @@ export class ResourceStreamManager {
       return Promise.resolve();
     }
     if (watch.state.phase === 'live' && watch.state.sequence > 0n) {
+      return Promise.resolve();
+    }
+    if (watch.state.phase === 'disconnected' && watch.state.answered) {
       return Promise.resolve();
     }
     return new Promise<void>((resolve) => {

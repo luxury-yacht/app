@@ -184,13 +184,9 @@ func (o typedTableListOracle[T]) Build(ctx context.Context, scope string) (*refr
 			typedTableQueryResourceIssues(ctx, spec.domain, query, sources),
 		),
 	)
-	snapshotScope := refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	if spec.scopeRequiredErr == "" && !query.Enabled {
-		snapshotScope = ""
-	}
 	return &refresh.Snapshot{
 		Domain:  spec.domain,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: version,
 		Payload: spec.payload(meta, resolved.Envelope, resolved.Rows),
 		Stats:   resolved.Stats,

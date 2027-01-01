@@ -148,10 +148,12 @@ func TestWorkspaceNeverSubstitutesAnotherClusterForAnUnnamedContext(t *testing.T
 		{Path: "/tmp/unnamed", Context: "", Invalid: true},
 		{Path: "/tmp/team:a", Context: "dev"},
 		{Path: "/tmp/other", Context: "dev"},
+		{Path: "/tmp/multiple", Context: "dev"},
+		{Path: "/tmp/multiple", Context: "prod"},
 	}
 	// A saved unnamed context could be just the path. An explicit empty
 	// context must also fail if the file has since been fixed.
-	invalid := []string{"/tmp/mixed", "/tmp/unnamed", "/tmp/other:", "/tmp/team:a\x00"}
+	invalid := []string{"/tmp/mixed", "/tmp/unnamed", "/tmp/other:", "/tmp/team:a\x00", "/tmp/multiple"}
 	app.Preferences.appSettings = getDefaultAppSettings()
 	app.Preferences.SetSelectedKubeconfigsSnapshot(append(invalid, "/tmp/other"))
 	app.Workspace.restoreKubeconfigSelection()

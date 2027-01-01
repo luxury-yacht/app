@@ -12,27 +12,29 @@ import (
 // A workspace edit is the complete change from one gesture. Absent fields
 // leave other owners' state alone. Page and sequence fence a replaced writer.
 type WorkspaceEdit struct {
-	GlobalTables string            `json:"globalTables,omitempty"`
-	Page         int64             `json:"page"`
-	Sequence     int64             `json:"sequence"`
-	Views        *WorkspaceViews   `json:"views,omitempty"`
-	Docked       *[]WorkspaceGroup `json:"docked,omitempty"`
-	Order        []string          `json:"order,omitempty"`
-	Tables       []WorkspaceTables `json:"tables,omitempty"`
+	TableRevision uint64            `json:"tableRevision,omitempty"`
+	GlobalTables  string            `json:"globalTables,omitempty"`
+	Page          int64             `json:"page"`
+	Sequence      int64             `json:"sequence"`
+	Views         *WorkspaceViews   `json:"views,omitempty"`
+	Docked        *[]WorkspaceGroup `json:"docked,omitempty"`
+	Order         []string          `json:"order,omitempty"`
+	Tables        []WorkspaceTables `json:"tables,omitempty"`
 }
 
 // A capture is valid until the same window changes page or publishes a later edit.
 // A flush in a different window must not invalidate this window's reply.
 type WorkspaceCursor struct {
-	Page     int64 `json:"page"`
-	Sequence int64 `json:"sequence"`
+	TableRevision uint64 `json:"tableRevision,omitempty"`
+	Page          int64  `json:"page"`
+	Sequence      int64  `json:"sequence"`
 }
 
 func (d *WorkspaceDirectory) WorkspaceCursor(name string) WorkspaceCursor {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if w := d.windows[name]; w != nil {
-		return WorkspaceCursor{Page: w.page, Sequence: w.sequence}
+		return WorkspaceCursor{Page: w.page, Sequence: w.sequence, TableRevision: d.tableRevision}
 	}
 	return WorkspaceCursor{}
 }
@@ -44,6 +46,7 @@ type WorkspaceTables struct {
 }
 
 type WorkspaceRevision struct {
+	TableRevision   uint64            `json:"tableRevision,omitempty"`
 	OpenedClusterID string            `json:"openedClusterId,omitempty"`
 	GlobalTables    string            `json:"globalTables,omitempty"`
 	Revision        uint64            `json:"revision"`
@@ -67,6 +70,29 @@ type workspaceWindow struct {
 // A named switch compares panel placement only (including cluster removal).
 // The renderer also observes changes to membership and navigation.
 func (d *WorkspaceDirectory) currentRevisionLocked() uint64 { return d.revision + d.viewRevision }
+
+func (d *WorkspaceDirectory) TableRevision() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tableRevision
+}
+
+// ResetTableLayouts invalidates prior captures and table writes without retiring
+// the page or its routes. Explicit empty layouts also survive a reload after a
+// peer saves new shared defaults.
+func (d *WorkspaceDirectory) ResetTableLayouts() uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tableRevision++
+	d.viewRevision++
+	for _, w := range d.windows {
+		w.globalTables = "{}"
+		for _, id := range w.clusters {
+			w.tables[id] = "{}"
+		}
+	}
+	return d.tableRevision
+}
 
 func (d *WorkspaceDirectory) windowLocked(name string) *workspaceWindow {
 	if d.windows == nil {
@@ -214,7 +240,7 @@ func (d *WorkspaceDirectory) forgetWindowLocked(name string) {
 func (d *WorkspaceDirectory) WorkspaceWindow(name string) WorkspaceRevision {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	state := WorkspaceRevision{Revision: d.currentRevisionLocked(), ClusterIDs: []string{}, Panels: []WorkspacePanel{}}
+	state := WorkspaceRevision{Revision: d.currentRevisionLocked(), TableRevision: d.tableRevision, ClusterIDs: []string{}, Panels: []WorkspacePanel{}}
 	w := d.windows[name]
 	if w == nil {
 		return state
@@ -242,8 +268,11 @@ func (d *WorkspaceDirectory) WorkspaceWindow(name string) WorkspaceRevision {
 	return state
 }
 
-func (w *workspaceWindow) validate(edit WorkspaceEdit) error {
+func (w *workspaceWindow) validate(edit WorkspaceEdit, tableRevision uint64) error {
 	if w == nil || edit.Page <= 0 || edit.Page != w.page || edit.Sequence <= w.sequence {
+		return ErrStaleWorkspaceEdit
+	}
+	if (edit.GlobalTables != "" || len(edit.Tables) != 0) && edit.TableRevision != tableRevision {
 		return ErrStaleWorkspaceEdit
 	}
 	if edit.Views != nil {
@@ -324,7 +353,7 @@ func (d *WorkspaceDirectory) ApplyWorkspaceCommand(name string, edit WorkspaceEd
 		return 0, err
 	}
 	w := d.windows[name]
-	if err := w.validate(edit); err != nil {
+	if err := w.validate(edit, d.tableRevision); err != nil {
 		return 0, err
 	}
 	if edit.Docked != nil {

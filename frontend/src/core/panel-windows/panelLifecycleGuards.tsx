@@ -85,7 +85,10 @@ export class PanelLifecycleGuardRegistry {
   readonly #mutations = new Map<string, { panelId: string | null; guard: PanelGuard }>();
   hasMutation = (key: string): boolean => this.#mutations.has(key);
 
-  registerMutation(key: string, panelId: string | null, guard: PanelGuard): () => void {
+  registerMutation(key: string, panelId: string | null, guard: PanelGuard): (() => void) | null {
+    if (this.#mutations.has(key)) {
+      return null;
+    }
     this.#mutations.set(key, { panelId, guard });
     this.#notify();
     return () => {

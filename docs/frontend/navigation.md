@@ -22,9 +22,10 @@ in `frontend/src/modules/global`.
 - Table layout changes use the existing persistence codec and hashed cluster
   keys. A restored window can keep its own overrides while another window
   changes the shared defaults. Global tables have their own owner identities.
-  Reset All Views clears overrides in every open window. Subscribe before
-  restoring layouts so a late read or checkpoint cannot bring them back.
-  Publish the cleared layouts once the window knows which clusters it owns.
+  Reset All Views clears shared defaults and all open windows' overrides in
+  the backend. Subscribe before restoring layouts. Apply each reset revision
+  once, even if its event and command reply arrive in reverse order. Drop
+  layouts from older page and transfer snapshots while keeping their routes.
 - Flush before handing off a tab or capturing a named workspace. Capture
   every tab from one route revision. Keep hover, drag previews, keyboard
   focus and other gestures local to the renderer.

@@ -113,16 +113,9 @@ func buildTypedTableSnapshot[T any](
 		),
 	)
 
-	// A namespace-scoped snapshot always publishes its full request scope. For a
-	// cluster-scoped domain the window snapshot is the canonical unscoped refresh
-	// payload; only the query page publishes the request scope.
-	snapshotScope := refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	if spec.scopeRequiredErr == "" && !query.Enabled {
-		snapshotScope = ""
-	}
 	return &refresh.Snapshot{
 		Domain:  spec.domain,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: maintained.snapshotVersion(),
 		Payload: spec.payload(meta, resolved.Envelope, resolved.Rows),
 		Stats:   resolved.Stats,

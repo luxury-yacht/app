@@ -17,6 +17,7 @@ type ClusterTabTransferRequest struct {
 // ClusterViewSnapshot is the source view's navigation state. Its docked panels
 // are not part of it: the directory moves the panels it places in that view.
 type ClusterViewSnapshot struct {
+	TableRevision uint64 `json:"tableRevision,omitempty"`
 	SchemaVersion int    `json:"schemaVersion"`
 	ViewState     string `json:"viewState"`
 }

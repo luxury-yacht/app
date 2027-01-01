@@ -538,15 +538,36 @@ describe('useBrowseCatalog loading and scope switches', () => {
     expect(names()).toEqual(['new']);
   });
 
-  it('recovers on the visible page after losing the connection during navigation', async () => {
+  it('finishes Next over a finite read when the stream disconnects mid-navigation', async () => {
     vi.useFakeTimers();
     catalog.items = ['a', 'b', 'c'].map((name) => item(name));
     await show();
     catalog.hold = (query) => query.has('continue');
     await run(() => catalogNow().handleLoadMore());
+    catalog.hold = null;
+    await run(() => app.streams.disconnect({ stayOffline: true }));
+    expect(names()).toEqual(['c']);
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(catalogNow().error).toBeNull();
+    expect(catalogNow().isRequestingMore).toBe(false);
+    await releaseHeld();
+    expect(catalogNow().pageIndex).toBe(2);
+  });
+
+  it('recovers on the visible page if the finite read also fails during navigation', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c'].map((name) => item(name));
+    await show();
+    catalog.hold = (query) => query.has('continue');
+    await run(() => catalogNow().handleLoadMore());
+    catalog.hold = null;
+    catalog.override = (query) =>
+      query.has('continue') ? makeErrorStatus('InternalError') : undefined;
     await run(() => app.streams.disconnect());
+    expect(app.errors.take((record) => record.context?.domain === 'catalog')).toHaveLength(1);
     expect(catalogNow().error).toBeTruthy();
     expect(catalogNow().isRequestingMore).toBe(false);
+    catalog.override = null;
     await releaseHeld();
     catalog.items[0] = item('new');
     await act(async () => vi.advanceTimersByTimeAsync(6_000));

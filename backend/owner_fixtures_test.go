@@ -7,6 +7,7 @@ import (
 	"github.com/luxury-yacht/app/backend/internal/preferenceschema"
 	"github.com/luxury-yacht/app/backend/nodemaintenance"
 	"github.com/luxury-yacht/app/backend/resources/common"
+	"github.com/luxury-yacht/app/internal/panelwindow"
 	sentryreporting "github.com/luxury-yacht/app/internal/sentry"
 )
 
@@ -210,6 +211,10 @@ func newWorkspaceCoordinatorTestFixture(t testing.TB, reporters ...sentryreporti
 	}
 }
 
+func newTestUIStateStore() *UIStateStore {
+	return NewUIStateStore(panelwindow.NewWorkspaceDirectory(), func(uint64) {})
+}
+
 type persistenceTestFixture struct {
 	Favorites *FavoritesService
 	UIState   *UIStateStore
@@ -218,7 +223,7 @@ type persistenceTestFixture struct {
 func newPersistenceTestFixture() *persistenceTestFixture {
 	return &persistenceTestFixture{
 		Favorites: NewFavoritesService(),
-		UIState:   NewUIStateStore(),
+		UIState:   newTestUIStateStore(),
 	}
 }
 
@@ -264,7 +269,9 @@ func newSettingsEffectsTestFixture(t testing.TB, reporters ...sentryreporting.Re
 		fixture.AppLogs.Logger(), ApplicationUpdateOptions{},
 	)
 	favorites := NewFavoritesService()
-	uiState := NewUIStateStore()
+	uiState := NewUIStateStore(fixture.Workspace.PanelWorkspaceDirectory(), func(revision uint64) {
+		fixture.signals.emitEvent(viewsResetEventName, revision)
+	})
 	staticState := newStaticAppStateCleaner("luxury-yacht")
 	dataManagement := NewDataManagementCoordinator(DataManagementDependencies{
 		Preferences: fixture.Preferences, Favorites: favorites, UIState: uiState,

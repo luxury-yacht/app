@@ -111,6 +111,7 @@ it('captures the addressed app window and its docked panel through the native re
   await start();
   app.backend.answer('SubmitNamedWorkspaceCapture', () => undefined);
   await act(async () => {
+    app.events.emit('settings:views-reset', 2);
     app.events.emit('named-workspace:capture', { id: 'other', windowName: 'another-window' });
     app.events.emit('named-workspace:capture', { id: 'current', windowName: app.windowName });
   });
@@ -121,7 +122,7 @@ it('captures the addressed app window and its docked panel through the native re
   const edits = app.backend.calls('ApplyWorkspaceCommand');
   const lastEdit = edits[edits.length - 1]?.[1];
   expect(lastEdit).toBeDefined();
-  expect(cursor).toEqual({ page: lastEdit?.page, sequence: lastEdit?.sequence });
+  expect(cursor).toEqual({ page: lastEdit?.page, sequence: lastEdit?.sequence, tableRevision: 2 });
   expect(window).toBe(app.windowName);
   expect(id).toBe('current');
   expect(captured).toMatchObject({

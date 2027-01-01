@@ -44,11 +44,17 @@ export function usePanelMutationGuard(panelId: string | null, externalLoading = 
       }
     };
   }, [register]);
+  // Admission is synchronous. A stale dialog or a second click must never
+  // replace another action's guard, even before React renders its busy state.
   const executeMutation = useCallback(
-    async <T>(execute: () => Promise<T>, key?: string): Promise<T> => {
+    async (execute: () => Promise<unknown>, key?: string): Promise<boolean> => {
       const release = register(key);
+      if (release === null) {
+        return false;
+      }
       try {
-        return await execute();
+        await execute();
+        return true;
       } finally {
         release?.();
       }

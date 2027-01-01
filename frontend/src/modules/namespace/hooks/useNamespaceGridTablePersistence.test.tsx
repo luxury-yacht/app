@@ -173,7 +173,7 @@ describe('useNamespaceGridTablePersistence', () => {
       },
     });
 
-    app.backend.answer('ClearGridTablePersistence', () => 1);
+    app.backend.answer('ClearGridTablePersistence', () => ({ revision: 1, removed: 1 }));
     await act(async () => {
       await clearAllGridTableState();
     });

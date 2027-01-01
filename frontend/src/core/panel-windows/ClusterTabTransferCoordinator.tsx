@@ -4,7 +4,11 @@ import { getWindowIdentity } from '@/core/desktop-runtime';
 import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { getClusterTabOrder, setClusterTabOrder } from '@/core/persistence/clusterTabOrder';
 import { useKubeconfig } from '@/modules/kubernetes/config/KubeconfigContext';
-import { restoreClusterTableState } from '@/shared/components/tables/persistence/gridTablePersistence';
+import {
+  currentTableRevision,
+  restoreClusterTableState,
+} from '@/shared/components/tables/persistence/gridTablePersistence';
+import { discardWindowGridTableState } from '@/shared/components/tables/persistence/gridTablePersistenceReset';
 import { useDockablePanelContext } from '@/ui/dockable';
 import { reportOperationalError } from '@/utils/errorHandler';
 import { captureClusterViewState } from './captureClusterViewState';
@@ -94,12 +98,14 @@ export function ClusterTabTransferCoordinator() {
           // Close intents queue with publications; land them before the
           // directory decides which docked panels travel with the view.
           await sync.flush();
+          const tableRevision = currentTableRevision();
           const viewState = await captureClusterViewState(request.clusterId);
           if (finished.current.has(request.transferId)) {
             return;
           }
           await acceptClusterTabTransfer(windowName, request.transferId, {
             schemaVersion: 1,
+            tableRevision,
             viewState: JSON.stringify(viewState),
           });
         };
@@ -145,7 +151,9 @@ export function ClusterTabTransferCoordinator() {
       // The window writer can checkpoint only a confirmed member's layouts.
       // Restore them before activating the tab and mounting its tables.
       target.phase = 'restoring';
-      await restoreClusterTableState(request.clusterId, target.state.tables);
+      const tableRevision = target.event.snapshot.tableRevision ?? 0;
+      discardWindowGridTableState(tableRevision);
+      await restoreClusterTableState(request.clusterId, target.state.tables, tableRevision);
       if (pending.current.get(request.transferId) !== target) {
         return;
       }

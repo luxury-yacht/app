@@ -568,13 +568,9 @@ func (b *ClusterBestPracticesBuilder) Build(ctx context.Context, scope string) (
 		newTypedSnapshotPageConfig(capabilities, config.SnapshotClusterBestPracticesEntryLimit, "findings", adapter.Kind,
 			slices.Concat(b.objectIssues(ctx, query, readable.access),
 				bestPracticeNamespaceIssues(levels), join.forNamespaces(query.Request.Namespaces).issues())))
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, trimmed)
-	}
 	return &refresh.Snapshot{
 		Domain:  ClusterBestPracticesDomainName,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: view.revision,
 		Payload: ClusterBestPracticesSnapshot{
 			ClusterMeta:           meta,

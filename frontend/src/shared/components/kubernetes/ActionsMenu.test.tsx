@@ -402,6 +402,29 @@ describe('an object panel’s Actions menu', () => {
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 0 }]);
   });
 
+  it('blocks a conflicting replica count until the pending scale to zero settles', async () => {
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail());
+    await openActions();
+    await click(menuItem('Scale'));
+    await click(dialogButton('Scale to 0'));
+    await click(dialogButton('Scale to 0'));
+    await dismissRunningConfirmation();
+
+    await openActions();
+    await click(menuItem('Scale'));
+    const input = await editReplicaCount('5');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(actionCalls().map((request) => request.replicas)).toEqual([0]);
+    expect(dialogButton('Scaling…').disabled).toBe(true);
+    await act(async () => finish());
+    await app.settle();
+    await click(dialogButton('Scale'));
+    expect(actionCalls().map((request) => request.replicas)).toEqual([0, 5]);
+  });
+
   it('cannot bypass a pending scale to zero by typing zero, even after changing clusters', async () => {
     const stg = addStagingCluster();
     const other = app.servePanel(stg, deployment, deploymentDetail());
@@ -482,6 +505,19 @@ describe('an object panel’s Actions menu', () => {
     await click(menuItem('Resume from 0'));
 
     expect(actionCalls()).toEqual([{ action: 'scale', target: target(deployment), replicas: 1 }]);
+  });
+
+  it('does not resume an HPA-managed workload twice while the first scale is pending', async () => {
+    app.backend.answer('IsWorkloadHPAManaged', () => true);
+    const finish = app.backend.hold('RunObjectAction');
+    await openPanel(deployment, deploymentDetail({ ready: '0/0', desiredReplicas: 0 }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await openActions();
+      await click(menuItem('Resume from 0'));
+    }
+    expect(actionCalls().map((request) => request.replicas)).toEqual([1]);
+    await act(async () => finish());
+    await app.settle();
   });
 
   it('offers no scale action while the workload’s HPA ownership is unknown', async () => {

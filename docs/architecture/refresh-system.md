@@ -22,7 +22,9 @@ diagnostics, and tests.
   Container logs use `refresh-container-logs`.
 - The same-origin `/api/v2` routes serve finite reads, manual rebuild jobs,
   telemetry and metrics activation. Finite reads include exports and requests
-  while subscriptions are paused. They use the same snapshot service.
+  while subscriptions are paused or disconnected. They use the same snapshot
+  service. A manual page GET with `fresh=true` bypasses the query cache just
+  like a fresh watch. A completed manual job is never resubmitted for that GET.
 
 - Publish or replace a handler only once its owner is ready. Until then requests get
   `RefreshUnavailable`, or `ClusterNotReady` for one cluster.
@@ -127,6 +129,12 @@ window-local owner of demand, permission epochs, finite requests and stream stat
   runtime rejects events from retired owners. Each viewer reads the current
   answer on attachment. Resuming a watch retires any finite read started
   while the subscription was paused.
+- A disconnected page watch keeps its lease and delegates finite reads to the
+  orchestrator at the [outage cadence](data-freshness.md#errors-and-readiness).
+  An acknowledgement timeout does this for the affected watch only, then retries
+  the subscription. Reconnection, replacement and release cancel the finite read
+  and timer before a new query can publish. Both delivery paths check the exact
+  scope and domain. Changes-only observers wait for reconnection.
 - `clusterAccess.ts` joins permission and namespace scope changes for
   consumers with retained data. A local projection invalidates pending
   callbacks synchronously and rechecks access even at the same address.

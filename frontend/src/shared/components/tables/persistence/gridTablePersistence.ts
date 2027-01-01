@@ -153,6 +153,8 @@ export const computeClusterHash = async (clusterIdentity: string): Promise<strin
 type GridTablePersistenceMap = Record<string, GridTablePersistedState>;
 
 let persistenceCache: GridTablePersistenceMap = {};
+let tableRevision = 0;
+export const currentTableRevision = () => tableRevision;
 // Only explicitly opening a named workspace adopts its layouts as new defaults.
 // Reloaded and transferred windows keep their local layouts until a user edit.
 const restoredKeys = new Set<string>();
@@ -340,7 +342,7 @@ export const savePersistedState = (
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void SetGridTablePersistence(key, state).catch((error: unknown) => {
+  void SetGridTablePersistence(key, state, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'persistState' });
   });
 };
@@ -357,7 +359,7 @@ export const clearPersistedState = (key: string | null): void => {
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void DeleteGridTablePersistence(key).catch((error: unknown) => {
+  void DeleteGridTablePersistence(key, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'deleteState' });
   });
 };
@@ -375,22 +377,24 @@ export const deletePersistedStates = (keys: string[]): void => {
   if (!desktopRuntimeAvailable()) {
     return;
   }
-  void DeleteGridTablePersistenceEntries(keys).catch((error: unknown) => {
+  void DeleteGridTablePersistenceEntries(keys, tableRevision).catch((error: unknown) => {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'deleteStates' });
   });
 };
 
-export const clearTableLayoutCache = (): number => {
+export const clearTableLayoutCache = (revision: number): number => {
   const removed = Object.keys(persistenceCache).length;
+  tableRevision = revision;
   persistenceCache = {};
+  pendingTableSaves.clear();
   restoredKeys.clear();
-  changedLayout('');
 
   return removed;
 };
 
 // Test helper to clear cached values between runs.
 export const resetGridTablePersistenceCacheForTesting = (): void => {
+  tableRevision = 0;
   persistenceCache = {};
   restoredKeys.clear();
   hydrated = false;
@@ -693,7 +697,8 @@ export const captureClusterTableState = async (
 // the ordinary table save path, and other open app views keep their own filters.
 export const restoreClusterTableState = async (
   clusterId: string,
-  entries: Record<string, unknown>
+  entries: Record<string, unknown>,
+  revision = tableRevision
 ): Promise<void> => {
   const prefix = await tableOwnerPrefix(clusterId);
   if (Object.keys(entries).some((key) => !key.startsWith(prefix))) {
@@ -703,7 +708,7 @@ export const restoreClusterTableState = async (
   if (Object.keys(normalized).length !== Object.keys(entries).length) {
     throw new Error('Invalid transferred table state');
   }
-  await installClusterTableState(prefix, normalized, 'window');
+  await installClusterTableState(prefix, normalized, 'window', revision);
 };
 
 type LayoutSource = 'named' | 'window';
@@ -711,9 +716,14 @@ type LayoutSource = 'named' | 'window';
 const installClusterTableState = async (
   prefix: string,
   normalized: GridTablePersistenceMap,
-  source: LayoutSource
+  source: LayoutSource,
+  revision: number
 ) => {
   await hydrateGridTablePersistence();
+  // A reset can overtake the transfer, hashing its keys, or first hydration.
+  if (revision !== tableRevision) {
+    return;
+  }
   const replaced = new Set(Object.keys(normalized));
   for (const key of Object.keys(persistenceCache)) {
     if (key.startsWith(prefix)) {
@@ -735,19 +745,23 @@ const installClusterTableState = async (
 export const restoreSavedClusterTableState = async (
   clusterId: string,
   entries: Record<string, unknown>,
-  source: LayoutSource = 'named'
+  source: LayoutSource = 'named',
+  revision = tableRevision
 ): Promise<void> => {
   const prefix = await tableOwnerPrefix(clusterId);
   const scoped = Object.fromEntries(
     Object.entries(entries).filter(([key]) => key.startsWith(prefix))
   );
-  await installClusterTableState(prefix, normalizePersistenceMap(scoped), source);
+  await installClusterTableState(prefix, normalizePersistenceMap(scoped), source, revision);
 };
 
 export const restoreWorkspaceTableState = async (
   owners: readonly string[],
   entries: Record<string, unknown>,
-  source: LayoutSource
+  source: LayoutSource,
+  revision: number
 ): Promise<void> => {
-  await Promise.all(owners.map((id) => restoreSavedClusterTableState(id, entries, source)));
+  await Promise.all(
+    owners.map((id) => restoreSavedClusterTableState(id, entries, source, revision))
+  );
 };

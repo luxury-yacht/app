@@ -38,6 +38,7 @@ interface FetchSnapshotOptions {
   signal?: AbortSignal;
   ifNoneMatch?: string;
   manual?: boolean;
+  fresh?: boolean;
   correlationId?: string;
   retryStartupError?: (error: unknown) => boolean;
 }
@@ -161,9 +162,13 @@ export const waitForManualRefresh = async (
 
 export function parseRefreshSnapshotValue<TPayload>(
   value: unknown,
-  domain: RefreshDomain
+  domain: RefreshDomain,
+  scope?: string
 ): Snapshot<TPayload> {
   assertRefreshSnapshotEnvelope<TPayload>(value, domain);
+  if (scope !== undefined && value.scope !== scope) {
+    throw new Error('Query received a different scope');
+  }
   return value;
 }
 
@@ -175,12 +180,15 @@ const requestSnapshot = async (
   if (options.scope) {
     params.set('scope', options.scope);
   }
+  if (options.fresh) {
+    params.set('fresh', 'true');
+  }
 
   const headers: Record<string, string> = {};
   if (options.correlationId) {
     headers['X-Correlation-ID'] = options.correlationId;
   }
-  if (options.ifNoneMatch && !options.manual) {
+  if (options.ifNoneMatch && !options.manual && !options.fresh) {
     headers['If-None-Match'] = options.ifNoneMatch;
   }
 
@@ -235,7 +243,11 @@ export async function fetchSnapshot<TPayload>(
     return { notModified: true };
   }
 
-  const snapshot = parseRefreshSnapshotValue<TPayload>(await response.json(), domain);
+  const snapshot = parseRefreshSnapshotValue<TPayload>(
+    await response.json(),
+    domain,
+    options.scope
+  );
   return {
     snapshot,
     etag: response.headers.get('ETag') ?? undefined,

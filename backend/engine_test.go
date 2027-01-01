@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,40 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/clientcmd"
 )
+
+func TestHeadlessWorkspaceRequiresExplicitContextsBeforeConnecting(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	single := writeTestKubeconfig(t, server.URL)
+	multi := writeTestKubeconfig(t, server.URL)
+	config, err := clientcmd.LoadFromFile(multi)
+	require.NoError(t, err)
+	config.Contexts["second"] = config.Contexts[config.CurrentContext].DeepCopy()
+	require.NoError(t, clientcmd.WriteToFile(*config, multi))
+	engine, err := OpenEngine(t.Context(), EngineOptions{
+		ProfileDir: t.TempDir(), KubeconfigPaths: []string{single, multi},
+	})
+	require.NoError(t, err)
+	defer engine.Close()
+	explicit := kubeconfigSelection{Path: multi, Context: "second"}.String()
+	for _, tabs := range [][]string{{multi}, {single}, {explicit, single}} {
+		result := engine.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+			WindowID: "one", UpdateSelectedKubeconfigs: true, SelectedKubeconfigs: tabs,
+		})
+		require.NotNil(t, result.Error)
+		require.Equal(t, errorstatus.ReasonBadRequest, result.Error.Reason)
+		require.Empty(t, result.State.SelectedKubeconfigs)
+		require.Empty(t, engine.GetClusterWorkspaceState().SelectedKubeconfigs)
+	}
+	engine.Close()
+	require.Zero(t, requests.Load())
+}
 
 func TestHeadlessEngineOpensOnlyRequestedClustersAndRetiresTheirClients(t *testing.T) {
 	setTestConfigEnv(t)

@@ -156,15 +156,9 @@ func (b *ClusterEventsBuilder) Build(ctx context.Context, scope string) (*refres
 		),
 	)
 
-	// The query branch echoes the raw request scope; the window branch leaves the
-	// scope empty (matching the pre-cutover returns for this cluster-scoped domain).
-	snapshotScope := ""
-	if query.Enabled {
-		snapshotScope = refresh.JoinClusterScope(clusterID, strings.TrimSpace(trimmed))
-	}
 	return &refresh.Snapshot{
 		Domain:  clusterEventsDomainName,
-		Scope:   snapshotScope,
+		Scope:   scope,
 		Version: version,
 		Payload: ClusterEventsSnapshot{
 			ClusterMeta:           meta,

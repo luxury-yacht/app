@@ -32,13 +32,13 @@ type FavoritesCommands interface {
 
 // UIStateCommands is the frontend command surface owned by UIStateStore.
 type UIStateCommands interface {
-	ClearGridTablePersistence() (int, error)
-	DeleteGridTablePersistence(string) error
-	DeleteGridTablePersistenceEntries([]string) error
+	ClearGridTablePersistence() (TableLayoutReset, error)
+	DeleteGridTablePersistence(string, uint64) error
+	DeleteGridTablePersistenceEntries([]string, uint64) error
 	GetClusterTabOrder() ([]string, error)
 	GetGridTablePersistence() (map[string]json.RawMessage, error)
 	SetClusterTabOrder([]string) error
-	SetGridTablePersistence(string, json.RawMessage) error
+	SetGridTablePersistence(string, json.RawMessage, uint64) error
 }
 
 // NamedWorkspaceCommands owns the desktop snapshot workflow.
@@ -330,16 +330,16 @@ func (s *DesktopService) UpdateFavorite(favorite Favorite) error {
 	return s.favorites.UpdateFavorite(favorite)
 }
 
-func (s *DesktopService) ClearGridTablePersistence() (int, error) {
+func (s *DesktopService) ClearGridTablePersistence() (TableLayoutReset, error) {
 	return s.uiState.ClearGridTablePersistence()
 }
 
-func (s *DesktopService) DeleteGridTablePersistence(key string) error {
-	return s.uiState.DeleteGridTablePersistence(key)
+func (s *DesktopService) DeleteGridTablePersistence(key string, revision uint64) error {
+	return s.uiState.DeleteGridTablePersistence(key, revision)
 }
 
-func (s *DesktopService) DeleteGridTablePersistenceEntries(keys []string) error {
-	return s.uiState.DeleteGridTablePersistenceEntries(keys)
+func (s *DesktopService) DeleteGridTablePersistenceEntries(keys []string, revision uint64) error {
+	return s.uiState.DeleteGridTablePersistenceEntries(keys, revision)
 }
 
 func (s *DesktopService) GetClusterTabOrder() ([]string, error) {
@@ -354,8 +354,8 @@ func (s *DesktopService) SetClusterTabOrder(order []string) error {
 	return s.uiState.SetClusterTabOrder(order)
 }
 
-func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMessage) error {
-	return s.uiState.SetGridTablePersistence(key, payload)
+func (s *DesktopService) SetGridTablePersistence(key string, payload json.RawMessage, revision uint64) error {
+	return s.uiState.SetGridTablePersistence(key, payload, revision)
 }
 
 func (s *DesktopService) CreateTheme(theme Theme) error {

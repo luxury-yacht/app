@@ -1,16 +1,19 @@
-import { clearTableLayoutCache } from '@shared/components/tables/persistence/gridTablePersistence';
-import { ClearGridTablePersistence } from '@/core/backend-api';
 import {
-  desktopRuntimeAvailable,
-  emitBroadcastEvent,
-  getWindowIdentity,
-} from '@/core/desktop-runtime';
+  clearTableLayoutCache,
+  currentTableRevision,
+} from '@shared/components/tables/persistence/gridTablePersistence';
+import { ClearGridTablePersistence } from '@/core/backend-api';
+import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
 import { reportOperationalError } from '@/utils/errorHandler';
 
 type ResetListener = () => void;
 const resetListeners = new Set<ResetListener>();
 
-export const discardWindowGridTableState = (): number => {
+export const discardWindowGridTableState = (revision = currentTableRevision() + 1): number => {
+  // The initiating window can receive the event and command reply in either order.
+  if (revision <= currentTableRevision()) {
+    return 0;
+  }
   // Invalidate pending changes before a checkpoint can flush them.
   resetListeners.forEach((listener) => {
     try {
@@ -19,21 +22,20 @@ export const discardWindowGridTableState = (): number => {
       /* ignore */
     }
   });
-  return clearTableLayoutCache();
+  return clearTableLayoutCache(revision);
 };
 
 export const clearAllGridTableState = async (): Promise<number> => {
-  const removed = discardWindowGridTableState();
   if (!desktopRuntimeAvailable()) {
-    return removed;
+    return discardWindowGridTableState();
   }
   try {
-    const cleared = await ClearGridTablePersistence();
-    await emitBroadcastEvent('settings:views-reset', getWindowIdentity());
-    return typeof cleared === 'number' ? cleared : removed;
+    const { revision, removed } = await ClearGridTablePersistence();
+    discardWindowGridTableState(revision);
+    return removed;
   } catch (error) {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'clearState' });
-    return removed;
+    return 0;
   }
 };
 

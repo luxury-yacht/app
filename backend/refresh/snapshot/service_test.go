@@ -31,6 +31,37 @@ func testClusterMeta() ClusterMeta {
 	return ClusterMeta{ClusterID: "cluster-a", ClusterName: "Cluster A"}
 }
 
+// Refresh Now and the automatic finite reader request both table pages and
+// cluster-wide summaries. Both must carry the same address as a live result.
+func TestClusterTableSnapshotsKeepTheirScopeWithoutPaging(t *testing.T) {
+	meta := testClusterMeta()
+	reg := domain.New()
+	bell := newRecordingBell()
+	t.Cleanup(bell.Stop)
+	_, err := RegisterClusterAttentionDomain(reg, ClusterAttentionPermissions{}, meta, nil, ClusterAttentionOptions{}, bell)
+	require.NoError(t, err)
+	_, err = RegisterClusterBestPracticesDomain(reg, nil, meta, nil, AttentionIgnoreRules{}, bell, nil)
+	require.NoError(t, err)
+	_, err = RegisterClusterEventsDomain(reg, nil, meta, bell)
+	require.NoError(t, err)
+	require.NoError(t, RegisterClusterConfigDomain(reg, nil, meta, nil, bell))
+	require.NoError(t, RegisterClusterStorageDomain(reg, meta, nil, bell))
+	require.NoError(t, RegisterClusterRBACDomain(reg, nil, meta, nil, bell))
+	nodes := newNodeBuilderForTest(meta, newFakePodAggregateSource(nil).withNodes(meta, "1"))
+	require.NoError(t, reg.Register(refresh.DomainConfig{Name: nodeDomainName, BuildSnapshot: nodes.Build}))
+	service := NewServiceWithPermissions(reg, nil, meta, nil)
+	for _, cfg := range reg.List() {
+		t.Run(cfg.Name, func(t *testing.T) {
+			for _, tail := range []string{"", "?limit=50"} {
+				scope := refresh.JoinClusterScope(meta.ClusterID, tail)
+				page, err := service.Build(t.Context(), cfg.Name, scope)
+				require.NoError(t, err)
+				require.Equal(t, scope, page.Scope)
+			}
+		})
+	}
+}
+
 func TestColdOverviewBuildRetainsItsOwnLongerPreparationBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		registry := domain.New()

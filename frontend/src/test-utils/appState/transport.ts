@@ -374,7 +374,7 @@ export interface FakeStreams {
   /** The server acknowledges a subscription, making a quiet stream healthy. */
   acknowledge(domain: RefreshDomain, scope: string): void;
   retire(domain: RefreshDomain, scope: string): void;
-  disconnect(): void;
+  disconnect(options?: { stayOffline?: boolean }): void;
   poll(domain: RefreshDomain, scope: string): void;
   /** The server rings a declared source clock for a subscribed scope. */
   ring(domain: RefreshDomain, scope: string, source: string, version: string): void;
@@ -397,7 +397,11 @@ const createFakeStreams = (
     socket.change(frame);
   };
 
+  let offline = false;
   const factory = (name: string) => {
+    if (name === RESOURCE_STREAM && offline) {
+      throw new Error('Resource stream unavailable');
+    }
     const socket = new FakeStreamSocket(name, build);
     socket.autoAcknowledge = acknowledge === 'auto';
     sockets.push(socket);
@@ -427,7 +431,8 @@ const createFakeStreams = (
     retire(domain, scope) {
       deliver({ type: 'COMPLETE', ...wireIdentity(domain, scope) });
     },
-    disconnect() {
+    disconnect(options) {
+      offline = options?.stayOffline ?? false;
       resourceSockets().forEach((socket) => {
         socket.close();
         socket.onclose?.();

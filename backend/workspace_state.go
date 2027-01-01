@@ -322,6 +322,14 @@ func (a *WorkspaceCoordinator) ApplyClusterWorkspace(command ClusterWorkspaceCom
 		err := errorstatus.BadRequest(fmt.Errorf("cluster selection requires a window ID"))
 		return clusterWorkspaceResult(a.GetClusterWorkspaceState(), err)
 	}
+	// Reject the whole command before it can interrupt another connection.
+	// Only restoring legacy settings may resolve a path without a context.
+	for _, selection := range command.SelectedKubeconfigs {
+		if _, name, _ := splitSelectionParts(selection); name == "" {
+			err := errorstatus.BadRequest(fmt.Errorf("kubeconfig selection missing context"))
+			return clusterWorkspaceResult(a.captureClusterWorkspaceState(windowID), err)
+		}
+	}
 	return a.acceptWorkspaceSelection(windowID, command)
 }
 
