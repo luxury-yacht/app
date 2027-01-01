@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend } from '@/core/backend-api/models';
 import { workspaceViews } from '@/core/navigation/workspaceViews';
 import type { Favorite } from '@/core/persistence/favorites';
+import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
 import type { NamespaceSummary } from '@/core/refresh/types';
 import {
   installAppStateHarness,
@@ -176,6 +177,30 @@ describe('favorites', () => {
     expect(navigation().activeNamespaceTab).toBe('pods');
     expect(navigation().sidebarSelection).toEqual({ type: 'namespace', value: 'team-a' });
     expect(view.owners().namespace.selectedNamespace).toBe('team-a');
+  });
+
+  it('skips a favorite for a missing configured namespace but opens one with a forbidden Namespace read', async () => {
+    alpha = app.cluster({ name: 'dev', context: 'alpha' });
+    app.namespaces(alpha, ['team-a', 'team-b']);
+    app.snapshots.serve('namespaces', buildClusterRefreshScope('namespaces', alpha.clusterId), {
+      clusterId: alpha.clusterId,
+      clusterName: alpha.clusterName,
+      namespaces: [
+        { ...namespaceSummary(alpha, 'team-a'), scopeStatus: 'not-found' },
+        { ...namespaceSummary(alpha, 'team-b'), scopeStatus: 'no-access' },
+      ],
+    });
+    view = await app.render(null);
+    await view.show(<Probe />);
+
+    await activate(favorite());
+    expect(navigation().viewType).toBe('overview');
+    expect(view.owners().namespace.selectedNamespace).toBeUndefined();
+    expect(current().pendingFavorite).toBeNull();
+
+    await activate(favorite({ namespace: 'team-b' }));
+    expect(navigation().viewType).toBe('namespace');
+    expect(view.owners().namespace.selectedNamespace).toBe('team-b');
   });
 
   it('opens the scope’s default view for an unrecognized saved view', async () => {

@@ -39,6 +39,10 @@ handling of a denial:
 - `namespaces` fails fast on purpose, with no degraded fallback. A denied build still
   completes the cluster's Ready transition.
 - Resource-stream permissions must match the snapshot runtime contract.
+- A scoped Events query checks the Event's own namespace. This also applies
+  to events about cluster-scoped objects. A denied namespace fails explicitly.
+  Combined tables exclude unreadable rows before counting or paging and
+  report which part of the scope is unavailable.
 - Custom-resource streams check list and watch in each exact informer namespace.
 
 ### Revalidation
@@ -47,8 +51,9 @@ handling of a denial:
   generation, so restored grants are found too. A failed review stays unresolved until
   one succeeds.
 - Revalidation uses current decisions, including for cluster-wide grants. Review
-  independent grants concurrently within the warmup limit and stop on the first
-  confirmed change.
+  independent grants concurrently and stop on the first confirmed change.
+  The cluster's checker enforces the warmup limit on actual API requests
+  after deduplication, including each namespace checked for a single grant.
 - Every reflector needs a current permission before it restores cached rows.
 - The revalidator never stops a subsystem that is still routed. `RefreshCoordinator`
   replaces it, and a failed replacement leaves the old generation serving. After an
@@ -83,6 +88,8 @@ handling of a denial:
   (`queryNamespacesPermissions`). Otherwise it stays unresolved and its control stays
   hidden. The object panel queries its object's namespace. A node's panel also queries the
   debug-pod namespace, and the Pods tab queries each visible pod's.
+  On a permission change, discard named answers for that cluster immediately.
+  A kind-wide answer cannot stand in for a pending named check.
 - Specs and diagnostics use `PERMISSION_FEATURES` keys, never labels. One cached
   permission can serve several features, so one feature's query must not hide a shared
   grant from another.

@@ -68,6 +68,7 @@ class WorkspaceClient {
   private tail = Promise.resolve();
   private pending?: Metadata;
   private readonly dirty = new Set<string>();
+  private resetOnConfirmation = false;
   private failed?: { change: Metadata; keys: string[] };
   admission = Promise.resolve();
   private disposed = false;
@@ -93,6 +94,12 @@ class WorkspaceClient {
     this.unsubscribe.push(subscribeClusterTabOrder(() => this.stage({ order: true })));
     this.unsubscribe.push(
       subscribeTableLayouts((key) => {
+        // During recovery the writer cannot address per-cluster layouts
+        // until the selection transaction confirms their owners.
+        if (!key && this.order) {
+          this.resetOnConfirmation = true;
+          return;
+        }
         this.dirty.add(key);
         this.stage({});
       })
@@ -119,6 +126,11 @@ class WorkspaceClient {
     const byID = new Map([...members].map(([selection, id]) => [id, selection]));
     const ordered = this.order.flatMap((id) => byID.get(id) ?? []);
     this.order = undefined;
+    if (this.resetOnConfirmation) {
+      this.resetOnConfirmation = false;
+      this.dirty.add('');
+      this.stage({});
+    }
     if (ordered.length) {
       restoreWindowClusterTabOrder(ordered);
     }

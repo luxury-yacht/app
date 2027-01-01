@@ -18,6 +18,7 @@ import { ChevronDownIcon, ChevronUpIcon, DeleteIcon } from '@shared/components/i
 import { useKeyboardSurface } from '@ui/shortcuts';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  favoriteMatchesCluster,
   favoriteNamespaceMissing,
   isClusterSpecificFavorite,
 } from '@/core/navigation/favoriteRoute';
@@ -128,11 +129,12 @@ const FavMenuDropdown: React.FC = () => {
     [kubeconfigCtx, closeDropdown, setPendingFavorite]
   );
 
-  // Pinned favorites may need a different cluster's namespace list.
+  // Only the target cluster can confirm that the namespace is missing.
   const isDisabled = useCallback(
     (fav: Favorite): boolean =>
-      !isClusterSpecificFavorite(fav) && favoriteNamespaceMissing(fav, namespaceCtx.namespaces),
-    [namespaceCtx.namespaces]
+      favoriteMatchesCluster(fav, kubeconfigCtx) &&
+      favoriteNamespaceMissing(fav, namespaceCtx.namespaces),
+    [kubeconfigCtx, namespaceCtx.namespaces]
   );
 
   return (

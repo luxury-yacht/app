@@ -487,6 +487,25 @@ describe('namespace selection', () => {
     expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
   });
 
+  it('keeps a configured namespace on a forbidden read but clears it when confirmed missing', async () => {
+    vi.useFakeTimers();
+    await start();
+    await select('team-a');
+    const scopeChanged = async (scopeStatus: 'no-access' | 'not-found', version: string) => {
+      app.snapshots.serve('namespaces', scopeOf(alpha), {
+        clusterId: alpha.clusterId,
+        clusterName: alpha.clusterName,
+        namespaces: [namespaceRow(alpha, 'team-a', { scopeStatus })],
+      });
+      await ringNamespaces(alpha, version);
+      expect(listed()).toEqual([ALL, 'team-a']);
+    };
+    await scopeChanged('no-access', 'v2');
+    expect(selection()).toEqual({ namespace: 'team-a', clusterId: alpha.clusterId });
+    await scopeChanged('not-found', 'v3');
+    expect(selection()).toEqual({ namespace: undefined, clusterId: undefined });
+  });
+
   it('clears the selection when the refreshed list no longer has it', async () => {
     vi.useFakeTimers();
     await start();

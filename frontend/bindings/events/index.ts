@@ -339,6 +339,11 @@ export const SettingsFactoryReset = "settings:factory-reset";
 export const SettingsPreferencesChanged = "settings:preferences-changed";
 
 /**
+ * Name of the custom event "settings:views-reset".
+ */
+export const SettingsViewsReset = "settings:views-reset";
+
+/**
  * Name of the custom event "toggle-app-logs-panel".
  */
 export const ToggleAppLogsPanel = "toggle-app-logs-panel";

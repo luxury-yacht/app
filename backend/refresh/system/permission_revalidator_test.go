@@ -60,6 +60,46 @@ func TestPermissionRevalidationBoundsReviewsAndStopsQueuedWork(t *testing.T) {
 	}
 }
 
+func TestScopedPermissionReviewLimitAppliesAcrossResourcesAndNamespaces(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		checker := permissions.NewCheckerWithReview("cluster-a", time.Minute,
+			func(_ context.Context, _, _, _, namespace string) (bool, error) {
+				calls.Add(1)
+				<-release
+				return namespace == "dev", nil
+			})
+		checker.SetScope([]string{"dev", "prod"}, func(_, _ string) bool { return true })
+		grants := permissions.NewGrants(checker)
+		var requests []permissions.Request
+		for i := range permissions.ReviewConcurrency {
+			requests = append(requests, permissions.Request{Resource: fmt.Sprintf("kind-%d", i), Verb: "list"})
+		}
+		warmed := make(chan error, 1)
+		go func() { warmed <- grants.Prime(t.Context(), requests) }()
+		synctest.Wait()
+		assert.EqualValues(t, permissions.ReviewConcurrency, calls.Load())
+		close(release)
+		require.NoError(t, <-warmed)
+		require.EqualValues(t, 2*len(requests), calls.Load())
+
+		// Expired grants must repeat both namespace checks without multiplying
+		// the number of simultaneous requests to this cluster.
+		time.Sleep(2 * time.Minute)
+		release = make(chan struct{})
+		calls.Store(0)
+		subsystem := &Subsystem{RuntimePerms: checker, PermissionGrants: grants}
+		changed := make(chan bool, 1)
+		go func() { changed <- subsystem.permissionsChanged(t.Context()) }()
+		synctest.Wait()
+		assert.EqualValues(t, permissions.ReviewConcurrency, calls.Load())
+		close(release)
+		require.False(t, <-changed)
+		require.EqualValues(t, 2*len(requests), calls.Load())
+	})
+}
+
 func TestPermissionRevalidationObservesAnExpiredGrantOnTheFirstPass(t *testing.T) {
 	for _, initial := range []bool{true, false} {
 		t.Run(fmt.Sprintf("initiallyAllowed=%t", initial), func(t *testing.T) {

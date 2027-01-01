@@ -30,8 +30,9 @@ Application nor Node Logs. Viewer controls come from the
   user scroll or Resume scrolling resumes it, in every view. Reconnects, tab changes,
   measurement, and programmatic scrolls keep it.
 - While paused, shown rows stay, even after the buffer evicts them, and new ones go after
-  them (`useAnchoredLogEntries.ts`). Only a hidden pod's rows leave. Resuming returns to
-  time order.
+  them (`useAnchoredLogEntries.ts`). Hiding a Pod removes its rows. When
+  access is revoked, rebuild the paused rows from the remaining permitted
+  buffer so scrollback cannot restore denied lines. Resuming returns to time order.
 
 ## Stream
 

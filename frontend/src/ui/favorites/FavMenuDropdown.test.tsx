@@ -170,6 +170,19 @@ describe('FavMenuDropdown', () => {
     expect(rowNamed('Other team config').getAttribute('aria-disabled')).toBe('true');
   });
 
+  it('disables a pinned favorite once its own cluster confirms the namespace is absent', async () => {
+    await start([
+      favorite({
+        name: 'Removed team',
+        namespace: 'other-team',
+        clusterId: alpha.clusterId,
+        clusterSelection: alpha.selection,
+      }),
+    ]);
+    await openMenu();
+    expect(rowNamed('Removed team').getAttribute('aria-disabled')).toBe('true');
+  });
+
   it('opens a pinned favorite in its own cluster even when the active cluster lacks its namespace', async () => {
     await start([
       favorite({

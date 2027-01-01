@@ -16,13 +16,16 @@
 - Windows
   - Factory Reset checks for unsaved edits and ongoing panel operations in every window. After a reset, all windows clear their favorites and view settings.
 - Object actions
+  - Switching accounts hides actions that still need a permission check for the selected object.
   - Opening a Pod menu or panel with auto-refresh off shows the actions your account permits, including Logs and Shell.
   - A row menu closes when another window switches the active cluster, so its commands cannot act on a row from the previous cluster.
   - Scale shows the target cluster and asks for confirmation when you enter zero replicas.
   - Failed actions identify the cluster. After a write times out, the app prompts you to check the result before repeating it.
   - Returning to a panel during a restart or cordon keeps the confirmation busy until the request finishes.
 - Tables
-  - Clearing filters keeps your columns, page size and sort order. Reset All Views clears those settings even on open tables.
+  - Clearing filters keeps your columns, page size and sort order. Reset All Views clears those settings across open windows.
+  - A saved filter no longer hides an access denial behind an empty search result.
+  - Events show when a namespace is inaccessible, even if you can read events in another namespace.
   - Resizing a column several times in quick succession saves its final width.
   - Switching clusters no longer briefly shows the previous table’s search or page controls.
   - Jumping from All Namespaces to an object’s namespace highlights the destination row.
@@ -36,6 +39,7 @@
   - Pod tables explain when missing ReplicaSet or Job access prevents them from finding a Deployment’s or CronJob’s Pods.
   - If a permission check fails to get an answer, the table keeps readable resources visible and retries the check.
 - Clusters
+  - When a namespace is confirmed missing, the app leaves that namespace and disables favorites that lead to it.
   - The app picks up permission changes on the first check after cached access expires.
   - You can open resources and warning events in a configured namespace even when you lack permission to read the Namespace object. The namespace picker skips names confirmed missing.
   - With auto-refresh paused, opening or moving a cluster into a new window loads its namespaces and installed extensions.
@@ -52,4 +56,5 @@
   - Failed manual reads show their errors when auto-refresh is off.
   - API Resources clears the previous schema while permissions are checked again and when access is denied.
   - ServiceAccount details show the token automount setting only when the account explicitly sets it.
-  - Losing access to a container’s logs clears its buffered lines while other containers keep streaming.
+  - Losing access to a container’s logs removes its lines even when you’ve scrolled back. Other containers keep streaming.
+  - Diff clears the previous YAML when access changes, including when you switch accounts.

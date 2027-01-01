@@ -1,6 +1,10 @@
 import { clearTableLayoutCache } from '@shared/components/tables/persistence/gridTablePersistence';
 import { ClearGridTablePersistence } from '@/core/backend-api';
-import { desktopRuntimeAvailable } from '@/core/desktop-runtime';
+import {
+  desktopRuntimeAvailable,
+  emitBroadcastEvent,
+  getWindowIdentity,
+} from '@/core/desktop-runtime';
 import { reportOperationalError } from '@/utils/errorHandler';
 
 type ResetListener = () => void;
@@ -25,6 +29,7 @@ export const clearAllGridTableState = async (): Promise<number> => {
   }
   try {
     const cleared = await ClearGridTablePersistence();
+    await emitBroadcastEvent('settings:views-reset', getWindowIdentity());
     return typeof cleared === 'number' ? cleared : removed;
   } catch (error) {
     reportOperationalError(error, { source: 'GridTablePersistence', action: 'clearState' });

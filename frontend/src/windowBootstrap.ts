@@ -16,6 +16,7 @@ import React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import {
   desktopRuntimeAvailable,
+  getWindowIdentity,
   initializeWindowIdentity,
   onBroadcastEvent,
 } from '@/core/desktop-runtime';
@@ -80,8 +81,18 @@ export const prepareWindow = async (
   config: SentryRuntimeConfig,
   preparation: WindowPreparation
 ): Promise<PreparedWindow> => {
+  let restoring = true;
+  let resetPending = false;
   preparation.disposers.push(
-    onBroadcastEvent('settings:factory-reset', () => restartAfterFactoryReset(preparation))
+    onBroadcastEvent('settings:factory-reset', () => restartAfterFactoryReset(preparation)),
+    onBroadcastEvent('settings:views-reset', (source) => {
+      if (restoring) {
+        resetPending = true;
+      } else if (source !== getWindowIdentity()) {
+        // The initiating window already discarded its edits before clearing the store.
+        discardWindowGridTableState();
+      }
+    })
   );
   // Hydrate preferences before the first render so paused/loading UI starts
   // from the persisted settings instead of a temporary default state.
@@ -98,6 +109,11 @@ export const prepareWindow = async (
   const descriptor = await resolveNativeWindowDescriptor(windowName);
   if (descriptor.workspace) {
     preparation.disposers.push(await attachWorkspaceCheckpoint(descriptor.workspace, rendererPage));
+  }
+  // A reset during restore must also replace the previous page's checkpoint.
+  restoring = false;
+  if (resetPending) {
+    discardWindowGridTableState();
   }
   if (descriptor.role === 'panel' && descriptor.panel?.state === 'opening') {
     preparation.openingPanel = {

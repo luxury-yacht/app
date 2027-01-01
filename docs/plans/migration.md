@@ -750,3 +750,68 @@ the scratch app's two cache directories, the recorded file names under
 the user's kubeconfig, app settings and WebKit and cache directories and
 the Docker image list matched the preflight inventory. The disposable
 profile, kubeconfigs, credentials and test binary were removed.
+
+## Workflow review from `da3a4085`
+
+Three fresh reviewers split tables and navigation, resource details,
+and operations. A fourth driver covered the shell and cross-window cases.
+The pass used the [navigation inventory](#navigation-inventory) and the
+workflow tables above, a disposable macOS profile, Wails MCP, two Kind
+clusters and up to six app windows plus a floating panel. Both clusters
+had 120 identically named ConfigMaps with different values. The checks
+below used the native app unless marked as controlled tests. The inventory
+ran across the initial and rebuilt binaries. Each fix had a focused
+retest, with the final build also covering shutdown and restoration.
+
+### Regressions and retests
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Reset All Views | Passed | A resize in a second window used to save an obsolete filter again. After reset, active and inactive tables in both windows lost their filters and widths. Resizing, navigating and reloading did not restore them. Independent edits survived two simultaneous reloads. Controlled persistence tests delayed hydration and checkpoint attachment until after reset. |
+| Missing namespaces | Passed | Deleting the selected namespace returned the view to the welcome screen. Pinned and generic favorites could no longer reopen it. A different account denied Namespace GET still opened the permitted Config rows. |
+| Filtered failures | Passed | A saved search previously hid a denial behind an empty result. Events and Network showed the denial with a filter, including after reload. Healthy Browse and Custom searches still offered Clear. Controlled transport tests exercised full denial and retry on both catalog views. |
+| Scoped Events | Passed | With one grant, only its marker appeared. A denied namespace and its Pod both showed permission errors, including with refresh off. Granting and revoking access on consecutive two-minute checks added and removed just that marker. With a third scope, revoking Event access in default removed all 15 Node events and changed the unavailable count from one to two. A simulated warm list fed both production table registrations. An unsynced store made no cluster-wide request through the fake API client. |
+| Permission review load | Passed in tests | A controlled reviewer recorded concurrent API calls during warmup and expiry across 16 requirements and two namespaces. The cluster limit now applies after deduplication, including nested scope checks. |
+| Diff and YAML | Passed | During credential replacement a second copy of YAML briefly reappeared after denial. The rebuilt Diff went from two matching values through loading to denial. Reopening stayed denied. After an external update and access restoration, both sides and a second window's YAML tab showed only the new value. Explain cleared and reloaded on an account change. |
+| Named actions | Passed | Changing the reader's named grants disabled YAML editing and removed Logs. Restoring them enabled both. The unrestricted context for the same Pod kept both actions. Controlled RPC tests withheld replacement answers, including on background and temporarily disabled panels. |
+| Scrolled logs | Passed | A forbidden target previously kept 100 old lines. Revoking one target kept only the other's lines. Revoking both cleared the display. Restoring one brought back 100 distinct messages from it alone. With refresh paused the prompt now explains how to start streaming. Enabling it delivered lines 1 through 100. |
+| Quit and workspace switch | Passed | A window could reply after another vetoed, causing a false error. A registry test delivered late approval and rejection, including during a retry. Repeated with docked and floating drafts. A veto preserved all six windows, cancelling the draft allowed quit and the rebuilt process logged no stale replies. |
+
+### Inventory replay
+
+| Workflow | Status | Native evidence |
+| --- | --- | --- |
+| Startup and routes | Passed | Clean launch, added search folder, Overview, two Global views, 19 other cluster views, 18 single-namespace and 17 All Namespaces views. Checked headings, rows or view state and errors. Map appeared only for a single namespace. Helm started empty. The headless host separately observed namespace creation and shut down on each cluster. |
+| Global, costs and findings | Passed | The shared namespace warning link reached blue. Ignoring and restoring changed Best Practices from seven to six to seven. Attention severity changes were reversible. All four cost views on red agreed with the synthetic node's $0.096 hourly rate including $0.0897 idle. Blue stayed unpriced. |
+| Navigation and settings | Passed | Pinned favorite reopened red. An unpinned favorite restored its query on either cluster. Reordering and deletion reached peers and persisted. Exercised palette, keyboard navigation, sidebar, zoom, all eight settings sections, theme matching, rename and deletion. Display, panel dock, log time zone and per-namespace preferences survived restart. Checked six diagnostics views, five overlays, About, application log controls and renderer recovery while a peer remained usable. |
+| Auth and transport | Passed | A bad token isolated a 401 to one account. Retry after correction restored reads. Zero background capacity paused the clusters while in Global. Selecting blue resumed it. With blue's API server paused, blue reported reconnecting and a read deadline while red showed red-70. Blue recovered with blue-70. A manual refresh with auto-refresh disabled picked up a changed value. |
+| Workspaces | Passed | Open, move, dock on both sides, float, maximize, reload and close. Tested blank and duplicate names, stale deletion, save, rename, replace and restore. The two-window snapshot restored red-70 and blue-70. Removing blue's folder reported the missing cluster on restore. Adding it back kept blue closed until opening the six-window snapshot, which restored blue-66 and its filter. |
+| Reset and relaunch | Passed | A floating draft blocked folder removal and Factory Reset from another window. Discarding allowed removal. Reset closed a floating panel, cleared session markers and favorites in both windows and restored defaults. Reopened both clusters with 122 Config rows each and two Ready Global entries. Independent red filters survived reload. Reset from the other window and relaunched with no selections or favorites. |
+| Tables | Passed | Changed size 50 to 25, jumped past the last page, went back, inserted a leading row and saw page two shift. Previous reached the new first row. Checked search, metadata, facets, namespace filters, custom columns, widths, visibility, sort, favorites, keyboard and nested rows. UID replacement reduced batch selection from five to four. The two Deployments had two Pods and one Pod respectively. A node's 21 running Pods matched the nested table. |
+| Catalog and visibility | Passed | The same Argo CD name had different projects. Only blue reflected its project change. Browse Alt-click focused that application. Partial Config and Browse remained usable. Missing ReplicaSet access produced a notice and unavailable Deployment figures. |
+| Details and identity | Passed | Checked **69 distinct group/version/kind combinations**. The 40 registered kinds already include eight Gateway kinds. Adding 22 namespaced and six cluster add-ons and a colliding Deployment yields 69, correcting the earlier double count. The two Deployment groups kept distinct tabs, YAML and schemas. Red deletion and recreation showed missing, then the replacement. Blue kept the original. Same-name User and Group bindings changed independently. Verified omitted and explicit token automount. |
+| Related views | Passed | Followed HPA, ReplicaSet, CronJob, Event, volume and HTTPRoute links. Opened StorageClass separately for the static volume fixture. Decoded synthetic Secret data. Checked a restricted graph, map filtering, canvas pin and reset, six-match wrap and Alt-click. Red metrics-server supplied charts on all five supported panels. Blue stayed unavailable. Upgraded a real Helm release, followed links, removed a linked resource and manually loaded Manifest and Values. |
+| Actions and editors | Passed | Verified Pod, Event and table navigation. Tested scale with zero confirmation and cancellation, HPA eligibility, restart, rollback preview and restore, batch restart and scale, CronJob triggers, suspend and resume, Argo CD refresh and Flux actions. Verified replacement protection during batch deletion and retry, finalizer removal, malformed YAML, cancel, preserving an external field on save and blocking a replacement UID. Red kept its values after blue writes. |
+| Sessions | Passed | Live and previous logs, search and invert, Pod and worker shells, session backlog, ephemeral debugging and node log discovery. Uploaded and downloaded a file with spaces and compared bytes. Cancelled a 32 MB transfer and checked missing-tool failure. Tested Pod, Service and Deployment forwards, invalid and occupied ports and target replacement. Concurrent forwards to same-name Pods returned distinct red and blue bodies. Stopping red left blue live. |
+| Node operations | Passed | Synthetic nodes exercised single and batch cordon, uncordon and drain. Retried an unmanaged Pod refusal, hid and reopened progress, cancelled during termination and completed a retry. |
+
+### Checks and limits
+
+- Both coverage tasks passed. Changed production files covered 1,096 of
+  1,260 Go statements (86.98%) and 1,776 of 1,851 frontend statements
+  (95.95%). Relative to `bcffc024` the figures were 86.42% and 94.72%.
+- Local complexity checks passed for 18 frontend files. The maximum score
+  in the changed Go files was 10. No open branch PR was available for remote
+  Sonar analysis.
+- The prerelease gate passed, including Go race tests and 6,361 frontend
+  tests. The opt-in log benchmark passed separately at 1,000 and 10,000
+  lines. The documentation and diff checks passed.
+- Native coverage is representative within each workflow. Controlled tests
+  supplied delayed and failed responses, export payloads and file dialog
+  results. Physical desktop drag, OS focus, native menus, exact placement,
+  file picker acceptance and system clipboard round trips remain unverified.
+  This run did not cover other operating systems, installing an update,
+  live cloud accounts or reconciliation by add-on controllers.
+- The app exited and both clusters were deleted. After removing the two
+  scratch app caches, the preflight directory listings and Docker image
+  inventory matched. The temporary profile and test credentials were removed.

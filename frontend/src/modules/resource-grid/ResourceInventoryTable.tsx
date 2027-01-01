@@ -131,6 +131,11 @@ export default function ResourceInventoryTable<T>({
               : undefined
           }
           emptyMessage={emptyMessageFor(render, emptyMessage)}
+          filteredEmptyState={
+            render.error || render.status === 'degraded'
+              ? false
+              : (tableProps.filteredEmptyState ?? gridTableProps.filteredEmptyState)
+          }
         />
       </ResourceLoadingBoundary>
       {favModal}

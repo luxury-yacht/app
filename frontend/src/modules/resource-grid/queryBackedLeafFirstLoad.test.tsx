@@ -27,6 +27,7 @@ import {
 } from '@/test-utils/appState/harness';
 import { statusResponse } from '@/test-utils/appState/transport';
 import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
+import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
 let dev: TestCluster;
@@ -413,5 +414,24 @@ describe('query-backed leaf first load', () => {
     expect(readScopes('namespace-autoscaling')).toHaveLength(reads);
     expect(view.container.textContent).toContain('Insufficient permissions');
     expect(renderedRows()).toEqual([]);
+
+    // Clearing a filter cannot recover a denied read.
+    const search = requireValue(
+      view.container.querySelector<HTMLInputElement>('[data-gridtable-filter-role="search"] input'),
+      'search box'
+    );
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        search,
+        'payments'
+      );
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    await app.settle();
+    expect(search.value).toBe('payments');
+    expect(view.container.textContent).toContain('Insufficient permissions');
   });
 });

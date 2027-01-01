@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"golang.org/x/sync/semaphore"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
@@ -66,9 +67,10 @@ type Checker struct {
 	review     AccessReviewFunc
 	now        func() time.Time
 
-	mu      sync.RWMutex
-	cache   map[string]cacheEntry
-	sfGroup singleflight.Group // deduplicates concurrent SSAR calls for the same key
+	mu          sync.RWMutex
+	cache       map[string]cacheEntry
+	sfGroup     singleflight.Group // deduplicates concurrent SSAR calls for the same key
+	reviewSlots *semaphore.Weighted
 
 	// scope + scopeApplies configure the cluster's namespace scope
 	// (docs/architecture/namespace-scope.md); see SetScope.
@@ -141,12 +143,13 @@ func NewCheckerWithReview(clusterID string, ttl time.Duration, review AccessRevi
 		}
 	}
 	return &Checker{
-		clusterID:  strings.TrimSpace(clusterID),
-		ttl:        ttl,
-		staleGrace: config.PermissionCacheStaleGracePeriod,
-		review:     review,
-		now:        time.Now,
-		cache:      make(map[string]cacheEntry),
+		clusterID:   strings.TrimSpace(clusterID),
+		ttl:         ttl,
+		staleGrace:  config.PermissionCacheStaleGracePeriod,
+		review:      review,
+		reviewSlots: semaphore.NewWeighted(ReviewConcurrency),
+		now:         time.Now,
+		cache:       make(map[string]cacheEntry),
 	}
 }
 
@@ -374,6 +377,12 @@ func (c *Checker) reviewOnce(ctx context.Context, key, group, resource, verb, na
 	// The first caller's context owns the shared review. A caller that
 	// joins it can stop waiting independently, including during restore.
 	done := c.sfGroup.DoChan(key, func() (interface{}, error) {
+		// A single grant can fan out to many namespaces. Limit real reviews
+		// here, after cache hits and callers sharing a flight are accounted for.
+		if err := c.reviewSlots.Acquire(ctx, 1); err != nil {
+			return false, err
+		}
+		defer c.reviewSlots.Release(1)
 		return c.review(ctx, strings.TrimSpace(group), strings.TrimSpace(resource), strings.TrimSpace(verb), strings.TrimSpace(namespace))
 	})
 	select {

@@ -753,6 +753,55 @@ describe('LogViewer active pod synchronisation', () => {
     expect(streamFailureReports()).toEqual([['expected-denial']]);
   });
 
+  it('removes a denied target from paused scrollback, including after it recovers', async () => {
+    await withLogLayout(
+      () => 400,
+      async () => {
+        await openLogs(
+          [...DEFAULT_LINES, logLine('web-1', 'peer', at(2), { container: 'sidecar' })],
+          { activePodNames: ['web-1', 'web-2'] }
+        );
+        await scrollUp(100);
+        expect(control('Resume scrolling')).not.toBeNull();
+        await sendFrame({
+          issues: [{ pod: 'web-1', container: 'app', state: 'forbidden', reason: 'denied' }],
+        });
+        expect(logContent().textContent).not.toContain('first');
+        expect(logContent().textContent).toContain('second');
+        expect(logContent().textContent).toContain('peer');
+        await sendFrame({ issues: [] });
+        await sendLines([logLine('web-1', 'restored', at(3))]);
+        expect(logContent().textContent).toContain('restored');
+        expect(logContent().textContent).not.toContain('first');
+      }
+    );
+  });
+
+  it.each(['forbidden', 'permissions changed'])(
+    'discards all paused scrollback on %s',
+    async (cause) => {
+      await withLogLayout(
+        () => 400,
+        async () => {
+          await openLogs(DEFAULT_LINES, { activePodNames: ['web-1', 'web-2'] });
+          await scrollUp(100);
+          expect(control('Resume scrolling')).not.toBeNull();
+          if (cause === 'forbidden') {
+            await failStream('cannot read pod logs', 'Forbidden');
+            expect(streamFailureReports()).toEqual([['expected-denial']]);
+          } else {
+            await act(async () =>
+              eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
+            );
+            await app.settle();
+          }
+          expect(container().textContent).not.toContain('first');
+          expect(container().textContent).not.toContain('second');
+        }
+      );
+    }
+  );
+
   it('drops retained lines and resume points when a live Logs read is forbidden', async () => {
     await openLogs(DEFAULT_LINES, { activePodNames: ['web-1', 'web-2'] });
     await failStream('cannot read pod logs', 'Forbidden');

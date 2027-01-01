@@ -1,8 +1,8 @@
 /**
  * frontend/src/ui/modals/useObjectDiffYaml.test.tsx
  *
- * One side of the object diff reads its object's YAML: it keeps the last YAML
- * while a refresh fails, marks the side updated when the backend's YAML
+ * One side of the object diff keeps the last YAML on transient failures,
+ * drops it on loss of access, marks the side updated when the backend's YAML
  * changes, and never shows one object's YAML or update mark for another, even
  * for an object with the same UID in another cluster. Runs the hook in the
  * production shell (refresh orchestrator, store, data-access leases) over the
@@ -13,6 +13,7 @@
 import type { CatalogItem } from '@core/refresh/types';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { eventBus } from '@/core/events';
 import {
   installAppStateHarness,
   type MountedApp,
@@ -111,6 +112,56 @@ it('keeps the last YAML while a refresh fails and marks the side updated when th
   ).toHaveLength(1);
 });
 
+it('does not keep YAML or its update mark after a denied read', async () => {
+  serveYaml(dev, 'app', 'value: first');
+  await view.show(<Side selection={catalogItem(dev, 'app')} />);
+  serveYaml(dev, 'app', 'value: second');
+  await poll();
+  expect(current.changedAt).not.toBeNull();
+  app.snapshots.fail(
+    'object-yaml',
+    yamlScope(dev, 'app'),
+    makeErrorStatus('Forbidden', 'access revoked')
+  );
+  await poll();
+  app.errors.take((record) => record.kinds.includes('toast'));
+  expect(current.error).toBeTruthy();
+  expect(current.normalized).toBe('');
+  expect(current.changedAt).toBeNull();
+});
+
+const holdYaml = (cluster: TestCluster, yaml: string) => {
+  let answer!: () => void;
+  app.snapshots.respond(({ domain, scope }) =>
+    domain === 'object-yaml' && scope === yamlScope(cluster, 'app')
+      ? new Promise<Response>((resolve) => {
+          answer = () =>
+            resolve(snapshotResponse({ domain, scope, version: 1, payload: { yaml } }));
+        })
+      : undefined
+  );
+  return () => answer();
+};
+
+it('removes only the affected side while the same object is being read with new access', async () => {
+  serveYaml(dev, 'app', 'value: old');
+  await view.show(<Side selection={catalogItem(dev, 'app')} />);
+  await act(async () => eventBus.emit('cluster:permissions-changed', { clusterId: stg.clusterId }));
+  await app.settle();
+  expect(current.normalized).toContain('old');
+
+  const answer = holdYaml(dev, 'value: new');
+  seen.length = 0;
+  await act(async () => eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId }));
+  await app.settle();
+  expect(current.normalized).toBe('');
+  await act(async () => answer());
+  await app.settle();
+  expect(seen.some(({ normalized }) => normalized.includes('old'))).toBe(false);
+  expect(current.normalized).toContain('new');
+  expect(current.changedAt).toBeNull();
+});
+
 it('starts another cluster’s object with the same UID empty and unmarked', async () => {
   serveYaml(dev, 'app', 'value: first');
   await view.show(<Side selection={catalogItem(dev, 'app')} />);
@@ -119,17 +170,7 @@ it('starts another cluster’s object with the same UID empty and unmarked', asy
   expect(current.changedAt).not.toBeNull();
 
   // The other cluster's read stays in flight until the test answers it.
-  let answer!: () => void;
-  app.snapshots.respond(({ domain, scope }) =>
-    domain === 'object-yaml' && scope === yamlScope(stg, 'app')
-      ? new Promise<Response>((resolve) => {
-          answer = () =>
-            resolve(
-              snapshotResponse({ domain, scope, version: 1, payload: { yaml: 'value: third' } })
-            );
-        })
-      : undefined
-  );
+  const answer = holdYaml(stg, 'value: third');
   seen.length = 0;
   await view.show(<Side selection={catalogItem(stg, 'app')} />);
 

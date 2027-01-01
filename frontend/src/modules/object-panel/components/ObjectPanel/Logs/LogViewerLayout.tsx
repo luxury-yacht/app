@@ -113,7 +113,7 @@ export const renderLogViewerStatus = ({
   if (paused) {
     return (
       <div className="logs-viewer-display-empty">
-        <ClusterDataPausedState />
+        <ClusterDataPausedState message="Auto-refresh is disabled. Enable it to stream live logs." />
       </div>
     );
   }

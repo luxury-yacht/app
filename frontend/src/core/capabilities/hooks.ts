@@ -196,6 +196,8 @@ export const useCapabilities = (
 
   useEffect(() => {
     if (!enabled || namedDescriptors.length === 0) {
+      // Without a subscription, this panel would miss account changes.
+      namedResultsRef.current.clear();
       return;
     }
 
@@ -213,9 +215,17 @@ export const useCapabilities = (
         setRetryVersion((version) => version + 1);
       }
     });
-    // A ready cluster can start to use another account without leaving that state.
+    // A ready cluster can switch accounts. Retire that account's answers
+    // immediately, even if a background panel must wait to recheck them.
     const unsubscribePermissions = eventBus.on('cluster:permissions-changed', (payload) => {
       if (clusterIds.has(payload.clusterId)) {
+        updateNamedResults((results) => {
+          for (const descriptor of namedDescriptors) {
+            if (descriptor.clusterId === payload.clusterId) {
+              results.delete(namedCapabilityKey(descriptor));
+            }
+          }
+        });
         setRetryVersion((version) => version + 1);
       }
     });
@@ -225,7 +235,7 @@ export const useCapabilities = (
       unsubscribeLifecycle();
       unsubscribePermissions();
     };
-  }, [enabled, namedDescriptors]);
+  }, [enabled, namedDescriptors, updateNamedResults]);
 
   useEffect(() => {
     if (!enabled || waitingForReadyNamedDescriptors.length === 0) {
@@ -318,16 +328,14 @@ export const useCapabilities = (
       return map;
     }
 
-    // Process all descriptors, checking namedResultsRef first, then the global permission map.
     normalizedDescriptors.forEach((descriptor) => {
-      // Check hook-local named results first.
-      const namedState = namedResultsRef.current.get(namedCapabilityKey(descriptor));
-      if (namedState) {
-        map.set(descriptor.id, namedState);
+      // A kind-level decision cannot stand in for a pending named check.
+      if (descriptor.name) {
+        const namedState = namedResultsRef.current.get(namedCapabilityKey(descriptor));
+        map.set(descriptor.id, namedState ?? capabilityStateFromPermission(undefined));
         return;
       }
 
-      // Fall back to the global permission map for unnamed descriptors.
       const permissionKey = getPermissionKey(
         descriptor.resourceKind,
         descriptor.verb,

@@ -509,7 +509,7 @@ export const buildConnectionsSummary = (rows: ConnectionsRow[]): string => {
     `${sessions} session${sessions === 1 ? '' : 's'}`,
   ];
   if (leaves > 0) {
-    parts.push(`${leaves} other leaf${leaves === 1 ? '' : 'ves'}`);
+    parts.push(`${leaves} other ${leaves === 1 ? 'leaf' : 'leaves'}`);
   }
   if (errors > 0) {
     parts.push(`${errors} error${errors === 1 ? '' : 's'}`);

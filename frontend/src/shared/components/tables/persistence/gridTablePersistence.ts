@@ -290,8 +290,13 @@ export const hydrateGridTablePersistence = async (options?: { force?: boolean })
       hydrated = true;
       return;
     }
-    persistenceCache = await fetchGridTablePersistence();
-    restoredKeys.clear();
+    // A peer can reset all views while this first read is still in flight.
+    const initialCache = persistenceCache;
+    const entries = await fetchGridTablePersistence();
+    if (initialCache === persistenceCache) {
+      persistenceCache = entries;
+      restoredKeys.clear();
+    }
     hydrated = true;
   })();
 

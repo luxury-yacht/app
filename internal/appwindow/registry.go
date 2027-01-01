@@ -1024,7 +1024,9 @@ func (r *Registry) AcknowledgeApplicationQuitPreflight(
 	pending := r.pendingQuit
 	if pending == nil || pending.transactionID != transactionID {
 		r.quitMu.Unlock()
-		return fmt.Errorf("stale application quit transaction %q", transactionID)
+		// A veto or timeout can settle the request while a peer's reply
+		// is in flight. That reply has no bearing on the next preflight.
+		return nil
 	}
 	if _, waiting := pending.waiting[callerWindowName]; !waiting {
 		r.quitMu.Unlock()

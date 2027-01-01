@@ -1200,6 +1200,14 @@ func TestApplicationQuitPreflightCancellationLeavesEveryWorkspaceOpen(t *testing
 	require.False(t, registry.PrepareApplicationQuit())
 
 	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(first.Name(), transactionID, false))
+	// A peer may already have sent its reply when the veto settles.
+	previous := transactionID
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), previous, true))
+	require.False(t, registry.PrepareApplicationQuit())
+	require.NotEqual(t, previous, transactionID)
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), previous, false))
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(first.Name(), transactionID, true))
+	require.NoError(t, registry.AcknowledgeApplicationQuitPreflight(second.Name(), transactionID, false))
 	require.Empty(t, closeRequests)
 	require.Equal(t, 2, registry.Count())
 }

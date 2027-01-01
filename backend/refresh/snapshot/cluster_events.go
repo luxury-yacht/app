@@ -129,6 +129,7 @@ func (b *ClusterEventsBuilder) Build(ctx context.Context, scope string) (*refres
 	if err != nil {
 		return nil, err
 	}
+	entries = readableEventRows(ctx, clusterEventsDomainName, entries)
 
 	// Window-mode order is most-recent-first with a deterministic name tiebreak.
 	// Apply it before resolving so the engine's query branch (which sorts by the
@@ -151,7 +152,7 @@ func (b *ClusterEventsBuilder) Build(ctx context.Context, scope string) (*refres
 			config.SnapshotClusterEventsLimit,
 			"events",
 			func(e ClusterEventEntry) string { return e.Ref.Kind },
-			nil,
+			eventQueryIssues(ctx, clusterEventsDomainName, query),
 		),
 	)
 

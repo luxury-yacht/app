@@ -17,6 +17,7 @@ import {
   ALL_NAMESPACES_DISPLAY_NAME,
   ALL_NAMESPACES_RESOURCE_VERSION,
   ALL_NAMESPACES_SCOPE,
+  canNavigateNamespace,
   isAllNamespaces,
 } from '@modules/namespace/constants';
 import { useMetricsBannerInfo } from '@shared/hooks/useMetricsBannerInfo';
@@ -415,7 +416,10 @@ export const NamespaceProvider: React.FC<NamespaceProviderProps> = ({ children }
     }
 
     const current = selectedNamespace;
-    if (current && !namespaces.some((item) => item.scope === current)) {
+    if (
+      current &&
+      !namespaces.some((item) => item.scope === current && canNavigateNamespace(item))
+    ) {
       // Avoid auto-selecting; clear stale selections and wait for explicit user choice.
       clearSelection();
     }

@@ -17,6 +17,7 @@ const (
 	appearanceModeChangedEventName      = "settings:appearance-mode-changed"
 	preferencesChangedEventName         = "settings:preferences-changed"
 	factoryResetEventName               = "settings:factory-reset"
+	viewsResetEventName                 = "settings:views-reset"
 	costProvidersChangedEventName       = "settings:cost-providers-changed"
 	favoritesLibraryChangedEventName    = "favorites:library-changed"
 )

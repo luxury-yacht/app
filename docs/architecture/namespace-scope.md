@@ -38,7 +38,8 @@ RoleBindings (issue #243) and doubles as a noise/perf scope on large clusters.
   serve the same list. A cached GET per name fills in real status or says why it cannot:
     `not-found` (definitive) or `no-access` (a 403, so existence is unknowable).
     Both block actions on the Namespace object. Only `not-found` blocks
-    navigation to the scope. A RoleBinding can grant access to workloads
+    navigation to the scope, including from favorites, and clears a selection
+    that has gone missing. A RoleBinding can grant access to workloads
     and events even when the Namespace GET fails.
   - Every domain has two permission gates: at registration, and again on each snapshot
     request. The scoped registration skips the cluster check and sets

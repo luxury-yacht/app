@@ -309,8 +309,8 @@ export interface GridTableProps<T> {
   onColumnOrderChange?: (order: string[]) => void;
   enableColumnVisibilityMenu?: boolean;
   emptyMessage?: React.ReactNode;
-  /** Optional view-specific copy and action shown only when active filters produce no rows. */
-  filteredEmptyState?: GridTableFilteredEmptyState;
+  /** Filter guidance for an empty result. Use false when the source could not supply a result. */
+  filteredEmptyState?: GridTableFilteredEmptyState | false;
   /** Rendered in the table's pagination footer (e.g. cursor pagination controls). */
   paginationControls?: React.ReactNode;
   /**

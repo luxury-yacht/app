@@ -398,9 +398,10 @@ var policySpecs = []policySpec{
 		Stream: []Resource{fromIdentity(secretpkg.Identity), fromIdentity(configmap.Identity)},
 	},
 	{
-		Domain:  "namespace-events",
-		Mode:    ModeAll,
-		Runtime: []Resource{fromIdentity(events.Identity)},
+		Domain:     "namespace-events",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAll,
+		Runtime:    []Resource{fromIdentity(events.Identity)},
 	},
 	{
 		Domain:     "pods",
@@ -521,14 +522,16 @@ var policySpecs = []policySpec{
 		},
 	},
 	{
-		Domain:  "cluster-events",
-		Mode:    ModeAll,
-		Runtime: []Resource{fromIdentity(events.Identity)},
+		Domain:     "cluster-events",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAll,
+		Runtime:    []Resource{fromIdentity(events.Identity)},
 	},
 	{
-		Domain:  "object-events",
-		Mode:    ModeAll,
-		Runtime: []Resource{fromIdentity(events.Identity)},
+		Domain:     "object-events",
+		Partitions: permissions.PartitionListWatch,
+		Mode:       ModeAll,
+		Runtime:    []Resource{fromIdentity(events.Identity)},
 	},
 	{
 		Domain:     "object-map",

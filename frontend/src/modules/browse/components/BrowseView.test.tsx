@@ -37,7 +37,8 @@ import {
   setAutoRefresh,
   type TestCluster,
 } from '@/test-utils/appState/harness';
-import { snapshotResponse } from '@/test-utils/appState/transport';
+import { snapshotResponse, statusResponse } from '@/test-utils/appState/transport';
+import { makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
 
 const app = installAppStateHarness();
@@ -289,6 +290,40 @@ afterEach(() => {
 });
 
 describe('BrowseView', () => {
+  it.each([
+    { clusterView: 'browse', viewId: 'browse' },
+    { clusterView: 'custom', viewId: 'cluster-custom' },
+  ])(
+    'keeps a denied $clusterView page distinct from a saved filter with no matches',
+    async ({ clusterView, viewId }) => {
+      app.preferences({ sidebarClusterExtensionsExpanded: true });
+      await persistTables({
+        [viewId]: { filters: { ...DEFAULT_GRID_TABLE_FILTER_STATE, search: 'payments' } },
+      });
+      serveCatalog([]);
+      app.snapshots.respond(({ domain, scope }) =>
+        domain === 'catalog' && scope.includes('limit=50')
+          ? statusResponse(makeErrorStatus('Forbidden', 'catalog list forbidden'))
+          : undefined
+      );
+      view = await app.mountApp();
+      await view.goTo({ clusterView });
+
+      expect(lastPageQuery().get('search')).toBe('payments');
+      expect(rowNames()).toEqual([]);
+      expect(view.container.textContent).toContain('Insufficient permissions');
+      expect(view.container.querySelector('.gridtable-empty button')).toBeNull();
+
+      app.snapshots.respond(null);
+      await act(async () => {
+        await requestContextRefresh({ reason: 'user', clusterId: dev.clusterId });
+      });
+      await app.settle();
+      expect(lastPageQuery().get('search')).toBe('payments');
+      expect(view.container.querySelector('.gridtable-empty button')).not.toBeNull();
+    }
+  );
+
   it('lists the cluster’s cluster-scoped objects from the catalog query, without a Namespace column', async () => {
     serveCatalog([node(), pod('api', 'team-a')]);
     view = await app.mountApp();

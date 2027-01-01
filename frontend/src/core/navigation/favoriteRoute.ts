@@ -1,4 +1,6 @@
 import type { Favorite } from '@/core/persistence/favorites';
+import { canNavigateNamespace } from '@/modules/namespace/constants';
+import type { NamespaceListItem } from '@/modules/namespace/contexts/NamespaceContext';
 
 export type FavoriteRouteScope = 'global' | 'cluster' | 'namespace';
 
@@ -23,13 +25,15 @@ export const isClusterSpecificFavorite = (favorite: FavoriteClusterTarget): bool
 // populated list includes the synthetic All Namespaces entry.
 export const favoriteNamespaceMissing = (
   favorite: Favorite,
-  namespaces: readonly { scope: string; name: string }[]
+  namespaces: readonly NamespaceListItem[]
 ): boolean =>
   resolveFavoriteRoute(favorite.viewType, favorite.view).scope === 'namespace' &&
   Boolean(favorite.namespace) &&
   namespaces.length > 0 &&
   !namespaces.some(
-    ({ scope, name }) => scope === favorite.namespace || name === favorite.namespace
+    (item) =>
+      canNavigateNamespace(item) &&
+      (item.scope === favorite.namespace || item.name === favorite.namespace)
   );
 
 export const favoriteMatchesCluster = (

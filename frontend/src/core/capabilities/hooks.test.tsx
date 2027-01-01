@@ -484,6 +484,87 @@ describe('useCapabilities with named-object capabilities', () => {
     expect(capabilities().getState('cordon').allowed).toBe(true);
   });
 
+  it.each([true, false])(
+    'withholds the previous account’s grant until rechecked with refresh paused (foreground %s)',
+    async (foreground) => {
+      app.preferences({ autoRefreshEnabled: false });
+      const dev = openCluster('dev', 'alpha');
+      const peer = openCluster('peer', 'alpha');
+      let admin = true;
+      app.permissions((query) => query.clusterId !== dev.clusterId || !query.name || admin);
+      await start();
+      const descriptors = [namedPod(dev), namedPod(peer, { id: 'peer-edit' })];
+      await show(descriptors, { foreground: true });
+      expect(capabilities().isAllowed('edit-yaml')).toBe(true);
+      expect(capabilities().isAllowed('peer-edit')).toBe(true);
+
+      await show(descriptors, { foreground });
+      const release = app.backend.hold('QueryPermissions');
+      await settle(() => {
+        admin = false;
+        eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+      });
+      const waiting = capabilities().getState('edit-yaml');
+      const peerAllowed = capabilities().isAllowed('peer-edit');
+      await show(descriptors, { foreground: true });
+      await settle(release);
+
+      expect(waiting).toMatchObject({ allowed: false, pending: true });
+      expect(peerAllowed).toBe(true);
+      expect(capabilities().getState('edit-yaml')).toMatchObject({
+        allowed: false,
+        pending: false,
+      });
+    }
+  );
+
+  it('ignores the previous account’s answer that lands during a permission change', async () => {
+    const dev = openCluster('dev', 'alpha');
+    const previous = deferred();
+    const replacement = deferred();
+    let admin = true;
+    app.backend.answer('QueryPermissions', async (queries) => {
+      if (!queries?.some((query) => query.name)) {
+        return respond(queries, allowedBySsar);
+      }
+      const allowed = admin;
+      await (allowed ? previous : replacement).promise;
+      return respond(queries, () => ({ allowed, source: 'ssar' }));
+    });
+    await start();
+    await show([namedPod(dev)], { foreground: true });
+    await settle(() => {
+      admin = false;
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+      previous.resolve();
+    });
+    const waiting = capabilities().getState('edit-yaml');
+    await settle(replacement.resolve);
+    expect(waiting).toMatchObject({ allowed: false, pending: true });
+    expect(capabilities().getState('edit-yaml')).toMatchObject({ allowed: false, pending: false });
+  });
+
+  it('drops a grant when the panel loses its object before an account change', async () => {
+    const dev = openCluster('dev', 'alpha');
+    const descriptors = [namedPod(dev)];
+    let admin = true;
+    app.permissions((query) => !query.name || admin);
+    await start();
+    await show(descriptors, { foreground: true });
+    expect(capabilities().isAllowed('edit-yaml')).toBe(true);
+    await show([], { enabled: false });
+    await settle(() => {
+      admin = false;
+      eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId });
+    });
+    const release = app.backend.hold('QueryPermissions');
+    await show(descriptors, { foreground: true });
+    const waiting = capabilities().getState('edit-yaml');
+    await settle(release);
+    expect(waiting).toMatchObject({ allowed: false, pending: true });
+    expect(capabilities().getState('edit-yaml')).toMatchObject({ allowed: false, pending: false });
+  });
+
   it('waits for an operational cluster before checking a named object', async () => {
     const dev = openCluster('dev', 'alpha', backend.ClusterLifecycleState.ClusterStateLoadingSlow);
     await start();

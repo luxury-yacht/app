@@ -3,6 +3,7 @@ package snapshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -96,6 +98,9 @@ func (b *ObjectEventsBuilder) Build(ctx context.Context, scope string) (*refresh
 		return nil, err
 	}
 	namespace := identity.Namespace
+	if err := requireEventAccess(ctx, objectEventsDomain, namespace); err != nil {
+		return nil, err
+	}
 	kind := identity.GVK.Kind
 	name := identity.Name
 	// ParseObjectScope requires GVK-form scopes, so two CRDs sharing a Kind get
@@ -110,6 +115,10 @@ func (b *ObjectEventsBuilder) Build(ctx context.Context, scope string) (*refresh
 		records := storedEventRecords(b.events, func(fact *EventFact) bool {
 			return fact.involves(namespace, group, kind, name)
 		})
+		visible := tableVisibility(ctx, objectEventsDomain, eventSources)
+		records = slices.DeleteFunc(records, func(record eventRecord) bool {
+			return !visible("Event", record.summary.Ref.Namespace)
+		})
 		return buildObjectEventsSnapshot(meta, scope, records, maxEventRecordVersion(records)), nil
 	}
 
@@ -121,6 +130,12 @@ func (b *ObjectEventsBuilder) Build(ctx context.Context, scope string) (*refresh
 }
 
 func (b *ObjectEventsBuilder) listEventsFromAPI(ctx context.Context, meta ClusterMeta, namespace, group, kind, name string) ([]eventRecord, uint64, error) {
+	// Events("") would issue a cluster-wide list outside the configured
+	// namespaces. Wait for the scoped reflector to cover the object instead.
+	if namespace == "" && currentStoreAccess(ctx, objectEventsDomain, nil)(EventGVR, namespace) != storeKnown {
+		return nil, 0, errorstatus.ClusterNotReady(fmt.Errorf("scoped events cache has not finished syncing"))
+	}
+
 	selectors := []fields.Selector{
 		fields.OneTermEqualSelector("involvedObject.name", name),
 	}
