@@ -1227,12 +1227,18 @@ func (r *Registry) rendererReady(name string) bool {
 }
 
 // enterRendererPageLocked checks a readiness call against the latest page.
-// Hold closeMu through the ensuing readiness update so an earlier page cannot
-// overwrite a later page's state.
-func (r *Registry) enterRendererPageLocked(name string, page int64) (current, reloaded bool) {
+// Hold workspaceMu and closeMu through the ensuing readiness update so an
+// earlier page cannot overwrite a later page's state. A new target's first
+// page inherits its queued insert, but a replacement cannot inherit consent.
+func (r *Registry) enterRendererPageLocked(name string, page int64, withdrawing bool) (current, reloaded, revoked bool) {
 	last := r.rendererPage[name]
 	if page < last {
-		return false, false
+		return false, false, false
+	}
+	_, announced := r.panelWorkspaceReady[name]
+	reloaded = page > last && (last > 0 || announced)
+	if reloaded || (withdrawing && announced) {
+		revoked = r.revokeClusterTransfersLocked(name)
 	}
 	if r.rendererPage == nil {
 		r.rendererPage = make(map[string]int64)
@@ -1241,7 +1247,7 @@ func (r *Registry) enterRendererPageLocked(name string, page int64) (current, re
 	if r.workspace != nil && page > last && r.lifecycle != nil && r.lifecycle.Contains(name) {
 		r.workspace.BeginWorkspacePage(name, page)
 	}
-	return true, page > last
+	return true, reloaded, revoked
 }
 
 func (r *Registry) markRendererReadyLocked(name string) {
@@ -1266,13 +1272,15 @@ func (r *Registry) withdrawRendererLocked(name string) {
 // just started loading, or a crash screen replaced its app tree. It is left
 // out of save, switch and quit until it announces again.
 func (r *Registry) WithdrawRendererReady(name string, page int64) error {
+	r.workspaceMu.Lock()
 	r.closeMu.Lock()
-	current, _ := r.enterRendererPageLocked(name, page)
+	current, _, revoked := r.enterRendererPageLocked(name, page, true)
 	_, announced := r.panelWorkspaceReady[name]
 	if current {
 		r.withdrawRendererLocked(name)
 	}
 	r.closeMu.Unlock()
+	r.workspaceMu.Unlock()
 	if !current {
 		return nil
 	}
@@ -1280,6 +1288,9 @@ func (r *Registry) WithdrawRendererReady(name string, page int64) error {
 	if announced {
 		// A page that had announced was working on its saved view.
 		r.failRestoreOfClosedWindow(name)
+	}
+	if revoked {
+		return r.cancelWindowClusterTransfers(name, false)
 	}
 	return nil
 }

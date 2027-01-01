@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
@@ -182,6 +183,53 @@ func TestObjectEventsSelectStoreOrListPerNamespace(t *testing.T) {
 	snap, err := h.subsystem.SnapshotService.Build(ctx, "object-events", "c1|listed:/v1:Pod:orders")
 	require.NoError(t, err)
 	require.Len(t, snap.Payload.(snapshot.ObjectEventsSnapshotPayload).Events, 1)
+}
+
+func TestClusterObjectEventsListOnlyTheUnsyncedAuthorizedPartition(t *testing.T) {
+	h := newUnstartedIngestHarness(t, func(a authorizationv1.ResourceAttributes) authorizationv1.SubjectAccessReviewStatus {
+		return authorizationv1.SubjectAccessReviewStatus{Allowed: a.Namespace != "blocked"}
+	}, "ready", "pending", "blocked")
+	store := h.store(t, eventGVR)
+	event := func(ns, name string) *corev1.Event {
+		return &corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Namespace: ns, Name: name},
+			InvolvedObject: corev1.ObjectReference{APIVersion: "v1", Kind: "Node", Name: "worker"},
+		}
+	}
+	require.NoError(t, store.PartitionView("ready").Replace([]any{event("ready", "stored")}, "1"))
+	require.NoError(t, store.Add(event("pending", "stale")))
+	require.False(t, store.HasSynced())
+	require.NoError(t, h.kube.Tracker().Add(event("pending", "listed")))
+	h.kube.ClearActions()
+	read := func() []string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		page, err := h.subsystem.SnapshotService.Build(ctx, "object-events", "c1|__cluster__:/v1:Node:worker")
+		require.NoError(t, err)
+		var names []string
+		for _, event := range page.Payload.(snapshot.ObjectEventsSnapshotPayload).Events {
+			names = append(names, event.Ref.Namespace+"/"+event.Ref.Name)
+		}
+		return names
+	}
+	require.ElementsMatch(t, []string{"ready/stored", "pending/listed"}, read())
+	require.NoError(t, store.PartitionView("pending").Replace([]any{event("pending", "synced")}, "2"))
+	require.ElementsMatch(t, []string{"ready/stored", "pending/synced"}, read())
+	var lists []string
+	for _, action := range h.kube.Actions() {
+		if action.Matches("list", "events") {
+			lists = append(lists, action.GetNamespace())
+			selector := action.(clienttesting.ListAction).GetListRestrictions().Fields
+			name, ok := selector.RequiresExactMatch("involvedObject.name")
+			require.True(t, ok)
+			require.Equal(t, "worker", name)
+			kind, ok := selector.RequiresExactMatch("involvedObject.kind")
+			require.True(t, ok)
+			require.Equal(t, "Node", kind)
+		}
+	}
+	require.Equal(t, []string{"pending"}, lists)
 }
 
 func objectEventNames(t *testing.T, h *reflectorHarness, scope string) []string {

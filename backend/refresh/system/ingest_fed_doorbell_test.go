@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -35,6 +36,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
+	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
 
 var (
@@ -77,12 +79,29 @@ func newIngestHarnessDenying(t *testing.T, denied []string, allowedNamespaces ..
 // reviews allow decides.
 func newIngestHarnessReviewing(t *testing.T, allow func(authorizationv1.ResourceAttributes) bool, allowedNamespaces ...string) *ingestHarness {
 	t.Helper()
+	h := newUnstartedIngestHarness(t, func(attrs authorizationv1.ResourceAttributes) authorizationv1.SubjectAccessReviewStatus {
+		return authorizationv1.SubjectAccessReviewStatus{Allowed: allow(attrs)}
+	}, allowedNamespaces...)
+	// The reflectors never run; mark each owned store synced so builds serve it.
+	for _, descriptor := range kindregistry.All {
+		if store := h.subsystem.IngestManager.StoreFor(descriptor.Identity.GVR()); store != nil {
+			store.MarkSynced()
+		}
+	}
+	return h
+}
+
+// Leave every partition pending until the test supplies its initial LIST.
+func newUnstartedIngestHarness(t *testing.T, decide func(authorizationv1.ResourceAttributes) authorizationv1.SubjectAccessReviewStatus, allowedNamespaces ...string) *ingestHarness {
+	t.Helper()
 	kube := fake.NewClientset()
 	kube.PrependReactor("create", "selfsubjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		review := action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
 		attrs := review.Spec.ResourceAttributes
 		// No metrics API in this harness: leave the poller disabled.
-		review.Status.Allowed = attrs != nil && attrs.Group != "metrics.k8s.io" && allow(*attrs)
+		if attrs != nil && attrs.Group != "metrics.k8s.io" {
+			review.Status = decide(*attrs)
+		}
 		return true, review, nil
 	})
 	subsystem, err := NewSubsystemWithServices(t.Context(), Config{
@@ -97,12 +116,6 @@ func newIngestHarnessReviewing(t *testing.T, allow func(authorizationv1.Resource
 	require.NoError(t, err)
 	t.Cleanup(subsystem.ResourceStream.Stop)
 	t.Cleanup(subsystem.IngestManager.Stop)
-	// The reflectors never run; mark each owned store synced so builds serve it.
-	for _, descriptor := range kindregistry.All {
-		if store := subsystem.IngestManager.StoreFor(descriptor.Identity.GVR()); store != nil {
-			store.MarkSynced()
-		}
-	}
 	return &ingestHarness{subsystem: subsystem, kube: kube}
 }
 
@@ -607,9 +620,66 @@ func TestUnsubscribedRelistDoesNotServeStaleCachedRows(t *testing.T) {
 	require.Equal(t, []string{"add", "keep"}, h.rowNames(t, "namespace-config", "namespace:a"))
 }
 
+// With neither WATCH nor metrics there is no signal for changes to the
+// listed nodes or their Pod counts. The current page must still advance.
+func TestObservedNodeListRefreshesWithoutWatchOrMetrics(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newIngestHarnessReviewing(t, func(a authorizationv1.ResourceAttributes) bool {
+			return a.Verb != "watch" || a.Resource != "nodes" && a.Resource != "pods"
+		})
+		sub, err := h.subsystem.ResourceStream.WatchQuery(t.Context(), h.subsystem.SnapshotService, "nodes", "c1|?limit=50")
+		require.NoError(t, err)
+		t.Cleanup(sub.Cancel)
+		next := func(count int) []snapshot.NodeSummary {
+			t.Helper()
+			select {
+			case msg := <-sub.Updates:
+				require.NotNil(t, msg.Result, "error %v", msg.ErrorDetails)
+				page := msg.Result.Payload.(snapshot.NodeSnapshot)
+				require.Equal(t, count, page.Total)
+				require.Len(t, page.Rows, count)
+				return page.Rows
+			case <-time.After(6 * time.Second):
+				t.Fatal("observed Nodes page missed the next list")
+				return nil
+			}
+		}
+		next(0)
+		nodes := h.kube.CoreV1().Nodes()
+		node, err := nodes.Create(t.Context(), &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker", ResourceVersion: "1"}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "worker", next(1)[0].Ref.Name)
+		node.ResourceVersion = "2"
+		node.Spec.Unschedulable = true
+		_, err = nodes.Update(t.Context(), node, metav1.UpdateOptions{})
+		require.NoError(t, err)
+		require.True(t, next(1)[0].Unschedulable)
+		require.NoError(t, h.kube.Tracker().Add(&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "prod", ResourceVersion: "3"},
+			Spec:       corev1.PodSpec{NodeName: node.Name},
+		}))
+		require.Equal(t, "1", next(1)[0].Pods)
+		require.NoError(t, nodes.Delete(t.Context(), node.Name, metav1.DeleteOptions{}))
+		next(0)
+		sub.Cancel()
+		synctest.Wait()
+		h.kube.ClearActions()
+
+		// A separate generation with both feeds needs no periodic read.
+		live := newIngestHarness(t)
+		observed, err := live.subsystem.ResourceStream.WatchQuery(t.Context(), live.subsystem.SnapshotService, "nodes", "c1|?limit=50")
+		require.NoError(t, err)
+		defer observed.Cancel()
+		require.NotNil(t, (<-observed.Updates).Result)
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		require.Empty(t, h.kube.Actions())
+		require.Empty(t, observed.Updates)
+	})
+}
+
 // Without pod access the Nodes table falls back to listing nodes from the API
-// server. Its rows still change only through node changes, so the node ingest
-// store must ring it; a healthy stream does not poll.
+// server. A working node reflector still publishes immediate changes.
 func TestNodesListFallbackRingsOnNodeChanges(t *testing.T) {
 	h := newIngestHarnessDenying(t, []string{"pods"})
 	nodes := h.store(t, nodeGVR)

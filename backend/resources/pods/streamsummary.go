@@ -22,19 +22,37 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
-// JobControllerOwnerLookup resolves a directly owning Job to its controlling
-// CronJob. It reports the complete parent identity so callers never infer the
-// CronJob from a generated Job name.
-type JobControllerOwnerLookup func(namespace, jobName string) (apiVersion, kind, name string, ok bool)
+// ControllerOwners indexes one cluster's LIST of a single controller kind.
+// A same-name replacement cannot establish the previous instance's ancestry.
+type ControllerOwners map[controllerKey]metav1.OwnerReference
+
+type controllerKey struct {
+	namespace, name string
+	uid             types.UID
+}
+
+func (owners ControllerOwners) Add(object metav1.Object) {
+	if controller := metav1.GetControllerOfNoCopy(object); controller != nil {
+		owners[controllerKey{object.GetNamespace(), object.GetName(), object.GetUID()}] = *controller
+	}
+}
+
+func (owners ControllerOwners) Lookup(namespace, name string, uid types.UID) (metav1.OwnerReference, bool) {
+	ref, ok := owners[controllerKey{namespace, name, uid}]
+	return ref, ok
+}
+
+type ControllerOwnerLookup func(namespace, name string, uid types.UID) (metav1.OwnerReference, bool)
 
 const appsAPIVersion = "apps/v1"
 
 // BuildStreamSummary builds the pod row, resolving controller ancestry from the
 // supplied ReplicaSet lister and Job lookup. The row carries no usage; the snapshot
 // joins the current metrics sample onto served copies.
-func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwnerLookup JobControllerOwnerLookup) streamrows.PodSummary {
+func BuildStreamSummary(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners, jobOwnerLookup ControllerOwnerLookup) streamrows.PodSummary {
 	return ProjectStream(meta, pod, rsOwners, jobOwnerLookup).Summary
 }
 
@@ -46,22 +64,13 @@ type StreamProjection struct {
 	Model   resourcemodel.ResourceModel
 }
 
-func ProjectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwnerLookup JobControllerOwnerLookup) StreamProjection {
-	return projectStream(meta, pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwnerLookup)
-}
-
-// ReplicaSetOwnerLookup returns a ReplicaSet's controlling owner reference, and
-// whether the ReplicaSet is known. A known ReplicaSet with no controller
-// returns a zero reference.
-type ReplicaSetOwnerLookup func(namespace, name string) (metav1.OwnerReference, bool)
-
 // CostWorkloadOwner names the controller to which the pod's compute cost is
 // attributed. A ReplicaSet contributes to its Deployment and a Job to its
 // CronJob when that owner is known, as in the pod rows. ok is false for a pod
 // without a controller. The owner's scope is the caller's to resolve: a
 // mirror pod's controller is its cluster-scoped Node.
-func CostWorkloadOwner(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwners JobControllerOwnerLookup) (gvk schema.GroupVersionKind, name string, ok bool) {
-	owner := resolvePodOwner(pod, buildReplicaSetDeploymentMapForPod(pod, rsOwners), jobOwners)
+func CostWorkloadOwner(pod *corev1.Pod, rsOwners, jobOwners ControllerOwnerLookup) (gvk schema.GroupVersionKind, name string, ok bool) {
+	owner := resolvePodOwner(pod, rsOwners, jobOwners)
 	gv, err := schema.ParseGroupVersion(owner.apiVersion)
 	if err != nil || owner.apiVersion == "" {
 		return schema.GroupVersionKind{}, "", false
@@ -71,17 +80,17 @@ func CostWorkloadOwner(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup, jobOwner
 
 // BuildStreamSummaryFromRSMap builds the pod row with a pre-built ReplicaSet->
 // Deployment owner map (the full-snapshot path shares one map across all pods).
-func BuildStreamSummaryFromRSMap(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]string) streamrows.PodSummary {
-	return projectStream(meta, pod, rsMap, nil).Summary
+func BuildStreamSummaryFromRSMap(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap ControllerOwners) streamrows.PodSummary {
+	return ProjectStream(meta, pod, rsMap.Lookup, nil).Summary
 }
 
-func projectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup JobControllerOwnerLookup) StreamProjection {
+func ProjectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsOwners, jobOwnerLookup ControllerOwnerLookup) StreamProjection {
 	if pod == nil {
 		return StreamProjection{}
 	}
 	podFacts := BuildFacts(pod)
 	model := resourceModelFromFacts(meta.ClusterID, pod, podFacts)
-	owner := resolvePodOwner(pod, rsMap, jobOwnerLookup)
+	owner := resolvePodOwner(pod, rsOwners, jobOwnerLookup)
 	cpuReq, cpuLim, memReq, memLim := CalculatePodResources(*pod)
 	row := streamrows.PodSummary{
 		Ref:                   model.Ref,
@@ -99,6 +108,8 @@ func projectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[strin
 		OwnerName:             owner.name,
 		PortForwardAvailable:  common.HasForwardableContainerPorts(pod.Spec.Containers),
 		OwnerAPIVersion:       owner.apiVersion,
+		OwnerUID:              owner.uid,
+		DirectOwnerUID:        owner.directUID,
 		DirectOwnerKind:       owner.directKind,
 		DirectOwnerName:       owner.directName,
 		DirectOwnerAPIVersion: owner.directAPIVersion,
@@ -114,16 +125,19 @@ func projectStream(meta streamrows.ClusterMeta, pod *corev1.Pod, rsMap map[strin
 // controlling ownerRef as written on the pod, and the resolved owner with a
 // ReplicaSet mapped to its Deployment or a Job mapped to its CronJob.
 type podOwner struct {
+	uid, directUID                           string
 	kind, name, apiVersion                   string
 	directKind, directName, directAPIVersion string
 }
 
-func resolvePodOwner(pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup JobControllerOwnerLookup) podOwner {
+func resolvePodOwner(pod *corev1.Pod, rsOwners, jobOwnerLookup ControllerOwnerLookup) podOwner {
 	owner := metav1.GetControllerOf(pod)
 	if owner == nil {
 		return podOwner{kind: "None", name: "None"}
 	}
 	resolved := podOwner{
+		uid:              string(owner.UID),
+		directUID:        string(owner.UID),
 		kind:             owner.Kind,
 		name:             owner.Name,
 		apiVersion:       owner.APIVersion,
@@ -131,50 +145,26 @@ func resolvePodOwner(pod *corev1.Pod, rsMap map[string]string, jobOwnerLookup Jo
 		directName:       owner.Name,
 		directAPIVersion: owner.APIVersion,
 	}
-	if owner.APIVersion == appsAPIVersion && owner.Kind == "ReplicaSet" {
-		if deployment, ok := rsMap[owner.Name]; ok {
-			resolved.kind = "Deployment"
-			resolved.name = deployment
-			resolved.apiVersion = appsAPIVersion
-		}
-	}
-	if owner.APIVersion == "batch/v1" && owner.Kind == "Job" && jobOwnerLookup != nil {
-		if apiVersion, kind, name, ok := jobOwnerLookup(pod.Namespace, owner.Name); ok {
-			resolved.kind = kind
-			resolved.name = name
-			resolved.apiVersion = apiVersion
-		}
+	if parent, ok := podControllerParent(pod.Namespace, owner, rsOwners, jobOwnerLookup); ok {
+		resolved.uid = string(parent.UID)
+		resolved.kind = parent.Kind
+		resolved.name = parent.Name
+		resolved.apiVersion = parent.APIVersion
 	}
 	return resolved
 }
 
-func buildReplicaSetDeploymentMapForPod(pod *corev1.Pod, rsOwners ReplicaSetOwnerLookup) map[string]string {
-	if pod == nil || rsOwners == nil {
-		return nil
+func podControllerParent(namespace string, owner *metav1.OwnerReference, rsOwners, jobOwners ControllerOwnerLookup) (metav1.OwnerReference, bool) {
+	switch {
+	case owner.APIVersion == appsAPIVersion && owner.Kind == "ReplicaSet" && rsOwners != nil:
+		parent, ok := rsOwners(namespace, owner.Name, owner.UID)
+		return parent, ok && isControllerKind(parent, appsAPIVersion, "Deployment")
+	case owner.APIVersion == "batch/v1" && owner.Kind == "Job" && jobOwners != nil:
+		parent, ok := jobOwners(namespace, owner.Name, owner.UID)
+		return parent, ok && isControllerKind(parent, "batch/v1", "CronJob")
+	default:
+		return metav1.OwnerReference{}, false
 	}
-	result := make(map[string]string)
-	for _, owner := range pod.OwnerReferences {
-		if !isControllerKind(owner, appsAPIVersion, "ReplicaSet") {
-			continue
-		}
-		rsController, known := rsOwners(pod.Namespace, owner.Name)
-		if !known {
-			continue
-		}
-		if name, ok := deploymentControllerName([]metav1.OwnerReference{rsController}); ok {
-			result[owner.Name] = name
-		}
-	}
-	return result
-}
-
-func deploymentControllerName(owners []metav1.OwnerReference) (string, bool) {
-	for _, owner := range owners {
-		if isControllerKind(owner, appsAPIVersion, "Deployment") {
-			return owner.Name, true
-		}
-	}
-	return "", false
 }
 
 func isControllerKind(owner metav1.OwnerReference, apiVersion, kind string) bool {

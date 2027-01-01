@@ -72,8 +72,8 @@ type ClusterCostReport struct {
 // them to workloads.
 type clusterCostPods struct {
 	pods            []corev1.Pod
-	replicaSetOwner podres.ReplicaSetOwnerLookup
-	jobOwner        podres.JobControllerOwnerLookup
+	replicaSetOwner podres.ControllerOwnerLookup
+	jobOwner        podres.ControllerOwnerLookup
 	// ownerScope reports whether an owner kind is namespaced, and whether the
 	// cluster knows the kind.
 	ownerScope             func(schema.GroupVersionKind) (namespaced, known bool)

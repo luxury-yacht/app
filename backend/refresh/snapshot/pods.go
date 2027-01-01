@@ -344,13 +344,13 @@ func (b *PodBuilder) Build(ctx context.Context, scope string) (*refresh.Snapshot
 
 	podUsage, metricsMetadata := latestPodMetrics(b.metrics)
 	revision := metricRevisionFromMetadata(metricsMetadata)
-	baseScope, query, err := parseTypedTableQueryScope(clusterID, trimmed, podDomainName, revision)
+	_, query, err := parseTypedTableQueryScope(clusterID, trimmed, podDomainName, revision)
 	if err != nil {
 		return nil, err
 	}
 
 	sources, issues := podQuerySources(ctx, query)
-	summaries, version, err := b.collectSummariesFromStore(baseScope, tableVisibility(ctx, podDomainName, sources))
+	summaries, version, err := b.collectSummariesFromStore(query, tableVisibility(ctx, podDomainName, sources))
 	if err != nil {
 		return nil, err
 	}
@@ -430,21 +430,66 @@ func podHealthCounts(rows []PodSummary, adapter typedTableQueryAdapter[PodSummar
 // The store's version changes on intake updates, independently of metrics. It is
 // read before the rows: an update in between then shows as a newer version
 // instead of being missed.
-func (b *PodBuilder) collectSummariesFromStore(baseScope string, visible rowVisibility) ([]PodSummary, uint64, error) {
+func (b *PodBuilder) collectSummariesFromStore(query typedTableQuery, visible rowVisibility) ([]PodSummary, uint64, error) {
 	version := b.maintained.snapshotVersion()
 	all := b.maintained.store.Snapshot()
 	allowed := all[:0]
+	parent := podQueryParent(query)
 	for _, row := range all {
-		if visible(b.maintained.adapter.Kind(row), row.Ref.Namespace) {
-			restrictPodOwner(&row, visible)
+		if !visible(b.maintained.adapter.Kind(row), row.Ref.Namespace) {
+			continue
+		}
+		restrictPodOwner(&row, visible)
+		if parent.matches(row) {
 			allowed = append(allowed, row)
 		}
 	}
-	rows, err := filterPodRowsByScope(allowed, baseScope)
+	rows, err := filterPodRowsByScope(allowed, query.BaseScope)
 	if err != nil {
 		return nil, 0, err
 	}
 	return rows, version, nil
+}
+
+// A panel or attached table can narrow its existing selector to one instance.
+// User-selected Owner filters can span multiple owners and carry no parent UID.
+type podParent struct {
+	uid string
+	gvk schema.GroupVersionKind
+}
+
+func podQueryParent(query typedTableQuery) podParent {
+	uid := resourceQueryPredicatesToMap(query.Request.Predicates)["parentUid"]
+	if uid == "" {
+		return podParent{}
+	}
+	selector, _ := domain.ParseDomainSelector(podDomainName, query.BaseScope)
+	if selector.Kind == refresh.ScopeSelectorWorkload {
+		return podParent{uid: uid, gvk: selector.Object.GVK}
+	}
+	if values := query.Request.Facets["owners"]; len(values) == 1 {
+		if id := decodePodOwnerFacetValue(values[0]); id != nil {
+			return podParent{uid: uid, gvk: schema.GroupVersionKind{Group: id[4], Version: id[5], Kind: id[1]}}
+		}
+	}
+	return podParent{uid: uid}
+}
+
+// Check the UID on the selected hop before scope counts and pagination. The
+// workload selector or exact owner facet also checks the name and namespace.
+func (p podParent) matches(row PodSummary) bool {
+	if p.uid == "" {
+		return true
+	}
+	switch p.gvk {
+	case PodGVK:
+		return p.uid == row.Ref.UID
+	case schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind):
+		return p.uid == row.DirectOwnerUID
+	case schema.FromAPIVersionAndKind(row.OwnerAPIVersion, row.OwnerKind):
+		return p.uid == row.OwnerUID
+	}
+	return false
 }
 
 // filterPodRowsByScope matches node and namespace scopes against projected rows,

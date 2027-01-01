@@ -2474,6 +2474,39 @@ describe('LogViewer active pod synchronisation', () => {
     expect(container().textContent).toContain('current access');
   });
 
+  it.each(['denied', 'replaced'])(
+    'retires paused Previous Logs when access is %s',
+    async (outcome) => {
+      await withLogLayout(
+        () => 400,
+        async () => {
+          app.preferences({ autoRefreshEnabled: false });
+          answerPreviousLogs([logLine('api', 'original access', at(1))]);
+          await renderViewer(podProps());
+          await press('v');
+          await scrollUp(100);
+          expect(control('Resume scrolling')).not.toBeNull();
+          expect(container().textContent).toContain('original access');
+          if (outcome === 'denied') {
+            app.backend.answer('FetchContainerLogs', () => {
+              throw new Error('Pod read denied');
+            });
+          } else {
+            answerPreviousLogs([logLine('api', 'current access', at(2))]);
+          }
+          await act(async () =>
+            eventBus.emit('cluster:permissions-changed', { clusterId: dev.clusterId })
+          );
+          await app.settle();
+          expect(container().textContent).not.toContain('original access');
+          expect(container().textContent).toContain(
+            outcome === 'denied' ? 'Pod read denied' : 'current access'
+          );
+        }
+      );
+    }
+  );
+
   it('says when a container has no previous logs', async () => {
     answerPreviousLogs(
       [],

@@ -59,7 +59,7 @@ function useKindRow(kind: ApiResourcePanelRef, enabled: boolean) {
   const query = useApiResourceDetails(kind, enabled);
   const liveRow = query.rows[0];
   const [held, setHeld] = useState<{ row?: ClusterAPIResourceEntry; unread: boolean }>();
-  const hasCurrentAccess = useClusterAccessEpoch(kind.clusterId, () => setHeld(undefined));
+  const { hasCurrentAccess } = useClusterAccessEpoch(kind.clusterId, () => setHeld(undefined));
   const denied = isPermissionDenied(query.error);
   const answered = enabled && !query.pageStale;
   const groupUnread =

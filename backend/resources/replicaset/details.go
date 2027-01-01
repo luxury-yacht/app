@@ -107,14 +107,14 @@ func (s *Service) getReplicaSetPods(ctx context.Context, replicaSet *appsv1.Repl
 		return nil, nil, err
 	}
 
-	filtered := filterPodsForReplicaSet(replicaSet, podList)
+	filtered := common.FilterPodsByControllerOwner(podList, replicaSet, Identity.GVK())
 	metrics := pods.NewService(s.deps).GetPodMetricsForPods(ctx, replicaSet.Namespace, filtered)
 	return filtered, metrics, nil
 }
 
 func (s *Service) isReplicaSetActive(ctx context.Context, replicaSet *appsv1.ReplicaSet) bool {
-	deploymentName := replicaSetDeploymentName(replicaSet)
-	if deploymentName == "" {
+	controller := metav1.GetControllerOfNoCopy(replicaSet)
+	if controller == nil || controller.Kind != "Deployment" || controller.APIVersion != appsv1.SchemeGroupVersion.String() {
 		return true
 	}
 
@@ -129,56 +129,18 @@ func (s *Service) isReplicaSetActive(ctx context.Context, replicaSet *appsv1.Rep
 		return true
 	}
 
-	deployment, err := client.AppsV1().Deployments(replicaSet.Namespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	deployment, err := client.AppsV1().Deployments(replicaSet.Namespace).Get(ctx, controller.Name, metav1.GetOptions{})
 	if err != nil {
-		s.deps.Logger.Debug(fmt.Sprintf("Failed to fetch deployment %s/%s for ReplicaSet activity: %v", replicaSet.Namespace, deploymentName, err), logsources.ResourceLoader)
+		s.deps.Logger.Debug(fmt.Sprintf("Failed to fetch deployment %s/%s for ReplicaSet activity: %v", replicaSet.Namespace, controller.Name, err), logsources.ResourceLoader)
 		return true
 	}
 
 	deploymentRevision := revisionFromAnnotations(deployment.Annotations)
-	if deploymentRevision == "" {
+	if deploymentRevision == "" || controller.UID != deployment.UID {
 		return true
 	}
 
 	return replicaSetRevision == deploymentRevision
-}
-
-// filterPodsForReplicaSet keeps pods owned by the target ReplicaSet.
-func filterPodsForReplicaSet(replicaSet *appsv1.ReplicaSet, podList *corev1.PodList) []corev1.Pod {
-	if podList == nil {
-		return nil
-	}
-
-	var filtered []corev1.Pod
-	for _, pod := range podList.Items {
-		for _, owner := range pod.OwnerReferences {
-			if owner.Kind != "ReplicaSet" {
-				continue
-			}
-			if owner.UID != "" && owner.UID != replicaSet.UID {
-				continue
-			}
-			if owner.Name == replicaSet.Name {
-				filtered = append(filtered, pod)
-				break
-			}
-		}
-	}
-
-	return filtered
-}
-
-func replicaSetDeploymentName(replicaSet *appsv1.ReplicaSet) string {
-	for _, owner := range replicaSet.OwnerReferences {
-		if owner.Kind != "Deployment" {
-			continue
-		}
-		if owner.Controller != nil && !*owner.Controller {
-			continue
-		}
-		return owner.Name
-	}
-	return ""
 }
 
 func revisionFromAnnotations(annotations map[string]string) string {

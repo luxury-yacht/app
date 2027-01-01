@@ -89,7 +89,7 @@ func aggregatePodBundles(bundles []interface{}, visible rowVisibility, include f
 		}
 		summary, hasSummary := bundle.Table.(streamrows.PodSummary)
 		if hasSummary && restrictPodOwner(&summary, visible) {
-			agg.OwnerKey, agg.OwnerUID, agg.WorkloadKind = podWorkloadOwner(summary, bundle.Relationships.Controller().UID, "")
+			agg.OwnerKey, agg.OwnerUID, agg.WorkloadKind = podWorkloadOwner(summary)
 		}
 		if hasSummary && summaries != nil {
 			summaries[summary.Ref.Namespace+"/"+summary.Ref.Name] = summary

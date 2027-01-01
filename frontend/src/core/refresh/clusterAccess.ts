@@ -25,5 +25,9 @@ export function useClusterAccessEpoch(clusterId: string | null | undefined, disc
     setAccessRevision(accessEpoch.current);
   });
   useEffect(() => onClusterAccessChange(invalidate), []);
-  return useCallback(() => accessEpoch.current === accessRevision, [accessRevision]);
+  const hasCurrentAccess = useCallback(
+    () => accessEpoch.current === accessRevision,
+    [accessRevision]
+  );
+  return { hasCurrentAccess, accessRevision };
 }

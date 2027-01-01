@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -214,6 +215,42 @@ func TestRegisterListWatchDomainFallbackDefaultStillRequiresAllResources(t *test
 	require.NoError(t, err)
 	require.False(t, fallbackRegistered)
 	require.True(t, registry.IsPermissionDenied("test-nodes"))
+}
+
+// A failed WATCH review may leave the reflector unavailable for this
+// generation. A subsequent WATCH denial must not deny an authorized LIST.
+func TestDirectListsSurviveWatchEvaluationFailureAtRegistration(t *testing.T) {
+	for _, tc := range []struct{ domain, resource string }{
+		{"nodes", "nodes"},
+		{"cluster-overview", "namespaces"},
+	} {
+		t.Run(tc.domain, func(t *testing.T) {
+			var recovered atomic.Bool
+			h := newUnstartedIngestHarness(t, func(a authorizationv1.ResourceAttributes) authorizationv1.SubjectAccessReviewStatus {
+				if a.Resource == tc.resource && a.Verb == "watch" && !recovered.Load() {
+					return authorizationv1.SubjectAccessReviewStatus{EvaluationError: "authorizer unavailable"}
+				}
+				return authorizationv1.SubjectAccessReviewStatus{Allowed: a.Resource == tc.resource && a.Verb == "list"}
+			})
+			recovered.Store(true)
+			require.NoError(t, h.kube.Tracker().Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}))
+			require.NoError(t, h.kube.Tracker().Add(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "prod"}}))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			page, err := h.subsystem.SnapshotService.Build(ctx, tc.domain, "c1|")
+			require.NoError(t, err)
+			if tc.domain == "nodes" {
+				rows := page.Payload.(snapshot.NodeSnapshot).Rows
+				require.Len(t, rows, 1)
+				require.Equal(t, "worker", rows[0].Ref.Name)
+			} else {
+				require.Equal(t, 1, page.Payload.(snapshot.ClusterOverviewSnapshot).Overview.TotalNamespaces)
+			}
+			for _, issue := range h.subsystem.PermissionIssues {
+				require.NotEqual(t, tc.domain, issue.Domain, "a served domain must not be reported as unavailable")
+			}
+		})
+	}
 }
 
 func TestBestPracticesRegistrationSurvivesFailedOptionalReview(t *testing.T) {

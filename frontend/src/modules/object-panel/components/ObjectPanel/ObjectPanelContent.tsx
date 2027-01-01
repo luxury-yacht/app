@@ -292,7 +292,7 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
   ],
   [
     'pods',
-    ({ objectData, isPanelOpen }) => {
+    ({ objectData, isPanelOpen, detailTabProps }) => {
       return (
         <PanelTabBoundary
           scope="panel-pods"
@@ -300,7 +300,7 @@ const transientTabs = new Map<ViewType, React.ComponentType<ObjectPanelContentPr
           tabName="Pods"
           loadingName="pods"
         >
-          <PodsTab isActive={isPanelOpen} />
+          <PodsTab isActive={isPanelOpen} detailUid={detailTabProps?.detailModel.actionState.uid} />
         </PanelTabBoundary>
       );
     },

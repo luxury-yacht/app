@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubernetesfake "k8s.io/client-go/kubernetes/fake"
-	"k8s.io/utils/ptr"
 )
 
 // A Deployment joins its Pods by workload key. Standalone Pods have no key.
@@ -27,11 +26,9 @@ func TestRegisterPodReflectorIndexesPodsByOwnerKey(t *testing.T) {
 	require.NotNil(t, store)
 
 	owned := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Namespace: "team-a",
-		Name:      "web-7d9c8b6f5-abcde",
-		OwnerReferences: []metav1.OwnerReference{{
-			APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-7d9c8b6f5", Controller: ptr.To(true),
-		}},
+		Namespace:       "team-a",
+		Name:            "web-7d9c8b6f5-abcde",
+		OwnerReferences: []metav1.OwnerReference{*replicaSetOwner("web-7d9c8b6f5")},
 	}}
 	standalone := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "team-a", Name: "debug"}}
 	require.NoError(t, store.Add(owned))

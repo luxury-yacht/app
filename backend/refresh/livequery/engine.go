@@ -125,9 +125,12 @@ func (e *Engine) Release(key Key) {
 
 // A source with no change signal can request one more read at the
 // domain's cadence. The replacement decides whether to request another.
-func needsRecheck(value *refresh.Snapshot, err error) bool {
+func (r Request) needsRecheck(value *refresh.Snapshot, err error) bool {
 	if err != nil || value == nil {
 		return false
+	}
+	if r.DirectList {
+		return true
 	}
 	source, ok := value.Payload.(interface{ NeedsRecheck() bool })
 	return ok && source.NeedsRecheck()

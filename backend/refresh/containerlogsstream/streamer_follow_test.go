@@ -138,7 +138,7 @@ func TestFollowContainerRetriesAfterStreamFailure(t *testing.T) {
 
 	select {
 	case <-issues.notify:
-		require.Len(t, issues.list(), 1, "the failed open is listed as an issue")
+		require.Len(t, issues.take(), 1, "the failed open is listed as an issue")
 	case <-time.After(time.Second):
 		t.Fatal("expected the failed open to be reported")
 	}
@@ -149,7 +149,7 @@ func TestFollowContainerRetriesAfterStreamFailure(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("expected log entry after retry")
 	}
-	require.Empty(t, issues.list(), "the issue clears once the stream opens")
+	require.Empty(t, issues.take(), "the issue clears once the stream opens")
 
 	cancel()
 	select {
@@ -190,7 +190,7 @@ func TestFollowContainerStopsOnNotFoundWithoutUserFacingError(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("NotFound should stop the follower without reconnect backoff")
 	}
-	require.Empty(t, issues.list(), "a pod that is gone is not an issue")
+	require.Empty(t, issues.take(), "a pod that is gone is not an issue")
 }
 
 func TestFollowContainerPreCancelledContextDoesNotOpenStream(t *testing.T) {
@@ -814,7 +814,7 @@ func TestFollowContainerRetriesARequestThatNeverResponds(t *testing.T) {
 
 	select {
 	case <-issues.notify:
-		listed := issues.list()
+		listed := issues.take()
 		require.Len(t, listed, 1)
 		require.Equal(t, containerlogs.IssueFailed, listed[0].State)
 		require.Contains(t, listed[0].Reason, "no response within")
@@ -851,5 +851,26 @@ func TestFollowContainerKeepsAQuietEstablishedStreamOpen(t *testing.T) {
 	require.False(t, closed.Load(), "the response timeout cut the quiet stream")
 	stopFollower(t, cancel, done)
 	require.Equal(t, 1, pods.requestCount("app"))
-	require.Empty(t, issues.list())
+	require.Empty(t, issues.take())
+}
+
+func TestFailedContainerReleasesSnapshotWithIssueBeforeRetry(t *testing.T) {
+	issues := newIssueSet()
+	snapshot := newSnapshotWait()
+	follow := containerFollowSession{
+		streamer: &Streamer{logger: applog.Noop},
+		target:   containerTarget{pod: "web", container: "app", namespace: "default"},
+		issues:   issues, caughtUp: snapshot.expect("app"),
+		running: func() bool {
+			select {
+			case <-snapshot.done:
+			default:
+				t.Error("a retry still holds the initial snapshot")
+			}
+			return false
+		},
+	}
+	snapshot.seal()
+	follow.handleOpenFailure(t.Context(), errors.New("log unavailable"))
+	require.Len(t, issues.take(), 1)
 }

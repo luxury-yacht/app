@@ -341,6 +341,7 @@ type KindInfo struct {
 
 // QueryResult summarises the outcome of a catalog query.
 type QueryResult struct {
+	SourceRevision    uint64 // matching identities and resource versions, independent of cursor
 	CustomDefinitions CustomDefinitionStatus
 	Items             []Summary // items returned by the query
 	ContinueToken     string    // token for continuing a paginated query

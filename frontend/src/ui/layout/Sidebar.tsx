@@ -798,8 +798,8 @@ const NamespaceSidebarContent = (props: NamespaceSidebarContentProps) => {
     return (
       <>
         <div className="sidebar-empty-message">
-          Insufficient permission to list namespaces. You may manually add the namespaces you are
-          allowed to access:
+          Automatic discovery requires permission to list and watch namespaces. Add a namespace you
+          can access.
         </div>
         <NamespaceScopeAddRow state={props.namespaceScope} />
       </>

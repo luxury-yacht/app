@@ -98,9 +98,12 @@ A request addresses its page exactly one way (validated server-side):
   never replay jumps. A held jump re-fires on sort, filter, or page-size change
   (no bounce to page 1), clears on manual pagination, and retries with the
   anchor when a cursor is rejected mid-jump.
-- Export walks compare the raw `sourceVersions["object"]` clock per page, never
-  the folded `sourceVersion` token, which differs per page. The first drift restarts the
-  walk once; a second delivers the export with a visible "data changed during export"
+- Export walks compare the raw `sourceVersions["object"]` clock across pages.
+  The folded `sourceVersion` token varies by page. Browse computes the clock
+  from the keys and resource versions of all matching objects, independent of
+  the cursor. An off-page edit counts even if the sort order is unchanged.
+  Changes outside the result have no effect. The first change restarts the walk.
+  A second delivers the export with a visible "data changed during export"
   notification. Failed, blocked, or empty pages reject outright.
 
 ## Liveness Contract for Query-Backed Tables

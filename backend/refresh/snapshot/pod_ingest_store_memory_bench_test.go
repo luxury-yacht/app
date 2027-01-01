@@ -79,7 +79,7 @@ func retainedHeapPodStore(indexes int) *ingest.ProjectingStore {
 
 // retainedHeapReplicaSetOwner resolves every fixture ReplicaSet to its
 // Deployment, as a synced ReplicaSet owner index does.
-func retainedHeapReplicaSetOwner(_, name string) (metav1.OwnerReference, bool) {
+func retainedHeapReplicaSetOwner(_, name string, _ types.UID) (metav1.OwnerReference, bool) {
 	deployment := deploymentNameFromReplicaSet(name)
 	if deployment == "" {
 		return metav1.OwnerReference{}, false

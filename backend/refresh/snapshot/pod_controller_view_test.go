@@ -130,11 +130,11 @@ func fixturePodProjector(meta ClusterMeta, sources PodOwnerSources) ingest.Proje
 		if row.DirectOwnerKind != "ReplicaSet" || podControllerKey(bundle) == "" {
 			return value, nil
 		}
-		controller, ok := sources.ReplicaSetOwner(row.Ref.Namespace, row.DirectOwnerName)
+		controller, ok := sources.ReplicaSetOwner(row.Ref.Namespace, row.DirectOwnerName, bundle.Relationships.Controller().UID)
 		if !ok || controller.Kind != "Deployment" {
 			return value, nil
 		}
-		out, _ := derivePodController(bundle, podController{apiVersion: controller.APIVersion, kind: controller.Kind, name: controller.Name})
+		out, _ := derivePodController(bundle, podController{sourceUID: row.DirectOwnerUID, ownerUID: controller.UID, apiVersion: controller.APIVersion, kind: controller.Kind, name: controller.Name})
 		return out, nil
 	}
 }

@@ -497,6 +497,62 @@ describe('NsViewWorkloads', () => {
     expect(attachedPodNames('web')).toEqual(['web-0']);
   });
 
+  it('does not read another generation by name when an attached workload has no UID', async () => {
+    const api = workload('Deployment', 'api', { ref: { uid: '' } });
+    serve([api], [podOf(api, 'api-old')]);
+    await start();
+    await activate(() => podsToggle('api').click());
+    expect(app.snapshots.reads('pods').filter(({ scope }) => ownerOfRead(scope))).toEqual([]);
+    expect(attachedPodNames('api')).toEqual([]);
+  });
+
+  it('switches an open Pods table to a same-name replacement without replaying the old Pods', async () => {
+    vi.useFakeTimers();
+    const api = workload('Deployment', 'api');
+    const stopServing = serve([api], [podOf(api, 'api-old')]);
+    await start();
+    await activate(() => podsToggle('api').click());
+    expect(attachedPodNames('api')).toEqual(['api-old']);
+
+    // The watch coalesced the delete and create into a single replacement page.
+    const replacement = workload('Deployment', 'api', { ref: { uid: 'replacement' } });
+    stopServing();
+    app.serveTable(dev, 'namespace-workloads', { rows: [replacement] });
+    const pending: Array<() => void> = [];
+    app.snapshots.respond(({ domain, scope }) => {
+      if (domain !== 'pods' || ownerOfRead(scope)?.[2] !== 'api') {
+        return undefined;
+      }
+      return new Promise<Response>((resolve) => {
+        pending.push(() =>
+          resolve(
+            snapshotResponse({
+              domain,
+              scope,
+              version: 2,
+              payload: podsPage([podOf(replacement, 'api-new')]),
+            })
+          )
+        );
+      });
+    });
+    await ringWorkloads('2');
+    expect(attachedPodNames('api')).toEqual([]);
+    const reads = app.snapshots.reads('pods').filter(({ scope }) => ownerOfRead(scope));
+    expect(
+      reads.map(({ scope }) =>
+        new URLSearchParams(parseRefreshScope('pods', scope).query).get('predicate.parentUid')
+      )
+    ).toEqual(['api-uid', 'replacement']);
+    app.snapshots.respond(null);
+    await activate(() =>
+      pending.forEach((resolve) => {
+        resolve();
+      })
+    );
+    expect(attachedPodNames('api')).toEqual(['api-new']);
+  });
+
   it('keeps each namespace’s open pods, and opens them again when the user returns to the namespace', async () => {
     const api = workload('Deployment', 'api');
     serve([api], [podOf(api, 'api-0')]);

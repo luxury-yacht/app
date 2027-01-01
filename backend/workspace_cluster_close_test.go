@@ -12,6 +12,38 @@ type clusterCloseStopper func(string)
 
 func (stop clusterCloseStopper) StopCluster(clusterID string) { stop(clusterID) }
 
+func TestOrdinaryPeerInheritsOnlyOwnedTabsDuringLastViewClose(t *testing.T) {
+	setTestConfigEnv(t)
+	app := newWorkspaceCoordinatorTestFixture(t)
+	w := app.Workspace
+	const closing, survivor = "/tmp/config:prod", "/tmp/config:stage"
+	w.selectedKubeconfigs = []string{closing, survivor}
+	w.admitWorkspaceWindow("source")
+	require.Equal(t, []string{clusterIDOf(closing), clusterIDOf(survivor)}, w.WindowClusterIDs("source"))
+
+	// Pause after removal from the source but before the process selection
+	// changes. New Window has to seed its descriptor in this interval too.
+	w.kubeconfigChangeMu.Lock()
+	resume := sync.OnceFunc(w.kubeconfigChangeMu.Unlock)
+	defer func() {
+		resume()
+		require.True(t, w.waitForSelectionMutationIdle(time.Second))
+	}()
+	done := make(chan error, 1)
+	go func() { done <- w.CloseClusterView("source", clusterIDOf(closing)) }()
+	require.Eventually(t, func() bool {
+		return len(w.WindowClusterIDs("source")) == 1
+	}, time.Second, time.Millisecond)
+	require.Equal(t, []string{closing, survivor}, w.GetSelectedKubeconfigs())
+	w.admitWorkspaceWindow("peer")
+	peer := w.GetClusterWorkspaceStateForWindow("peer")
+	resume()
+	require.NoError(t, <-done)
+	require.Equal(t, []string{survivor}, w.GetSelectedKubeconfigs())
+	require.Equal(t, w.GetSelectedKubeconfigs(), peer.SelectedKubeconfigs)
+	require.Equal(t, []string{clusterIDOf(survivor)}, w.WindowClusterIDs("peer"))
+}
+
 func TestCloseClusterViewAcknowledgesCommittedSelectionBeforeRuntimeCleanup(t *testing.T) {
 	setTestConfigEnv(t)
 	app := newWorkspaceCoordinatorTestFixture(t)

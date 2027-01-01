@@ -242,6 +242,31 @@ describe('switching tabs', () => {
     expect(clusterReadiness.isServiceable(id('beta'))).toBe(true);
   });
 
+  it('discards queued tab switches when Settings removes every tab before activation finishes', async () => {
+    await start(['alpha', 'beta']);
+    const show = app.backend.hold('ApplyClusterWorkspace');
+    switchTo('beta');
+    switchTo('alpha');
+    await app.settle();
+    expect(lastOf(workspaceCommands())?.visibleClusterId).toBe(id('beta'));
+    app.backend.answer('GetClusterWorkspaceStateForWindow', () => ({
+      selectedKubeconfigs: [],
+      visibleClusterId: '',
+      clusters: {},
+    }));
+    await act(async () => app.events.emit('kubeconfig:available-changed'));
+    await app.settle();
+    expect(kube().managedClusterIds).toEqual([]);
+    const sent = workspaceCommands().length;
+    await release(show);
+    expect(
+      workspaceCommands()
+        .slice(sent)
+        .filter((command) => command.visibleClusterId)
+    ).toEqual([]);
+    expect(kube().managedClusterIds).toEqual([]);
+  });
+
   it('does not reintroduce a removed search path’s tab when an older discovery finishes last', async () => {
     await start(['alpha', 'beta']);
     let releaseEarlier!: () => void;

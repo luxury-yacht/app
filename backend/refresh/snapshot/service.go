@@ -269,6 +269,8 @@ func (s *Service) prepareBuildRequest(ctx context.Context, domainName, scope str
 	}
 	if cfg.RuntimePolicy == refresh.RuntimePolicyDirectList {
 		// The builder obtains availability from the API calls themselves.
+		// No reflector is guaranteed to announce changes to these rows.
+		request.DirectList = true
 		return ctx, snapshotBuildRequestPlan{request: request}, nil
 	}
 	syncWait, err := s.waitForFeedSync(ctx, domainName)

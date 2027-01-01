@@ -404,7 +404,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
     [discardPage, resetPage]
   );
 
-  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
+  const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => {
     discardAnswer(false);
     pendingNavigationRef.current = null;
     setAnchorIntent(null);

@@ -256,6 +256,7 @@ func TestLiveLogDenialRetiresBufferedLinesBeforeRecovery(t *testing.T) {
 	<-pending.notify
 	denied := containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueForbidden}
 	issues.set("web/app", denied)
+	issues.set("web/app", containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueFailed})
 	require.False(t, delivery.step(t.Context(), deliveryEvents{warnings: newWarningUpdates()}))
 	require.False(t, delivery.flush())
 	payloads := conn.waitForPayloads(t, 1)
@@ -284,6 +285,7 @@ func TestLogSnapshotSkipsDeniedHistoryOnlyForTheAffectedTarget(t *testing.T) {
 	pending.add(Entry{Pod: "web-1", Container: "app", Line: "denied"})
 	pending.add(Entry{Pod: "web-2", Container: "app", Line: "peer"})
 	issues.set("web-1/app", containerlogs.TargetIssue{Pod: "web-1", Container: "app", State: containerlogs.IssueForbidden})
+	issues.set("web-1/app", containerlogs.TargetIssue{Pod: "web-1", Container: "app", State: containerlogs.IssueFailed})
 	issues.set("web-2/app", containerlogs.TargetIssue{Pod: "web-2", Container: "app", State: containerlogs.IssueFailed})
 	require.True(t, delivery.writeSnapshot())
 	payloads := conn.waitForPayloads(t, 1)
@@ -600,4 +602,33 @@ func TestPerTabLimitChangeDuringSelectionIsNotMissed(t *testing.T) {
 	}
 	session := twoContainerSession(t, limit, nil)
 	require.Eventually(t, func() bool { return session.shows("sidecar line") }, 4*time.Second, 5*time.Millisecond)
+}
+
+// A slow peer can hold the initial snapshot across a retry. Even a successful
+// retry must retire previously buffered lines before publishing new history.
+func TestResumedLogRevocationPrecedesRegrant(t *testing.T) {
+	attempts := 0
+	session := startLogSession(t, sessionSetup{
+		request: Request{Scope: "cluster-a|default:/v1:Pod:web-0", MaxEntries: 50, Resume: []ResumePoint{
+			{Pod: "web-0", Container: "app", Timestamp: resumeAt(time.Millisecond), Lines: []string{"old"}},
+			{Pod: "web-0", Container: "sidecar", Timestamp: resumeAt(time.Millisecond), Lines: []string{"peer"}},
+		}},
+		objects: []runtime.Object{runningPod("web-0", "app", "sidecar")},
+		respond: func(opts *corev1.PodLogOptions) logResponse {
+			if opts.Container == "sidecar" {
+				return logResponse{hang: true}
+			}
+			attempts++
+			if attempts == 1 {
+				return logResponse{status: 403, body: `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403}`}
+			}
+			return logResponse{body: buildContainerLogsStream(resumeOrigin, []time.Duration{time.Second}, []string{"recovered"}), holdOpen: true}
+		},
+	})
+	frames := session.snapshot(t)
+	require.True(t, frames[0].Resumed)
+	require.NotNil(t, frames[0].Issues)
+	require.Equal(t, containerlogs.IssueForbidden, (*frames[0].Issues)[0].State)
+	require.Empty(t, entryLines(frames))
+	require.Eventually(t, func() bool { return session.shows("recovered") }, 4*time.Second, 10*time.Millisecond)
 }

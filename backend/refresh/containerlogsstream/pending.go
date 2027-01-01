@@ -1,6 +1,7 @@
 package containerlogsstream
 
 import (
+	"context"
 	"slices"
 	"sync"
 
@@ -84,7 +85,7 @@ type entryBatch struct {
 // recovered stream's first line follows the clearance of its issue.
 func (p *pendingEntries) take(issues *issueSet) entryBatch {
 	p.mu.Lock()
-	batch := entryBatch{entries: p.entries, dropped: p.dropped, issues: issues.list()}
+	batch := entryBatch{entries: p.entries, dropped: p.dropped, issues: issues.take()}
 	history := p.history
 	p.entries, p.bytes, p.dropped, p.history = nil, 0, 0, nil
 	p.mu.Unlock()
@@ -171,12 +172,20 @@ func (w *snapshotWait) closeIfCompleteLocked() {
 // signals notify whenever the list changes. A nil set ignores updates.
 type issueSet struct {
 	mu     sync.Mutex
-	issues map[string]containerlogs.TargetIssue
+	issues map[string]targetProblem
 	notify chan struct{}
 }
 
+type targetProblem struct {
+	issue containerlogs.TargetIssue
+	// On the first denial, only this target's recovered stream must wait
+	// until delivery takes the batch holding the old history.
+	unreported chan struct{}
+	retired    bool
+}
+
 func newIssueSet() *issueSet {
-	return &issueSet{issues: map[string]containerlogs.TargetIssue{}, notify: make(chan struct{}, 1)}
+	return &issueSet{issues: map[string]targetProblem{}, notify: make(chan struct{}, 1)}
 }
 
 func (s *issueSet) set(key string, issue containerlogs.TargetIssue) {
@@ -184,39 +193,72 @@ func (s *issueSet) set(key string, issue containerlogs.TargetIssue) {
 		return
 	}
 	s.mu.Lock()
-	previous, exists := s.issues[key]
-	s.issues[key] = issue
-	s.mu.Unlock()
-	if !exists || previous != issue {
-		s.signal()
+	defer s.mu.Unlock()
+	problem := s.issues[key]
+	// A transient failure does not grant access. Only a successful open
+	// can clear the denial while the target is still being followed.
+	if problem.issue.State == containerlogs.IssueForbidden {
+		problem.retired = false
+		s.issues[key] = problem
+		return
 	}
+	if problem.issue == issue {
+		return
+	}
+	if issue.State == containerlogs.IssueForbidden {
+		problem.unreported = make(chan struct{})
+	}
+	problem.issue = issue
+	s.issues[key] = problem
+	s.signal()
+}
+
+// take runs under the pending buffer lock, so no recovered line can land
+// among the entries being discarded. Cancellation never waits for delivery.
+func (s *issueSet) granted(ctx context.Context, key string) bool {
+	if s == nil {
+		return true
+	}
+	s.mu.Lock()
+	reported := s.issues[key].unreported
+	s.mu.Unlock()
+	if reported != nil {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-reported:
+		}
+	}
+	s.clear(key)
+	return true
 }
 
 func (s *issueSet) clear(key string) {
 	s.retain(func(candidate string) bool { return candidate != key })
 }
 
-// retain drops the issues of targets keep rejects.
 func (s *issueSet) retain(keep func(key string) bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	changed := false
-	for key := range s.issues {
-		if !keep(key) {
-			delete(s.issues, key)
-			changed = true
+	defer s.mu.Unlock()
+	for key, problem := range s.issues {
+		if keep(key) {
+			continue
 		}
-	}
-	s.mu.Unlock()
-	if changed {
+		if problem.unreported != nil {
+			problem.retired = true
+			s.issues[key] = problem
+			continue
+		}
+		delete(s.issues, key)
 		s.signal()
 	}
 }
 
-// list returns the issues ordered by target key.
-func (s *issueSet) list() []containerlogs.TargetIssue {
+// take transfers the current issues to the batch in target order.
+func (s *issueSet) take() []containerlogs.TargetIssue {
 	if s == nil {
 		return nil
 	}
@@ -229,7 +271,19 @@ func (s *issueSet) list() []containerlogs.TargetIssue {
 	slices.Sort(keys)
 	issues := make([]containerlogs.TargetIssue, 0, len(keys))
 	for _, key := range keys {
-		issues = append(issues, s.issues[key])
+		problem := s.issues[key]
+		issues = append(issues, problem.issue)
+		if problem.unreported == nil {
+			continue
+		}
+		close(problem.unreported)
+		problem.unreported = nil
+		if problem.retired {
+			delete(s.issues, key)
+			s.signal()
+		} else {
+			s.issues[key] = problem
+		}
 	}
 	return issues
 }

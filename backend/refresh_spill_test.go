@@ -244,8 +244,8 @@ func TestRetiringGenerationClosesOnlyItsOwnMappings(t *testing.T) {
 }
 
 func TestSpillRejectsPreviousProjectionSchemaWithinSameVersion(t *testing.T) {
-	// Schema 6 stored Pod ownership without the API group and version.
-	for _, previous := range []string{"dev", "dev/projections-6"} {
+	// Schema 6 lacked the owner API identity. Schema 7 lacked the controller UIDs.
+	for _, previous := range []string{"dev", "dev/projections-6", "dev/projections-7"} {
 		t.Run(previous, func(t *testing.T) {
 			app := newRefreshCoordinatorTestFixture(t)
 			app.Refresh.spillRoot = t.TempDir()

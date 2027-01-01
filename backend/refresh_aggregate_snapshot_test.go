@@ -3,9 +3,12 @@ package backend
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -13,6 +16,12 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh/system"
 	"github.com/luxury-yacht/app/backend/resourcemodel"
 	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 // stubSnapshotService provides deterministic snapshot responses for aggregator tests.
@@ -169,6 +178,81 @@ func TestAggregateSnapshotServiceNamespaceSnapshotReportsDegradedReadiness(t *te
 	_, err := aggregate.Build(context.Background(), "namespaces", "cluster-a|")
 	require.NoError(t, err)
 	require.Equal(t, snapshot.NamespaceWorkloadDegraded, got)
+}
+
+// An unanswered Namespace WATCH has no notifier to wake readiness. Once
+// the authorizer answers no, publishing the replacement must settle the
+// cluster even when no window has requested a namespaces snapshot.
+func TestUnansweredNamespaceWatchRecoversToRestrictedReady(t *testing.T) {
+	t.Run("watch denied", func(t *testing.T) {
+		testNamespaceWatchRecovery(t, nil)
+	})
+	t.Run("review rejected", func(t *testing.T) {
+		testNamespaceWatchRecovery(t, apierrors.NewForbidden(authorizationv1.Resource("selfsubjectaccessreviews"), "", nil))
+	})
+}
+
+func testNamespaceWatchRecovery(t *testing.T, reviewErr error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		const id = "restricted"
+		app := newRefreshCoordinatorTestFixture(t)
+		app.ClusterRuntime.clusterLifecycle = newSessionLifecycle(app.ClusterRuntime.sessions, nil)
+		aggregate := newAggregateSnapshotService(nil)
+		aggregate.onNamespaceSnapshot = app.ClusterRuntime.applyNamespaceReadiness
+		app.Refresh.refreshAggregates.Store(&refreshAggregateHandlers{snapshot: aggregate})
+		kube := kubefake.NewClientset()
+		var answered atomic.Bool
+		kube.PrependReactor("create", "selfsubjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+			review := action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+			a := review.Spec.ResourceAttributes
+			review.Status.Allowed = a.Resource == "namespaces" && a.Verb == "list"
+			if a.Resource == "namespaces" && a.Verb == "watch" {
+				if !answered.Load() {
+					review.Status.EvaluationError = "authorizer unavailable"
+				} else if reviewErr != nil {
+					return true, nil, reviewErr
+				}
+			}
+			return true, review, nil
+		})
+		publish := func() *system.Subsystem {
+			t.Helper()
+			s, err := system.NewSubsystemWithServices(t.Context(), system.Config{
+				KubernetesClient: kube, DynamicClient: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), ClusterID: id,
+				ObjectDetailsProvider: app.Resources.objectDetailProvider(), NodeMaintenanceStore: app.NodeMaintenanceStore,
+			})
+			require.NoError(t, err)
+			t.Cleanup(s.IngestManager.Stop)
+			t.Cleanup(s.ResourceStream.Stop)
+			// The initial namespace LIST can complete while WATCH is unknown.
+			s.IngestManager.StoreFor(snapshot.NamespaceGVR).MarkSynced()
+			app.Refresh.setRefreshSubsystem(id, s)
+			aggregate.Update(map[string]*system.Subsystem{id: s})
+			app.Refresh.startPublishedClusterReadiness(id)
+			synctest.Wait()
+			return s
+		}
+		initial := publish()
+		require.Equal(t, ClusterStateLoading, app.ClusterRuntime.clusterLifecycleState(id))
+		var rebuilds atomic.Int32
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		initial.StartRevalidation(ctx, func(context.Context) bool { rebuilds.Add(1); return true })
+		time.Sleep(config.ClusterLifecycleSlowLoadingThreshold)
+		synctest.Wait()
+		require.Zero(t, rebuilds.Load())
+		require.Equal(t, ClusterStateLoadingSlow, app.ClusterRuntime.clusterLifecycleState(id))
+		answered.Store(true)
+		time.Sleep(config.ClusterLifecycleSlowLoadingThreshold)
+		synctest.Wait()
+		require.EqualValues(t, 1, rebuilds.Load(), "a settled denial cannot wait for the next permissions cache window")
+		cancel()
+		publish()
+		require.Equal(t, ClusterStateReady, app.ClusterRuntime.clusterLifecycleState(id))
+		_, err := aggregate.Build(t.Context(), "namespaces", refresh.JoinClusterScope(id, ""))
+		require.True(t, errorstatus.IsPermissionDenied(err))
+	})
 }
 
 func TestNamespaceLifecycleStateForWorkloadReadiness(t *testing.T) {

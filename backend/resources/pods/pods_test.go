@@ -306,7 +306,9 @@ func TestBuildReplicaSetToDeploymentMap(t *testing.T) {
 	})
 
 	mapping := service.BuildReplicaSetToDeploymentMap(context.Background(), "team-a")
-	require.Equal(t, "demo-deploy", mapping["demo-rs"])
+	deployment, ok := mapping.Lookup("team-a", "demo-rs", "")
+	require.True(t, ok)
+	require.Equal(t, "demo-deploy", deployment.Name)
 }
 
 func TestBuildReplicaSetToDeploymentMapExported(t *testing.T) {
@@ -330,7 +332,9 @@ func TestBuildReplicaSetToDeploymentMapExported(t *testing.T) {
 	})
 
 	mapping := service.BuildReplicaSetToDeploymentMap(context.Background(), "team-a")
-	require.Equal(t, "demo-deploy", mapping["demo-rs"])
+	deployment, ok := mapping.Lookup("team-a", "demo-rs", "")
+	require.True(t, ok)
+	require.Equal(t, "demo-deploy", deployment.Name)
 }
 
 func TestGetPodOwnerWithMap(t *testing.T) {
@@ -345,7 +349,7 @@ func TestGetPodOwnerWithMap(t *testing.T) {
 			Controller: &controller,
 		}},
 	}}
-	mapping := map[string]string{"demo-rs": "demo-deploy"}
+	mapping := deploymentOwners("team-a", "demo-rs", "", "demo-deploy")
 	kind, name, apiVersion := ResolveOwner(pod, mapping)
 	require.Equal(t, "Deployment", kind)
 	require.Equal(t, "demo-deploy", name)
@@ -607,7 +611,7 @@ func TestResolveOwnerFallsBackToNone(t *testing.T) {
 		},
 	}
 
-	kind, name, apiVersion := ResolveOwner(pod, map[string]string{})
+	kind, name, apiVersion := ResolveOwner(pod, nil)
 	require.Equal(t, "None", kind)
 	require.Equal(t, "None", name)
 	require.Empty(t, apiVersion, "ownerless pod produces empty apiVersion")
@@ -853,7 +857,7 @@ func TestSummarizePodUsesMetricsAndOwnership(t *testing.T) {
 		},
 	}
 
-	rsToDeployment := map[string]string{"demo-rs": "demo-deploy"}
+	rsToDeployment := deploymentOwners("team-a", "demo-rs", "rs-uid", "demo-deploy")
 	cpuUsage := resource.MustParse("150m")
 	memUsage := resource.MustParse("64Mi")
 	metrics := map[string]*metricsv1beta1.PodMetrics{

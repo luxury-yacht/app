@@ -59,12 +59,13 @@ type workspaceClusterProjection interface {
 
 type workspaceRefresh interface {
 	askPermissionsAgain(string)
-	SetVisibleCluster(string)
-	SetWindowVisibleCluster(windowID, clusterID string, compared ...string)
+	recordClusterVisibility(windowID, clusterID string, compared []string)
+	reconcileClusterVisibility(clusterID string)
 	currentTelemetryRecorder() *telemetry.Recorder
 	ensureObjectCatalogForCluster(string) error
 	rebuildClusterSubsystem(context.Context, string) (rebuilt bool)
 	releaseWorkspaceWindowForeground(string)
+	retainWindowDemand(string, []string)
 	retireClusterDemand(string)
 	retireClustersExcept(map[string]struct{}) (stop func())
 	stopWithoutClusters() (stopped bool)
@@ -119,10 +120,12 @@ type WorkspaceCoordinator struct {
 	// restartSelectionHeld is set while a workspace switch replaces the
 	// windows: selection changes are then not written as the next launch's.
 	restartSelectionHeld atomic.Bool
-	workspaceSelections  map[string][]string
-	panelSelections      map[string]string
-	panelWorkspaceOnce   sync.Once
-	panelWorkspace       *panelwindow.WorkspaceDirectory
+	// Nil until the first peer inherits the startup selection. Once a window
+	// has registered, only current owners can pass a tab to a new peer.
+	workspaceSelections map[string][]string
+	panelSelections     map[string]string
+	panelWorkspaceOnce  sync.Once
+	panelWorkspace      *panelwindow.WorkspaceDirectory
 
 	selectionMutationDrainMu   sync.Mutex
 	selectionMutationDrainCond *sync.Cond
@@ -201,7 +204,6 @@ func newWorkspaceCoordinator(dependencies WorkspaceCoordinatorDependencies) *Wor
 		runtimeAvailableFn:  dependencies.RuntimeAvailable,
 		isWorkspaceWindowFn: dependencies.IsWorkspaceWindow,
 		emitEventFn:         dependencies.EmitEvent,
-		workspaceSelections: make(map[string][]string),
 		clusterIntentLatest: make(map[clusterRuntimeIntentKey]uint64),
 		// MIGRATION: delete with saved_data_migration.go.
 		migrateFoundClusters: dependencies.MigrateFoundClusters,

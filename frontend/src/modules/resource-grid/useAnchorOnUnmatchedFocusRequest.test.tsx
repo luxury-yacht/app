@@ -218,15 +218,18 @@ describe('useAnchorOnUnmatchedFocusRequest — destination scoping', () => {
 
   it('leaves an open object panel’s Pods list alone while the destination anchors', async () => {
     startCluster();
-    const panel = app.servePanel(
-      dev,
-      deployment,
-      objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace })
-    );
+    const panel = app.servePanel(dev, deployment, {
+      ...objectDetailOf('deployment', { name: deployment.name, namespace: deployment.namespace }),
+      uid: 'shop-deployment',
+    });
     await mount();
     await activate(() => view.owners().objectPanel.openWithObject(panel.ref));
     await selectPanelTab('pods');
-    expect(podReads().some((read) => read.selector.kind === 'workload')).toBe(true);
+    expect(
+      podReads()
+        .find((read) => read.selector.kind === 'workload')
+        ?.params.get('predicate.parentUid')
+    ).toBe('shop-deployment');
 
     await navigateToPod('web-5');
 

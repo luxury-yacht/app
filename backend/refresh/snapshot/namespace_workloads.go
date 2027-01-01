@@ -430,7 +430,7 @@ func (a *workloadRowAssembler) appendWorkloads(rows []WorkloadSummary) {
 	for _, row := range rows {
 		key := workloadRowOwnerKey(row)
 		pods := slices.DeleteFunc(a.podsByOwner[key], func(pod streamrows.PodAggregate) bool {
-			return pod.OwnerUID != "" && row.Ref.UID != "" && pod.OwnerUID != row.Ref.UID
+			return row.Ref.UID != "" && pod.OwnerUID != row.Ref.UID
 		})
 		a.append(reaggregateWorkloadSummary(row, pods, a.podUsage))
 	}

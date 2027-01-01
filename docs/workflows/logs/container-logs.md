@@ -30,9 +30,10 @@ Application nor Node Logs. Viewer controls come from the
   user scroll or Resume scrolling resumes it, in every view. Reconnects, tab changes,
   measurement, and programmatic scrolls keep it.
 - While paused, shown rows stay, even after the buffer evicts them, and new ones go after
-  them (`useAnchoredLogEntries.ts`). Hiding a Pod removes its rows. When
-  access is revoked, rebuild the paused rows from the remaining permitted
-  buffer so scrollback cannot restore denied lines. Resuming returns to time order.
+  them (`useAnchoredLogEntries.ts`). Hiding a Pod removes its rows. Live and
+  previous logs each track access changes for their own data. A change
+  invalidates that view's paused rows even with auto-refresh off. Only lines
+  still permitted can return. Resuming returns to time order.
 
 ## Stream
 
@@ -52,6 +53,9 @@ Frames and phases: `containerLogsStreamProtocol.ts`, `containerlogsstream/types.
   their lines. A StatefulSet pod recreated under its name keeps them. A resumed snapshot
   does not wait: it names every resumed pod that does not exist at that moment.
 - A problem with one container is an `issue` and never sets `error`.
+  A transient failure cannot clear a confirmed denial. The server publishes
+  the denial before sending new lines from a successful retry. Other
+  containers can continue delivering lines.
 - After a fatal error the stream reconnects unless the reason is `NotFound`, `Forbidden`,
   `BadRequest`, or `Invalid`. That is the stream's own decision, not `status.retryable`, so
   an unclassified drop still reconnects. A failure without `reconnect` shows its reason and
@@ -83,6 +87,9 @@ Frames and phases: `containerLogsStreamProtocol.ts`, `containerlogsstream/types.
   | Job | `list` pods |
   | CronJob | `list` jobs and pods |
 
+- A CronJob log scope names the schedule and does not require a CronJob
+  read. Job labels narrow the Pod list. Both the initial lookup and the
+  watch check each Pod's controller reference against the Job UID.
 - The previous-logs fetch limits each container to 20 s, not the whole fetch, so a slow
   first batch cannot fail the rest. It sets `error` only when nothing could be read.
 

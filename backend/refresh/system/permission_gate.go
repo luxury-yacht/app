@@ -129,20 +129,20 @@ func (g *permissionGate) listErrFor(results []listCheckResult, group, resource s
 
 func (g *permissionGate) allListAllowed(results []listCheckResult) bool {
 	for _, result := range results {
-		if !result.allowed {
+		if result.err != nil || !result.allowed {
 			return false
 		}
 	}
 	return true
 }
 
-func (g *permissionGate) anyListAllowed(results []listCheckResult) bool {
-	for _, result := range results {
-		if result.allowed {
-			return true
-		}
+func (g *permissionGate) listAllowed(results []listCheckResult, allowAny bool) bool {
+	if !allowAny {
+		return g.allListAllowed(results)
 	}
-	return false
+	return slices.ContainsFunc(results, func(result listCheckResult) bool {
+		return result.err == nil && result.allowed
+	})
 }
 
 func (g *permissionGate) listAllowedByKey(results []listCheckResult) domainpermissions.AllowedResources {
@@ -160,48 +160,12 @@ func (g *permissionGate) registerListDomain(ctx context.Context, cfg listDomainC
 	errs := g.listErrors(results)
 	g.appendIssue(cfg.name, cfg.issueResource, errs...)
 
-	allowed := g.allListAllowed(results)
-	if cfg.allowAny {
-		allowed = g.anyListAllowed(results)
-	}
-	if cfg.alwaysRegister {
-		return cfg.register(g.listAllowedByKey(results))
-	}
-
-	if allowed && (cfg.allowAny || len(errs) == 0) {
+	if cfg.alwaysRegister || g.listAllowed(results, cfg.allowAny) {
 		return cfg.register(g.listAllowedByKey(results))
 	}
 
 	g.logSkip(cfg.name, cfg.logGroup, cfg.logResource)
-	return g.registerRefused(cfg.name, cfg.deniedReason, unansweredCheck(cfg.allowAny, listOutcomes(results)))
-}
-
-// checkOutcome is one permission check as its domain needs it.
-type checkOutcome struct {
-	allowed bool
-	err     error
-}
-
-func listOutcomes(results []listCheckResult) []checkOutcome {
-	outcomes := make([]checkOutcome, 0, len(results))
-	for _, result := range results {
-		outcomes = append(outcomes, checkOutcome{allowed: result.allowed, err: result.err})
-	}
-	return outcomes
-}
-
-// fallbackOutcomes is each list fallback as its domain can use it. A resource
-// whose list and watch check failed is not known to need the fallback.
-func (g *permissionGate) fallbackOutcomes(results, fallbackResults []listCheckResult) []checkOutcome {
-	outcomes := make([]checkOutcome, 0, len(fallbackResults))
-	for _, fallback := range fallbackResults {
-		err := cmp.Or(fallback.err, g.listErrFor(results, fallback.check.group, fallback.check.resource))
-		outcomes = append(outcomes, checkOutcome{
-			allowed: fallback.allowed && err == nil,
-			err:     err,
-		})
-	}
-	return outcomes
+	return g.registerRefused(cfg.name, cfg.deniedReason, unansweredCheck(cfg.allowAny, results))
 }
 
 // registerRefused registers the placeholder of a domain that failed its checks.
@@ -218,7 +182,7 @@ func (g *permissionGate) registerRefused(name, deniedReason string, unanswered e
 // said nothing about the user's access. A cluster that rejects the check itself
 // has answered, so waiting for more would never end. One denial settles a domain
 // that needs every check.
-func unansweredCheck(anyAdmits bool, outcomes []checkOutcome) error {
+func unansweredCheck(anyAdmits bool, outcomes []listCheckResult) error {
 	var unanswered error
 	for _, outcome := range outcomes {
 		switch {
@@ -235,36 +199,25 @@ func unansweredCheck(anyAdmits bool, outcomes []checkOutcome) error {
 // registerListWatchDomain enforces list+watch permissions before registering a domain.
 func (g *permissionGate) registerListWatchDomain(ctx context.Context, cfg listWatchDomainConfig) error {
 	results := g.runListWatchChecks(ctx, cfg.checks)
-	errs := g.listErrors(results)
-	g.appendIssue(cfg.name, cfg.issueResource, errs...)
-
-	if len(errs) == 0 && g.allListAllowed(results) {
+	if g.allListAllowed(results) {
 		return cfg.registerListWatch()
 	}
 
-	unanswered := unansweredCheck(false, listOutcomes(results))
+	unanswered := unansweredCheck(false, results)
 	if cfg.registerFallback != nil && len(cfg.fallbackChecks) > 0 {
-		outcomes := g.fallbackOutcomes(results, g.runListChecks(ctx, cfg.fallbackChecks))
-		unanswered = cmp.Or(unanswered, unansweredCheck(cfg.fallbackAllowAny, outcomes))
-		if fallbackEligible(cfg.fallbackAllowAny, outcomes) {
+		// The direct source needs only LIST. An unanswered WATCH disables
+		// the reflector but says nothing about the fallback's access.
+		fallback := g.runListChecks(ctx, cfg.fallbackChecks)
+		if g.listAllowed(fallback, cfg.fallbackAllowAny) {
 			if cfg.fallbackLog != "" {
 				klog.V(2).Info(cfg.fallbackLog)
 			}
 			return cfg.registerFallback()
 		}
+		unanswered = cmp.Or(unanswered, unansweredCheck(cfg.fallbackAllowAny, fallback))
 	}
 
+	g.appendIssue(cfg.name, cfg.issueResource, g.listErrors(results)...)
 	g.logSkip(cfg.name, cfg.logGroup, cfg.logResource)
 	return g.registerRefused(cfg.name, cfg.deniedReason, unanswered)
-}
-
-// fallbackEligible decides whether a domain's list fallback may register. By
-// default every resource must be usable. With anyAdmits (ModeAny domains whose
-// builder degrades per resource) one usable resource is enough, whatever the
-// others' denials or errors.
-func fallbackEligible(anyAdmits bool, outcomes []checkOutcome) bool {
-	if anyAdmits {
-		return slices.ContainsFunc(outcomes, func(outcome checkOutcome) bool { return outcome.allowed })
-	}
-	return !slices.ContainsFunc(outcomes, func(outcome checkOutcome) bool { return !outcome.allowed })
 }

@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"golang.org/x/sync/errgroup"
+
+	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 )
 
 // Grants answers a refresh generation's list and watch checks through a
@@ -163,6 +165,20 @@ func (g *Grants) Snapshot() map[Grant]GrantDecision {
 	return snapshot
 }
 
+// Unanswered returns the admissions worth retrying before cached decisions
+// expire. Keep only these scopes for the lifetime of the retry timer.
+func (g *Grants) Unanswered() map[Grant]GrantDecision {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	pending := make(map[Grant]GrantDecision)
+	for grant, decision := range g.decisions {
+		if !decision.Confirmed {
+			pending[grant] = decision
+		}
+	}
+	return pending
+}
+
 func (g *Grants) checkResourceVerb(ctx context.Context, group, resource, verb string) (bool, error) {
 	if g == nil || g.checker == nil {
 		return false, fmt.Errorf("permission checker not configured")
@@ -188,10 +204,11 @@ func (g *Grants) CheckResourceVerbInNamespace(ctx context.Context, group, resour
 // Keep the generation's original decision. An unresolved admission needs
 // a new generation on recovery, even if the next decision is a denial.
 func (g *Grants) record(grant Grant, decision Decision, err error) (bool, error) {
+	confirmed := errorstatus.ClusterAnswered(err)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if _, recorded := g.decisions[grant]; !recorded || err != nil {
-		g.decisions[grant] = GrantDecision{Allowed: decision.Allowed, Confirmed: err == nil}
+	if _, recorded := g.decisions[grant]; !recorded || !confirmed {
+		g.decisions[grant] = GrantDecision{Allowed: err == nil && decision.Allowed, Confirmed: confirmed}
 	}
 	return decision.Allowed, err
 }

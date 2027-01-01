@@ -1,6 +1,7 @@
 package containerlogsstream
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -57,4 +58,28 @@ func TestWarningUpdatesKeepTheNewestWhileDeliveryIsBehind(t *testing.T) {
 
 	<-updates.notify
 	require.Equal(t, 9, updates.take()[0].Hidden)
+}
+
+func TestRepeatedDenialDoesNotStallRecoveredContainer(t *testing.T) {
+	issues := newIssueSet()
+	issue := containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueForbidden}
+	issues.set("web/app", issue)
+	<-issues.notify
+	require.Equal(t, []containerlogs.TargetIssue{issue}, issues.take())
+	// A repeated 403 leaves the UI unchanged. A successful open must not
+	// wait for a second notification that will never be sent.
+	issues.set("web/app", issue)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	require.True(t, issues.granted(ctx, "web/app"))
+	require.Empty(t, issues.take())
+}
+
+func TestStoppedFollowerCannotWithdrawAnUndeliveredRevocation(t *testing.T) {
+	issues := newIssueSet()
+	issue := containerlogs.TargetIssue{Pod: "web", Container: "app", State: containerlogs.IssueForbidden}
+	issues.set("web/app", issue)
+	issues.clear("web/app")
+	require.Equal(t, []containerlogs.TargetIssue{issue}, issues.take())
+	require.Empty(t, issues.take())
 }

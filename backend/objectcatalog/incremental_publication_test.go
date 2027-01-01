@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // A small live change must publish query rows, identity, facets and Attention
@@ -162,4 +163,33 @@ func BenchmarkCatalogIncrementalPublication(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestCatalogExportTracksMatchingRowsBeyondTheVisiblePage(t *testing.T) {
+	svc := NewService(Dependencies{ClusterID: "cluster-a"}, nil)
+	desc := testDeploymentDescriptor()
+	registerDesc(svc, desc)
+	apply := func(ns, name, rv string, deleted bool) {
+		obj := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: ns, UID: types.UID(ns + "-" + name), ResourceVersion: rv,
+		}}
+		svc.applyIngestCatalogSummary(desc.GVR(), svc.buildSummary(desc, obj), deleted)
+	}
+	apply("team-a", "alpha", "1", false)
+	apply("team-a", "beta", "1", false)
+	query := QueryOptions{Namespaces: []string{"team-a"}, Limit: 1}
+	first := svc.Query(query)
+	require.NotEmpty(t, first.ContinueToken)
+	before := svc.Query(QueryOptions{}).SourceRevision
+	apply("team-b", "beta", "2", false)
+	require.NotEqual(t, before, svc.Query(QueryOptions{}).SourceRevision)
+	require.Equal(t, first.SourceRevision, svc.Query(query).SourceRevision)
+	apply("team-a", "beta", "3", false)
+	changed := svc.Query(query)
+	require.Equal(t, first.OrderRevision, changed.OrderRevision)
+	require.NotEqual(t, first.SourceRevision, changed.SourceRevision)
+	query.Continue = first.ContinueToken
+	require.Equal(t, changed.SourceRevision, svc.Query(query).SourceRevision)
+	apply("team-a", "beta", "3", true)
+	require.NotEqual(t, changed.SourceRevision, svc.Query(query).SourceRevision)
 }

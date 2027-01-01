@@ -24,7 +24,10 @@ import (
 // identity chain — never an arbitrary identifier like the Kubernetes object UID.
 // Pinned by TestTiedSortValuesOrderByHumanKey.
 type Schema[R any] struct {
-	UID              func(R) string
+	UID func(R) string
+	// SourceVersion identifies changes to row content independent of ordering.
+	// Only sources supporting a cross-page consistency check need it.
+	SourceVersion    func(R) string
 	SortKeys         map[string]func(R) string
 	Facets           map[string]func(R) string
 	MultiFacets      map[string]func(R) []string
@@ -79,7 +82,8 @@ type Page[R any] struct {
 	Total      int
 	// OrderRevision changes when matching row keys or their sort values
 	// change, even when the total and the visible keyset page do not.
-	OrderRevision string
+	OrderRevision  string
+	SourceRevision uint64
 
 	// CursorInvalid asks the client to restart at page one. A malformed or
 	// mismatched token serves the first page. A cursor with no matches left
@@ -133,7 +137,11 @@ func descLess(a, b indexEntry) bool {
 type sortIndex struct {
 	asc   *btree.BTreeG[indexEntry]
 	desc  *btree.BTreeG[indexEntry]
-	order uint64
+	order revisionIndex
+}
+
+type revisionIndex struct {
+	total uint64
 	byRow []uint64
 }
 
@@ -151,18 +159,26 @@ func (si *sortIndex) forDirection(d Direction) *btree.BTreeG[indexEntry] {
 func (si *sortIndex) insert(e indexEntry, rowID uint32) {
 	si.asc.ReplaceOrInsert(e)
 	si.desc.ReplaceOrInsert(e)
-	// The arena reuses row IDs and can have gaps on a cold restore.
-	if int(rowID) >= len(si.byRow) {
-		si.byRow = append(si.byRow, make([]uint64, int(rowID)+1-len(si.byRow))...)
+	si.order.add(rowID, maphash.Comparable(orderSeed, e))
+}
+
+func (idx *revisionIndex) add(rowID uint32, hash uint64) {
+	// The arena recycles row IDs and a cold restore can leave gaps.
+	if int(rowID) >= len(idx.byRow) {
+		idx.byRow = append(idx.byRow, make([]uint64, int(rowID)+1-len(idx.byRow))...)
 	}
-	si.byRow[rowID] = maphash.Comparable(orderSeed, e)
-	si.order ^= si.byRow[rowID]
+	idx.byRow[rowID] = hash
+	idx.total ^= hash
+}
+
+func (idx *revisionIndex) remove(rowID uint32) {
+	idx.total ^= idx.byRow[rowID]
 }
 
 func (si *sortIndex) remove(e indexEntry, rowID uint32) {
 	si.asc.Delete(e)
 	si.desc.Delete(e)
-	si.order ^= si.byRow[rowID]
+	si.order.remove(rowID)
 }
 
 // Store is the generic Query → Page engine for one kind. It holds rows in an
@@ -184,6 +200,7 @@ type Store[R any] struct {
 	rows   *columnStore[R]
 	match  map[uint32]matchValues // by rowId: precomputed facet values + lowercased search text
 	idx    map[string]*sortIndex
+	source revisionIndex
 	facets map[string]map[string]int
 
 	// tri is a trigram inverted index over each row's lowercased SearchText, keyed by the
@@ -221,7 +238,7 @@ func newStoreWithCapacity[R any](schema Schema[R], expectedRows int) *Store[R] {
 		s.idx[name] = &sortIndex{
 			asc:   btree.NewG[indexEntry](32, ascLess),
 			desc:  btree.NewG[indexEntry](32, descLess),
-			byRow: make([]uint64, 0, expectedRows),
+			order: revisionIndex{byRow: make([]uint64, 0, expectedRows)},
 		}
 	}
 	for name := range schema.Facets {
@@ -313,6 +330,7 @@ func (s *Store[R]) replaceDataLocked(next *Store[R]) {
 	s.rows = next.rows
 	s.match = next.match
 	s.idx = next.idx
+	s.source = next.source
 	s.facets = next.facets
 	s.tri = next.tri
 	s.readOnly = next.readOnly
@@ -368,6 +386,9 @@ func (s *Store[R]) Snapshot() []R {
 
 func (s *Store[R]) reindex(uid string, row R) {
 	rowID := s.rows.rowByUID[uid]
+	if version := s.schema.SourceVersion; version != nil {
+		s.source.add(rowID, maphash.Comparable(orderSeed, [2]string{uid, version(row)}))
+	}
 	for name, get := range s.schema.SortKeys {
 		s.idx[name].insert(indexEntry{val: get(row), uid: uid}, rowID)
 	}
@@ -383,25 +404,27 @@ func (s *Store[R]) reindex(uid string, row R) {
 
 func (s *Store[R]) deindex(uid string, row R) {
 	rowID := s.rows.rowByUID[uid]
+	if s.schema.SourceVersion != nil {
+		s.source.remove(rowID)
+	}
 	for name, get := range s.schema.SortKeys {
 		s.idx[name].remove(indexEntry{val: get(row), uid: uid}, rowID)
 	}
 	for name, get := range s.schema.Facets {
-		v := get(row)
-		if s.facets[name][v] <= 1 {
-			delete(s.facets[name], v)
-		} else {
-			s.facets[name][v]--
-		}
+		removeFacetValue(s.facets[name], get(row))
 	}
 	for name, get := range s.schema.MultiFacets {
 		for _, value := range uniqueFacetValues(get(row)) {
-			if s.facets[name][value] <= 1 {
-				delete(s.facets[name], value)
-			} else {
-				s.facets[name][value]--
-			}
+			removeFacetValue(s.facets[name], value)
 		}
+	}
+}
+
+func removeFacetValue(counts map[string]int, value string) {
+	if counts[value] <= 1 {
+		delete(counts, value)
+	} else {
+		counts[value]--
 	}
 }
 
@@ -586,7 +609,7 @@ func (s *Store[R]) Query(q Query) (Page[R], error) {
 	rows := s.rowsForEntries(entries)
 	next, prev := s.queryPageCursors(q, limit, entries, cursor, overflow)
 	page := Page[R]{Rows: rows, NextCursor: next, PrevCursor: prev, CursorInvalid: cursor.invalid, PageStartRank: -1}
-	page.Facets, page.Total, page.OrderRevision = s.pageMetadata(q, matches)
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = s.pageMetadata(q, matches)
 	return page, nil
 }
 
@@ -604,6 +627,7 @@ func (s *Store[R]) QueryRanked(q Query, rank func(searchText string) int) Page[R
 	matches := s.matcherFor(q)
 	limit := queryLimit(q.Limit)
 	best := make([]rankedRow, 0, limit)
+	var source uint64
 	total := 0
 	for uid, rowID := range s.rows.rowByUID {
 		values := s.match[rowID]
@@ -611,13 +635,16 @@ func (s *Store[R]) QueryRanked(q Query, rank func(searchText string) int) Page[R
 			continue
 		}
 		total++
+		if s.schema.SourceVersion != nil {
+			source ^= s.source.byRow[rowID]
+		}
 		best = keepBestRanked(best, rankedRow{uid: uid, rowID: rowID, rank: rank(values.searchText)}, limit)
 	}
 	rows := make([]R, len(best))
 	for i, row := range best {
 		rows[i] = s.rows.getByRowID(row.rowID)
 	}
-	return Page[R]{Rows: rows, Facets: s.facetCounts(), Total: total, PageStartRank: 0}
+	return Page[R]{Rows: rows, Facets: s.facetCounts(), Total: total, SourceRevision: source, PageStartRank: 0}
 }
 
 type rankedRow struct {
@@ -778,22 +805,26 @@ func (s *Store[R]) matcherFor(q Query) queryMatcher {
 // Unfiltered queries read the maintained count and order in constant time.
 // Filtered queries fold only matching keys into the existing count scan.
 // Neither path walks to the cursor or reconstructs rows. Callers hold s.mu.
-func (s *Store[R]) pageMetadata(q Query, matches queryMatcher) (map[string]map[string]int, int, string) {
+func (s *Store[R]) pageMetadata(q Query, matches queryMatcher) (map[string]map[string]int, int, string, uint64) {
 	si := s.idx[q.Sort]
-	order := si.order
+	order, source := si.order.total, s.source.total
 	total := s.rows.len()
 	if q.MatchNone {
-		total, order = 0, 0
+		total, order, source = 0, 0, 0
 	} else if len(q.Filters) > 0 || q.Search != "" {
-		total, order = 0, 0
+		total, order, source = 0, 0, 0
 		for rowID, mv := range s.match {
-			if matches.byRow(rowID, mv) {
-				total++
-				order ^= si.byRow[rowID]
+			if !matches.byRow(rowID, mv) {
+				continue
+			}
+			total++
+			order ^= si.order.byRow[rowID]
+			if s.schema.SourceVersion != nil {
+				source ^= s.source.byRow[rowID]
 			}
 		}
 	}
-	return s.facetCounts(), total, strconv.FormatUint(order, 16)
+	return s.facetCounts(), total, strconv.FormatUint(order, 16), source
 }
 
 // FacetCounts returns every facet's value counts over the whole store, copied from
@@ -884,7 +915,7 @@ func (s *Store[R]) QueryAround(q Query, anchorKey string) (Page[R], AnchorOutcom
 	}
 
 	page := s.buildCountedPage(q, limit, window, pageStart, overflow, selfPivot, hasSelfPivot)
-	page.Facets, page.Total, page.OrderRevision = s.pageMetadata(q, matches)
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = s.pageMetadata(q, matches)
 	return page, outcome, nil
 }
 
@@ -906,7 +937,7 @@ func (s *Store[R]) QueryAt(q Query, startRank int) (Page[R], error) {
 
 	// The exact filtered total is needed for the Page tail anyway; computing it
 	// first lets the clamp use it without a second scan.
-	facets, total, revision := s.pageMetadata(q, matches)
+	facets, total, revision, source := s.pageMetadata(q, matches)
 	if startRank < 0 || total == 0 {
 		startRank = 0
 	} else if last := ((total - 1) / limit) * limit; startRank > last {
@@ -916,7 +947,7 @@ func (s *Store[R]) QueryAt(q Query, startRank int) (Page[R], error) {
 	index := si.forDirection(q.Direction)
 	window, overflow, selfPivot, hasSelfPivot := countedOffsetWindow(index, limit, startRank, matches.byUID)
 	page := s.buildCountedPage(q, limit, window, startRank, overflow, selfPivot, hasSelfPivot)
-	page.Facets, page.Total, page.OrderRevision = facets, total, revision
+	page.Facets, page.Total, page.OrderRevision, page.SourceRevision = facets, total, revision, source
 	return page, nil
 }
 

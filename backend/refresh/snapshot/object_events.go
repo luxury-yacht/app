@@ -14,7 +14,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/luxury-yacht/app/backend/internal/config"
-	"github.com/luxury-yacht/app/backend/internal/errorstatus"
 	"github.com/luxury-yacht/app/backend/objectcatalog"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/domain"
@@ -106,10 +105,7 @@ func (b *ObjectEventsBuilder) Build(ctx context.Context, scope string) (*refresh
 	if err := requireEventAccess(ctx, objectEventsDomain, identity.Namespace); err != nil {
 		return nil, err
 	}
-	sources, err := b.eventSources(ctx, identity.Namespace)
-	if err != nil {
-		return nil, err
-	}
+	sources := b.eventSources(ctx, identity.Namespace)
 	meta := ClusterMetaFromContext(ctx)
 	var records []eventRecord
 	if len(sources.stored) > 0 {
@@ -139,11 +135,10 @@ type objectEventSources struct {
 
 // The Event namespace and the involved object's namespace differ for
 // cluster-scoped objects. Only an unscoped reader may issue Events("").
-func (b *ObjectEventsBuilder) eventSources(ctx context.Context, namespace string) (objectEventSources, error) {
+func (b *ObjectEventsBuilder) eventSources(ctx context.Context, namespace string) objectEventSources {
 	grants, checked := domainpermissions.AllowedResourcesFromContext(ctx, objectEventsDomain)
 	namespaces := grants.ScopedNamespaces(EventGVR.Group, EventGVR.Resource)
-	scopedClusterObject := namespace == "" && len(namespaces) > 0
-	if !scopedClusterObject {
+	if namespace != "" || len(namespaces) == 0 {
 		namespaces = []string{namespace}
 	}
 	ready := b.partitionReady(ctx)
@@ -153,16 +148,13 @@ func (b *ObjectEventsBuilder) eventSources(ctx context.Context, namespace string
 			continue
 		}
 		watched := !checked || grants.AllowsWatchInNamespace(EventGVR.Group, EventGVR.Resource, ns)
-		switch {
-		case watched && ready(ns):
+		if watched && ready(ns) {
 			sources.stored[ns] = true
-		case watched && scopedClusterObject && !eventsStoreSynced(b.events):
-			return objectEventSources{}, errorstatus.ClusterNotReady(fmt.Errorf("scoped events cache has not finished syncing"))
-		default:
+		} else {
 			sources.list = append(sources.list, ns)
 		}
 	}
-	return sources, nil
+	return sources
 }
 
 func (b *ObjectEventsBuilder) partitionReady(ctx context.Context) func(string) bool {

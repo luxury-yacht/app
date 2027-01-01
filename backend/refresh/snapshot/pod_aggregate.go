@@ -7,7 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 func projectPodAggregate(pod *corev1.Pod, parents map[string]podController) streamrows.PodAggregate {
@@ -41,9 +40,9 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 		if len(parents) > 0 {
 			gvk := schema.FromAPIVersionAndKind(direct.APIVersion, direct.Kind)
 			parent = parents[WorkloadOwnerKey(gvk, pod.Namespace, direct.Name)]
-			parent.apply(&ownerSummary, direct.UID)
+			parent.apply(&ownerSummary)
 		}
-		agg.OwnerKey, agg.OwnerUID, agg.WorkloadKind = podWorkloadOwner(ownerSummary, direct.UID, parent.ownerUID)
+		agg.OwnerKey, agg.OwnerUID, agg.WorkloadKind = podWorkloadOwner(ownerSummary)
 	}
 	if !podres.Finished(pod) {
 		agg.CPURequestMilli, agg.CPULimitMilli = ownerSummary.CPURequestMilli, ownerSummary.CPULimitMilli
@@ -65,20 +64,17 @@ func projectPodAggregateFromProjection(pod *corev1.Pod, projection podres.Stream
 
 // The Workloads table and Overview attribute usage to the same owner. A
 // custom controller still owns its Pod but has no built-in Overview bucket.
-func podWorkloadOwner(row streamrows.PodSummary, directUID, parentUID types.UID) (key, uid, bucket string) {
+func podWorkloadOwner(row streamrows.PodSummary) (key, uid, bucket string) {
 	gvk := schema.FromAPIVersionAndKind(row.OwnerAPIVersion, row.OwnerKind)
 	direct := schema.FromAPIVersionAndKind(row.DirectOwnerAPIVersion, row.DirectOwnerKind)
 	name := row.OwnerName
+	uid = row.OwnerUID
 	// A CronJob's Pods contribute to the visible Job that launched them.
 	if direct == JobGVK {
-		gvk, name = JobGVK, row.DirectOwnerName
+		gvk, name, uid = JobGVK, row.DirectOwnerName, row.DirectOwnerUID
 	}
 	if gvk.Kind == "" || gvk.Kind == "None" || name == "" || name == "None" {
 		return "", "", ""
-	}
-	uid = string(parentUID)
-	if gvk == direct {
-		uid = string(directUID)
 	}
 	switch gvk {
 	case DeploymentGVK, DaemonSetGVK, StatefulSetGVK, JobGVK:

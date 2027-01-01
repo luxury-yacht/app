@@ -72,9 +72,10 @@ const replayCacheKey = (
   clusterId: string | null | undefined,
   viewId: string,
   liveScope: string,
-  selectionQueryFacets: GridTableFilterState['queryFacets']
+  selectionQueryFacets: GridTableFilterState['queryFacets'],
+  predicates: Record<string, string | null | undefined> | undefined
 ): ResourceInventoryCacheKey => ({
-  view: JSON.stringify([viewId, liveScope, selectionQueryFacets]),
+  view: JSON.stringify([viewId, liveScope, selectionQueryFacets, predicates]),
   clusterIds: clusterId ? [clusterId] : [],
 });
 
@@ -671,7 +672,13 @@ export function useQueryBackedNamespaceResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(
+      clusterId,
+      tableParams.viewId,
+      liveScope,
+      selectionQueryFacets,
+      predicates
+    ),
     table,
     query: lifecycle.query,
     persistence,
@@ -799,7 +806,13 @@ export function useQueryBackedClusterResourceGridTable<
   });
   return useQueryBackedGridResult<TPayload, TRow>({
     viewId: tableParams.viewId,
-    cacheKey: replayCacheKey(clusterId, tableParams.viewId, liveScope, selectionQueryFacets),
+    cacheKey: replayCacheKey(
+      clusterId,
+      tableParams.viewId,
+      liveScope,
+      selectionQueryFacets,
+      predicates
+    ),
     table,
     query: lifecycle.query,
     persistence,

@@ -108,6 +108,10 @@ the main memory saving.
   reference even after resolution. The visible workload index follows the
   Deployment or direct Job for metrics. Join only matching API identities inside
   one cluster generation and reject a replacement object with a different UID.
+  The Pods tab and attached workload tables require their parent's UID
+  before requesting a page. The UID constrains the selected owner hop and
+  separates retained pages across replacements. Free-form owner filters
+  remain name-based, and Node scopes use the Pod's assigned node name.
   Before filtering Pods or joining them to Workloads, check the current
   ReplicaSet or Job grant in the Pod's namespace. Missing or unreadable
   sources leave the direct owner visible. Generated names do not prove

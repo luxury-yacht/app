@@ -20,6 +20,7 @@ type Request struct {
 	Domain, Scope     string
 	Access, Readiness string
 	PendingAccess     bool
+	DirectList        bool
 }
 
 type version struct {

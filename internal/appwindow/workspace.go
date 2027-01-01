@@ -51,11 +51,16 @@ func (r *Registry) AcknowledgePanelWorkspaceReady(windowName string, page int64)
 		r.workspaceMu.Unlock()
 		return fmt.Errorf("window %q is not open", windowName)
 	}
-	reloaded, queued := r.announceRendererReady(windowName, page)
+	reloaded, revoked, queued := r.announceRendererReady(windowName, page)
 	r.workspaceMu.Unlock()
 	if reloaded {
 		// The page before this one never said it was going.
 		r.cancelRendererRequests(windowName)
+	}
+	if revoked {
+		if err := r.cancelWindowClusterTransfers(windowName, false); err != nil {
+			return err
+		}
 	}
 	for _, event := range queued {
 		if !r.emitWindowEvent(windowName, event.name, event.payload) {
@@ -65,12 +70,12 @@ func (r *Registry) AcknowledgePanelWorkspaceReady(windowName string, page int64)
 	return nil
 }
 
-func (r *Registry) announceRendererReady(windowName string, page int64) (bool, []workspaceWindowEvent) {
+func (r *Registry) announceRendererReady(windowName string, page int64) (bool, bool, []workspaceWindowEvent) {
 	r.closeMu.Lock()
 	defer r.closeMu.Unlock()
-	current, reloaded := r.enterRendererPageLocked(windowName, page)
+	current, reloaded, revoked := r.enterRendererPageLocked(windowName, page, false)
 	if !current {
-		return false, nil
+		return false, false, nil
 	}
 	if _, ready := r.panelWorkspaceReady[windowName]; reloaded || !ready {
 		r.revokeClusterPanelClosesLocked(windowName)
@@ -78,7 +83,7 @@ func (r *Registry) announceRendererReady(windowName string, page int64) (bool, [
 	r.markRendererReadyLocked(windowName)
 	queued := r.queuedWorkspaceEvents[windowName]
 	delete(r.queuedWorkspaceEvents, windowName)
-	return reloaded, queued
+	return reloaded, revoked, queued
 }
 
 func (r *Registry) queueWorkspaceEvent(windowName, name string, payload any) bool {

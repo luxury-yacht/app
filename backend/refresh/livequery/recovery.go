@@ -46,7 +46,7 @@ func (e *Engine) settled(v version, value *refresh.Snapshot, err error) error {
 	// A partial page is publishable, but its unanswered reviews have no
 	// source signal of their own. Reuse the selector's retry and backoff.
 	retryNeeded := err == nil && v.PendingAccess || err != nil && Recoverable(err)
-	recheck := needsRecheck(value, err)
+	recheck := v.needsRecheck(value, err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	// A different namespace can invalidate the domain cache without

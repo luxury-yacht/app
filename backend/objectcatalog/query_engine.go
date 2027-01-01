@@ -70,7 +70,8 @@ func newCatalogQueryStoreSchema() querypage.Schema[Summary] {
 		// resource/uid). It is unique per published summary (a superset of the items-map
 		// key gvr/ns/name) and its ascending order equals compareCatalogIdentity, so the
 		// engine's always-ascending UID tiebreak reproduces the catalog tiebreak.
-		UID: catalogEngineUID,
+		UID:           catalogEngineUID,
+		SourceVersion: func(s Summary) string { return s.ResourceVersion },
 		SortKeys: map[string]func(Summary) string{
 			// The default composite IS the identity chain, so the encoded value is the
 			// full chain and is therefore unique: a desc request reverses the whole
@@ -441,6 +442,7 @@ func (s *Service) queryViaEngineWithStore(
 		PreviousToken:     page.PrevCursor,
 		SelfToken:         page.SelfCursor,
 		OrderRevision:     page.OrderRevision,
+		SourceRevision:    page.SourceRevision,
 		CursorInvalid:     page.CursorInvalid,
 		TotalItems:        page.Total,
 		UnfilteredTotal:   unfilteredTotal,

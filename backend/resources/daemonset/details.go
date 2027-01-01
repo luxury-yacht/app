@@ -114,7 +114,7 @@ func (s *Service) getDaemonSetPods(ctx context.Context, daemonSet *appsv1.Daemon
 		return nil, nil, err
 	}
 
-	filtered := common.FilterPodsByControllerOwner(podList, "DaemonSet", daemonSet.Name)
+	filtered := common.FilterPodsByControllerOwner(podList, daemonSet, Identity.GVK())
 	metrics := pods.NewService(s.deps).GetPodMetricsForPods(ctx, daemonSet.Namespace, filtered)
 	return filtered, metrics, nil
 }

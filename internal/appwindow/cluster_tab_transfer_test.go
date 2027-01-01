@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -158,6 +159,122 @@ func TestClosingClusterTransferSourceCancelsPendingDestination(t *testing.T) {
 	require.Error(t, registry.AcknowledgeClusterTabTransfer(target, request.TransferID))
 }
 
+func TestReplacingEitherRendererRevokesClusterTransferBeforeOldAcknowledgement(t *testing.T) {
+	for _, test := range []struct {
+		name                                          string
+		replaceTarget, announceOnly, beforeAcceptance bool
+	}{
+		{name: "source reloads after accepting"},
+		{name: "target reloads after staging", replaceTarget: true},
+		{name: "replacement announces without withdrawing", announceOnly: true},
+		{name: "source reloads before accepting", beforeAcceptance: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &recordingLifecycleBackend{windowClusters: map[string][]string{}}
+			registry := NewRegistry(application.New(application.Options{}), backend)
+			source, target := registry.Create(true).Name(), registry.Create(false).Name()
+			backend.windowClusters[source] = []string{"cluster-1"}
+			backend.windowClusters[target] = []string{"other"}
+			for _, name := range []string{source, target} {
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 1))
+			}
+			var closed, released []string
+			registry.closeWindow = func(name string) bool { closed = append(closed, name); return true }
+			registry.emitWindowEvent = func(name, event string, _ any) bool {
+				if event == panelwindow.ClusterTabTransferFailedEventName {
+					released = append(released, name)
+				}
+				return true
+			}
+			request := panelwindow.ClusterTabTransferRequest{TransferID: "move", ClusterID: "cluster-1", SourceWindowName: source, TargetWindowName: target}
+			snapshot := panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}
+			require.NoError(t, registry.RequestClusterTabTransfer(source, request))
+			if !test.beforeAcceptance {
+				require.NoError(t, registry.AcceptClusterTabTransfer(source, request.TransferID, snapshot))
+			}
+			replaced := source
+			if test.replaceTarget {
+				replaced = target
+			}
+			if !test.announceOnly {
+				require.NoError(t, registry.WithdrawRendererReady(replaced, 2))
+			}
+			require.NoError(t, registry.AcknowledgePanelWorkspaceReady(replaced, 2))
+			tab := validPanelGroupSnapshot().Tabs[0]
+			tab.ActiveView = "yaml"
+			opened, err := registry.OpenPanelWorkspaceObject(source, tab)
+			require.NoError(t, err)
+			require.True(t, opened.Render)
+			if test.beforeAcceptance {
+				require.Error(t, registry.AcceptClusterTabTransfer(source, request.TransferID, snapshot))
+			}
+			require.Error(t, registry.AcknowledgeClusterTabTransfer(target, request.TransferID))
+			require.Empty(t, closed)
+			require.ElementsMatch(t, []string{source, target}, released)
+			require.Equal(t, []string{"other"}, backend.WindowClusterIDs(target))
+			require.Equal(t, []string{"cluster-1"}, backend.WindowClusterIDs(source))
+			require.Equal(t, source, clusterPanelWindows(registry)[tab.PanelID])
+
+			request.TransferID = "retry"
+			require.NoError(t, registry.RequestClusterTabTransfer(source, request))
+			require.NoError(t, registry.AcceptClusterTabTransfer(source, request.TransferID, snapshot))
+			require.NoError(t, registry.WithdrawRendererReady(replaced, 1))
+			require.NoError(t, registry.AcknowledgeClusterTabTransfer(target, request.TransferID))
+			require.Equal(t, []string{source}, closed)
+			require.Equal(t, target, clusterPanelWindows(registry)[tab.PanelID])
+		})
+	}
+}
+
+func TestRendererWithdrawalRevokesClusterMoveWhileBackendIsQueued(t *testing.T) {
+	for _, stage := range []string{"stage", "commit"} {
+		t.Run(stage, func(t *testing.T) {
+			backend := &workspaceLockCheckingBackend{
+				recordingLifecycleBackend: &recordingLifecycleBackend{windowClusters: map[string][]string{}},
+				check:                     func() {},
+			}
+			registry := NewRegistry(application.New(application.Options{}), backend)
+			source, target := registry.Create(true).Name(), registry.Create(false).Name()
+			backend.windowClusters[source] = []string{"cluster-1"}
+			registry.emitWindowEvent = func(string, string, any) bool { return true }
+			for _, name := range []string{source, target} {
+				require.NoError(t, registry.AcknowledgePanelWorkspaceReady(name, 1))
+			}
+			request := panelwindow.ClusterTabTransferRequest{TransferID: "pending", ClusterID: "cluster-1", SourceWindowName: source, TargetWindowName: target}
+			require.NoError(t, registry.RequestClusterTabTransfer(source, request))
+			accept := func() error {
+				return registry.AcceptClusterTabTransfer(source, request.TransferID, panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"})
+			}
+			answer := accept
+			if stage == "commit" {
+				require.NoError(t, accept())
+				answer = func() error { return registry.AcknowledgeClusterTabTransfer(target, request.TransferID) }
+			}
+			waiting, resume := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			defer unblock()
+			backend.check = sync.OnceFunc(func() {
+				close(waiting)
+				<-resume
+			})
+			result, withdrawn := make(chan error, 1), make(chan error, 1)
+			go func() { result <- answer() }()
+			select {
+			case <-waiting:
+			case <-time.After(time.Second):
+				t.Fatal("transfer missed the backend queue")
+			}
+			go func() { withdrawn <- registry.WithdrawRendererReady(source, 2) }()
+			require.Eventually(t, func() bool { return registry.workspace.IsWorkspacePage(source, 2) }, time.Second, time.Millisecond)
+			unblock()
+			require.Error(t, <-result)
+			require.NoError(t, <-withdrawn)
+			require.Equal(t, []string{"cluster-1"}, backend.WindowClusterIDs(source))
+			require.Empty(t, backend.WindowClusterIDs(target))
+		})
+	}
+}
+
 func TestClusterTransferReportsUnavailableDestination(t *testing.T) {
 	registry := NewRegistry(application.New(application.Options{}), &recordingLifecycleBackend{})
 	source, target := registry.Create(true).Name(), registry.Create(false).Name()
@@ -193,13 +310,23 @@ func TestCancellingNewClusterTargetAllowsSynchronousCloseHooks(t *testing.T) {
 	registry := NewRegistry(application.New(application.Options{}), backend)
 	source := registry.Create(true).Name()
 	backend.windowClusters[source] = []string{"cluster-1", "cluster-2"}
-	registry.emitWindowEvent = func(string, string, any) bool { return true }
+	var inserted string
+	registry.emitWindowEvent = func(name, event string, _ any) bool {
+		if event == panelwindow.ClusterTabTransferInsertEventName {
+			inserted = name
+		}
+		return true
+	}
 	registry.closeWindow = func(name string) bool { registry.handleClosing(nil, name); return true }
 	request := panelwindow.ClusterTabTransferRequest{TransferID: "new-close-hooks", ClusterID: "cluster-1", SourceWindowName: source}
 	require.NoError(t, registry.RequestClusterTabTransfer(source, request))
 	require.NoError(t, registry.AcceptClusterTabTransfer(source, request.TransferID, panelwindow.ClusterViewSnapshot{SchemaVersion: 1, ViewState: "{}"}))
+	target := registry.lifecycle.Names()[1]
+	require.NoError(t, registry.WithdrawRendererReady(target, 1))
+	require.NoError(t, registry.AcknowledgePanelWorkspaceReady(target, 1))
+	require.Equal(t, target, inserted)
 	done := make(chan error, 1)
-	go func() { done <- registry.FailClusterTabTransfer(source, request.TransferID) }()
+	go func() { done <- registry.WithdrawRendererReady(target, 2) }()
 	select {
 	case err := <-done:
 		require.NoError(t, err)

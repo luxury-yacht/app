@@ -795,7 +795,10 @@ func (s *containerFollowSession) run(ctx context.Context) {
 			}
 			continue
 		}
-		s.issues.clear(s.target.key())
+		if !s.issues.granted(ctx, s.target.key()) {
+			_ = stream.Close()
+			return
+		}
 		if !s.consume(ctx, stream) {
 			return
 		}
@@ -864,14 +867,14 @@ func (s *containerFollowSession) since() time.Time {
 }
 
 func (s *containerFollowSession) handleOpenFailure(ctx context.Context, err error) bool {
-	// Nothing more will arrive for the snapshot from this attempt.
-	s.caughtUp()
-	// A pod that is gone is removed by the watch; it is not an issue.
-	if ctx.Err() != nil || apierrors.IsNotFound(err) {
-		return false
+	// Publish the issue before releasing the initial snapshot. A missing
+	// pod is handled by the watch. Never hold the snapshot through backoff.
+	failed := ctx.Err() == nil && !apierrors.IsNotFound(err)
+	if failed {
+		s.reportOpenFailure(err)
 	}
-	s.reportOpenFailure(err)
-	return s.shouldRetry(ctx)
+	s.caughtUp()
+	return failed && s.shouldRetry(ctx)
 }
 
 func (s *containerFollowSession) reportOpenFailure(err error) {

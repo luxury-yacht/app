@@ -1375,3 +1375,23 @@ func TestGovernorLeavesAConnectingClusterToItsConnection(t *testing.T) {
 		})
 	}
 }
+
+// Governor fixtures set demand directly. Real reports must pass through
+// the workspace coordinator's membership and page checks.
+func (a *RefreshCoordinator) SetVisibleCluster(clusterID string) {
+	if a == nil || clusterID == "" {
+		return
+	}
+	a.recordClusterVisibility("", clusterID, nil)
+	a.reconcileClusterVisibility(clusterID)
+}
+
+func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string, compared ...string) {
+	windowID = strings.TrimSpace(windowID)
+	clusterID = strings.TrimSpace(clusterID)
+	if a == nil || windowID == "" {
+		return
+	}
+	a.recordClusterVisibility(windowID, clusterID, compared)
+	a.reconcileClusterVisibility(clusterID)
+}

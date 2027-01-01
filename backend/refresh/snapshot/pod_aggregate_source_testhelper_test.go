@@ -262,7 +262,7 @@ func (s fakePodAggregateSource) withNodes(meta ClusterMeta, nodeRV string, nodes
 }
 
 type PodOwnerSources struct {
-	ReplicaSetOwner podres.ReplicaSetOwnerLookup
+	ReplicaSetOwner podres.ControllerOwnerLookup
 }
 
 // newFakePodAggregateSource projects the supplied typed pods to PodAggregate rows the

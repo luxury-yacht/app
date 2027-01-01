@@ -374,11 +374,12 @@ const ScopedWorkloadsView: React.FC<ScopedWorkloadsViewProps> = ({
     },
     [toReference, toggleWorkloadPods]
   );
-  // Each attached table follows its open reference, not the row object, so a
-  // workload refresh never rebuilds its query.
+  // Keep the stable open reference until a same-name replacement changes
+  // the UID. A watch can deliver the replacement without an intervening gap.
   const renderWorkloadPods = useCallback(
     (workload: WorkloadData) => {
-      const attachedTo = openWorkloads.get(rowKeyOf(toReference(workload)));
+      const current = toReference(workload);
+      const attachedTo = openWorkloads.get(rowKeyOf(current));
       return attachedTo ? (
         <PodsTable
           namespace={namespace}
@@ -387,7 +388,7 @@ const ScopedWorkloadsView: React.FC<ScopedWorkloadsViewProps> = ({
           namespaceLinkView="workloads"
           showNamespaceColumn={showNamespaceColumn}
           metrics={metrics}
-          attachedTo={attachedTo}
+          attachedTo={attachedTo.uid === current.uid ? attachedTo : current}
           onClose={closeWorkloadPods}
         />
       ) : null;

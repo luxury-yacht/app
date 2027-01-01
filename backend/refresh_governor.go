@@ -112,27 +112,6 @@ func (a *RefreshCoordinator) setGovernorVisibleLocked(clusterID string) {
 	a.clusterWorkspace.markClusterWorkspaceChanged()
 }
 
-// SetVisibleCluster records the cluster the user is currently viewing and
-// re-tiers the open clusters accordingly, for commands that name no window.
-// Windows use SetWindowVisibleCluster.
-//
-// Moving the cluster to the front of the MRU keeps the most-recently-viewed
-// clusters warm; the governor policy then decides which stay Background and
-// which go Cold.
-func (a *RefreshCoordinator) SetVisibleCluster(clusterID string) {
-	if a == nil || clusterID == "" {
-		return
-	}
-	a.governorMu.Lock()
-	a.ensureGovernorStateLocked()
-	a.setGovernorVisibleLocked(clusterID)
-	a.governorMRU = moveToFront(a.governorMRU, clusterID)
-	a.governorMu.Unlock()
-
-	a.reconcileGovernor()
-	a.clusterRuntime.replayClusterLifecycle(clusterID)
-}
-
 func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 	if a == nil {
 		return ""
@@ -143,6 +122,24 @@ func (a *RefreshCoordinator) visibleClusterForWindow(windowID string) string {
 		return a.governorWindows[windowID]
 	}
 	return a.governorVisible
+}
+
+// A shared tab can leave one window without retiring its cluster. Drop only
+// that window's demand, including a comparison that outlives the tab.
+func (a *RefreshCoordinator) retainWindowDemand(windowID string, members []string) {
+	a.governorMu.Lock()
+	defer a.governorMu.Unlock()
+	closed := func(id string) bool { return !slices.Contains(members, id) }
+	visible := a.governorWindows[windowID]
+	if visible != "" && closed(visible) {
+		a.governorWindows[windowID] = ""
+		a.clusterWorkspace.markClusterWorkspaceChanged()
+		a.reconcileGovernorSoon()
+	}
+	if compared := a.governorCompared[windowID]; slices.ContainsFunc(compared, closed) {
+		a.storeWindowComparedLocked(windowID, slices.DeleteFunc(slices.Clone(compared), closed))
+		a.reconcileGovernorSoon()
+	}
 }
 
 // Discovery can close the last tab without another report from the window.
@@ -169,18 +166,17 @@ func (a *RefreshCoordinator) retireClusterDemand(clusterID string) {
 	a.reconcileGovernorSoon()
 }
 
-// SetWindowVisibleCluster records one peer window's foreground demand. Multiple
-// windows may therefore keep different clusters in the Foreground tier. A window that
-// shows no cluster, such as one on Global, reports an empty ID. The compared clusters are
-// in view too, in the window's open comparison. Each report replaces the last one.
-func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string, compared ...string) {
-	windowID = strings.TrimSpace(windowID)
-	clusterID = strings.TrimSpace(clusterID)
-	if a == nil || windowID == "" {
+// The workspace coordinator validates membership before recording demand.
+// The governor updates its plan only after the workspace releases its lock.
+func (a *RefreshCoordinator) recordClusterVisibility(windowID, clusterID string, compared []string) {
+	a.governorMu.Lock()
+	defer a.governorMu.Unlock()
+	a.ensureGovernorStateLocked()
+	if windowID == "" {
+		a.setGovernorVisibleLocked(clusterID)
+		a.governorMRU = moveToFront(a.governorMRU, clusterID)
 		return
 	}
-	a.governorMu.Lock()
-	a.ensureGovernorStateLocked()
 	// The default stands in only until a window reports.
 	a.setGovernorVisibleLocked("")
 	if previous, reported := a.governorWindows[windowID]; !reported || previous != clusterID {
@@ -192,8 +188,9 @@ func (a *RefreshCoordinator) SetWindowVisibleCluster(windowID, clusterID string,
 	if clusterID != "" {
 		a.governorMRU = moveToFront(a.governorMRU, clusterID)
 	}
-	a.governorMu.Unlock()
+}
 
+func (a *RefreshCoordinator) reconcileClusterVisibility(clusterID string) {
 	a.reconcileGovernor()
 	if clusterID != "" {
 		a.clusterRuntime.replayClusterLifecycle(clusterID)

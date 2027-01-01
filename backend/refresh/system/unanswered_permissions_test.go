@@ -137,9 +137,9 @@ func TestUnansweredReviewIsNotADenial(t *testing.T) {
 	} {
 		for _, unanswered := range []struct{ domain, resource, verb string }{
 			{domain: "namespaces", resource: "namespaces"},
-			// Nodes can also be served by listing alone.
+			// Namespaces requires WATCH. Nodes can also be served by listing alone.
+			{domain: "namespaces", resource: "namespaces", verb: "watch"},
 			{domain: "nodes", resource: "nodes", verb: "list"},
-			{domain: "nodes", resource: "nodes", verb: "watch"},
 		} {
 			t.Run(fmt.Sprintf("%s/%s %s", name, unanswered.verb, unanswered.resource), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {

@@ -2,6 +2,16 @@ import { parseApiVersion } from '@shared/constants/builtinGroupVersions';
 import { resourceLinkToObjectReference } from '@shared/utils/resourceLinkIdentity';
 import type { PodSnapshotEntry } from '@/core/refresh/types';
 
+// An object selection constrains the instance as well as the owner name.
+// Only Node scopes and free-form filters are valid without a parent UID.
+export const podParentQuery = (requiresParent: boolean, uid?: string | null) => {
+  const parentUid = requiresParent ? uid?.trim() : undefined;
+  return {
+    missingParent: requiresParent && !parentUid,
+    predicates: parentUid ? { parentUid } : undefined,
+  };
+};
+
 // Pod rows carry the resolved controller's API version, including custom owners.
 // Missing identity (including the backend's None sentinel) stays display-only.
 export const podOwnerReference = (pod: PodSnapshotEntry) => {

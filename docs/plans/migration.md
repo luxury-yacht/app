@@ -7,7 +7,7 @@ HTTP API. Container logs still use their own stream.
 
 The saved workspace format is unchanged. An unsaved workspace checkpoint
 lasts for the native window's lifetime. Reopening a saved workspace after a
-restart is a separate operation. Schema 7 of the local projection cache
+restart is a separate operation. Schema 8 of the local projection cache
 requires one fresh Kubernetes LIST when the previous spill is incompatible.
 
 ## Acceptance
@@ -888,3 +888,35 @@ Permanent frontend tests use the application harness with controlled RPC,
 snapshot and stream responses. The Wails adapter test supplies the transport
 size error. Go tests use controlled window callbacks, test API servers and
 real reflectors. The native checks above exercise the integrated app.
+
+## Regression checks from `4c8e19a3`
+
+The macOS Wails app ran in an isolated profile with two separate Kind
+clusters and up to three native windows. The [table inventory](#table-inventory)
+still applies. Pod queries tied to a specific workload now check its UID before
+counting or paging. Browse exports compare the entire matching set across pages.
+Neither change alters the selection scope or page limit.
+
+| Workflow | Status | Native evidence |
+| --- | --- | --- |
+| Live logs | Passed | One container returned 403 followed by two 503s while a peer was slow. The denial cleared the old lines for that container alone. A new line appeared after access returned. |
+| Window admission | Passed | Opening windows during the last owner's close of A inherited only B. The remaining windows and process still agreed after the close completed. |
+| Previous logs | Passed | With 350 lines, scrolling paused and auto-refresh off, an access change and a denied Pod read removed the old lines. Repeated denial kept them hidden and a grant restored access. |
+| LIST without WATCH | Passed | An unanswered WATCH check followed by a denial left Nodes and Overview readable. The restricted cluster reached Ready and its namespace status settled. |
+| Partial Event sync | Passed | A Node panel merged Events from two namespaces while one reflector failed. A later edit in that namespace appeared automatically. |
+| Direct LIST freshness | Passed | A temporary Node appeared and disappeared in the restricted cluster without WATCH, metrics or a manual refresh. The other cluster was unaffected. |
+| Owner replacement | Passed | Replacing a Deployment under the same name excluded its old Pod from counts and the panel. Updating the ReplicaSet owner UID restored both. Restarting with a schema 7 cache rebuilt it at schema 8 and restored both tabs. |
+| Late workspace reports | Passed | Removing B's search path emptied one window and selected A in another. A delayed workspace report and stale visibility and comparison updates could not bring B back. |
+| Browse export | Passed | A stable export read two pages. One matching edit caused one restart. Two edits produced four reads and one warning. Each CSV contained 10,014 unique rows. |
+| Transfer during reload | Passed | Replacing either renderer invalidated the outstanding transfer. A late acknowledgement left the source tab and its new YAML draft intact. A fresh transfer closed the source window and retained both tabs in the destination. |
+
+MCP drove the native controls and application commands. A local proxy delayed
+or failed selected Kubernetes requests. The admission check used a build with
+a timing barrier. Renderer probes delayed real requests, signalled an access
+change and captured CSV data at the save binding before the system file dialog.
+These checks cover the transfer protocol and window destruction. Physical
+dragging, OS focus and the file picker were outside these checks.
+
+Permanent tests control request timing with test API servers, window callbacks
+and renderer bindings. They also cover cancellation, lease release, duplicate
+denials, stale reports against an empty window and changes outside an export.

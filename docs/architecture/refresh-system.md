@@ -91,10 +91,10 @@ The first source change starts a fixed 150 ms window. More changes in that
 window share one read. A change during a build schedules a follow-up.
 Initial reads, periodic ticks and retries bypass the batching delay.
 
-A result can request another read at the domain interval when its source
-can change silently. This covers object Events supplied by a direct LIST
-and table issues awaiting an initial LIST that might settle empty. Only an
-observed selector gets the timer. Each result renews it while needed.
+An observed query served by a direct LIST rechecks at the domain interval.
+The same timer covers object Events with a mix of stored and listed partitions
+and table issues awaiting an initial LIST that might settle empty. Each result
+renews it while needed. A working reflector can still deliver changes sooner.
 
 A transient observed build failure schedules one retry per selector,
 with exponential delay up to a minute. A failure before admission uses

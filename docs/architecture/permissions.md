@@ -53,7 +53,9 @@ handling of a denial:
 
 - Compare allowed and denied decisions against the exact scopes that built the
   generation, so restored grants are found too. A failed review stays unresolved until
-  one succeeds.
+  the authorizer answers. Before the first regular revalidation, retry only
+  unanswered admissions with exponential backoff. A confirmed denial can also
+  replace a pending domain and settle cluster readiness.
 - Revalidation uses current decisions, including for cluster-wide grants. Review
   independent grants concurrently and stop on the first confirmed change.
   The cluster's checker enforces the warmup limit on actual API requests

@@ -57,12 +57,23 @@ func TestEventScopeOneReadableNamespaceDoesNotAuthorizeAnother(t *testing.T) {
 		require.Equal(t, "readable", rows[0].Ref.Namespace)
 	})
 	t.Run("unsynced scoped store cannot fall back to a cluster-wide list", func(t *testing.T) {
-		client := fake.NewClientset(events[0], events[2])
+		client := fake.NewClientset()
+		for _, event := range events {
+			require.NoError(t, client.Tracker().Add(event))
+		}
 		builder := &ObjectEventsBuilder{client: client, events: projectingEventStore{store: ingest.NewProjectingStore(NewEventIngestProjector(ClusterMeta{}))}}
-		_, err := builder.Build(ctx(objectEventsDomain), "__cluster__:/v1:Node:worker")
-		require.Error(t, err)
-		require.False(t, errorstatus.IsPermissionDenied(err))
-		require.Empty(t, client.Actions())
+		page, err := builder.Build(ctx(objectEventsDomain), "__cluster__:/v1:Node:worker")
+		require.NoError(t, err)
+		var listed, returned []string
+		for _, action := range client.Actions() {
+			require.True(t, action.Matches("list", "events"))
+			listed = append(listed, action.GetNamespace())
+		}
+		for _, row := range page.Payload.(ObjectEventsSnapshotPayload).Events {
+			returned = append(returned, row.Ref.Namespace)
+		}
+		require.ElementsMatch(t, []string{"readable", "list-only"}, listed)
+		require.ElementsMatch(t, listed, returned)
 	})
 	// Both tables share one reflector. Keep the denied partitions in its
 	// initial list to model a warm store surviving a permission change.

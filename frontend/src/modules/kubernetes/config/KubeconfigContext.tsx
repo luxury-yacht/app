@@ -526,6 +526,10 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       const meta = resolveClusterMeta(active, knownKubeconfigsRef.current);
       if (meta.id) {
         activateVisibleCluster(clusterInView(meta.id), { reportFailure: true });
+      } else {
+        // No replacement activation will supersede an in-flight report or
+        // a queued switch when Settings has removed the last tab.
+        latestVisibilityRequestIdRef.current++;
       }
     },
     [activateVisibleCluster, applyVisibleSelection, applyCommittedSelection, clusterInView]

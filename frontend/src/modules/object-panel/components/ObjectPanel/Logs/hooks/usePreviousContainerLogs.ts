@@ -5,7 +5,7 @@
  * the live stream's buffer, so returning to live logs shows it unchanged.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { readContainerLogs, requestData } from '@/core/data-access';
 import { useClusterAccessEpoch } from '@/core/refresh/clusterAccess';
 import {
@@ -105,10 +105,12 @@ export function usePreviousContainerLogs({
   clusterId: string;
   scope: string | null;
   selection: BackendLogSelection;
-}): PreviousContainerLogs {
+}): PreviousContainerLogs & { accessRevision: number } {
   const [state, setState] = useState<PreviousContainerLogs>(EMPTY);
   const seqRef = useRef(0);
-  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => setState(EMPTY));
+  const { hasCurrentAccess, accessRevision } = useClusterAccessEpoch(clusterId, () =>
+    setState(EMPTY)
+  );
 
   useEffect(() => {
     if (!enabled || !scope) {
@@ -131,5 +133,5 @@ export function usePreviousContainerLogs({
     };
   }, [clusterId, enabled, scope, selection, hasCurrentAccess]);
 
-  return state;
+  return useMemo(() => ({ ...state, accessRevision }), [state, accessRevision]);
 }

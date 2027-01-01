@@ -17,6 +17,10 @@ import { panelwindow } from '@/core/backend-api/models';
 import { workspaceViews } from '@/core/navigation/workspaceViews';
 import { makeNamespaceWorkloadSnapshotPayload } from '@/core/refresh/refreshContractTestBuilders';
 import { parseRefreshScope } from '@/core/refresh/scopeSelector';
+import {
+  useYamlEditSession,
+  type YamlEditSession,
+} from '@/modules/object-panel/components/ObjectPanel/Yaml/yamlEditSession';
 import { objectPanelId } from '@/modules/object-panel/objectPanelRef';
 import {
   buildGridTableStorageKey,
@@ -192,6 +196,32 @@ it('freezes and flushes the source before handing off its local view state', asy
   expect(handoff).not.toHaveProperty('groups');
   expect(view.owners().objectPanels.openPanels.has(apiPanelId())).toBe(true);
   expect(windowFrozen()).toBe(true);
+});
+
+it('protects a draft in the replacement renderer when the old source handoff fails', async () => {
+  await start({ openApi: false });
+  await requestSource();
+  expect(app.backend.calls('AcceptClusterTabTransfer')).toHaveLength(1);
+  expect(windowFrozen()).toBe(true);
+
+  let editor!: YamlEditSession;
+  function ReplacementEditor() {
+    editor = useYamlEditSession(apiPanelId());
+    return null;
+  }
+  view.unmount();
+  view = await app.mountApp(<ReplacementEditor />);
+  await act(async () => view.owners().objectPanel.openWithObject(apiRef()));
+  await app.settle();
+  expect(windowFrozen()).toBe(false);
+  const draftYaml = 'kind: Pod\nmetadata:\n  name: api\n';
+  await act(async () => editor.update({ isEditing: true, draftYaml }));
+  await emit('cluster-tab-transfer:failed', { request: sourceRequest(), groups: [] });
+  await emit('workspace-window:close-requested', { windowName: app.windowName });
+  expect(app.backend.calls('AcknowledgeWorkspaceWindowClose')).toEqual([]);
+  expect(app.errors.take((record) => record.kinds.includes('warning'))).toHaveLength(1);
+  expect(view.owners().objectPanels.openPanels.has(apiPanelId())).toBe(true);
+  expect(editor.getState().draftYaml).toBe(draftYaml);
 });
 
 it('waits for the source window’s debounced layout before handing the cluster to its peer', async () => {

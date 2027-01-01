@@ -517,8 +517,18 @@ func TestApp_SetKubeconfigSearchPathsPrunesSelectionsFromRemovedPaths(t *testing
 	assert.Empty(t, reader.SelectedKubeconfigs)
 	assert.Empty(t, reader.VisibleClusterID)
 	assert.Equal(t, metaA.ID, app.Workspace.GetClusterWorkspaceStateForWindow("other").VisibleClusterID)
+	// Commands sent before the Settings change can arrive after retirement.
+	late := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "reader", VisibleClusterID: metaB.ID,
+	})
+	assert.Empty(t, late.State.VisibleClusterID)
+	other := app.Workspace.ApplyClusterWorkspace(ClusterWorkspaceCommand{
+		WindowID: "other", VisibleClusterID: metaA.ID, ComparedClusterIDs: []string{metaB.ID},
+	})
+	assert.Equal(t, metaA.ID, other.State.VisibleClusterID)
 	app.Refresh.governorMu.Lock()
 	assert.NotContains(t, app.Refresh.comparedClustersLocked(), metaB.ID)
+	assert.NotContains(t, app.Refresh.governorPlanned, metaB.ID)
 	app.Refresh.governorMu.Unlock()
 
 	assert.Equal(t, []string{selectionA}, app.Workspace.GetSelectedKubeconfigs())

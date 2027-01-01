@@ -307,12 +307,10 @@ func domainRegistrations(ctx context.Context, deps registrationDeps) []domainReg
 	runtimeAccess := domainpermissions.NewRuntimeAccess()
 
 	callbacks := map[string]domainRegistration{
-		// Unscoped: fail fast on missing list permission — a restricted user
-		// gets an explicit permission-denied snapshot (the sidebar renders
-		// "You do not have permission to list namespaces." plus the scope
-		// editor) instead of an empty list. Scoped
-		// (cfg.AllowedNamespaces non-empty, docs/architecture/namespace-scope.md):
-		// rows are synthesized from the configured names, so the domain
+		// Unscoped discovery requires both LIST and WATCH. On denial the
+		// sidebar offers the scope editor instead of showing an empty list.
+		// With a namespace scope (docs/architecture/namespace-scope.md),
+		// rows come from the configured names, so the domain
 		// needs no cluster permission at all — it registers directly, with
 		// the runtime policy exempted to match its permissionless data
 		// source.

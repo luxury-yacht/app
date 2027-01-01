@@ -17,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -316,20 +317,21 @@ func TestExpiredPodWatchRelistsCreatedAndDeletedPods(t *testing.T) {
 // A CronJob's next Job has a new name; its pods are followed through the Job's
 // owner, and another CronJob's pods in the namespace are not.
 func TestCronJobScopeFollowsPodsOfAFutureJob(t *testing.T) {
-	ownedBy := func(cronJob string) []metav1.OwnerReference {
-		return []metav1.OwnerReference{{Kind: "CronJob", Name: cronJob}}
+	run := func(name, cronJob string, uid string) *batchv1.Job {
+		owner := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: cronJob, Namespace: "default", UID: types.UID(cronJob + "-uid")}}
+		return &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name, UID: types.UID(uid), OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(owner, batchv1.SchemeGroupVersion.WithKind("CronJob"))}}}
 	}
 	harness := startRunWith(t, runSetup{
 		opts:    Options{Namespace: "default", Group: "batch", Version: "v1", Kind: "cronjob", Name: "nightly", MaxEntries: 100},
 		respond: linesPerContainer,
 	})
-	require.NoError(t, harness.client.Tracker().Add(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "hourly-1", OwnerReferences: ownedBy("hourly")}}))
-	require.NoError(t, harness.client.Tracker().Add(&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "nightly-2", OwnerReferences: ownedBy("nightly")}}))
-
-	// Events are applied in order, so once the nightly pod is followed the
-	// hourly pod has already been considered.
-	harness.send(watch.Added, jobPod("hourly-1-x", "hourly-1", "hourly"))
-	harness.send(watch.Added, jobPod("nightly-2-x", "nightly-2", "nightly"))
+	// Once the nightly Pod is followed the earlier hourly event has been considered.
+	for _, job := range []*batchv1.Job{run("hourly-1", "hourly", "first"), run("nightly-2", "nightly", "second")} {
+		require.NoError(t, harness.client.Tracker().Add(job))
+		pod := jobPod(job.Name+"-x", job.Name, job.OwnerReferences[0].Name)
+		pod.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
+		harness.send(watch.Added, pod)
+	}
 	harness.expectLine("nightly line")
 	require.Zero(t, harness.logs.requestCount("hourly"))
 }

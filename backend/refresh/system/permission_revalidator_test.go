@@ -10,7 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/luxury-yacht/app/backend/internal/config"
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
 )
@@ -305,6 +307,47 @@ func TestPermissionChangesDelegateReplacementBeforeStoppingProducers(t *testing.
 		t.Fatal("producers stopped before the owner could publish replacement routing")
 	default:
 	}
+}
+
+// While a namespace is unavailable, a recheck must not fan out to
+// confirmed siblings or replace the generation until it has a decision.
+func TestPermissionRevalidationRetriesOnlyUnansweredAdmissions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var recovered atomic.Bool
+		var attempts, unrelated, replacements atomic.Int32
+		checker := permissions.NewCheckerWithReview("a", time.Second, func(_ context.Context, _, resource, verb, ns string) (bool, error) {
+			if resource == "pods" && ns == "west" && verb == "watch" {
+				attempts.Add(1)
+				if !recovered.Load() {
+					return false, context.DeadlineExceeded
+				}
+			} else {
+				unrelated.Add(1)
+				if ns == "blocked" {
+					return false, apierrors.NewForbidden(podGVR.GroupResource(), "", nil)
+				}
+			}
+			return true, nil
+		})
+		grants := permissions.NewGrants(checker)
+		require.True(t, grants.CanListWatchInNamespace(t.Context(), "", "pods", "east"))
+		require.False(t, grants.CanListWatchInNamespace(t.Context(), "", "pods", "blocked"))
+		require.False(t, grants.CanListWatchInNamespace(t.Context(), "", "pods", "west"))
+		unrelated.Store(0)
+		attempts.Store(0)
+		s := &Subsystem{RuntimePerms: checker, PermissionGrants: grants, Manager: &refresh.Manager{}, gatewayKinds: newGatewayKinds(nil)}
+		s.StartRevalidation(t.Context(), func(context.Context) bool { replacements.Add(1); return true })
+		time.Sleep(4 * config.PermissionCheckTimeout)
+		synctest.Wait()
+		require.EqualValues(t, 2, attempts.Load(), "the outage must back off")
+		require.Zero(t, replacements.Load())
+		recovered.Store(true)
+		time.Sleep(8 * config.PermissionCheckTimeout)
+		synctest.Wait()
+		require.EqualValues(t, 1, replacements.Load())
+		require.EqualValues(t, 3, attempts.Load())
+		require.Zero(t, unrelated.Load())
+	})
 }
 
 func TestPermissionRevalidationRecoversUnresolvedSources(t *testing.T) {

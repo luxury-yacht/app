@@ -57,7 +57,7 @@ func (a *WorkspaceCoordinator) RetainPanelCluster(referenceID, clusterID string)
 		return err
 	}
 	if !strings.HasPrefix(referenceID, sharedPanelReference) {
-		a.refresh.SetWindowVisibleCluster(referenceID, clusterID)
+		a.updateClusterWorkspaceVisibility(referenceID, ClusterWorkspaceCommand{VisibleClusterID: clusterID})
 	}
 	return nil
 }

@@ -91,41 +91,35 @@ func restrictPodOwner(row *PodSummary, visible rowVisibility) bool {
 	if row.DirectOwnerKind == "" || row.DirectOwnerKind == row.OwnerKind || visible(row.DirectOwnerKind, row.Ref.Namespace) {
 		return false
 	}
-	return (podController{}).apply(row, "")
+	return (podController{}).apply(row)
 }
 
 var replicaSetSource = deploymentPodJoin.tableSource()
 
 func derivePodController(bundle ingest.Bundle, parent podController) (ingest.Bundle, bool) {
 	row, ok := bundle.Table.(PodSummary)
-	if !ok {
+	if !ok || !parent.apply(&row) {
 		return bundle, false
 	}
-	directUID := bundle.Relationships.Controller().UID
-	changed := parent.apply(&row, directUID)
 	if facts, ok := streamrows.PodObservation.Read(bundle.Facts); ok {
-		// A ReplicaSet can change Deployment UID without changing either name.
-		key, uid, kind := podWorkloadOwner(row, directUID, parent.ownerUID)
-		if !changed && facts.OwnerUID == uid {
-			return bundle, false
-		}
-		facts.OwnerKey, facts.OwnerUID, facts.WorkloadKind = key, uid, kind
+		facts.OwnerKey, facts.OwnerUID, facts.WorkloadKind = podWorkloadOwner(row)
 		bundle.Facts = streamrows.PodObservation.Store(facts)
-		changed = true
 	}
 	bundle.Table = row
-	return bundle, changed
+	return bundle, true
 }
 
 // The list-only Overview path and the live view can both observe a controller
 // and a Pod from different points in time. A new UID breaks the relationship.
-func (parent podController) apply(row *PodSummary, directUID types.UID) bool {
-	if parent.name == "" || (directUID != "" && parent.sourceUID != "" && string(directUID) != parent.sourceUID) {
-		parent = podController{apiVersion: row.DirectOwnerAPIVersion, kind: row.DirectOwnerKind, name: row.DirectOwnerName}
+func (parent podController) apply(row *PodSummary) bool {
+	if parent.name == "" || row.DirectOwnerUID != parent.sourceUID {
+		parent = podController{apiVersion: row.DirectOwnerAPIVersion, kind: row.DirectOwnerKind, name: row.DirectOwnerName, ownerUID: types.UID(row.DirectOwnerUID)}
 	}
-	if row.OwnerAPIVersion == parent.apiVersion && row.OwnerName == parent.name && row.OwnerKind == parent.kind {
+	// Adoption can change just the UID, even when usage remains on the direct Job.
+	if row.OwnerAPIVersion == parent.apiVersion && row.OwnerName == parent.name && row.OwnerKind == parent.kind && row.OwnerUID == string(parent.ownerUID) {
 		return false
 	}
 	row.OwnerAPIVersion, row.OwnerKind, row.OwnerName = parent.apiVersion, parent.kind, parent.name
+	row.OwnerUID = string(parent.ownerUID)
 	return true
 }

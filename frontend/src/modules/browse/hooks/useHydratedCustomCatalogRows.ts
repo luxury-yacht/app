@@ -128,7 +128,7 @@ export function useHydratedCustomCatalogRows(
     [catalogItems]
   );
   const [hydratedRows, setHydratedRows] = useState<CatalogBackedCustomResourceRow[]>([]);
-  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => setHydratedRows([]));
+  const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => setHydratedRows([]));
 
   useEffect(() => {
     const resolvedClusterId = clusterId?.trim();

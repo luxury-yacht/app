@@ -583,7 +583,7 @@ export function useBrowseCatalog({
     releasePage.current = null;
   }, []);
 
-  const hasCurrentAccess = useClusterAccessEpoch(clusterId, () => {
+  const { hasCurrentAccess } = useClusterAccessEpoch(clusterId, () => {
     pageRequestSeqRef.current++;
     cancelPage();
     requestedQueryRef.current = null;

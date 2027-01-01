@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/luxury-yacht/app/backend/refresh"
 	"github.com/luxury-yacht/app/backend/refresh/ingest"
 	"github.com/luxury-yacht/app/backend/refresh/permissions"
+	"github.com/luxury-yacht/app/backend/refresh/resourcestream"
 	"github.com/luxury-yacht/app/backend/refresh/snapshot"
 )
 
@@ -389,7 +391,9 @@ func TestRecreatedDeploymentDoesNotInheritPodsUntilItsReplicaSetIsAdopted(t *tes
 	require.NoError(t, sets.Add(rs))
 	require.NoError(t, h.store(t, podGVR).Add(pod))
 
-	assertRestarts := func(uid types.UID, restarts int32) {
+	attached := "namespace:team-a?limit=10&facet.owners=" + url.QueryEscape(`["owner","Deployment","web","c1","apps","v1","team-a"]`)
+	panel := workloadScope("Deployment", deployment.Name) + "?limit=10"
+	assertWorkload := func(uid types.UID, restarts int32, wantPods []string) {
 		t.Helper()
 		for _, scope := range []string{"namespace:team-a", "namespace:all"} {
 			page, err := h.subsystem.SnapshotService.Build(t.Context(), domain, "c1|"+scope+"?limit=10")
@@ -399,25 +403,63 @@ func TestRecreatedDeploymentDoesNotInheritPodsUntilItsReplicaSetIsAdopted(t *tes
 			require.Equal(t, string(uid), rows[0].Ref.UID)
 			require.Equal(t, restarts, rows[0].Restarts, scope)
 		}
+		for _, scope := range []string{attached, panel} {
+			require.Equal(t, wantPods, h.rowNames(t, "pods", scope+"&predicate.parentUid="+string(uid)), scope)
+		}
 	}
-	assertRestarts(deployment.UID, 7)
+	assertWorkload(deployment.UID, 7, []string{pod.Name})
 	require.NoError(t, deployments.Delete(deployment))
 	replacement := deployment.DeepCopy()
 	replacement.UID, replacement.ResourceVersion = "replacement-uid", "4"
 	require.NoError(t, deployments.Add(replacement))
-	assertRestarts(replacement.UID, 0)
+	assertWorkload(replacement.UID, 0, []string{})
+	// A free-form owner filter still finds the owner reference written on the ReplicaSet.
+	require.Equal(t, []string{pod.Name}, h.rowNames(t, "pods", attached))
 
 	// The Pod and both controller names stay unchanged. Adoption must still
 	// refresh the open page when only the ReplicaSet's owner UID changes.
 	sub := h.subscribe(t, domain, "namespace:team-a")
+	pods := h.subscribe(t, "pods", workloadScope("Deployment", replacement.Name))
+	nested := h.subscribe(t, "pods", "namespace:team-a")
 	rs.OwnerReferences[0].UID, rs.ResourceVersion = replacement.UID, "5"
 	require.NoError(t, sets.Update(rs))
-	select {
-	case <-sub.Updates:
-		assertRestarts(replacement.UID, 7)
-	case <-time.After(2 * time.Second):
-		t.Fatal("no workload update after ReplicaSet adoption")
+	for _, subscription := range []*resourcestream.Subscription{sub, pods, nested} {
+		select {
+		case <-subscription.Updates:
+		case <-time.After(2 * time.Second):
+			t.Fatal("no workload or Pods update after ReplicaSet adoption")
+		}
 	}
+	assertWorkload(replacement.UID, 7, []string{pod.Name})
+
+	rs.OwnerReferences[0].UID, rs.ResourceVersion = "", "6"
+	require.NoError(t, sets.Update(rs))
+	assertWorkload(replacement.UID, 0, []string{})
+}
+
+func TestPodsQueryChecksTheSelectedControllerUIDAtEachHop(t *testing.T) {
+	h := newIngestHarness(t)
+	rs := replicaSetOwnedByDeployment("web-1", "web")
+	pod := ownedPod("1", replicaSetOwner(rs.Name))
+	require.NoError(t, h.store(t, replicaSetGVR).Add(rs))
+	require.NoError(t, h.store(t, podGVR).Add(pod))
+	direct := workloadScope("ReplicaSet", rs.Name) + "?limit=10&predicate.parentUid="
+	parent := workloadScope("Deployment", "web") + "?limit=10&predicate.parentUid="
+	require.Equal(t, []string{pod.Name}, h.rowNames(t, "pods", direct+string(rs.UID)))
+	require.Empty(t, h.rowNames(t, "pods", direct+string(rs.OwnerReferences[0].UID)))
+	require.Empty(t, h.rowNames(t, "pods", parent+string(rs.UID)))
+
+	pod.OwnerReferences[0].UID, pod.ResourceVersion = "", "2"
+	require.NoError(t, h.store(t, podGVR).Update(pod))
+	require.Empty(t, h.rowNames(t, "pods", direct+string(rs.UID)))
+	require.Empty(t, h.rowNames(t, "pods", parent+string(rs.OwnerReferences[0].UID)))
+	require.Equal(t, []string{pod.Name}, h.rowNames(t, "pods", workloadScope("ReplicaSet", rs.Name)))
+
+	standalone := "namespace:team-a?limit=10&facet.owners=" + url.QueryEscape(`["pod","Pod","web-1-abc","c1","","v1","team-a"]`) + "&predicate.parentUid="
+	pod.OwnerReferences, pod.ResourceVersion = nil, "3"
+	require.NoError(t, h.store(t, podGVR).Update(pod))
+	require.Empty(t, h.rowNames(t, "pods", standalone+"recreated"))
+	require.Equal(t, []string{pod.Name}, h.rowNames(t, "pods", standalone+string(pod.UID)))
 }
 
 // A re-warm resumes each watch from its spilled resourceVersion and receives

@@ -119,8 +119,12 @@ Beyond it:
   can reuse the original workspace hydration. Initial admission requires
   discovery. Later, a successful membership read remains authoritative
   even when discovery fails. A rejected selection command can also report
-  an empty window. Retiring a cluster clears its foreground and comparison
-  demand in every window, even when an empty window sends no further report.
+  an empty window.
+- A window may report foreground and comparison demand for its own tabs
+  as soon as membership commits, even while the clients are connecting.
+  Removing a tab clears that window's demand. The renderer supersedes
+  queued reports even when the window becomes empty, and the backend
+  checks membership again when recording a report already in flight.
 
 ### Close
 

@@ -153,6 +153,8 @@ func TestClusterCostReportAllocatesLiveNodeRatesInBothModes(t *testing.T) {
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "nightly-29001", Namespace: "apps", OwnerReferences: []metav1.OwnerReference{*controllerRef("batch/v1", "CronJob", "nightly")}}}
 	web := runningCostPod("web-1", "worker", controllerRef("apps/v1", "ReplicaSet", rs.Name), "1", "2Gi")
 	nightly := runningCostPod("nightly-29001-x", "worker", controllerRef("batch/v1", "Job", job.Name), "500m", "1Gi")
+	rs.UID, job.UID = "rs-uid", "job-uid"
+	web.OwnerReferences[0].UID, nightly.OwnerReferences[0].UID = rs.UID, job.UID
 	service, _ := costReportService(t, ec2CostNode("worker"), rs, job, web, nightly)
 
 	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
@@ -169,6 +171,22 @@ func TestClusterCostReportAllocatesLiveNodeRatesInBothModes(t *testing.T) {
 	// Capacity-based charges each pod its share of the node's 2 CPU / 4Gi.
 	require.Equal(t, map[string]float64{"Deployment/web": 0.5, "CronJob/nightly": 0.25}, workloads)
 	require.Equal(t, 0.25, report.CapacityBased.IdleHourlyUSD)
+}
+
+func TestClusterCostReportDoesNotCreditReplacementControllersForOldPods(t *testing.T) {
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "web-rs", UID: "new-rs", OwnerReferences: []metav1.OwnerReference{*controllerRef("apps/v1", "Deployment", "new-web")}}}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "backup", UID: "new-job", OwnerReferences: []metav1.OwnerReference{*controllerRef("batch/v1", "CronJob", "new-backup")}}}
+	web := runningCostPod("web-1", "worker", controllerRef("apps/v1", "ReplicaSet", rs.Name), "1", "2Gi")
+	backup := runningCostPod("backup-1", "worker", controllerRef("batch/v1", "Job", job.Name), "500m", "1Gi")
+	web.OwnerReferences[0].UID, backup.OwnerReferences[0].UID = "old-rs", "old-job"
+	service, _ := costReportService(t, ec2CostNode("worker"), rs, job, web, backup)
+	report, err := service.GetClusterCostReport(t.Context(), "config:aws")
+	require.NoError(t, err)
+	workloads := map[string]float64{}
+	for _, row := range report.CapacityBased.Workloads {
+		workloads[row.Ref.Kind+"/"+row.Ref.Name] = row.HourlyUSD
+	}
+	require.Equal(t, map[string]float64{"ReplicaSet/web-rs": 0.5, "Job/backup": 0.25}, workloads)
 }
 
 func TestClusterCostReportReadsPodsOnlyForAPricedAWSCluster(t *testing.T) {
