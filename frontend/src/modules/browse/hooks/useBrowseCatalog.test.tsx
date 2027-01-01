@@ -949,6 +949,63 @@ describe('useBrowseCatalog paging', () => {
     expect(pageReads().slice(-1)[0]?.get('continue')).toBeNull();
   });
 
+  it('restores the original page if a changed total makes Next require a seek that fails', async () => {
+    catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));
+    await show();
+    catalog.items.unshift(item('0'));
+    catalog.override = (query) => {
+      if (query.has('startRank')) {
+        return makeErrorStatus('InternalError');
+      }
+      return query.get('continue') === '2'
+        ? {
+            items: [item('c'), item('d')],
+            total: 6,
+            totalIsExact: true,
+            previous: 'before-c',
+            continue: 'after-d',
+          }
+        : undefined;
+    };
+    await run(() => catalogNow().handleLoadMore());
+    expect(catalogNow().error).toBeTruthy();
+    app.errors.take(() => true);
+    expect(catalogNow().pageIndex).toBe(1);
+    expect(names()).toEqual(['0', 'a']);
+    expect(catalogNow().pagination.isRequestingMore).toBe(false);
+  });
+
+  it('repairs a stale Previous cursor before showing a full middle page while paused', async () => {
+    vi.useFakeTimers();
+    catalog.items = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => item(name));
+    await show();
+    await run(() => catalogNow().pagination.onJumpToPage(3));
+    await run(() => setAutoRefresh(false));
+    catalog.items.unshift(item('0'));
+    // The backward cursor minted on page three still ends before e.
+    let stale = true;
+    catalog.override = (query) => {
+      if (query.get('startRank') === '2') {
+        stale = false;
+      }
+      return stale && query.get('continue') === '2'
+        ? {
+            items: [item('c'), item('d')],
+            total: 7,
+            totalIsExact: true,
+            previous: 'before-c',
+            continue: 'after-d',
+          }
+        : undefined;
+    };
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(catalogNow().pageIndex).toBe(2);
+    expect(names()).toEqual(['b', 'c']);
+    await run(() => catalogNow().handleLoadPrevious());
+    expect(names()).toEqual(['0', 'a']);
+    expect(app.streams.active().some((key) => key.includes('catalog'))).toBe(false);
+  });
+
   it('realigns the last page when a leading insert would skip a row on the way back', async () => {
     vi.useFakeTimers();
     catalog.items = ['a', 'b', 'c', 'd', 'e'].map((name) => item(name));

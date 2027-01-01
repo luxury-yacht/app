@@ -6,8 +6,8 @@
  * written) and exposes only the running drains of those clusters, stops
  * polling when its consumer goes away, and keeps its panel from closing while
  * a cordon, uncordon, or drain request is in flight (overlapping drains
- * included), releasing it when the request settles or fails or the consumer
- * unmounts. Runs the hook inside the production shell (refresh, permissions,
+ * included), releasing it when the request settles even after switching
+ * clusters. Runs the hook inside the production shell (refresh, permissions,
  * panel lifecycle guards) with its real confirmation and drain modals, over a
  * faked backend (test-utils/appState); the requests are the backend's
  * RunObjectAction.
@@ -40,10 +40,13 @@ let actions: ReturnType<typeof useNodeMaintenanceActions> | undefined;
 let guards: PanelLifecycleGuardRegistry | undefined;
 const afterAction = vi.fn();
 
-function Probe({ watchClusterIds }: Readonly<{ watchClusterIds?: string[] }>) {
+function Probe({
+  watchClusterIds,
+  panelId = 'node-panel',
+}: Readonly<{ watchClusterIds?: string[]; panelId?: string | null }>) {
   guards = usePanelLifecycleGuardRegistry();
   actions = useNodeMaintenanceActions({
-    panelId: 'node-panel',
+    panelId,
     watchClusterIds,
     onAfterAction: afterAction,
   });
@@ -133,6 +136,15 @@ const clickButton = async (selector: string, label: string) => {
   await app.settle();
 };
 
+const closeCordon = async () => {
+  const close = requireValue(
+    document.querySelector<HTMLButtonElement>('.confirmation-modal .modal-close'),
+    'close node confirmation'
+  );
+  await act(async () => close.click());
+  await app.settle();
+};
+
 beforeEach(() => {
   dev = app.cluster({ name: 'dev', context: 'alpha' });
   app.namespaces(dev, ['default']);
@@ -215,13 +227,45 @@ describe('node maintenance panel lifecycle', () => {
     }
   );
 
+  it('shares a pending cordon with the table while allowing the same node name in another cluster', async () => {
+    const stg = app.cluster({ name: 'stg', context: 'beta' });
+    app.namespaces(stg, ['default']);
+    const requests = pendingActions();
+    await start();
+    const open = async (clusterId: string) => {
+      await act(async () => maintenance().openCordonFor({ ...target(), clusterId }));
+      await app.settle();
+      return requireValue(
+        document.querySelector<HTMLButtonElement>('.confirmation-modal-footer button:last-child'),
+        'cordon'
+      );
+    };
+    const first = await open(dev.clusterId);
+    await act(async () => first.click());
+    await closeCordon();
+    await view.show(<Probe panelId={null} />);
+    const duplicate = await open(dev.clusterId);
+    expect(duplicate.disabled).toBe(true);
+    await act(async () => duplicate.click());
+    expect(requests.count()).toBe(1);
+    await closeCordon();
+    const second = await open(stg.clusterId);
+    expect(second.disabled).toBe(false);
+    await act(async () => second.click());
+    expect(requests.count()).toBe(2);
+    await requests.settle(0);
+    expect(second.disabled).toBe(true);
+    await requests.settle(1);
+    expect((await open(dev.clusterId)).disabled).toBe(false);
+  });
+
   it('leaves another node’s dialog open and usable when an earlier cordon finishes', async () => {
     const requests = pendingActions();
     await start();
     await act(async () => maintenance().openCordonFor(target()));
     await app.settle();
     await clickButton('.confirmation-modal-footer button', 'Cordon');
-    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await closeCordon();
     await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
     await app.settle();
 
@@ -240,7 +284,7 @@ describe('node maintenance panel lifecycle', () => {
     await act(async () => maintenance().openCordonFor(target()));
     await app.settle();
     await clickButton('.confirmation-modal-footer button', 'Cordon');
-    await clickButton('.confirmation-modal-footer button', 'Cancel');
+    await closeCordon();
     await act(async () => maintenance().openCordonFor({ ...target(), name: 'worker-2' }));
     await app.settle();
 
@@ -288,7 +332,7 @@ describe('node maintenance panel lifecycle', () => {
     );
   });
 
-  it('keeps the panel open until overlapping drains both finish, and releases it on unmount', async () => {
+  it('keeps the panel open until overlapping drains both finish, including after switching views', async () => {
     serveNoDrains();
     const requests = pendingActions();
     await start();
@@ -321,7 +365,8 @@ describe('node maintenance panel lifecycle', () => {
     await startDrain();
     expect(blocker('node-panel')).toBe('mutation-in-flight');
     view.clear();
-    expect(blocker('node-panel')).toBeNull();
+    expect(blocker('node-panel')).toBe('mutation-in-flight');
     await requests.settle(2);
+    expect(blocker('node-panel')).toBeNull();
   });
 });

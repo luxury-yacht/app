@@ -97,6 +97,9 @@ handling of a denial:
   The panel supplies only lifecycle callbacks and the Node cordon and drain openers. Rejected
   for its menu: a panel-local action reducer, a prop per action through `DetailsTab`, and
   copies of the controller's dialogs.
+- A window shares pending confirmations between its tables and panels.
+  Reopening the same action on the same cluster and object cannot submit it
+  twice. Only the panel that started the action blocks disposal.
 - `RunObjectAction` is the only execution path, and the generated catalog replaces none
   of its checks. An action that succeeds but leaves work undone says so in `warning`.
 - **Tabs and dialogs:** Copy Files, Edit YAML, Open Logs, Open Events, and Open Shell

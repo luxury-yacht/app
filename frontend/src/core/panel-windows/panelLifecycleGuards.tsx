@@ -58,17 +58,13 @@ export class PanelLifecycleGuardRegistry {
     clusterId: string | null
   ): void {
     this.#transfers.set(transferId, { panelIds: [...panelIds], status, clusterId });
-    for (const listener of this.#listeners) {
-      listener();
-    }
+    this.#notify();
   }
   releaseTransfer(transferId: string): void {
     if (!this.#transfers.delete(transferId)) {
       return;
     }
-    for (const listener of this.#listeners) {
-      listener();
-    }
+    this.#notify();
   }
   readonly #guards = new Map<string, Set<PanelGuard>>();
 
@@ -84,6 +80,26 @@ export class PanelLifecycleGuardRegistry {
     };
   }
 
+  // A table and a panel in this window can both ask for the same action.
+  // Only the initiating panel owns a close blocker.
+  readonly #mutations = new Map<string, { panelId: string | null; guard: PanelGuard }>();
+  hasMutation = (key: string): boolean => this.#mutations.has(key);
+
+  registerMutation(key: string, panelId: string | null, guard: PanelGuard): () => void {
+    this.#mutations.set(key, { panelId, guard });
+    this.#notify();
+    return () => {
+      this.#mutations.delete(key);
+      this.#notify();
+    };
+  }
+
+  #notify(): void {
+    for (const listener of this.#listeners) {
+      listener();
+    }
+  }
+
   readonly #windowGuards = new Set<WindowPanelGuard>();
 
   /** Adds a guard asked about every panel, whether or not it is mounted. */
@@ -97,6 +113,9 @@ export class PanelLifecycleGuardRegistry {
   #guardsFor(panelId: string): PanelGuard[] {
     return [
       ...(this.#guards.get(panelId) ?? []),
+      ...Array.from(this.#mutations.values())
+        .filter((entry) => entry.panelId === panelId)
+        .map((entry) => entry.guard),
       ...Array.from(this.#windowGuards, (guard) => () => guard(panelId)),
     ];
   }

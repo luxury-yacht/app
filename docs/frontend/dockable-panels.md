@@ -88,6 +88,8 @@ Code: `frontend/src/ui/dockable` (docked groups), `frontend/src/core/panel-windo
   data.
 - Identity and view move with a panel; data is fetched again, and shells reconnect by
   session. Unsaved YAML, a save, or a running mutation blocks the move or close.
+- The window keeps the mutation guard until the operation settles, even
+  when switching tabs unmounts the panel that started it.
 
 ## Close ordering
 

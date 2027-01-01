@@ -1,11 +1,13 @@
 import { useRefreshDomainHandle } from '@core/data-access';
 import { buildRefreshScope, CLUSTER_SELECTOR } from '@core/refresh/scopeSelector';
+import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
 import { CLUSTER_VIEW_DESCRIPTORS, NAMESPACE_VIEW_DESCRIPTORS } from './viewRegistry';
 
 // Subscribe before any optional view is opened: availability describes discovered
 // APIs, including installations whose resource tables are empty or denied. The
 // catalog watch returns a single row plus the complete discovery metadata.
 function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
+  const { initialClusterSelection } = useKubeconfig();
   const { data: payload } = useRefreshDomainHandle({
     domain: 'catalog',
     scope: clusterId
@@ -13,8 +15,9 @@ function useDiscoveredResourceFamilies(clusterId: string | null | undefined) {
       : '',
     enabled: Boolean(clusterId),
     preserveState: true,
-    // Passive: discovery pauses with auto-refresh, as the catalog stream does.
-    fetchOnEnable: 'startup',
+    // A newly visible cluster may not have any discovery snapshot yet.
+    // Read once on activation. The catalog stream still obeys auto-refresh.
+    fetchOnEnable: initialClusterSelection ? 'startup' : 'foreground',
   });
   return clusterId && payload?.clusterId === clusterId ? payload?.resourceFamilies : undefined;
 }

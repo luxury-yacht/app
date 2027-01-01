@@ -70,7 +70,10 @@ import {
 } from '@/core/capabilities';
 import { useClusterNameResolver } from '@/core/cluster-workspace/useClusterWorkspace';
 import { usePanelWindowRole } from '@/core/panel-windows/PanelWindowRoleContext';
-import { usePanelMutationGuard } from '@/core/panel-windows/usePanelMutationGuard';
+import {
+  usePanelMutationGuard,
+  usePendingConfirmation,
+} from '@/core/panel-windows/usePanelMutationGuard';
 import type { KubernetesObjectReference } from '@/types/view-state';
 import { errorHandler } from '@/utils/errorHandler';
 
@@ -553,28 +556,6 @@ const executeObjectAction = async ({
 const runningActionKey = (action: ConfirmedAction, object: ObjectActionData): string =>
   `${action}:${buildCanonicalObjectRowKey(object)}`;
 
-/**
- * Runs confirmed actions and says which are still running. An action can take
- * minutes (a Helm chart hook) and its dialog can be closed and opened again
- * meanwhile, so the running state belongs to the object and not to the dialog.
- */
-const useConfirmedActions = () => {
-  const [running, setRunning] = useState<ReadonlySet<string>>(() => new Set());
-  const runConfirmedAction = useCallback(
-    async (options: ActionExecutionOptions & { action: ConfirmedAction }): Promise<void> => {
-      const key = runningActionKey(options.action, options.object);
-      setRunning((current) => new Set(current).add(key));
-      try {
-        await executeObjectAction(options);
-      } finally {
-        setRunning((current) => new Set([...current].filter((entry) => entry !== key)));
-      }
-    },
-    []
-  );
-  return { running, runConfirmedAction };
-};
-
 /** Closes the dialog of a finished action, unless it now asks about another object. */
 const closeDialogFor =
   <T,>(object: ObjectActionData, objectOf: (target: T) => ObjectActionData) =>
@@ -758,12 +739,20 @@ export const useObjectActionController = ({
     loading: false,
     error: null,
   });
-  const { executeMutation, onMutationChange: setNestedMutationInFlight } = usePanelMutationGuard(
-    panelId,
-    actionLoading
+  const mutations = usePanelMutationGuard(panelId, actionLoading);
+  const { executeMutation, isPending, onMutationChange: setNestedMutationInFlight } = mutations;
+  const runConfirmedAction = useCallback(
+    async (options: ActionExecutionOptions & { action: ConfirmedAction }): Promise<void> => {
+      const key = runningActionKey(options.action, options.object);
+      if (!isPending(key)) {
+        await executeObjectAction({
+          ...options,
+          execute: () => executeMutation(options.execute, key),
+        });
+      }
+    },
+    [executeMutation, isPending]
   );
-
-  const { running, runConfirmedAction } = useConfirmedActions();
 
   const closeScale = useCallback(() => {
     if (scaleState.loading) {
@@ -846,12 +835,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'restart',
-      execute: () => executeMutation(() => runObjectRestart(actionTargetFor(object, 'restart'))),
+      execute: () => runObjectRestart(actionTargetFor(object, 'restart')),
       onAfterAction,
       onSettled: () => setRestartTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, restartTarget, runConfirmedAction]);
+  }, [onAfterAction, resolveClusterName, restartTarget, runConfirmedAction]);
 
   const confirmDelete = useCallback(async () => {
     const object = deleteTarget;
@@ -861,7 +850,7 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'delete',
-      execute: () => executeMutation(() => runObjectDelete(actionTargetFor(object, 'delete'))),
+      execute: () => runObjectDelete(actionTargetFor(object, 'delete')),
       onAfterAction: () => {
         onAfterDelete?.(object);
         onAfterAction?.(object, 'delete');
@@ -869,14 +858,7 @@ export const useObjectActionController = ({
       onSettled: () => setDeleteTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [
-    deleteTarget,
-    executeMutation,
-    onAfterAction,
-    onAfterDelete,
-    resolveClusterName,
-    runConfirmedAction,
-  ]);
+  }, [deleteTarget, onAfterAction, onAfterDelete, resolveClusterName, runConfirmedAction]);
 
   const confirmTrigger = useCallback(async () => {
     const object = triggerTarget;
@@ -886,12 +868,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'trigger',
-      execute: () => executeMutation(() => runCronJobTrigger(actionTargetFor(object, 'trigger'))),
+      execute: () => runCronJobTrigger(actionTargetFor(object, 'trigger')),
       onAfterAction,
       onSettled: () => setTriggerTarget(closeDialogFor(object, itself)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, triggerTarget]);
+  }, [onAfterAction, resolveClusterName, runConfirmedAction, triggerTarget]);
 
   const applyScaleValue = useCallback(
     async (replicas: number) => {
@@ -926,13 +908,12 @@ export const useObjectActionController = ({
     await runConfirmedAction({
       object,
       action: 'scale',
-      execute: () =>
-        executeMutation(() => runObjectScale(actionTargetFor(object, 'scale'), replicas)),
+      execute: () => runObjectScale(actionTargetFor(object, 'scale'), replicas),
       onAfterAction,
       onSettled: () => setScaleConfirmation(closeDialogFor(object, (scale) => scale.object)),
       resolveClusterName,
     });
-  }, [executeMutation, onAfterAction, resolveClusterName, runConfirmedAction, scaleConfirmation]);
+  }, [onAfterAction, resolveClusterName, runConfirmedAction, scaleConfirmation]);
 
   const requestFinalizerRemoval = useCallback(
     (
@@ -956,21 +937,13 @@ export const useObjectActionController = ({
       object,
       action: 'removeFinalizer',
       execute: () =>
-        executeMutation(() =>
-          runObjectFinalizerRemoval(actionTargetFor(object, 'remove finalizer'), finalizer, path)
-        ),
+        runObjectFinalizerRemoval(actionTargetFor(object, 'remove finalizer'), finalizer, path),
       onAfterAction,
       onSettled: () =>
         setFinalizerRemovalTarget(closeDialogFor(object, (removal) => removal.object)),
       resolveClusterName,
     });
-  }, [
-    executeMutation,
-    finalizerRemovalTarget,
-    onAfterAction,
-    resolveClusterName,
-    runConfirmedAction,
-  ]);
+  }, [finalizerRemovalTarget, onAfterAction, resolveClusterName, runConfirmedAction]);
 
   const confirmation = useMemo((): ConfirmationSpec | null => {
     if (finalizerRemovalTarget) {
@@ -1006,9 +979,11 @@ export const useObjectActionController = ({
     triggerTarget,
   ]);
 
-  const confirming =
-    confirmation !== null &&
-    running.has(runningActionKey(confirmation.action, confirmation.target));
+  const confirming = usePendingConfirmation(
+    mutations,
+    confirmation ? runningActionKey(confirmation.action, confirmation.target) : null,
+    confirmation?.onCancel
+  );
 
   const modals = useMemo(
     () => (

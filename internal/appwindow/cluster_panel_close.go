@@ -49,7 +49,7 @@ func (r *Registry) guardClusterRemoval(ctx context.Context, clusterID string) (f
 	if err != nil || !allowed {
 		release()
 		if err == nil {
-			err = fmt.Errorf("save or discard pending edits and finish active panel operations before removing the kubeconfig path")
+			err = panelwindow.WorkspaceConflict("save or discard pending edits and finish active panel operations before removing the kubeconfig path")
 		}
 		return nil, err
 	}

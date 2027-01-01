@@ -14,7 +14,7 @@
 
 import { backend } from '@core/backend-api/models';
 import { useKubeconfig } from '@modules/kubernetes/config/KubeconfigContext';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eventBus } from '@/core/events';
 import { buildClusterRefreshScope } from '@/core/refresh/scopeSelector';
@@ -174,10 +174,24 @@ describe('the namespace list', () => {
     expect(listed()).toEqual([ALL, 'team-a', 'team-b']);
     expect(ns().namespaceReady).toBe(true);
 
+    const commits: string[][] = [];
+    function VisibleNamespaces() {
+      const { selectedClusterId } = useKubeconfig();
+      const { namespaces } = useNamespace();
+      useLayoutEffect(() => {
+        if (selectedClusterId === beta.clusterId) {
+          commits.push(namespaces.map((item) => item.name));
+        }
+      });
+      return null;
+    }
+    await view.show(<VisibleNamespaces />);
+
     // beta's list is already loaded; any read of it for the switch stays in flight.
     const releaseBeta = holdNamespaceReads(beta, ['team-c', 'team-d']);
     await view.selectCluster(beta);
 
+    expect(commits[0]).toEqual([ALL, 'team-c', 'team-d']);
     expect(listed()).toEqual([ALL, 'team-c', 'team-d']);
     expect(ns().namespaceLoading).toBe(false);
     // Switching tabs keeps every open cluster's list subscribed.
@@ -275,6 +289,28 @@ describe('the namespace list', () => {
 });
 
 describe('refresh demand', () => {
+  it('reads namespaces when a user explicitly opens the first tab in a paused window', async () => {
+    app.preferences({ autoRefreshEnabled: false });
+    alpha = app.cluster({ name: 'dev', context: 'alpha', open: false });
+    app.namespaces(alpha, ['team-a']);
+    view = await app.render(null);
+    expect(readsOf(alpha)).toEqual([]);
+    let opening!: Promise<void>;
+    act(() => {
+      opening = view.owners().kubeconfig.openKubeconfig(alpha.selection);
+    });
+    await act(async () => {
+      await opening;
+    });
+    await setLifecycle(alpha, 'ready');
+    await app.settle();
+    expect(listed()).toEqual([ALL, 'team-a']);
+    expect(readsOf(alpha)).toHaveLength(1);
+    expect(readsOf(alpha, 'namespace-metrics')).toHaveLength(1);
+    expect(refreshJobs()).toEqual([]);
+    expect(app.streams.active()).not.toContain(streamOf(alpha));
+  });
+
   it('loads only the selected cluster when a paused switch waits for its connection', async () => {
     app.preferences({ autoRefreshEnabled: false });
     await start(backend.ClusterLifecycleState.ClusterStateConnected);

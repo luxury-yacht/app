@@ -132,6 +132,23 @@ const ringCatalog = async (cluster: TestCluster, version: string) => {
 };
 
 describe('discovered resource view availability', () => {
+  it('discovers extension views on a first visit to another cluster while paused', async () => {
+    serveDiscovery(beta, { cluster: ['karpenter'], namespaced: ['argocd'] });
+    view = await app.mountApp();
+    expect((await offeredExtensions()).cluster).toContain('cert-manager');
+    await act(async () => setAutoRefresh(false));
+    app.snapshots.clearReads();
+    await view.selectCluster(beta);
+    const offered = await offeredExtensions();
+    expect(offered.cluster).toContain('karpenter');
+    expect(offered.namespaced).toContain('argocd');
+    expect(offered.cluster).not.toContain('cert-manager');
+    expect(app.snapshots.reads('catalog').map((read) => read.scope)).toEqual([
+      discoveryScope(beta),
+    ]);
+    expect(app.streams.active()).not.toContain(`catalog ${discoveryScope(beta)}`);
+  });
+
   it('finishes discovery after an access change even when the new catalog is still loading and updates are paused', async () => {
     vi.useFakeTimers();
     view = await app.mountApp();

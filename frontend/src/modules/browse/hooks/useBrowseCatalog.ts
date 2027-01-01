@@ -14,6 +14,7 @@ import {
 } from '@modules/resource-grid/queryPageRequest';
 import {
   type AnchorableFocusRequest,
+  focusConfirmedAnchor,
   focusRequestAnchor,
   pendingAnchorRequest,
   reportMissingFocusTarget,
@@ -137,7 +138,7 @@ const classifyPageResult = (
 
 // Page one of the current query, or a cursor page of it.
 type BrowsePageDirection = 'first' | CursorPageDirection;
-type PageFollowUp = 'handoff' | 'rollback' | { startRank: number };
+type PageFollowUp = 'handoff' | 'rollback' | { startRank: number; navigating: boolean };
 
 interface BrowsePageAddress {
   token?: string | null;
@@ -381,6 +382,14 @@ export function useBrowseCatalog({
   const focusNamespace = pinnedNamespaces.length === 1 ? pinnedNamespaces[0] : undefined;
   const requestedQueryRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    const focus = ownedFocusRef.current;
+    if (activePage && focus && !focus.requiresAnchor) {
+      focusConfirmedAnchor(focus);
+      ownedFocusRef.current = null;
+    }
+  }, [activePage]);
+
   const queryFilters = useMemo<BrowseFilters>(
     () => ({
       ...filters,
@@ -491,10 +500,10 @@ export function useBrowseCatalog({
       setTotalIsExact(next.totalIsExact);
       const tokens = { continueToken: next.continueToken, previousToken: next.previousToken };
       if (direction === 'first') {
-        publishPage(tokens);
+        publishPage(tokens, payload);
         currentPageTokenRef.current = null;
       } else {
-        const landedPage = publishPage(tokens, {
+        const landedPage = publishPage(tokens, payload, {
           direction,
           pageSize: pageLimit,
           startRank: direction === 'jump' ? payload.pageStartRank : undefined,
@@ -668,7 +677,12 @@ export function useBrowseCatalog({
                   resetPage();
                   currentPageTokenRef.current = null;
                 }
-                followPage(seq, rank ? { startRank: rank } : undefined);
+                followPage(
+                  seq,
+                  rank
+                    ? { startRank: rank, navigating: position.direction !== 'current' }
+                    : undefined
+                );
               },
               onFailure
             );
@@ -719,7 +733,7 @@ export function useBrowseCatalog({
   const reReadCurrentPage = useCallback(
     (followUp?: PageFollowUp) => {
       if (typeof followUp === 'object') {
-        requestPage(followUp, 'jump', followUp);
+        requestPage(followUp, 'jump', followUp.navigating ? undefined : followUp);
         return;
       }
       const focus = pendingAnchorRequest(clusterId, focusViewId, focusNamespace);

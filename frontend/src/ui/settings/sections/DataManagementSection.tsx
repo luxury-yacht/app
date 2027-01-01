@@ -14,6 +14,7 @@ import {
   setErrorReportingEnabled,
 } from '@/core/settings/appPreferences';
 import { usePreference } from '@/core/settings/usePreference';
+import { errorStatusOf } from '@/utils/errorStatus';
 import { SettingRow } from './SettingsControls';
 
 const dataManagementOperations = {
@@ -77,7 +78,12 @@ function DataManagementSection() {
       }
       setStatus(success);
     } catch (error) {
-      errorHandler.handle(error, { action });
+      const failure = errorStatusOf(error);
+      errorHandler.handle(
+        error,
+        { action },
+        failure?.reason === 'Conflict' ? failure.message : undefined
+      );
     } finally {
       setOperation(null);
     }

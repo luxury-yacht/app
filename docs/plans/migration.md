@@ -526,3 +526,42 @@ The final `mise exec -- wails3 task qc:prerelease` passed, including the
 Go race suite, bindings, static analysis, TypeScript, Knip and Trivy. Biome
 made no edits. Both frontend runs passed 6,287 tests in 582 files. The
 opt-in Logs benchmark was skipped.
+
+## Native follow-up from `2398b306`
+
+Three fresh reviewers followed cursor recovery, navigation and panel
+lifetimes. Native checks used Wails MCP, an isolated home and multiple
+contexts on one disposable Kind cluster. Test objects included two Pods and
+two ConfigMaps with identical names in different namespaces.
+
+| Workflow | Status | Evidence |
+| --- | --- | --- |
+| Middle pages | Passed | In Config, inserting a leading row on page two of 120 matches skipped a row on Previous. After the fix page two ran from 050 through 099 and page three from 100 through 120. In Browse a leading deletion during pause kept the old page until Previous, then both directions covered the correct 120 rows. |
+| Recovery under load | Passed | [Typed](../../frontend/src/modules/resource-grid/useTypedResourceQuery.test.tsx) and [catalog](../../frontend/src/modules/browse/hooks/useBrowseCatalog.test.tsx) tests supplied changing pages, delayed responses and failed seeks. A correction during a page turn keeps the controls busy and rolls back on failure. The handoff does not loop. |
+| Startup and explicit opens | Passed | With auto-refresh off the restored window remained passive. Closing the last tab and explicitly opening a new context loaded the namespace list and exposed Argo CD under Extensions. The [namespace harness](../../frontend/src/modules/namespace/contexts/NamespaceContext.test.tsx) also checked committed frames while switching tabs with a delayed backend. |
+| Hidden draft and concurrent edit | Passed | Removed a folder containing two open contexts while an unrelated tab was active. Settings refused removal and returned to the hidden draft. Saving it preserved an annotation another client added during the edit. Kubernetes confirmed the new value and the other namespace's unchanged value. |
+| Logs and shell ownership | Passed | The two mailbox Pods showed distinct log lines. Three shells spanned two contexts. Removing one context stopped its two sessions. The retained shell kept its backlog, accepted a command and closed with End Session. |
+| Navigation in a populated table | Passed | Alt-clicking a ConfigMap then pressing Next used to return to page one. Page two now stayed visible. While paused, a jump from Browse to Argo CD page two highlighted the target, then Alt-click and the panel's Go to Table View highlighted its sibling. Choosing one of two same-named applications in All Namespaces showed the correct namespace and project. |
+| Removal during an action | Passed | Paused the test control plane during Cordon, dismissed the dialog and switched clusters. Before the fix, removal dropped the panel and the request failed. Afterward Settings reported a conflict, returned to the node and kept both affected contexts. Kubernetes confirmed the cordon on resume. Retrying removal left only the unrelated context. [Settings tests](../../frontend/src/ui/settings/sections/DataManagementSection.test.tsx) simulate an import conflict. |
+| Duplicate confirmation | Passed | Reopening Restart on a Deployment after a switch re-enabled the action before the original request finished. On the final build both Restart and Cordon stayed disabled until settlement. Each restart added a single Deployment revision. Repeated both checks with the window visible after a screen lock. [Action](../../frontend/src/shared/components/kubernetes/ActionsMenu.test.tsx) and [node](../../frontend/src/shared/hooks/useNodeMaintenanceActions.lifecycle.test.tsx) tests hold the backend response and check submission counts, retry and cluster isolation. |
+| Object Map fixtures | Passed | With the shared window provider installed in Storybook, the Helm and both long-chain stories rendered from fixture data. The large chains need a zoom reset to see individual objects. |
+| Cleanup | Passed | The native processes exited. Removed the cluster, test profile, binary and new macOS caches. The directory and Docker image inventory matched the original. |
+
+The [table inventory](#table-inventory) still applies. Only the typed and
+catalog page owners repair cursor positions. An exact count change can
+require one extra numbered read even if an insertion was after the page,
+because the cursor does not carry a rank. Highlighting uses the shared
+GridTable interaction layer. Selection, actions, export and local bounds
+retain their existing scopes.
+
+Both coverage tasks passed. Changed instrumented production files covered
+119 of 124 Go statements (95.97%) and 1,959 of 2,060 frontend statements
+(95.10%). Across the migration since `bcffc024`, Go covered 17,523 of
+20,321 (86.23%) and the frontend covered 7,766 of 8,218 (94.50%).
+Changed production functions scored at most 12 locally. There was no
+pull request for `rewrite` to inspect for remote Sonar results.
+
+The final `mise exec -- wails3 task qc:prerelease` passed, including the Go
+race suite, bindings, static analysis, TypeScript, Knip and Trivy. Both the
+frontend coverage and prerelease runs passed 6,304 tests in 582 files.
+The opt-in Logs benchmark was skipped. Biome made no edits.

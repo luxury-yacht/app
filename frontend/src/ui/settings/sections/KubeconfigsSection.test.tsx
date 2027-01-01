@@ -10,10 +10,37 @@ import { act } from 'react';
 import { expect, it } from 'vitest';
 import { backend } from '@/core/backend-api/models';
 import { installAppStateHarness } from '@/test-utils/appState/harness';
+import { bindingRejection, makeErrorStatus } from '@/test-utils/errorStatusFixtures';
 import { requireValue } from '@/test-utils/requireValue';
+import { errorHandler } from '@/utils/errorHandler';
 import KubeconfigsSection from './KubeconfigsSection';
 
 const app = installAppStateHarness();
+
+it('preserves the reason another window blocked folder removal and lets the user retry', async () => {
+  const conflict = makeErrorStatus('Conflict', 'pending draft in a peer window');
+  app.backend.answer('GetKubeconfigs', () => ({
+    kubeconfigs: [],
+    state: backend.KubeconfigDiscoveryState.KubeconfigDiscoveryStateNoKubeconfigs,
+    searchPaths: ['/kube', '/extra'],
+  }));
+  app.backend.answer('SetKubeconfigSearchPath', () => {
+    throw bindingRejection(conflict);
+  });
+  const view = await app.render(<KubeconfigsSection />);
+  const remove = requireValue(
+    view.container.querySelector<HTMLButtonElement>('[aria-label="Remove kubeconfig path 2"]'),
+    'remove folder'
+  );
+  await act(async () => remove.click());
+  await app.settle();
+  expect(app.errors.take((error) => error.context?.action === 'removeKubeconfigPath')).toHaveLength(
+    1
+  );
+  expect(errorHandler.getHistory().slice(-1)[0]?.userMessage).toBe(conflict.message);
+  expect(remove.disabled).toBe(false);
+  expect(view.owners().kubeconfig.kubeconfigSearchPaths).toEqual(['/kube', '/extra']);
+});
 
 it('keeps folder edits made by another window while the directory picker is open', async () => {
   let paths = ['/kube'];

@@ -29,11 +29,38 @@ const initialPage: CursorPageState = {
   pageIndex: 1,
 };
 
-// An insert before a live last page can leave a valid cursor with too
-// few rows. Previous would then skip a row on the way to page one.
-const pageMatchesTotal = (remaining: number, size: number, count: number, hasNext: boolean) => {
-  const expectedNext = remaining > size;
-  return count === Math.min(size, remaining) && hasNext === expectedNext;
+const settledTotal = (bounds: PageBounds) =>
+  bounds.totalIsExact && !bounds.loading ? bounds.total : undefined;
+
+interface CursorPosition {
+  total?: number;
+  counted?: boolean;
+}
+
+// A full middle page can have the right size after an earlier insert
+// yet skip a row on the way back to page one. Only a correctly sized
+// final page proves we are still aligned when the exact total changed.
+const needsSeek = (
+  position: CursorPosition,
+  bounds: PageBounds,
+  remaining: number,
+  size: number,
+  count: number,
+  live: boolean
+) => {
+  // A counted read adopts its self cursor. A second change during
+  // this handoff must not start an unbounded seek / handoff loop.
+  if (live && position.counted) {
+    return false;
+  }
+  const changed = position.total !== undefined && position.total !== bounds.total;
+  if (!live && !changed) {
+    return false;
+  }
+  if (!bounds.continue) {
+    return count !== remaining;
+  }
+  return changed || remaining <= size || count !== size;
 };
 
 const landingPageIndex = (current: number, landing?: PageLanding): number => {
@@ -71,6 +98,7 @@ export const requestedPageToken = (
 export function useCursorPageSession() {
   const [page, setPage] = useState(initialPage);
   const currentPageRef = useRef(initialPage);
+  const position = useRef<CursorPosition>({});
 
   // Zero restarts a lost page. A positive rank repairs a surviving page
   // whose keyset boundary moved. Never count ranks on ordinary live updates.
@@ -84,13 +112,8 @@ export function useCursorPageSession() {
       if (bounds.cursorInvalid) {
         return 0;
       }
-      if (
-        direction === 'first' ||
-        bounds.pageStartRank !== undefined ||
-        bounds.loading ||
-        !bounds.totalIsExact ||
-        typeof bounds.total !== 'number'
-      ) {
+      const total = settledTotal(bounds);
+      if (direction === 'first' || bounds.pageStartRank !== undefined || total === undefined) {
         return null;
       }
       const index = landingPageIndex(currentPageRef.current.pageIndex, {
@@ -101,29 +124,37 @@ export function useCursorPageSession() {
         return null;
       }
       const start = queryPageStartRank(index, pageSize);
-      const remaining = bounds.total - start;
+      const remaining = total - start;
       if (remaining <= 0) {
         return 0;
       }
-      if (
-        direction !== 'current' ||
-        pageMatchesTotal(remaining, pageSize, count, Boolean(bounds.continue))
-      ) {
-        return null;
-      }
-      return start;
+      return needsSeek(
+        position.current,
+        bounds,
+        remaining,
+        pageSize,
+        count,
+        direction === 'current'
+      )
+        ? start
+        : null;
     },
     []
   );
 
   const resetPage = useCallback((keepPosition = false) => {
+    position.current = {};
     const next = { ...initialPage, pageIndex: keepPosition ? currentPageRef.current.pageIndex : 1 };
     currentPageRef.current = next;
     setPage(next);
   }, []);
 
   const publishPage = useCallback(
-    (tokens: Omit<CursorPageState, 'pageIndex'>, landing?: PageLanding) => {
+    (tokens: Omit<CursorPageState, 'pageIndex'>, bounds: PageBounds, landing?: PageLanding) => {
+      position.current = {
+        total: settledTotal(bounds) ?? position.current.total,
+        counted: landing?.startRank !== undefined,
+      };
       const pageIndex = landingPageIndex(currentPageRef.current.pageIndex, landing);
       const next = { ...tokens, pageIndex };
       const previous = currentPageRef.current;

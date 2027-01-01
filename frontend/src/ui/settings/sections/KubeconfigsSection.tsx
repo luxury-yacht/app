@@ -10,6 +10,7 @@ import { CloseIcon, PlusIcon } from '@shared/components/icons/SharedIcons';
 import { errorHandler } from '@utils/errorHandler';
 import { useState } from 'react';
 import { OpenKubeconfigSearchPathDialog, SetKubeconfigSearchPath } from '@/core/backend-api';
+import { errorStatusOf } from '@/utils/errorStatus';
 
 import { SettingRow } from './SettingsControls';
 
@@ -28,9 +29,13 @@ function KubeconfigsSection() {
     try {
       await SetKubeconfigSearchPath(path, included);
     } catch (error) {
-      errorHandler.handle(error, {
-        action: included ? 'addKubeconfigPath' : 'removeKubeconfigPath',
-      });
+      const action = included ? 'addKubeconfigPath' : 'removeKubeconfigPath';
+      const status = errorStatusOf(error);
+      errorHandler.handle(
+        error,
+        { action },
+        status?.reason === 'Conflict' ? status.message : undefined
+      );
     } finally {
       await loadKubeconfigs(true);
       setKubeconfigPathsSaving(false);

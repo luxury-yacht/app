@@ -115,10 +115,13 @@ treats each published result as immutable.
   signals `cursorInvalid` so the table returns to page one. The shared page
   session also resets when a settled exact total rules out the page number
   despite a surviving cursor. An empty first page is a valid result.
-- A live cursor can survive an insert or removal ahead of it. When a settled,
-  exact total proves the visible page has the wrong row count or Next state,
-  seek its numbered position once and adopt the new cursor. Ordinary updates
-  keep their keyset address. Approximate totals cannot trigger a seek.
+- A cursor can survive an insert or removal ahead of it. When a settled
+  exact total changes after page one, even a full middle page can skip
+  rows. Seek the intended position once unless the final page still lines
+  up. A change during the handoff to the new cursor cannot trigger another
+  seek. A failed correction during navigation restores the previous page.
+  Ordinary updates keep their keyset address. Approximate totals cannot
+  trigger a seek.
 - Browse and custom resource queries send namespace filters only for explicit
   selections or pinned namespaces. In All Namespaces a change in the list of
   available namespaces updates the choices without changing the page address.

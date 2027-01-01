@@ -1,6 +1,10 @@
 import type { GridTableFocusRequest } from '@shared/components/tables/hooks/gridTableFocusRequest';
-import { peekPendingFocusRequest } from '@shared/components/tables/hooks/useGridTableExternalFocus';
+import {
+  peekPendingFocusRequest,
+  setPendingFocusRequest,
+} from '@shared/components/tables/hooks/useGridTableExternalFocus';
 import { errorHandler } from '@utils/errorHandler';
+import { eventBus } from '@/core/events';
 import type {
   RefreshDomain,
   ResourceQueryAnchor,
@@ -41,6 +45,15 @@ export const focusRequestAnchor = (request: AnchorableFocusRequest): ResourceQue
   name: request.name,
   uid: request.uid,
 });
+
+// After the destination commits, the normal row-change effect may already
+// have consumed this request. An unchanged page needs an explicit handoff.
+export function focusConfirmedAnchor(request: GridTableFocusRequest) {
+  if (peekPendingFocusRequest() === request) {
+    setPendingFocusRequest(null);
+    eventBus.emit('gridtable:focus-request', { ...request, requiresAnchor: false });
+  }
+}
 
 const MISSING_FOCUS_TARGET_REASONS: Record<ResourceQueryAnchorReason, string> = {
   filtered: 'is not shown: the current filters exclude it',

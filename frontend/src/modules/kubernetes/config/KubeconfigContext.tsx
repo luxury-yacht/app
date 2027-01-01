@@ -134,6 +134,8 @@ interface KubeconfigContextType {
   selectedKubeconfig: string;
   selectedClusterId: string;
   selectedClusterName: string;
+  /** Restoring the window is passive. Opening or switching tabs is foreground. */
+  initialClusterSelection: boolean;
   selectedClusterIds: string[];
   /** Includes closing tabs until native close accepts their removal. */
   managedClusterIds: string[];
@@ -201,6 +203,7 @@ export const FixedClusterProvider: React.FC<FixedClusterProviderProps> = ({
       selectedKubeconfig: clusterId,
       selectedClusterId: clusterId,
       selectedClusterName: clusterName,
+      initialClusterSelection: true,
       selectedClusterIds: [clusterId],
       managedClusterIds: [clusterId],
       kubeconfigsLoading: false,
@@ -277,6 +280,17 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
     () => resolveClusterMeta(selectedKubeconfig, knownKubeconfigs),
     [selectedKubeconfig, knownKubeconfigs]
   );
+
+  // Null means discovery is still restoring the window. Once the user
+  // leaves its initial tab, a return to that same tab is foreground too.
+  const [restoredSelection, setRestoredSelection] = useState<string | null>(null);
+  if (restoredSelection === null && !kubeconfigsLoading) {
+    setRestoredSelection(selectedKubeconfig);
+  } else if (restoredSelection && restoredSelection !== selectedKubeconfig) {
+    setRestoredSelection('');
+  }
+  const initialClusterSelection =
+    restoredSelection === null || restoredSelection === selectedKubeconfig;
 
   useEffect(() => {
     selectedKubeconfigsRef.current = selectedKubeconfigs;
@@ -969,6 +983,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       // Cluster-scoped UI follows the selected tab immediately.
       selectedClusterId: selectedClusterMeta.id,
       selectedClusterName: selectedClusterMeta.name,
+      initialClusterSelection,
       selectedClusterIds,
       managedClusterIds,
       kubeconfigsLoading,
@@ -992,6 +1007,7 @@ export const KubeconfigProvider: React.FC<KubeconfigProviderProps> = ({ children
       selectedKubeconfig,
       selectedClusterMeta.id,
       selectedClusterMeta.name,
+      initialClusterSelection,
       selectedClusterIds,
       managedClusterIds,
       kubeconfigsLoading,

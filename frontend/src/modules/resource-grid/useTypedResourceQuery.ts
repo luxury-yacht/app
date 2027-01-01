@@ -462,9 +462,9 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
   const recoverPage = useCallback(
     (rank: number) => {
       setRequestToken(null);
-      pendingNavigationRef.current = null;
       setStartRankIntent(rank || null);
       if (rank === 0) {
+        pendingNavigationRef.current = null;
         resetPage(Boolean(anchorIntentRef.current));
         setAnchorArmed(Boolean(anchorIntentRef.current));
       }
@@ -523,6 +523,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
           continueToken: incomingPayload.continue ?? null,
           previousToken: incomingPayload.previous || null,
         },
+        incomingPayload,
         {
           direction,
           pageSize: pageLimitRef.current,
@@ -563,6 +564,7 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
 
     const handleFailure = (failure: RefreshFailure) => {
       if (isPermissionDenied(failure)) {
+        setIsRequestingMore(false);
         discardAnswer(true);
       } else {
         revertFailedNavigation();
@@ -593,7 +595,11 @@ export function useTypedResourceQuery<TPayload extends TypedQueryPayload, TRow>(
         onSettled: () => {
           if (!cancelled) {
             setLoading(false);
-            setIsRequestingMore(false);
+            // A stale keyset answer can require a second read to finish
+            // the same navigation. Keep its old page available for rollback.
+            if (!pendingNavigationRef.current) {
+              setIsRequestingMore(false);
+            }
           }
         },
       }

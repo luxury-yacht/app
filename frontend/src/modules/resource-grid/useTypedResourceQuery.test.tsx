@@ -203,6 +203,24 @@ const replacePage = (domain: 'pods' | 'namespace-config' = 'pods') =>
     app.streams.ring(domain, lastRead(domain), 'object', String(readsOf(domain).length + 1))
   );
 
+// Page two of a–f. Adding 0 moves b onto it, but the old cursor still
+// starts after b. Any further additions sort at the end.
+const middlePage = (params: URLSearchParams, total: number) => {
+  const shifted = { total, previous: 'before-b', continue: 'after-c' };
+  if (params.get('startRank') === '2') {
+    return page(['b', 'c'], { ...shifted, pageStartRank: 2, self: 'after-a' });
+  }
+  if (params.get('continue') === 'after-a') {
+    return page(['b', 'c'], shifted);
+  }
+  if (params.get('continue') === 'after-b') {
+    return page(['c', 'd'], { total, previous: 'before-c', continue: 'after-d' });
+  }
+  return total > 6
+    ? page(['0', 'a'], { total, continue: 'after-a' })
+    : page(['a', 'b'], { total, continue: 'after-b' });
+};
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -960,6 +978,78 @@ describe('useTypedResourceQuery', () => {
     expect(paramsOf('pods', lastRead()).get('continue')).toBe('cursor-page-2');
     expect(current().pageIndex).toBe(2);
     expect(rowNames()).toEqual(['pod-c-fresh', 'pod-d-fresh']);
+  });
+
+  it('keeps Next busy until a changed page has finished realigning', async () => {
+    await start();
+    answerPage = ({ params }) => middlePage(params, 6);
+    await view.show(<QueryProbe pageLimit={2} />);
+    const release = holdReads((params) => params.has('startRank'));
+    answerPage = ({ params }) => middlePage(params, 7);
+    await run(() => current().loadMore());
+    const busy = current().isRequestingMore;
+    await release();
+    expect(busy).toBe(true);
+    expect(current().isRequestingMore).toBe(false);
+    expect(current().pageIndex).toBe(2);
+    expect(rowNames()).toEqual(['b', 'c']);
+  });
+
+  it('restores the original page if a changed total makes Next require a seek that fails', async () => {
+    await start();
+    let total = 6;
+    answerPage = ({ params }) => middlePage(params, total);
+    await view.show(<QueryProbe pageLimit={2} />);
+    const origin = lastRead();
+    total++;
+    failReads((params) => params.has('startRank'));
+    await run(() => current().loadMore());
+    expect(takeReadFailures()).toHaveLength(1);
+    expect(lastRead()).toBe(origin);
+    expect(rowNames()).toEqual(['0', 'a']);
+    expect(current().pageIndex).toBe(1);
+    expect(current().isRequestingMore).toBe(false);
+  });
+
+  it('does not start a seek loop if the table changes again during a position repair', async () => {
+    await start();
+    let total = 6;
+    let seeks = 0;
+    answerPage = ({ params }) => {
+      if (params.has('startRank')) {
+        seeks++;
+      }
+      // Keep the test finite if every handoff starts another seek.
+      if (params.get('continue') === 'after-a' && seeks < 3) {
+        total++;
+      }
+      return middlePage(params, total);
+    };
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    total++;
+    await replacePage();
+    expect(seeks).toBe(1);
+    expect(current().pageIndex).toBe(2);
+    expect(rowNames()).toEqual(['b', 'c']);
+    expect(current().totalCount).toBe(8);
+  });
+
+  it('keeps a full middle page aligned when matching rows move ahead of its cursor', async () => {
+    await start();
+    let total = 6;
+    answerPage = ({ params }) => middlePage(params, total);
+    await view.show(<QueryProbe pageLimit={2} />);
+    await run(() => current().loadMore());
+    expect(rowNames()).toEqual(['c', 'd']);
+    total++;
+    await replacePage();
+    expect(rowNames()).toEqual(['b', 'c']);
+    expect(current().pageIndex).toBe(2);
+    await replacePage();
+    expect(readsOf().filter((read) => paramsOf('pods', read).has('startRank'))).toHaveLength(1);
+    await run(() => current().loadPrevious());
+    expect(rowNames()).toEqual(['0', 'a']);
   });
 
   it('realigns the last page when a leading insert would skip a row on the way back', async () => {

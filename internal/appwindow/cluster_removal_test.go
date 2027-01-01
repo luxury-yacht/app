@@ -1,6 +1,7 @@
 package appwindow
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -66,7 +67,15 @@ func TestKubeconfigPruneDisposesItsNativePanelWorkspace(t *testing.T) {
 	}
 	for _, blocker := range []string{app.Name(), native.WindowName} {
 		denied, released = blocker, nil
-		require.Error(t, runtime.Workspace.SetKubeconfigSearchPath(path, false))
+		err := runtime.Workspace.SetKubeconfigSearchPath(path, false)
+		require.Error(t, err)
+		var status struct {
+			Reason   string `json:"reason"`
+			Expected bool   `json:"expected"`
+		}
+		require.NoError(t, json.Unmarshal(backend.MarshalBindingError(err), &status))
+		require.Equal(t, "Conflict", status.Reason)
+		require.True(t, status.Expected)
 		require.ElementsMatch(t, []string{app.Name(), native.WindowName}, released)
 		paths, err := runtime.Preferences.KubeconfigSearchPaths()
 		require.NoError(t, err)

@@ -12,6 +12,10 @@ and resizing are in [column sizing](gridtable-columns.md#column-sizing).
 - In the main content area, every GridTable region (filters, header, body, footer) takes
   the right-dock offset, so nothing stays under a right-docked panel.
 - **Focus and selection are separate.**
+  - Go to Table View highlights its target even if a click on a cell control
+    previously hid that highlight. The destination consumes the request
+    when it finds the row, including on an unchanged page. A later page turn
+    must not replay it.
   - `Enter` runs `onRowClick`.
   - `Space` only expands or collapses rows (`onRowExpandToggle`). In a table that cannot,
     the table claims it so the page does not scroll. A focused control keeps its own Space.

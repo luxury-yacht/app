@@ -50,6 +50,7 @@ import type {
   ResourceGridTableRow,
 } from './resourceGridTableTypes';
 import {
+  focusConfirmedAnchor,
   focusRequestAnchor,
   pendingAnchorRequest,
   reportMissingFocusTarget,
@@ -395,6 +396,9 @@ function useAnchorOnUnmatchedFocusRequest<TRow>({
       );
       const supersedesInFlight = started.current && started.current.target !== anchorResult?.target;
       if (onPage && !supersedesInFlight && !request.requiresAnchor) {
+        // GridTable leaves an immediate match buffered for the destination.
+        // This is that table. Later paging must not replay the old request.
+        setPendingFocusRequest(null);
         return;
       }
       const target = focusRequestAnchor(request);
@@ -417,8 +421,7 @@ function useAnchorOnUnmatchedFocusRequest<TRow>({
     }
     const { request } = current;
     if (anchorResult.found && request.requiresAnchor) {
-      setPendingFocusRequest(null);
-      eventBus.emit('gridtable:focus-request', { ...request, requiresAnchor: false });
+      focusConfirmedAnchor(request);
       return;
     }
     // The object exists but has no row here under any filters. A view that

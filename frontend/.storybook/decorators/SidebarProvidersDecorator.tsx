@@ -16,6 +16,7 @@ import { ErrorProvider } from '@core/contexts/ErrorContext';
 import { FavoritesProvider } from '@core/contexts/FavoritesContext';
 import { KubernetesProvider } from '@core/contexts/KubernetesProvider';
 import { ZoomProvider } from '@core/contexts/ZoomContext';
+import { PanelLifecycleGuardProvider } from '@core/panel-windows/panelLifecycleGuards';
 import type { Decorator } from '@storybook/react';
 import { DockablePanelProvider } from '@ui/dockable';
 import { KeyboardProvider } from '@ui/shortcuts';
@@ -36,11 +37,13 @@ export const SidebarProvidersDecorator: Decorator = (Story) => {
             <KubernetesProvider>
               <ClusterLifecycleProvider>
                 <FavoritesProvider>
-                  <DockablePanelProvider>
-                    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
-                      <Story />
-                    </div>
-                  </DockablePanelProvider>
+                  <PanelLifecycleGuardProvider>
+                    <DockablePanelProvider>
+                      <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}>
+                        <Story />
+                      </div>
+                    </DockablePanelProvider>
+                  </PanelLifecycleGuardProvider>
                 </FavoritesProvider>
               </ClusterLifecycleProvider>
             </KubernetesProvider>

@@ -225,6 +225,21 @@ const click = async (element: HTMLElement) => {
   await act(async () => element.click());
   await app.settle();
 };
+const altClickName = async (name: string) => {
+  const link = requireValue(
+    rowOf(name).querySelector('[data-column="name"] button'),
+    'expected name link'
+  );
+  // Pointer-down lets the row's name control take focus before navigation.
+  const options = { bubbles: true, cancelable: true, altKey: true, detail: 1 };
+  await act(async () => {
+    link.dispatchEvent(new PointerEvent('pointerdown', options));
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      link.dispatchEvent(new MouseEvent(type, options));
+    }
+  });
+  await app.settle();
+};
 const clickLabelled = (label: string) =>
   click(
     requireValue(
@@ -313,11 +328,16 @@ describe('BrowseView', () => {
       paused: false,
     },
   ])(
-    'opens the exact off-page object in $family on Alt+click with auto-refresh paused=$paused',
+    'highlights an off-page object then its sibling in $family on Alt+click with auto-refresh paused=$paused',
     async ({ family, kind, group, namespace, paused }) => {
       const item = (name: string) => catalogItem({ kind, group, namespace, name });
       const target = item('target');
-      const items = [...Array.from({ length: 50 }, (_, index) => item(`before-${index}`)), target];
+      const sibling = item('sibling');
+      const items = [
+        ...Array.from({ length: 50 }, (_, index) => item(`before-${index}`)),
+        sibling,
+        target,
+      ];
       // Only the source table is filtered. The destination needs the exact
       // object anchor to reach the target on its second page.
       await persistTables(
@@ -349,23 +369,32 @@ describe('BrowseView', () => {
       if (paused) {
         await act(async () => setAutoRefresh(false));
       }
-      const link = requireValue(
-        rowOf('target').querySelector('[data-column="name"] button'),
-        'expected name link'
-      );
-      await act(async () => {
-        link.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
-      });
-      await app.settle();
+      await altClickName('target');
       expect(lastPageQuery().get('resourceFamily')).toBe(family);
       expect(rowOf('target').getAttribute('data-row-focused')).toBe('true');
       expect(lastPageQuery().has('continue')).toBe(true);
       expect(app.backend.calls('HydrateCatalogCustomRows')).toContainEqual([
         dev.clusterId,
-        [expect.objectContaining(target.ref)],
+        [expect.objectContaining(sibling.ref), expect.objectContaining(target.ref)],
       ]);
+      await altClickName('sibling');
+      expect(pageQueries().some((query) => query.get('anchor.name') === 'sibling')).toBe(true);
+      expect(rowOf('sibling').getAttribute('data-row-focused')).toBe('true');
+      expect(rowOf('target').getAttribute('data-row-focused')).not.toBe('true');
     }
   );
+
+  it('highlights a second target on the same page after the catalog confirms its identity', async () => {
+    const widget = (name: string) => catalogItem({ kind: 'Widget', name, group: 'example.com' });
+    const items = [widget('first'), widget('second')];
+    serveCatalog(items);
+    const navigateToView = await mountWithNavigation();
+    for (const item of items) {
+      await act(async () => navigateToView({ ...item.ref }));
+      await app.settle();
+      expect(rowOf(item.ref.name).getAttribute('data-row-focused')).toBe('true');
+    }
+  });
 
   it('stays on page one after a focused Browse object moves to a later page', async () => {
     await persistTables({ browse: { sort: { key: 'name', direction: 'asc' }, pageSize: 25 } });
